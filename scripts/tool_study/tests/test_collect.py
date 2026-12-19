@@ -442,56 +442,69 @@ class ToolChoiceErrorTests(unittest.TestCase):
         )
 
 
-class ArmAServersShownTests(unittest.TestCase):
-    """#13697: tm Arm A defers its server tools, so the first request may list none of them by name."""
+class TmListedServersTests(unittest.TestCase):
+    """#13697: Claude Code defers tm's servers and lists their tool names in a system message of the first request."""
 
     PLACEHOLDER = {"name": "DeferredToolPlaceholder", "defer_loading": True}
     BUILTIN = [{"name": n, "input_schema": {}} for n in ("Bash", "ToolSearch")]
-    LATER = {"name": "mcp__trusty-search__search_semantic", "input_schema": {}}
-    NOT_SHOWN = "arm A servers not shown (no server tool in any request, no server tool call)"
+    DEFERRED = [*BUILTIN, PLACEHOLDER]
+    BARE = ["mcp__trusty-memory", "mcp__trusty-mpm", "mcp__trusty-search"]
+    FULL = ["mcp__trusty-memory__memory_note", "mcp__trusty-mpm__agent_list", "mcp__trusty-search__grep"]
 
     def setUp(self) -> None:
-        self.root = Path(tempfile.mkdtemp(prefix="as-"))
+        self.root = Path(tempfile.mkdtemp(prefix="ls-"))
         self.addCleanup(shutil.rmtree, self.root, True)
 
-    def row(self, cell: str, first: list, later: list, turns: list | None = None) -> dict:
-        """The row of one Claude Code cell whose first request lists `first` and whose second lists `later`."""
+    def row(
+        self, cell: str, tools: list, lines: list[str], blocks: bool = True, user: str = "t", system: str = "sys"
+    ) -> dict:
+        """The row of a one-request Claude Code cell whose system-role message holds `lines`."""
         c = Cells(self.root)
         shutil.rmtree(self.root / cell, True)
         d = c.make(cell, {"result": "391", "cost_usd": 0.1})
-        user = {"role": "user", "content": "t"}
-        c.claude_request(d, "r1", [user], first)
-        c.claude_request(d, "r2", [user, *(turns or Cells.tool_turn("ToolSearch", "s1"))], later)
+        text = "\n".join(["Synthetic list:", *lines, "End."])
+        listing = {"role": "system", "content": [{"type": "text", "text": text}] if blocks else text}
+        c.claude_request(d, "r1", [{"role": "user", "content": user}, listing], tools)
+        path = d / "capture/r1.request.json"
+        body = json.loads(path.read_text())
+        path.write_text(json.dumps({**body, "system": [{"type": "text", "text": system}]}))
+        if cell.endswith("b"):
+            (d / f"metrics/tool-proxy-{cell}.jsonl").write_text(rec(method="initialize") + "\n")
         return {r["cell"]: r for r in collect.collect(self.root)}[cell]
 
-    def test_tm_arm_a_deferred_servers_listed_later_is_ok(self) -> None:
-        first = [*self.BUILTIN, self.PLACEHOLDER]
-        r = self.row("tmw1a", first, [*first, self.LATER])
-        self.assertEqual(r["status"], "ok", r["reason"])
-        self.assertTrue(r["first_request_tools_check"].startswith("ok: 0 proxy tool(s), 0 server tool(s)"))
-        self.assertEqual(r["defer_loading_count"], 1)
+    def test_tm_arm_a_with_all_three_servers_listed_is_ok(self) -> None:
+        for blocks in (True, False):
+            with self.subTest(blocks=blocks):
+                r = self.row("tmw1a", self.DEFERRED, self.BARE + self.FULL, blocks)
+                self.assertEqual(r["status"], "ok", r["reason"])
+                self.assertTrue(r["first_request_tools_check"].startswith("ok: 0 proxy tool(s), 0 server tool(s)"))
+                self.assertEqual(r["defer_loading_count"], 1)
 
-    def test_tm_arm_a_without_server_evidence_is_invalid_not_a_leak(self) -> None:
-        first = [*self.BUILTIN, self.PLACEHOLDER]
-        r = self.row("tmw1a", first, first)
-        self.assertEqual(r["status"], "invalid")
-        self.assertIn(self.NOT_SHOWN, r["reason"])
-        self.assertNotIn("LEAK", r["reason"] + r["first_request_tools_check"])
+    def test_tm_arm_a_names_each_server_that_is_not_listed(self) -> None:
+        servers = ["trusty-memory", "trusty-mpm", "trusty-search"]
+        for gone in (servers[:1], servers[1:2], servers[2:], servers[:2]):
+            with self.subTest(gone):
+                kept = [n for n in self.FULL if n.split("__")[1] not in gone]
+                r = self.row("tmw1a", self.DEFERRED, self.BARE + kept)
+                self.assertEqual(r["status"], "invalid")
+                want = f"arm A servers not shown (no tool name listed in the first request for {', '.join(gone)})"
+                self.assertIn(want, r["reason"])
 
-    def test_tm_arm_a_only_a_non_error_server_result_is_evidence(self) -> None:
-        first = [*self.BUILTIN, self.PLACEHOLDER]
+    def test_tm_arm_a_counts_only_full_names_alone_on_a_line_of_a_system_message(self) -> None:
+        prose = [f"Call {n} to do it." for n in self.FULL]
+        alone = "\n".join(self.FULL)
         cases = {
-            "ok result": (Cells.tool_turn(SEARCH, "t1"), "ok"),
-            "error result": (Cells.tool_turn(SEARCH, "t1", True, "index not found"), "invalid"),
-            "runner refusal": (Cells.tool_turn(SEARCH, "t1", True, f"No such tool available: {SEARCH}"), "invalid"),
-            "no result": (Cells.tool_turn(SEARCH, "t1")[:1], "invalid"),
-            "another server": (Cells.tool_turn("mcp__other__search", "t1"), "invalid"),
+            "bare names": {"lines": self.BARE + [f"{n}__" for n in self.BARE]},
+            "wildcards": {"lines": [f"{n}__*" for n in self.BARE]},
+            "prose": {"lines": prose},
+            "top-level system": {"lines": [], "system": alone},
+            "user text": {"lines": [], "user": alone},
         }
-        for name, (turns, want) in cases.items():
+        for name, kw in cases.items():
             with self.subTest(name):
-                r = self.row("tmw1a", first, first, turns)
-                self.assertEqual(r["status"], want, r["reason"])
-                (self.assertNotIn if want == "ok" else self.assertIn)(self.NOT_SHOWN, r["reason"])
+                r = self.row("tmw1a", self.DEFERRED, **kw)
+                self.assertEqual(r["status"], "invalid")
+                self.assertIn("for trusty-memory, trusty-mpm, trusty-search)", r["reason"])
 
     def test_tm_arm_a_needs_the_exact_deferred_placeholder(self) -> None:
         wrong = {
@@ -501,23 +514,53 @@ class ArmAServersShownTests(unittest.TestCase):
         }
         for name, entry in wrong.items():
             with self.subTest(name):
-                first = [*self.BUILTIN, *entry]
-                r = self.row("tmw1a", first, [*first, self.LATER], Cells.tool_turn(SEARCH, "t1"))
+                r = self.row("tmw1a", [*self.BUILTIN, *entry], self.FULL)
                 self.assertEqual(r["status"], "invalid")
-                self.assertIn("no DeferredToolPlaceholder with defer_loading in the first request", r["reason"])
-                self.assertNotIn("no server tool in any request", r["reason"])
+                self.assertIn("(no DeferredToolPlaceholder with defer_loading in the first request)", r["reason"])
 
     def test_tm_arm_a_proxy_tool_in_the_first_request_is_a_leak(self) -> None:
-        first = [*self.BUILTIN, self.PLACEHOLDER, TOOLS_B[0]]
-        r = self.row("tmw1a", first, [*first, self.LATER])
+        r = self.row("tmw1a", [*self.DEFERRED, TOOLS_B[0]], self.FULL)
         self.assertEqual(r["status"], "invalid")
         self.assertEqual(r["first_request_tools_check"], "LEAK: 1 proxy tool(s), 0 server tool(s)")
 
-    def test_c2_arm_a_without_a_first_request_server_tool_is_still_a_leak(self) -> None:
-        first = [*self.BUILTIN, self.PLACEHOLDER]
-        r = self.row("c2w1a", first, [*first, self.LATER], Cells.tool_turn(SEARCH, "t1"))
-        self.assertEqual(r["status"], "invalid")
-        self.assertEqual(r["first_request_tools_check"], "LEAK: 0 proxy tool(s), 0 server tool(s)")
+    def test_tm_arm_a_with_loaded_server_schemas_needs_no_listing(self) -> None:
+        r = self.row("tmw1a", [*self.BUILTIN, *TOOLS_A], [])
+        self.assertEqual((r["status"], r["first_request_tools_check"]), ("ok", "ok: 0 proxy tool(s), 3 server tool(s)"))
+
+    def test_tm_arm_b_with_a_listed_server_tool_is_a_leak_that_names_it(self) -> None:
+        tools = [*self.DEFERRED, *TOOLS_B]
+        for leaked in self.FULL:
+            with self.subTest(leaked):
+                r = self.row("tmw1b", tools, [*self.BARE, leaked])
+                self.assertEqual(r["status"], "invalid")
+                want = f"LEAK: 5 proxy tool(s), 0 server tool(s); 1 server tool name(s) listed: {leaked};"
+                self.assertIn(want, r["reason"])
+        many = [f"mcp__trusty-memory__t{i}" for i in range(5)]
+        r = self.row("tmw1b", tools, many)
+        self.assertIn(f"; 5 server tool name(s) listed: {', '.join(many[:3])}, ...;", r["reason"])
+
+    def test_empty_or_unreadable_tm_capture_never_reads_as_a_server_verdict(self) -> None:
+        for cell in ("tmw1a", "tmw1b"):
+            for name, raw in (("empty", None), ("empty file", ""), ("cut JSON", '{"messages": [')):
+                with self.subTest(f"{cell} {name}"):
+                    self.row(cell, self.DEFERRED, self.FULL)
+                    path = self.root / cell / "capture/r1.request.json"
+                    path.unlink() if raw is None else path.write_text(raw)
+                    r = {x["cell"]: x for x in collect.collect(self.root)}[cell]
+                    self.assertIn("capture empty" if raw is None else "r1.request.json is not JSON", r["reason"])
+                    for verdict in ("not shown", "LEAK", "listed", "trusty-", "mcp__"):
+                        self.assertNotIn(verdict, r["reason"] + r["first_request_tools_check"])
+
+    def test_tm_arm_b_with_only_bare_server_names_is_ok(self) -> None:
+        r = self.row("tmw1b", [*self.DEFERRED, *TOOLS_B], self.BARE, system=f"Use {self.FULL[1]} for that.")
+        self.assertEqual((r["status"], r["first_request_tools_check"]), ("ok", "ok: 5 proxy tool(s), 0 server tool(s)"))
+
+    def test_c2_ignores_the_listing_in_both_arms(self) -> None:
+        a = self.row("c2w1a", self.DEFERRED, self.FULL)
+        self.assertEqual(a["status"], "invalid")
+        self.assertEqual(a["first_request_tools_check"], "LEAK: 0 proxy tool(s), 0 server tool(s)")
+        b = self.row("c2w1b", [*self.DEFERRED, *TOOLS_B], self.FULL)
+        self.assertEqual((b["status"], b["first_request_tools_check"]), ("ok", "ok: 5 proxy tool(s), 0 server tool(s)"))
 
 
 class CloseRuleTests(unittest.TestCase):

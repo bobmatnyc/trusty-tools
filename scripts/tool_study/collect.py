@@ -19,7 +19,7 @@ What: `collect(run_root)` reads every `<run-root>/<cell id>/` that has
   The CLI writes TSV (stdout or --out) and exits 1, naming the rows, when any
   row is invalid.
 Test: scripts/tool_study/tests/test_collect.py (`CollectTests`, `ToolChoiceErrorTests`,
-  `ArmAServersShownTests`, `CloseRuleTests`).
+  `TmListedServersTests`, `CloseRuleTests`).
 """
 
 from __future__ import annotations
@@ -46,8 +46,8 @@ from collect_capture import (  # noqa: E402
 
 NM, NA, GAP = "not measured", "not applicable", "gap"
 CLOSE_PCT = 0.15  # #13697: repeats rule, Architect ruling on #13697
-SERVER_PREFIX = "mcp__trusty-"
 SERVERS = ("trusty-memory", "trusty-mpm", "trusty-search", "trusty-review")
+TM_SERVERS = SERVERS[:3]  # the servers tm adds itself; trusty-review is opt-in there
 FIRST = ["first_request_bytes", "tool_schema_bytes", "tool_count", "defer_loading_count", "system_bytes"]
 FIRST_REQ = ["model_first_request", "first_request_system_sha", "first_request_task_sha"]
 PROXY = ["proxy_discovery_round_trips", "proxy_protocol_round_trips", "proxy_not_loaded"]
@@ -102,31 +102,36 @@ def _usage_record(cell: Path, out: dict) -> dict | None:
     return None
 
 
-def _deferred_check(cap: Capture) -> tuple[bool, str]:
-    """tm Arm A, no proxy or server tool in the first request: the placeholder and server evidence, or what is missing."""
-    missing = [] if cap.placeholder else [f"no {DEFER_PLACEHOLDER} with defer_loading in the first request"]
-    listed = any(n.startswith(SERVER_PREFIX) for n in cap.later_tool_names)
-    called = any(n.startswith(SERVER_PREFIX) and status == "ok" for n, status in cap.calls)
-    if not listed and not called:
-        missing.append("no server tool in any request, no server tool call")
+def _tm_deferred_check(listed: dict[str, list[str]], placeholder: bool) -> tuple[bool, str]:
+    """tm Arm A, no proxy or server tool in `tools`: needs the placeholder and a listed tool of each server."""
+    missing = [] if placeholder else [f"no {DEFER_PLACEHOLDER} with defer_loading in the first request"]
+    if unlisted := [srv for srv, names in listed.items() if not names]:
+        missing.append(f"no tool name listed in the first request for {', '.join(unlisted)}")
     if missing:
         return False, f"arm A servers not shown ({'; '.join(missing)})"
-    how = "listed in a later request" if listed else "called with a non-error result"
-    return True, f"ok: 0 proxy tool(s), 0 server tool(s), deferred; server tool {how}"
+    counts = ", ".join(f"{len(names)} {srv}" for srv, names in listed.items())
+    return True, f"ok: 0 proxy tool(s), 0 server tool(s); deferred, listed by name: {counts}"
 
 
 def tools_check(runner: str, arm: str, cap: Capture) -> tuple[bool, str]:
     """First-request tool list: Arm B holds the 5 proxy tools and no server tool; Arm A a server tool and no proxy tool.
 
-    #13697: Claude Code defers tm's servers, so tm Arm A may list no server tool there; `_deferred_check` then decides.
+    #13697: Claude Code defers tm's servers and lists their tools by name. tm Arm A may show its servers that way
+    (`_tm_deferred_check`); tm Arm B must list none of them.
     """
     t = [te.norm(n) for n in cap.first.tool_names]
     proxy = sum(1 for n in t if n.startswith("tool-proxy__"))
     server = sum(1 for n in t if n.partition("__")[0] in SERVERS)
-    if (runner, arm, proxy, server) == ("tm", "a", 0, 0):
-        return _deferred_check(cap)
     ok = (proxy, server == 0) == (5, True) if arm == "b" else proxy == 0 and server > 0
-    return (ok, f"{'ok' if ok else 'LEAK'}: {proxy} proxy tool(s), {server} server tool(s)")
+    text = f"{proxy} proxy tool(s), {server} server tool(s)"
+    if runner == "tm":
+        listed = {srv: sorted(n for n in cap.listed_tools if n.startswith(f"mcp__{srv}__")) for srv in TM_SERVERS}
+        if arm == "a" and (proxy, server) == (0, 0):
+            return _tm_deferred_check(listed, cap.placeholder)
+        if arm == "b" and (leaked := [n for names in listed.values() for n in names]):
+            ok = False
+            text += f"; {len(leaked)} server tool name(s) listed: {', '.join(leaked[:3])}{', ...' * (len(leaked) > 3)}"
+    return ok, f"{'ok' if ok else 'LEAK'}: {text}"
 
 
 def cell_row(cell: Path) -> dict:

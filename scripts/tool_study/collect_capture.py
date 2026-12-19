@@ -13,7 +13,7 @@ What: `read_claude_capture(dir, cell_id)` reads the Claude Code body capture
   text and task text with the cell id replaced. `read_proxy_metrics(path)`
   reads the proxy's JSONL and raises CellInvalid on a missing, empty or
   truncated file.
-Test: scripts/tool_study/tests/test_collect.py (`CollectTests`, `ToolChoiceErrorTests`).
+Test: scripts/tool_study/tests/test_collect.py (`CollectTests`, `ToolChoiceErrorTests`, `TmListedServersTests`).
 """
 
 from __future__ import annotations
@@ -31,6 +31,8 @@ RUNNER_DENIAL = re.compile(r"haven't granted it yet|Permission to use \S+ has be
 TC_MCP_ERROR = re.compile(r"MCP tool '[^']*' on server '[^']*' (?:reported an error|failed)")
 
 DEFER_PLACEHOLDER = "DeferredToolPlaceholder"  # #13697: Claude Code's own entry when it defers tool schemas
+# #13697: one deferred tool as Claude Code lists it, a full name alone on its line; a bare server name never matches.
+LISTED_TOOL = re.compile(r"^[ \t]*(mcp__[A-Za-z0-9-]+__[A-Za-z0-9_-]+)[ \t\r]*$", re.MULTILINE)
 
 
 class CellInvalid(Exception):
@@ -86,7 +88,7 @@ class Capture:
     system_bytes: int = 0
     first: First | None = None
     placeholder: bool = False  # the first request holds DEFER_PLACEHOLDER with `defer_loading`
-    later_tool_names: set[str] = field(default_factory=set)  # `tools` of every other request; Claude capture only
+    listed_tools: set[str] = field(default_factory=set)  # LISTED_TOOL names in its system-role messages
     # (tool name as the runner saw it, status): status is ok, error, runner_denied or no_result.
     calls: list[tuple[str, str]] = field(default_factory=list)
     tokens: dict[str, float] | None = None
@@ -105,12 +107,6 @@ def _first(requests: list[tuple[str, dict, int]]) -> tuple[dict, int]:
     return req, size
 
 
-def _names(req: dict) -> list[str]:
-    """Tool names of one request: `name` (Claude Code) or `function.name` (Trusty Code)."""
-    tools = [t for t in req.get("tools") or [] if isinstance(t, dict)]
-    return [str(t.get("name") or (t.get("function") or {}).get("name")) for t in tools]
-
-
 def _fill_first(cap: Capture, req: dict, size: int, cell_id: str) -> None:
     tools = req.get("tools") or []
     cap.first_request_bytes = size
@@ -123,7 +119,12 @@ def _fill_first(cap: Capture, req: dict, size: int, cell_id: str) -> None:
     user = next((_text(m.get("content")) for m in msgs if m.get("role") == "user"), "")
     deferred = [t.get("name") for t in tools if isinstance(t, dict) and t.get("defer_loading")]
     cap.placeholder = DEFER_PLACEHOLDER in deferred
-    cap.first = First(str(req.get("model")), _names(req), _sha(system, cell_id), _sha(user, cell_id))
+    # #13697: messages only; the top-level `system` names server tools in prose in both arms.
+    cap.listed_tools = {
+        n for m in msgs if m.get("role") == "system" for n in LISTED_TOOL.findall(_text(m.get("content")))
+    }
+    names = [str(t.get("name") or (t.get("function") or {}).get("name")) for t in tools if isinstance(t, dict)]
+    cap.first = First(str(req.get("model")), names, _sha(system, cell_id), _sha(user, cell_id))
 
 
 def _load_json(path: Path) -> dict:
@@ -177,9 +178,7 @@ def read_claude_capture(cap_dir: Path, cell_id: str = "") -> Capture | None:
         return None
     reqs = [(f.name, _load_json(f), f.stat().st_size) for f in files]
     cap = Capture(method="request file size; tools compact JSON", model_requests=len(reqs))
-    first, size = _first(reqs)
-    _fill_first(cap, first, size, cell_id)
-    cap.later_tool_names = {n for _n, req, _s in reqs if req is not first for n in _names(req)}
+    _fill_first(cap, *_first(reqs), cell_id)
     uses: dict[str, str] = {}
     results: dict[str, str] = {}
     for _n, req, _s in reqs:
