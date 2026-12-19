@@ -13,7 +13,10 @@
 #   -> publish with prerelease=true, make_latest=false -> read the result back.
 #   Every unreadable answer is a failure. Nothing here deletes a release.
 #   EVERY matrix leg is expected, best-effort ones too: a missing file can never
-#   be added after the publish.
+#   be added after the publish. When one was not built, the built ones still go
+#   into the draft and the job fails with the missing names; a rerun continues.
+#   `check-stable` is the stable path's only use of this script: it stops on a
+#   release that can no longer take files (#5455) and writes nothing.
 # Env: GH_TOKEN (read by gh, never printed), GH_REPO (owner/repo), TAG. For
 #   `publish` also TITLE, NOTES_FILE, ASSETS_DIR, and MATRIX (the setup job's
 #   build-matrix JSON).
@@ -26,9 +29,9 @@ die() { echo "::error::$*" >&2; exit 1; }
 
 MODE="${1:-}"
 case "${MODE}" in
-  check) ;;
+  check | check-stable) ;;
   publish) : "${TITLE:?}" "${NOTES_FILE:?}" "${ASSETS_DIR:?}" "${MATRIX:?}" ;;
-  *) echo "usage: publish-prerelease.sh check|publish" >&2; exit 2 ;;
+  *) echo "usage: publish-prerelease.sh check|publish|check-stable" >&2; exit 2 ;;
 esac
 : "${GH_REPO:?}" "${TAG:?}"
 
@@ -36,6 +39,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/publish-prerelease.XXXXXX")"
 trap 'rm -rf "${WORK}"' EXIT
 API="repos/${GH_REPO}"
 DRAFT_ID=""
+MISSING=""
 
 # Print the HTTP status of one GET and leave its body in ${WORK}/body.json. On an
 # HTTP error gh exits 1 but still writes the error body to stdout, so the status
@@ -85,23 +89,50 @@ check_state() {
   esac
 }
 
-# Write "<name>\t<size>\t<sha256>" per expected file to ${WORK}/want. The names
-# come from the matrix; the directory must hold exactly those.
+# Stop unless the release action can still attach files to ${TAG}. Only a 404
+# means "no release"; an error body is never read as a file count (#13797).
+check_stable() {
+  local status count immutable
+  status="$(http_get "releases/tags/${TAG}")"
+  case "${status}" in
+    404) echo "No existing release for tag '${TAG}' (HTTP 404); the release action will create it."; return ;;
+    200) ;;
+    *) die "Cannot read the release for '${TAG}' (HTTP '${status:-none}'); only 404 means 'no release yet'. Nothing was created or uploaded. Rerun this job." ;;
+  esac
+  jq -r 'if (.assets | type) == "array" then (.assets | length), (.immutable // false) else error("no assets") end' \
+    "${WORK}/body.json" > "${WORK}/state" 2> /dev/null \
+    || die "The release for '${TAG}' is unreadable, so its file count is unknown. Nothing was created or uploaded. Rerun this job."
+  { read -r count; read -r immutable; } < "${WORK}/state" \
+    || die "The release for '${TAG}' is unreadable, so its file count is unknown. Nothing was created or uploaded. Rerun this job."
+  if [ "${count}" != 0 ]; then
+    echo "Existing release for '${TAG}' already has ${count} asset(s) attached — leaving it in place."
+  elif [ "${immutable}" = true ]; then
+    die "Release '${TAG}' exists with 0 assets and is IMMUTABLE. GitHub forbids adding assets to it, and deleting it permanently forfeits the tag name, so there is NO safe repair for this tag. Cut a NEW version for this crate (a new tag) instead — do not delete or recreate this release. See #5455."
+  else
+    echo "Existing release for '${TAG}' has 0 assets but is NOT immutable — the release action can attach assets to it in place."
+  fi
+}
+
+# Write "<name>\t<size>\t<sha256>" per built file to ${WORK}/want, and set MISSING
+# to the files the matrix names but the build did not make.
 expected_files() {
   jq -er '.include[] | [.crate, .version, .asset_suffix]
       | if all(type == "string" and length > 0) then join("-") else error("bad matrix leg") end
       | "\(.).tar.gz", "\(.).tar.gz.sha256"' <<< "${MATRIX}" 2> /dev/null | LC_ALL=C sort > "${WORK}/names" \
     || die "The build matrix is unreadable, so the expected files are unknown. Nothing was created."
   [ -s "${WORK}/names" ] || die "The build matrix names no file. Nothing was created."
+  mkdir -p "${ASSETS_DIR}" # absent when no leg built anything; then every file is missing
   find "${ASSETS_DIR}" -type f -exec basename {} \; | LC_ALL=C sort > "${WORK}/built"
-  diff -u "${WORK}/names" "${WORK}/built" > "${WORK}/diff" \
-    || { cat "${WORK}/diff"; die "The built files differ from the build matrix (- expected, + built). Nothing was created."; }
-  local name path sum
+  local name path sum extra
+  extra="$(LC_ALL=C comm -13 "${WORK}/names" "${WORK}/built" | paste -sd ' ' -)"
+  MISSING="$(LC_ALL=C comm -23 "${WORK}/names" "${WORK}/built" | paste -sd ' ' -)"
+  [ -z "${extra}" ] \
+    || die "Built file(s) not in the build matrix: ${extra}. Missing file(s): ${MISSING:-none}. Nothing was created."
   while IFS= read -r name; do
     path="$(find "${ASSETS_DIR}" -type f -name "${name}")"
     if command -v sha256sum > /dev/null; then sum="$(sha256sum "${path}")"; else sum="$(shasum -a 256 "${path}")"; fi
     printf '%s\t%s\t%s\n' "${name}" "$(wc -c < "${path}" | tr -d ' ')" "${sum%% *}"
-  done < "${WORK}/names" > "${WORK}/want"
+  done < "${WORK}/built" > "${WORK}/want"
 }
 
 # Write "<name>\t<size>\t<sha256>\t<state>\t<id>" per file of release $1 to
@@ -130,6 +161,7 @@ assets_match() {
     }' "${WORK}/want" "${WORK}/have"
 }
 
+if [ "${MODE}" = check-stable ]; then check_stable; exit 0; fi
 check_state
 [ "${MODE}" = publish ] || exit 0
 expected_files
@@ -152,7 +184,7 @@ jq -r '(.id | tostring), (.draft | tostring), (.upload_url | sub("\\{.*$"; ""))'
 { read -r DRAFT_ID; read -r is_draft; read -r upload_url; } < "${WORK}/state"
 [[ "${DRAFT_ID}" =~ ^[0-9]+$ ]] || die "The draft for '${TAG}' has no numeric id. Nothing was published."
 [ "${is_draft}" = true ] || die "Release ${DRAFT_ID} for '${TAG}' is not a draft. Nothing was uploaded."
-LEFT="Draft ${DRAFT_ID} stays unpublished; rerun this job to continue from it."
+LEFT="${MISSING:+Missing file(s), not built: ${MISSING}. }Draft ${DRAFT_ID} stays unpublished; a rerun of the failed job continues from it."
 
 list_assets "${DRAFT_ID}" || die "The files of draft ${DRAFT_ID} cannot be read. ${LEFT}"
 cp "${WORK}/have" "${WORK}/before"
@@ -174,6 +206,7 @@ while IFS=$'\t' read -r name size sum; do
     || die "Uploading ${name} failed: $(head -n1 "${WORK}/err"). ${LEFT}"
   echo "Uploaded: ${name}"
 done < "${WORK}/want"
+[ -z "${MISSING}" ] || die "Pre-release '${TAG}' is incomplete. ${LEFT}"
 
 list_assets "${DRAFT_ID}" || die "The uploaded files cannot be read back. ${LEFT}"
 assets_match || die "The uploaded files differ from the build matrix. ${LEFT}"

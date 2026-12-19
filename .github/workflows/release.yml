@@ -1964,6 +1964,19 @@ jobs:
           echo "Assets to upload:"
           find release-assets -type f | sort
 
+      - name: Detect prerelease
+        id: prerelease
+        shell: bash
+        run: |
+          VERSION="${{ needs.setup.outputs.version }}"
+          # Treat as prerelease if version contains a hyphen (e.g. 0.5.0-alpha.1)
+          if [[ "$VERSION" == *"-"* ]]; then
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "Detected prerelease version: $VERSION"
+          else
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # ── Require the primary macOS artifact (issue #3540) ──
       # This job's `if:` above (!cancelled()) now runs even when a Linux build
       # leg failed. That is intentional — see the job-level comment — but we
@@ -1972,7 +1985,12 @@ jobs:
       # every release must contain. If it is missing here, the macOS build
       # itself must have failed, so fail this job LOUDLY (red, clear error)
       # instead of silently creating an empty/partial release.
+      #
+      # #13797: this step and the next are stable only. For a pre-release,
+      # publish-prerelease.sh requires EVERY matrix file, names each missing one
+      # and keeps the built ones in a draft that a rerun continues.
       - name: Require primary macOS artifact
+        if: steps.prerelease.outputs.is_prerelease != 'true'
         run: |
           if ! find release-assets -type f -name '*-aarch64-apple-darwin.tar.gz' | grep -q .; then
             echo "::error::Primary macOS artifact (*-aarch64-apple-darwin.tar.gz) not found in release-assets/. The required macOS build leg must have failed — refusing to create an empty/partial release. See needs.build result and the aarch64-apple-darwin job log for the real failure."
@@ -2000,23 +2018,10 @@ jobs:
       # Placed BEFORE the git-cliff / softprops steps so nothing is created or
       # uploaded when it trips.
       - name: Require complete required-asset set (issue #2533 / #5682)
-        if: needs.release-completeness-audit.result != 'success'
+        if: steps.prerelease.outputs.is_prerelease != 'true' && needs.release-completeness-audit.result != 'success'
         run: |
           echo "::error::Release BLOCKED — the release completeness audit did not pass (result: ${{ needs.release-completeness-audit.result }}). At least one REQUIRED platform asset is missing, so publishing would create a permanently incomplete release (Immutable Releases are enabled on this repo — assets can never be added after the fact). See the 'Release completeness audit' job summary for the per-leg table naming the missing asset, then the corresponding build job log for the underlying failure."
           exit 1
-
-      - name: Detect prerelease
-        id: prerelease
-        shell: bash
-        run: |
-          VERSION="${{ needs.setup.outputs.version }}"
-          # Treat as prerelease if version contains a hyphen (e.g. 0.5.0-alpha.1)
-          if [[ "$VERSION" == *"-"* ]]; then
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "Detected prerelease version: $VERSION"
-          else
-            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
 
       # ── Release notes from the assembled per-crate CHANGELOG (issue #11452) ──
       # Why: this step used git-cliff with `--include-path crates/<crate>/**
@@ -2088,7 +2093,9 @@ jobs:
       # reads GitHub's own `.immutable` field directly off the release object
       # — the authoritative per-release signal, not an inference from repo
       # history — then NEVER deletes:
-      #   - No release exists: nothing to do; softprops creates fresh. OK.
+      #   - No release exists (HTTP 404): nothing to do; softprops creates fresh. OK.
+      #   - Any other failed or unreadable answer: FAIL THE JOB. An API error
+      #     is not a file count (#13797).
       #   - Release exists with >0 assets: already fine, leave untouched. OK.
       #   - Release exists, 0 assets, immutable=false: a genuinely mutable
       #     stale release (e.g. from before immutable releases was enabled on
@@ -2109,30 +2116,9 @@ jobs:
         if: steps.prerelease.outputs.is_prerelease != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.setup.outputs.tag }}
-        run: |
-          set -euo pipefail
-          RELEASE_INFO="$(gh api "repos/${{ github.repository }}/releases/tags/${TAG}" \
-            --jq '[(.assets | length), (.immutable // false)] | @tsv' 2>/dev/null || echo "")"
-          if [[ -z "$RELEASE_INFO" ]]; then
-            echo "No existing release for tag '${TAG}' — nothing to do; softprops will create it."
-            exit 0
-          fi
-
-          ASSET_COUNT="$(cut -f1 <<< "$RELEASE_INFO")"
-          IMMUTABLE="$(cut -f2 <<< "$RELEASE_INFO")"
-
-          if [[ "$ASSET_COUNT" != "0" ]]; then
-            echo "Existing release for '${TAG}' already has ${ASSET_COUNT} asset(s) attached — leaving it in place."
-            exit 0
-          fi
-
-          if [[ "$IMMUTABLE" == "true" ]]; then
-            echo "::error::Release '${TAG}' exists with 0 assets and is IMMUTABLE. GitHub permanently forbids adding assets to a published immutable release, and deleting it would permanently forfeit the tag name (any recreate attempt then fails at finalize with 'tag_name was used by an immutable release' — see github.blog/changelog 2025-10-28 'Immutable releases are now generally available', and GitHub Docs code-security/concepts/supply-chain-security/immutable-releases: 'If you delete the immutable release, you can delete the tag, but you cannot reuse the same tag name.'). There is NO safe automated repair for this tag. Cut a NEW version for this crate (a new tag) instead — do not delete or recreate this release. See #5455."
-            exit 1
-          fi
-
-          echo "Existing release for '${TAG}' has 0 assets but is NOT immutable — softprops's normal update path can attach assets to it in place; nothing to delete."
+        run: ./scripts/publish-prerelease.sh check-stable
 
       - name: Create / update GitHub Release and upload assets
         # #13797: stable only. For a stable version this action drafts, uploads,

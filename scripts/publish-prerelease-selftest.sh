@@ -26,16 +26,17 @@ mkdir -p "${WORK}/bin"
 cat > "${WORK}/bin/gh" <<'PY'
 #!/usr/bin/env python3
 """Stub `gh api`: releases live in $FAKE_STATE; $FAKE_FAULT names one fault."""
-import hashlib, json, os, re, sys
+import hashlib, json, os, re, subprocess, sys
 
 args = sys.argv[1:]
 assert args.pop(0) == "api", "stub knows only `gh api`"
-method, body_file, include, slurp, path = "GET", None, False, False, None
+method, body_file, include, slurp, jq, path = "GET", None, False, False, None, None
 while args:
     a = args.pop(0)
     if a == "--method": method = args.pop(0)
     elif a == "--input": body_file = args.pop(0)
-    elif a in ("--header", "--jq"): args.pop(0)
+    elif a == "--header": args.pop(0)
+    elif a == "--jq": jq = args.pop(0)
     elif a == "--include": include = True
     elif a == "--slurp": slurp = True
     elif a == "--paginate": pass
@@ -51,6 +52,9 @@ db["log"].append(f"{method} {short}")
 def answer(status, value):
     json.dump(db, open(os.environ["FAKE_STATE"], "w"))
     text = value if isinstance(value, str) else json.dumps([value] if slurp and status < 300 else value)
+    # Like gh: --jq filters a success only; an error body is printed as it is.
+    if jq and status < 300:
+        text = subprocess.run(["jq", "-r", jq], input=text, text=True, stdout=subprocess.PIPE).stdout.rstrip("\n")
     print((f"HTTP/2.0 {status} X\r\nContent-Type: application/json\r\n\r\n" if include else "") + text)
     if status >= 300:
         print(f"gh: error (HTTP {status})", file=sys.stderr)
@@ -67,6 +71,9 @@ if short.startswith("git/ref/tags/"):
     answer(404 if fault == "no-tag" else 200, {"ref": "x"})
 if short.startswith("releases/tags/"):
     if fault == "lookup-500": answer(500, {"message": "Server Error"})
+    if fault == "lookup-403": answer(403, {"message": "API rate limit exceeded"})
+    if fault == "lookup-down": sys.exit("error connecting to api.github.com")
+    if fault == "lookup-no-assets": answer(200, {"message": "ok"})
     if fault == "lookup-garbage": answer(200, "<html>")
     hit = next((r for r in rels if r["tag_name"] == short[14:] and not r["draft"]), None)
     answer(200, hit) if hit else answer(404, {"message": "Not Found", "status": "404"})
@@ -167,7 +174,10 @@ def run_job(version, fault="", releases=(), mutate=None, previous=None, check_on
     values = {
         "needs.setup.outputs.crate": "demo", "needs.setup.outputs.version": version,
         "needs.setup.outputs.tag": f"demo-v{version}", "github.repository": "o/r",
-        "github.token": "fake-token", "needs.release-completeness-audit.result": "success",
+        "github.token": "fake-token",
+        # The audit job's rule: only a missing required leg (the first two) fails it.
+        "needs.release-completeness-audit.result": "success" if all(
+            (box / f"release-assets/demo-{version}-{t}.tar.gz").exists() for t in TARGETS[:2]) else "failure",
         "needs.setup.outputs.matrix": json.dumps({"include": [
             {"crate": "demo", "version": version, "asset_suffix": t, "best_effort": t == TARGETS[2]} for t in TARGETS]}),
     }
@@ -200,8 +210,8 @@ def run_job(version, fault="", releases=(), mutate=None, previous=None, check_on
     for step in STEPS:
         if step["name"] in SKIP: continue
         if "if" in step:
-            left, op, right = re.fullmatch(r"(\S+) (==|!=) '(.*)'", step["if"]).groups()
-            if (values[left] == right) != (op == "=="): continue
+            terms = [re.fullmatch(r"(\S+) (==|!=) '(.*)'", t).groups() for t in step["if"].split(" && ")]
+            if not all((values[left] == right) == (op == "==") for left, op, right in terms): continue
         out += f"--- {step['name']}\n"
         if "uses" in step:
             assert step["uses"].startswith("softprops/action-gh-release@"), step["uses"]
@@ -280,8 +290,7 @@ for name, kw, want in [
     ("a release is published, 0 files", dict(releases=[release(5, False)]), "already published with 0 file"),
     ("a release is published, 1 file", dict(releases=[{**release(5, False), "assets": [{"id": 1, "name": darwin}]}]), "already published with 1 file"),
     ("two drafts exist", dict(releases=[release(5, True), release(6, True)]), "2 drafts exist"),
-    ("a best-effort matrix file was not built", dict(mutate=lambda d: (d / arm).unlink()), "differ from the build matrix"),
-    ("a file outside the matrix was built", dict(mutate=lambda d: (d / "x.tar.gz").write_text("x")), "differ from the build matrix"),
+    ("a file outside the matrix was built", dict(mutate=lambda d: (d / "x.tar.gz").write_text("x")), "not in the build matrix: x.tar.gz"),
 ]:
     code, out, st = run_job(RC, **kw)
     case(f"{name}: red, nothing written", code != 0 and quiet(st) and want in out, out, st)
@@ -290,6 +299,57 @@ code, out, st = run_job(RC, releases=[{**release(5, True), "assets": [
     {"id": 1, "name": "foreign.txt", "size": 1, "digest": None, "state": "uploaded"}]}])
 case("a foreign file in the draft: red, stays a draft",
      code != 0 and [x["draft"] for x in st["releases"]] == [True] and "unexpected file: foreign.txt" in out, out, st)
+
+# A missing file: red, every missing name in the error, the built files in one
+# draft, and a rerun with the file built completes that same draft.
+drop = lambda *names: lambda d: [(d / n).unlink() for n in names]
+every = [f"demo-{RC}-{t}.{ext}" for t in TARGETS for ext in ("tar.gz", "tar.gz.sha256")]
+for name, gone in [
+    ("a best-effort leg was not built", [arm, arm + ".sha256"]),
+    ("a required leg was not built", [f"demo-{RC}-{TARGETS[1]}.tar.gz", f"demo-{RC}-{TARGETS[1]}.tar.gz.sha256"]),
+    ("the macOS leg was not built", [darwin, darwin + ".sha256"]),
+    ("only one checksum is missing", [arm + ".sha256"]),
+    ("no leg was built", every),
+]:
+    code, out, st = run_job(RC, mutate=drop(*gone))
+    r = st["releases"]
+    error = next((l for l in out.splitlines() if l.startswith("::error::")), "")
+    drafted = len(r) == 1 and r[0]["draft"] and sorted(a["name"] for a in r[0]["assets"]) == sorted(set(every) - set(gone))
+    case(f"{name}: red, the built files are in one draft", code != 0 and drafted, out, st)
+    case(f"{name}: the error names exactly the missing files and the rerun",
+         [w for w in re.findall(r"demo-\S+?\.tar\.gz(?:\.sha256)?", error)] == sorted(gone)
+         and "a rerun of the failed job continues from it" in error, out, st)
+    if not drafted:
+        case(f"{name}: the rerun completes the same draft (no draft to continue)", False, out, st)
+        continue
+    code, out, still = run_job(RC, previous=json.loads(json.dumps(r)), mutate=drop(*gone))
+    case(f"{name}: a rerun that still misses it is red and keeps the same draft",
+         code != 0 and [(x["id"], x["draft"]) for x in still["releases"]] == [(r[0]["id"], True)] and quiet(still), out, still)
+    code, out, st = run_job(RC, previous=r)
+    r2 = st["releases"]
+    case(f"{name}: the rerun completes the same draft",
+         code == 0 and [x["id"] for x in r2] == [r[0]["id"]] and not r2[0]["draft"] and whole(r2[0])
+         and out.count("Already uploaded: ") == 6 - len(gone), out, st)
+
+# The stable check, run as the workflow runs it.
+stable = lambda files, immutable: {"id": 5, "tag_name": "demo-v2.0.0", "draft": False, "prerelease": False,
+                                   "immutable": immutable, "assets": [{"id": n, "name": f"f{n}"} for n in range(files)]}
+for fault, want in [("lookup-500", "HTTP '500'"), ("lookup-403", "HTTP '403'"), ("lookup-down", "HTTP 'none'"),
+                    ("lookup-garbage", "file count is unknown"), ("lookup-no-assets", "file count is unknown")]:
+    code, out, st = run_job("2.0.0", fault)
+    case(f"stable, {fault}: red, nothing written, clear error",
+         code != 0 and quiet(st) and "::error::" in out and want in out, out, st)
+for name, rel, red, want in [
+    ("404", [], False, "No existing release"),
+    ("3 files", [stable(3, True)], False, "already has 3 asset(s)"),
+    ("0 files, immutable", [stable(0, True)], True, "is IMMUTABLE"),
+    ("0 files, not immutable", [stable(0, False)], False, "NOT immutable"),
+]:
+    code, out, st = run_job("2.0.0", releases=rel, check_only=True)
+    case(f"stable, {name}: the check {'stops' if red else 'continues'}", (code != 0) == red and want in out, out, st)
+for leg in TARGETS[:2]:
+    code, out, st = run_job("2.0.0", mutate=drop(f"demo-2.0.0-{leg}.tar.gz"))
+    case(f"stable, {leg} was not built: red, nothing written", code != 0 and quiet(st), out, st)
 
 code, out, st = run_job("2.0.0")
 r = st["releases"]

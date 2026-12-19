@@ -367,11 +367,19 @@ A published GitHub release is immutable here: its files cannot be added or
 changed, and deleting it burns the tag name. A version with a `-` (for example
 `2.0.0-rc.2`) is published by `scripts/publish-prerelease.sh`, which drafts the
 release, uploads the files, compares them with the build matrix and publishes
-last. Every matrix leg must be there, best-effort legs included.
+last.
+
+🔴 **Every platform in the build matrix is required for a pre-release**, legs
+marked `best_effort` included. When a file was not built, the job uploads the
+others to the draft, fails, and names each missing file. A rerun of the failed
+job continues from that draft. A rerun of the `release` job alone builds
+nothing, so check that the failed build leg runs again too. If it does not, use
+"Re-run all jobs"; files that changed are replaced in the draft.
 
 | The `release` job | What exists | What to do |
 |---|---|---|
 | Green | The pre-release with all its files, not marked latest | Nothing |
+| Red, "Missing file(s), not built" | One draft with the built files | Fix the build leg, then rerun as described above |
 | Red, "stays unpublished" | One draft | Fix the cause, then use "Re-run failed jobs". The job continues from the draft |
 | Red, "Nothing was created" | No new release | Same |
 | Red, "already published" | An immutable release | Compare its files with the build matrix. If one is missing, cut a new version |
@@ -381,7 +389,10 @@ last. Every matrix leg must be there, best-effort legs included.
 Do not publish the draft by hand: that skips the comparison. A tag runs the
 workflow and the script from its own commit, so a fix here reaches only tags cut
 after it. A stable version still goes through `softprops/action-gh-release`,
-which drafts first as well.
+which drafts first as well. Before that, `publish-prerelease.sh check-stable`
+reads the release of the tag. A 404 means "no release yet" and the job goes on;
+any other failed or unreadable answer stops the job before anything is written,
+and a rerun repeats the check.
 
 ## Version-Parity Guard (issue #3366)
 
