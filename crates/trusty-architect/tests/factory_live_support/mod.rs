@@ -55,6 +55,16 @@ pub fn put_item(root: &Path, id: &str, session: &str) -> TestResult {
     Ok(())
 }
 
+/// `local/architect.json` with the owner label every cue needs.
+fn put_owner(root: &Path) -> TestResult {
+    fs::create_dir_all(root.join("local"))?;
+    fs::write(
+        root.join("local/architect.json"),
+        r#"{"owner_name": "Owner"}"#,
+    )?;
+    Ok(())
+}
+
 /// Writes `cutover.json` with `mode`.
 pub fn set_mode(root: &Path, mode: &str) -> TestResult {
     let path = Layout::new(root, root).cutover();
@@ -71,6 +81,7 @@ pub fn world(root: &Path, relay: &str) -> TestResult {
     fs::write(cfg.state(), r#"{"band": "open"}"#)?;
     fs::create_dir_all(root.join("scripts"))?;
     fs::write(root.join("scripts/relay.sh"), relay)?;
+    put_owner(root)?;
     set_mode(root, "live")?;
     put_item(root, "T05", "pm-beta")
 }

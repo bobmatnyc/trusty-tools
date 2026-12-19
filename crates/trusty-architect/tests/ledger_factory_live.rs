@@ -420,12 +420,14 @@ fn poll_job_passes_factory_autosend() -> TestResult {
     let env = [("FACTORY_AUTOSEND", "off"), ("SECRET_TOKEN", "nope")]
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .to_vec();
+    // A registry must hold a job; this one is not due at the first tick.
+    let job = sched_support::script("job1", "1h", "");
     let mut e = Engine::new(
         Layout::new(root, root),
         &clock,
         runner.clone(),
         env,
-        sched_support::reg_with("", r#""poll":{"every_s":60}"#),
+        sched_support::reg_with(&job, r#""poll":{"every_s":60}"#),
         SchedState::default(),
         root.join("scratch"),
     );

@@ -373,9 +373,10 @@ mod tests {
             let got = naming(&[w], &src.join("tasks/track"));
             assert_eq!(got, std::slice::from_ref(&live), "{w}");
         }
-        let users = naming(&["factory_live(live,"], &live);
+        // Split, so that this file does not hold the text it looks for.
+        let users = naming(&[concat!("factory_live", "(live,")], &live);
         assert_eq!(users, [steps.join("ledger_fleet.rs")]);
-        let makers = naming(&["FactoryLive::new("], &live);
+        let makers = naming(&[concat!("FactoryLive", "::new(")], &live);
         assert_eq!(makers, [steps.join("ledger_cycle.rs")]);
     }
 

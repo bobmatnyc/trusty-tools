@@ -177,6 +177,12 @@ fn factory_tap_in_shadow_writes_no_store_and_types_nothing() -> TestResult {
     let env = Env::new(&[])?;
     let root = env.root();
     put(root, "items", "T05", FACTORY_ITEM)?;
+    // #12301: without an owner label the live path refuses the cue, and the tap names none.
+    fs::create_dir_all(root.join("local"))?;
+    fs::write(
+        root.join("local/architect.json"),
+        r#"{"owner_name": "Owner"}"#,
+    )?;
     let mut cfg = env.config.clone();
     cfg.shadow = true;
     cfg.dry_run_state = Some(root.join("inbox/shadow-own/dry-run-state.json"));
@@ -253,6 +259,11 @@ fn live_cycle_never_reaches_the_factory_tap() -> TestResult {
     let root = env.root();
     put(root, "items", "T05", FACTORY_ITEM)?;
     let item = root.join("local/owner-queue/items/T05.json");
+    // An empty ledger, so that the reminder step does not fail beside it.
+    let ledger = root.join("local/il/.trusty-mpm/datg");
+    fs::create_dir_all(&ledger)?;
+    let empty = r#"{"code": "ar", "v": 1, "next": {}, "goals": [], "items": [], "tasks": []}"#;
+    fs::write(ledger.join("state.json"), empty)?;
     let tmux = ScriptedTmux::new().fallback("list-panes", "");
     let got = rust(&env, &env.config, &tmux, MON_0800)?;
     assert!(
