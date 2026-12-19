@@ -16,6 +16,11 @@
 //! confines the child before `exec`. It must:
 //! - allow writes only below `work_root` and `temp`, and to `/dev/null` and
 //!   `/dev/fd`;
+//! - not let the command remove, rename or replace `work_root` or `temp`
+//!   itself, since a later run on the same path would follow a link left there;
+//! - not let the command mount or unmount a file system;
+//! - pass no descriptor but the three standard streams to the command, because
+//!   a file that is already open can be written without permission;
 //! - confine every descendant;
 //! - keep the spawned pid as the shell's own, since the timeout kills that
 //!   pid's process group;
@@ -23,7 +28,7 @@
 //!   hook also refuses: the spawn then fails, and `BashTool` reports it as a
 //!   refusal;
 //! - not trust that `work_root` and `temp` still name the same directories: an
-//!   earlier command may have replaced either one with a link.
+//!   process outside the sandbox may have replaced either one with a link.
 //!
 //! Test: `bash::sandbox::tests`.
 
@@ -124,15 +129,20 @@ impl Sandbox {
 /// - A command can ask a service outside the sandbox to write for it.
 /// - On Linux, changing the permissions, ownership, attributes or timestamps of
 ///   files outside is not blocked.
-/// - A command that moves to its own session survives a timeout. It stays
-///   confined.
+/// - A hard link to an outside file that is already in the work root still
+///   writes to that file.
+/// - A work root of `/` or the home directory makes everything below it
+///   writable.
+/// - A background job, or a command that moves to its own session, can survive
+///   a timeout. It stays confined.
 ///
 /// Why: gives an agent a shell that cannot damage files outside its project.
 /// What: one value serves one run. `new` creates the run's temp directory,
 /// every command gets it as `TMPDIR`, and dropping the value removes it. A
 /// command that cannot be confined is refused and never starts; there is no
 /// unconfined fallback and no setting that changes the policy. Otherwise it
-/// behaves as [`BashTool`]. macOS uses `sandbox-exec`. Linux uses Landlock and
+/// behaves as [`BashTool`]. macOS uses `sandbox-exec`; tools that work with disk
+/// images or volumes, such as `hdiutil`, fail there. Linux uses Landlock and
 /// needs kernel 6.2 or newer with Landlock enabled. Other platforms refuse every
 /// command.
 /// Test: `bash::sandbox::tests`, such as
