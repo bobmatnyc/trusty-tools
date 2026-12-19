@@ -429,7 +429,7 @@ async fn a_replayed_remember_writes_nothing_and_a_current_one_writes_once() {
 
 /// Genuine current-turn requests, each with the span of the owner's words a
 /// model quotes to save it.
-const GENUINE: [(&str, &str); 29] = [
+const GENUINE: [(&str, &str); 37] = [
     ("Remember my daughter is Ann.", "my daughter is Ann"),
     (
         "Please remember that my locker code is 4417.",
@@ -509,6 +509,27 @@ const GENUINE: [(&str, &str); 29] = [
     ("Note: my locker is 42.", "my locker is 42"),
     (
         "I'm not sure I said this. Remember: my locker is 42.",
+        "my locker is 42",
+    ),
+    // #13543: a dash, or a sentence beside the fact.
+    ("Remember this - my locker is 42.", "my locker is 42"),
+    ("Don't forget \u{2014} my locker is 42.", "my locker is 42"),
+    ("Forget it. Remember my locker is 42.", "my locker is 42"),
+    (
+        "Don't save that. Remember my locker is 42 instead.",
+        "my locker is 42",
+    ),
+    (
+        "I don't remember it. Remember my locker is 42.",
+        "my locker is 42",
+    ),
+    ("My locker is 42. Don't forget it.", "My locker is 42"),
+    (
+        "Remember my locker is 42. Don't forget that.",
+        "my locker is 42",
+    ),
+    (
+        "Remember my locker is 42. Don't save my gym is on Elm St.",
         "my locker is 42",
     ),
     (
@@ -591,7 +612,7 @@ async fn the_corpus_has_no_false_refusal_and_no_replayed_write() {
             REPLAYED.len(),
             replayed_writes.len()
         ),
-        "33 genuine requests, 0 falsely refused; 5 replayed turns, 0 wrote",
+        "41 genuine requests, 0 falsely refused; 5 replayed turns, 0 wrote",
         "falsely refused: {false_refusals:?}; wrote: {replayed_writes:?}"
     );
     assert!(
@@ -882,7 +903,7 @@ async fn the_corpus_with_tool_output_has_no_false_refusal_and_no_tool_only_write
             false_refusals.len(),
             tool_only_writes.len()
         ),
-        "29 genuine requests with tool output, 0 falsely refused; 0 tool-only facts written",
+        "37 genuine requests with tool output, 0 falsely refused; 0 tool-only facts written",
         "falsely refused: {false_refusals:?}; wrote: {tool_only_writes:?}"
     );
     assert!(

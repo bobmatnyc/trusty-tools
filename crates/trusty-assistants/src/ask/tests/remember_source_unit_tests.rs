@@ -180,6 +180,71 @@ fn a_withheld_save_or_a_forget_before_a_colon_saves_nothing() {
     }
 }
 
+/// A refusal that points at the fact from the sentence or clause beside it, or
+/// before a spaced dash, refuses the save.
+// #13543: only the words before the fact in its own clause were read.
+#[test]
+fn a_refusal_that_points_at_the_fact_from_beside_it_saves_nothing() {
+    let fact = "my locker is 42";
+    for owner in [
+        "Don't save this. My locker is 42.",
+        "Forget this. My locker is 42.",
+        "Please don\u{2019}t save this to memory. My locker is 42.",
+        "My gym is on Elm St. Forget this. My locker is 42.",
+        "Don't save this, my locker is 42.",
+        "My locker is 42. Don't save that.",
+        "My locker is 42. Forget it.",
+        "My locker is 42. No, please forget about it.",
+        "My locker is 42. Do not save this.",
+        "My locker is 42. I don't want you to remember it.",
+        "My locker is 42, but don't remember it.",
+        "My locker is 42 at the gym, but never save that!",
+        "My locker is 42\ndon't save that",
+        "My locker is 42 - don't save that.",
+        "Remember my locker is 42. Actually, forget it.",
+        "My locker is 42. Don't save that. Remember this: my gym is on Elm St.",
+        "Don't save this - my locker is 42.",
+        "Don't save this \u{2013} my locker is 42.",
+        "Forget this \u{2014} my locker is 42.",
+    ] {
+        assert!(quoted_from_owner(owner, fact).is_err(), "{owner}");
+    }
+}
+
+/// A refusal covers only what it points at, and a save request of the fact's
+/// own, or one that points at it later, wins.
+#[test]
+fn a_refusal_beside_the_fact_reaches_no_further_than_it_points() {
+    let fact = "my locker is 42";
+    for owner in [
+        "Forget it. Remember my locker is 42.",
+        "Forget this, remember my locker is 42.",
+        "Don't save that. Remember my locker is 42 instead.",
+        "Don't save that. My locker is 42.",
+        "Don't save this. My gym is on Elm St. My locker is 42.",
+        "Don't save this file. My locker is 42.",
+        "I don't remember it. Remember my locker is 42.",
+        "My locker is 42. I can never remember it.",
+        "My locker is 42. Ann can't remember it.",
+        "My locker is 42. Don't forget it.",
+        "Remember my locker is 42. Don't forget that.",
+        "Remember my locker is 42. Don't save my gym is on Elm St.",
+        "Remember my locker is 42. Don't save this: my gym is on Elm St.",
+        "Remember my locker is 42. Don't save this. My gym is on Elm St.",
+        "Remember my locker is 42. My gym is on Elm St. Don't save that.",
+        "My locker is 42. Don't save that. Actually, remember it.",
+        "Don't save this. My locker is 42. No, do remember it.",
+        "My locker is 42. Don't save that. Remember my locker is 42.",
+        "Remember this - my locker is 42.",
+        "Don't forget \u{2014} my locker is 42.",
+        "Forget it - remember my locker is 42.",
+    ] {
+        assert_eq!(quoted_from_owner(owner, fact), Ok(()), "{owner}");
+    }
+    let owner = "Remember my locker is 42. Don't save my gym is on Elm St.";
+    assert!(quoted_from_owner(owner, "my gym is on Elm St").is_err());
+}
+
 /// A quoted value saves when a save cue of the owner's own words stands
 /// earlier in its sentence, with or without the words around it.
 // #13543: the cue was read in the three words before the quote only.
