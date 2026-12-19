@@ -655,14 +655,14 @@ async fn tick_never_resumes_a_supervisor_record() {
     }
 }
 
-/// A sweep leaves a stopped `tcode` or `tcode-micro` session alone and resumes
-/// the Claude Code session beside them, whatever the stop cause (#13775).
+/// A sweep leaves a stopped `tcode-micro` session alone and resumes the `tcode`
+/// and Claude Code sessions beside it, whatever the stop cause (#13775).
 ///
-/// Why: `tcode run-task` is one-shot, so each automatic relaunch after a
-/// finished run would pay for the task again.
+/// Why: a micro run is one-shot, so each automatic relaunch after a finished
+/// run would pay for the task again. Plain `tcode` keeps its automatic resume.
 /// Test: this function IS the test.
 #[tokio::test]
-async fn a_sweep_resumes_claude_code_but_never_tcode() {
+async fn a_sweep_resumes_tcode_but_never_tcode_micro() {
     use crate::runtime::RuntimeKind;
     for cause in [None, Some(StopCause::Unexpected)] {
         let dir = TempDir::new().unwrap();
@@ -671,8 +671,8 @@ async fn a_sweep_resumes_claude_code_but_never_tcode() {
         let mgr = make_manager(&dir, tmux.clone()).await;
         let ids = seed_sessions(&mgr, 3, ManagedSessionState::Stopped, &ws).await;
         let runtimes = [
-            RuntimeKind::Tcode,
             RuntimeKind::TcodeMicro,
+            RuntimeKind::Tcode,
             RuntimeKind::ClaudeCode,
         ];
         for (id, runtime) in ids.iter().zip(runtimes) {
@@ -685,14 +685,21 @@ async fn a_sweep_resumes_claude_code_but_never_tcode() {
 
         let report = resume_sweep(&mgr, &resume_cfg()).await;
 
-        assert_eq!(report.resumed, vec![ids[2].to_string()], "{cause:?}");
+        // The sweep visits records in no promised order.
+        let mut resumed = report.resumed.clone();
+        resumed.sort();
+        let mut expected = vec![ids[1].to_string(), ids[2].to_string()];
+        expected.sort();
+        assert_eq!(resumed, expected, "{cause:?}");
         assert_eq!(report.resume_failures, 0, "{cause:?}");
-        assert_eq!(*tmux.create_calls.lock().unwrap(), 1, "{cause:?}");
-        for id in &ids[..2] {
-            let left = mgr.get(id).await.expect("record");
-            assert_eq!(left.state, ManagedSessionState::Stopped, "{cause:?}");
-            assert_eq!(left.stop_cause, cause, "the record was rewritten");
+        assert_eq!(*tmux.create_calls.lock().unwrap(), 2, "{cause:?}");
+        for id in &ids[1..] {
+            let back = mgr.get(id).await.expect("record");
+            assert_eq!(back.state, ManagedSessionState::Active, "{cause:?}");
         }
+        let micro = mgr.get(&ids[0]).await.expect("record");
+        assert_eq!(micro.state, ManagedSessionState::Stopped, "{cause:?}");
+        assert_eq!(micro.stop_cause, cause, "the record was rewritten");
     }
 }
 

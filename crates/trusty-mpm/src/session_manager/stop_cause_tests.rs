@@ -143,17 +143,18 @@ fn only_a_stop_nobody_asked_for_is_auto_resumable() {
     }
 }
 
-/// Only a stopped Claude Code session may be auto-resumed (#13775).
+/// A stopped session may be auto-resumed on every runtime but `tcode-micro`
+/// (#13775).
 ///
-/// Why: `tcode run-task` ends when its task ends, so relaunching a stopped run
-/// pays for the same task again.
+/// Why: a micro run ends when its task ends, so relaunching it pays for the
+/// same task again. Plain `tcode` must behave as it did before micro existed.
 /// Test: this function IS the test.
 #[test]
-fn only_claude_code_is_auto_resumable() {
+fn every_runtime_but_tcode_micro_is_auto_resumable() {
     let ws = hermetic_temp_dir();
     for (runtime, expected) in [
         (RuntimeKind::ClaudeCode, true),
-        (RuntimeKind::Tcode, false),
+        (RuntimeKind::Tcode, true),
         (RuntimeKind::TcodeMicro, false),
     ] {
         for cause in [None, Some(StopCause::Unexpected)] {
@@ -398,18 +399,17 @@ async fn boot_reconcile_still_auto_resumes_a_session_lost_with_the_daemon() {
     );
 }
 
-/// Boot reconciliation relaunches a lost Claude Code session and never a lost
-/// `tcode` one (#13775).
+/// Boot reconciliation relaunches a lost Claude Code or `tcode` session and
+/// never a lost `tcode-micro` one (#13775).
 ///
 /// Why: with a relauncher installed, boot reconcile resumes inline instead of
-/// handing over to the sweep, so it needs its own proof. Claude Code is the
-/// control.
+/// handing over to the sweep, so it needs its own proof.
 /// Test: this function IS the test.
 #[tokio::test]
-async fn boot_reconcile_relaunches_claude_code_but_never_tcode() {
+async fn boot_reconcile_relaunches_tcode_but_never_tcode_micro() {
     for (runtime, relaunches) in [
         (RuntimeKind::ClaudeCode, 1),
-        (RuntimeKind::Tcode, 0),
+        (RuntimeKind::Tcode, 1),
         (RuntimeKind::TcodeMicro, 0),
     ] {
         let ws = hermetic_temp_dir();

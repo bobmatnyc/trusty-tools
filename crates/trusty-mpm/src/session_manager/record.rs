@@ -708,11 +708,11 @@ impl SessionRecord {
     /// single place both paths ask the question, so the two cannot drift.
     /// What: `true` only for a `Stopped` record whose stop was not
     /// [`StopCause::Deliberate`] and which is not a leaked test adoption
-    /// ([`Self::is_leaked_test_adoption`], #6116), on the Claude Code runtime:
-    /// `tcode run-task` ends when its task ends, so a stopped `tcode` or
-    /// `tcode-micro` session is no sign of a crash, and a relaunch would pay for
-    /// the task again (#13775). Every other state is `false`, including
-    /// `Errored` — neither caller relaunches those today, and this predicate
+    /// ([`Self::is_leaked_test_adoption`], #6116), on any runtime but
+    /// `tcode-micro`: a micro run ends when its task ends, so a stopped one is
+    /// no sign of a crash, and a relaunch would pay for the task again (#13775).
+    /// Plain `tcode` ends the same way and is still relaunched. Every other
+    /// state is `false`, including `Errored` — neither caller relaunches those today, and this predicate
     /// answers "may an automatic path relaunch it", not "may it be resumed":
     /// an operator's own `tm session resume` is unaffected by this and still
     /// revives a deliberately-stopped session.
@@ -727,9 +727,10 @@ impl SessionRecord {
     /// `boot_reconcile_never_requeues_a_deliberately_stopped_session` in
     /// `stop_cause_tests.rs`; the #8942 protected-kind clause by
     /// `tick_never_resumes_a_supervisor_record` in `supervisor::tests`; the
-    /// #13775 runtime clause by `only_claude_code_is_auto_resumable` and
-    /// `boot_reconcile_relaunches_claude_code_but_never_tcode` in
-    /// `stop_cause_tests.rs` and `a_sweep_resumes_claude_code_but_never_tcode`
+    /// #13775 runtime clause by
+    /// `every_runtime_but_tcode_micro_is_auto_resumable` and
+    /// `boot_reconcile_relaunches_tcode_but_never_tcode_micro` in
+    /// `stop_cause_tests.rs` and `a_sweep_resumes_tcode_but_never_tcode_micro`
     /// in `supervisor::tests`.
     pub fn is_auto_resumable(&self) -> bool {
         matches!(self.state, ManagedSessionState::Stopped)
@@ -749,9 +750,9 @@ impl SessionRecord {
             && !self.is_leaked_test_adoption()
             // #8942: the Architect is relaunched only by `tm fleet init`.
             && !self.kind.is_protected()
-            // #13775: `tcode run-task` is one-shot; a stopped run may be a
-            // finished one.
-            && matches!(self.runtime, crate::runtime::RuntimeKind::ClaudeCode)
+            // #13775: a micro run is one-shot; a stopped one may be finished.
+            // Plain `tcode` keeps its automatic resume.
+            && !matches!(self.runtime, crate::runtime::RuntimeKind::TcodeMicro)
     }
 
     /// The operator-facing reason auto-resume is parked, if it is (#6568).
