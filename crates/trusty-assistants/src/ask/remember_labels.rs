@@ -10,8 +10,8 @@
 //! A sentence cannot pass; this is a shape bound, not a vocabulary.
 //! [`check_replaces`] accepts an id only when an in-turn read returned its row
 //! (`memory_list`, or the memory server's list or recall) and the row is the
-//! save's own slot (same `fact_key`) or the owner typed the row's whole text
-//! in this message. A listing alone proves neither.
+//! save's own slot (same `fact_key`) or the owner typed the row's whole text,
+//! as whole words, in this message. A listing alone proves neither.
 //! Test: `super::tests::remember_source_tests::bounded_labels_must_not_carry_stale_facts`,
 //! `super::tests::remember_source_tests::a_replace_must_not_delete_a_drawer_that_is_merely_listed`.
 
@@ -99,7 +99,8 @@ struct Row {
 /// a read that was not recorded or does not parse, and a row related by
 /// neither rule refuse, so the turn's end deletes nothing the owner did not
 /// point at.
-/// Test: `super::tests::remember_source_tests::a_replace_must_not_delete_a_drawer_that_is_merely_listed`.
+/// Test: `super::tests::remember_source_tests::a_replace_must_not_delete_a_drawer_that_is_merely_listed`,
+/// `super::tests::remember_source_unit_tests::a_row_inside_a_longer_word_is_not_typed_by_the_owner`.
 pub(super) fn check_replaces(
     args: &Value,
     owner: &str,
@@ -122,14 +123,37 @@ pub(super) fn check_replaces(
             .find(|row| row.id == id)
             .ok_or_else(|| format!("replaces id `{id}` was not returned by a read this turn"))?;
         let same_slot = slot.is_some() && row.fact_key.as_deref() == slot;
-        let quoted = !row.content.is_empty() && owner.contains(&row.content);
-        if !(same_slot || quoted) {
+        if !(same_slot || typed_whole(&owner, &row.content)) {
             return Err(format!(
                 "replaces id `{id}` is neither the save's slot nor typed by the owner"
             ));
         }
     }
     Ok(())
+}
+
+/// Whether the folded `owner` message holds the folded `row` as whole words.
+///
+/// What: a letter or digit directly beside the row, or beyond one punctuation
+/// mark, makes it part of a longer word (`42` in `4.42` or `42-b`). #13543:
+/// this allows a delete, so a doubtful edge is no match.
+/// Test: `super::tests::remember_source_unit_tests::a_row_inside_a_longer_word_is_not_typed_by_the_owner`.
+fn typed_whole(owner: &str, row: &str) -> bool {
+    !row.is_empty()
+        && owner.match_indices(row).any(|(at, _)| {
+            let before = owner.get(..at).unwrap_or_default();
+            let after = owner.get(at + row.len()..).unwrap_or_default();
+            !joined(before.chars().rev()) && !joined(after.chars())
+        })
+}
+
+/// Whether the characters `next` to a match, nearest first, carry its word on.
+fn joined(mut next: impl Iterator<Item = char>) -> bool {
+    match next.next() {
+        Some(c) if c.is_alphanumeric() => true,
+        Some(c) if !c.is_whitespace() => next.next().is_some_and(char::is_alphanumeric),
+        _ => false,
+    }
 }
 
 /// Whether `name` is a read whose rows may name a drawer: the own palace's
