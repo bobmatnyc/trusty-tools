@@ -205,8 +205,8 @@ fn a_live_taint_denies_an_unread_destination_to_every_session_13033() {
     let mut missed = Vec::new();
     for command in [
         "echo x > \"${D:?}\"",
-        "D=/tmp/x; echo x > \"${D:?}/a.part\"",
-        "D=/tmp/x; echo x > \"${D:-x}/a.part\"",
+        "D=/no-such-13033/x; echo x > \"${D:?}/a.part\"",
+        "D=/no-such-13033/x; echo x > \"${D:-x}/a.part\"",
         "cp a.txt \"${D:?}/\"",
         "D=${X:-x}; echo x > \"$D\"",
         "D=${X:-x}; echo x > \"$D/a.part\"",
@@ -222,7 +222,7 @@ fn a_live_taint_denies_an_unread_destination_to_every_session_13033() {
     }
     assert!(missed.is_empty(), "{missed:#?}");
     for env in [&envs[0], &envs[2]] {
-        let command = "D=/tmp/x; echo x > \"$D/a.part\"";
+        let command = "D=/no-such-13033/x; echo x > \"$D/a.part\"";
         assert_eq!(bash(&fx, env, command), None, "{command}");
     }
 }
