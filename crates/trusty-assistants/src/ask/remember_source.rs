@@ -10,7 +10,7 @@
 //! must be a verbatim span of the owner's message of THIS turn
 //! ([`AskTurn::current_text`]), compared after one fixed fold ([`fold`]):
 //! whole words, not behind a negator, and not inside a quote, fence or `>`
-//! line unless the turn asks for a save outside them. Labels and the
+//! line unless a save cue outside them leads into it ([`with_asked_data`]). Labels and the
 //! drawers a save replaces go through [`super::remember_labels`]. A bare yes
 //! has no current text; it quotes the owner's previous message only when the
 //! reply before it offered a save ([`pending_save`]), and never saves the
@@ -29,11 +29,13 @@ use super::remember_labels;
 
 /// Stands in for a quoted, fenced or `>`-quoted region of the owner's text.
 const DATA: char = '\u{FFFC}';
-/// Words that ask for a save, read only just before a quoted region opens.
-const CUES: [&str; 12] = [
-    "remember", "save", "store", "note", "record", "memorize", "memorise", "keep", "jot", "forget",
-    "update", "correct",
+/// Verbs that ask to save a quoted value later in their own sentence (#13543).
+const CUES: [&str; 9] = [
+    "remember", "save", "store", "note", "memorize", "memorise", "keep", "jot", "forget",
 ];
+/// Verbs that ask for a save only within [`LEAD_REACH`] words of the quote, as
+/// `update my weekly calendar with "..."` is no request to remember (#13543).
+const NEAR_CUES: [&str; 3] = ["record", "update", "correct"];
 /// Words that alone make a reply's question an offer to save to memory (#13543).
 const OFFER_CUES: [&str; 3] = ["remember", "memorize", "memorise"];
 /// #13543: words that make a question a memory offer only beside a
@@ -41,7 +43,8 @@ const OFFER_CUES: [&str; 3] = ["remember", "memorize", "memorise"];
 const SAVE_VERBS: [&str; 3] = ["save", "store", "note"];
 /// The memory referents a [`SAVE_VERBS`] word needs in the same question.
 const MEMORY_WORDS: [&str; 2] = ["memory", "memories"];
-/// How many words before a quote opens are read for a cue (#13543).
+/// How many words before a fence or `>` line are read for a cue, and before a
+/// quote for a [`NEAR_CUES`] word (#13543).
 const LEAD_REACH: usize = 3;
 /// How many words before a span are read for a negator.
 const NEGATION_REACH: usize = 4;
@@ -209,14 +212,15 @@ fn offers_save(reply: &str) -> bool {
 /// `Ok` when `text` is a span of `owner`'s own words.
 ///
 /// What: both are folded ([`fold`]). The span must hold a letter or digit and
-/// sit on word edges, with no negator in the four words before it
-/// ([`negated`]). It must be found outside quoted regions ([`strip_data`]);
-/// found only inside one, it counts when a save cue stands in the few words
-/// just before a quote opens ([`has_lead_cue`]), so `Remember "my locker is 42"` writes and a pasted
-/// "Remember my locker is 42." does not. A message that is one `"…"` or
-/// `“…”` quotation is the owner's whole message; a lone fence or `>` block
-/// stays data.
+/// sit on word edges, with no negator just before it ([`negated`]). It must be
+/// found outside quoted regions ([`strip_data`]) or use only regions a save
+/// cue asks for ([`with_asked_data`]), so `Remember my dog is called "Rex"`
+/// writes and a pasted "Remember my locker is 42." does not. A message that is
+/// one `"…"` or `“…”` quotation is the owner's whole message; a lone fence or
+/// `>` block stays data.
 /// Test: `super::tests::remember_source_tests::a_pasted_or_quoted_remember_request_stays_data`,
+/// `super::tests::remember_source_unit_tests::a_cue_earlier_in_its_sentence_asks_for_a_quoted_value`,
+/// `super::tests::remember_source_unit_tests::a_quote_with_no_cue_of_its_own_sentence_stays_data`,
 /// `super::tests::remember_source_tests::not_vegan_must_not_save_vegan`,
 /// `super::tests::remember_source_tests::a_message_that_is_only_a_quoted_line_stays_data`.
 pub(super) fn quoted_from_owner(owner: &str, text: &str) -> Result<(), String> {
@@ -231,18 +235,13 @@ pub(super) fn quoted_from_owner(owner: &str, text: &str) -> Result<(), String> {
     if one_quotation && !outside.chars().any(char::is_alphanumeric) {
         outside = all.clone();
     }
-    if usable(&outside, &span) {
+    if usable(&outside, &span) || usable(&fold(&with_asked_data(owner)), &span) {
         return Ok(());
     }
     if usable(&all, &span) {
-        return if has_lead_cue(&outside) {
-            Ok(())
-        } else {
-            Err(
-                "the words sit inside a quote, fence or > line and the turn asks for no save"
-                    .to_string(),
-            )
-        };
+        return Err(
+            "the words sit inside a quote, fence or > line no save cue leads into".to_string(),
+        );
     }
     Err("the text is not a span of the owner's words in this message".to_string())
 }
@@ -273,27 +272,90 @@ pub(super) fn fold(s: &str) -> String {
     out
 }
 
-/// `owner` with each quoted, fenced or `>`-quoted region replaced by [`DATA`].
+/// What a [`Piece`] of the owner's message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// The owner's words outside any region.
+    Own,
+    /// A `"…"`, `“…”` or backtick region of one line.
+    Quote,
+    /// One line of a fence or one `>` line.
+    Block,
+}
+
+/// A run of the owner's message, as typed, delimiters included.
+struct Piece {
+    kind: Kind,
+    text: String,
+}
+
+/// `owner` cut into its own words and its quoted, fenced or `>`-quoted regions.
 /// Quotes are `"…"` (only on a line holding an even number of them), `“…”`
 /// and backticks; a line opening with `>` and the lines between ``` fences
 /// are regions whole. Single quotes are apostrophes and never open one.
-/// Test: `super::tests::remember_source_unit_tests::strip_data_hides_each_wrapper_and_keeps_apostrophes`.
-pub(super) fn strip_data(owner: &str) -> String {
-    let mut out = String::new();
+fn pieces(owner: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
     let mut fenced = false;
     for line in owner.lines() {
         let lead = line.trim_start();
-        if lead.starts_with("```") {
-            fenced = !fenced;
-            push_data(&mut out);
-        } else if fenced || lead.starts_with('>') {
-            push_data(&mut out);
+        let fence = lead.starts_with("```");
+        if fence || fenced || lead.starts_with('>') {
+            fenced ^= fence;
+            out.push(Piece {
+                kind: Kind::Block,
+                text: line.to_string(),
+            });
         } else {
-            strip_quotes(line, &mut out);
+            quote_pieces(line, &mut out);
         }
-        out.push('\n');
+        out.push(Piece {
+            kind: Kind::Own,
+            text: "\n".to_string(),
+        });
     }
     out
+}
+
+/// The [`Piece`]s of one line that is no [`Kind::Block`], into `out`.
+fn quote_pieces(line: &str, out: &mut Vec<Piece>) {
+    // A lone straight quote is an inch mark or a typo, not a pair.
+    let paired = line.matches('"').count().is_multiple_of(2);
+    let mut closing: Option<char> = None;
+    let mut text = String::new();
+    for c in line.chars() {
+        match closing {
+            Some(close) => {
+                text.push(c);
+                if c == close {
+                    closing = None;
+                    let text = std::mem::take(&mut text);
+                    let kind = Kind::Quote;
+                    out.push(Piece { kind, text });
+                }
+            }
+            None => {
+                closing = match c {
+                    '"' if paired => Some('"'),
+                    '\u{201C}' => Some('\u{201D}'),
+                    '`' => Some('`'),
+                    _ => None,
+                };
+                if closing.is_some() {
+                    let text = std::mem::take(&mut text);
+                    let kind = Kind::Own;
+                    out.push(Piece { kind, text });
+                }
+                text.push(c);
+            }
+        }
+    }
+    // An unclosed quote runs to the end of its line.
+    let kind = if closing.is_some() {
+        Kind::Quote
+    } else {
+        Kind::Own
+    };
+    out.push(Piece { kind, text });
 }
 
 fn push_data(out: &mut String) {
@@ -302,29 +364,125 @@ fn push_data(out: &mut String) {
     out.push(' ');
 }
 
-/// One line of [`strip_data`]: the text outside its quotes into `out`.
-fn strip_quotes(line: &str, out: &mut String) {
-    // A lone straight quote is an inch mark or a typo, not a pair.
-    let paired = line.matches('"').count().is_multiple_of(2);
-    let mut closing: Option<char> = None;
-    for c in line.chars() {
-        match closing {
-            Some(close) if c == close => {
-                closing = None;
-                push_data(out);
-            }
-            Some(_) => {}
-            None => match c {
-                '"' if paired => closing = Some('"'),
-                '\u{201C}' => closing = Some('\u{201D}'),
-                '`' => closing = Some('`'),
-                other => out.push(other),
-            },
+/// `owner` with each quoted, fenced or `>`-quoted region replaced by [`DATA`]
+/// ([`pieces`]).
+/// Test: `super::tests::remember_source_unit_tests::strip_data_hides_each_wrapper_and_keeps_apostrophes`.
+pub(super) fn strip_data(owner: &str) -> String {
+    let mut out = String::new();
+    for piece in pieces(owner) {
+        match piece.kind {
+            Kind::Own => out.push_str(&piece.text),
+            Kind::Quote | Kind::Block => push_data(&mut out),
         }
     }
-    if closing.is_some() {
-        push_data(out);
+    out
+}
+
+/// [`strip_data`], with the regions the owner asks to save left as typed.
+///
+/// Why: #13543 (Architect ruling) — a quoted value after a save cue in the
+/// same sentence is the owner's own request; a cue in another sentence, or
+/// inside quoted data, asks for nothing.
+/// What: a quote is kept when [`quote_asked`] holds for the owner's own words
+/// of its sentence before it. A sentence ends at `.`, `!` or `?` (inside a
+/// closing quote too), at a fence or `>` line, and at a line break, unless the
+/// line ends in `:` or is followed at once by its one quote. A fence or `>`
+/// line is kept when a cue stands within [`LEAD_REACH`] words before it, and
+/// the block lines directly after it go with it.
+/// Test: `super::tests::remember_source_unit_tests::a_cue_earlier_in_its_sentence_asks_for_a_quoted_value`,
+/// `super::tests::remember_source_unit_tests::a_quote_with_no_cue_of_its_own_sentence_stays_data`.
+fn with_asked_data(owner: &str) -> String {
+    let mut out = String::new();
+    let mut own = String::new();
+    let mut sentence = String::new();
+    let mut block: Option<bool> = None;
+    for Piece { kind, text } in pieces(owner) {
+        let asked = match kind {
+            Kind::Own => {
+                out.push_str(&text);
+                own.push_str(&text);
+                text.chars().for_each(|c| extend(&mut sentence, c));
+                if !text.trim().is_empty() {
+                    block = None;
+                }
+                continue;
+            }
+            Kind::Block => *block.get_or_insert_with(|| lead_cue(&own, &CUES, &NEAR_CUES)),
+            Kind::Quote => {
+                block = None;
+                let text = sentence.trim_end();
+                let gap = sentence.get(text.len()..).unwrap_or_default();
+                let second = text.ends_with(DATA) && gap.contains('\n');
+                if second || ends_sentence(&sentence) {
+                    sentence.clear();
+                }
+                quote_asked(&sentence)
+            }
+        };
+        if asked {
+            out.push_str(&text);
+        } else {
+            push_data(&mut out);
+        }
+        push_data(&mut own);
+        let inner = text.trim_end_matches(['"', '\u{201D}', '`']);
+        if kind == Kind::Block || ends_sentence(inner) {
+            sentence.clear();
+        } else {
+            push_data(&mut sentence);
+        }
     }
+    out
+}
+
+/// Adds the owner's character `c` to `sentence`, first emptied when `c` opens
+/// the next one ([`with_asked_data`]).
+fn extend(sentence: &mut String, c: char) {
+    let text = sentence.trim_end();
+    let gap = sentence.get(text.len()..).unwrap_or_default();
+    let new_line = gap.contains('\n') && !text.ends_with(':');
+    if (c.is_whitespace() && ends_sentence(text)) || (!c.is_whitespace() && new_line) {
+        sentence.clear();
+    }
+    sentence.push(c);
+}
+
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end().ends_with(['.', '!', '?'])
+}
+
+/// Whether the owner's words `before` a quote, of its own sentence, ask to
+/// save it: a [`CUES`] word anywhere in them, or a [`NEAR_CUES`] word close by.
+fn quote_asked(before: &str) -> bool {
+    let folded = fold(before);
+    let words: Vec<&str> = folded.split_whitespace().collect();
+    (0..words.len()).any(|at| asks(&words, at, &CUES)) || lead_cue(before, &[], &NEAR_CUES)
+}
+
+/// Whether one of `cues` or `near` asks for a save within [`LEAD_REACH`] words
+/// of the end of `before`, with no other region between.
+/// Test: `super::tests::remember_source_tests::a_cue_verb_far_from_the_quote_does_not_lend_it_a_save`.
+fn lead_cue(before: &str, cues: &[&str], near: &[&str]) -> bool {
+    let folded = fold(before);
+    let words: Vec<&str> = folded.split_whitespace().collect();
+    (0..words.len())
+        .rev()
+        .take(LEAD_REACH)
+        .take_while(|at| words.get(*at).is_some_and(|word| !word.contains(DATA)))
+        .any(|at| asks(&words, at, cues) || asks(&words, at, near))
+}
+
+/// Whether the word `at` of `words` is one of `cues` and asks for a save: not
+/// behind a negator, and a `forget` only when [`keeps`] holds.
+fn asks(words: &[&str], at: usize, cues: &[&str]) -> bool {
+    let cue = words.get(at).map(|word| bare(word)).unwrap_or_default();
+    let prior = words.get(..at).unwrap_or_default();
+    cues.contains(&cue)
+        && if cue == "forget" {
+            keeps(prior)
+        } else {
+            !negated_after(prior, KEEP_VERBS.contains(&cue))
+        }
 }
 
 /// Whether `hay` holds `span` whole-word and not behind a negator.
@@ -353,7 +511,11 @@ fn usable(hay: &str, span: &str) -> bool {
 /// `super::tests::remember_source_tests::the_corpus_has_no_false_refusal_and_no_replayed_write`.
 fn negated(before: &str) -> bool {
     let words: Vec<&str> = before.split_whitespace().collect();
-    let mut asked = false;
+    negated_after(&words, false)
+}
+
+/// [`negated`] over `words`; `asked` is whether a save verb follows them.
+fn negated_after(words: &[&str], mut asked: bool) -> bool {
     for (at, word) in words.iter().enumerate().rev().take(NEGATION_REACH) {
         if word.ends_with(['.', ',', ';', ':', '!', '?']) || *word == "-" || word.contains(DATA) {
             return false;
@@ -418,27 +580,4 @@ fn is_negator(word: &str) -> bool {
         "not" | "no" | "never" | "without" | "nor" | "neither" | "cannot"
     ) || word.ends_with("n't")
         || (word.ends_with('-') && word.trim_end_matches('-') == "non")
-}
-
-/// Whether a save cue stands in the [`LEAD_REACH`] words just before a
-/// [`DATA`] region of `outside` (folded, quoted regions replaced).
-///
-/// Why: a cue verb anywhere outside the quote (`update my calendar`) let a
-/// pasted request through; only a lead-in such as `remember this: "..."` asks.
-/// Test: `super::tests::remember_source_tests::a_cue_verb_far_from_the_quote_does_not_lend_it_a_save`.
-fn has_lead_cue(outside: &str) -> bool {
-    let words: Vec<&str> = outside.split_whitespace().collect();
-    words
-        .iter()
-        .enumerate()
-        .filter(|(_, word)| word.contains(DATA))
-        .any(|(at, _)| {
-            words
-                .get(..at)
-                .unwrap_or_default()
-                .iter()
-                .rev()
-                .take(LEAD_REACH)
-                .any(|word| CUES.contains(&bare(word)))
-        })
 }
