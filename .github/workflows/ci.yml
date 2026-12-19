@@ -1451,13 +1451,13 @@ jobs:
       - name: cargo test --workspace --no-run (build phase)
         if: needs.changes.outputs.docs_only != 'true'
         timeout-minutes: 30
-        # #13742: several rustc processes of up to 7 GB on a 16 GB runner.
-        env:
-          CARGO_BUILD_JOBS: "3"
         run: |
           # #13742: temporary measurement, remove after 14 days of main runs with no lost runner.
-          # Logs memory, swap, disk and the top process every 15 s; never affects the build.
-          s() { echo "[build-sampler #13742] $(date -u +%T) $(free -m | awk '/^Mem:/{u=$3;a=$7} /^Swap:/{w=$3} END{printf "used=%sMB avail=%sMB swap=%sMB",u,a,w}') disk_free=$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR==2{print $4}')MB top=$(ps -eo rss=,comm= --sort=-rss | awk 'NR==1{r=$1;$1="";printf "%s %dMB",substr($0,2),r/1024}')"; }
+          # The cause of the lost runners is not proven. Every 15 s this logs memory, swap, disk,
+          # the top process by RSS and the crate name of the largest rustc by RSS. It never
+          # affects the build. Only the value of --crate-name is printed, never the command line.
+          r() { ps -eo rss=,args= | awk '{n=split($2,p,"/"); if(p[n]!="rustc")next; if(!f||$1+0>m){f=1;m=$1+0;c="";for(i=3;i<=NF;i++){if($i=="--crate-name"){c=$(i+1);break} if(index($i,"--crate-name=")==1){c=substr($i,14);break}}}} END{if(!f){print "rustc=none";exit} if(c!~/^[A-Za-z0-9_-]+$/)c="unknown"; printf "rustc=%s %dMB",c,m/1024}'; }
+          s() { echo "[build-sampler #13742] $(date -u +%T) $(free -m | awk '/^Mem:/{u=$3;a=$7} /^Swap:/{w=$3} END{printf "used=%sMB avail=%sMB swap=%sMB",u,a,w}') disk_free=$(df -Pm "$GITHUB_WORKSPACE" | awk 'NR==2{print $4}')MB top=$(ps -eo rss=,comm= --sort=-rss | awk 'NR==1{r=$1;$1="";printf "%s %dMB",substr($0,2),r/1024}') $(r)"; }
           (set +e +o pipefail; trap 'kill $t 2>/dev/null; exit 0' TERM; echo "[build-sampler #13742] $(date -u +%T) $(free -m | awk '/^Mem:/{m=$2} /^Swap:/{w=$2} END{printf "total=%sMB swap_total=%sMB",m,w}')" 2>/dev/null; while :; do s 2>/dev/null; sleep 15 & t=$!; wait $t; done) &
           sp=$!
           trap 'kill $sp 2>/dev/null || :; wait $sp 2>/dev/null || :' EXIT
