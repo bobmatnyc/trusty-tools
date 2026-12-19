@@ -76,7 +76,7 @@ fn one_cycle(
 
 /// All ten steps run in Rust in `STEPS` order, the shadow tap is one of them,
 /// and neither a live nor a shadow cycle starts the ledger script: run live,
-/// it would type factory cues next to the Rust step. Red on d377b0ad16.
+/// it would type factory cues next to the Rust step.
 #[test]
 fn every_step_runs_once_in_rust() -> TestResult {
     assert_eq!(RUST_STEPS, STEPS);
