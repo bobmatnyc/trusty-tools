@@ -19,6 +19,7 @@ use std::path::Path;
 use trusty_common::claude_config::{mcp_server_entry, patch_mcp_server};
 
 use super::report::EnsureOutcome;
+use crate::commands::stable_set::{default_scope_with, is_on_host, stable_set, StableMember};
 
 /// The project-local Claude Code MCP config file name.
 ///
@@ -51,7 +52,8 @@ struct McpMember {
 /// and exactly how they are launched (matches the repo's live config).
 /// What: search (`serve`), memory (`serve --stdio`), review (`serve --stdio`),
 /// mpm (`serve --stdio`). trusty-analyze and tga are not MCP stdio servers and
-/// are intentionally absent.
+/// are intentionally absent. #13770: [`members_in_scope`] drops the review row
+/// on a host without its binary.
 /// Test: `tests::mcp_members_table`.
 fn mcp_members() -> Vec<McpMember> {
     vec![
@@ -129,10 +131,37 @@ pub fn patch_all() -> Vec<EnsureOutcome> {
 /// What: upserts each member into `root.join(MCP_FILE)`.
 /// Test: `root_install_tail_writes_no_mcp_json` (verify_tail_tests).
 pub fn patch_all_in(root: &Path) -> Vec<EnsureOutcome> {
+    patch_all_in_with(root, is_on_host)
+}
+
+/// [`patch_all_in`] with the presence test injected (#13770).
+///
+/// Why: `ensure` added a `trusty-review` entry on a host without the binary,
+/// so Claude Code was told to launch a server that is not there.
+/// What: upserts each row of [`members_in_scope`] into `root.join(MCP_FILE)`.
+/// Test: `tests::an_absent_opt_in_member_gets_no_mcp_entry_13770`.
+fn patch_all_in_with(root: &Path, present: impl Fn(&StableMember) -> bool) -> Vec<EnsureOutcome> {
     let path = root.join(MCP_FILE);
-    mcp_members()
+    members_in_scope(present)
         .iter()
         .map(|m| ensure_member(&path, m))
+        .collect()
+}
+
+/// The [`mcp_members`] rows whose stable-set member is in the bare scope.
+///
+/// Why (#13770): this table has no link to `StableMember`, so the opt-in skip
+/// joins on the key. It reads [`default_scope_with`], the rule every bare-scope
+/// site uses, not a second copy of it.
+/// What: keeps a row iff its `key` is the crate name of a member
+/// [`default_scope_with`] keeps. Every key names a stable-set crate.
+/// Test: `tests::every_mcp_key_is_a_stable_set_crate_13770`,
+/// `tests::an_absent_opt_in_member_gets_no_mcp_entry_13770`.
+fn members_in_scope(present: impl Fn(&StableMember) -> bool) -> Vec<McpMember> {
+    let scope = default_scope_with(stable_set(), present);
+    mcp_members()
+        .into_iter()
+        .filter(|row| scope.iter().any(|s| s.crate_name == row.key))
         .collect()
 }
 
@@ -165,5 +194,70 @@ mod tests {
         let mpm = &members[3];
         assert_eq!(mpm.command, "tm");
         assert_eq!(mpm.args, &["serve", "--stdio"]);
+    }
+
+    /// Why (#13770): the opt-in skip joins this table to the stable set by
+    /// key. A key that names no stable-set crate would be dropped by
+    /// [`members_in_scope`] on every host, and an opt-in member with no row
+    /// here would make the skip a no-op.
+    /// What: every row's key is a stable-set crate name, every opt-in
+    /// stable-set member has a row, and with every binary present no row is
+    /// dropped.
+    /// Test: This is the test.
+    #[test]
+    fn every_mcp_key_is_a_stable_set_crate_13770() {
+        let set = stable_set();
+        for row in mcp_members() {
+            assert!(
+                set.iter().any(|s| s.crate_name == row.key),
+                "{} is not a stable-set crate",
+                row.key
+            );
+        }
+        for opt_in in set.iter().filter(|s| s.is_opt_in()) {
+            assert!(
+                mcp_members().iter().any(|row| row.key == opt_in.crate_name),
+                "{} has no MCP row",
+                opt_in.crate_name
+            );
+        }
+        assert_eq!(members_in_scope(|_| true).len(), mcp_members().len());
+    }
+
+    /// Why (#13770): `tctl ensure` wrote a `trusty-review` entry on a host
+    /// without the binary.
+    /// What: patches a temp project with review absent: the file holds every
+    /// other key and no `trusty-review`; with review present it holds all four.
+    /// Test: This is the test.
+    #[test]
+    fn an_absent_opt_in_member_gets_no_mcp_entry_13770() {
+        let keys = |present: fn(&StableMember) -> bool| -> Vec<String> {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let outcomes = patch_all_in_with(dir.path(), present);
+            assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+            let text = std::fs::read_to_string(dir.path().join(MCP_FILE)).expect("read");
+            let v: serde_json::Value = serde_json::from_str(&text).expect("json");
+            let mut keys: Vec<String> = v["mcpServers"]
+                .as_object()
+                .expect("mcpServers")
+                .keys()
+                .cloned()
+                .collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(
+            keys(|m| !m.is_opt_in()),
+            vec!["trusty-memory", "trusty-mpm", "trusty-search"]
+        );
+        assert_eq!(
+            keys(|_| true),
+            vec![
+                "trusty-memory",
+                "trusty-mpm",
+                "trusty-review",
+                "trusty-search"
+            ]
+        );
     }
 }
