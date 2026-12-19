@@ -10,8 +10,9 @@
 //! must be a verbatim span of the owner's message of THIS turn
 //! ([`AskTurn::current_text`]), compared after one fixed fold ([`fold`]):
 //! whole words, not behind a negator, and not inside a quote, fence or `>`
-//! line unless a save cue outside them leads into it ([`with_asked_data`]). Labels and the
-//! drawers a save replaces go through [`super::remember_labels`]. A bare yes
+//! line unless a save cue outside them leads into it ([`with_asked_data`]).
+//! Labels and the drawers a save replaces go through
+//! [`super::remember_labels`]. A bare yes
 //! has no current text; it quotes the owner's previous message only when the
 //! reply before it offered a save ([`pending_save`]), and never saves the
 //! yes. No current text and no pending save, a missing `text` or a `context`

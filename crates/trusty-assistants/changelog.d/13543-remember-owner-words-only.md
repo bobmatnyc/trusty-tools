@@ -10,7 +10,8 @@ Fixed
   not a lost save. `context` is gone from the ask-side save schema; `fact_key`,
   `tags` and `room` must be short single-token labels; and a `replaces` id must
   come from a read in the same turn and be the save's own slot or a text the
-  owner typed, so a drawer that was merely listed is never deleted.
+  owner typed in full, as whole words, so a drawer that was merely listed is
+  never deleted.
   A message that is only a fenced block or `>` lines is data too; only a
   message that is one `"…"` quotation counts as the owner's words.
   A bare approval (`yes`, `y`, `ok`, `okay`, `approve`, `approved` or `sure`,
@@ -24,5 +25,8 @@ Fixed
   offer whose fact only a tool result held saves nothing, and the refusal tells
   the model to ask the owner to restate it. With no save pending, a bare
   `yes` saves nothing and the refusal tells the model to ask the owner to restate
-  the fact. A quoted request saves only when a save cue stands just before the
-  quote.
+  the fact. A quoted value saves when a save cue stands earlier in the same
+  sentence (`Remember my wifi password is "xyz"`); a cue in another sentence or
+  inside the quote does not ask for it. A fence or `>` line still needs the cue
+  just before it. `Don't let me forget X` and `I don't want to forget X` save X;
+  `forget X` and `I don't want you to remember X` do not.
