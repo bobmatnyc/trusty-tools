@@ -79,7 +79,13 @@ pub static RULES: [Rule; 56] = [
     filter(
         "get_window_state",
         "AX tree of a scoped pid, no screenshot",
-        &[pid_in_scope, no_screenshot, no_paths],
+        // #13168: `diff` is checked here; the driver ignores keys it does not know.
+        &[
+            pid_in_scope,
+            no_screenshot,
+            no_paths,
+            crate::ax_diff::diff_arg,
+        ],
     ),
     // #13167: the broker enforces the predicate schema; the driver does not.
     filter(
