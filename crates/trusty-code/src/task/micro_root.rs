@@ -145,11 +145,11 @@ fn account_home() -> Result<PathBuf, String> {
 mod tests {
     use super::*;
 
-    /// A temp directory with `up/home/project`, and its resolved path.
+    /// A temp directory with `project` inside `up/home`, and its resolved path.
     fn tree() -> (tempfile::TempDir, PathBuf) {
         let owner = tempfile::tempdir().expect("temp dir");
         let base = owner.path().canonicalize().expect("resolve the temp dir");
-        std::fs::create_dir_all(base.join("up/home/project")).expect("create a home");
+        std::fs::create_dir_all(base.join("up/home").join("project")).expect("create a home");
         (owner, base)
     }
 

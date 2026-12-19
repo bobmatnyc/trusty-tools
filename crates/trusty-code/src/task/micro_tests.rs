@@ -791,14 +791,14 @@ const CHILD_ENV: &str = "TCODE_TEST_MICRO_HOME_CHILD";
 /// returns that `HOME`.
 ///
 /// Why: the variable belongs to the whole process, so changing it here would
-/// reach other tests. The directory holds `up/home/project` and a plain `file`.
+/// reach other tests. The directory holds `project` inside `up/home` and a plain `file`.
 fn child_home(test: &str, home: &str) -> Option<PathBuf> {
     if std::env::var_os(CHILD_ENV).is_some() {
         return std::env::var_os("HOME").map(PathBuf::from);
     }
     let owner = tempfile::tempdir().expect("temp dir");
     let base = owner.path().canonicalize().expect("resolve the temp dir");
-    std::fs::create_dir_all(base.join("up/home/project")).expect("create a home");
+    std::fs::create_dir_all(base.join("up/home").join("project")).expect("create a home");
     std::fs::write(base.join("file"), "").expect("write a file");
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args(["--exact", &format!("task::micro_tests::{test}")])
