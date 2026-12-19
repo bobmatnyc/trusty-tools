@@ -99,7 +99,7 @@ pub(crate) fn box_line(capture: &str) -> String {
     format!("{state} | {shown}")
 }
 
-/// One session's pane: `=<s>` for `has-session`, `=<s>:` for the rest.
+/// One session's pane: [`ExactTarget::session`] for `has-session`, `=<s>:` for the rest.
 pub(crate) struct Pane<'a> {
     tmux: &'a dyn RcTmux,
     session: ExactTarget,
@@ -207,6 +207,31 @@ mod tests {
         assert_eq!(box_line("no prompt\n"), "no-prompt |");
         let long = format!("❯ {}\n", "é".repeat(150));
         assert_eq!(box_line(&long), format!("typed | {}", "é".repeat(100)));
+    }
+
+    /// Records every call's argv; every call answers exit 0.
+    struct Recorder(std::cell::RefCell<Vec<String>>);
+
+    impl RcTmux for Recorder {
+        fn tmux(&self, _via: Via, args: &[&str]) -> Result<(i32, Vec<u8>), RcError> {
+            self.0.borrow_mut().push(args.join(" "));
+            Ok((0, Vec::new()))
+        }
+    }
+
+    /// #13643: `Pane::new` (rc, `session::fleet`, `session::self_clear`)
+    /// probes a dotted fleet name as `=<name>:`, the form tmux 3.7 reads as
+    /// that session; a name that prefixes it stays the exact `=<name>`.
+    #[test]
+    fn pane_has_session_targets_a_dotted_name_exactly_13643() -> Result<(), RcError> {
+        let rec = Recorder(std::cell::RefCell::new(Vec::new()));
+        assert!(Pane::new(&rec, "tm-x.y").has_session()?);
+        assert!(Pane::new(&rec, "tm-x").has_session()?);
+        assert_eq!(
+            *rec.0.borrow(),
+            ["has-session -t =tm-x.y:", "has-session -t =tm-x"]
+        );
+        Ok(())
     }
 
     #[test]
