@@ -14,7 +14,7 @@ use super::memory_write_tests::home;
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::memory_write::quote_only;
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
-use crate::ask::remember_labels::check_labels;
+use crate::ask::remember_labels::{check_labels, check_replaces};
 use crate::ask::remember_source::{check, fold, pending_save, quoted_from_owner, strip_data};
 use crate::ask::turn_log::TURN_LOG_FILE;
 use crate::assistants::home::STORES_DIR;
@@ -227,6 +227,42 @@ fn label_shapes_pass_short_tokens_and_refuse_sentences() {
     ];
     for args in refused {
         assert!(check_labels(&args).is_err(), "{args}");
+    }
+}
+
+/// Whether `owner` lets a save replace a listed drawer whose text is `row`.
+fn may_replace(owner: &str, row: &str) -> bool {
+    let rows = json!({"result": {"drawers": [{"drawer_id": "d-1", "content": row}]}});
+    let read = ToolCallRecord {
+        name: "memory_list".to_string(),
+        server: "builtin".to_string(),
+        ok: true,
+        text: rows.to_string(),
+    };
+    check_replaces(&json!({"replaces": ["d-1"]}), owner, &[read]).is_ok()
+}
+
+/// A listed row counts as typed by the owner only as whole words: `tea` in
+/// "steak" and `42` in "4.42" name no drawer to delete.
+// #13543: the delete path compared a substring.
+#[test]
+fn a_row_inside_a_longer_word_is_not_typed_by_the_owner() {
+    for (owner, row) in [
+        ("Remember my steak order is rare.", "tea"),
+        ("Remember I like teatime.", "tea"),
+        ("Remember my code is 1423.", "42"),
+        ("Remember my time was 4.42 minutes.", "42"),
+        ("Remember my room is 42-B.", "42"),
+        ("Remember my steak order is rare.", ""),
+    ] {
+        assert!(!may_replace(owner, row), "{owner} / {row}");
+    }
+    for (owner, row) in [
+        ("I said tea. Remember I like coffee.", "tea"),
+        ("It was \"42\", remember it is 43.", "42"),
+        ("Not steak but tea", "Tea"),
+    ] {
+        assert!(may_replace(owner, row), "{owner} / {row}");
     }
 }
 
