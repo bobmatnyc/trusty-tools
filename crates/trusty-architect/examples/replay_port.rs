@@ -83,6 +83,9 @@ mod selftest;
 #[path = "replay_port/tasks_w3d.rs"]
 mod tasks_w3d;
 
+#[path = "replay_port/test_support/serve.rs"]
+mod test_support;
+
 use drivers::{
     architect_config, dashboard_schema, ids36_driver, il_timeline, out, technical_level,
 };

@@ -489,8 +489,8 @@ trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-r
 - The poller check follows `local/meta/cutover.json`: `fleet-poll.py` while
   the marker is absent or `shadow`, the `trusty-architect-sched` daemon once
   it is `live`.
-- `python3` runs two parts that stay Python: `scripts/ilio.py` (the il-block
-  apply) and `scripts/ledger_spec_check.py`.
+- `python3` runs two parts that stay Python, both in the Architect's own
+  checkout: `ilio.py` (the il-block apply) and `ledger_spec_check.py`.
 - No poller step starts it yet.
 
 ## Dashboard sync (`ilsync`, `trusty-architect-il-jobs il-dashboard-sync`)

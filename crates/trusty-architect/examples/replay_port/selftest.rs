@@ -12,8 +12,7 @@
 //! Test: `runtime_selftest_recordings_replay_clean_against_the_port`.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -25,6 +24,7 @@ use trusty_architect::{Clock, FakeClock, il, ilsync};
 
 use super::drivers::out;
 use super::tasks_w3d::build_db;
+use super::test_support::serve;
 
 /// The made-up ledger code of the recordings (`PREFIX` in `shim.py`).
 const PREFIX: &str = "zq-";
@@ -38,32 +38,6 @@ struct Case {
     exec: Vec<String>,
     #[serde(default)]
     http: Option<BTreeMap<String, String>>,
-}
-
-/// The driver's `serve`: each request path gets its raw reply; with no
-/// replies, the address of a port just closed.
-fn serve(replies: Option<BTreeMap<String, String>>) -> std::io::Result<SocketAddr> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))?;
-    let addr = listener.local_addr()?;
-    if let Some(replies) = replies {
-        std::thread::spawn(move || {
-            for mut conn in listener.incoming().flatten() {
-                let (mut head, mut buf) = (Vec::new(), [0_u8; 4096]);
-                while !head.ends_with(b"\r\n\r\n") {
-                    match conn.read(&mut buf) {
-                        Ok(n) if n > 0 => head.extend_from_slice(&buf[..n]),
-                        _ => break,
-                    }
-                }
-                let head = String::from_utf8_lossy(&head);
-                let path = head.split_whitespace().nth(1).unwrap_or_default();
-                if let Some(reply) = replies.get(path) {
-                    let _ = conn.write_all(reply.as_bytes());
-                }
-            }
-        });
-    }
-    Ok(addr)
 }
 
 /// Builds what `case.json` names; returns the dashboard's address.
