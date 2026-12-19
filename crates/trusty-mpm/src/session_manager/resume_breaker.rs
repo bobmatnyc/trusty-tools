@@ -514,7 +514,8 @@ impl super::SessionManager {
     /// adapter path and the same post-send verification the interactive resume
     /// uses; a relaunch that produces no verified runtime demotes the record to
     /// `Errored` and fails the call, so `Active` after this function means a
-    /// runtime was SEEN.
+    /// runtime was SEEN — for Claude Code; a `tcode` launch is not observed
+    /// (#13775).
     pub async fn resume_auto(
         &self,
         id: &ManagedSessionId,

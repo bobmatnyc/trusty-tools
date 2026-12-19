@@ -91,6 +91,8 @@ pub(crate) mod residency;
 // #6497: the explicit ownership transfer for a dead owner's worktree.
 pub mod adopt_worktree;
 pub mod rename;
+// #13775: a `tcode-micro` request never reconnects to another runtime.
+mod reconnect_runtime;
 // #8942: `tm fleet init` registers the Architect's sessions.
 pub mod architect;
 mod resume_error;

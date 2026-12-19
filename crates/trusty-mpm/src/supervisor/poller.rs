@@ -26,6 +26,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::activity::cache::{ActivityState, ActivityVerdict};
 use crate::activity::monitor::{ActivityMonitor, LlmClassifier};
+use crate::runtime::RuntimeKind;
 use crate::session_manager::manager::ManagedError;
 use crate::session_manager::{ManagedSessionState, SessionManager, SessionRecord};
 
@@ -112,10 +113,15 @@ async fn resume_one(
     };
     match outcome {
         Ok(_) => {
+            // #13775: the post-launch check observes only Claude Code.
+            let launch = match record.runtime {
+                RuntimeKind::ClaudeCode => "launch verified",
+                RuntimeKind::Tcode | RuntimeKind::TcodeMicro => "runtime start not observed",
+            };
             info!(
                 id = %record.id,
                 name = %record.tmux_name,
-                "auto-resume: resumed stopped session; launch verified"
+                "auto-resume: resumed stopped session; {launch}"
             );
             report.resumed.push(record.id.to_string());
         }

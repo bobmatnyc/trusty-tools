@@ -22,7 +22,8 @@
 //!
 //! The manager never marks a record `Active` and walks away: `resume_auto`
 //! demotes it to `Errored` when the relaunch does not produce a verified
-//! runtime, so `Active` means a runtime was seen.
+//! runtime, so `Active` means a runtime was seen. The `tcode` runtimes are the
+//! exception: their launch line was sent and nothing was observed (#13775).
 //!
 //! Test: `crates/trusty-mpm/src/session_manager/relaunch_tests.rs`.
 

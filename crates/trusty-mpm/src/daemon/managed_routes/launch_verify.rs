@@ -34,6 +34,10 @@
 //! `TM_MANAGED_SESSION_ID`. Reporting the failure is safe at any budget;
 //! recovering from it is not.
 //!
+//! **Claude Code only (#13775).** The probe looks for a `claude` process, and a
+//! `tcode` run can end before the first probe, so `record_launch_outcome` gives
+//! no verdict on the `tcode` runtimes: neither started nor failed.
+//!
 //! Test: `verify_launch_reports_running_when_the_runtime_comes_up`,
 //! `verify_launch_reports_not_started_when_the_pane_stays_bare`,
 //! `verify_launch_is_unverifiable_without_an_observable_session`,
@@ -304,7 +308,9 @@ pub(crate) async fn record_resume_outcome_in(
 ///
 /// Test: `not_delivered_and_ran_and_failed_are_worded_apart`,
 /// `an_undelivered_launch_is_reported_as_not_delivered`,
-/// `an_undelivered_launch_is_not_interrupted_while_the_runtime_may_come_up`.
+/// `an_undelivered_launch_is_not_interrupted_while_the_runtime_may_come_up`,
+/// `a_tcode_launch_is_never_failed_for_a_missing_claude_process` (#13775: a
+/// `tcode` record is logged as unobserved and not changed).
 async fn record_launch_outcome(
     mgr: &crate::session_manager::SessionManager,
     tmux: &dyn ManagedTmuxDriver,
@@ -312,6 +318,16 @@ async fn record_launch_outcome(
     workspace: Option<&std::path::Path>,
     spec_dir: Option<&std::path::Path>,
 ) -> Option<String> {
+    // #13775: the probe below sees only `claude`; see the module docs.
+    if record.runtime != crate::runtime::RuntimeKind::ClaudeCode {
+        tracing::info!(
+            id = %record.id,
+            name = %record.tmux_name,
+            runtime = record.runtime.as_str(),
+            "managed session launch line sent; whether the runtime started was not observed"
+        );
+        return None;
+    }
     let outcome = verify_launch(
         tmux,
         &record.tmux_name,
