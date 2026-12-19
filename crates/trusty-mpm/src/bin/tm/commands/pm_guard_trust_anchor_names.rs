@@ -53,7 +53,8 @@ impl Anchors {
     pub(super) fn could_be(&self, spelling: &str) -> bool {
         // #9815 (ruling (b)): the question table matches its own names only.
         if let Some(names) = &self.table_names {
-            return could_name_table(names, spelling);
+            // #13033: a required variable alone is any text to this rule.
+            return ends_in_required(spelling) || could_name_table(names, spelling);
         }
         let name = spelling.trim_end_matches('/');
         let name = name.rsplit('/').next().unwrap_or(name);
@@ -108,7 +109,8 @@ impl Anchors {
         if self.table_names.is_some() {
             return self.could_be(spelling);
         }
-        let toks = tokens(spelling.trim_end_matches('/'));
+        // #13033: the presence and taint rules read only a plain variable.
+        let toks = read_tokens(spelling.trim_end_matches('/'), self.plain_only);
         let segments: Vec<&[Tok]> = toks
             .split(|t| *t == Tok::Slash)
             .filter(|seg| !seg.is_empty())
@@ -223,6 +225,20 @@ pub(super) fn could_name_table(names: &[String], spelling: &str) -> bool {
     }
 }
 
+/// Whether `spelling`'s final component is one `${NAME:?}` or `${NAME?}`
+/// (#13033), its message included.
+/// Test: `the_architect_is_denied_targets_that_could_name_the_table`.
+fn ends_in_required(spelling: &str) -> bool {
+    let spelling = spelling.trim_end_matches('/');
+    spelling.match_indices("${").any(|(at, open)| {
+        let text = &spelling[at + open.len()..];
+        (at == 0 || spelling[..at].ends_with('/'))
+            && braced_param(text).is_some_and(|p| {
+                p.default.is_none() && p.len == text.len() && p.len > p.name.len() + 1
+            })
+    })
+}
+
 /// `toks` with each literal folded as APFS compares names (#10107).
 fn fold_tokens(toks: &[Tok]) -> Vec<Tok> {
     toks.iter()
@@ -252,10 +268,17 @@ pub(super) enum Tok {
     Var,
 }
 
+/// [`read_tokens`] with every [`braced_param`] form read as its variable.
+pub(super) fn tokens(word: &str) -> Vec<Tok> {
+    read_tokens(word, false)
+}
+
 /// Split `word` into [`Tok`]s. A `/` inside `${...}`, `$(...)`, backticks or
 /// a `{...}` brace is part of that expansion. An unterminated one runs to the
-/// end of the word.
-pub(super) fn tokens(word: &str) -> Vec<Tok> {
+/// end of the word. #13033: with `plain_only`, only `$NAME` and `${NAME}` are
+/// a variable; every other `${…}` is any text.
+/// Test: `an_unread_destination_needs_a_grant_13033`.
+fn read_tokens(word: &str, plain_only: bool) -> Vec<Tok> {
     let chars: Vec<char> = word.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -290,7 +313,8 @@ pub(super) fn tokens(word: &str) -> Vec<Tok> {
                     // #13033: `${NAME:?}` and `${NAME:-word}` read as `NAME`;
                     // the default word is a reading of its own (`assigned_dest.rs`).
                     let rest: String = chars[i + 1..].iter().collect();
-                    let plain = braced_param(&rest).is_some();
+                    let plain = braced_param(&rest)
+                        .is_some_and(|p| !plain_only || p.len == p.name.len() + 1);
                     i = end;
                     if plain { Tok::Var } else { Tok::Many }
                 }
