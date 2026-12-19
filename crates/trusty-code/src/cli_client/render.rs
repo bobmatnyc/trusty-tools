@@ -485,6 +485,19 @@ mod tests {
         assert!(out.contains(total), "{out}");
     }
 
+    /// #13793: a run whose every model call failed did run, so its totals are
+    /// shown.
+    #[test]
+    fn render_transcript_human_shows_a_run_without_a_reply() {
+        let usage = serde_json::json!({"prompt_tokens": 0, "completion_tokens": 0,
+            "cache_read_tokens": 0, "cache_creation_tokens": 0});
+        let record = serde_json::json!({"session_id": "s-1", "turns": [], "usage": usage,
+            "cost_usd": null, "mode": "micro", "compaction_events": 0, "tokens_unknown": true});
+        let record: TranscriptRecord = serde_json::from_value(record).expect("a record");
+        let out = render_transcript_human(&record);
+        assert!(out.contains("total: unknown prompt"), "{out}");
+    }
+
     #[test]
     fn render_transcript_human_handles_never_run_session() {
         let record = TranscriptRecord {
