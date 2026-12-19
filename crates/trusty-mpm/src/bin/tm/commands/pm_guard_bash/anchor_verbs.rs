@@ -17,7 +17,8 @@
 //! directories, each `rm`/`rmdir`/`unlink` operand ([`AnchorWrite::Delete`],
 //! #8454), each `truncate` operand ([`AnchorWrite::File`], #8433), each
 //! `chmod`/`chown`/`chgrp` operand ([`AnchorWrite::Delete`], #11463), and a
-//! `cd`/`pushd`/`popd` ([`AnchorWrite::DirChange`]), after
+//! `cd`/`pushd`/`popd` ([`AnchorWrite::DirChange`]) or a wrapper's directory
+//! option ([`AnchorWrite::ProgramDir`]), after
 //! which the caller cannot place a relative path. A verb segment that will not
 //! tokenize, and a Q2 write run by `xargs` (which appends operands the guard
 //! never sees), is an [`UnplaceableWrite`]; the one exception is `xargs cp -t
@@ -80,6 +81,10 @@ pub(crate) enum AnchorWrite {
     /// entries of its literal parent.
     Delete(String),
 }
+
+// The directory `env -C` or `sudo -D` runs its program in.
+#[path = "program_dir.rs"]
+mod program_dir;
 
 /// A verb segment the guard could not lex (#8878).
 const UNLEXABLE_VERB: UnplaceableWrite =
@@ -145,6 +150,11 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
         .into_iter()
         .map(AnchorWrite::File)
         .collect();
+    // Read whatever the program is, so a wrapped shell string is placed too.
+    if let Ok(argv) = tokenize(&split_heredoc_bodies(segment).0) {
+        let dirs = program_dir::program_dirs(&argv).into_iter();
+        out.extend(dirs.map(|dir| AnchorWrite::ProgramDir(dir.into_iter().collect())));
+    }
     let Some((argv, at)) = program_argv(segment)? else {
         return Ok(out);
     };
