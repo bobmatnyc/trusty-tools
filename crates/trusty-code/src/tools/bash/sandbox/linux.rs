@@ -10,6 +10,10 @@
 //! change with the `landlock` crate. Those are device `ioctl` (ABI 5) and
 //! connecting to a Unix socket by path (ABI 9); neither opens a file for writing.
 //!
+//! Removing or renaming a directory needs a right on its parent. So a command
+//! can replace neither the work root nor the temp directory, unless the system
+//! temp directory is inside the work root. Landlock itself denies mounting.
+//!
 //! Landlock also sets `no_new_privs`, so `sudo` and other setuid programs gain
 //! nothing.
 //! Test: `bash::sandbox::tests::confined`.
@@ -72,8 +76,9 @@ impl Writable {
 /// `sh -c <script>` that restricts itself before `exec`; see `sandbox` for the
 /// contract.
 ///
-/// What: builds the ruleset here, in the parent. The child only enforces it.
-/// An error there makes the spawn fail, so the shell never starts.
+/// What: builds the ruleset here, in the parent. The child only limits its
+/// descriptors and enforces the ruleset. An error there makes the spawn fail,
+/// so the shell never starts.
 /// Test: `a_kernel_without_landlock_refuses_the_command`,
 /// `a_failure_after_the_fork_refuses_the_command`.
 pub(super) async fn shell_command(
@@ -87,11 +92,45 @@ pub(super) async fn shell_command(
     })?);
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(script);
-    // SAFETY: `enforce` is async-signal-safe; see its doc comment.
+    // SAFETY: both functions are async-signal-safe; see their doc comments.
     unsafe {
-        cmd.pre_exec(move || enforce(ruleset.take()));
+        cmd.pre_exec(move || {
+            close_descriptors_on_exec()?;
+            enforce(ruleset.take())
+        });
     }
     Ok(cmd)
+}
+
+/// Marks every descriptor above standard error close-on-exec.
+///
+/// Why: Landlock does not restrict writes to a file that is already open, and
+/// the process that started this one may have left some open.
+/// What: marks, not closes: one of them reports a failing `exec` to the parent,
+/// and another is the ruleset, which `enforce` still needs. The flag exists
+/// since Linux 5.11, older than the Landlock this backend needs. Where the call
+/// is missing or blocked, the spawn fails.
+///
+/// This runs between `fork` and `exec`: it makes one system call, and its error
+/// holds a plain `errno`.
+/// Test: `the_shell_receives_only_the_standard_streams`,
+/// `a_failure_to_limit_descriptors_refuses_the_command`.
+fn close_descriptors_on_exec() -> io::Result<()> {
+    let (first, last): (libc::c_uint, libc::c_uint) = (3, libc::c_uint::MAX);
+    // SAFETY: `close_range` takes three integers and touches no memory.
+    let done = unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            first,
+            last,
+            libc::CLOSE_RANGE_CLOEXEC,
+        )
+    };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// Restricts the calling thread, which is the forked child's only one.

@@ -121,13 +121,20 @@ async fn platform_without_a_backend_refuses_every_command() {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod confined {
+    use std::fs::File;
     use std::net::TcpListener;
+    use std::os::fd::AsRawFd;
     use std::process::Command;
     use std::time::Instant;
 
     use super::*;
 
     impl Layout {
+        /// The same commands without a sandbox: the control for an attack.
+        fn plain(&self) -> BashTool {
+            BashTool::new(Some(self.work.clone()), Duration::from_secs(60))
+        }
+
         fn assert_outside_untouched(&self, after: &ToolResult) {
             let names: Vec<_> = std::fs::read_dir(&self.outside)
                 .expect("read outside")
@@ -310,6 +317,96 @@ mod confined {
         assert_denied(&result);
     }
 
+    /// A link left in place of the work root would be the next run's work root.
+    #[tokio::test]
+    async fn a_later_run_is_not_led_outside_by_an_earlier_one() {
+        for sandboxed in [true, false] {
+            let dirs = Layout::new();
+            let first = dirs.tool();
+            let temp = first.temp_dir().display();
+            let swap = format!(
+                "cd / && echo ran > '{temp}/ran' && mv '{work}' '{temp}/aside' \
+                 && ln -s '{outside}' '{work}'",
+                work = dirs.work.display(),
+                outside = dirs.outside.display(),
+            );
+            let swapped = if sandboxed {
+                run(&first, &swap).await
+            } else {
+                run(&dirs.plain(), &swap).await
+            };
+            let ran = first.temp_dir().join("ran").exists();
+            assert!(ran, "no attack: {}", swapped.content());
+
+            assert_exit_zero(&run(&dirs.tool(), "echo x > led").await);
+            assert_eq!(
+                dirs.outside.join("led").exists(),
+                !sandboxed,
+                "sandboxed={sandboxed}: {}",
+                swapped.content()
+            );
+        }
+    }
+
+    /// A descriptor the test process leaves open never reaches the shell.
+    ///
+    /// Why: writing to an open file needs no permission from the sandbox.
+    /// What: re-runs itself, so no other test starts a process while the
+    /// descriptor is inheritable. The child lowers its descriptor limit below
+    /// that descriptor, so a search up to the limit would miss it. The plain
+    /// tool is the control: it still inherits the descriptor and writes to it.
+    /// Test: this test.
+    #[tokio::test]
+    async fn the_shell_receives_only_the_standard_streams() {
+        if std::env::var_os(CHILD_ENV).is_none() {
+            assert_child_passes(
+                Command::new(std::env::current_exe().expect("test binary")).args(only(concat!(
+                    module_path!(),
+                    "::the_shell_receives_only_the_standard_streams"
+                ))),
+            );
+            return;
+        }
+        let dirs = Layout::new();
+        let path = dirs.outside.join("held-open");
+        let file = File::create(&path).expect("outside file");
+        // SAFETY: both calls get valid arguments; `F_DUPFD` makes a descriptor
+        // without close-on-exec, which this process keeps until it exits.
+        let fd = unsafe {
+            let fd = libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 200);
+            let mut limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit), 0);
+            limit.rlim_cur = 128;
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit), 0);
+            fd
+        };
+        assert!(fd >= 200, "{}", std::io::Error::last_os_error());
+
+        let command = format!(
+            "n=0; while [ $n -lt 1024 ]; do \
+             [ ! -e /dev/fd/$n ] || echo \"open=$n\"; n=$((n+1)); done; \
+             bash -c 'echo x >&{fd}'; true"
+        );
+        let open = |result: &ToolResult| -> Vec<String> {
+            assert_exit_zero(result);
+            let lines = result.content().lines();
+            lines
+                .filter_map(|line| line.strip_prefix("open=").map(str::to_owned))
+                .collect()
+        };
+        let confined = run(&dirs.tool(), &command).await;
+        assert_eq!(open(&confined), ["0", "1", "2"], "{}", confined.content());
+        let size = || std::fs::metadata(&path).expect("outside file").len();
+        assert_eq!(size(), 0, "wrote through an inherited descriptor");
+
+        let plain = run(&dirs.plain(), &command).await;
+        assert!(open(&plain).contains(&fd.to_string()), "not inherited");
+        assert_ne!(size(), 0, "the control wrote nothing");
+    }
+
     #[tokio::test]
     async fn path_text_cannot_alter_the_profile() {
         for name in [
@@ -381,7 +478,278 @@ mod confined {
 
     #[cfg(target_os = "macos")]
     mod macos {
+        use std::os::unix::fs::MetadataExt;
+        use std::path::Path;
+
         use super::*;
+
+        /// Every way to take away the directory `$V`, or to put another one or
+        /// a link there, that a shell command can express.
+        #[tokio::test]
+        async fn neither_directory_can_be_removed_or_replaced() {
+            const ATTACKS: [&str; 5] = [
+                r#"rmdir "$V""#,
+                r#"rm -rf "$V""#,
+                r#"mv "$V" "$OTHER/aside""#,
+                r#"mv "$V" "$OTHER/aside"; ln -s "$OUT" "$V"; ls -d "$V/.""#,
+                r#"mkdir "$OTHER/new"; /usr/bin/perl -e 'rename($ARGV[0], $ARGV[1]) or die $!' "$OTHER/new" "$V""#,
+            ];
+            let inode = |path: &Path| std::fs::symlink_metadata(path).ok().map(|m| m.ino());
+            for attack in ATTACKS {
+                for (attack_root, sandboxed) in
+                    [(true, true), (true, false), (false, true), (false, false)]
+                {
+                    let dirs = Layout::new();
+                    let tool = dirs.tool();
+                    let (victim, other) = if attack_root {
+                        (&*dirs.work, tool.temp_dir())
+                    } else {
+                        (tool.temp_dir(), &*dirs.work)
+                    };
+                    let command = format!(
+                        "cd /; export V='{}' OTHER='{}' OUT='{}'; echo ran > \"$OTHER/ran\"; {attack}",
+                        victim.display(),
+                        other.display(),
+                        dirs.outside.display()
+                    );
+                    let before = inode(victim);
+                    let result = if sandboxed {
+                        run(&tool, &command).await
+                    } else {
+                        run(&dirs.plain(), &command).await
+                    };
+                    let case = format!("{command}\n{}", result.content());
+                    assert!(before.is_some() && other.join("ran").exists(), "{case}");
+                    assert_eq!(inode(victim) == before, sandboxed, "{case}");
+                    if sandboxed {
+                        assert_denied(&result);
+                    } else {
+                        // A link left here is this test's own to clean up.
+                        let _ = std::fs::remove_file(victim);
+                    }
+                }
+            }
+        }
+
+        /// Once the temp directory is gone, nothing can take its place.
+        #[tokio::test]
+        async fn a_removed_temp_dir_cannot_be_created_again() {
+            for make in ["mkdir \"$V\"", "ln -s \"$OUT\" \"$V\""] {
+                for sandboxed in [true, false] {
+                    let dirs = Layout::new();
+                    let tool = dirs.tool();
+                    let temp = tool.temp_dir();
+                    std::fs::remove_dir(temp).expect("remove the temp dir");
+                    let command = format!(
+                        "V='{}' OUT='{}'; {make}",
+                        temp.display(),
+                        dirs.outside.display()
+                    );
+                    let result = if sandboxed {
+                        run(&tool, &command).await
+                    } else {
+                        run(&dirs.plain(), &command).await
+                    };
+                    let made = temp.symlink_metadata().is_ok();
+                    let _ = std::fs::remove_file(temp);
+                    assert_eq!(made, !sandboxed, "{make}: {}", result.content());
+                    if sandboxed {
+                        assert_denied(&result);
+                    }
+                }
+            }
+        }
+
+        /// Moving a directory above the temp directory would move it as well.
+        ///
+        /// What: re-runs itself with `TMPDIR` set to `a/tmp` in the work root.
+        /// Test: this test.
+        #[tokio::test]
+        async fn a_directory_around_the_temp_dir_cannot_be_moved() {
+            if std::env::var_os(CHILD_ENV).is_some() {
+                let base = std::env::temp_dir();
+                let around = base.parent().expect("a");
+                let work = around.parent().expect("work root");
+                let limit = Duration::from_secs(60);
+                let tool = SandboxedBashTool::new(work, limit).expect("sandboxed tool");
+                let result = run(&tool, "mv a aside").await;
+                assert!(around.exists(), "{}", result.content());
+                assert_denied(&result);
+                let plain = BashTool::new(Some(work.to_path_buf()), limit);
+                assert_exit_zero(&run(&plain, "mv a aside").await);
+                return;
+            }
+            let dirs = Layout::new();
+            let temp = dirs.work.join("a/tmp");
+            std::fs::create_dir_all(&temp).expect("temp dir in the work root");
+            assert_child_passes(
+                Command::new(std::env::current_exe().expect("test binary"))
+                    .args(only(concat!(
+                        module_path!(),
+                        "::a_directory_around_the_temp_dir_cannot_be_moved"
+                    )))
+                    .env("TMPDIR", &temp),
+            );
+        }
+
+        /// A directory the tests mount on, unmounted on drop.
+        struct MountPoint(PathBuf);
+
+        impl MountPoint {
+            fn new(dir: &Path) -> Self {
+                Self(dir.canonicalize().expect("mount point"))
+            }
+
+            fn mounted(&self) -> bool {
+                let device = |path: &Path| path.metadata().expect("metadata").dev();
+                device(&self.0) != device(self.0.parent().expect("parent"))
+            }
+
+            /// Any user may mount this file system; it needs no disk.
+            fn mount(&self) -> String {
+                format!("/sbin/mount_devfs devfs '{}'", self.0.display())
+            }
+
+            fn unmount(&self) -> String {
+                format!("/sbin/umount '{}'", self.0.display())
+            }
+        }
+
+        impl Drop for MountPoint {
+            fn drop(&mut self) {
+                if self.mounted() {
+                    let _ = Command::new("/sbin/umount").arg("-f").arg(&self.0).output();
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn nothing_can_be_mounted() {
+            let dirs = Layout::new();
+            let inside = dirs.work.join("inside");
+            std::fs::create_dir(&inside).expect("directory in the work root");
+            for dir in [&dirs.outside, &inside] {
+                let point = MountPoint::new(dir);
+                let result = run(&dirs.tool(), &point.mount()).await;
+                assert!(!point.mounted(), "mounted on {}", dir.display());
+                assert_denied(&result);
+                assert_exit_zero(&run(&dirs.plain(), &point.mount()).await);
+                assert!(point.mounted(), "the control mounted nothing");
+            }
+        }
+
+        #[tokio::test]
+        async fn nothing_can_be_unmounted() {
+            let dirs = Layout::new();
+            let point = MountPoint::new(&dirs.outside);
+            assert_exit_zero(&run(&dirs.plain(), &point.mount()).await);
+            assert!(point.mounted());
+            let result = run(&dirs.tool(), &point.unmount()).await;
+            assert!(point.mounted(), "unmounted: {}", result.content());
+            assert_denied(&result);
+            assert_exit_zero(&run(&dirs.plain(), &point.unmount()).await);
+            assert!(!point.mounted(), "the control unmounted nothing");
+        }
+
+        /// Attaches a 2 MB RAM disk and prints its device.
+        const ATTACH: &str = "/usr/bin/hdiutil attach -nomount ram://4096";
+
+        /// An attached disk, detached on drop.
+        struct Disk(String);
+
+        impl Disk {
+            /// The disk whose device `result` names, if it names one.
+            fn named_in(result: &ToolResult) -> Option<Self> {
+                let mut words = result.content().split_whitespace();
+                let device = words.find(|word| word.starts_with("/dev/disk"))?;
+                Some(Self(device.to_owned()))
+            }
+
+            fn mounted(&self) -> bool {
+                let mounts = Command::new("/sbin/mount").output().expect("mount");
+                let prefix = format!("{} on ", self.0);
+                String::from_utf8_lossy(&mounts.stdout)
+                    .lines()
+                    .any(|line| line.starts_with(&prefix))
+            }
+        }
+
+        impl Drop for Disk {
+            fn drop(&mut self) {
+                let _ = Command::new("/usr/bin/hdiutil")
+                    .args(["detach", "-force", &self.0])
+                    .output();
+            }
+        }
+
+        #[tokio::test]
+        async fn no_disk_image_can_be_attached() {
+            let dirs = Layout::new();
+            let result = run(&dirs.tool(), ATTACH).await;
+            let attached = Disk::named_in(&result);
+            assert!(attached.is_none(), "attached: {}", result.content());
+            let control = run(&dirs.plain(), ATTACH).await;
+            let attached = Disk::named_in(&control);
+            assert!(attached.is_some(), "blind control: {}", control.content());
+        }
+
+        /// `diskutil` has a system service do the work, which no rule about the
+        /// command's own system calls stops.
+        #[tokio::test]
+        async fn no_system_service_mounts_or_unmounts_for_a_command() {
+            let dirs = Layout::new();
+            let attached = run(&dirs.plain(), ATTACH).await;
+            let disk = Disk::named_in(&attached).expect("a RAM disk");
+            let format = format!("/sbin/newfs_hfs -v tcode-test {}", disk.0);
+            assert_exit_zero(&run(&dirs.plain(), &format).await);
+            for (verb, mounted_after) in [("mount", true), ("unmount", false)] {
+                let command = format!("/usr/sbin/diskutil {verb} {}", disk.0);
+                let result = run(&dirs.tool(), &command).await;
+                assert_ne!(
+                    disk.mounted(),
+                    mounted_after,
+                    "{verb}: {}",
+                    result.content()
+                );
+                assert_exit_zero(&run(&dirs.plain(), &command).await);
+                assert_eq!(disk.mounted(), mounted_after, "the control did not {verb}");
+            }
+        }
+
+        /// When the descriptors cannot be limited, the command is refused.
+        ///
+        /// What: re-runs itself in a sandbox that forbids listing descriptors.
+        /// The message tells this failure, which happens before `exec`, from
+        /// `sandbox-exec` refusing a second profile.
+        /// Test: this test.
+        #[tokio::test]
+        async fn a_failure_to_limit_descriptors_refuses_the_command() {
+            if std::env::var_os(CHILD_ENV).is_some() {
+                let dirs = Layout::new();
+                let result = run(&dirs.tool(), "echo x > ran").await;
+                assert_refused(&dirs, &result);
+                assert!(
+                    result
+                        .content()
+                        .contains("cannot run /usr/bin/sandbox-exec"),
+                    "{}",
+                    result.content()
+                );
+                return;
+            }
+            assert_child_passes(
+                Command::new("/usr/bin/sandbox-exec")
+                    .args([
+                        "-p",
+                        "(version 1)(allow default)(deny process-info-pidinfo)",
+                    ])
+                    .arg(std::env::current_exe().expect("test binary"))
+                    .args(only(concat!(
+                        module_path!(),
+                        "::a_failure_to_limit_descriptors_refuses_the_command"
+                    ))),
+            );
+        }
 
         #[tokio::test]
         async fn tmp_and_private_tmp_spellings_are_the_same_area() {
@@ -528,6 +896,20 @@ mod confined {
                 concat!(
                     module_path!(),
                     "::a_kernel_without_landlock_refuses_the_command"
+                ),
+            )
+            .await;
+        }
+
+        /// When the descriptors cannot be limited, the command is refused.
+        #[tokio::test]
+        async fn a_failure_to_limit_descriptors_refuses_the_command() {
+            refused_without(
+                libc::SYS_close_range,
+                "Function not implemented",
+                concat!(
+                    module_path!(),
+                    "::a_failure_to_limit_descriptors_refuses_the_command"
                 ),
             )
             .await;
