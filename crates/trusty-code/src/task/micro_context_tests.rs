@@ -21,6 +21,8 @@ const WINDOW: &str = "of 200000 tokens";
 enum Answer {
     Reply(Value),
     Fail(fn() -> InferenceError),
+    /// The call never ends; only the run's deadline stops it.
+    Hang,
 }
 
 /// Answers in order, then repeats the last one.
@@ -60,6 +62,7 @@ impl InferenceAdapter for Scripted {
             Some(Answer::Reply(reply)) => serde_json::from_value(reply.clone())
                 .map_err(|e| InferenceError::MissingConfig(e.to_string())),
             Some(Answer::Fail(error)) => Err(error()),
+            Some(Answer::Hang) => std::future::pending().await,
             None => Err(InferenceError::MissingConfig("no answer".to_string())),
         }
     }
@@ -283,6 +286,88 @@ async fn a_run_without_a_reply_has_unknown_totals() {
     let record = totals(&chat);
     assert!(record["cost_usd"].is_null(), "{record}");
     assert_eq!(record["tokens_unknown"], true, "{record}");
+}
+
+/// The figures of `calls` calls of `PLAIN_CARD`'s model are known.
+fn assert_known(record: &Value, calls: usize, case: &str) {
+    assert!(record["cost_usd"].is_number(), "{case}: {record}");
+    assert!(record.get("tokens_unknown").is_none(), "{case}: {record}");
+    let counted = &record["usage"]["prompt_tokens"];
+    assert_eq!(*counted, 10 * calls, "{case}: {record}");
+}
+
+/// A model call that the deadline cuts off has no figures, so the totals are
+/// unknown although the call before it reported its own.
+#[tokio::test]
+async fn a_call_cut_off_by_the_deadline_leaves_the_totals_unknown() {
+    for (case, first) in [
+        ("after a tool call", call("no_such_tool", json!({}))),
+        // The reply was too long, and the deadline cuts off the second try.
+        ("a second try", say_ending("cut", Some("length"))),
+    ] {
+        let chat = Chat::new(PLAIN_CARD);
+        let llm = Scripted::new(vec![Answer::Reply(first), Answer::Hang]);
+        let session = chat.run(&llm, |p| p.deadline_secs = Some(3)).await;
+
+        assert_eq!(session.status, SessionStatus::DeadlineExceeded, "{case}");
+        assert_eq!(llm.requests().len(), 2, "{case}: the call was not sent");
+        let record = totals(&chat);
+        let turns = record["turns"].as_array().map(Vec::len);
+        assert_eq!(turns, Some(1), "{case}: {record}");
+        assert!(record["cost_usd"].is_null(), "{case}: {record}");
+        assert!(record["usage"]["cost_usd"].is_null(), "{case}: {record}");
+        assert_eq!(record["tokens_unknown"], true, "{case}: {record}");
+    }
+}
+
+/// Control: a run that ends between calls keeps its totals. The turn cap ends
+/// one run, and the deadline ends the other during its turn's second command.
+#[tokio::test]
+async fn a_run_that_ends_between_calls_keeps_its_totals() {
+    let chat = Chat::new(PLAIN_CARD);
+    let llm = Scripted::replies(vec![call("no_such_tool", json!({}))]);
+    let session = chat.run(&llm, |p| p.max_turns = Some(2)).await;
+    assert_eq!(session.status, SessionStatus::TurnCapExceeded);
+    assert_known(&totals(&chat), 2, "turn cap");
+
+    let chat = Chat::new(PLAIN_CARD);
+    let mut reply = bash("sleep 50");
+    let calls = &mut reply["choices"][0]["message"]["tool_calls"];
+    let mut answered = calls[0].clone();
+    answered["id"] = json!("c0");
+    answered["function"]["name"] = json!("no_such_tool");
+    *calls = json!([answered, calls[0]]);
+    let llm = Scripted::replies(vec![reply]);
+    let session = chat.run(&llm, |p| p.deadline_secs = Some(3)).await;
+    assert_eq!(session.status, SessionStatus::DeadlineExceeded);
+    assert_eq!(llm.requests().len(), 1, "the command ended by itself");
+    assert_known(&totals(&chat), 1, "deadline during a command");
+}
+
+/// Control: a cancel does not cut a model call off. The reply still arrives and
+/// is counted before the run stops.
+#[tokio::test]
+async fn a_cancel_during_a_call_counts_the_call() {
+    let chat = Chat::new(PLAIN_CARD);
+    let llm = Script::slow(
+        vec![call("no_such_tool", json!({}))],
+        Duration::from_secs(1),
+    );
+    let adapter: Arc<dyn InferenceAdapter> = llm.clone();
+    let params = chat.setup.params(&chat.id, micro());
+    spawn_task_run(Arc::clone(&chat.registry), adapter, params).expect("the run starts");
+    let limit = Instant::now() + Duration::from_secs(60);
+    while llm.requests().is_empty() {
+        assert!(Instant::now() < limit, "the model was not called");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let running = chat.registry.request_cancel(&chat.id);
+    assert!(running.expect("the session exists"), "nothing was running");
+
+    let session = wait_until_done(&chat.registry, &chat.id).await;
+
+    assert_eq!(session.status, SessionStatus::Cancelled, "{session:?}");
+    assert_known(&totals(&chat), llm.requests().len(), "cancel");
 }
 
 /// Control: another mode records the figures it always did.
