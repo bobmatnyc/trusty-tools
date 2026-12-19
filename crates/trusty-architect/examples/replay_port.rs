@@ -25,6 +25,8 @@
 //! mirrored in the library. The other drivers live in `replay_port/drivers.rs`;
 //! the W3d2 and W3d3 task scripts (#12471 item e) in `replay_port/tasks_w3d.rs`.
 //! `architect_mcp` (#12300 W4c) mirrors its driver in `replay_port/drivers.rs`.
+//! `runtime_selftest` (#12087) and its children `datg` and
+//! `il_dashboard_sync` live in `replay_port/selftest.rs`.
 //! Test: `spec_drift_recordings_replay_clean_against_the_port`,
 //! `level_lint_recordings_replay_clean_against_the_port`,
 //! `technical_level_recordings_replay_clean_against_the_port`,
@@ -52,7 +54,8 @@
 //! `dashboard_add_recordings_replay_clean_against_the_port`, and the
 //! `tests/replay_tasks_w3d.rs` tests (#12471 item e), the
 //! `tests/replay_feeds.rs` tests (#12299 W4b slice 5), and
-//! `architect_mcp_recordings_replay_clean_against_the_port` (#12300).
+//! `architect_mcp_recordings_replay_clean_against_the_port` (#12300), and
+//! `runtime_selftest_recordings_replay_clean_against_the_port` (#12087).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -73,6 +76,9 @@ use trusty_architect::{Clock, FakeClock, ScriptedTmux, SystemClock};
 
 #[path = "replay_port/drivers.rs"]
 mod drivers;
+// #12087: the runtime_selftest driver mirror and its children.
+#[path = "replay_port/selftest.rs"]
+mod selftest;
 // #12471 item e: the W3d2 and W3d3 task-script mirrors.
 #[path = "replay_port/tasks_w3d.rs"]
 mod tasks_w3d;
@@ -315,6 +321,14 @@ fn main() -> ExitCode {
         // #12299: W4b slice 5, the dashboard feeds, as the same binary's verbs.
         | "dashboard_feed" | "board_feed" => tasks_w3d::run(&script, &rest, frozen)
             .unwrap_or_else(|| out(String::new(), String::new(), 2)),
+        // #12087: the runtime_selftest driver, and the two children it names
+        // (`dashboard-db`, the third, is the arm above).
+        "runtime_selftest" => selftest::run(
+            &rest,
+            frozen.map_or_else(|| SystemClock.now_unix(), |t| t as f64),
+        ),
+        "datg" => selftest::datg(&rest, clock.as_ref()),
+        "il_dashboard_sync" => selftest::sync(&rest, clock.as_ref()),
         other => {
             eprintln!(
                 "replay_port: no port named {other:?}; known: spec_drift_check, level_lint, \
@@ -326,7 +340,7 @@ fn main() -> ExitCode {
                  owner_answers, pending-answers, questions_rc, dashboard-db, \
                  dashboard_updates, dashboard_attach, dashboard_add, task_pulse, task_tag, \
                  task_steer, task_reconcile, factory_tasks, work_driver, goal_reconcile, \
-                 architect_mcp"
+                 architect_mcp, runtime_selftest, datg, il_dashboard_sync"
             );
             return ExitCode::from(2);
         }

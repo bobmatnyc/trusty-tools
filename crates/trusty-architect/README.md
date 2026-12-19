@@ -469,6 +469,30 @@ Departures from the Python:
     keeps the 8 KB default bar with a per-session `size_bar`; the bundled
     copy prints the session and size against `datg_store`'s bar (32 KB).
 
+## Runtime selftest (`runtime_selftest`, `trusty-architect-il-jobs runtime-selftest`)
+
+The port of `runtime_selftest.py` (#12087): ten checks of the running
+Architect system, one line per failure, exit 1 on any failure, and
+`inbox/selftest-state.json` for the poller.
+
+```sh
+trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-root DIR]
+```
+
+- The canary writes to the ledger and the dashboard, so it runs only when
+  `--canary-root DIR` names a directory that holds both stores and every file
+  its children write beside them (`owner-queue-archive/pruned.jsonl`,
+  `$ILIO_DIR`, `$IL_SYNC_LOG`, `local/cache`). Without it the canary is a
+  failure line and nothing is written. Its temporary files go to a directory
+  in `DIR` that it removes at the end.
+- The canary item is deleted on every path; a failed delete is a failure line.
+- The poller check follows `local/meta/cutover.json`: `fleet-poll.py` while
+  the marker is absent or `shadow`, the `trusty-architect-sched` daemon once
+  it is `live`.
+- `python3` runs two parts that stay Python: `scripts/ilio.py` (the il-block
+  apply) and `scripts/ledger_spec_check.py`.
+- No poller step starts it yet.
+
 ## Dashboard sync (`ilsync`, `trusty-architect-il-jobs il-dashboard-sync`)
 
 The port of `il_dashboard_sync.py`: the one-way sync from
@@ -898,8 +922,9 @@ listed rows, still counted (#11826): 4
 ```
 
 The poll cycle ports `pm_intake.py` (`pm_message`) and `alert_triage.py`'s
-rules; `runtime_selftest.py` stays a Python job the poller only reads
-(`selftest_fail`). A shadow reads those queues from the live inbox
+rules. The poller starts `runtime_selftest.py` and reads its state file
+(`selftest_fail`); the Rust port of that script is not wired to it yet (see
+"Runtime selftest"). A shadow reads those queues from the live inbox
 (`ARCHITECT_READ_INBOX_DIR`) and writes nothing there. Alerts the prototype
 sends to its Haiku gate wake in the port, as they do in a Python dry run, so
 those wakes can differ from live (MB1595).
