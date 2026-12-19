@@ -1,11 +1,12 @@
-//! #12301: a cutover or rollback that refuses and leaves no poller running
-//! writes one alert.
+//! #12301, #13844: a cutover or rollback that fails and may leave no poller
+//! running writes one alert.
 //!
 //! Why: after such a refusal nothing wakes the fleet, and the exit code and
 //! `cutover.log` reach only who ran the command.
 //! What: runs the real `trusty-architect-sched` over a temp root. `tmux`, `ps`
 //! and the start script are stubs: no tmux server, launchd, relay or poller is
-//! used, and the stub `ps` lists only the caller and what the test names.
+//! used, and the stub `ps` lists only the caller and what the test names. The
+//! held poll lock is tested in process, with a short wait.
 //! Test: this file.
 #![cfg(unix)]
 
@@ -16,13 +17,16 @@ mod factory_live_support;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use cycle_support::TestResult;
 use factory_live_support::{set_mode, world};
 use serde_json::Value;
+use trusty_architect::poller::PollLock;
 use trusty_architect::sched::Layout;
-use trusty_architect::sched::cutover::{Mode, read_mode};
+use trusty_architect::sched::cutover::{Mode, Ops, read_mode, rollback_within};
 
+const START: &str = "scripts/start-fleet-poll.sh";
 const ITEM: &str = "local/owner-queue/items/T05.json";
 /// `after` of [`stubs`] when the poller has ended: `ps` lists nothing more.
 const ENDED: &str = ":";
@@ -32,10 +36,7 @@ const ENDED: &str = ":";
 fn stubs(root: &Path, stop: &str, after: &str) -> TestResult<Layout> {
     world(root, "")?;
     set_mode(root, "shadow")?;
-    fs::write(
-        root.join("scripts/start-fleet-poll.sh"),
-        "touch poller-started\n",
-    )?;
+    fs::write(root.join(START), "touch poller-started\n")?;
     let bin = root.join("bin");
     fs::create_dir_all(&bin)?;
     exec_stub::write_executable(&bin.join("tmux"), format!("#!/bin/sh\n{stop}\n"))?;
@@ -76,7 +77,8 @@ fn only_alert(l: &Layout, verb: &str) -> TestResult<String> {
         row["kind"], "meta_miss",
         "the parity report skips this kind"
     );
-    assert_eq!(row["fingerprint"], verb);
+    let print = row["fingerprint"].as_str().ok_or("no fingerprint")?;
+    assert!(print.starts_with(&format!("{verb}-")), "{print}");
     assert_eq!((&row["session"], &row["pane"]), (&"".into(), &"".into()));
     assert_eq!(row["display"], format!("meta_miss: {detail}"));
     assert!(row["ts"].as_str().is_some_and(|t| t.ends_with('Z')));
@@ -156,6 +158,112 @@ fn rollback_that_cannot_judge_the_cues_writes_one_alert() -> TestResult {
     let log = fs::read_to_string(l.cutover_log())?;
     for text in [&stderr, &log] {
         assert!(text.contains("the factory cues cannot be judged"), "{text}");
+        // #13844: the rollback does not look for a Python poller.
+        let open = "; unless a Python poller is still up, nothing wakes the fleet until";
+        assert!(text.contains(open), "{text}");
+    }
+    Ok(())
+}
+
+/// #13844: the cutover refuses after the stop and the restart fails as well:
+/// one alert for both, whatever the refusal was.
+#[test]
+fn cutover_that_cannot_restart_the_supervisor_writes_one_alert() -> TestResult {
+    // `ps` proves the stop once, then fails: the relays cannot be read.
+    let unread = "[ -e seen ] && exit 3; touch seen";
+    let no_marker = "touch stopped; mkdir -p local/meta/cutover.json.tmp";
+    for (stop, after, why) in [
+        (no_marker, ENDED, "marker not written"),
+        ("touch stopped", unread, "cannot tell whether a Python"),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let l = stubs(dir.path(), stop, after)?;
+        fs::write(dir.path().join(START), "echo no tmux; exit 1\n")?;
+        let stderr = refused(dir.path(), &["cutover", "--force"])?;
+        let detail = only_alert(&l, "cutover")?;
+        let want = "NO POLLER IS KNOWN TO RUN: cutover stopped it, then refused, and the restart \
+                    failed. Repair (inbox/cutover.log), then run rollback: start-fleet-poll.sh";
+        assert!(detail.starts_with(want), "{detail}");
+        let log = fs::read_to_string(l.cutover_log())?;
+        assert_eq!(log.lines().count(), 1, "{log}");
+        let restart = "; supervisor restart: start-fleet-poll.sh failed: no tmux";
+        for text in [&stderr, &log] {
+            assert!(text.contains(why) && text.contains(restart), "{text}");
+        }
+    }
+    Ok(())
+}
+
+/// #13844: the start script fails. Two such refusals, also within one second,
+/// have two fingerprints, so a reader that de-duplicates keeps both.
+#[test]
+fn rollback_whose_start_script_fails_writes_one_alert_each_time() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let l = stubs(dir.path(), "exit 1", ENDED)?;
+    fs::write(dir.path().join(START), "echo no tmux; exit 1\n")?;
+    let stderr = refused(dir.path(), &["rollback"])?;
+    let detail = only_alert(&l, "rollback")?;
+    let want = "NO POLLER IS KNOWN TO RUN: mode is shadow and the start script of the rollback \
+                failed. Repair (inbox/cutover.log), then run rollback again: ";
+    assert!(detail.starts_with(want), "{detail}");
+    let log = fs::read_to_string(l.cutover_log())?;
+    for text in [&stderr, &log] {
+        let why = "mode is shadow but the supervisor did not start: start-fleet-poll.sh failed";
+        assert!(text.contains(why), "{text}");
+    }
+    refused(dir.path(), &["rollback"])?;
+    let text = fs::read_to_string(l.alerts())?;
+    let rows: Vec<Value> = text
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(rows.len(), 2, "{text}");
+    assert_ne!(rows[0]["fingerprint"], rows[1]["fingerprint"], "{text}");
+    Ok(())
+}
+
+/// A rollback without the lock must touch no supervisor.
+struct NoOps;
+
+impl Ops for NoOps {
+    fn stop_supervisor(&self) -> Result<String, String> {
+        Err("stop called".into())
+    }
+    fn start_supervisor(&self) -> Result<String, String> {
+        Err("start called".into())
+    }
+    fn running_relays(&self) -> Result<Vec<u32>, String> {
+        Err("relays read".into())
+    }
+}
+
+/// #13844: no poll lock, because another poller holds it (in process, with a
+/// short wait) or because it cannot be opened (the command, for its exit).
+/// No text claims that nothing polls: a Python poller or the holder may.
+#[test]
+fn rollback_that_gets_no_poll_lock_writes_one_alert() -> TestResult {
+    for held in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let l = stubs(dir.path(), "exit 1", ENDED)?;
+        let err = if held {
+            let _lock = PollLock::acquire(&l.poll_lock())?;
+            let got = rollback_within(&l, &NoOps, 1_796_025_600, Duration::from_millis(200));
+            assert_eq!(read_mode(&l)?, Mode::Shadow);
+            got.err().ok_or("a held lock must fail")?.to_string()
+        } else {
+            fs::create_dir_all(l.poll_lock())?;
+            refused(dir.path(), &["rollback"])?
+        };
+        let detail = only_alert(&l, "rollback")?;
+        let want = "NO POLLER RUNS unless the Python one or the poll lock's holder does: rollback \
+                    got no lock, started none. Repair (inbox/cutover.log), run rollback again: ";
+        assert!(detail.starts_with(want), "{detail}");
+        let log = fs::read_to_string(l.cutover_log())?;
+        for text in [&err, &log] {
+            assert!(text.contains("supervisor not started: no poll lock"));
+            let open = "; unless a Python poller is still up or the lock's holder polls, nothing";
+            assert!(text.contains(open), "{text}");
+        }
     }
     Ok(())
 }
