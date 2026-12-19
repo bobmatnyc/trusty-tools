@@ -199,23 +199,17 @@ fn put(root: &Path, coll: &str, id: &str, body: &str) -> TestResult {
     Ok(())
 }
 
-/// Stands in for `fleet-poll-ledger.py`: the Python remainder changes no key.
-struct FakeShim;
+/// Every child exits 0 with no output.
+struct Quiet;
 
-impl Subprocess for FakeShim {
+impl Subprocess for Quiet {
     fn spawn_detached(&self, _: &[String], _: Option<&Path>) -> io::Result<u32> {
         Ok(1)
     }
-    fn output(&self, argv: &[String], _: Duration) -> io::Result<ChildOutput> {
-        let shim = argv.iter().any(|a| a.ends_with("fleet-poll-ledger.py"));
+    fn output(&self, _: &[String], _: Duration) -> io::Result<ChildOutput> {
         Ok(ChildOutput {
             code: Some(0),
-            stdout: if shim {
-                "{\"alerts\": [], \"state\": {}}\n".to_owned()
-            } else {
-                String::new()
-            },
-            stderr: String::new(),
+            ..ChildOutput::default()
         })
     }
 }
@@ -243,12 +237,10 @@ fn rust_owned_state_keys_survive_the_rollback_round_trip() -> TestResult {
     put(root, "meta", "settings", settings)?;
     let alpha = r#"{"version": 1, "name": "tm-alpha", "state": "busy", "status": "Working"}"#;
     put(root, "sessions", "S1", alpha)?;
-    fs::create_dir_all(root.join("scripts"))?;
-    fs::write(root.join("scripts/fleet-poll-ledger.py"), "")?;
     // tm-alpha has no pane, so `exited_step` records it.
     let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
     let clock = FakeClock::new(MON_0800);
-    let fake = FakeShim;
+    let fake = Quiet;
     let steps = ScriptSteps::new(&fake, &env.config);
     let runner = Runner {
         steps: Some(&steps),

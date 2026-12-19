@@ -11,21 +11,26 @@
 //! verdict `parity` prints, per-step rows included (#12301 wire-3e), stops the
 //! supervisor session through [`Ops`], then writes the marker; if the marker
 //! write fails it restarts the supervisor. [`rollback`] writes the `shadow`
-//! marker first (the scheduler stops waking at once), then runs
-//! `scripts/start-fleet-poll.sh` through [`Ops`]. Both are idempotent and each
-//! appends a line to `inbox/cutover.log`. [`SystemOps`] is the real stop and
+//! marker first (the scheduler starts no live cycle after it, and a running
+//! one sends no further factory cue), takes `inbox/poll.lock` so that no
+//! Rust cycle is running, then runs `scripts/start-fleet-poll.sh` through
+//! [`Ops`]. If the lock stays held for [`ROLLBACK_WAIT`] it starts nothing:
+//! nobody sends until the rollback is run again (#12301 finding 1). Both are
+//! idempotent and each appends a line to `inbox/cutover.log`. [`SystemOps`] is the real stop and
 //! start; tests inject a fake and use temp directories.
 //! Test: `cutover_refuses_below_the_parity_threshold`, `cutover_flips_to_live_after_stopping_the_supervisor`,
 //! `cutover_is_idempotent_when_already_live`, `rollback_flips_to_shadow_then_starts_the_supervisor`,
 //! `cutover_restores_the_supervisor_when_the_marker_cannot_be_written`,
 //! `cutover_refuses_a_failing_step_row`,
 //! `drill_cutover_force_then_rollback_restores_shadow_and_supervisor`,
-//! `stop_args_target_the_session_exactly_13643`.
+//! `stop_args_target_the_session_exactly_13643`,
+//! `rollback_waits_for_a_running_cycle_and_its_next_send_is_refused`,
+//! `rollback_with_the_lock_held_stays_shadow_and_starts_nothing`.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +38,8 @@ use super::state::write_atomic;
 use super::{Layout, SchedError};
 use super::{parity, parity_step};
 use crate::classify::alerts::iso;
+use crate::error::RunError;
+use crate::poller::PollLock;
 use crate::process::{RunFailure, run_bounded};
 use crate::questions::ExactTarget;
 
@@ -130,6 +137,11 @@ pub struct SystemOps {
 }
 
 const OPS_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long [`rollback`] waits for a running cycle: the registry's default
+/// poll timeout (120 s) after which the scheduler kills it, and some margin.
+pub const ROLLBACK_WAIT: Duration = Duration::from_secs(150);
+const LOCK_RETRY: Duration = Duration::from_millis(100);
 
 fn bounded(cmd: Command, what: &str) -> Result<(bool, String), String> {
     match run_bounded(cmd, OPS_TIMEOUT) {
@@ -274,10 +286,57 @@ pub fn cutover(
 /// Moves the wake duty back to `poll-supervise.sh`.
 ///
 /// # Errors
-/// [`SchedError::Cutover`] when the supervisor cannot be started (the mode is
-/// already `shadow`, so the scheduler is not waking either).
+/// [`SchedError::Cutover`] when a Rust cycle still holds the poll lock after
+/// [`ROLLBACK_WAIT`], the lock cannot be taken, or the supervisor cannot be
+/// started (the mode is already `shadow`, so the scheduler is not waking
+/// either).
 pub fn rollback(layout: &Layout, ops: &dyn Ops, now: i64) -> Result<String, SchedError> {
+    rollback_within(layout, ops, now, ROLLBACK_WAIT)
+}
+
+/// The poll lock within `wait`: held, no Rust cycle is running.
+fn lock_within(layout: &Layout, wait: Duration) -> Result<PollLock, RunError> {
+    let path = layout.poll_lock();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|source| RunError::Io {
+            what: format!("create {}", dir.display()),
+            source,
+        })?;
+    }
+    let start = Instant::now();
+    loop {
+        match PollLock::acquire(&path) {
+            Err(RunError::AlreadyRunning { .. }) if start.elapsed() < wait => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            done => return done,
+        }
+    }
+}
+
+/// [`rollback`] with the wait for the poll lock given.
+///
+/// # Errors
+/// As [`rollback`].
+pub fn rollback_within(
+    layout: &Layout,
+    ops: &dyn Ops,
+    now: i64,
+    wait: Duration,
+) -> Result<String, SchedError> {
     write_mode(layout, "shadow", now)?;
+    // #12301 finding 1: two pollers with relay.sh between them can type one
+    // cue twice, so Python starts only while no Rust cycle can be running.
+    // The lock is held over the start; later cycles read the shadow marker.
+    let _lock = lock_within(layout, wait).map_err(|e| {
+        let msg = format!(
+            "mode is shadow, supervisor not started: no poll lock within {} s ({e}); \
+             nothing wakes the fleet until the rollback is run again",
+            wait.as_secs()
+        );
+        log_line(layout, now, &format!("rollback: {msg}"));
+        SchedError::Cutover(msg)
+    })?;
     let started = ops.start_supervisor().map_err(|e| {
         log_line(
             layout,
