@@ -505,7 +505,8 @@ fn usable(hay: &str, span: &str) -> bool {
 /// Whether a negator stands in the clause just before a span.
 ///
 /// What: reads up to [`NEGATION_REACH`] words back and stops at a clause edge
-/// (a word ending `. , ; : ! ?`, a lone dash or a [`DATA`] region). `not`,
+/// (a word ending `. , ; : ! ?`, a lone dash or a [`DATA`] region); a save
+/// withheld before a colon counts too ([`withheld_before_colon`]). `not`,
 /// `no`, `never`, `without`, `nor`, `neither`, `cannot`, `…n't` and `non-`
 /// count. A `forget` ends the walk: it counts unless [`keeps`] reads it as a
 /// wish to keep the fact or a [`KEEP_VERBS`] word stands after it
@@ -515,7 +516,32 @@ fn usable(hay: &str, span: &str) -> bool {
 /// `super::tests::remember_source_tests::the_corpus_has_no_false_refusal_and_no_replayed_write`.
 fn negated(before: &str) -> bool {
     let words: Vec<&str> = before.split_whitespace().collect();
-    negated_after(&words, false)
+    negated_after(&words, false) || withheld_before_colon(&words)
+}
+
+/// Whether the sentence of a span, with `words` before it, opens with a save
+/// the owner withholds, or a forget, and a colon: `Don't save this: X`.
+///
+/// What: the last [`CUES`] word of the sentence decides. It withholds the span
+/// when a colon follows it and it does not ask for a save ([`asks`]); a
+/// [`KEEP_VERBS`] word after the colon asks anew. An owner telling what he cannot do (`I can't remember if I told you: X`) withholds
+/// nothing. #13543: a colon ends the walk of [`negated_after`], as it may
+/// follow an unrelated negator (`That's not right: X`).
+/// Test: `super::tests::remember_source_unit_tests::a_withheld_save_or_a_forget_before_a_colon_saves_nothing`.
+fn withheld_before_colon(words: &[&str]) -> bool {
+    let mut colon = false;
+    for (at, word) in words.iter().enumerate().rev() {
+        if ends_sentence(word) {
+            return false;
+        }
+        colon |= word.ends_with(':');
+        let cues: &[&str] = if colon { &CUES } else { &KEEP_VERBS };
+        if cues.contains(&bare(word)) {
+            let told = matches!(words.get(..at), Some([.., "i", told]) if is_negator(told));
+            return colon && !told && !asks(words, at, &CUES);
+        }
+    }
+    false
 }
 
 /// [`negated`] over `words`; `asked` is whether a save verb follows them.
