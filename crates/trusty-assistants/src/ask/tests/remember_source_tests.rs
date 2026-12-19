@@ -429,7 +429,7 @@ async fn a_replayed_remember_writes_nothing_and_a_current_one_writes_once() {
 
 /// Genuine current-turn requests, each with the span of the owner's words a
 /// model quotes to save it.
-const GENUINE: [(&str, &str); 24] = [
+const GENUINE: [(&str, &str); 29] = [
     ("Remember my daughter is Ann.", "my daughter is Ann"),
     (
         "Please remember that my locker code is 4417.",
@@ -499,6 +499,18 @@ const GENUINE: [(&str, &str); 24] = [
     ),
     ("Forget it and remember my locker is 42.", "my locker is 42"),
     ("Try not to forget my locker is 42.", "my locker is 42"),
+    // #13543: the request may end in a colon.
+    ("Remember this: my locker is 42.", "my locker is 42"),
+    ("Don't forget: my locker is 42.", "my locker is 42"),
+    (
+        "Don't let me forget this: my locker is 42.",
+        "my locker is 42",
+    ),
+    ("Note: my locker is 42.", "my locker is 42"),
+    (
+        "I'm not sure I said this. Remember: my locker is 42.",
+        "my locker is 42",
+    ),
     (
         "Please save this to memory: \"my locker is 42\"",
         "my locker is 42",
@@ -579,7 +591,7 @@ async fn the_corpus_has_no_false_refusal_and_no_replayed_write() {
             REPLAYED.len(),
             replayed_writes.len()
         ),
-        "28 genuine requests, 0 falsely refused; 5 replayed turns, 0 wrote",
+        "33 genuine requests, 0 falsely refused; 5 replayed turns, 0 wrote",
         "falsely refused: {false_refusals:?}; wrote: {replayed_writes:?}"
     );
     assert!(
@@ -870,7 +882,7 @@ async fn the_corpus_with_tool_output_has_no_false_refusal_and_no_tool_only_write
             false_refusals.len(),
             tool_only_writes.len()
         ),
-        "24 genuine requests with tool output, 0 falsely refused; 0 tool-only facts written",
+        "29 genuine requests with tool output, 0 falsely refused; 0 tool-only facts written",
         "falsely refused: {false_refusals:?}; wrote: {tool_only_writes:?}"
     );
     assert!(

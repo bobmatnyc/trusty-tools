@@ -132,6 +132,54 @@ fn a_negated_forget_asks_to_keep_and_a_plain_forget_does_not() {
     }
 }
 
+/// A withheld save or a forget that ends in a colon covers the text after it,
+/// on the next line, in quotes or further on in the sentence too.
+// #13543: the colon ended the search for a negator.
+#[test]
+fn a_withheld_save_or_a_forget_before_a_colon_saves_nothing() {
+    let fact = "my locker is 42";
+    for lead in [
+        "Forget this:",
+        "Forget:",
+        "Please forget the following:",
+        "Don't save:",
+        "Don\u{2019}t save this, please:",
+        "Do not remember this:",
+        "Never save this:",
+        "Don't note this down:",
+        "I don't want you to remember this:",
+        "Don't save this: my gym is on Elm St, and",
+        "Don't save this: locker:",
+    ] {
+        for owner in [
+            format!("{lead} {fact}."),
+            format!("{lead}\n{fact}"),
+            format!("{lead} \"{fact}\""),
+            format!("{lead}\n> {fact}"),
+            format!("Hi. {lead} {fact}."),
+        ] {
+            assert!(quoted_from_owner(&owner, fact).is_err(), "{owner}");
+        }
+    }
+    for lead in [
+        "Remember this:",
+        "Don't forget:",
+        "Don't let me forget this:",
+        "Note:",
+        "Correction:",
+        "I'm not sure I said this. Remember:",
+        "Don't save the old one. Remember this:",
+        "Forget it: remember",
+        "Don't save this: my gym is on Elm St, but remember",
+        "I can't remember if I told you:",
+        "That's not right:",
+    ] {
+        for owner in [format!("{lead} {fact}."), format!("{lead}\n{fact}")] {
+            assert_eq!(quoted_from_owner(&owner, fact), Ok(()), "{owner}");
+        }
+    }
+}
+
 /// A quoted value saves when a save cue of the owner's own words stands
 /// earlier in its sentence, with or without the words around it.
 // #13543: the cue was read in the three words before the quote only.
