@@ -1,0 +1,13 @@
+Changed
+- In live mode the Rust poller runs the factory step itself: it updates the dashboard task, types the due cue through `scripts/relay.sh` and stamps `factory-check.json`. Before each cue it reads the cutover marker again and checks that the Python poller's session is absent. The mode stays `shadow`, so no cue is sent yet (#12301).
+- The poll cycle no longer starts `fleet-poll-ledger.py`; all ten ledger steps run in Rust (#12301).
+- The factory cue is write-ahead: its record is saved before the relay runs. A cue the relay refused with nothing typed may be tried once more after an hour; a cue nothing confirmed is not sent again for that due time and raises one `factory_send_unknown` alert (#12301).
+- The factory cue uses the wording of the current Python script (#12301).
+- An unreadable `pm-messages.jsonl` is an error of the factory check, not "no run reported" (#12301).
+- `rollback` waits for a running Rust poll cycle before it starts the Python poller. If the cycle does not end within 150 seconds the mode stays `shadow` and nothing is started (#12301).
+- `FACTORY_AUTOSEND` in the scheduler's environment reaches the poll job; unset or `on` sends the factory cues, `off` holds them, and any other value holds them too and fails the step with an error line. `trusty-architect-sched plist` writes the value it finds in its own environment into the plist (#12301).
+- `cutover` waits until no `relay.sh` runs before it stops the Python poller. If one still runs after 150 seconds, or the process list cannot be read, it refuses, names the reason and leaves the mode and the poller as they were (#12301).
+- `local/rig.json` takes `factory_sender_aliases`, an object of session name to a list of sender names. A factory run reported under an alias counts for its session (#12301).
+- A poll cycle types at most one factory cue; other due cues wait for a later cycle (#12301).
+- The parity report compares the factory tap with the live Python poller's `factory-check.json` (#12301).
+- `cutover` and `rollback` mark every factory cue that the Python poller may have typed without a record: no poller types it again for that due time, one alert and the command's output name it. `cutover` refuses before it stops anything when the send records or the dashboard store cannot be read, and it waits until the stopped poller has ended. When the cues cannot be judged after the stop, neither command starts a poller (#12301).

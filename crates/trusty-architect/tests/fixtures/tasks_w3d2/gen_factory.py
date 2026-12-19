@@ -2,6 +2,8 @@
 
 Rig values the script hard-codes (extra factory sessions, sender aliases, per-session actions, the owner label in
 the cue) are replaced with synthetic ones; the dashboard store is an in-memory fake that records each write.
+#12301: every fake send succeeds, because the port treats an unconfirmed send differently (never sent again), and
+`rollback` is the script reading a send state the port wrote: `unknown` and `sending` records are used up (`sends` 2, `alerted`).
 Usage: python3 -I -B gen_factory.py <architect>/scripts > factory.json
 """
 import copy
@@ -134,7 +136,7 @@ with tempfile.TemporaryDirectory() as inbox:
 
     def send(s, text):
         sends.append([s, text])
-        return (s != "tm-e", "ok" if s != "tm-e" else "refused")
+        return True, "ok"
 
     cycles = []
     store4 = FakeStore(DOCS)
@@ -152,4 +154,18 @@ with tempfile.TemporaryDirectory() as inbox:
                    "actions": {n: open(os.path.join(inbox, "factory-actions", n), encoding="utf-8").read()
                                for n in sorted(os.listdir(os.path.join(inbox, "factory-actions")))}}
     out["auto"]["log"] = out["auto"]["log"].replace(label + " Architect", "Owner Architect")
+
+    # The script over a state the port wrote (#12301): `status` and `unknown_alerted` are kept and not read.
+    state_path = os.path.join(inbox, ft.SEND_STATE)
+    port_state = {"tm-a": {"due": "2026-11-20T08:00:00Z", "sends": 2, "last": NOW, "alerted": True, "status": "unknown", "unknown_alerted": True},
+                  "tm-b": {"due": "2026-11-19T20:00:00Z", "sends": 1, "last": NOW, "status": "sent"},
+                  "tm-d": {"due": "2026-11-01T00:00:00Z", "sends": 1, "last": NOW, "status": "refused"},
+                  "tm-f": {"due": "2026-11-19T00:00:00Z", "sends": 2, "last": NOW, "alerted": True, "status": "sending"}}
+    with open(state_path, "w", encoding="utf-8") as f:
+        json.dump(port_state, f)
+    out["rollback"] = {"state_in": json.dumps(port_state), "cycles": []}
+    for t in (NOW + 600, NOW + 4000):
+        sent = []
+        res = ft.auto_send(t, lambda s: s != "tm-e", lambda s, text, sent=sent: (sent.append(s) or True, "ok"), inbox=inbox, band="open")
+        out["rollback"]["cycles"].append({"now": t, "out": [list(r) for r in res], "sent": sent, "state": open(state_path, encoding="utf-8").read()})
 print(json.dumps(out, indent=1))

@@ -8,31 +8,50 @@
 //! scheduler reads it every tick, so the marker is what moves the poll job
 //! between the shadow dry-run and the live `poll --once`. [`cutover`] refuses
 //! unless the parity report meets [`Thresholds`] (or `force`), the same
-//! verdict `parity` prints, per-step rows included (#12301 wire-3e), stops the
-//! supervisor session through [`Ops`], then writes the marker; if the marker
-//! write fails it restarts the supervisor. [`rollback`] writes the `shadow`
-//! marker first (the scheduler stops waking at once), then runs
-//! `scripts/start-fleet-poll.sh` through [`Ops`]. Both are idempotent and each
-//! appends a line to `inbox/cutover.log`. [`SystemOps`] is the real stop and
+//! verdict `parity` prints, per-step rows included (#12301 wire-3e), waits
+//! until no Python `relay.sh` runs, stops the supervisor session through
+//! [`Ops`], looks for a relay that outlived it, then writes the marker. A
+//! relay that still runs after [`RELAY_WAIT`], or relays that cannot be read,
+//! refuse the cutover: the supervisor runs and the marker is as before. If the
+//! marker write fails it restarts the supervisor. Between the stop and the
+//! next start of either sender, and in a rollback, it marks every factory cue
+//! the Python poller may have typed without a record as used up (#12301); if
+//! that cannot be done no poller is started. [`rollback`] writes the `shadow`
+//! marker first (the scheduler starts no live cycle after it, and a running
+//! one sends no further factory cue), takes `inbox/poll.lock` so that no
+//! Rust cycle is running, then runs `scripts/start-fleet-poll.sh` through
+//! [`Ops`]. If the lock stays held for [`ROLLBACK_WAIT`] it starts nothing:
+//! nobody sends until the rollback is run again (#12301 finding 1). Both are
+//! idempotent and each appends a line to `inbox/cutover.log`. [`SystemOps`] is the real stop and
 //! start; tests inject a fake and use temp directories.
 //! Test: `cutover_refuses_below_the_parity_threshold`, `cutover_flips_to_live_after_stopping_the_supervisor`,
 //! `cutover_is_idempotent_when_already_live`, `rollback_flips_to_shadow_then_starts_the_supervisor`,
 //! `cutover_restores_the_supervisor_when_the_marker_cannot_be_written`,
+//! `cutover_waits_for_a_running_relay_then_goes_live`,
+//! `cutover_refuses_when_a_relay_outlasts_the_bound`,
+//! `cutover_refuses_when_the_relays_cannot_be_read` (tests/sched_cutover_relay.rs),
 //! `cutover_refuses_a_failing_step_row`,
 //! `drill_cutover_force_then_rollback_restores_shadow_and_supervisor`,
-//! `stop_args_target_the_session_exactly_13643`.
+//! `stop_args_target_the_session_exactly_13643`,
+//! `rollback_waits_for_a_running_cycle_and_its_next_send_is_refused`,
+//! `rollback_with_the_lock_held_stays_shadow_and_starts_nothing`.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::fresh::meta_alert;
+use super::relay_wait::{self, RELAY_QUIET, RELAY_WAIT};
 use super::state::write_atomic;
 use super::{Layout, SchedError};
 use super::{parity, parity_step};
-use crate::classify::alerts::iso;
+use crate::classify::alerts::{clean, iso};
+use crate::error::RunError;
+use crate::poller::steps::ledger_factory_live::{SendRecords, hold_unrecorded, read_records};
+use crate::poller::{PollLock, append_alerts};
 use crate::process::{RunFailure, run_bounded};
 use crate::questions::ExactTarget;
 
@@ -103,19 +122,45 @@ fn log_line(layout: &Layout, now: i64, msg: &str) {
     }
 }
 
-/// The two side effects outside the scheduler's own files.
+/// Why: no poller may run after these refusals, so a person must learn of
+/// them from the alert log too (#12301).
+/// What: logs `msg` in `cutover.log`, appends one `meta_miss` alert with
+/// `alert` (its first 200 characters) and returns `msg` as the error. A write
+/// that fails is reported on stderr and does not replace the error.
+/// Test: `tests/sched_cutover_refusal_alert.rs`.
+fn refuse(layout: &Layout, now: i64, verb: &str, alert: &str, msg: String) -> SchedError {
+    log_line(layout, now, &format!("{verb}: {msg}"));
+    let path = layout.alerts();
+    let wrote = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| append_alerts(&path, &[meta_alert(now, verb, &clean(alert))]));
+    if let Err(e) = wrote {
+        tracing::error!(error = %e, "alert not written");
+    }
+    SchedError::Cutover(msg)
+}
+
+/// What a switch reads and does outside the scheduler's own files.
 pub trait Ops {
     /// Stops the `tm-architect-poll` session (and so `poll-supervise.sh` and
-    /// its poller). Success when it was already stopped.
+    /// its poller) and returns once they have ended. Success when they were
+    /// already stopped.
     ///
     /// # Errors
-    /// A message when tmux could not be asked or refused.
+    /// A message when tmux could not be asked or refused, or the poller's end
+    /// cannot be proved.
     fn stop_supervisor(&self) -> Result<String, String>;
     /// Runs `scripts/start-fleet-poll.sh` (idempotent).
     ///
     /// # Errors
     /// A message when the script could not run or exited non-zero.
     fn start_supervisor(&self) -> Result<String, String>;
+    /// The pids of the `relay.sh` runs of the Python side, empty when none.
+    ///
+    /// # Errors
+    /// A message when that cannot be told.
+    fn running_relays(&self) -> Result<Vec<u32>, String>;
 }
 
 /// The real [`Ops`]: tmux and the start script.
@@ -130,6 +175,11 @@ pub struct SystemOps {
 }
 
 const OPS_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long [`rollback`] waits for a running cycle: the registry's default
+/// poll timeout (120 s) after which the scheduler kills it, and some margin.
+pub const ROLLBACK_WAIT: Duration = Duration::from_secs(150);
+const LOCK_RETRY: Duration = Duration::from_millis(100);
 
 fn bounded(cmd: Command, what: &str) -> Result<(bool, String), String> {
     match run_bounded(cmd, OPS_TIMEOUT) {
@@ -166,12 +216,27 @@ impl Ops for SystemOps {
     fn stop_supervisor(&self) -> Result<String, String> {
         let mut cmd = Command::new("tmux");
         cmd.args(self.stop_args());
-        let (ok, text) = bounded(cmd, "tmux kill-session")?;
+        // These texts are the alert too: what is known and the repair come first.
+        let refused = |e: String| {
+            format!(
+                "the supervisor may still run, mode as before: run the cutover again once tmux \
+                 answers; {e}"
+            )
+        };
+        let (ok, text) = bounded(cmd, "tmux kill-session").map_err(refused)?;
         // A missing session is the stopped state: tmux says so on stderr.
         if ok || text.contains("can't find session") || text.contains("no server running") {
+            // #12301: its send records are judged next, so it must be gone.
+            relay_wait::wait_for_poller_exit(&self.root, OPS_TIMEOUT).map_err(|e| {
+                format!(
+                    "session {} is stopped, nothing restarts the poller, mode as before: run \
+                     cutover or rollback again once it has ended; {e}",
+                    self.session
+                )
+            })?;
             Ok(format!("stopped {}", self.session))
         } else {
-            Err(format!("tmux kill-session: {text}"))
+            Err(refused(format!("tmux kill-session: {text}")))
         }
     }
 
@@ -185,6 +250,10 @@ impl Ops for SystemOps {
         } else {
             Err(format!("start-fleet-poll.sh failed: {text}"))
         }
+    }
+
+    fn running_relays(&self) -> Result<Vec<u32>, String> {
+        relay_wait::running_relays()
     }
 }
 
@@ -215,14 +284,33 @@ impl Default for Thresholds {
 /// Moves the wake duty to the scheduler.
 ///
 /// # Errors
-/// [`SchedError::Cutover`] when parity is below the thresholds or the
-/// supervisor cannot be stopped (nothing changed); parity read errors as
-/// [`parity::load`].
+/// [`SchedError::Cutover`] when parity is below the thresholds, the
+/// supervisor cannot be stopped, or a Python relay still runs after
+/// [`RELAY_WAIT`] or cannot be ruled out, or the factory send records or the
+/// store cannot be read (the mode and the supervisor are as before); the
+/// records cannot be judged or written once the supervisor is stopped (the
+/// mode is as before, the supervisor stays stopped); parity read errors as
+/// [`parity::load`]. A refusal at or after the stop that starts no poller
+/// also appends one alert.
 pub fn cutover(
     layout: &Layout,
     ops: &dyn Ops,
     th: &Thresholds,
     now: i64,
+) -> Result<String, SchedError> {
+    cutover_within(layout, ops, th, now, RELAY_WAIT)
+}
+
+/// [`cutover`] with the bound of each wait for running relays given.
+///
+/// # Errors
+/// As [`cutover`].
+pub fn cutover_within(
+    layout: &Layout,
+    ops: &dyn Ops,
+    th: &Thresholds,
+    now: i64,
+    wait: Duration,
 ) -> Result<String, SchedError> {
     if read_mode(layout)? == Mode::Live {
         return Ok("already live: nothing to do".to_owned());
@@ -255,11 +343,29 @@ pub fn cutover(
         // #12301: a pass names the steps the gate cannot see on alert evidence.
         format!("parity ok; {}", parity_step::evidence_lists(&rep.steps, th))
     };
-    let stopped = ops.stop_supervisor().map_err(SchedError::Cutover)?;
-    if let Err(e) = write_mode(layout, "live", now) {
+    let unchanged =
+        |e: String| SchedError::Cutover(format!("{e}; nothing changed, run the cutover again"));
+    // #12301: read before the stop, so what cannot be read stops nothing.
+    let records = read_records(&layout.root)
+        .map_err(|e| unchanged(format!("the factory cues cannot be judged: {e}")))?;
+    // #12301 gap 7: do not cut off a cue that is being typed. A relay can
+    // still start after the last look; `hold_cues` deals with its cue.
+    relay_wait::wait_for_none(ops, wait, RELAY_QUIET).map_err(unchanged)?;
+    let stopped = ops
+        .stop_supervisor()
+        .map_err(|e| refuse(layout, now, "cutover", &format!("cutover refused: {e}"), e))?;
+    // Before either sender can run: the marker, and the restart below.
+    let alert = "NO POLLER RUNS: cutover stopped it, then could not judge the factory cues. \
+                 Repair (inbox/cutover.log), then run cutover or rollback again";
+    let held = hold_cues(layout, now, "cutover", alert, Some(records))?;
+    // A relay may outlive its poller, so the marker waits for that one too.
+    let moved = relay_wait::wait_for_none(ops, wait, Duration::ZERO).and_then(|()| {
+        write_mode(layout, "live", now).map_err(|e| format!("marker not written ({e})"))
+    });
+    if let Err(e) = moved {
         let restored = ops.start_supervisor();
         return Err(SchedError::Cutover(format!(
-            "marker not written ({e}); supervisor restart: {}",
+            "{e}; supervisor restart: {}{held}",
             restored.unwrap_or_else(|m| m)
         )));
     }
@@ -268,16 +374,108 @@ pub fn cutover(
         now,
         &format!("cutover: wake duty moved to the scheduler ({how}); {stopped}"),
     );
-    Ok(format!("live: the scheduler now wakes ({how}); {stopped}"))
+    Ok(format!(
+        "live: the scheduler now wakes ({how}); {stopped}{held}"
+    ))
+}
+
+/// Why: whichever poller runs next must not type a cue again that the stopped
+/// Python poller may have typed without a record (#12301).
+/// What: [`hold_unrecorded`], with one log line when it held a cue. Returns
+/// the text for the operator, empty when there is nothing to tell.
+/// Test: `cutover_holds_a_cue_typed_without_a_record`,
+/// `rollback_after_a_crashed_cutover_holds_the_cue`.
+///
+/// # Errors
+/// The records cannot be judged or written; `alert` and the reason are then
+/// one alert. The caller starts no poller: the Python one reads unreadable
+/// records as none and types every due cue again.
+fn hold_cues(
+    layout: &Layout,
+    now: i64,
+    verb: &str,
+    alert: &str,
+    records: Option<SendRecords>,
+) -> Result<String, SchedError> {
+    let held = hold_unrecorded(&layout.root, records).map_err(|e| {
+        let msg = format!(
+            "the factory cues cannot be judged: {e}; the mode is shadow and no poller was \
+             started, because it could type a cue twice; nothing wakes the fleet until this is \
+             repaired and the cutover or the rollback is run again"
+        );
+        refuse(layout, now, verb, &format!("{alert}: {e}"), msg)
+    })?;
+    if held.is_empty() {
+        return Ok(String::new());
+    }
+    let msg = format!(
+        "factory cue of {} may have been typed without a record: it is not sent again for this \
+         due time; look at the input box of the pane",
+        held.join(", ")
+    );
+    log_line(layout, now, &format!("{verb}: {msg}"));
+    Ok(format!("; {msg}"))
 }
 
 /// Moves the wake duty back to `poll-supervise.sh`.
 ///
 /// # Errors
-/// [`SchedError::Cutover`] when the supervisor cannot be started (the mode is
-/// already `shadow`, so the scheduler is not waking either).
+/// [`SchedError::Cutover`] when a Rust cycle still holds the poll lock after
+/// [`ROLLBACK_WAIT`], the lock cannot be taken, or the supervisor cannot be
+/// started, or the factory send records cannot be judged (the mode is already
+/// `shadow`, so the scheduler is not waking either).
 pub fn rollback(layout: &Layout, ops: &dyn Ops, now: i64) -> Result<String, SchedError> {
+    rollback_within(layout, ops, now, ROLLBACK_WAIT)
+}
+
+/// The poll lock within `wait`: held, no Rust cycle is running.
+fn lock_within(layout: &Layout, wait: Duration) -> Result<PollLock, RunError> {
+    let path = layout.poll_lock();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|source| RunError::Io {
+            what: format!("create {}", dir.display()),
+            source,
+        })?;
+    }
+    let start = Instant::now();
+    loop {
+        match PollLock::acquire(&path) {
+            Err(RunError::AlreadyRunning { .. }) if start.elapsed() < wait => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            done => return done,
+        }
+    }
+}
+
+/// [`rollback`] with the wait for the poll lock given.
+///
+/// # Errors
+/// As [`rollback`].
+pub fn rollback_within(
+    layout: &Layout,
+    ops: &dyn Ops,
+    now: i64,
+    wait: Duration,
+) -> Result<String, SchedError> {
     write_mode(layout, "shadow", now)?;
+    // #12301 finding 1: two pollers with relay.sh between them can type one
+    // cue twice, so Python starts only while no Rust cycle can be running.
+    // The lock is held over the start; later cycles read the shadow marker.
+    let _lock = lock_within(layout, wait).map_err(|e| {
+        let msg = format!(
+            "mode is shadow, supervisor not started: no poll lock within {} s ({e}); \
+             nothing wakes the fleet until the rollback is run again",
+            wait.as_secs()
+        );
+        log_line(layout, now, &format!("rollback: {msg}"));
+        SchedError::Cutover(msg)
+    })?;
+    // A cutover that died after its stop left a cue unjudged.
+    // The Python poller may be up: a rollback does not look for it.
+    let alert = "NO POLLER RUNS unless the Python one was still up: rollback could not judge the \
+                 factory cues, started none. Repair (inbox/cutover.log), run rollback again";
+    let held = hold_cues(layout, now, "rollback", alert, None)?;
     let started = ops.start_supervisor().map_err(|e| {
         log_line(
             layout,
@@ -292,7 +490,7 @@ pub fn rollback(layout: &Layout, ops: &dyn Ops, now: i64) -> Result<String, Sche
         &format!("rollback: wake duty back on poll-supervise.sh; {started}"),
     );
     Ok(format!(
-        "shadow: poll-supervise.sh owns the wake duty; {started}"
+        "shadow: poll-supervise.sh owns the wake duty; {started}{held}"
     ))
 }
 

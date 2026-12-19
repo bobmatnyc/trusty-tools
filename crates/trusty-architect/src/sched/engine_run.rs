@@ -10,8 +10,11 @@
 //! stdout and stderr. The poll job runs `live_argv` after cutover, else the
 //! shadow dry-run ([`super::shadow`]); a poll slot that finds the previous
 //! cycle alive is an `overrun`.
+//! #12301: the poll job also gets `FACTORY_AUTOSEND`, so `off` in the
+//! scheduler's environment stops the factory cues.
 //! Test: `env_allowlist_drops_unlisted_variables`, `script_job_runs_its_argv_in_the_job_cwd_with_a_job_log`,
-//! `poll_job_shadows_until_cutover` (tests/sched_engine.rs, tests/sched_shadow.rs).
+//! `poll_job_shadows_until_cutover` (tests/sched_engine.rs, tests/sched_shadow.rs),
+//! `poll_job_passes_factory_autosend` (tests/ledger_factory_live.rs).
 
 use super::agent::{self, AgentPlan};
 use super::config::{Job, Kind};
@@ -22,6 +25,7 @@ use super::shadow::{self, ShadowCtx};
 use super::slot::day_key;
 use super::spawn::{RunResult, RunSpec};
 use super::{SchedError, engine::TickReport};
+use crate::poller::steps::ledger_factory_live::AUTOSEND_VAR;
 use std::time::Duration;
 
 /// The poll job's id in `runs.jsonl`.
@@ -134,7 +138,8 @@ impl Engine<'_> {
             );
             return;
         }
-        let env = allowed_env(&self.env, &[]);
+        // #12301 ruling I: the owner's switch for the factory cues.
+        let env = allowed_env(&self.env, &[AUTOSEND_VAR.to_owned()]);
         let built = match cutover::read_mode(&self.layout) {
             Ok(Mode::Live) => {
                 let log = self.layout.job_log(POLL_JOB, &day_key(now));

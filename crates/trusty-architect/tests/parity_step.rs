@@ -69,7 +69,7 @@ fn trace(state: Option<Value>, live: Option<LiveTrace>, taps: Vec<TapTrace>) -> 
     }
 }
 
-/// Live reads at the cycle's `now`: the state and Python's stamp.
+/// Live reads at the cycle's `now`: the state and the live poller's stamp.
 fn reads(state: Value, overdue: &[&str]) -> LiveTrace {
     LiveTrace {
         now_ms: T * 1000,
@@ -197,7 +197,7 @@ fn shared_kinds_are_unattributed() {
     );
     assert_eq!(attribute("dream"), Attribution::Step("dream"));
     assert_eq!(attribute("band"), Attribution::Other);
-    // #12301: the Python remainder raises it in a shadow cycle; C covers it.
+    // #12301: C covers it.
     assert_eq!(attribute("factory_overdue"), Attribution::Other);
 }
 
@@ -302,6 +302,32 @@ fn step_parity_stale_live_state_is_not_compared() {
     assert_eq!(rep.state["dream"], row(2, 0, 3));
 }
 
+/// #12301 ruling E: the live poller stamps `factory-check.json` in its own
+/// cycle, so C accepts a stamp up to two poll intervals from the cycle's
+/// `now`, as B does for the live state. Red with the old one-second bound.
+#[test]
+fn step_parity_tap_accepts_the_live_stamp_within_two_intervals() {
+    let at = |ts: i64| {
+        let live = LiveTrace {
+            factory: Some(PyFactory {
+                ts_ms: ts * 1000,
+                overdue: vec!["pm-beta".to_owned()],
+            }),
+            ..reads(json!({}), &[])
+        };
+        let mut r = with(trace(
+            Some(json!({})),
+            Some(live),
+            vec![tap(1, &["pm-beta"])],
+        ));
+        r.interval_s = 60;
+        r
+    };
+    let rep = run(&[at(T - 45), at(T - 120), at(T - 121)], &[]);
+    assert_eq!(rep.tap_alert, row(2, 0, 1));
+    assert_eq!(rep.tap_sessions, row(2, 0, 1));
+}
+
 /// A traced record whose Rust and live states hold only these `exited` values.
 fn exited_case(rust: Value, live: Value) -> ShadowRecord {
     let side = |e: Value| json!({ "exited": e });
@@ -354,7 +380,7 @@ fn step_parity_exited_session_on_one_side_differs() {
 fn step_parity_cycle_without_a_live_row_is_not_compared() {
     let stale = LiveTrace {
         factory: Some(PyFactory {
-            ts_ms: (T - 60) * 1000,
+            ts_ms: (T - 121) * 1000,
             overdue: vec!["pm-beta".to_owned()],
         }),
         ..reads(json!({}), &[])

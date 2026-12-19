@@ -17,7 +17,6 @@ use trusty_architect::poller::{Config, Runner, load_state};
 use trusty_architect::{Clock, FakeClock};
 
 const T0: f64 = 1_763_294_400.0;
-const SHIM: &str = "fleet-poll-ledger.py";
 /// What a cycle with only the 60 s scripts due starts.
 const EACH_MINUTE: [&str; 3] = [
     "task_ingest.py --sweep",
@@ -33,13 +32,11 @@ const ALL: [&str; 5] = [
     "runtime_selftest.py",
 ];
 
-/// Records every child; the ledger shim exits 1, any other child exits 0.
-/// The spawn of the script named `fail` is refused; with `block`, a directory
+/// Records every child; each exits 0. The spawn of the script named `fail` is refused; with `block`, a directory
 /// then takes the place of that file, which moves to `<stem>.kept`.
 #[derive(Default)]
 struct Fake {
     spawned: RefCell<Vec<String>>,
-    shim_runs: RefCell<usize>,
     fail: Option<&'static str>,
     block: Option<PathBuf>,
 }
@@ -69,19 +66,16 @@ impl Subprocess for Fake {
         }
         Err(io::Error::other("spawn refused"))
     }
-    fn output(&self, argv: &[String], _: Duration) -> io::Result<ChildOutput> {
-        let shim = argv.iter().any(|a| a.ends_with(SHIM));
-        if shim {
-            *self.shim_runs.borrow_mut() += 1;
-        }
+    fn output(&self, _: &[String], _: Duration) -> io::Result<ChildOutput> {
         Ok(ChildOutput {
-            code: Some(i32::from(shim)),
+            code: Some(0),
             ..ChildOutput::default()
         })
     }
 }
 
-/// One `poll --once` process at `T0 + at`: its detached starts and shim runs.
+/// One `poll --once` process at `T0 + at`: its detached starts and whether the
+/// ledger step ran (0 or 1).
 fn once(env: &Env, at: f64) -> TestResult<(Vec<String>, usize)> {
     run(env, &env.config, at, false)
 }
@@ -107,15 +101,28 @@ fn run_with(
         ..env.runner(&tmux, &clock, &QuietHost)
     };
     runner.run_single("60")?;
-    let out = (fake.spawned.borrow().clone(), *fake.shim_runs.borrow());
-    Ok(out)
+    let ran = ledger_ran_at(env, T0 + at)?;
+    Ok((fake.spawned.borrow().clone(), usize::from(ran)))
 }
 
-/// An env whose root holds the ledger shim script (the fake runs nothing).
+/// #12301 wire-3f: the live factory step stamps `factory-check.json` with the
+/// cycle's time each time the ledger step runs.
+fn ledger_ran_at(env: &Env, now: f64) -> TestResult<bool> {
+    let path = env.config.inbox.join("factory-check.json");
+    if !path.exists() {
+        return Ok(false);
+    }
+    let stamp: Value = serde_json::from_slice(&fs::read(path)?)?;
+    Ok(stamp["ts"] == json!(now))
+}
+
+/// An env whose Intent Ledger is corrupt, so the `reminder` step fails in
+/// each ledger run.
 fn env() -> TestResult<Env> {
     let env = Env::new(&[])?;
-    fs::create_dir_all(env.root().join("scripts"))?;
-    fs::write(env.root().join("scripts").join(SHIM), "")?;
+    let il = env.root().join("local/il/.trusty-mpm/datg");
+    fs::create_dir_all(&il)?;
+    fs::write(il.join("state.json"), "{\"code\": \"ab\"}")?;
     Ok(env)
 }
 
@@ -273,18 +280,18 @@ fn a_start_in_the_future_does_not_block_a_script() -> TestResult {
     Ok(())
 }
 
-/// A process that skips the ledger shim keeps the shim's open failure: its
+/// A process that skips the ledger step keeps its open failure: its
 /// `push` entry keeps the first time and the alert is not raised again.
 #[test]
-fn a_skipped_shim_keeps_its_failure_open_across_processes() -> TestResult {
+fn a_skipped_ledger_step_keeps_its_failure_open_across_processes() -> TestResult {
     let env = env()?;
     for (at, runs) in [(0.0, 1), (20.0, 0), (60.0, 1)] {
         assert_eq!(once(&env, at)?.1, runs, "at {at}");
-        let entry = push_entry(&env, "ledger_shim:exit");
+        let entry = push_entry(&env, "ledger_shim:step-reminder");
         assert_eq!(entry.map(|e| e["since"].clone()), Some(json!(T0)));
     }
-    let exits = |l: &&str| l.contains("\"ledger_shim\"") && l.contains("\"exit\"");
-    assert_eq!(env.alerts_raw().lines().filter(exits).count(), 1);
+    let failed = |l: &&str| l.contains("\"ledger_shim\"") && l.contains("\"step-reminder\"");
+    assert_eq!(env.alerts_raw().lines().filter(failed).count(), 1);
     Ok(())
 }
 

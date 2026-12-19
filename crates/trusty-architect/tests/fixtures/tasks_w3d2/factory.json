@@ -656,7 +656,7 @@
      ],
      [
       "tm-e",
-      "failed"
+      "sent"
      ],
      [
       "tm-f",
@@ -740,7 +740,7 @@
      ],
      [
       "tm-e",
-      "failed"
+      "sent"
      ],
      [
       "tm-f",
@@ -842,51 +842,51 @@
     "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 2, \"last\": 1795184000.0, \"alerted\": true}, \"tm-e\": {\"due\": null, \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"alerted\": true}, \"tm-c\": {\"due\": \"2026-11-20T15:00:00Z\", \"sends\": 1, \"last\": 1795188000.0}}"
    }
   ],
-  "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"item\": \"T01\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-b\", \"item\": \"T02\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-e\", \"item\": \"T06\", \"ok\": false, \"result\": \"refused\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-f\", \"item\": \"T09\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T12:10:00Z\", \"session\": \"tm-d\", \"item\": \"T04\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:10Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-a\", \"item\": \"T01\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-b\", \"item\": \"T02\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-e\", \"item\": \"T06\", \"ok\": false, \"result\": \"refused\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-f\", \"item\": \"T09\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T14:13:20Z\", \"session\": \"tm-d\", \"item\": \"T04\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 14:13Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n{\"ts\": \"2026-11-20T15:20:00Z\", \"session\": \"tm-c\", \"item\": \"T03\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 15:20Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-c.md - Reply with one `done` line saying 'factory run' with the counts.\"}\n",
+  "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"item\": \"T01\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-b\", \"item\": \"T02\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-e\", \"item\": \"T06\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-f\", \"item\": \"T09\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T12:10:00Z\", \"session\": \"tm-d\", \"item\": \"T04\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 12:10Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-a\", \"item\": \"T01\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-b\", \"item\": \"T02\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-e\", \"item\": \"T06\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T13:06:40Z\", \"session\": \"tm-f\", \"item\": \"T09\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T14:13:20Z\", \"session\": \"tm-d\", \"item\": \"T04\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 14:13Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n{\"ts\": \"2026-11-20T15:20:00Z\", \"session\": \"tm-c\", \"item\": \"T03\", \"ok\": true, \"result\": \"ok\", \"text\": \"[Owner Architect 15:20Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-c.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted.\"}\n",
   "sends": [
    [
     "tm-a",
-    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-b",
-    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-e",
-    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-f",
-    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 12:00Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-d",
-    "[Owner Architect 12:10Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 12:10Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-a",
-    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-a.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-b",
-    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-b.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-e",
-    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-e.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-f",
-    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 13:06Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-f.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-d",
-    "[Owner Architect 14:13Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 14:13Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-d.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ],
    [
     "tm-c",
-    "[Owner Architect 15:20Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-c.md - Reply with one `done` line saying 'factory run' with the counts."
+    "[Owner Architect 15:20Z] Architect answer: factory run due: do your 6 standing factory actions, numbered 1-6 in <INBOX>/factory-actions/tm-c.md - Send the Architect one message, kind `done`, saying 'factory run' with the counts; a line printed in your pane is not counted."
    ]
   ],
   "actions": {
@@ -897,5 +897,67 @@
    "tm-e.md": "# Standing factory actions for tm-e\n\n1. Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect\n2. Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)\n3. Check issue milestone, relationships and status on each item it touches\n4. Review open GitHub Discussions and raise new ones in its IL\n5. Post the daily GitHub Project status update on each board it works (or report it has none)\n6. Send the Architect one `done` line with the counts\n",
    "tm-f.md": "# Standing factory actions for tm-f\n\n1. Review every open issue and open PR on its boards and repos; drive each to Done or raise it to the Architect\n2. Adversarially review issues it did not file before working them (confirmed: work it; uncertain: raise it)\n3. Check issue milestone, relationships and status on each item it touches\n4. Review open GitHub Discussions and raise new ones in its IL\n5. Post the daily GitHub Project status update on each board it works (or report it has none)\n6. Send the Architect one `done` line with the counts\n"
   }
+ },
+ "rollback": {
+  "state_in": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 2, \"last\": 1795176000.0, \"alerted\": true, \"status\": \"unknown\", \"unknown_alerted\": true}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 1, \"last\": 1795176000.0, \"status\": \"sent\"}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 1, \"last\": 1795176000.0, \"status\": \"refused\"}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 2, \"last\": 1795176000.0, \"alerted\": true, \"status\": \"sending\"}}",
+  "cycles": [
+   {
+    "now": 1795176600.0,
+    "out": [
+     [
+      "tm-a",
+      "maxed"
+     ],
+     [
+      "tm-b",
+      "wait"
+     ],
+     [
+      "tm-d",
+      "wait"
+     ],
+     [
+      "tm-e",
+      "busy"
+     ],
+     [
+      "tm-f",
+      "maxed"
+     ]
+    ],
+    "sent": [],
+    "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 2, \"last\": 1795176000.0, \"alerted\": true, \"status\": \"unknown\", \"unknown_alerted\": true}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 1, \"last\": 1795176000.0, \"status\": \"sent\"}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 1, \"last\": 1795176000.0, \"status\": \"refused\"}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 2, \"last\": 1795176000.0, \"alerted\": true, \"status\": \"sending\"}, \"tm-e\": {\"due\": null, \"sends\": 0, \"last\": 0}}"
+   },
+   {
+    "now": 1795180000.0,
+    "out": [
+     [
+      "tm-a",
+      "maxed"
+     ],
+     [
+      "tm-b",
+      "sent"
+     ],
+     [
+      "tm-d",
+      "sent"
+     ],
+     [
+      "tm-e",
+      "busy"
+     ],
+     [
+      "tm-f",
+      "maxed"
+     ]
+    ],
+    "sent": [
+     "tm-b",
+     "tm-d"
+    ],
+    "state": "{\"tm-a\": {\"due\": \"2026-11-20T08:00:00Z\", \"sends\": 2, \"last\": 1795176000.0, \"alerted\": true, \"status\": \"unknown\", \"unknown_alerted\": true}, \"tm-b\": {\"due\": \"2026-11-19T20:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"status\": \"sent\"}, \"tm-d\": {\"due\": \"2026-11-01T00:00:00Z\", \"sends\": 2, \"last\": 1795180000.0, \"status\": \"refused\"}, \"tm-f\": {\"due\": \"2026-11-19T00:00:00Z\", \"sends\": 2, \"last\": 1795176000.0, \"alerted\": true, \"status\": \"sending\"}, \"tm-e\": {\"due\": null, \"sends\": 0, \"last\": 0}}"
+   }
+  ]
  }
 }
