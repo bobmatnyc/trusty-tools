@@ -243,9 +243,12 @@ fn an_unreadable_unassigned_destination_is_refused_12322() {
 fn an_unreadable_deeply_nested_destination_is_refused_12322() {
     let fx = fixture();
     let t = scratch(&fx);
-    unresolved(
-        &fx,
-        &format!("A={t}/a; B=$A; C=$B; D=$C; E=$D; echo x > \"$E/out.txt\""),
+    // #13033: the round limit refuses it before the #12322 rule is asked.
+    let five = format!("A={t}/a; B=$A; C=$B; D=$C; E=$D; echo x > \"$E/out.txt\"");
+    let reason = pm_bash(&fx, &five).unwrap_or_else(|| panic!("allowed: {five}"));
+    assert!(
+        reason.contains("more values than the guard resolves"),
+        "{reason}"
     );
     let four = format!("A={t}/a; B=$A; C=$B; D=$C; echo x > \"$D/out.txt\"");
     assert_eq!(pm_bash(&fx, &four), None, "denied: {four}");
