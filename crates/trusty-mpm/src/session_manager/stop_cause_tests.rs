@@ -26,6 +26,7 @@ use tempfile::TempDir;
 
 use super::record::{ManagedSessionId, ManagedSessionState, SessionRecord, StopCause};
 use super::tests::FakeTmuxDriver;
+use crate::runtime::RuntimeKind;
 use crate::session_manager::SessionManager;
 use crate::test_support::hermetic_temp_dir;
 
@@ -139,6 +140,31 @@ fn only_a_stop_nobody_asked_for_is_auto_resumable() {
             expected,
             "state {state:?} with cause {cause:?} must read auto-resumable = {expected}"
         );
+    }
+}
+
+/// Only a stopped Claude Code session may be auto-resumed (#13775).
+///
+/// Why: `tcode run-task` ends when its task ends, so relaunching a stopped run
+/// pays for the same task again.
+/// Test: this function IS the test.
+#[test]
+fn only_claude_code_is_auto_resumable() {
+    let ws = hermetic_temp_dir();
+    for (runtime, expected) in [
+        (RuntimeKind::ClaudeCode, true),
+        (RuntimeKind::Tcode, false),
+        (RuntimeKind::TcodeMicro, false),
+    ] {
+        for cause in [None, Some(StopCause::Unexpected)] {
+            let mut record = record_at("tm-runtime", &ws, ManagedSessionState::Stopped, cause);
+            record.runtime = runtime;
+            assert_eq!(
+                record.is_auto_resumable(),
+                expected,
+                "{runtime:?} stopped with cause {cause:?}"
+            );
+        }
     }
 }
 
@@ -370,6 +396,44 @@ async fn boot_reconcile_still_auto_resumes_a_session_lost_with_the_daemon() {
         after.stop_cause, None,
         "a resumed session carries no stop cause"
     );
+}
+
+/// Boot reconciliation relaunches a lost Claude Code session and never a lost
+/// `tcode` one (#13775).
+///
+/// Why: with a relauncher installed, boot reconcile resumes inline instead of
+/// handing over to the sweep, so it needs its own proof. Claude Code is the
+/// control.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn boot_reconcile_relaunches_claude_code_but_never_tcode() {
+    for (runtime, relaunches) in [
+        (RuntimeKind::ClaudeCode, 1),
+        (RuntimeKind::Tcode, 0),
+        (RuntimeKind::TcodeMicro, 0),
+    ] {
+        let ws = hermetic_temp_dir();
+        let mut record = record_at("tm-lost", &ws, ManagedSessionState::Active, None);
+        record.runtime = runtime;
+        let id = record.id;
+        let data = hermetic_temp_dir();
+        let (mgr, fake) = manager_with(&data, record).await;
+        let relauncher = Arc::new(CountingRelauncher::default());
+        assert!(mgr.install_relauncher(relauncher.clone()));
+
+        mgr.reconcile_on_boot(true).await.expect("reconcile");
+
+        let calls = relauncher.calls.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(calls, relaunches, "{runtime:?}");
+        let created = fake.create_cwd_calls.lock().unwrap().len();
+        assert_eq!(created, relaunches, "{runtime:?}: panes created");
+        let expected = if relaunches == 1 {
+            ManagedSessionState::Active
+        } else {
+            ManagedSessionState::Stopped
+        };
+        assert_eq!(mgr.get(&id).await.expect("reload").state, expected);
+    }
 }
 
 /// A relauncher that succeeds and counts, standing in for the daemon's.

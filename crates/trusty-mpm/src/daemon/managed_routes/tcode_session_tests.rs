@@ -4,10 +4,10 @@
 //! Why: the post-launch check looks for a `claude` process, so it recorded a
 //! working `tcode` run as failed; and a `tcode-micro` request could be answered
 //! with a live session on another runtime, as success.
-//! What: drives the real `spawn_managed`, `resume_managed` and `resume_sweep`
-//! over a driver whose panes are live and never run `claude`, with a fake
-//! `tcode` first on `PATH`. Every test is `#[serial]` and holds a
-//! [`CredentialSandbox`], which restores the environment.
+//! What: drives the real `spawn_managed` and `resume_managed` over a driver
+//! whose panes are live and never run `claude`, with a fake `tcode` first on
+//! `PATH`. Every test is `#[serial]` and holds a [`CredentialSandbox`], which
+//! restores the environment.
 //! Test: this file.
 
 use std::path::{Path, PathBuf};
@@ -317,34 +317,6 @@ async fn a_tcode_resume_succeeds_without_a_claude_process() {
 
         assert!(got.is_ok(), "the resume reported a failure: {got:?}");
         fx.assert_running(&id, OLD_TASK).await;
-    }
-}
-
-/// The daemon's auto-relaunch of a `tcode` session counts as resumed, and no
-/// log line calls the launch verified.
-/// Test: itself.
-#[tokio::test]
-#[serial_test::serial]
-async fn a_tcode_auto_relaunch_succeeds_and_is_not_called_verified() {
-    for runtime in TCODE_RUNTIMES {
-        let fx = Fixture::new(Site::LocalOnly).await;
-        let id = fx.live_session(runtime).await.id;
-        fx.set_state(&id, ManagedSessionState::Stopped).await;
-        super::auto_relaunch::install_auto_relauncher(&fx.state).await;
-        let mgr = fx.state.session_manager().await;
-        let cfg = crate::supervisor::SupervisorConfig {
-            auto_resume: true,
-            ..Default::default()
-        };
-        let (logs, guard) = capture_logs();
-
-        let report = crate::supervisor::resume_sweep(&mgr, &cfg).await;
-        drop(guard);
-
-        assert_eq!(report.resumed, vec![id.to_string()]);
-        assert_eq!(report.resume_failures, 0);
-        fx.assert_running(&id, OLD_TASK).await;
-        assert_no_verified_claim(&logs);
     }
 }
 

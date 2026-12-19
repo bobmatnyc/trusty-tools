@@ -708,7 +708,10 @@ impl SessionRecord {
     /// single place both paths ask the question, so the two cannot drift.
     /// What: `true` only for a `Stopped` record whose stop was not
     /// [`StopCause::Deliberate`] and which is not a leaked test adoption
-    /// ([`Self::is_leaked_test_adoption`], #6116). Every other state is `false`, including
+    /// ([`Self::is_leaked_test_adoption`], #6116), on the Claude Code runtime:
+    /// `tcode run-task` ends when its task ends, so a stopped `tcode` or
+    /// `tcode-micro` session is no sign of a crash, and a relaunch would pay for
+    /// the task again (#13775). Every other state is `false`, including
     /// `Errored` — neither caller relaunches those today, and this predicate
     /// answers "may an automatic path relaunch it", not "may it be resumed":
     /// an operator's own `tm session resume` is unaffected by this and still
@@ -723,7 +726,11 @@ impl SessionRecord {
     /// `supervisor::tests` and
     /// `boot_reconcile_never_requeues_a_deliberately_stopped_session` in
     /// `stop_cause_tests.rs`; the #8942 protected-kind clause by
-    /// `tick_never_resumes_a_supervisor_record` in `supervisor::tests`.
+    /// `tick_never_resumes_a_supervisor_record` in `supervisor::tests`; the
+    /// #13775 runtime clause by `only_claude_code_is_auto_resumable` and
+    /// `boot_reconcile_relaunches_claude_code_but_never_tcode` in
+    /// `stop_cause_tests.rs` and `a_sweep_resumes_claude_code_but_never_tcode`
+    /// in `supervisor::tests`.
     pub fn is_auto_resumable(&self) -> bool {
         matches!(self.state, ManagedSessionState::Stopped)
             // #6568: `ResumeFlapping` joins `Deliberate` here — a session whose
@@ -742,6 +749,9 @@ impl SessionRecord {
             && !self.is_leaked_test_adoption()
             // #8942: the Architect is relaunched only by `tm fleet init`.
             && !self.kind.is_protected()
+            // #13775: `tcode run-task` is one-shot; a stopped run may be a
+            // finished one.
+            && matches!(self.runtime, crate::runtime::RuntimeKind::ClaudeCode)
     }
 
     /// The operator-facing reason auto-resume is parked, if it is (#6568).

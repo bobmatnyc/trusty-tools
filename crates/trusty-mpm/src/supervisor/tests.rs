@@ -655,6 +655,47 @@ async fn tick_never_resumes_a_supervisor_record() {
     }
 }
 
+/// A sweep leaves a stopped `tcode` or `tcode-micro` session alone and resumes
+/// the Claude Code session beside them, whatever the stop cause (#13775).
+///
+/// Why: `tcode run-task` is one-shot, so each automatic relaunch after a
+/// finished run would pay for the task again.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_sweep_resumes_claude_code_but_never_tcode() {
+    use crate::runtime::RuntimeKind;
+    for cause in [None, Some(StopCause::Unexpected)] {
+        let dir = TempDir::new().unwrap();
+        let ws = TempDir::new().unwrap();
+        let tmux = FakeTmux::new();
+        let mgr = make_manager(&dir, tmux.clone()).await;
+        let ids = seed_sessions(&mgr, 3, ManagedSessionState::Stopped, &ws).await;
+        let runtimes = [
+            RuntimeKind::Tcode,
+            RuntimeKind::TcodeMicro,
+            RuntimeKind::ClaudeCode,
+        ];
+        for (id, runtime) in ids.iter().zip(runtimes) {
+            set_stop_cause(&mgr, id, cause).await;
+            let mut store = mgr.store.write().await;
+            let mut record = store.cached_get(id).expect("seeded record");
+            record.runtime = runtime;
+            store.upsert(record).await.expect("stamp runtime");
+        }
+
+        let report = resume_sweep(&mgr, &resume_cfg()).await;
+
+        assert_eq!(report.resumed, vec![ids[2].to_string()], "{cause:?}");
+        assert_eq!(report.resume_failures, 0, "{cause:?}");
+        assert_eq!(*tmux.create_calls.lock().unwrap(), 1, "{cause:?}");
+        for id in &ids[..2] {
+            let left = mgr.get(id).await.expect("record");
+            assert_eq!(left.state, ManagedSessionState::Stopped, "{cause:?}");
+            assert_eq!(left.stop_cause, cause, "the record was rewritten");
+        }
+    }
+}
+
 /// A sweep still relaunches a session whose runtime exited on its own (#6194).
 ///
 /// Why: the other direction. Gating auto-resume on the stop cause must not
