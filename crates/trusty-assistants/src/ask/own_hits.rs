@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use trusty_code::mcp::composed_name;
 
 use super::memory_read::MEMORY_SERVER;
+use crate::assistants::memory_policy::same_palace;
 
 /// The [`super::memory_read::MEMORY_READ_TOOLS`] whose result is not a list
 /// of recall hits.
@@ -50,8 +51,21 @@ pub(crate) struct Dropped {
     pub unattributed: usize,
 }
 
-/// `text` (a recall result) with only the hits whose `palace_id` is `own`, or
-/// the palace the daemon resolved `own` to ([`resolved_own`], #13550).
+/// The palace a recall is held to.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Held<'a> {
+    /// The palace name the request carries.
+    pub palace: &'a str,
+    /// The id the sharing check approved for `palace`
+    /// (`memory_policy::ensure_unshared`, #13550), the only one the daemon may
+    /// have resolved it to. `None` only for an explicit cross-palace read,
+    /// which the check does not cover: any resolved id is accepted.
+    pub reaches: Option<&'a str>,
+}
+
+/// `text` (a recall result) with only the hits whose `palace_id` is the
+/// `held` name, or the approved palace the daemon resolved it to
+/// ([`Resolution`], #13550).
 ///
 /// Why: #13523 — a folded ruling from another palace is not the assistant's
 /// memory. The check fails closed: a hit with no string `palace_id` is
@@ -60,8 +74,8 @@ pub(crate) struct Dropped {
 /// object holding a `results` array. Otherwise the object re-serialized with
 /// the own hits in order and every other field kept; when a hit was dropped,
 /// `truncated` is `true`, `returned` is the kept count, and a page with no
-/// `truncation_notice` gets one. Own hits are never dropped. `own` is
-/// compared byte for byte with the `palace_id` the daemon stamps.
+/// `truncation_notice` gets one. A `palace_id` is compared byte for byte with
+/// the held name and the resolved id.
 /// Limit: a daemon that sends no `resolved_palace` (before #13550) still drops
 /// every own hit of an own palace configured as an alias (fail-closed).
 /// Test: `super::tests::memory_read_tests::a_folded_ruling_from_another_palace_never_reaches_the_assistant`,
@@ -69,10 +83,10 @@ pub(crate) struct Dropped {
 /// `super::tests::memory_read_tests::a_recall_whose_every_hit_is_foreign_is_an_empty_page_not_an_error`,
 /// `super::tests::memory_read_tests::a_recall_result_with_no_hits_array_fails_and_never_passes_through`,
 /// `tests::an_aliased_own_palace_keeps_its_own_hits_and_drops_a_foreign_one`.
-pub(crate) fn keep_own(own: &str, text: &str) -> Result<(String, Dropped), &'static str> {
+pub(crate) fn keep_own(held: Held<'_>, text: &str) -> Result<(String, Dropped), &'static str> {
     let mut page: Value =
         serde_json::from_str(text).map_err(|_| "refused: the recall result is not JSON")?;
-    let dropped = filter_page(own, &mut page)?;
+    let dropped = filter_page(held, &mut page)?;
     Ok((page.to_string(), dropped))
 }
 
@@ -80,14 +94,18 @@ pub(crate) fn keep_own(own: &str, text: &str) -> Result<(String, Dropped), &'sta
 /// `held`; unchanged when `held` is `None`.
 ///
 /// Why: #13549 — the bound recalls returned every hit the daemon sent.
-/// What: [`keep_own`]'s filter on a parsed page, with `held`, the palace the
-/// call requested, as the own one (`assistant_memory::args::held_palace`). The
+/// What: [`keep_own`]'s filter on a parsed page, held to the palace the
+/// call requested (`assistant_memory::args::held_palace`). The
 /// dropped counts, never hit content, are logged at warn; a page it cannot
 /// read is an error that carries none of its text.
 /// Test: `tests::a_bound_deep_recall_returns_only_own_palace_hits`,
 /// `tests::a_bound_deep_recall_without_a_hits_array_is_an_error`,
 /// `crate::tools::assistant_memory::args::cross_palace_tests::plain_recall_with_the_setting_off_returns_own_hits_only`.
-pub(crate) fn held_page(tool: &str, held: Option<&str>, mut page: Value) -> anyhow::Result<Value> {
+pub(crate) fn held_page(
+    tool: &str,
+    held: Option<Held<'_>>,
+    mut page: Value,
+) -> anyhow::Result<Value> {
     let Some(held) = held else {
         return Ok(page);
     };
@@ -103,34 +121,59 @@ pub(crate) fn held_page(tool: &str, held: Option<&str>, mut page: Value) -> anyh
     Ok(page)
 }
 
-/// The canonical id the daemon resolved `own` to, from the envelope of `page`.
-///
-/// Why: #13550 — hits carry the canonical id, so an own palace configured as
-/// an alias never matched its own hits. This widens what the filter accepts,
-/// so it is read only from the envelope of a request that named `own`.
-/// What: the top-level `resolved_palace` when it is a non-empty string and the
-/// envelope's `palace` (the requested name, echoed) is `own`; else `None`,
-/// which leaves the strict own-name rule. Hit fields are never consulted.
-/// Test: `tests::a_missing_or_malformed_resolved_palace_keeps_the_strict_own_name_rule`,
-/// `tests::a_resolved_palace_not_from_an_own_palace_request_widens_nothing`.
-fn resolved_own(own: &str, page: &Map<String, Value>) -> Option<String> {
-    if page.get("palace").and_then(Value::as_str) != Some(own) {
-        return None;
-    }
-    page.get("resolved_palace")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
+/// Which palace the envelope of a page says the daemon searched (#13550).
+#[derive(Debug, PartialEq, Eq)]
+enum Resolution {
+    /// Not said, or said for another request: only the held name is accepted.
+    Unnamed,
+    /// The palace the held name may reach, as the daemon spells its id.
+    Accepted(String),
+    /// Another palace than the approved one: no hit is accepted.
+    Refused,
 }
 
-/// Drop every hit of `page` that is not from `own`; see [`keep_own`].
-fn filter_page(own: &str, page: &mut Value) -> Result<Dropped, &'static str> {
+/// The [`Resolution`] of `page` for `held`.
+///
+/// Why: #13550 — hits carry the canonical id, so an own palace configured as
+/// an alias never matched its own hits. The daemon's word alone is not enough:
+/// the alias may have moved since the sharing check, or the daemon may use
+/// another data directory, and the id is then another assistant's palace.
+/// What: reads the top-level `resolved_palace` when it is a non-empty string
+/// and the envelope's `palace` (the requested name, echoed) is the held one.
+/// It is accepted when it is the approved id ([`same_palace`], as the check
+/// compares), or when `held` names none. Hit fields are never consulted.
+/// Test: `tests::a_missing_or_malformed_resolved_palace_keeps_the_strict_own_name_rule`,
+/// `tests::a_resolved_palace_not_from_an_own_palace_request_widens_nothing`,
+/// `tests::a_resolved_palace_the_check_did_not_approve_keeps_no_hit`.
+fn resolution(held: Held<'_>, page: &Map<String, Value>) -> Resolution {
+    if page.get("palace").and_then(Value::as_str) != Some(held.palace) {
+        return Resolution::Unnamed;
+    }
+    match page.get("resolved_palace").and_then(Value::as_str) {
+        None | Some("") => Resolution::Unnamed,
+        Some(id)
+            if held
+                .reaches
+                .is_none_or(|approved| same_palace(approved, id)) =>
+        {
+            Resolution::Accepted(id.to_string())
+        }
+        Some(_) => Resolution::Refused,
+    }
+}
+
+/// Drop every hit of `page` that is not from `held`; see [`keep_own`].
+fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str> {
     let map = page
         .as_object_mut()
         .ok_or("refused: the recall result is not a JSON object")?;
     // #13550: an aliased own palace's hits carry the canonical id.
-    let resolved = resolved_own(own, map);
-    let is_own = |palace: &str| palace == own || resolved.as_deref() == Some(palace);
+    let resolution = resolution(held, map);
+    let is_own = |palace: &str| match &resolution {
+        Resolution::Unnamed => palace == held.palace,
+        Resolution::Accepted(id) => palace == held.palace || palace == id,
+        Resolution::Refused => false,
+    };
     let hits = match map.get_mut(HITS) {
         Some(Value::Array(hits)) => std::mem::take(hits),
         _ => return Err("refused: the recall result has no hits array"),

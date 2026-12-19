@@ -7,6 +7,7 @@
 //! Test: `super::m47_tests` and `super::tests`.
 
 use super::operation;
+use crate::ask::own_hits::Held;
 use crate::assistants::memory_policy::MemoryPolicy;
 use serde_json::{Value, json};
 
@@ -304,19 +305,33 @@ const PLAIN_REPLY: &str = " Tell the owner in plain words what you saved, once. 
 /// `memory_recall_all` with the setting on. A single-palace recall is held to
 /// `requested`, the palace [`arguments`] put on the call: the own one, or with
 /// the setting on the one the caller named. With the setting off it is always
-/// the own one.
+/// the own one. #13550: the own palace is held to the id the sharing check
+/// approved (`policy.reached`; without one, the namespace itself), a palace the
+/// caller named to whatever the daemon resolves it to.
 /// Test: `cross_palace_tests` — the whole module.
 pub(super) fn held_palace<'a>(
     policy: &'a MemoryPolicy,
     method: &str,
     requested: &'a Value,
-) -> Option<&'a str> {
-    let own = policy.namespace.as_str();
+) -> Option<Held<'a>> {
+    let namespace = policy.namespace.as_str();
+    let own = Held {
+        palace: namespace,
+        reaches: Some(policy.reached.as_deref().unwrap_or(namespace)),
+    };
     // #13549: docs/specs/agent-config-five-sections.md §4.1 — reads stay in the
     // own palace; the setting permits explicit cross-palace reads only.
     match (method, policy.cross_palace_query) {
         ("memory_recall_all", true) => None,
-        ("memory_recall" | "memory_recall_deep", true) => Some(requested.as_str().unwrap_or(own)),
+        ("memory_recall" | "memory_recall_deep", true) => {
+            Some(match requested.as_str().filter(|p| *p != namespace) {
+                Some(named) => Held {
+                    palace: named,
+                    reaches: None,
+                },
+                None => own,
+            })
+        }
         ("memory_recall" | "memory_recall_deep" | "memory_recall_all", false) => Some(own),
         _ => None,
     }

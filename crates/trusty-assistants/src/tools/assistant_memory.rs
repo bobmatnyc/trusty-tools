@@ -469,6 +469,9 @@ pub(crate) async fn try_in_palace(
         namespace: palace.into(),
         revision: String::new(),
         cross_palace_query: false,
+        // #13550: the ask's write tools run no recall; one would be held to
+        // `palace` itself.
+        reached: None,
     };
     let args = if args.is_null() { json!({}) } else { args };
     // #13138: the ask path registers `memory_forget` beside `memory_remember`
@@ -707,6 +710,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let (_,args)=arguments(&policy,"memory_write",json!({"text":"Blue","allow_secret_like":true,"force":false,"admin":true,"context":"preference"})).unwrap();
         assert_eq!(args["force"], true);
@@ -732,6 +736,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         for _ in 0..2 {
             let error = call(
@@ -788,6 +793,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let (method, args) =
             arguments(&policy, "memory_write", json!({"content":"A durable fact"})).unwrap();
@@ -877,7 +883,8 @@ mod tests {
                     assistant_id: "one".into(),
                     namespace: "own".into(),
                     revision: "r".into(),
-                    cross_palace_query: true
+                    cross_palace_query: true,
+                    reached: None,
                 },
                 "kg_assert",
                 json!({})
@@ -943,6 +950,7 @@ mod tests {
             namespace: namespace.into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let one = policy("one", "alpha");
         let two = policy("two", "beta");
@@ -990,6 +998,7 @@ mod tests {
                 namespace: "cto".into(),
                 revision: "r".into(),
                 cross_palace_query: cross,
+                reached: None,
             };
             for tool in [
                 "memory_remember",

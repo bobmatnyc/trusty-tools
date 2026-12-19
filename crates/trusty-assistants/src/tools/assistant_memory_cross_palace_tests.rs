@@ -27,13 +27,22 @@ const ALIAS: &str = "notes-alias";
 /// The palace whose ruling the daemon folds into every single-palace recall.
 const RULINGS: &str = "supervisor";
 
-/// The policy of an assistant owning `namespace`, with the setting `cross`.
+/// The policy of an assistant owning `namespace`, with the setting `cross`;
+/// the sharing check approved [`CANONICAL`] for [`ALIAS`], else `namespace`.
 fn policy(namespace: &str, cross: bool) -> MemoryPolicy {
     MemoryPolicy {
         assistant_id: "home-a".into(),
         namespace: namespace.into(),
         revision: "r".into(),
         cross_palace_query: cross,
+        reached: Some(
+            if namespace == ALIAS {
+                CANONICAL
+            } else {
+                namespace
+            }
+            .into(),
+        ),
     }
 }
 

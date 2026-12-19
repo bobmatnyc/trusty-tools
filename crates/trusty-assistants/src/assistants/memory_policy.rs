@@ -14,6 +14,11 @@ pub struct MemoryPolicy {
     pub revision: String,
     #[serde(default)]
     pub cross_palace_query: bool,
+    /// The palace id `ensure_unshared` approved for `namespace` when this
+    /// policy was resolved (#13550). Never stored: an alias can move. `None`
+    /// on a policy no check produced; its recalls accept `namespace` only.
+    #[serde(skip)]
+    pub reached: Option<String>,
 }
 
 /// Where `home`'s policy, and so its pinned namespace, is persisted.
@@ -87,17 +92,21 @@ fn resolve_at(
         &read_memory_config(&home),
     )
     .map_err(|e| KnowledgeError::InvalidState(e.to_string()))?;
-    ensure_unshared(dirs, &instances, &root, name, &namespace)?;
+    let reached = ensure_unshared(dirs, &instances, &root, name, &namespace)?;
     let mut policy = old.clone().unwrap_or(MemoryPolicy {
         assistant_id: name.into(),
         namespace,
         revision: String::new(),
         cross_palace_query: false,
+        reached: None,
     });
     if policy.assistant_id != name
         || policy.namespace.is_empty()
         || policy.namespace.contains(['/', '\\', '*'])
-        || palaces.first().is_some_and(|p| *p != policy.namespace)
+        || palaces
+            .first()
+            // #13550: `own_palace_for` trims the bound name, so this does too.
+            .is_some_and(|p| p.trim() != policy.namespace)
     {
         return Err(KnowledgeError::InvalidState(
             "Memory identity does not match this assistant".into(),
@@ -121,6 +130,7 @@ fn resolve_at(
             .map_err(|e| KnowledgeError::InvalidState(e.to_string()))?;
         persistence::write_bytes(&path, &data)?;
     }
+    policy.reached = Some(reached);
     Ok(policy)
 }
 
@@ -148,17 +158,32 @@ fn reached_palace(registry: &Path, palace: &str) -> anyhow::Result<String> {
     Ok(try_alias_target_if_absent(registry, palace)?.unwrap_or_else(|| palace.to_string()))
 }
 
-/// Refuse `namespace` when another discovered instance also claims it.
+/// Whether `a` and `b` name one palace on some disk the daemon may use.
+///
+/// Why: #13550 — the daemon opens `<registry>/<name>`, so two names differing
+/// in case are one palace on a case-insensitive disk, the macOS default.
+/// What: equal without outer spaces and without regard to case, on any disk.
+/// Test: `alias_tests::names_differing_only_in_case_are_refused_by_every_caller`,
+/// `alias_tests::names_differing_only_in_outer_spaces_are_refused_by_every_caller`.
+pub(crate) fn same_palace(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Refuse `namespace` when another discovered instance also claims it; else
+/// the id of the palace it reaches.
 ///
 /// Why: two assistants writing one palace can read, overwrite and forget each
 /// other's facts. What: for every discovered instance but `name`, its pinned
 /// namespace, any `[[stores]] palace`, its `[memory] palace` (#12453 M47), or,
 /// with no binding palace, its derived name that names or reaches the palace
-/// `namespace` reaches is an error. #13550: a name may be a palace alias, so
-/// ids are resolved from the daemon's alias file, with no daemon call; when
-/// they cannot be, the palace is refused.
+/// `namespace` names or reaches ([`same_palace`]) is an error. #13550: a name
+/// may be a palace alias, so ids are resolved from the daemon's alias file,
+/// with no daemon call; when they cannot be, the palace is refused. The
+/// returned id is the one compared, for the recall filter to hold answers to.
 /// Test: `policy_persists_legacy_binding_and_rejects_stale_revision`,
 /// `alias_tests::two_names_reaching_one_palace_are_refused_by_every_caller`,
+/// `alias_tests::names_differing_only_in_case_are_refused_by_every_caller`,
+/// `alias_tests::an_alias_repointed_after_the_check_returns_none_of_that_palaces_hits`,
 /// `crate::ask::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_write`.
 pub(crate) fn ensure_unshared(
     dirs: &[PathBuf],
@@ -166,7 +191,7 @@ pub(crate) fn ensure_unshared(
     root: &Path,
     name: &str,
     namespace: &str,
-) -> Result<()> {
+) -> Result<String> {
     // #13550: fail closed, an unresolved id may be another assistant's palace.
     let unresolved = |e: anyhow::Error| {
         KnowledgeError::Unavailable(format!(
@@ -188,21 +213,30 @@ pub(crate) fn ensure_unshared(
             .then(|| derived_namespace(other.as_str()));
         let claims = stored
             .iter()
-            .map(|p| p.namespace.as_str())
-            .chain(bindings.iter().filter_map(|b| b.palace.as_deref()))
+            // #13550: the tools send a pin as stored, the ask sends it trimmed.
+            .flat_map(|p| [p.namespace.as_str(), p.namespace.trim()])
+            // `own_palace_for` trims a bound and a configured name.
+            .chain(
+                bindings
+                    .iter()
+                    .filter_map(|b| b.palace.as_deref())
+                    .map(str::trim),
+            )
             .chain(configured.as_deref().map(str::trim))
             .chain(derived.as_deref());
         for claim in claims {
-            if claim == namespace
-                || reached_palace(&registry, claim).map_err(unresolved)? == reached
-            {
+            let claimed = reached_palace(&registry, claim).map_err(unresolved)?;
+            let shared = [claim, claimed.as_str()]
+                .iter()
+                .any(|c| same_palace(c, namespace) || same_palace(c, &reached));
+            if shared {
                 return Err(KnowledgeError::InvalidState(format!(
                     "Memory namespace {namespace} is also bound to {other}; repair ownership before using memory"
                 )));
             }
         }
     }
-    Ok(())
+    Ok(reached)
 }
 
 #[cfg(test)]

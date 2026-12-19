@@ -10,9 +10,12 @@
 
 use serde_json::{Value, json};
 
-use super::{Dropped, keep_own};
+use super::{Dropped, Held, keep_own};
+use crate::ask::memory_read::OwnPalace;
+use crate::assistants::memory_policy::MemoryPolicy;
 use crate::tools::ToolResult;
 use crate::tools::assistant_memory::execute_in_palace;
+use crate::tools::assistant_memory::m47_tests::run_bound;
 use crate::uds_mock::{self, RpcError};
 
 /// The assistant's own palace, as its config names it.
@@ -25,6 +28,16 @@ const OWN_FACT: &str = "Parking spot is B12";
 const FOREIGN: &str = "SUPERVISOR-RULING never merge a red check";
 /// A drawer that names no readable palace.
 const UNATTRIBUTED: &str = "NO-PALACE-ROW";
+
+/// A fixture palace that is no alias: it reaches itself.
+impl From<&str> for OwnPalace {
+    fn from(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            reached: name.into(),
+        }
+    }
+}
 
 /// A recall envelope for `palace` holding `results`.
 fn envelope(palace: &str, results: Vec<Value>) -> Value {
@@ -132,9 +145,18 @@ fn resolved_envelope(palace: &str, resolved: Value, results: Vec<Value>) -> Valu
     page
 }
 
-/// What [`keep_own`] returns for [`OWN`] on `page`.
+/// What [`keep_own`] returns on `page` for [`OWN`], approved as [`CANONICAL`].
 fn kept(page: &Value) -> (Value, Dropped) {
-    let (text, dropped) = keep_own(OWN, &page.to_string()).expect("a readable page");
+    kept_for(CANONICAL, page)
+}
+
+/// What [`keep_own`] returns on `page` for [`OWN`], approved as `approved`.
+fn kept_for(approved: &str, page: &Value) -> (Value, Dropped) {
+    let held = Held {
+        palace: OWN,
+        reaches: Some(approved),
+    };
+    let (text, dropped) = keep_own(held, &page.to_string()).expect("a readable page");
     (serde_json::from_str(&text).expect("a JSON page"), dropped)
 }
 
@@ -164,7 +186,17 @@ async fn a_bound_deep_recall_of_an_aliased_own_palace_keeps_its_own_hits() {
         vec![hit(CANONICAL, OWN_FACT), hit("supervisor", FOREIGN)],
     );
 
-    let result = recall_deep(reply).await;
+    let daemon = uds_mock::spawn(uds_mock::always(reply)).await;
+    let policy = MemoryPolicy {
+        assistant_id: "home-a".into(),
+        namespace: OWN.into(),
+        revision: "r".into(),
+        cross_palace_query: false,
+        reached: Some(CANONICAL.into()),
+    };
+
+    let args = json!({ "query": "plans" });
+    let result = run_bound(daemon.socket(), &policy, "memory_recall_deep", args).await;
 
     assert_eq!(
         contents(&page_of(&result)),
@@ -222,4 +254,20 @@ fn a_resolved_palace_not_from_an_own_palace_request_widens_nothing() {
         assert_eq!(filtered["results"], json!([]), "{page}");
         assert_eq!(dropped.foreign, 1, "{page}");
     }
+}
+
+/// Why: #13550 — `resolved_palace` is the daemon's word; only the id the
+/// sharing check approved is the own palace. Any other id keeps no hit, not
+/// even one under the own name, and a differing case is the same palace.
+#[test]
+fn a_resolved_palace_the_check_did_not_approve_keeps_no_hit() {
+    for (approved, resolved) in [(CANONICAL, "home-b"), (CANONICAL, OWN), (OWN, "home-b")] {
+        let hits = vec![hit(resolved, FOREIGN), hit(OWN, FOREIGN)];
+        let (page, dropped) = kept_for(approved, &resolved_envelope(OWN, json!(resolved), hits));
+        assert_eq!(page["results"], json!([]), "{approved} -> {resolved}");
+        assert_eq!(dropped.foreign, 2, "{approved} -> {resolved}");
+    }
+    let hits = vec![hit("A-Notes", OWN_FACT)];
+    let (page, _) = kept_for(OWN, &resolved_envelope(OWN, json!("A-Notes"), hits));
+    assert_eq!(contents(&page), [OWN_FACT], "another case");
 }

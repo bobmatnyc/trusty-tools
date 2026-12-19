@@ -19,7 +19,9 @@ use trusty_common::palace_alias::{
 };
 
 use super::{MemoryPolicy, resolve_at, state_path};
-use crate::ask::memory_read::{MEMORY_SERVER, MEMORY_UNAVAILABLE, own_palace_in, wrap};
+use crate::ask::memory_read::{
+    MEMORY_SERVER, MEMORY_UNAVAILABLE, checked_palace_in, own_palace_in, wrap,
+};
 use crate::ask::memory_write::write_palace_in;
 use crate::assistants::{
     AssistantHome, AssistantInstanceId, derived_palace, own_palace_for, read_memory_config,
@@ -236,7 +238,7 @@ fn ask_reads(
             calls: Arc::clone(calls),
         }));
     }
-    wrap(&server, names, own_palace_in(&two.dirs, &two.a)).1
+    wrap(&server, names, checked_palace_in(&two.dirs, &two.a)).1
 }
 
 /// `home-a`'s recalls, each held to the palace the check approved when this

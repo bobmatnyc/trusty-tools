@@ -25,6 +25,7 @@ fn policy(assistant: &str) -> MemoryPolicy {
         namespace: crate::assistants::derived_palace(assistant),
         revision: "r".into(),
         cross_palace_query: false,
+        reached: None,
     }
 }
 
