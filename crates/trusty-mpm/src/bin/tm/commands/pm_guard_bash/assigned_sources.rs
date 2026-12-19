@@ -302,6 +302,30 @@ impl Assigned {
         }
     }
 
+    /// Why a destination cannot be resolved, or `None` when both readings
+    /// resolve it.
+    ///
+    /// What: #13020 ruling (b): refused when either reading cannot resolve it.
+    /// Fix round 2: text the command-position reading cannot frame is judged
+    /// by the base reading alone.
+    fn unresolved(&self, word: &str) -> Option<(String, Unresolved)> {
+        let base = self.base.as_deref();
+        match base {
+            Some(base) if self.unframed => base.unresolved_root(word, 0),
+            _ => self
+                .unresolved_root(word, 0)
+                .or_else(|| base.and_then(|base| base.unresolved_root(word, 0))),
+        }
+    }
+
+    /// Whether `word` starts with a variable whose every value the guard reads,
+    /// so that the readings of `word` say where it lands.
+    /// Test: `a_resolved_variable_after_a_read_cd_is_judged_by_its_values_followup`.
+    pub(crate) fn resolves(&self, word: &str) -> bool {
+        let word = dequote(word);
+        word.starts_with('$') && self.unresolved(&word).is_none()
+    }
+
     /// Why `word` cannot be resolved, with the token, or `None` when it can
     /// (or does not start with an expansion).
     fn unresolved_root(&self, word: &str, depth: usize) -> Option<(String, Unresolved)> {
@@ -600,17 +624,7 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
             continue;
         }
         let assigned = assigned.get_or_insert_with(|| Assigned::of(command));
-        // #13020 ruling (b): refused when either reading cannot resolve it.
-        // Fix round 2: text the command-position reading cannot frame is
-        // judged by the base reading alone.
-        let base = assigned.base.as_deref();
-        let unresolved = match base {
-            Some(base) if assigned.unframed => base.unresolved_root(&word, 0),
-            _ => assigned
-                .unresolved_root(&word, 0)
-                .or_else(|| base.and_then(|base| base.unresolved_root(&word, 0))),
-        };
-        if let Some((token, why)) = unresolved {
+        if let Some((token, why)) = assigned.unresolved(&word) {
             let what = format!("`{token}` in `{word}`");
             return Some(match why {
                 Unresolved::Appended => reason(&what, &append::why(&token)),

@@ -374,8 +374,8 @@ struct Anchors {
     command: Option<String>,
     /// #12419 fix round: the hook cwd or a spelled `cd`/`pushd` target is an
     /// anchor directory ([`Self::work_dir_is_anchor`]), so a bare variable or
-    /// glob written there is refused.
-    anchored_work_dir: bool,
+    /// glob written there is refused ([`Self::lands_in_anchor_dir`]).
+    anchored_work_dir: Option<work_dir::AnchoredDir>,
     /// #13033: set for the Architect's main thread, whose write needs a grant,
     /// and for every session while a channel taint is live (#8433): a `${…}`
     /// form other than `${NAME}` is read as any text.
@@ -403,7 +403,7 @@ impl Anchors {
             names: Vec::new(),
             table_names: None,
             command: None,
-            anchored_work_dir: false,
+            anchored_work_dir: None,
             plain_only: false,
         }
     }
@@ -459,7 +459,7 @@ impl Anchors {
             names,
             table_names: None,
             command: None,
-            anchored_work_dir: false,
+            anchored_work_dir: None,
             plain_only: false,
         })
     }

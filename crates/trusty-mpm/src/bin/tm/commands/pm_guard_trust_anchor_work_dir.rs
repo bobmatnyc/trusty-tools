@@ -9,20 +9,39 @@
 //! may have ended) and the last wrapper's directory. [`judge_writes`] judges
 //! every write as before — after a `cd` a relative path has no base, so its
 //! name decides — and a literal relative one in each spelled directory too.
+//! Whether a variable or a glob may name an anchor ([`Anchors::work_dir_is_anchor`])
+//! is asked of the directories one `cd` after another reaches: a `cd ..` placed
+//! against a directory the command has left would name one nothing runs in.
 //! A wrapper's directory holds for its program only, so the hook cwd stays a
-//! base beside no base. Every spelled directory counts for the whole command,
-//! as the guard does not evaluate which branch runs. A target the command does
-//! not show (`cd "$(cmd)"`, `cd -`) adds nothing.
+//! base beside no base; where every wrapper's directory is spelled, a literal
+//! path is placed in each of them and needs no judgement by name. Every spelled
+//! directory counts for the whole command, as the guard does not evaluate which
+//! branch runs. A target the command does not show (`cd "$(cmd)"`, `cd -`) adds
+//! nothing.
 //! Residual: a glob delete after a `cd` (`cd DIR && rm *`).
 //! Test: `pm_guard_trust_anchor_work_dir_tests.rs`,
 //! `a_bare_variable_in_an_anchor_working_directory_is_denied_12419`.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::{AnchorWrite, Anchors, Placed, Resolved, dequote, has_shell_pattern, place, resolve};
+use crate::commands::pm_guard_bash::anchor_verbs::Assigned;
 use crate::commands::pm_guard_work_budget::{RESOLVE, spend};
+
+/// How a directory follows from the command.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Reach {
+    /// Placed against the hook cwd after another `cd`, as a subshell may have
+    /// ended: no `cd` after another reaches it.
+    Aside,
+    /// Reached through a variable's value or a wrapper's option.
+    Read,
+    /// Reached by one `cd` after another, as written.
+    Written,
+}
 
 /// Where one command's relative words can land.
 pub(super) struct WorkDirs {
@@ -30,48 +49,49 @@ pub(super) struct WorkDirs {
     bases: Vec<Option<PathBuf>>,
     /// The hook cwd and every directory the command spells.
     spelled: Vec<PathBuf>,
+    /// Those of `spelled` that are not [`Reach::Aside`].
+    reached: Vec<(PathBuf, Reach)>,
+    /// No `cd`, and each wrapper's directory is spelled: a literal relative
+    /// path lands in the hook cwd or in one of `spelled`.
+    shown: bool,
 }
 
 impl WorkDirs {
     /// Read the directories of `writes`, run from `cwd`.
     pub(super) fn of(writes: &[AnchorWrite], cwd: Option<&Path>, home: &Path) -> Self {
-        let hook: Vec<PathBuf> = cwd.map(Path::to_path_buf).into_iter().collect();
-        let (mut spelled, mut at, mut program) = (hook.clone(), hook.clone(), Vec::new());
-        let mut seen: HashSet<PathBuf> = spelled.iter().cloned().collect();
-        let (mut moved, mut wrapped) = (false, false);
-        for write in writes {
-            let targets = match write {
-                AnchorWrite::DirChange(targets) => {
-                    moved = true;
-                    targets
-                }
-                AnchorWrite::ProgramDir(targets) => {
-                    wrapped = true;
-                    targets
-                }
-                _ => continue,
-            };
-            let (mut placed, mut here) = (Vec::new(), HashSet::new());
-            for target in targets {
-                let from = at.iter().chain(&hook).chain(&program).map(PathBuf::as_path);
-                for base in from.map(Some).chain([None]) {
-                    // Each relative `cd` is read from every earlier directory.
-                    spend(path_work(base) + target.len());
-                    if let Placed::At(dir) = place(target, base, home, true)
-                        && here.insert(dir.clone())
-                    {
-                        placed.push(dir);
-                    }
-                }
-            }
-            for dir in &placed {
+        let hook: Vec<(PathBuf, Reach)> = cwd
+            .map(|dir| (dir.to_path_buf(), Reach::Written))
+            .into_iter()
+            .collect();
+        let (mut spelled, mut reached) = (Vec::new(), Vec::new());
+        let (mut seen, mut seen_reached) = (HashSet::new(), HashSet::new());
+        let mut record = |placed: &[(PathBuf, Reach)]| {
+            for (dir, reach) in placed {
                 if seen.insert(dir.clone()) {
                     spelled.push(dir.clone());
                 }
+                if *reach > Reach::Aside && seen_reached.insert((dir.clone(), *reach)) {
+                    reached.push((dir.clone(), *reach));
+                }
             }
+        };
+        record(&hook);
+        let (mut at, mut program) = (hook, Vec::new());
+        let (mut moved, mut wrapped, mut unknown) = (false, false, false);
+        for write in writes {
             match write {
-                AnchorWrite::DirChange(_) => at = placed,
-                _ => program = placed,
+                AnchorWrite::DirChange(targets) => {
+                    moved = true;
+                    at = targets_placed(targets, &at, &program, cwd, home, false);
+                    record(&at);
+                }
+                AnchorWrite::ProgramDir(targets) => {
+                    wrapped = true;
+                    program = targets_placed(targets, &at, &program, cwd, home, true);
+                    unknown |= program.is_empty();
+                    record(&program);
+                }
+                _ => {}
             }
         }
         let mut bases = Vec::new();
@@ -81,7 +101,12 @@ impl WorkDirs {
         if moved || wrapped {
             bases.push(None);
         }
-        Self { bases, spelled }
+        Self {
+            bases,
+            spelled,
+            reached,
+            shown: !moved && !unknown && cwd.is_some(),
+        }
     }
 
     /// The bases a relative path is placed against, `None` for no base.
@@ -97,6 +122,51 @@ impl WorkDirs {
             _ => self.spelled.iter().filter_map(|d| Spelled::of(d)).collect(),
         }
     }
+}
+
+/// The directories `targets` names after `at`: the first is the operand as
+/// written, the others its readings. `wrapper` is a program's directory, which
+/// the one before it, in `program`, can hold.
+fn targets_placed(
+    targets: &[String],
+    at: &[(PathBuf, Reach)],
+    program: &[(PathBuf, Reach)],
+    cwd: Option<&Path>,
+    home: &Path,
+    wrapper: bool,
+) -> Vec<(PathBuf, Reach)> {
+    let mut out: Vec<(PathBuf, Reach)> = Vec::new();
+    let mut index: HashMap<PathBuf, usize> = HashMap::new();
+    for (i, target) in targets.iter().enumerate() {
+        let most = if i == 0 && !wrapper {
+            Reach::Written
+        } else {
+            Reach::Read
+        };
+        let after = at.iter().map(|(dir, reach)| (Some(dir.as_path()), *reach));
+        let hook = cwd.map(|dir| (Some(dir), Reach::Aside));
+        let outer = program.iter().map(|(dir, reach)| {
+            let reach = if wrapper { *reach } else { Reach::Aside };
+            (Some(dir.as_path()), reach)
+        });
+        let rooted = [(None, Reach::Written)];
+        for (base, reach) in after.chain(hook).chain(outer).chain(rooted) {
+            // Each relative `cd` is read from every earlier directory.
+            spend(path_work(base) + target.len());
+            let Placed::At(dir) = place(target, base, home, true) else {
+                continue;
+            };
+            let reach = reach.min(most);
+            match index.get(&dir).and_then(|at| out.get_mut(*at)) {
+                Some((_, known)) => *known = reach.max(*known),
+                None => {
+                    index.insert(dir.clone(), out.len());
+                    out.push((dir, reach));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// One spelled directory a relative path can start in.
@@ -120,7 +190,7 @@ impl Spelled {
         }
         let missing = !dir.is_dir();
         let spelled = if missing {
-            fold(dir)
+            walk(Path::new("/"), dir)
         } else {
             dir.to_path_buf()
         };
@@ -133,10 +203,13 @@ impl Spelled {
 
     /// `write` and the base that place it in this directory.
     fn place<'w>(&self, write: &'w AnchorWrite, word: &str) -> (Cow<'w, AnchorWrite>, PathBuf) {
-        if !self.missing || !word.contains("..") {
+        // A path that fits another of the directories, or a link's target read
+        // from the link's own name, can run through a name that is none here.
+        let unread = || matches!(resolve(&self.dir.join(word)), Resolved::Unresolvable);
+        if !word.contains("..") || !(self.missing || unread()) {
             return (Cow::Borrowed(write), self.dir.clone());
         }
-        let path = fold(&self.dir.join(word));
+        let path = walk(&self.dir, Path::new(word));
         let word = path.display().to_string();
         let write = match write {
             AnchorWrite::Into {
@@ -156,16 +229,24 @@ impl Spelled {
     }
 }
 
-/// `path` with each `.` dropped and each `..` taking the name before it.
-fn fold(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
+/// Where `path` leads from `from`: each name is followed through the
+/// filesystem as far as it exists, and a `..` after one that does not exist, or
+/// is no directory, takes that name back.
+fn walk(from: &Path, path: &Path) -> PathBuf {
+    let mut out = from.to_path_buf();
     for part in path.components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
                 out.pop();
             }
-            part => out.push(part),
+            part => {
+                out.push(part);
+                spend(RESOLVE + path_work(Some(&out)));
+                if let Ok(real) = out.canonicalize() {
+                    out = real;
+                }
+            }
         }
     }
     out
@@ -183,13 +264,15 @@ pub(super) fn judge_writes(
 ) -> Option<String> {
     let extra = dirs.extra();
     writes.iter().find_map(|write| {
+        let literal = relative_literal(write);
         let in_base = dirs
             .bases()
+            .filter(|base| base.is_some() || literal.is_none() || !dirs.shown)
             .find_map(|base| anchors.judge(write, base, home));
         if in_base.is_some() || extra.is_empty() {
             return in_base;
         }
-        let word = relative_literal(write)?;
+        let word = literal?;
         extra.iter().find_map(|spelled| {
             spend(write_size(write) + path_work(Some(&spelled.dir)));
             let (write, base) = spelled.place(write, &word);
@@ -223,23 +306,64 @@ fn relative_literal(write: &AnchorWrite) -> Option<String> {
     (!word.starts_with(['/', '~']) && !has_shell_pattern(&word)).then_some(word)
 }
 
+/// An anchor directory the command's relative words can land in.
+pub(super) struct AnchoredDir {
+    /// One such directory is the hook cwd or written out in the command.
+    written: bool,
+    /// The command's assignments, read when a word first asks.
+    assigned: OnceCell<Assigned>,
+}
+
 impl Anchors {
-    /// Whether a directory of `dirs` is an anchor directory (#12419 fix round).
+    /// Whether `word`, not rooted itself, is refused as landing in the anchor
+    /// directory the command works in.
+    ///
+    /// Why: `D=~/.trusty-tools/x; cd $D; echo a > $O` was refused for an `O`
+    /// the command assigns `/tmp/out`.
+    /// What: `true` with an anchor directory written out. With one read through
+    /// a variable or a wrapper only, a variable whose every value the guard
+    /// reads is excepted: each value is judged as a write of its own.
+    /// Test: `a_resolved_variable_after_a_read_cd_is_judged_by_its_values_followup`.
+    pub(super) fn lands_in_anchor_dir(&self, word: &str) -> bool {
+        let Some(dir) = &self.anchored_work_dir else {
+            return false;
+        };
+        let Some(command) = self.command.as_deref().filter(|_| !dir.written) else {
+            return true;
+        };
+        let assigned = dir.assigned.get_or_init(|| Assigned::of(command));
+        !assigned.resolves(word)
+    }
+
+    /// The anchor directory one `cd` after another reaches, if any (#12419
+    /// fix round).
     ///
     /// Why: `cd ~/.trusty-mpm && sed -i … $f`, or `echo x > $f` run from that
     /// directory, spells where `$f` lands; only a variable that holds an
     /// anchor path is the carve-out.
-    /// What: a directory that resolves to one [`Self::is_anchor_dir`] names, or
-    /// that does not resolve, is `true`.
+    /// What: a directory that resolves to one [`Self::is_anchor_dir`] names is
+    /// one, and so is one the command writes out that does not resolve; one
+    /// read through a variable or a wrapper is followed as far as it exists.
     /// Test: `a_bare_variable_in_an_anchor_working_directory_is_denied_12419`.
-    pub(super) fn work_dir_is_anchor(&self, dirs: &WorkDirs, home: &Path) -> bool {
+    pub(super) fn work_dir_is_anchor(&self, dirs: &WorkDirs, home: &Path) -> Option<AnchoredDir> {
         let home = match resolve(home) {
             Resolved::Path(home) => home,
             Resolved::Unresolvable => home.to_path_buf(),
         };
-        dirs.spelled.iter().any(|dir| match resolve(dir) {
-            Resolved::Path(dir) => self.is_anchor_dir(&dir, &home),
-            Resolved::Unresolvable => true,
+        let anchored = dirs.reached.iter().filter(|(dir, reach)| {
+            let mut to = resolve(dir);
+            if matches!(to, Resolved::Unresolvable) && *reach < Reach::Written {
+                to = resolve(&walk(Path::new("/"), dir));
+            }
+            match to {
+                Resolved::Path(dir) => self.is_anchor_dir(&dir, &home),
+                Resolved::Unresolvable => true,
+            }
+        });
+        let reach = anchored.map(|(_, reach)| *reach).max()?;
+        Some(AnchoredDir {
+            written: reach == Reach::Written,
+            assigned: OnceCell::new(),
         })
     }
 }

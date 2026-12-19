@@ -17,7 +17,7 @@
 //! #12419 fix round: when the directory such a word lands in is spelled — the
 //! hook cwd, or a `cd`/`pushd` target — and is an anchor directory
 //! ([`Anchors::work_dir_is_anchor`]), a word not rooted at `/`, `~` or
-//! `$HOME` is refused outright.
+//! `$HOME` is refused, bar a variable [`Anchors::lands_in_anchor_dir`] excepts.
 //! A variable the same command assigns is also judged at each value it is
 //! assigned (`pm_guard_bash/assigned_dest.rs`); a value the guard cannot read
 //! literally keeps the judgment above, and #12322 refuses the PM's write whose
@@ -53,7 +53,7 @@ impl Anchors {
         };
         // #12419 fix round: a bare variable or glob lands in the working
         // directory; a spelled anchor directory there is not the carve-out.
-        if self.anchored_work_dir && from_work_dir(word) {
+        if from_work_dir(word) && self.lands_in_anchor_dir(word) {
             return Some(anchor_reason(word));
         }
         // #12419: the literal directory decides, not the expansion.

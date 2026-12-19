@@ -233,6 +233,102 @@ fn an_ordinary_program_directory_stays_allowed_followup() {
             "env -C @F cat a.md",
             "grep -C 3 x a.txt > out.md",
             "env -C @F tee @P/new.md",
+            "env -C @P -u X tool install --rev 1 trusty-mpm --locked",
+            "env -C @P tee config.toml",
         ],
     );
+}
+
+/// A relative link made after a `cd` is judged where its text leads, whether
+/// or not the link exists yet.
+#[test]
+fn a_relative_link_after_a_cd_is_judged_where_it_leads_followup() {
+    let fx = fixture();
+    let dir = plain(&fx);
+    std::fs::write(dir.join("a.md"), "a").expect("write");
+    std::os::unix::fs::symlink("../a.md", dir.join("sub/made.md")).expect("symlink");
+    all_allowed(
+        &fx,
+        &[
+            "cd @P/sub && ln -s ../a.md new.md",
+            "cd @P/sub && ln -sf ../a.md made.md",
+            "cd @P && ln -s ../../x/a.md none/yet/new.md",
+            "cd @P/sub && ls; cd ../deep && sed -i s/a/b/ ../a/../b/new.md",
+            "for d in sub; do (cd @P/$d && ln -sf ../a.md made.md); done",
+        ],
+    );
+    all_refused(
+        &fx,
+        &[
+            "cd @F/sub && ln -s ../a.md new.md",
+            "cd @F/sub && ln -s ../a.md @P/new.md",
+            "cd @F && ln -s none/../a.md @P/new.md",
+        ],
+    );
+}
+
+/// A destination variable after a `cd` through another variable into an anchor
+/// directory is judged by the values the command gives it.
+#[test]
+fn a_resolved_variable_after_a_read_cd_is_judged_by_its_values_followup() {
+    let fx = fixture();
+    let holder = fx.anchor.parent().expect("parent").display().to_string();
+    let name = fx.anchor.file_name().expect("name").to_string_lossy();
+    let spell = |command: &str| command.replace("@H", &holder).replace("@N", &name);
+    let allowed = [
+        "O=@P/out; D=@H/x; cd $D; echo x > $O",
+        "cd @P; O=@P/out\n./a.sh > $O 2>&1\nD=@H/x; (cd $D; ls > S); rm -f $O",
+        "D=@H; cd $D; O=out.md; echo x > $O",
+        "D=@H; cd $D; for f in a b; do echo x > $f.md; done",
+        "D=@H; cd $D; T=$(mktemp); echo x > $T",
+    ]
+    .map(spell);
+    all_allowed(&fx, &allowed.each_ref().map(String::as_str));
+    let refused = [
+        "O=@P/out; cd @H; echo x > $O",
+        "O=@N; D=@H; cd $D; echo x > $O",
+        "O=@P/out; O=@N; D=@H; cd $D; echo x > $O",
+        "D=@H; cd $D; O=*; echo x > $O",
+        "D=@H; cd $D; echo x > $O",
+        "D=@H; cd $D; O=$(cat f); echo x > $O",
+        "O=@P/out; D=@H; cd $D; read O; echo x > $O",
+        "D=@H; cd $D; echo x > *",
+        "D=@F; O=new.md; cd $D; echo x > $O",
+    ]
+    .map(spell);
+    all_refused(&fx, &refused.each_ref().map(String::as_str));
+}
+
+/// A variable or a glob after a `cd ..` is judged by the directory the `cd`
+/// leaves, not by the parent of the hook's own directory.
+#[test]
+fn a_variable_after_a_relative_cd_follows_the_cds_followup() {
+    let fx = fixture();
+    let hook = fx.home.join("repo");
+    std::fs::create_dir_all(&hook).expect("mkdir");
+    let (p, f) = (plain(&fx), fenced(&fx));
+    let run = |command: &str| {
+        let command = command.replace("@P", &p.display().to_string());
+        bash_in(&fx, &hook, &command.replace("@F", &f.display().to_string()))
+    };
+    for command in [
+        "cd @P/sub && ls && cd .. && S=/srv/out; echo x > $S/a.log",
+        "S=/srv/out; cd @P/sub; cd ..; echo x > $S/a.log",
+        "S=/srv/out; D=@P/gone; cd $D/../sub; echo x > $S/a.log",
+        "S=/srv/out; D=gone; cd @P/$D; cd ..; echo x > $S/a.log",
+    ] {
+        assert_eq!(run(command), None, "{command}");
+    }
+    for command in [
+        "S=out; cd ..; echo x > $S/a.log",
+        "S=out; cd sub; cd ../..; echo x > $S/a.log",
+        "S=out; cd @F/sub; cd ..; echo x > $S/a.log",
+        "S=out; cd @P; cd @F; echo x > $S/a.log",
+        "S=out; env -C @F env -C sub tee $S/a.log",
+        "S=out; D=@F/gone; cd $D/..; echo x > $S/a.log",
+        "S=out; D=gone; cd @F/$D; cd ..; echo x > $S/a.log",
+    ] {
+        let reason = run(command).expect(command);
+        assert!(reason.contains("rust-anchor"), "{command}: {reason}");
+    }
 }
