@@ -12,10 +12,14 @@ milestone under the crate it belongs to.
 trusty-mpm runs your coding sessions and keeps them going. Three releases
 come before 2.0.0: one that makes the base lean and dependable, one for
 secrets, and one that records every event on one event bus. 2.0.0 then adds
-an architect that looks after all of your projects for you. A dashboard and
-Claude Code mods support follow it.
+an architect that looks after all of your projects for you. Four releases
+follow it: bug fixes, compression improvements, more bug fixes, and then the
+remaining features.
 
-trusty-mpm 1.8.0 shipped on 2026-10-10. Five releases remain, in this order.
+The standing rule for trusty-mpm minor numbers: even releases carry features,
+odd releases carry bug fixes. It governs the minor number only; patch numbers
+follow `TICKETING.md`. trusty-mpm 1.8.0 shipped on 2026-10-10. Seven releases
+remain, in this order.
 
 | # | Release | What it delivers |
 |---|---|---|
@@ -23,8 +27,10 @@ trusty-mpm 1.8.0 shipped on 2026-10-10. Five releases remain, in this order.
 | 2 | trusty-secrets 0.1.0 | Secrets as a standalone, public crate with its own releases; trusty-mpm and the console use it |
 | 3 | trusty-mpm 1.9.0 | Every event captured on one event bus, in the internal `trusty-events` crate, run as its own supervised daemon over a Unix socket; the console reads from it |
 | 4 | trusty-mpm 2.0.0 | The architect |
-| 5 | trusty-mpm 2.1.0 | The mpm dashboard, with list and tree views of events |
-| 6 | trusty-mpm 2.2.0 | Claude Code mods support |
+| 5 | trusty-mpm 2.1.0 | Bug fixes |
+| 6 | trusty-mpm 2.2.0 | Compression improvements |
+| 7 | trusty-mpm 2.3.0 | Bug fixes |
+| 8 | trusty-mpm 2.4.0 | Features: more runtimes, the rest of the dashboard, typed secrets, Architect chat and Claude Code mods |
 
 **1. trusty-mpm 1.8.0 — the base before the architect.** Agents, skills and
 PM instructions leave the binaries and ship from `content/` with their own
@@ -47,7 +53,7 @@ event bus. The bus moves out of the console into `trusty-events`, a crate for
 trusty components only, run as its own launchd-supervised daemon over a Unix
 socket ([ADR-0065](../adr/0065-trusty-events-process-placement.md)). The
 console reads from it. `trusty-events` is internal and not published to
-crates.io (owner ruling 2026-10-02, #10130), so `tctl install` and `tctl
+crates.io (#10130), so `tctl install` and `tctl
 upgrade` skip it; it is built from a checkout. It makes no stability promise
 to outside users, and no other crate links it.
 
@@ -55,15 +61,24 @@ to outside users, and no other crate links it.
 due date of the GitHub milestone "trusty-mpm 2.0.0" (#97). See "What 2.0.0
 brings" below.
 
-**5. trusty-mpm 2.1.0 — the mpm dashboard.** The console shows the event
-stream as a scrolling list and as a call tree whose nodes appear while each
-action runs. Any event opens the object it links to, and each view has a
-screensaver mode.
+**5. trusty-mpm 2.1.0 — bug fixes.** A release of fixes only. It also takes
+the fixes that were planned for a 2.0.1 patch. Features that were planned
+for it move to 2.4.0.
 
-**6. trusty-mpm 2.2.0 — Claude Code mods.** A trusty-mpm mod watches sessions
-from inside Claude Code instead of reading the tmux screen, sends what it sees
-to the event bus, shows status inside the session, and adds a second,
-fail-closed layer to pm-guard.
+**6. trusty-mpm 2.2.0 — compression improvements.** Tool results and subagent
+responses are tracked and compressed, with savings counted per tool type in
+one ledger and shown in a dashboard trend. Two further items are proposed and
+not yet scheduled: PostToolUse hook support in
+trusty-code ([#13821](https://github.com/bobmatnyc/trusty-tools/issues/13821)),
+and a comparison of Claude Code with trusty-code under the same hooks
+([#13827](https://github.com/bobmatnyc/trusty-tools/issues/13827)).
+
+**7. trusty-mpm 2.3.0 — bug fixes.** A second release of fixes only.
+
+**8. trusty-mpm 2.4.0 — features.** The features that wait behind the fix and
+compression releases: a launcher for more runtimes (Codex, OpenCode, Gemini
+CLI), the rest of the unified event dashboard, typed secrets, the Architect
+chat server, and Claude Code mods. The mods section below has the detail.
 
 ## What 2.0.0 brings
 
@@ -121,43 +136,56 @@ milestones carry no ship date.
 
 trusty-mpm 1.8.0 is the base before the architect. Agents, skills and PM instructions leave the binaries and ship from content/ with their own versions. Every trusty service talks over a Unix socket; only the console listens on the network. Worktrees are tracked in one machine-wide registry and reclaimed once their work merges. A new session starts with much less context. pm-guard keeps the checks that stop real harm, and the Claude Code sandbox takes over the rest.
 
-Anticipated ship date: 2026-11-13 · 61 of 117 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/111)
-
-#### 1.9.0 · Next
-
-trusty-mpm 1.9.0 records every event on one event bus. trusty-mpm, trusty-code, trusty-agents and trusty-analyze record what they do as typed events. The bus moves out of the console into trusty-events, a crate for trusty components only, served over a Unix socket. The console reads from it.
-
-Anticipated ship date: 2026-11-20 · 1 of 6 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/124)
+Anticipated ship date: 2026-10-17 · 75 of 75 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/111)
 
 #### 2.0.0 · Next
 
 trusty-mpm 2.0.0 adds an architect: one session that watches all of your projects, handles what it can, and asks you about the rest. You create it with a single request, and it comes with its own instructions and writing style, made for watching and reporting instead of for running coding work. Each project can be given its own chat channel, starting with Slack, so the architect can send you a question and take your answer there. Incoming messages go through a routing table that refuses anything not explicitly allowed, and a message can only answer a question the architect actually asked. One architect serves every project, so the same question never reaches you twice.
 
-Anticipated ship date: 2026-11-27 · 8 of 22 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/97)
+Anticipated ship date: 2026-12-22 · 412 of 446 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/97)
 
 #### 2.1.0 · Later
 
-trusty-mpm 2.1.0 is the mpm dashboard. The console shows the event stream as a scrolling list and as a call tree whose nodes appear while each action runs. Any event opens the object it links to, and each view has a screensaver mode.
+Bug fixes. For trusty-mpm minor versions, odd releases are bug fixes and even releases are features.
 
-Anticipated ship date: 2026-12-04 · 48 of 57 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/72)
+Anticipated ship date: TBD · 95 of 116 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/72)
 
 #### 2.2.0 · Later
 
-trusty-mpm 2.2.0 adds Claude Code mods support. A trusty-mpm mod watches sessions from inside Claude Code instead of reading the tmux screen, sends what it sees to the event bus, shows status inside the session, and adds a second, fail-closed layer to pm-guard.
+Compression: tool results and subagent responses are tracked and compressed, with the savings counted. Claude Code hook support in trusty-code is proposed and not yet scheduled. For trusty-mpm minor versions, even releases are features and odd releases are bug fixes.
 
-Anticipated ship date: 2026-12-11 · 0 of 5 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/125)
+Anticipated ship date: 2027-01-08 · 0 of 15 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/125)
+
+#### 2.3.0 · Later
+
+Bug fixes that do not fit 2.1.0. For trusty-mpm minor versions, odd releases are bug fixes and even releases are features.
+
+Anticipated ship date: TBD · 0 of 6 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/190)
+
+#### 2.4.0 · Later
+
+Features: Architect ports, typed secrets, installer work, Claude Code mods, the dashboard remainder, and the former runtimes plan (Codex, OpenCode and Gemini CLI under the tmux launcher). For trusty-mpm minor versions, even releases are features and odd releases are bug fixes.
+
+Anticipated ship date: TBD · 2 of 24 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/133)
 
 #### cross-harness · Later
 
 Work so trusty-mpm can drive coding harnesses other than Claude Code — Codex and Cursor — each independently usable behind one orchestration layer, without breaking any harness already deployed.
 
-Anticipated ship date: 2026-11-27 · 1 of 10 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/99)
+Anticipated ship date: 2026-11-27 · 9 of 9 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/99)
 
 Other open milestones:
 
-- [1.7.10 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/122) · 2026-10-16 · 94 of 113 items done
-- [Session, worktree & daemon lifecycle · mpm/core](https://github.com/bobmatnyc/trusty-tools/milestone/64) · 2026-11-13 · 71 of 83 items done
-- [Backlog · mpm/core](https://github.com/bobmatnyc/trusty-tools/milestone/55) · Backlog · 737 of 774 items done
+- [Session, worktree & daemon lifecycle · mpm/core](https://github.com/bobmatnyc/trusty-tools/milestone/64) · 2026-11-13 · 89 of 89 items done
+- [1.15.0](https://github.com/bobmatnyc/trusty-tools/milestone/172) · 2026-11-28 · 135 of 173 items done
+- [1.16.0](https://github.com/bobmatnyc/trusty-tools/milestone/176) · 2026-12-02 · no items yet
+- [Backlog · mpm/core](https://github.com/bobmatnyc/trusty-tools/milestone/55) · Backlog · 1416 of 1496 items done
+- [1.7.12 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/137) · TBD · 16 of 16 items done
+- [1.7.13 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/144) · TBD · 3 of 3 items done
+- [1.8.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/145) · TBD · 3 of 3 items done
+- [1.11.2](https://github.com/bobmatnyc/trusty-tools/milestone/166) · TBD · 1 of 1 items done
+- [1.13.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/170) · TBD · 25 of 25 items done
+- [2.1.0 · cleanup](https://github.com/bobmatnyc/trusty-tools/milestone/187) · TBD · 8 of 8 items done
 
 ### trusty-secrets
 
@@ -165,73 +193,124 @@ Other open milestones:
 
 trusty-secrets 0.1.0 is secrets as a standalone, public crate with its own releases, like trusty-memory. You keep project and owner secrets in it, starting with the macOS Keychain, and manage them on the console's secrets page. Values stay out of agent transcripts. trusty-mpm and the console use the crate; they do not contain it.
 
-Anticipated ship date: 2026-11-27 · 3 of 23 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/123)
+Anticipated ship date: 2026-11-27 · 15 of 15 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/123)
+
+Other open milestones:
+
+- [0.1.1](https://github.com/bobmatnyc/trusty-tools/milestone/139) · TBD · 4 of 4 items done
+- [0.1.6](https://github.com/bobmatnyc/trusty-tools/milestone/147) · TBD · 13 of 13 items done
+
+### tc-services
+
+Open milestones:
+
+- [Backlog · tc-services](https://github.com/bobmatnyc/trusty-tools/milestone/82) · Backlog · 4 of 4 items done
 
 ### trusty-agents
 
 Open milestones:
 
-- [trusty agents mvp](https://github.com/bobmatnyc/trusty-tools/milestone/86) · 2026-10-23 · 22 of 29 items done
-- [1.0 — assistant platform](https://github.com/bobmatnyc/trusty-tools/milestone/83) · 2026-10-30 · 36 of 40 items done
-- [Backlog · agents](https://github.com/bobmatnyc/trusty-tools/milestone/73) · Backlog · 102 of 113 items done
+- [trusty agents mvp](https://github.com/bobmatnyc/trusty-tools/milestone/86) · 2026-10-23 · 27 of 27 items done
+- [1.0 — assistant platform](https://github.com/bobmatnyc/trusty-tools/milestone/83) · 2026-10-30 · 41 of 41 items done
+- [Backlog · agents](https://github.com/bobmatnyc/trusty-tools/milestone/73) · Backlog · 261 of 290 items done
+- [0.39.5 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/100) · TBD · 10 of 11 items done
+
+### trusty-assistants
+
+Open milestones:
+
+- [Trusty Assistants — December 2026 MVP](https://github.com/bobmatnyc/trusty-tools/milestone/182) · 2026-12-31 · 100 of 195 items done
 
 ### trusty-code
 
 Open milestones:
 
-- [0.7.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/102) · 2026-10-23 · 2 of 5 items done
-- [R1 · Reliable independent core](https://github.com/bobmatnyc/trusty-tools/milestone/54) · 2026-11-06 · 19 of 22 items done
-- [R2 · Shared instructions, agents & skills](https://github.com/bobmatnyc/trusty-tools/milestone/59) · 2026-11-06 · 14 of 16 items done
-- [v0.7.0 · Claude Code TUI parity + PM-delegated coding tasks](https://github.com/bobmatnyc/trusty-tools/milestone/87) · 2026-11-06 · 29 of 44 items done
-- [Backlog · code](https://github.com/bobmatnyc/trusty-tools/milestone/76) · Backlog · 15 of 20 items done
+- [0.7.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/102) · 2026-10-23 · 5 of 5 items done
+- [R1 · Reliable independent core](https://github.com/bobmatnyc/trusty-tools/milestone/54) · 2026-11-06 · 21 of 21 items done
+- [R2 · Shared instructions, agents & skills](https://github.com/bobmatnyc/trusty-tools/milestone/59) · 2026-11-06 · 15 of 15 items done
+- [v0.7.0 · Claude Code TUI parity + PM-delegated coding tasks](https://github.com/bobmatnyc/trusty-tools/milestone/87) · 2026-11-06 · 40 of 40 items done
+- [0.8.4 · feature (TUI on Bedrock/Ergo, 2026-12-18)](https://github.com/bobmatnyc/trusty-tools/milestone/184) · 2026-12-18 · 9 of 12 items done
+- [0.9.0 · durable sessions](https://github.com/bobmatnyc/trusty-tools/milestone/188) · 2027-01-14 · 0 of 4 items done
+- [Backlog · code](https://github.com/bobmatnyc/trusty-tools/milestone/76) · Backlog · 42 of 47 items done
+- [1.0.0](https://github.com/bobmatnyc/trusty-tools/milestone/189) · TBD · no items yet
 
 ### trusty-common
 
 Open milestones:
 
-- [0.53.4 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/126) · 2026-10-16 · 0 of 3 items done
+- [0.53.4 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/126) · 2026-10-16 · 15 of 15 items done
 
 ### trusty-console
 
 Open milestones:
 
-- [0.12.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/104) · 2026-10-09 · 1 of 2 items done
-- [Backlog · console](https://github.com/bobmatnyc/trusty-tools/milestone/77) · Backlog · 21 of 24 items done
+- [0.12.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/104) · 2026-10-09 · 4 of 4 items done
+- [Backlog · console](https://github.com/bobmatnyc/trusty-tools/milestone/77) · Backlog · 44 of 51 items done
+- [0.13.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/152) · TBD · 4 of 4 items done
+- [0.14.5 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/183) · TBD · 3 of 3 items done
 
-### trusty-mcp
+### trusty-embedderd
 
 Open milestones:
 
-- [Backlog · mcp](https://github.com/bobmatnyc/trusty-tools/milestone/80) · Backlog · 4 of 7 items done
+- [Backlog · embedderd](https://github.com/bobmatnyc/trusty-tools/milestone/78) · Backlog · 8 of 8 items done
+
+### trusty-installer
+
+Open milestones:
+
+- [Backlog · installer](https://github.com/bobmatnyc/trusty-tools/milestone/79) · Backlog · 21 of 33 items done
 
 ### trusty-memory
 
 Open milestones:
 
-- [0.28.4 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/127) · 2026-10-16 · 1 of 6 items done
-- [Backlog · memory (triaged)](https://github.com/bobmatnyc/trusty-tools/milestone/81) · Backlog · 20 of 32 items done
+- [0.28.4 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/127) · 2026-10-16 · 8 of 8 items done
+- [0.33.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/146) · 2026-10-22 · 7 of 7 items done
+- [Backlog · memory](https://github.com/bobmatnyc/trusty-tools/milestone/57) · Backlog · 44 of 53 items done
+- [1.0](https://github.com/bobmatnyc/trusty-tools/milestone/135) · TBD · 75 of 75 items done
+- [1.1](https://github.com/bobmatnyc/trusty-tools/milestone/140) · TBD · 15 of 17 items done
+- [0.35.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/149) · TBD · 5 of 5 items done
+- [0.36.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/151) · TBD · 5 of 5 items done
+- [0.36.0](https://github.com/bobmatnyc/trusty-tools/milestone/156) · TBD · 2 of 2 items done
 
 ### trusty-review
 
 Open milestones:
 
-- [0.38.0 · feature](https://github.com/bobmatnyc/trusty-tools/milestone/128) · 2026-10-16 · 0 of 2 items done
+- [0.38.0 · feature](https://github.com/bobmatnyc/trusty-tools/milestone/128) · 2026-10-16 · 4 of 4 items done
+- [0.38.3 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/143) · TBD · 3 of 3 items done
 
 ### trusty-search
 
 Open milestones:
 
-- [0.54.8 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/129) · 2026-10-16 · 6 of 7 items done
-- [0.54.9 · feature](https://github.com/bobmatnyc/trusty-tools/milestone/130) · 2026-10-16 · 3 of 4 items done
-- [Backlog · search](https://github.com/bobmatnyc/trusty-tools/milestone/58) · Backlog · 72 of 77 items done
+- [0.56.0 · feature](https://github.com/bobmatnyc/trusty-tools/milestone/134) · 2026-10-15 · 3 of 3 items done
+- [Backlog · search](https://github.com/bobmatnyc/trusty-tools/milestone/58) · Backlog · 199 of 228 items done
+- [0.57.0 · feature](https://github.com/bobmatnyc/trusty-tools/milestone/136) · TBD · 2 of 2 items done
+- [0.57.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/141) · TBD · 8 of 8 items done
+- [0.57.3 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/142) · TBD · 7 of 7 items done
+- [0.61.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/153) · TBD · 2 of 2 items done
+- [1.2.3 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/186) · TBD · 3 of 10 items done
 
 ### Across the workspace
 
 Open milestones:
 
-- [Issue management](https://github.com/bobmatnyc/trusty-tools/milestone/94) · 2026-11-06 · 11 of 14 items done
-- [Backlog · analyze/review](https://github.com/bobmatnyc/trusty-tools/milestone/74) · Backlog · 15 of 24 items done
-- [Backlog · optimize](https://github.com/bobmatnyc/trusty-tools/milestone/121) · Backlog · 18 of 32 items done
+- [Issue management](https://github.com/bobmatnyc/trusty-tools/milestone/94) · 2026-11-06 · 30 of 32 items done
+- [Backlog · analyze/review](https://github.com/bobmatnyc/trusty-tools/milestone/74) · Backlog · 60 of 67 items done
+- [Backlog · optimize](https://github.com/bobmatnyc/trusty-tools/milestone/121) · Backlog · 32 of 33 items done
+- [channels](https://github.com/bobmatnyc/trusty-tools/milestone/148) · TBD · 53 of 53 items done
+- [Parked](https://github.com/bobmatnyc/trusty-tools/milestone/160) · TBD · 65 of 65 items done
+- [Backlog · common](https://github.com/bobmatnyc/trusty-tools/milestone/162) · Backlog · 16 of 20 items done
+- [Backlog · secrets](https://github.com/bobmatnyc/trusty-tools/milestone/163) · Backlog · 32 of 46 items done
+- [Backlog · channels](https://github.com/bobmatnyc/trusty-tools/milestone/164) · Backlog · 4 of 7 items done
+- [Backlog · okf](https://github.com/bobmatnyc/trusty-tools/milestone/173) · Backlog · 1 of 2 items done
+- [Backlog · gworkspace](https://github.com/bobmatnyc/trusty-tools/milestone/174) · Backlog · 1 of 1 items done
+- [Backlog · summarizer](https://github.com/bobmatnyc/trusty-tools/milestone/177) · Backlog · 5 of 7 items done
+- [Backlog · browser](https://github.com/bobmatnyc/trusty-tools/milestone/178) · Backlog · 11 of 28 items done
+- [Backlog · architect](https://github.com/bobmatnyc/trusty-tools/milestone/179) · Backlog · 18 of 30 items done
+- [Backlog · websearch](https://github.com/bobmatnyc/trusty-tools/milestone/181) · Backlog · 1 of 1 items done
 
 <!-- END GENERATED: roadmap -->
 
@@ -274,7 +353,7 @@ service as hosted by the tm daemon and will be updated for the standalone
 crate.
 
 Implementation starts after the search dashboard work: #9027, #9028, #9029
-and the #9030 backend routes (owner ruling). Those are now merged.
+and the #9030 backend routes. Those are now merged.
 
 | Slice | Scope | State |
 |---|---|---|
@@ -289,12 +368,13 @@ and the #9030 backend routes (owner ruling). Those are now merged.
 | S7 | `tm secrets exec --dotenv` | not started |
 | S8 | Exec-granted `secrets.resolve` | not started |
 | S9 | Rust client | not started |
-| S10 | `tm secrets resolve <key>` command; no published Python or npm package (owner ruling 2026-10-21, #9072) | not started |
+| S10 | `tm secrets resolve <key>` command; no published Python or npm package (#9072) | not started |
 
-### Claude Code mods (release 6, trusty-mpm 2.2.0)
+### Claude Code mods (release 8, trusty-mpm 2.4.0)
 
-The last release in the plan, after the architect (2.0.0) and the dashboard
-(2.1.0). Claude Code 2.1.287 adds mods: plugin code that runs inside the
+The last release in the plan, after the architect (2.0.0) and the fix and
+compression releases (2.1.0 to 2.3.0). Tracked in
+[#13824](https://github.com/bobmatnyc/trusty-tools/issues/13824). Claude Code 2.1.287 adds mods: plugin code that runs inside the
 session, sees each tool call and turn as it happens, and can draw a band or
 pane. trusty-mpm would use a mod to watch sessions without reading the tmux
 screen, to send what it sees to the event bus, to show build slots and
