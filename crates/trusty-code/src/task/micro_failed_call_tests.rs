@@ -92,11 +92,14 @@ async fn a_failure_then_a_good_retry_leaves_the_totals_unknown() {
     }
 }
 
+/// A case name, its error and the number of tries the run makes.
+type FailureCase = (&'static str, fn() -> InferenceError, usize);
+
 /// A call that never succeeds leaves the record unknown, and each of its tries
 /// is recorded once.
 #[tokio::test]
 async fn a_failure_without_success_leaves_the_totals_unknown() {
-    let failures: [(&str, fn() -> InferenceError, usize); 6] = [
+    let failures: [FailureCase; 6] = [
         ("503", unavailable, 3),
         (
             "401",
