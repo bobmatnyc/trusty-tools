@@ -481,8 +481,11 @@ async fn a_run_cut_off_during_a_command_ends_its_session() {
 /// removes nothing and shows none of the file's text. A good request after all
 /// of them still works.
 #[tokio::test]
+#[serial_test::serial]
 async fn unusable_drop_files_leave_the_conversation_alone() {
     const SECRET: &str = "LEAKED-WORD";
+    // #9123: declared first, so it drops last, after the run and its files.
+    let _sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
     let chat = Chat::new(PLAIN_CARD);
     let secret = chat.setup.work.join("secret.txt");
     let text = format!("1 {SECRET}\n{SECRET}\n");
