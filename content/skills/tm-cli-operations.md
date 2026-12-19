@@ -307,7 +307,7 @@ tm session clean [--dir <path>]        # reap dead sessions
 **Managed fleet sessions** (provisioned in isolated worktrees):
 
 ```bash
-tm session new <repo> --task "<desc>" [--git-ref main] [--name-hint …] [--runtime claude-code|tcode]
+tm session new <repo> --task "<desc>" [--git-ref main] [--name-hint …] [--runtime claude-code|tcode|tcode-micro]
 tm session ls [--current | --source-id owner/repo] [--all] [--json]
 tm session activity <id>               # what a session is doing (no attach)
 tm session send <id> "<text>"          # inject text into the pane

@@ -357,10 +357,11 @@ pub struct SessionRecord {
     /// SAME backend; persisting it on the record keeps the choice authoritative
     /// across daemon restarts and resume cycles.
     ///
-    /// `#[serde(default)]` makes records persisted before this field existed
+    /// #13775: `crate::runtime::stored` keeps the stored form loadable by an
+    /// older `tm`, and makes records persisted before this field existed
     /// deserialize to [`RuntimeKind::ClaudeCode`](crate::runtime::RuntimeKind::ClaudeCode) — the pre-#1203 behavior — so
     /// old sessions resume on Claude Code exactly as before.
-    #[serde(default)]
+    #[serde(flatten, with = "crate::runtime::stored")]
     pub runtime: crate::runtime::RuntimeKind,
     /// Whether this session is EPHEMERAL — a test / throwaway session that the
     /// bulk-teardown and age-based auto-reap paths may decommission automatically.

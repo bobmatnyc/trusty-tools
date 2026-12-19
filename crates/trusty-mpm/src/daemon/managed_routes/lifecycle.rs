@@ -84,7 +84,7 @@ pub struct SpawnParams {
     pub task: String,
     /// Optional name hint overriding the auto-generated tmux session name.
     pub name_hint: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`).
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     pub runtime: Option<String>,
     /// Whether the spawned session is EPHEMERAL (a test/throwaway session) (#1508).
     ///
