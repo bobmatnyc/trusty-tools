@@ -11,14 +11,15 @@
 //! PM guard's own splitter (`pm_guard_bash::split_shell_segments_raw`). It
 //! accepts only `&&` and `;` separators plus one optional trailing `|` into a
 //! reader in [`READERS`]. Each step is covered (`compressible_tool_decision`
-//! plus an allowlisted program and verb, `is_safe_program`) or inert (`true`,
+//! plus an allowlisted program and verb, `program_refusal`) or inert (`true`,
 //! `export NAME=value`, `echo`, `date`); anything
 //! else refuses. The original text is kept byte for byte, and a `printf`
 //! marker step is inserted after each separator (`a && printf M && b`,
 //! `a; printf M; b`), so `&&` still short-circuits, `;` still continues and the
 //! status is the last step's; `tm compress --chain` (`compress_chain`) cuts
 //! the stream at the markers and filters each step with its own tool.
-//! Anything ambiguous fails closed as `Chained`: `||`, a background `&`,
+//! Anything ambiguous fails closed, under its own cause (#11507,
+//! `hook_rewrite_cause`): `||`, a background `&`,
 //! `$( )`, backticks, `( )`, braces, any `<` or `>` (heredocs included), a
 //! line break, unlexable quoting, a destructive segment, and any `cd` but the
 //! one leading `cd <dir>; ` or `cd <dir> && ` (`hook_rewrite_cd`), both kept
@@ -32,8 +33,13 @@
 use std::path::Path;
 
 use super::compress_chain::chain_marker;
-use super::hook_rewrite::{compressible_tool_decision, is_env_assignment, shlex_words};
-use super::pm_guard_bash::{evaluate_destructive_delete_command, split_shell_segments_raw};
+use super::hook_rewrite::{
+    compressible_tool_decision, is_env_assignment, shlex_words, strip_wrapper_prefix,
+};
+use super::hook_rewrite_cause::ambiguous_shape;
+use super::pm_guard_bash::{
+    Quote, evaluate_destructive_delete_command, quote_at, split_shell_segments_raw,
+};
 use trusty_mpm::core::savings_opportunity::SkipReason;
 
 /// The programs a trailing `|` may feed; each only reads stdin and prints.
@@ -60,9 +66,10 @@ pub(crate) fn chain_rewrite(cd_prefix: &str, inner: &str) -> Result<String, Skip
 
 /// [`chain_rewrite`] with the marker nonce supplied.
 ///
-/// What: `Err(Chained)` for any ambiguous shape (module doc), a non-leading
-/// `cd`, a pipe that is not the last separator, more than one pipe, or a pipe
-/// into a non-reader. `;` is refused behind a `cd <dir> && ` prefix
+/// What: `Err` with the first cause met: an ambiguous shape (module doc), then
+/// per step a non-leading `cd` (`CdShape`), a pipe that is not the only and
+/// last separator (`PipePosition`) or a pipe into a non-reader (`PipeTarget`).
+/// `;` is refused as `CdShape` behind a `cd <dir> && ` prefix
 /// (`cd x && a; b` parses as `(cd x && a); b`, which the group cannot mirror).
 /// A refused step refuses the chain with its reason; a chain with no covered
 /// step is `NoFilter`. `Ok` is `<cd_prefix>{ <chain with markers>; <exit
@@ -76,8 +83,8 @@ pub(crate) fn chain_rewrite_with_nonce(
     inner: &str,
     nonce: &str,
 ) -> Result<String, SkipReason> {
-    if has_ambiguous_shape(inner) {
-        return Err(SkipReason::Chained);
+    if let Some(reason) = ambiguous_shape(inner) {
+        return Err(reason);
     }
     // #11507 (Architect, 07:45Z): a leading `cd <dir>;` runs in front of the
     // group, so the caller's cwd moves as in the original and a failed `cd`
@@ -95,15 +102,24 @@ pub(crate) fn chain_rewrite_with_nonce(
         let separator = segments
             .get(i + 1)
             .map(|next| separator_after(inner, segment, next));
-        match separator {
-            Some("&&") | None => {}
-            Some(";") if allow_semicolon => {}
+        // #11507: the separator's own cause, judged before the step itself.
+        let refused = match separator {
+            Some("&&") | None => None,
+            Some(";") => (!allow_semicolon).then_some(SkipReason::CdShape),
             Some("|") if i + 2 == segments.len() => {
-                if !is_reader(segments[i + 1].trim()) {
-                    return Err(SkipReason::Chained);
-                }
+                (!is_reader(segments[i + 1].trim())).then_some(SkipReason::PipeTarget)
             }
-            _ => return Err(SkipReason::Chained),
+            Some("|") => Some(SkipReason::PipePosition),
+            // `ambiguous_shape` refused every other operator above.
+            Some(_) => Some(SkipReason::Chained),
+        };
+        if let Some(reason) = refused {
+            // The splitter also cuts at an escaped `\|` or `\;`.
+            let at = segment.as_ptr() as usize - inner.as_ptr() as usize + segment.len();
+            return Err(match quote_at(inner, at) {
+                Quote::None => reason,
+                _ => SkipReason::QuotedOperator,
+            });
         }
         if i > 0 {
             let before = separator_after(inner, segments[i - 1], segment);
@@ -173,7 +189,7 @@ fn step_tool(text: &str) -> Result<Step, SkipReason> {
     let words = shlex_words(text);
     let inert = |w: &[String]| Ok(Step::Inert(w[0].clone()));
     match words.first().map(String::as_str) {
-        None => Err(SkipReason::Chained),
+        None => Err(SkipReason::EmptyStep),
         Some("true") if words.len() == 1 => inert(&words),
         Some("export") if words.len() > 1 && words[1..].iter().all(|w| is_env_assignment(w)) => {
             inert(&words)
@@ -181,21 +197,23 @@ fn step_tool(text: &str) -> Result<Step, SkipReason> {
         Some("echo") => inert(&words),
         // `date -s`/`--set` changes the clock; a format or `-u` only prints.
         Some("date") if words[1..].iter().all(|w| w.starts_with('+') || w == "-u") => inert(&words),
-        Some("cd" | "export" | "true" | "date") => Err(SkipReason::Chained),
+        Some("cd") => Err(SkipReason::CdShape),
+        Some("export" | "true" | "date") => Err(SkipReason::ArgumentNotAllowed),
         Some(_) => {
+            if let Some(reason) = program_refusal(&words) {
+                return Err(reason);
+            }
             // #10973: a destructive segment refuses the whole chain. Judged
             // against `/` so a relative target resolves to the strictest case.
-            if !is_safe_program(&words)
-                || evaluate_destructive_delete_command(text, Path::new("/")).is_some()
-            {
-                return Err(SkipReason::Chained);
+            if evaluate_destructive_delete_command(text, Path::new("/")).is_some() {
+                return Err(SkipReason::DeleteGuard);
             }
             compressible_tool_decision(text).map(Step::Covered)
         }
     }
 }
 
-/// Whether `words` runs a read or a build/test step this module trusts.
+/// Why `words` is no read or build/test step this module trusts; `None` when it is.
 ///
 /// Why (#10973): `compressible_tool_decision` matches filters by substring, so
 /// `git checkout` reaches the `check` filter and `catalog-rm` the `cat` one. A
@@ -205,29 +223,33 @@ fn step_tool(text: &str) -> Result<Step, SkipReason> {
 /// `--check`); `go test|build|vet`; `npm|pnpm|yarn test`; `pytest`; and the
 /// readers `ls`, `grep`, `rg`, `cat`, `diff`, `find` (no action primary).
 /// No argument may start with `--output`; no `-O`/`--pre` program option.
-/// Test: `a_destructive_segment_refuses_the_chain`.
-fn is_safe_program(words: &[String]) -> bool {
+/// #11507: a program or verb off the list is `ProgramNotAllowed`, or
+/// `WrapperPrefix` behind a `KEY=value` or a wrapper; a listed one with a
+/// refused argument is `ArgumentNotAllowed`.
+/// Test: `a_destructive_segment_refuses_the_chain`,
+/// `each_chain_refusal_names_its_cause`.
+fn program_refusal(words: &[String]) -> Option<SkipReason> {
     let verb = words.get(1).map(String::as_str).unwrap_or("");
     let has = |flag: &str| words.iter().any(|w| w == flag);
-    if words.iter().any(|w| w.starts_with("--output")) {
-        return false;
-    }
     // #10973 critic: options that run another program or a pager.
     let runs_other = |w: &String| {
         w.starts_with("-O") || w.starts_with("--open-files-in-pager") || w.starts_with("--pre")
     };
-    match words[0].as_str() {
-        "git" => GIT_READ_VERBS.contains(&verb) && !words.iter().any(runs_other),
+    let arguments_allowed = match words[0].as_str() {
+        "git" if GIT_READ_VERBS.contains(&verb) => !words.iter().any(runs_other),
         "rg" => !words.iter().any(runs_other),
-        "cargo" => {
-            CARGO_VERBS.contains(&verb) && !has("--fix") && (verb != "fmt" || has("--check"))
+        "cargo" if CARGO_VERBS.contains(&verb) => {
+            !has("--fix") && (verb != "fmt" || has("--check"))
         }
-        "go" => matches!(verb, "test" | "build" | "vet"),
-        "npm" | "pnpm" | "yarn" => verb == "test",
+        "go" if matches!(verb, "test" | "build" | "vet") => true,
+        "npm" | "pnpm" | "yarn" if verb == "test" => true,
         "pytest" | "ls" | "grep" | "cat" | "diff" => true,
         "find" => !words.iter().any(|w| FIND_ACTIONS.contains(&w.as_str())),
-        _ => false,
-    }
+        _ if strip_wrapper_prefix(words) != Some(0) => return Some(SkipReason::WrapperPrefix),
+        _ => return Some(SkipReason::ProgramNotAllowed),
+    };
+    let writes_output = words.iter().any(|w| w.starts_with("--output"));
+    (!arguments_allowed || writes_output).then_some(SkipReason::ArgumentNotAllowed)
 }
 
 /// `git` verbs that only read the repository.
@@ -248,16 +270,6 @@ pub(crate) const GIT_READ_VERBS: &[&str] = &[
 pub(crate) const CARGO_VERBS: &[&str] = &[
     "build", "check", "test", "clippy", "nextest", "doc", "bench", "tree", "metadata", "fmt",
 ];
-
-/// Whether `inner` holds a shape this module never judges (module doc).
-fn has_ambiguous_shape(inner: &str) -> bool {
-    let banned = ['\n', '\r', '`', '(', ')', '{', '}', '<', '>'];
-    inner.contains(banned)
-        || inner.contains("||")
-        || inner.contains("|&")
-        || inner.replace("&&", "").contains('&')
-        || shlex::split(inner).is_none()
-}
 
 /// The operator text between two segments `split_shell_segments_raw` cut.
 pub(crate) fn separator_after<'a>(inner: &'a str, segment: &str, next: &str) -> &'a str {

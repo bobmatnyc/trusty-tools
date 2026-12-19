@@ -439,7 +439,7 @@ pub(super) use quote_nest::Nest;
 /// What: the three POSIX quoting states.
 /// Test: `shell_lex::tests` (via [`QuoteScan`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Quote {
+pub(crate) enum Quote {
     /// Outside any quotes — metacharacters are live shell syntax.
     None,
     /// Inside `'…'` — everything literal, no substitution, no operators.
@@ -565,6 +565,25 @@ impl QuoteScan {
     /// Test: `quote_scan_substitution_live_in_double_quotes`.
     pub(super) fn allows_substitution(&self, idx: usize) -> bool {
         self.at(idx) != Quote::Single
+    }
+}
+
+/// How the byte at `at` of `command` is quoted; [`Quote::Single`] when escaped.
+///
+/// Why (#11507): the compression gate names a quoted operator apart from a live
+/// one, with this module's one definition of "quoted".
+/// What: a byte behind an odd run of `\` outside single quotes is as literal as
+/// a single-quoted one. Unbalanced quoting reads as unquoted, as it does in
+/// `split_shell_segments_raw`.
+/// Test: `a_quoted_operator_is_named_as_quoted`.
+pub(crate) fn quote_at(command: &str, at: usize) -> Quote {
+    let scan = QuoteScan::new(command);
+    let before = command.as_bytes().iter().take(at).rev();
+    let escaped = before.take_while(|b| **b == b'\\').count() % 2 == 1;
+    match scan.at(at) {
+        _ if !scan.balanced => Quote::None,
+        Quote::None | Quote::Double if escaped => Quote::Single,
+        quote => quote,
     }
 }
 

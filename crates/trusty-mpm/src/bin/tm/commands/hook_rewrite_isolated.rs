@@ -79,7 +79,7 @@ pub(crate) fn cwd_rewrite_decision(
 /// brace group, `printf`, `$?` or pipe is needed.
 /// What: `Err` with the refusing guard (#10973) when
 /// [`compressible_tool_decision`] refuses the command (every guard of the
-/// brace rewrite applies unchanged), when the first word is not the program —
+/// brace rewrite applies unchanged; a chain is `IsolatedChain`), when the first word is not the program —
 /// a `KEY=value` prefix or a wrapper such as `sudo`/`env`/`timeout`, which
 /// `tm compress` would exec as the program (`WrapperPrefix`) — when that
 /// program does not resolve to an executable file
@@ -93,7 +93,12 @@ pub(crate) fn cwd_rewrite_decision(
 /// `an_isolated_rewrite_skips_a_denied_command_and_keeps_an_allow`.
 fn isolated_rewrite(command: &str, cwd: &Path) -> Result<CwdRewrite, SkipReason> {
     let trimmed = command.trim();
-    let tool = compressible_tool_decision(trimmed)?;
+    // #11507: a `&&`, `;` or `|` the brace rewrite would judge is refused here
+    // only because this shape cannot carry a chain.
+    let tool = compressible_tool_decision(trimmed).map_err(|reason| match reason {
+        SkipReason::Chained => SkipReason::IsolatedChain,
+        other => other,
+    })?;
     // #10973: the program must be the first word, since `tm compress` execs it.
     let words = shlex_words(trimmed);
     if strip_wrapper_prefix(&words) != Some(0) {
@@ -271,12 +276,17 @@ mod tests {
         assert_eq!(reason("git log -p", Some(&tree)), Some(SkipReason::Denied));
         assert_eq!(
             reason("git diff | head", Some(&tree)),
-            Some(SkipReason::Chained)
+            Some(SkipReason::IsolatedChain)
         );
         // D60's `cd <dir> && ` form stays refused in the isolated shape.
         assert_eq!(
             reason("cd /tmp && git diff", Some(&tree)),
-            Some(SkipReason::Chained)
+            Some(SkipReason::IsolatedChain)
+        );
+        // #11507: an operator refused everywhere keeps its own name.
+        assert_eq!(
+            reason("git diff 2>&1", Some(&tree)),
+            Some(SkipReason::FdRedirect)
         );
         assert_eq!(reason("git diff", None), Some(SkipReason::NoCwd));
         assert_eq!(reason("git diff", Some(&tree)), None, "rewritten");

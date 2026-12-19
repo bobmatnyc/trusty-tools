@@ -144,8 +144,10 @@ pub(crate) fn rewrite_bash_command_for_compression(command: &str) -> Option<Stri
 /// Why (#10973): the opportunity row's `skip_reason` must come from the same
 /// decision as the rewrite, D60's `cd <dir> && ` split included.
 /// What: `Ok(rewrite)` exactly when [`rewrite_bash_command_for_compression`] is
-/// `Some(rewrite)`. A `cd` after the one leading `cd <dir> && ` is `Chained`;
-/// any other refusal is [`compressible_tool_decision`]'s for the inner command.
+/// `Some(rewrite)`. A `cd` after the one leading `cd <dir> && ` is `CdShape`;
+/// a chain's refusal is `hook_rewrite_chain`'s, and any other is
+/// [`compressible_tool_decision`]'s for the inner command. #11507: the first
+/// cause met is the one returned (order: `hook_rewrite_cause`).
 /// Test: `the_skip_reason_replays_the_rewrite_decision`,
 /// `a_bash_opportunity_row_records_why_no_rewrite_applied`.
 pub(crate) fn compression_rewrite_decision(command: &str) -> Result<String, SkipReason> {
@@ -155,22 +157,37 @@ pub(crate) fn compression_rewrite_decision(command: &str) -> Result<String, Skip
     let (cd_prefix, inner) =
         super::hook_rewrite_cd::split_leading_cd(trimmed).unwrap_or(("", trimmed));
     if !cd_prefix.is_empty() && first_command_token(inner).as_deref() == Some("cd") {
-        return Err(SkipReason::Chained);
+        return Err(SkipReason::CdShape);
     }
-    let tool = match compressible_tool_decision(inner) {
-        // #10973: a chain is judged segment by segment, never as a raw string.
-        // #11507: each step keeps its own filter and the chain its own status.
-        Err(SkipReason::Chained) => {
-            return super::hook_rewrite_chain::chain_rewrite(cd_prefix, inner);
-        }
-        other => other?,
-    };
+    if let Some(reason) = leading_refusal(inner) {
+        return Err(reason);
+    }
+    // #10973: a chain is judged segment by segment, never as a raw string.
+    // #11507: each step keeps its own filter and the chain its own status.
+    if has_unsafe_pipe_composition(inner) {
+        return super::hook_rewrite_chain::chain_rewrite(cd_prefix, inner);
+    }
+    let tool = compressible_tool_decision(inner)?;
     // #7384: the brace group carries the wrapped command's exit status into the
     // filter, which a pipeline otherwise discards.
     Ok(format!(
         "{cd_prefix}{} | tm compress --tool \"{tool}\"",
         crate::commands::compress::wrap_command_reporting_exit(inner)
     ))
+}
+
+/// The guards that refuse `trimmed` before its composition is looked at.
+///
+/// Test: `the_skip_reason_replays_the_rewrite_decision`.
+fn leading_refusal(trimmed: &str) -> Option<SkipReason> {
+    if trimmed.is_empty() {
+        return Some(SkipReason::EmptyCommand);
+    }
+    // #10973: an unresolvable program word is refused by the same guard.
+    is_orchestrator_command(trimmed).then(|| match first_command_token(trimmed) {
+        Some(_) => SkipReason::Orchestrator,
+        None => SkipReason::UnresolvedProgram,
+    })
 }
 
 /// The `tm compress --tool` value for `trimmed`, or the guard that refused it.
@@ -183,22 +200,18 @@ pub(crate) fn compression_rewrite_decision(command: &str) -> Result<String, Skip
 /// isolated shape still refuses that form.
 /// What: `Err` with the first refusing guard, in the order below, for every
 /// case [`rewrite_bash_command_for_compression`] documents; otherwise
-/// `Ok` with the [`effective_tool_name`] a filter covers.
+/// `Ok` with the [`effective_tool_name`] a filter covers. #11507: a composed
+/// command is refused under its first operator's cause; a plain `&&`, `;` or
+/// `|` is `Chained`, which the isolated rewrite names `IsolatedChain`.
 /// Test: every `rewrite_*` case reaches this; `a_bash_row_names_each_guard_refusal`,
 /// `a_bash_opportunity_row_records_why_no_rewrite_applied`.
 pub(crate) fn compressible_tool_decision(trimmed: &str) -> Result<String, SkipReason> {
-    if trimmed.is_empty() {
-        return Err(SkipReason::EmptyCommand);
+    if let Some(reason) = leading_refusal(trimmed) {
+        return Err(reason);
     }
-    if is_orchestrator_command(trimmed) {
-        // #10973: an unresolvable program word is refused by the same guard.
-        return Err(match first_command_token(trimmed) {
-            Some(_) => SkipReason::Orchestrator,
-            None => SkipReason::UnresolvedProgram,
-        });
-    }
-    if has_unsafe_pipe_composition(trimmed) {
-        return Err(SkipReason::Chained);
+    // #11507: named by the operator that refused it.
+    if let Some(at) = first_composition(trimmed) {
+        return Err(super::hook_rewrite_cause::operator_cause(trimmed, at));
     }
     // #7384: a comment or a trailing `\` would swallow or absorb the brace
     // group's own `printf`, so such a command is never wrapped.
@@ -566,12 +579,14 @@ pub(crate) fn is_env_assignment(token: &str) -> bool {
 /// `has_unsafe_pipe_composition_detects_background_operator`,
 /// `has_unsafe_pipe_composition_false_for_plain_command`.
 fn has_unsafe_pipe_composition(command: &str) -> bool {
-    command.contains('|')
-        || command.contains('&') // catches both `&&` chaining and background `&`
-        || command.contains(';')
-        || command.contains('>')
-        || command.contains('<')
-        || command.contains('\n') // #10973 critic: a line break is a second command
+    first_composition(command).is_some()
+}
+
+/// The offset of the first character [`has_unsafe_pipe_composition`] refuses.
+fn first_composition(command: &str) -> Option<usize> {
+    // `&` is both `&&` chaining and background; #10973 critic: a line break is
+    // a second command.
+    command.find(['|', '&', ';', '>', '<', '\n'])
 }
 
 /// Whether wrapping `command` in a brace group would change what runs.

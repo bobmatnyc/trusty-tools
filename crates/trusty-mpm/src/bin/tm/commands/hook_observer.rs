@@ -189,7 +189,7 @@ pub(crate) fn opportunity_row(
 /// The row's [`SkipReason`] from the Bash decision, if any, and the measured gain.
 ///
 /// Why (#10973): a Bash call had a decision, and that decision is the reason
-/// whatever the gain — a `git diff | head` row is `Chained` even when its dry
+/// whatever the gain — a `git diff || ls` row is `OrChain` even when its dry
 /// run finds nothing. Nothing compresses a
 /// non-Bash result, so there the informative split is by gain.
 /// What: `Some(reason)` → `reason`; `None` → `NonBash` with a gain, else `NoGain`.

@@ -116,47 +116,53 @@ fn a_destructive_segment_refuses_the_chain() {
     }
 }
 
-/// #11507: every refused shape keeps its skip reason and is not rewritten.
+/// #11507: every refused shape names its cause and is not rewritten.
 #[test]
 fn an_ambiguous_shape_is_not_compressed() {
-    for command in [
-        "git diff || ls -la",
-        "cargo test & ls",
-        "git diff && echo $(id)",
-        "git diff && echo `id`",
-        "(cd a && git diff)",
-        "git diff && (ls)",
-        "{ git diff; } && ls",
-        "cargo test > out.log && ls",
-        "cargo test 2>&1 | tail -5",
-        "cargo test >> out.log; ls",
-        "git diff && grep x < f",
-        "cat <<EOF && ls\nhi\nEOF",
-        "git diff && grep 'unclosed",
-        "git diff && cd b && ls",
-        "cd a && git diff; ls -la",
-        "git diff | head | tail",
-        "git diff | head && ls",
-        "git diff |& head",
-        "git diff;",
-        "git diff\nls -la",
-        "for f in a b; do git diff; done",
-        "cd a; cd b; git diff",
-        "cd a; git diff; cd b",
-        "pushd a; git diff",
-        "cd -; git diff",
-        "cd $HOME; git diff",
-        "cd a && cd b; git diff",
-        "set -o pipefail; cargo test | tail",
-        "set -e; git diff",
-        "trap 'x' EXIT; git diff",
-        "exit 1; git diff",
-        "eval git diff; ls",
-        "git diff; ls 'open",
+    for (command, reason) in [
+        ("git diff || ls -la", SkipReason::OrChain),
+        ("cargo test & ls", SkipReason::Background),
+        ("git diff && echo $(id)", SkipReason::Substitution),
+        ("git diff && echo `id`", SkipReason::Substitution),
+        ("(cd a && git diff)", SkipReason::Subshell),
+        ("git diff && (ls)", SkipReason::Subshell),
+        ("{ git diff; } && ls", SkipReason::Brace),
+        ("cargo test > out.log && ls", SkipReason::FileRedirect),
+        ("cargo test 2>&1 | tail -5", SkipReason::FdRedirect),
+        ("cargo test >> out.log; ls", SkipReason::FileRedirect),
+        ("git diff && grep x < f", SkipReason::FileRedirect),
+        ("cat <<EOF && ls\nhi\nEOF", SkipReason::Heredoc),
+        ("git diff && grep 'unclosed", SkipReason::Unlexable),
+        ("git diff && cd b && ls", SkipReason::CdShape),
+        ("cd a && git diff; ls -la", SkipReason::CdShape),
+        ("git diff | head | tail", SkipReason::PipePosition),
+        ("git diff | head && ls", SkipReason::PipePosition),
+        ("git diff |& head", SkipReason::StderrPipe),
+        ("git diff;", SkipReason::EmptyStep),
+        ("git diff\nls -la", SkipReason::LineBreak),
+        (
+            "for f in a b; do git diff; done",
+            SkipReason::ProgramNotAllowed,
+        ),
+        ("cd a; cd b; git diff", SkipReason::CdShape),
+        ("cd a; git diff; cd b", SkipReason::CdShape),
+        ("pushd a; git diff", SkipReason::ProgramNotAllowed),
+        ("cd -; git diff", SkipReason::CdShape),
+        ("cd $HOME; git diff", SkipReason::CdShape),
+        ("cd a && cd b; git diff", SkipReason::CdShape),
+        (
+            "set -o pipefail; cargo test | tail",
+            SkipReason::ProgramNotAllowed,
+        ),
+        ("set -e; git diff", SkipReason::ProgramNotAllowed),
+        ("trap 'x' EXIT; git diff", SkipReason::ProgramNotAllowed),
+        ("exit 1; git diff", SkipReason::ProgramNotAllowed),
+        ("eval git diff; ls", SkipReason::ProgramNotAllowed),
+        ("git diff; ls 'open", SkipReason::Unlexable),
     ] {
         assert_eq!(
             compression_rewrite_decision(command),
-            Err(SkipReason::Chained),
+            Err(reason),
             "{command:?}"
         );
     }
@@ -165,6 +171,102 @@ fn an_ambiguous_shape_is_not_compressed() {
         assert_eq!(
             compression_rewrite_decision(command),
             Err(SkipReason::NoFilter),
+            "{command:?}"
+        );
+    }
+}
+
+/// #11507: a step, its separator and its arguments each name their own cause,
+/// and the first one met is the one returned.
+#[test]
+fn each_chain_refusal_names_its_cause() {
+    for (command, reason) in [
+        ("git diff && sed -n 1p f", SkipReason::ProgramNotAllowed),
+        (
+            "git diff && git checkout main",
+            SkipReason::ProgramNotAllowed,
+        ),
+        ("X=1 git diff && ls", SkipReason::WrapperPrefix),
+        ("git diff && sudo ls", SkipReason::WrapperPrefix),
+        ("timeout 5 ls; git diff", SkipReason::WrapperPrefix),
+        ("cargo fmt && cargo test", SkipReason::ArgumentNotAllowed),
+        ("find . -delete; ls", SkipReason::ArgumentNotAllowed),
+        ("git diff --output=x && ls", SkipReason::ArgumentNotAllowed),
+        ("date -s 12:00; git diff", SkipReason::ArgumentNotAllowed),
+        ("git log rm && git diff", SkipReason::DeleteGuard),
+        ("git diff | tee out.log", SkipReason::PipeTarget),
+        ("git diff | sort -o f", SkipReason::PipeTarget),
+        ("git diff; ; ls", SkipReason::EmptyStep),
+        ("grep -n 'a|b' f", SkipReason::QuotedOperator),
+        ("grep -n 'a;b' f && ls", SkipReason::QuotedOperator),
+        ("grep a\\|b f", SkipReason::QuotedOperator),
+        ("git diff && make build", SkipReason::ProgramNotAllowed),
+        ("git diff && cat src/lib.rs", SkipReason::SourceRead),
+        (
+            "git diff && git status && grep '#x' f",
+            SkipReason::NoFilter,
+        ),
+        ("sed -n 1p f > g; ls || ls", SkipReason::FileRedirect),
+        (
+            "sed -n 1p f; git diff | tee g",
+            SkipReason::ProgramNotAllowed,
+        ),
+    ] {
+        assert_eq!(
+            compression_rewrite_decision(command),
+            Err(reason),
+            "{command:?}"
+        );
+    }
+}
+
+/// #11507: naming a refusal never changes the decision. The right-hand column
+/// is the pre-#11507 gate's answer for every command form the issue lists.
+#[test]
+fn naming_a_refusal_leaves_the_decision_unchanged() {
+    for (command, rewritten) in [
+        ("git diff", true),
+        ("git diff && ls -la", true),
+        ("git diff; ls -la", true),
+        ("git diff | head -5", true),
+        ("cd x && git diff", true),
+        ("cd x; git diff", true),
+        ("X=1 git diff", true),
+        ("git diff && sed -n 1p f", false),
+        ("git diff && git checkout main", false),
+        ("git diff\nls -la", false),
+        ("git diff > f", false),
+        ("git diff 2>/dev/null", false),
+        ("git diff 2>&1", false),
+        ("git diff 2>&1 | head", false),
+        ("git diff && echo $(id)", false),
+        ("git diff && echo `id`", false),
+        ("grep -n 'a|b' f", false),
+        ("grep -n 'a&b' f", false),
+        ("grep -n 'a;b' f", false),
+        ("grep -n '(a)' f && ls", false),
+        ("git diff | grep x | head", false),
+        ("git diff | head && ls", false),
+        ("git diff | tee f", false),
+        ("X=1 git diff && ls", false),
+        ("(git diff)  && ls", false),
+        ("cat <<EOF\nhi\nEOF", false),
+        ("git diff || ls", false),
+        ("git diff & ls", false),
+        ("git diff |& head", false),
+    ] {
+        assert_eq!(
+            rewrite_bash_command_for_compression(command).is_some(),
+            rewritten,
+            "{command:?}"
+        );
+    }
+    // An isolation worktree refuses the chains the brace rewrite accepts.
+    let tree = Some(Path::new("/repo/.claude/worktrees/agent-a"));
+    for command in ["git diff && ls -la", "git diff; ls", "git diff | head"] {
+        assert_eq!(
+            cwd_rewrite_decision(command, tree).err(),
+            Some(SkipReason::IsolatedChain),
             "{command:?}"
         );
     }
