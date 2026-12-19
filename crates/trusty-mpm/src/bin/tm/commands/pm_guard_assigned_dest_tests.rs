@@ -949,7 +949,10 @@ fn an_anchor_is_refused_on_both_sides_of_the_round_limit_13033() {
         format!("A=.; B=.; C=.; D=.; E={anchor}; echo x > \"{t}/$A/$B/$C/$D/$E\""),
     ] {
         match pm_bash(&fx, &command) {
-            Some(reason) => assert!(reason.contains("trust anchor"), "{command}: {reason}"),
+            Some(reason) => assert!(
+                reason.to_lowercase().contains("trust anchor"),
+                "{command}: {reason}"
+            ),
             None => allowed.push(command),
         }
     }

@@ -444,8 +444,9 @@ impl Assigned {
 /// its words through the command's assignments ([`Assigned::write_readings`]).
 ///
 /// What: a default form of a name with no value here is judged as written too
-/// ([`Keep::Unassigned`], #13033). Returns `writes` unchanged when no written word carries a `$`, or the
-/// command assigns nothing literal and no word carries a `${` (#13033).
+/// ([`Keep::Unassigned`], #13033). Returns `writes` unchanged when no written
+/// word carries a `$`, or the command assigns nothing literal and no word
+/// carries a `${` (#13033).
 pub(super) fn with_assigned_readings(
     command: &str,
     writes: Vec<AnchorWrite>,
