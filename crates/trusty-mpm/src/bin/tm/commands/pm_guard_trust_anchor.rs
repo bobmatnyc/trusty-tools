@@ -400,7 +400,8 @@ struct Anchors {
     /// glob written there is refused.
     anchored_work_dir: bool,
     /// #13033: set for the Architect's main thread, whose write needs a grant,
-    /// and for every session while a channel taint is live (#8433): a `${…}` form other than `${NAME}` is read as any text.
+    /// and for every session while a channel taint is live (#8433): a `${…}`
+    /// form other than `${NAME}` is read as any text.
     plain_only: bool,
 }
 

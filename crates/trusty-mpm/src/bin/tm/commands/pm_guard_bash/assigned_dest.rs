@@ -89,6 +89,9 @@ pub(crate) struct Assigned {
     /// #13033: each `for` name and the script argument (`$@`, `$1`) it takes,
     /// which only [`with_argument_readings`] reads as a value.
     arguments: Vec<(String, String)>,
+    /// #13033: a `${…}` form other than `${NAME}` also stays as written, so
+    /// the presence and taint rules judge it ([`with_argument_readings`]).
+    keep_forms: bool,
 }
 
 impl Assigned {
@@ -302,7 +305,8 @@ impl Assigned {
     ///
     /// What: #13033: a value that is the reference itself (`echo "T=$T"`)
     /// leaves `word` as it is, so it adds no spelling, and the references
-    /// after it are replaced too. `word` is finished when no reference in it
+    /// after it are replaced too; so does a form [`Self::keep_forms`] keeps.
+    /// `word` is finished when no reference in it
     /// must be replaced. `Err` as soon as `next` passes [`MAX_READINGS`].
     /// Test: `a_self_reference_stays_as_written_13033`,
     /// `a_word_builds_no_more_readings_than_the_limit_13033`.
@@ -331,10 +335,12 @@ impl Assigned {
                 if let Some(param) = braced_param(braced) {
                     // `param.len` counts from after the `${`.
                     let end = at + 2 + param.len;
+                    let plain = param.len == param.name.len() + 1;
                     let values = self.values.get(param.name).into_iter().flatten();
                     for value in values.map(String::as_str).chain(param.default) {
                         put(value, end)?;
                     }
+                    kept |= self.keep_forms && !plain;
                 }
             } else {
                 let run = after
@@ -429,8 +435,8 @@ pub(super) fn with_assigned_readings(
 }
 
 /// [`with_assigned_readings`] with each script argument a `for` name takes
-/// read as one of its values too (#13033): the presence rule judges it as any
-/// text.
+/// read as one of its values too, and each `${…}` form kept as a reading
+/// (#13033): the presence and taint rules judge both as any text.
 /// Test: `an_unread_destination_needs_a_grant_13033`.
 pub(super) fn with_argument_readings(
     command: &str,
@@ -450,6 +456,7 @@ fn read_writes(
     }
     let mut assigned = Assigned::of(command);
     if arguments {
+        assigned.keep_forms = true;
         for (name, value) in std::mem::take(&mut assigned.arguments) {
             push_assigned(&mut assigned.values, &name, value, false);
         }
