@@ -1088,3 +1088,53 @@ async fn a_403_from_the_model_endpoint_ends_the_run_after_one_call() {
     assert!(error.contains(marker), "{report}");
     assert_eq!(model.hits().await, 1);
 }
+
+// ── Rule 10: a reply that did not end normally ───────────────────────────────
+
+/// Through the real command line and HTTP client, an abnormal stop, a missing
+/// stop reason and an overflow that stays are failed runs with an error text.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_did_not_end_normally_is_reported_as_failed() {
+    type Script = fn(usize) -> ResponseTemplate;
+    let filtered: Script = |n| match n {
+        0 => bash(n, "echo work"),
+        _ => reply(
+            json!({ "role": "assistant", "content": "half", "tool_calls": [] }),
+            "content_filter",
+        ),
+    };
+    // The usual streamed form; it closes with no stop reason.
+    let cut: Script = |_| {
+        let chunk = json!({
+            "id": "gen-test",
+            "choices": [{ "index": 0, "delta": { "content": "half" }, "finish_reason": null }],
+        });
+        ResponseTemplate::new(200).set_body_raw(format!("data: {chunk}\n\n"), "text/event-stream")
+    };
+    let too_long: Script = |n| match n {
+        0 => bash(n, "echo work"),
+        _ => ResponseTemplate::new(400).set_body_json(json!({ "error": {
+            "message": "This model's maximum context length is 128000 tokens.",
+            "code": "context_length_exceeded",
+        }})),
+    };
+    for (case, script, hits, reason) in [
+        ("filtered", filtered, 2, "content_filter"),
+        ("cut", cut, 1, "none given"),
+        ("too long", too_long, 3, "context window"),
+    ] {
+        let fx = Fixture::new();
+        let model = Model::new(script).await;
+
+        let output = run_task(&fx, &model, &["--mode", "micro", "--json"], &[]);
+
+        assert!(!output.status.success(), "{case}: {}", stdout(&output));
+        let report = report(&output);
+        assert_eq!(report["status"], "failed", "{case}: {report}");
+        assert_eq!(report["result"]["status"], "failed", "{case}: {report}");
+        let error = report["result"]["error"].as_str().unwrap_or_default();
+        assert!(!error.is_empty(), "{case}: {report}");
+        assert!(error.contains(reason), "{case}: {report}");
+        assert_eq!(model.hits().await, hits, "{case}");
+    }
+}

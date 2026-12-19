@@ -221,3 +221,164 @@ async fn a_refused_bedrock_call_is_one_request_and_a_readable_failure() {
     assert!(stdout.contains("spending limit reached"), "{stdout}");
     assert_eq!(bodies(&server).await.len(), 1);
 }
+
+// ── What Bedrock is sent after a drop and after an overflow ──────────────────
+
+/// A streamed reply that runs `command` in one `bash` call.
+fn shell_call(id: &str, command: &str) -> ResponseTemplate {
+    let input = json!({"command": command}).to_string();
+    let call = [
+        (
+            "contentBlockStart",
+            json!({
+                "contentBlockIndex": 0,
+                "start": {"toolUse": {"toolUseId": id, "name": "bash"}}
+            }),
+        ),
+        (
+            "contentBlockDelta",
+            json!({"contentBlockIndex": 0, "delta": {"toolUse": {"input": input}}}),
+        ),
+    ];
+    reply(&call, "tool_use")
+}
+
+fn text_delta(text: &str) -> (&'static str, Value) {
+    (
+        "contentBlockDelta",
+        json!({"contentBlockIndex": 0, "delta": {"text": text}}),
+    )
+}
+
+/// A server that gives each reply once, in order, and then no valid reply.
+async fn serving(replies: Vec<ResponseTemplate>) -> MockServer {
+    let server = MockServer::start().await;
+    for reply in replies {
+        Mock::given(method("POST"))
+            .and(path(format!("/model/{MODEL}/converse-stream")))
+            .respond_with(reply)
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+/// What Converse demands of a conversation: it starts with the user, the roles
+/// take turns, and each turn's calls are answered by the next message alone.
+fn assert_valid(body: &Value) {
+    let messages = body["messages"].as_array().expect("messages");
+    let ids = |index: usize, key: &str| -> Vec<String> {
+        let content = messages.get(index).and_then(|m| m["content"].as_array());
+        let blocks = content.into_iter().flatten();
+        let mut ids: Vec<String> = blocks
+            .filter_map(|block| block[key]["toolUseId"].as_str())
+            .map(str::to_string)
+            .collect();
+        ids.sort();
+        ids
+    };
+    for (n, message) in messages.iter().enumerate() {
+        let role = if n % 2 == 0 { "user" } else { "assistant" };
+        assert_eq!(message["role"], role, "message {n}: {body}");
+        let content = message["content"].as_array().expect("content");
+        assert!(!content.is_empty(), "message {n} is empty: {body}");
+        if role == "assistant" {
+            assert_eq!(ids(n, "toolUse"), ids(n + 1, "toolResult"), "{body}");
+        }
+    }
+    assert!(ids(0, "toolResult").is_empty(), "{body}");
+    assert!(cache_points(body) <= 4, "too many cache points: {body}");
+}
+
+/// An overflow as Bedrock reports it, a 400 with a `ValidationException`, is
+/// survived through the real client: same system text, same task, no history.
+///
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bedrock_overflow_is_survived_with_the_instructions_intact() {
+    let overflow = ResponseTemplate::new(400)
+        .insert_header("x-amzn-errortype", "ValidationException")
+        .set_body_json(json!({"message": "Input is too long for requested model."}));
+    let server = serving(vec![
+        shell_call("tool-1", "echo FIRST-OUTPUT"),
+        overflow,
+        shell_call("tool-2", "echo SECOND-OUTPUT"),
+        reply(&[text_delta("All done.")], "end_turn"),
+    ])
+    .await;
+
+    let output = run(&server).await;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stdout.contains("status=finished"), "{stdout}\n{stderr}");
+    let bodies = bodies(&server).await;
+    assert_eq!(bodies.len(), 4, "{stdout}\n{stderr}");
+    for body in &bodies {
+        assert_valid(body);
+        assert_eq!(body["system"], bodies[0]["system"], "the instructions");
+        assert!(body["messages"][0].to_string().contains("say hi"), "{body}");
+    }
+    assert!(bodies[1].to_string().contains("FIRST-OUTPUT"), "control");
+    for body in &bodies[2..] {
+        assert!(!body.to_string().contains("FIRST-OUTPUT"), "{body}");
+    }
+    assert_eq!(blocks(&bodies[3], "toolUse").len(), 1);
+}
+
+/// After a drop Bedrock still gets a valid conversation and unchanged system
+/// text.
+///
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_drop_leaves_a_conversation_bedrock_accepts() {
+    let server = serving(vec![
+        shell_call("tool-1", "echo FIRST-OUTPUT"),
+        shell_call("tool-2", "echo SECOND-OUTPUT"),
+        shell_call("tool-3", "echo THIRD-OUTPUT"),
+        shell_call("tool-4", "echo 2 > \"$TMPDIR/drop\""),
+        reply(&[text_delta("All done.")], "end_turn"),
+    ])
+    .await;
+
+    let output = run(&server).await;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stdout.contains("status=finished"), "{stdout}\n{stderr}");
+    let bodies = bodies(&server).await;
+    assert_eq!(bodies.len(), 5, "{stdout}\n{stderr}");
+    for body in &bodies {
+        assert_valid(body);
+        assert_eq!(body["system"], bodies[0]["system"], "the instructions");
+    }
+    let last = &bodies[4];
+    let calls: Vec<_> = blocks(last, "toolUse")
+        .iter()
+        .map(|call| call["toolUseId"].clone())
+        .collect();
+    assert_eq!(calls, ["tool-1", "tool-3", "tool-4"], "{last}");
+    assert!(!last.to_string().contains("SECOND-OUTPUT"), "{last}");
+}
+
+/// A stream that closes before its stop event is a failed run with a reason and
+/// a failing exit code, not a finished one.
+///
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bedrock_stream_that_closes_early_fails_the_run() {
+    let (event, payload) = text_delta("I will now");
+    let mut body = frame("messageStart", &json!({"role": "assistant"}));
+    body.extend(frame(event, &payload));
+    let cut = ResponseTemplate::new(200).set_body_raw(body, "application/vnd.amazon.eventstream");
+    let server = serving(vec![cut]).await;
+
+    let output = run(&server).await;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(stdout.contains("status=failed"), "{stdout}");
+    assert!(stdout.contains("error: "), "{stdout}");
+    assert_eq!(bodies(&server).await.len(), 1, "{stdout}");
+}

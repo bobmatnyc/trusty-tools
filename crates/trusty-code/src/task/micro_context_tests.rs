@@ -9,6 +9,10 @@ use trusty_common::inference::BedrockError;
 
 use super::*;
 
+/// Tests written from the requirements by someone other than the author.
+#[path = "micro_context_acceptance_tests.rs"]
+mod acceptance;
+
 /// What a meter line starts with.
 const METER: &str = "[tcode] Turn ";
 /// A model whose window and price are listed.
