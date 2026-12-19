@@ -226,7 +226,7 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
     ) -> Result<CycleSummary, RunError> {
         // #12301: a live single run saves the probe's record before it starts.
         let state_file = (!session.save_blocked()).then(|| self.config.state());
-        let recorded = session.record_probes.then(|| RecordedProbe {
+        let recorded = session.record_probes.then_some(RecordedProbe {
             inner: self.usage_probe,
             base: &session.state,
             file: state_file,
