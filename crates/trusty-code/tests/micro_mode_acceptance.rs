@@ -845,6 +845,52 @@ async fn the_output_and_the_response_state_the_mode() {
     }
 }
 
+/// A micro run ends with one line that says how full its context was and how
+/// long it took, and the JSON report has the same figures. Other modes have
+/// neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_micro_run_reports_its_context_and_time() {
+    let fx = Fixture::new();
+    let model = Model::done().await;
+    for mode in ["micro", "parity", "daily-driver"] {
+        let args = ["--mode", mode, "--timeout-seconds", "90"];
+        let output = run_task(&fx, &model, &args, &[]);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let printed = stdout(&output);
+        let lines: Vec<&str> = printed
+            .lines()
+            .filter(|line| line.starts_with("context ~"))
+            .collect();
+
+        let args = ["--mode", mode, "--timeout-seconds", "90", "--json"];
+        let output = run_task(&fx, &model, &args, &[]);
+        let report = report(&output);
+        assert_eq!(report["status"], "finished", "{report}");
+        let meter = &report["result"]["meter"];
+
+        if mode != "micro" {
+            assert!(lines.is_empty(), "{mode}: {printed}");
+            assert!(meter.is_null(), "{mode}: {report}");
+            continue;
+        }
+        // Both runs send the same conversation, so only the time may differ.
+        let tokens = meter["context_tokens"].as_u64().expect("a token count");
+        assert!(tokens > 0, "{report}");
+        assert_eq!(meter["deadline_secs"], 90, "{report}");
+        assert!(meter["elapsed_secs"].is_u64(), "{report}");
+        let window = meter["context_window"]
+            .as_u64()
+            .map_or("unknown".to_owned(), |window| window.to_string());
+        let start = format!("context ~{tokens} of {window} tokens, time ");
+        assert_eq!(lines.len(), 1, "one meter line: {printed}");
+        let elapsed = lines[0]
+            .strip_prefix(start.as_str())
+            .and_then(|rest| rest.strip_suffix(" of 90 s"))
+            .unwrap_or_else(|| panic!("no {start:?}: {printed}"));
+        assert!(elapsed.parse::<u64>().is_ok(), "{printed}");
+    }
+}
+
 /// What a person reads and what the comparison reads show a figure that nobody
 /// reported as unknown. The model here has no listed price.
 #[tokio::test(flavor = "multi_thread")]
