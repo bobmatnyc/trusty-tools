@@ -89,9 +89,22 @@ pub(crate) struct Assigned {
     /// #13033: each `for` name and the script argument (`$@`, `$1`) it takes,
     /// which only [`with_argument_readings`] reads as a value.
     arguments: Vec<(String, String)>,
-    /// #13033: a `${…}` form other than `${NAME}` also stays as written, so
-    /// the presence and taint rules judge it ([`with_argument_readings`]).
-    keep_forms: bool,
+    /// #13033: which `${…}` forms also stay as written.
+    keep: Keep,
+}
+
+/// #13033: the `${…}` forms other than `${NAME}` that stay as written beside
+/// the readings they take, so a rule judges the variable itself too.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// None.
+    #[default]
+    Never,
+    /// A default form of a name the command gives no value
+    /// ([`with_assigned_readings`]): the name may hold any value.
+    Unassigned,
+    /// Every form ([`with_argument_readings`]).
+    Every,
 }
 
 impl Assigned {
@@ -305,7 +318,7 @@ impl Assigned {
     ///
     /// What: #13033: a value that is the reference itself (`echo "T=$T"`)
     /// leaves `word` as it is, so it adds no spelling, and the references
-    /// after it are replaced too; so does a form [`Self::keep_forms`] keeps.
+    /// after it are replaced too; so does a form [`Keep`] keeps.
     /// `word` is finished when no reference in it
     /// must be replaced. `Err` as soon as `next` passes [`MAX_READINGS`].
     /// Test: `a_self_reference_stays_as_written_13033`,
@@ -335,12 +348,17 @@ impl Assigned {
                 if let Some(param) = braced_param(braced) {
                     // `param.len` counts from after the `${`.
                     let end = at + 2 + param.len;
-                    let plain = param.len == param.name.len() + 1;
-                    let values = self.values.get(param.name).into_iter().flatten();
+                    let values = self.values.get(param.name);
+                    let keep = match self.keep {
+                        Keep::Never => false,
+                        Keep::Unassigned => param.default.is_some() && values.is_none(),
+                        Keep::Every => param.len > param.name.len() + 1,
+                    };
+                    let values = values.into_iter().flatten();
                     for value in values.map(String::as_str).chain(param.default) {
                         put(value, end)?;
                     }
-                    kept |= self.keep_forms && !plain;
+                    kept |= keep;
                 }
             } else {
                 let run = after
@@ -425,7 +443,8 @@ impl Assigned {
 /// `writes` with each write followed by the same write at every reading of
 /// its words through the command's assignments ([`Assigned::write_readings`]).
 ///
-/// What: returns `writes` unchanged when no written word carries a `$`, or the
+/// What: a default form of a name with no value here is judged as written too
+/// ([`Keep::Unassigned`], #13033). Returns `writes` unchanged when no written word carries a `$`, or the
 /// command assigns nothing literal and no word carries a `${` (#13033).
 pub(super) fn with_assigned_readings(
     command: &str,
@@ -455,8 +474,9 @@ fn read_writes(
         return Ok(writes);
     }
     let mut assigned = Assigned::of(command);
+    assigned.keep = Keep::Unassigned;
     if arguments {
-        assigned.keep_forms = true;
+        assigned.keep = Keep::Every;
         for (name, value) in std::mem::take(&mut assigned.arguments) {
             push_assigned(&mut assigned.values, &name, value, false);
         }
