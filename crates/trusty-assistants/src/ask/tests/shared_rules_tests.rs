@@ -70,7 +70,7 @@ const PRIVATE_SHAPES: [(&str, &str, &str); 6] = [
     (
         "workspace member or channel id",
         r"\b[CDGTUW][A-Z0-9]*[0-9][A-Z0-9]*\b",
-        "post to C0EXAMPLE00",
+        "post to C00DEMO",
     ),
     (
         "calendar id",
