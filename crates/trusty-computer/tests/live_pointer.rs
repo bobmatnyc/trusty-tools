@@ -13,7 +13,9 @@
 //! `drag_blocked_window_not_on_top` while the second copy (opened at the same
 //! place) covers the granted window, and lands on the drag pad after the
 //! daemon brings the granted window to the front (#11756, the broker's
-//! [`window_order::on_top`] on the real window server list); a point past the frame is refused before the daemon; after the
+//! [`window_order::on_top`] on the real window server list; #13511: the
+//! display-sized Notification Center overlay skipped as the broker skips it);
+//! a point past the frame is refused before the daemon; after the
 //! window moves, the same window coordinate still presses the button; after
 //! the window shrinks, a point inside the old frame is refused
 //! (delegation-authority refusal at event time); and the second copy's window
@@ -26,8 +28,29 @@ mod common;
 use common::live::{Live, logged, wait_for};
 use serde_json::{Value, json};
 use trusty_computer::driver::{DriverClient, DriverError};
-use trusty_computer::pointer::{self, CLICK_AT_TOOL, DRAG_TOOL, Frame};
-use trusty_computer::window_order::{self, SystemWindowLister, WindowLister};
+use trusty_computer::host::{HostProbe, SystemHost};
+use trusty_computer::pointer::{self, CLICK_AT_TOOL, DRAG_TOOL, Frame, Refusal};
+use trusty_computer::window_order::{self, SystemWindowLister, WindowLister, WindowRecord};
+
+/// The broker's drag gate on the real window order and display list (#13511).
+fn on_top(pid: u32, wid: u64, frame: Frame, points: &[(f64, f64)]) -> Result<Value, Refusal> {
+    let windows = SystemWindowLister
+        .on_screen()
+        .map_err(|e| (window_order::UNAVAILABLE, e))?;
+    let displays = SystemHost.displays().unwrap_or_default();
+    let overlay = |g: &WindowRecord, w: &WindowRecord| {
+        window_order::is_display_overlay(&SystemWindowLister, &displays, g, w)
+    };
+    window_order::on_top_with(
+        &windows,
+        pid,
+        wid,
+        frame,
+        points,
+        &|_: &WindowRecord| false,
+        &overlay,
+    )
+}
 
 /// The frame the broker would read now, with its capture scale.
 fn read_frame(client: &DriverClient, (pid, wid): (u64, u64)) -> (Frame, f64) {
@@ -56,9 +79,8 @@ fn send(
     pointer::within(frame, &points).map_err(|(code, _)| code)?;
     if tool == DRAG_TOOL {
         // #11756: the broker's window-on-top gate, on the real window server list.
-        let windows = SystemWindowLister.on_screen().expect("window order");
         let pid = u32::try_from(window.0).expect("pid");
-        let order = window_order::on_top(&windows, pid, window.1, frame, &points);
+        let order = on_top(pid, window.1, frame, &points);
         println!("on_top: {order:?}");
         order.map_err(|(code, _)| code)?;
     }
@@ -111,16 +133,8 @@ fn live_coordinate_input_is_bounded_to_the_granted_window() {
         .call("bring_to_front", &json!({"pid": pid, "window_id": wid}))
         .expect("bring_to_front");
     wait_for("granted window in front", 10, || {
-        let windows = SystemWindowLister.on_screen().ok()?;
         let p = u32::try_from(pid).ok()?;
-        window_order::on_top(
-            &windows,
-            p,
-            wid,
-            frame,
-            &pointer::points(DRAG_TOOL, pad.as_object()?),
-        )
-        .ok()
+        on_top(p, wid, frame, &pointer::points(DRAG_TOOL, pad.as_object()?)).ok()
     });
     send(&client, win, DRAG_TOOL, pad)
         .expect("on top along the path")

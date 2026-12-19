@@ -15,6 +15,7 @@ use common::rig::{Rig, WINDOW, pid};
 use serde_json::{Value, json};
 use trusty_computer::menu::{self, denied, menu_paths};
 use trusty_computer::policy::{Scope, Verdict, check_call, rule};
+use trusty_computer::window_order::WindowRecord;
 
 fn scope() -> Scope {
     Scope {
@@ -369,4 +370,54 @@ fn broker_scope_gate_is_authority_boundary_for_invoke_menu() {
         pid_refused && window_refused,
         "both refusals should be audited with activates_app flag"
     );
+}
+
+/// #13511: a menu call the driver refuses `menu_path_unavailable` (the
+/// window did not become key and frontmost) records the window order in
+/// front of the granted window in its `done` audit line: pid, layer and
+/// bounds, no title; the refusal the agent sees is unchanged, and a menu
+/// call that runs records no order.
+#[test]
+fn menu_unavailable_refusal_records_the_window_order() {
+    let mut rig = menu_rig();
+    let overlay = WindowRecord {
+        window_id: 19,
+        pid: 597,
+        layer: 21,
+        x: 0.0,
+        y: 0.0,
+        width: 3440.0,
+        height: 1440.0,
+    };
+    let granted = WindowRecord {
+        window_id: WINDOW,
+        pid: pid(),
+        layer: 0,
+        x: 100.0,
+        y: 100.0,
+        width: 420.0,
+        height: 252.0,
+    };
+    rig.windows.set(Ok(vec![overlay, granted]));
+    let ran = rig.call("invoke_menu", "r0", menu_call(json!(["File", "New"])));
+    assert_eq!(ran["ok"], true, "{ran}");
+    rig.daemon(|d| d.refuse_unfronted_menu());
+    let reply = rig.call("invoke_menu", "r1", menu_call(json!(["File", "New"])));
+    assert_eq!(reply["code"], "driver_refused", "{reply}");
+    assert!(reply.get("window_order").is_none(), "{reply}");
+    let done = |rid: &str| {
+        rig.audit()
+            .into_iter()
+            .find(|l| l["request_id"] == rid && l["phase"] == "done")
+            .expect("done line")
+    };
+    assert!(done("r0").get("window_order").is_none());
+    let order = done("r1")["window_order"].clone();
+    assert_eq!(order["target_listed"], true, "{order}");
+    assert_eq!(
+        order["in_front"],
+        json!([{"window_id": 19, "pid": 597, "layer": 21,
+            "x": 0.0, "y": 0.0, "width": 3440.0, "height": 1440.0}])
+    );
+    assert_eq!(order["front_normal"]["window_id"], WINDOW);
 }
