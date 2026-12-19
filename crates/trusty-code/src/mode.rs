@@ -40,6 +40,7 @@
 //! degrade-to-next-tier, settings.json presence/absence/malformed-JSON).
 //!
 //! [`resolve_mode`]: crate::mode::resolve_mode
+//! [`resolve_run_mode`]: crate::mode::resolve_run_mode
 //! [`HarnessMode`]: crate::mode::HarnessMode
 //! [`HarnessMode::parse_lenient`]: crate::mode::HarnessMode::parse_lenient
 

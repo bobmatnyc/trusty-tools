@@ -28,6 +28,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `tm install` no longer builds the trusty-browser MCP server by default. Before this release it ran `cargo install trusty-browser` whenever the binary was missing; now it runs no `cargo install` unless you pass `tm install --install-mcp-servers`. Without the flag, its report line says the build was skipped and names the flag. A server binary that is already installed is still registered ([#13504](https://github.com/bobmatnyc/trusty-tools/issues/13504))
 - Pre-release, installed from git by commit. These workspace crates changed source since their last version with no version bump: trusty-architect 0.4.9, trusty-search 1.2.3, trusty-code 0.8.5, trusty-okf 0.1.0, trusty-assistants 0.1.0.
 
+### Security
+
+- The GP-006 trust-anchor guard refuses a write destination whose reading is not finished ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
+- On the Architect's main thread, a write whose destination the guard does not read needs a presence grant, and is refused while a channel taint is live ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
+
 ## [2.0.0-rc.1] — 2026-12-16
 
 ### Added
