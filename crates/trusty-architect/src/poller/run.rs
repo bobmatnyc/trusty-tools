@@ -12,7 +12,8 @@
 //! sensor, the append, a phase hook) commits nothing, so the same alerts
 //! come out again next cycle; dedup keys repeat identically. The one
 //! exception is the usage state: a `/usage` probe that started stays
-//! recorded in memory, so a failing cycle never repeats it (#9801). A `list-panes`
+//! recorded in memory, so a failing cycle never repeats it (#9801); a live
+//! single run also saves that record before the probe starts (#12301). A `list-panes`
 //! failure logs `panes=? ERROR ...; cycle skipped`. [`Runner::run_loop`]
 //! checks the interval before any tmux call, takes `poll.lock`, loads the
 //! state ([`PollSession::load`]) and sleeps the interval exactly once after
@@ -43,6 +44,7 @@ use super::host::HostProbe;
 use super::laps::write_or_warn;
 use super::lock::PollLock;
 use super::messages::MessageSink;
+use super::probe_record::RecordedProbe;
 use super::pyfmt::py_int;
 use super::self_refresh::self_refresh_step;
 use super::session::PollSession;
@@ -222,11 +224,22 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
         log: &mut Vec<String>,
         hook: &mut dyn FnMut(Phase) -> io::Result<()>,
     ) -> Result<CycleSummary, RunError> {
+        // #12301: a live single run saves the probe's record before it starts.
+        let state_file = (!session.save_blocked()).then(|| self.config.state());
+        let recorded = session.record_probes.then(|| RecordedProbe {
+            inner: self.usage_probe,
+            base: &session.state,
+            file: state_file,
+        });
+        let usage_probe: &dyn ProbeLauncher = match &recorded {
+            Some(probe) => probe,
+            None => self.usage_probe,
+        };
         let sensors = Sensors {
             tmux: self.tmux,
             probe: self.probe,
             config: self.config,
-            usage_probe: self.usage_probe,
+            usage_probe,
             dry_run: self.hands_off(),
             relauncher: self.relauncher,
             steps: self.steps,
@@ -466,6 +479,7 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             let line = steps.share_clocks(self.config.script_clocks(), now);
             self.write_log(line.as_slice());
         }
+        session.record_probes = !self.hands_off(); // #12301
         let summary = self.run_once(&mut session)?;
         if let Some(why) = &summary.skipped {
             return Err(RunError::Incomplete(format!(
