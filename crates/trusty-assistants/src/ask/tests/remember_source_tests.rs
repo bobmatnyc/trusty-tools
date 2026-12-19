@@ -337,7 +337,7 @@ async fn a_replayed_remember_writes_nothing_and_a_current_one_writes_once() {
 
 /// Genuine current-turn requests, each with the span of the owner's words a
 /// model quotes to save it.
-const GENUINE: [(&str, &str); 14] = [
+const GENUINE: [(&str, &str); 22] = [
     ("Remember my daughter is Ann.", "my daughter is Ann"),
     (
         "Please remember that my locker code is 4417.",
@@ -385,6 +385,27 @@ const GENUINE: [(&str, &str); 14] = [
         "Remember that my gym is at 12 Elm St \u{2014} it moved last week.",
         "my gym is at 12 Elm St",
     ),
+    // #13543: a negated "forget" asks to keep, whatever stands between.
+    ("Don't let me forget my locker is 42.", "my locker is 42"),
+    ("I don't want to forget my locker is 42.", "my locker is 42"),
+    (
+        "I don't want you to forget my locker is 42.",
+        "my locker is 42",
+    ),
+    ("Don't ever forget my locker is 42.", "my locker is 42"),
+    (
+        "Never let me forget that my locker is 42.",
+        "my locker is 42",
+    ),
+    (
+        "I can't afford to forget that my locker is 42.",
+        "my locker is 42",
+    ),
+    (
+        "Write it down before I forget my locker is 42.",
+        "my locker is 42",
+    ),
+    ("Forget it and remember my locker is 42.", "my locker is 42"),
 ];
 
 /// Turns that ask nothing about memory, each with the replayed fact the model
@@ -403,7 +424,8 @@ const REPLAYED: [(&str, &str); 5] = [
 /// #13543 (e), criterion 3: the false-refusal rate on a fixed corpus of
 /// genuine requests is 0 (target of the issue), and no replayed fact is
 /// written back. A genuine request counts as falsely refused when the save of
-/// the owner's quoted words does not write exactly those words.
+/// the owner's quoted words does not write exactly those words. Each save is
+/// given the exact span, so this does not measure refusals of a paraphrase.
 #[tokio::test]
 async fn the_corpus_has_no_false_refusal_and_no_replayed_write() {
     let mut false_refusals = Vec::new();
@@ -433,11 +455,16 @@ async fn the_corpus_has_no_false_refusal_and_no_replayed_write() {
         }
     }
 
-    eprintln!(
-        "#13543 corpus: {total} genuine requests, {} falsely refused; {} replayed turns, {} wrote",
-        false_refusals.len(),
-        REPLAYED.len(),
-        replayed_writes.len()
+    // The reported counts (criterion 3): the corpus is fixed, so is the line.
+    assert_eq!(
+        format!(
+            "{total} genuine requests, {} falsely refused; {} replayed turns, {} wrote",
+            false_refusals.len(),
+            REPLAYED.len(),
+            replayed_writes.len()
+        ),
+        "23 genuine requests, 0 falsely refused; 5 replayed turns, 0 wrote",
+        "falsely refused: {false_refusals:?}; wrote: {replayed_writes:?}"
     );
     assert!(
         false_refusals.is_empty(),
@@ -721,12 +748,15 @@ async fn the_corpus_with_tool_output_has_no_false_refusal_and_no_tool_only_write
             tool_only_writes.push(span);
         }
     }
-    eprintln!(
-        "#13600 corpus: {} genuine requests with tool output, {} falsely refused; \
-         {} tool-only facts written",
-        GENUINE.len(),
-        false_refusals.len(),
-        tool_only_writes.len()
+    assert_eq!(
+        format!(
+            "{} genuine requests with tool output, {} falsely refused; {} tool-only facts written",
+            GENUINE.len(),
+            false_refusals.len(),
+            tool_only_writes.len()
+        ),
+        "22 genuine requests with tool output, 0 falsely refused; 0 tool-only facts written",
+        "falsely refused: {false_refusals:?}; wrote: {tool_only_writes:?}"
     );
     assert!(
         false_refusals.is_empty(),

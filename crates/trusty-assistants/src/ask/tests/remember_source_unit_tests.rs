@@ -87,6 +87,46 @@ fn quoted_from_owner_holds_word_edges_negation_and_multibyte_text() {
     }
 }
 
+/// A negator that belongs to "forget" asks to keep the fact; a "forget" with
+/// no such negator, or a negated save verb, asks for no save.
+// #13543: the word window read "don't let me forget X" as "not X".
+#[test]
+fn a_negated_forget_asks_to_keep_and_a_plain_forget_does_not() {
+    let fact = "my locker is 42";
+    for lead in [
+        "Don't let me forget",
+        "Please don\u{2019}t let me forget that",
+        "I don't want to forget",
+        "I do not want to ever forget that",
+        "I don't want you to forget",
+        "Don't ever forget",
+        "I can't afford to forget",
+        "I always forget that",
+        "Sorry can't talk don't forget",
+        "Forget it and save",
+    ] {
+        let owner = format!("{lead} {fact}.");
+        assert_eq!(quoted_from_owner(&owner, fact), Ok(()), "{owner}");
+    }
+    for lead in [
+        "Do not remember",
+        "Don't save",
+        "Forget",
+        "Please forget that",
+        "I want you to forget",
+        "Can't you forget",
+        "No need to remember",
+        "I don't want you to remember",
+        "Don't let me remember",
+    ] {
+        let owner = format!("{lead} {fact}.");
+        assert!(quoted_from_owner(&owner, fact).is_err(), "{owner}");
+    }
+    for owner in ["I'm not vegan.", "Don't let me forget I'm not vegan."] {
+        assert!(quoted_from_owner(owner, "vegan").is_err(), "{owner}");
+    }
+}
+
 /// Short single-token labels pass; a sentence, an uppercase or malformed slot,
 /// too long a part, too many tags and a non-string do not.
 #[test]
