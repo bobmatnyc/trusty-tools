@@ -11,7 +11,8 @@
 //! [`check_replaces`] accepts an id only when an in-turn read returned its row
 //! (`memory_list`, or the memory server's list or recall) and the row is the
 //! save's own slot (same `fact_key`) or the owner typed the row's whole text,
-//! as whole words, in this message. A listing alone proves neither.
+//! as whole words, in this message. A listing alone proves neither. A
+//! `replaces` with any other id removes nothing: the save runs without it.
 //! Test: `super::tests::remember_source_tests::bounded_labels_must_not_carry_stale_facts`,
 //! `super::tests::remember_source_tests::a_replace_must_not_delete_a_drawer_that_is_merely_listed`.
 
@@ -91,45 +92,48 @@ struct Row {
     fact_key: Option<String>,
 }
 
-/// `Ok` when every id in the save's `replaces` names a drawer a read of this
-/// turn returned that is the save's own slot or that the owner's message
-/// quotes whole. A save with no `replaces` passes.
+/// The drawers of the save's `replaces` that must stay: empty when every id
+/// names a drawer a read of this turn returned that is the save's own slot or
+/// that the owner's message quotes whole. A save with no `replaces` has none.
 ///
 /// What: `owner` is the owner's message of this turn. An id no read returned,
 /// a read that was not recorded or does not parse, and a row related by
-/// neither rule refuse, so the turn's end deletes nothing the owner did not
-/// point at.
+/// neither rule may not be removed, so the turn's end deletes nothing the
+/// owner did not point at. One such id keeps the whole list: cut to its
+/// allowed ids, a list of two would pass the one-removal rule of the turn's
+/// end unasked. A drawer of the save's own slot is never in the answer, as
+/// the store replaces it whatever `replaces` says. A malformed list is an
+/// error.
 /// Test: `super::tests::remember_source_tests::a_replace_must_not_delete_a_drawer_that_is_merely_listed`,
-/// `super::tests::remember_source_unit_tests::a_row_inside_a_longer_word_is_not_typed_by_the_owner`.
+/// `super::tests::remember_source_unit_tests::a_row_inside_a_longer_word_is_not_typed_by_the_owner`,
+/// `super::tests::remember_source_unit_tests::one_id_that_may_not_go_keeps_the_whole_replaces_list`.
 pub(super) fn check_replaces(
     args: &Value,
     owner: &str,
     calls: &[ToolCallRecord],
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let Some(ids) = args.get("replaces") else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let ids = ids.as_array().ok_or("replaces is not a list")?;
     let rows = read_rows(calls);
     let slot = args.get("fact_key").and_then(Value::as_str);
     let owner = fold(owner);
+    let mut stay = Vec::new();
+    let mut allowed = true;
     for id in ids {
         let id = id
             .as_str()
             .map(str::trim)
             .ok_or("a replaces id is not a string")?;
-        let row = rows
-            .iter()
-            .find(|row| row.id == id)
-            .ok_or_else(|| format!("replaces id `{id}` was not returned by a read this turn"))?;
-        let same_slot = slot.is_some() && row.fact_key.as_deref() == slot;
-        if !(same_slot || typed_whole(&owner, &row.content)) {
-            return Err(format!(
-                "replaces id `{id}` is neither the save's slot nor typed by the owner"
-            ));
+        let row = rows.iter().find(|row| row.id == id);
+        if row.is_some_and(|row| slot.is_some() && row.fact_key.as_deref() == slot) {
+            continue;
         }
+        allowed &= row.is_some_and(|row| typed_whole(&owner, &row.content));
+        stay.push(id.to_string());
     }
-    Ok(())
+    Ok(if allowed { Vec::new() } else { stay })
 }
 
 /// Whether the folded `owner` message holds the folded `row` as whole words.

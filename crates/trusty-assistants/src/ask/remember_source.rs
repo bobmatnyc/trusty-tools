@@ -105,7 +105,9 @@ impl Refused {
     }
 }
 
-/// Whether the save `args` of this turn may run.
+/// Whether the save `args` of this turn may run; `Ok` holds the drawers of its
+/// `replaces` that must stay ([`remember_labels::check_replaces`]), for the
+/// save to run without it.
 ///
 /// What: the owner words are the turn's current text, else `pending`
 /// ([`pending_save`]) on a bare yes; `text` must quote them
@@ -125,7 +127,7 @@ pub(super) fn check(
     pending: Option<&str>,
     calls: &[ToolCallRecord],
     args: &Value,
-) -> Result<(), Refused> {
+) -> Result<Vec<String>, Refused> {
     // #13543: `context` was free text next to `text`; it has no place here.
     if args.get("context").is_some() || args.get("content").is_some() {
         return Err(Refused::quoted("a save takes `text` only, not context"));

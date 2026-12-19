@@ -239,7 +239,7 @@ fn may_replace(owner: &str, row: &str) -> bool {
         ok: true,
         text: rows.to_string(),
     };
-    check_replaces(&json!({"replaces": ["d-1"]}), owner, &[read]).is_ok()
+    check_replaces(&json!({"replaces": ["d-1"]}), owner, &[read]).is_ok_and(|stay| stay.is_empty())
 }
 
 /// A listed row counts as typed by the owner only as whole words: `tea` in
@@ -264,6 +264,35 @@ fn a_row_inside_a_longer_word_is_not_typed_by_the_owner() {
     ] {
         assert!(may_replace(owner, row), "{owner} / {row}");
     }
+}
+
+/// One id that may not be removed keeps every listed drawer but the save's own
+/// slot, which the store replaces itself; a malformed list is an error.
+#[test]
+fn one_id_that_may_not_go_keeps_the_whole_replaces_list() {
+    let rows = json!({"result": {"drawers": [
+        {"drawer_id": "typed", "content": "Locker is 17"},
+        {"drawer_id": "other", "content": "Ann is vegan"},
+        {"drawer_id": "slot", "content": "Old", "fact_key": "gym:locker/number"},
+    ]}});
+    let calls = [ToolCallRecord {
+        name: "memory_list".to_string(),
+        server: "builtin".to_string(),
+        ok: true,
+        text: rows.to_string(),
+    }];
+    let owner = "Locker is 17 no more. Remember my locker is 42.";
+    let stay = |ids: serde_json::Value| {
+        let args = json!({"fact_key": "gym:locker/number", "replaces": ids});
+        check_replaces(&args, owner, &calls)
+    };
+    assert_eq!(stay(json!(["typed", "slot"])), Ok(vec![]));
+    assert_eq!(
+        stay(json!(["typed", "slot", "other"])),
+        Ok(vec!["typed".to_string(), "other".to_string()])
+    );
+    assert_eq!(stay(json!(["unread"])), Ok(vec!["unread".to_string()]));
+    assert!(stay(json!("typed")).is_err() && stay(json!([7])).is_err());
 }
 
 /// The save schema the model gets has no `context`, still offers `replaces`,

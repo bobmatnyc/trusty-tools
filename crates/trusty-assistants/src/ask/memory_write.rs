@@ -48,6 +48,14 @@ const SAVE_REFUSED: &str = "I couldn't save that as asked, so nothing was saved.
 const NOT_QUOTED: &str = "I couldn't save that, because a saved memory has to quote the owner's \
      own words from this message, so nothing was saved. If the owner asked me to remember it, \
      try again with their exact words.";
+/// The remember result key naming the drawers of a `replaces` that stay
+/// (#13543).
+pub(super) const NOT_REPLACED_IDS: &str = "not_replaced";
+/// What a save result adds when its `replaces` was not allowed (#13543).
+const OLDER_STAYS: &str = " The new fact is saved, but the older memory named in `replaces` was \
+     not replaced, changed or removed: it stays as it was, because the owner's message does not \
+     point to it. Do not say that the older one was replaced, updated, corrected or removed; say \
+     that the new fact is saved and the older one stays. Do not save this fact again.";
 /// The lead of a save in a turn with no owner words, a bare "yes" with no save
 /// pending (#13543): the model asks the owner to restate the fact, so the save
 /// is not silently lost.
@@ -273,6 +281,32 @@ impl OwnMemoryTool {
     }
 }
 
+/// The save result `text`, stating that the drawers `stay` were not replaced.
+///
+/// Why: #13543 (Architect ruling) — a new fact is saved though its `replaces`
+/// was not allowed, so the result must not read as a replacement.
+/// What: [`OLDER_STAYS`] after the outcome and `stay` under
+/// [`NOT_REPLACED_IDS`], which the reply's claim guard reads. `stay` empty, or
+/// a result that is no JSON object, is unchanged.
+/// Test: `super::tests::remember_source_tests::a_replace_the_owner_did_not_point_at_saves_the_new_fact_and_keeps_the_old`.
+fn with_older_kept(text: String, stay: &[String]) -> String {
+    if stay.is_empty() {
+        return text;
+    }
+    let Ok(Value::Object(mut result)) = serde_json::from_str::<Value>(&text) else {
+        tracing::warn!("remember: the save result is no JSON object; `not_replaced` not stated");
+        return text;
+    };
+    let outcome = result
+        .get("outcome")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let outcome = format!("{outcome}{OLDER_STAYS}");
+    result.insert("outcome".to_string(), json!(outcome));
+    result.insert(NOT_REPLACED_IDS.to_string(), json!(stay));
+    Value::Object(result).to_string()
+}
+
 #[async_trait]
 impl ToolExecutor for OwnMemoryTool {
     fn name(&self) -> &str {
@@ -324,18 +358,28 @@ impl ToolExecutor for OwnMemoryTool {
         };
         // #13543: a save quotes the owner's words of this turn; a refusal runs
         // before the palace is touched, so it is a plain error and nothing is saved.
-        if self.name == MEMORY_REMEMBER_TOOL_NAME
-            && let Err(refused) =
-                remember_source::check(&turn, pending.as_deref(), &self.calls.snapshot(), &args)
+        let mut args = args;
+        let mut stay = Vec::new();
+        if self.name == MEMORY_REMEMBER_TOOL_NAME {
+            match remember_source::check(&turn, pending.as_deref(), &self.calls.snapshot(), &args) {
+                Ok(ids) => stay = ids,
+                Err(refused) => {
+                    let lead = if refused.restate {
+                        NO_OWNER_WORDS
+                    } else if refused.retry_quoted {
+                        NOT_QUOTED
+                    } else {
+                        SAVE_REFUSED
+                    };
+                    return plain_error(&self.name, lead, &refused.detail);
+                }
+            }
+        }
+        // #13543: a `replaces` the owner did not point at removes nothing.
+        if !stay.is_empty()
+            && let Some(args) = args.as_object_mut()
         {
-            let lead = if refused.restate {
-                NO_OWNER_WORDS
-            } else if refused.retry_quoted {
-                NOT_QUOTED
-            } else {
-                SAVE_REFUSED
-            };
-            return plain_error(&self.name, lead, &refused.detail);
+            args.remove("replaces");
         }
         let assistant = self.home.id().as_str();
         // #13152: a forget is queued; the turn's end decides what is deleted.
@@ -350,7 +394,7 @@ impl ToolExecutor for OwnMemoryTool {
             match try_in_palace(&socket(), assistant, own, &self.name, args).await {
                 Err(refused) => (Reached::NotRun, refused),
                 Ok(trusty_agents_common::ToolResult::Success(text)) => {
-                    return ToolResult::ok(text);
+                    return ToolResult::ok(with_older_kept(text, &stay));
                 }
                 Ok(trusty_agents_common::ToolResult::Error { message, .. }) => {
                     (Reached::Unknown, message)

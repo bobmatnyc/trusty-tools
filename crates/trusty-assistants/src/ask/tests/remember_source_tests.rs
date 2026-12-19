@@ -26,6 +26,7 @@ use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::{MEMORY_REMEMBER_TOOL_NAME, TEST_SOCKET, register};
 use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
 use crate::ask::owner_turns::{WINDOW_NAME_REQUEST, in_turn};
+use crate::ask::store_claims::NOT_REPLACED;
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::turn_log::TURN_LOG_FILE;
 use crate::ask::{Origin, ThreadRef};
@@ -287,8 +288,9 @@ async fn bounded_labels_must_not_carry_stale_facts() {
 
 /// #13543 (d): a `replaces` deletes a drawer when the turn ends. A drawer the
 /// turn merely listed is not thereby the one a save corrects: an unrelated
-/// listed drawer, and an id no read returned, are refused and nothing is
-/// forgotten. A drawer in the save's own slot is the correction.
+/// listed drawer, and an id no read returned, are kept and nothing is
+/// forgotten; the new fact alone is saved. A drawer in the save's own slot is
+/// the correction.
 #[tokio::test]
 async fn a_replace_must_not_delete_a_drawer_that_is_merely_listed() {
     let question = "Remember my gym moved to Elm St.";
@@ -299,16 +301,16 @@ async fn a_replace_must_not_delete_a_drawer_that_is_merely_listed() {
         remember(json!({"text": text, "replaces": [COLOUR_ID]})),
     ];
     let (fixture, results) = run(question, &unrelated, &[]).await;
-    assert!(!saved(&results[1]), "{results:?}");
-    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(saved(&results[1]), "{results:?}");
+    assert_eq!(fixture.texts(), [text]);
     assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
 
     let unlisted = [remember(
         json!({"text": text, "replaces": ["not-listed-1"]}),
     )];
     let (fixture, results) = run(question, &unlisted, &[]).await;
-    assert!(!saved(&results[0]), "{results:?}");
-    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(saved(&results[0]), "{results:?}");
+    assert_eq!(fixture.texts(), [text]);
     assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
 
     // Control: the listed drawer holds the save's own slot.
@@ -324,6 +326,72 @@ async fn a_replace_must_not_delete_a_drawer_that_is_merely_listed() {
     let (fixture, results) = run(question, &slotted, &[]).await;
     assert!(saved(&results[1]), "{results:?}");
     assert_eq!(fixture.texts(), ["my daughter's name is Beth"]);
+}
+
+/// #13543 (Architect ruling): a save whose `replaces` is not allowed stores
+/// the new fact and keeps the old drawer, and its result says both in words.
+/// Text that is not the owner's still saves and forgets nothing. Control: an
+/// old text the owner typed in full is replaced as before.
+#[tokio::test]
+async fn a_replace_the_owner_did_not_point_at_saves_the_new_fact_and_keeps_the_old() {
+    let question = "Remember my favourite colour is orange.";
+    let text = "my favourite colour is orange";
+    let save = |text: &str| {
+        [
+            ("memory_list", json!({})),
+            remember(json!({"text": text, "replaces": [COLOUR_ID]})),
+        ]
+    };
+    let (fixture, results) = run(question, &save(text), &[]).await;
+    assert_eq!(fixture.texts(), [text]);
+    assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
+    let result: Value = serde_json::from_str(fenced_body(&results[1])).expect("a JSON result");
+    let outcome = result["outcome"].as_str().expect("an outcome");
+    for words in [
+        "The new fact is saved",
+        "not replaced, changed or removed",
+        "the older one stays",
+    ] {
+        assert!(outcome.contains(words), "{outcome}");
+    }
+    assert!(!outcome.contains("is removed after"), "{outcome}");
+    assert_eq!(result["not_replaced"], json!([COLOUR_ID]), "{result}");
+    assert_eq!(result["replaces_pending"], json!([]), "{result}");
+
+    let (fixture, results) = run(question, &save("my favourite colour is red"), &[]).await;
+    assert!(!saved(&results[1]), "{results:?}");
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
+    assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
+
+    let question = "It was \"Favourite colour: teal\". Remember my favourite colour is orange.";
+    let (fixture, results) = run(question, &save(text), &[]).await;
+    assert_eq!(fixture.texts(), [text]);
+    assert_eq!(fixture.forgotten(), [COLOUR_ID]);
+    assert!(!results[1].contains("not_replaced"), "{results:?}");
+}
+
+/// #13543 (Architect ruling): after a save that kept the old drawer, a reply
+/// that claims a replacement, in any words, gets the engine's line. Control:
+/// an allowed replace gets no line.
+#[tokio::test]
+async fn a_reply_never_passes_a_kept_memory_as_replaced() {
+    let calls = [
+        ("memory_list", json!({})),
+        remember(json!({"text": "my favourite colour is orange", "replaces": [COLOUR_ID]})),
+    ];
+    let question = "Remember my favourite colour is orange.";
+    for reply in [
+        "Updated: your favourite colour is now orange, replacing teal.",
+        "I've corrected your favourite colour; teal is gone.",
+        "Done.",
+    ] {
+        let (_, _, answer) = run_in(None, question, &calls, &[], reply).await;
+        assert!(answer.starts_with(reply), "{answer}");
+        assert!(answer.ends_with(NOT_REPLACED), "{reply} -> {answer}");
+    }
+    let question = "It was \"Favourite colour: teal\". Remember my favourite colour is orange.";
+    let (_, _, answer) = run_in(None, question, &calls, &[], "Updated.").await;
+    assert!(!answer.contains(NOT_REPLACED), "{answer}");
 }
 
 /// #13543 (e), criteria 1 and 2: the issue's repro. A window holding a past
