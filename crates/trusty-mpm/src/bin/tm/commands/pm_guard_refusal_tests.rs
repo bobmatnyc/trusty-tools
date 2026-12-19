@@ -146,6 +146,96 @@ impl SharedOut {
     }
 }
 
+/// The clock of a guard that reads no text.
+fn idle_clock() -> &'static TextClock {
+    Box::leak(Box::new(TextClock::new()))
+}
+
+/// What the watchdog prints for a write by `command` when `guard` runs past
+/// the deadline on a thread of its own.
+fn at_the_deadline(
+    mode: FailMode,
+    command: &str,
+    guard: impl FnOnce(&'static TextClock) + Send + 'static,
+) -> String {
+    let decision: &'static Decision = Box::leak(Box::new(Decision::new()));
+    let clock = idle_clock();
+    let payload = json!({ "session_id": "s-1", "cwd": "/repo", "tool_name": "Bash",
+                          "tool_input": { "command": command } });
+    let out = SharedOut::default();
+    let (tx, rx) = mpsc::channel();
+    let expire = move || {
+        let _ = tx.send(());
+    };
+    let wait = std::time::Duration::from_secs(1);
+    spawn_watchdog(
+        decision,
+        wait,
+        clock,
+        mode,
+        || Some(payload),
+        out.clone(),
+        expire,
+    );
+    std::thread::spawn(move || guard(clock));
+    rx.recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the watchdog fired");
+    assert!(decision.is_decided());
+    out.text()
+}
+
+/// A stand-in for a read that outlasts the deadline.
+fn outlast() {
+    std::thread::sleep(std::time::Duration::from_secs(3));
+}
+
+/// Past the deadline in the text: refused in a PM's, an agent's and the
+/// Architect's session, with what to do next; the recovery commands still run.
+#[test]
+fn time_spent_reading_the_text_refuses_in_every_session() {
+    for mode in [FailMode::Open, FailMode::Closed] {
+        let text = at_the_deadline(mode, "echo a", |clock| clock.reading(outlast));
+        assert!(
+            text.contains("\"permissionDecision\":\"deny\""),
+            "{mode:?}: a text timeout must refuse, got {text:?}"
+        );
+        assert!(text.contains("ran out of time"), "{text}");
+        assert!(text.contains("Run it again, or split it"), "{text}");
+        assert!(text.contains("[policy GP-004 "), "{text}");
+        let repair = at_the_deadline(mode, "tm doctor", |clock| clock.reading(outlast));
+        assert_eq!(repair, "", "{mode:?}");
+    }
+}
+
+/// Past the deadline in a disk, daemon or process read: a PM or agent call
+/// runs and the Architect's is refused under GP-049, as before. So too when
+/// text was read before it, or is read in the last moment after it.
+#[test]
+fn time_spent_outside_the_text_keeps_the_answer() {
+    type Guard = fn(&'static TextClock);
+    let guards: [(&str, Guard); 3] = [
+        ("read only", |_| outlast()),
+        ("text, then read", |clock| {
+            clock.reading(|| std::thread::sleep(std::time::Duration::from_millis(600)));
+            outlast();
+        }),
+        ("read, then text", |clock| {
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            clock.reading(outlast);
+        }),
+    ];
+    for (name, guard) in guards {
+        let open = at_the_deadline(FailMode::Open, "echo a", guard);
+        assert_eq!(open, "", "{name}: a PM or agent call runs");
+        let closed = at_the_deadline(FailMode::Closed, "echo a", guard);
+        assert!(closed.contains("before its deadline"), "{name}: {closed}");
+        assert!(
+            closed.contains(&guard_policy::GUARD_TIMEOUT.tag()),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn a_slow_judgement_is_decided_by_the_watchdog() {
     // #10641 timeout arm: the judgement is still running at the deadline. The
@@ -159,6 +249,7 @@ fn a_slow_judgement_is_decided_by_the_watchdog() {
         spawn_watchdog(
             decision,
             wait,
+            idle_clock(),
             FailMode::Closed,
             move || Some(payload),
             out.clone(),
@@ -201,6 +292,7 @@ fn a_pm_session_watchdog_allows_a_write_12435() {
     spawn_watchdog(
         decision,
         std::time::Duration::from_millis(50),
+        idle_clock(),
         FailMode::Open,
         || Some(write_call()),
         out.clone(),

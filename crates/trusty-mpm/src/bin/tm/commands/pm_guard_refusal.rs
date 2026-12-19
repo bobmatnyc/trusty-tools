@@ -11,7 +11,8 @@
 //! module decides in-process first: in the Architect's session a failure
 //! refuses writes and lets the fixed recovery allowlist through
 //! (`pm_guard_recovery`); in a PM or agent session it allows the call
-//! (#12435, `FailMode`). It also gives every
+//! (#12435, `FailMode`). One failure refuses in every session: the time ran
+//! out while the guard read the command's text ([`OUT_OF_TIME`]). It also gives every
 //! deny site one call that audits under the policy's own label (#10641).
 //! What: [`Decision`] lets exactly one decision object reach stdout; [`emit`]
 //! prints through the process-wide one. [`refuse`] audits and emits a deny.
@@ -32,8 +33,9 @@ use serde_json::Value;
 use trusty_mpm::core::guard_policy::{self, GuardPolicy};
 
 use crate::commands::pm_guard_deny_log::{DenyContext, audit_denied_tool};
-use crate::commands::pm_guard_recovery::{FailMode, failure_verdict};
+use crate::commands::pm_guard_recovery::{FailMode, failure_verdict, recovery_allows};
 use crate::commands::pm_guard_response::build_pm_guard_deny_response;
+use crate::commands::pm_guard_text_clock::{TEXT_CLOCK, TextClock};
 use crate::commands::pm_guard_work_budget as work_budget;
 
 /// By when, from process start, the guard decides or the watchdog does.
@@ -147,12 +149,37 @@ pub(crate) async fn refuse(refused: &DenyContext<'_>, policy: &GuardPolicy, reas
     emit(build_pm_guard_deny_response(policy, reason));
 }
 
+/// The refusal for a command whose text the guard was still reading at the
+/// deadline.
+const OUT_OF_TIME: &str = "the check of this command ran out of time while the guard read it, so \
+     the guard cannot establish what it writes or runs. Run it again, or split it into several \
+     calls.";
+
+/// What the guard answers at its deadline; `None` allows.
+///
+/// Why: a command may not pass because its text takes too long to read. A
+/// deadline spent on a disk, daemon or process read keeps the answer of
+/// [`failure_verdict`], so a hung disk does not stop a session's shell.
+/// What: [`OUT_OF_TIME`] in every session when `text_ran_out`
+/// ([`TextClock::ran_out`]), bar the recovery allowlist.
+/// Test: `time_spent_reading_the_text_refuses_in_every_session`,
+/// `time_spent_outside_the_text_keeps_the_answer`.
+fn deadline_verdict(text_ran_out: bool, payload: Option<&Value>, mode: FailMode) -> Option<Value> {
+    if text_ran_out && !payload.is_some_and(recovery_allows) {
+        let policy = &guard_policy::UNCLASSIFIABLE_COMMAND;
+        return Some(build_pm_guard_deny_response(policy, OUT_OF_TIME));
+    }
+    let how = "it did not decide before its deadline";
+    // #12435: `mode` decides whether the timeout refuses at all.
+    failure_verdict(&guard_policy::GUARD_TIMEOUT, how, payload, mode)
+}
+
 /// Start the thread that decides at `wait` if nothing has (#10641).
 ///
 /// Why: a judgement can block its thread (a CPU-bound scan, a slow
 /// filesystem), so only another OS thread can decide in time.
-/// What: after `wait`, applies [`failure_verdict`] under
-/// [`guard_policy::GUARD_TIMEOUT`] and `mode` to `payload()`: a deny is printed through
+/// What: after `wait`, applies [`deadline_verdict`] with what `text` says and
+/// `mode` to `payload()`: a deny is printed through
 /// `decision`, an allow claims it. Both do nothing once decided. Then
 /// `on_expire` runs — `exit(0)` in production, so a printed decision is not
 /// discarded by Claude Code's cancel.
@@ -161,6 +188,7 @@ pub(crate) async fn refuse(refused: &DenyContext<'_>, policy: &GuardPolicy, reas
 pub(crate) fn spawn_watchdog(
     decision: &'static Decision,
     wait: Duration,
+    text: &'static TextClock,
     mode: FailMode,
     payload: impl FnOnce() -> Option<Value> + Send + 'static,
     mut out: impl Write + Send + 'static,
@@ -168,10 +196,9 @@ pub(crate) fn spawn_watchdog(
 ) {
     std::thread::spawn(move || {
         std::thread::sleep(wait);
-        let payload = payload();
-        let how = "it did not decide before its deadline";
-        // #12435: `mode` decides whether the timeout refuses at all.
-        match failure_verdict(&guard_policy::GUARD_TIMEOUT, how, payload.as_ref(), mode) {
+        // First of all, so it tells what the guard did at the deadline.
+        let text_ran_out = text.ran_out(wait);
+        match deadline_verdict(text_ran_out, payload().as_ref(), mode) {
             Some(deny) => {
                 decision.print_once(&mut out, &deny);
             }
@@ -217,8 +244,8 @@ where
 
 /// Run the guard under the work budget of one call.
 ///
-/// Why: a run that passes its deadline allows a PM's or an agent's call, so
-/// a command too long to read must be refused before that, in every session.
+/// Why: a command too long to read must be refused in every session, and
+/// before the deadline: a parse at its deadline can hold gigabytes.
 /// What: opens the budget, and turns the unwind of a spent one into a refusal.
 /// Any other unwind goes on to [`fail_closed`].
 /// Test: `tests/tm_hook_work_budget.rs`.
@@ -261,7 +288,8 @@ pub(crate) async fn run(url: &str, started: std::time::Instant) -> anyhow::Resul
     // lints the watchdog path.
     if watchdog_enabled() {
         let wait = GUARD_DEADLINE.saturating_sub(started.elapsed());
-        spawn_watchdog(&DECISION, wait, mode, payload, std::io::stdout(), || {
+        let (clock, out) = (&TEXT_CLOCK, std::io::stdout());
+        spawn_watchdog(&DECISION, wait, clock, mode, payload, out, || {
             std::process::exit(0)
         });
     }

@@ -3,6 +3,7 @@
 //! Why: a PreToolUse hook that runs past its timeout refuses nothing, so a
 //! guard must decide every call in bounded time. Each rule's own limits bound
 //! that rule, not their product, and a wall-clock deadline depends on the host.
+//! What still reaches the deadline is `pm_guard_text_clock`'s.
 //! What: [`open`] gives this thread [`CALL_LIMIT`] units for the one call a
 //! hook process judges. The loops whose work can outgrow the command call
 //! [`spend`], at about one unit per byte read, before they do the work. The

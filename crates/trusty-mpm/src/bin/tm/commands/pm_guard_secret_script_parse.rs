@@ -110,7 +110,9 @@ pub(super) fn script_units(src: &str) -> Result<Vec<Unit>, ParseFailure> {
 /// Test: `a_computed_command_word_refusal_names_the_rewrite_10567`.
 pub(super) fn script_units_naming(src: &str) -> Result<Vec<Unit>, (ParseFailure, Option<String>)> {
     let mut out = Out::default();
-    let read = parse_into(src, 0, 0, false, &mut out);
+    // Reads only `src`, and frees the parser's memory, inside the stretch.
+    let read =
+        crate::commands::pm_guard_text_clock::reading(|| parse_into(src, 0, 0, false, &mut out));
     #[cfg(test)]
     if read.is_err() && FAIL_OPEN.with(std::cell::Cell::get) {
         return Ok(out.units);
