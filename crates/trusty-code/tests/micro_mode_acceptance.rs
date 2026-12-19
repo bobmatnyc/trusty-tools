@@ -845,6 +845,67 @@ async fn the_output_and_the_response_state_the_mode() {
     }
 }
 
+/// What a person reads and what the comparison reads show a figure that nobody
+/// reported as unknown. The model here has no listed price.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_report_shows_an_unknown_figure_as_unknown() {
+    let fx = Fixture::new();
+    let answer = |usage: Value| {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "id": "gen-test",
+            "choices": [{
+                "message": { "role": "assistant", "content": "done", "tool_calls": [] },
+                "finish_reason": "stop",
+            }],
+            "usage": usage,
+        }))
+    };
+    let counts = json!({ "prompt_tokens": 30, "completion_tokens": 8, "total_tokens": 38 });
+    let mut priced = counts.clone();
+    priced["cost"] = json!(0.0125);
+    for (usage, line, tokens, cost) in [
+        (
+            json!({}),
+            "usage: 1 turns, unknown prompt / unknown completion tokens, cost unknown",
+            Value::Null,
+            Value::Null,
+        ),
+        (
+            counts,
+            "usage: 1 turns, 30 prompt / 8 completion tokens, cost unknown",
+            json!(30),
+            Value::Null,
+        ),
+        // Control: known figures read as they always did.
+        (
+            priced,
+            "usage: 1 turns, 30 prompt / 8 completion tokens, cost $0.0125",
+            json!(30),
+            json!(0.0125),
+        ),
+    ] {
+        let model = Model::new(move |_| answer(usage.clone())).await;
+        let printed = run_task(&fx, &model, &["--mode", "micro"], &[]);
+        let printed = stdout(&printed);
+        assert!(printed.contains(line), "no {line:?}: {printed}");
+
+        let output = run_task(&fx, &model, &["--mode", "micro", "--json"], &[]);
+        let report = report(&output);
+        assert_eq!(report["status"], "finished", "{report}");
+        assert_eq!(report["cost_usd"], cost, "{report}");
+        assert_eq!(report["usage"]["prompt_tokens"], tokens, "{report}");
+        let turn = &report["transcript"][0]["usage"];
+        assert_eq!(turn["prompt_tokens"], tokens, "{report}");
+    }
+
+    // Control: another mode keeps its numbers.
+    let model = Model::new(move |_| answer(json!({}))).await;
+    let output = run_task(&fx, &model, &["--mode", "daily-driver", "--json"], &[]);
+    let report = report(&output);
+    assert!(report["cost_usd"].is_number(), "{report}");
+    assert!(report["usage"]["prompt_tokens"].is_number(), "{report}");
+}
+
 // ── Rule 5: how a run ends ───────────────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1145,4 +1206,54 @@ async fn a_403_from_the_model_endpoint_ends_the_run_after_one_call() {
     let error = report["result"]["error"].as_str().unwrap_or_default();
     assert!(error.contains(marker), "{report}");
     assert_eq!(model.hits().await, 1);
+}
+
+// ── Rule 10: a reply that did not end normally ───────────────────────────────
+
+/// Through the real command line and HTTP client, an abnormal stop, a missing
+/// stop reason and an overflow that stays are failed runs with an error text.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_did_not_end_normally_is_reported_as_failed() {
+    type Script = fn(usize) -> ResponseTemplate;
+    let filtered: Script = |n| match n {
+        0 => bash(n, "echo work"),
+        _ => reply(
+            json!({ "role": "assistant", "content": "half", "tool_calls": [] }),
+            "content_filter",
+        ),
+    };
+    // The usual streamed form; it closes with no stop reason.
+    let cut: Script = |_| {
+        let chunk = json!({
+            "id": "gen-test",
+            "choices": [{ "index": 0, "delta": { "content": "half" }, "finish_reason": null }],
+        });
+        ResponseTemplate::new(200).set_body_raw(format!("data: {chunk}\n\n"), "text/event-stream")
+    };
+    let too_long: Script = |n| match n {
+        0 => bash(n, "echo work"),
+        _ => ResponseTemplate::new(400).set_body_json(json!({ "error": {
+            "message": "This model's maximum context length is 128000 tokens.",
+            "code": "context_length_exceeded",
+        }})),
+    };
+    for (case, script, hits, reason) in [
+        ("filtered", filtered, 2, "content_filter"),
+        ("cut", cut, 1, "none given"),
+        ("too long", too_long, 3, "context window"),
+    ] {
+        let fx = Fixture::new();
+        let model = Model::new(script).await;
+
+        let output = run_task(&fx, &model, &["--mode", "micro", "--json"], &[]);
+
+        assert!(!output.status.success(), "{case}: {}", stdout(&output));
+        let report = report(&output);
+        assert_eq!(report["status"], "failed", "{case}: {report}");
+        assert_eq!(report["result"]["status"], "failed", "{case}: {report}");
+        let error = report["result"]["error"].as_str().unwrap_or_default();
+        assert!(!error.is_empty(), "{case}: {report}");
+        assert!(error.contains(reason), "{case}: {report}");
+        assert_eq!(model.hits().await, hits, "{case}");
+    }
 }

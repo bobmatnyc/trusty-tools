@@ -134,6 +134,8 @@ impl SessionEntry {
             transcript: Vec::new(),
             usage: TokenUsage::default(),
             cost_usd: None,
+            tokens_unknown: false,
+            cost_unknown: false,
             pm_transcript: None,
             memory_sink: None,
             memory_durability: MemoryDurabilityStatus::default(),

@@ -141,6 +141,10 @@ pub struct TranscriptRecord {
     pub turns: Vec<TurnRecord>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
+    /// (#13775) Some call of a micro run reported no token counts, so the
+    /// counts in `usage` are only a part. Left out of the JSON when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tokens_unknown: bool,
     pub mode: Option<HarnessMode>,
     pub compaction_events: u32,
     #[serde(default)]
@@ -165,6 +169,7 @@ mod tests {
             turns: vec![],
             usage: TokenUsage::default(),
             cost_usd: None,
+            tokens_unknown: false,
             mode: None,
             compaction_events: 7,
             goals: vec![],

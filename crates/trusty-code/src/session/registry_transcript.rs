@@ -8,13 +8,41 @@
 //! reconciler module declaration, which pushed `registry.rs` over its cap. This
 //! projection is the natural thing to move: it reads `SessionEntry` and builds
 //! a DTO, touching none of the registry's own state machine.
-//! What: [`SessionRegistry::get_transcript`].
+//! What: [`SessionRegistry::get_transcript`], and (#13775)
+//! `SessionRegistry::note_unknown_totals`, which decides what it leaves out.
 //! Test: `registry_tests::get_transcript_*`.
 
 use super::*;
 use crate::session::transcript::TranscriptRecord;
 
 impl SessionRegistry {
+    /// Note which totals the calls of one run on `model` leave open (#13775).
+    ///
+    /// Why: [`Self::set_run_outcome`] adds up numbers. A call without usage
+    /// counts as zero there, and a model without a price costs what a relative
+    /// does.
+    /// What: a run with no recorded call leaves both totals open, and so does
+    /// one whose last call was `cut_off` and left no record. An open total
+    /// stays open for the rest of the session, since the totals cover all its
+    /// runs. An unknown `id` is a no-op. Only a micro run calls this.
+    /// Test: `task::micro_tests::context::an_unknown_total_is_not_recorded_as_a_figure`,
+    /// `task::micro_tests::context::a_later_run_does_not_make_an_unknown_total_known`,
+    /// `task::micro_tests::context::a_run_without_a_reply_has_unknown_totals`,
+    /// `task::micro_tests::context::a_call_cut_off_by_the_deadline_leaves_the_totals_unknown`.
+    pub(crate) fn note_unknown_totals(
+        &self,
+        id: &str,
+        turns: &[TurnRecord],
+        model: &str,
+        cut_off: bool,
+    ) {
+        let open = cut_off || turns.is_empty();
+        if let Some(entry) = self.lock().get_mut(id) {
+            entry.tokens_unknown |= open || turns.iter().any(|turn| !turn.usage.is_counted());
+            entry.cost_unknown |= open || turns.iter().any(|turn| !turn.usage.is_priced(model));
+        }
+    }
+
     /// `session.get_transcript`: fetch the stored run record for a session
     /// (#2058).
     ///
@@ -31,7 +59,8 @@ impl SessionRegistry {
     /// exposes exactly what [`Self::set_run_outcome`] and (#2425)
     /// [`Self::record_memory_durability`] last stored. `compaction_events`
     /// (#2349) reads `entry.pm_transcript`'s own cumulative counter — `0` when
-    /// the session has never run (`pm_transcript` still `None`).
+    /// the session has never run (`pm_transcript` still `None`). (#13775) A cost
+    /// that `note_unknown_totals` found open is `None`.
     /// Test: `registry_tests::get_transcript_returns_stored_record`,
     /// `registry_tests::get_transcript_on_never_run_session_is_empty`,
     /// `registry_tests::get_transcript_unknown_session_errors`,
@@ -43,11 +72,16 @@ impl SessionRegistry {
         let entry = sessions
             .get(id)
             .ok_or_else(|| RpcError::session_not_found(id))?;
+        let mut usage = entry.usage;
+        if entry.cost_unknown {
+            usage.cost_usd = None;
+        }
         Ok(TranscriptRecord {
             session_id: id.to_string(),
             turns: entry.transcript.clone(),
-            usage: entry.usage,
-            cost_usd: entry.cost_usd,
+            usage,
+            cost_usd: entry.cost_usd.filter(|_| !entry.cost_unknown),
+            tokens_unknown: entry.tokens_unknown,
             mode: entry.session.mode,
             compaction_events: entry
                 .pm_transcript
