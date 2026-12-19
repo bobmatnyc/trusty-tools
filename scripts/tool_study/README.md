@@ -54,7 +54,7 @@ Each attempt adds at most 1:
 
 ## Running it
 
-Placeholders: `<REPO>` is the checkout holding this directory, `<STUDY_ROOT>` the study directory on the build host, `<BIN>` one directory holding `claude`, `tcode`, `tm` and the four servers (`trusty-memory`, `trusty-mpm`, `trusty-search`, `trusty-review`), `<PY>` an absolute python3. `--capture-env` names the variable that switches on the Claude Code body capture (the one the earlier trial rows set); `--pass-env` names each provider-route variable. Only names are written; values are read from the environment at `exec` time.
+Placeholders: `<REPO>` is the checkout holding this directory, `<STUDY_ROOT>` the study directory on the build host, `<BIN>` one directory holding `claude`, `tcode`, `tm` and the four servers (`trusty-memory`, `trusty-mpm`, `trusty-search`, `trusty-review`), `<PY>` an absolute python3. `<CAPTURE_VAR>` is `OTEL_LOG_RAW_API_BODIES`. Every `c2` and `tm` cell gets the whole capture set, with or without `--capture-env`: `OTEL_LOG_RAW_API_BODIES=file:<C>/capture`, `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=none`, `OTEL_METRICS_EXPORTER=none`; another name there is refused. `--pass-env` names each provider-route variable. Only names are written; values are read from the environment at `exec` time. A `--pass-env` name the study sets itself is refused with code 2, so the stager's environment cannot replace a study value.
 
 The sandbox directory defaults to `<run-root>/sb` and must lie under the run root. Its socket path must fit in 100 bytes, so keep `<STUDY_ROOT>` short.
 
@@ -77,7 +77,8 @@ which runs, with only the environment below plus the passed names:
 ```
 <BIN>/tm prompt <STUDY_ROOT>/ti13697-s0/proj 'Reply with only the word OK.' --json --timeout-secs 300
 HOME=<R>/home PATH=<BIN>:/usr/bin:/bin TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=<R>/sb/data
-TRUSTY_MPM_SOCKET=<R>/sb/data/trusty-mpm/trusty-mpm.sock <CAPTURE_VAR>=<R>/capture
+TRUSTY_MPM_SOCKET=<R>/sb/data/trusty-mpm/trusty-mpm.sock OTEL_LOG_RAW_API_BODIES=file:<R>/capture
+CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=none OTEL_METRICS_EXPORTER=none
 ```
 
 Start the sandbox daemons first with `scripts/sandbox_daemon.sh --dir <R>/sb` and `scripts/sandbox_search_daemon.sh --dir <R>/sb`, and stop them by recorded pid. The facts 1 to 7 and the stop rule of the run plan are checked by the staging session from `out/s0.json`, `out/s0.err`, the capture and `metrics/tool-proxy-s0.jsonl`.
@@ -103,7 +104,7 @@ The runner command `exec` starts for that cell:
 
 ### Last key scan
 
-Run this for each cell that ran, step 0 included (its cell directory is the run root), after the sandbox daemons have stopped and before the cell directory is removed:
+Run this for each cell that ran, step 0 included (its cell directory is the run root), after the sandbox daemons have stopped and before the cell directory or the sandbox home is removed:
 
 ```
 <PY> <REPO>/scripts/tool_study/launch_cell.py final-scan <cell directory>
@@ -139,7 +140,7 @@ Exit 0: only tool loading differs. Exit 1: another difference, or a gap, listed 
 
 Exit codes: 0 done; 1 an I/O failure, or `collect.py` with an invalid row; 2 a bad argument (nothing written) or a re-run of a cell; 3 `exec` on a gap cell; 4 the `sk-or-` count rose (`exec` or `final-scan`). A runner exit code is passed through.
 
-The `sk-or-` scan reads every regular file under the cell directory (step 0: the run root). It skips only sockets, FIFOs and devices. The before and after scans run beside live daemons, so an entry that is gone at the read (ENOENT, a dangling symlink included) counts as `vanished`. Each skipped or vanished entry is counted and printed with its kind and path, never its content. Any other read error fails with code 1, an unreadable directory included. A symlink to a file is read; a symlink to a directory is not followed.
+The `sk-or-` scan reads every regular file under the cell directory (step 0: the run root) and, for a `tm` cell, under the home tm resolves (`<sandbox>/home`; in step 0 it lies under the run root and is counted once). `exec` creates that home before its first scan, so a missing or unreadable one fails every scan with code 1. The `tm` cells of a row share the home: a key left there by a later cell also fails the final scan of an earlier one. A finding prints the count and which of the two directories holds it, never the value. `<sandbox>/data` is read in step 0 only. It skips only sockets, FIFOs and devices. The before and after scans run beside live daemons, so an entry that is gone at the read (ENOENT, a dangling symlink included) counts as `vanished`. Each skipped or vanished entry is counted and printed with its kind and path, never its content. Any other read error fails with code 1, an unreadable directory included. A symlink to a file is read; a symlink to a directory is not followed.
 
 The type is checked again on the opened file, so an entry swapped for a socket, FIFO or device during the scan is skipped and listed and cannot block it. Files are read in 1 MiB chunks.
 
@@ -190,7 +191,7 @@ Each gap names the metric it affects.
 - Claude Code applies `deniedMcpServers` from the user settings to the servers tm adds in `.claude.json` and through `--mcp-config`. tm itself keeps both study keys: it only adds absent keys and its hooks (source at d209a8d0e1).
 - `tm prompt` honours the socket pin.
 - `alwaysLoad` keeps tools out of tool search; `--strict-mcp-config` skips every other MCP source; `--settings` loads the study settings file and its `permissions.allow` lets `claude -p` call the study servers without a prompt.
-- The Claude Code body capture switch for `c2` and `tm`, the value format it needs (`exec` sets a plain directory path), and whether the tm capture is non-empty and its response files hold JSON or a stream.
+- Whether the `tm` capture is non-empty. The capture set itself is recorded: in the earlier trial of #13179 plain Claude Code ran with these four variables and wrote 28 request files and 28 response files with token usage for 28 requests, and the [Claude Code monitoring page](https://code.claude.com/docs/en/monitoring-usage) gives `file:<dir>` as the value for untruncated bodies on disk. tm passes its environment on to `claude` (source at d209a8d0e1); no tm run has confirmed it.
 - `tcode run-task` agent name and `TCODE_PERMISSION_MODE=allow-asks`; whether `tcode` and `tm` accept a project directory whose only commit is the study base.
 - Where the final reply sits for `tc` (taken from the last capture response text, else the `finish_task` summary).
 - Whether the tm sandbox brings up the memory daemon; what `trusty-review serve --stdio` needs; what tm leaves in the builtins' environment.

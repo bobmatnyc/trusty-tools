@@ -51,6 +51,10 @@ TOOL_LOADING_FIELDS = {
     "tm": {f"{TM_CONFIG}/.claude.json": ("mcpServers",), f"{TM_CONFIG}/settings.json": ("deniedMcpServers",)},
 }
 ARM_B_ONLY_FILES = {"cfg/servers.json", "cfg/policy.toml"}  # the proxy's own inputs
+# #13697: the Claude Code body capture as an earlier trial ran it. The switch takes `file:<dir>` (a bare path is not a
+# documented value) and needs telemetry on; the two exporters are off, so nothing is sent.
+CAPTURE_SWITCH = "OTEL_LOG_RAW_API_BODIES"
+CAPTURE_ENV = {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none"}
 TM_MODEL = "not passed: tm prompt has no model flag"
 
 
@@ -208,7 +212,11 @@ def build(s: Spec) -> Plan:
         "TRUSTY_DATA_DIR_OVERRIDE": f"{sb}/data",
         "TRUSTY_MPM_SOCKET": f"{sb}/data/trusty-mpm/trusty-mpm.sock",
     }
-    if s.capture_env:
+    if s.runner in ("c2", "tm"):
+        if s.capture_env not in (None, CAPTURE_SWITCH):
+            raise SpecError(f"--capture-env must be {CAPTURE_SWITCH} for {s.runner}, got {s.capture_env!r}")
+        p.env.update({CAPTURE_SWITCH: f"file:{c}/capture", **CAPTURE_ENV})
+    elif s.capture_env:
         p.env[s.capture_env] = f"{c}/capture"
     if s.runner == "c2":
         p.files["cfg/mcp.json"] = _dumps({"mcpServers": mcp_servers(s)})
@@ -229,5 +237,8 @@ def build(s: Spec) -> Plan:
         servers = {"mcpServers": mcp_servers(s)} if s.arm == "b" else {}
         p.files[f"{TM_CONFIG}/.claude.json"] = _dumps(servers)
         p.argv = [str(s.bin_dir / "tm"), "prompt", f"{c}/proj", task, "--json", "--timeout-secs", str(s.tm_timeout)]
+    # #13697: `exec` lays the passed values over this environment, so a shared name would replace a study value.
+    if clash := sorted(set(s.pass_env) & set(p.env)):
+        raise SpecError(f"--pass-env names a variable the study sets: {', '.join(clash)}")
     p.files["proj/README.md"] = "Study project for the tool-loading study. The fixture lives elsewhere.\n"
     return p

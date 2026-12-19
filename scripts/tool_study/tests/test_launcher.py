@@ -538,6 +538,140 @@ class KeyScanTests(Base):
         self.assertLess(tracemalloc.get_traced_memory()[1], 4 * mib)
 
 
+class TmHomeScanTests(Base):
+    """#13697: a key anywhere in the home tm resolves counts like one in the cell directory."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.home = self.root / "sb/home"
+        self.config = self.home / sc.TM_CONFIG_UNDER_HOME
+
+    def stub_tm(self, body: str = "") -> None:
+        path = self.bin / "tm"
+        path.write_text(
+            f"#!{sys.executable}\nimport os, shutil\nfrom pathlib import Path\n"
+            f"home = Path(os.environ['TRUSTY_DATA_DIR_OVERRIDE']).parent / 'home'\n{body}\nprint('{{}}')\n"
+        )
+        path.chmod(0o755)
+
+    def make(self, body: str = "", wf: str = "w1") -> Path:
+        self.stub_tm(body)
+        self.assertEqual(self.cell("tm", "b", wf)[0], 0)
+        return self.root / f"tm{wf}b"
+
+    def record(self, cell: Path) -> dict:
+        return json.loads((cell / "out/run.json").read_text())
+
+    def test_exec_and_final_scan_stop_on_a_key_tm_writes_in_its_home(self) -> None:
+        # in the staged directory, and elsewhere in the home
+        for wf, rel in (("w1", f"{sc.TM_CONFIG_UNDER_HOME}/leak"), ("w2", "other/leak")):
+            with self.subTest(rel):
+                shutil.rmtree(self.home, True)
+                body = f"f = home / {rel!r}\nf.parent.mkdir(exist_ok=True)\nf.write_text({FAKE_KEY!r})"
+                cell = self.make(body, wf)
+                rc, out, err = run_main(["exec", str(cell)])
+                self.assertEqual(rc, 4, err)
+                self.assertIn("key scan after: found key_prefix=1 in regular files of the tm home\n", out)
+                run = self.record(cell)
+                self.assertEqual((run["key_prefix_before"], run["key_prefix_after"]), (0, 1))
+                rc, out2, err2 = run_main(["final-scan", str(cell)])
+                self.assertEqual(rc, 4, err2)
+                self.assertIn("key scan final: key_prefix=1 ", out2)
+                self.assertNotIn("sk-or-", out + err + out2 + err2)
+
+    def test_final_scan_stops_on_a_late_key_in_the_tm_home(self) -> None:
+        cell = self.make()
+        self.assertEqual(run_main(["exec", str(cell)])[0], 0)
+        self.assertEqual(run_main(["final-scan", str(cell)])[0], 0)
+        (self.config / "late").write_text(FAKE_KEY)
+        self.assertEqual(run_main(["final-scan", str(cell)])[0], 4)
+
+    def test_a_key_already_in_the_tm_home_is_in_the_before_count(self) -> None:
+        cell = self.make()
+        self.config.mkdir(parents=True)
+        (self.config / "old").write_text(FAKE_KEY)
+        os.mkfifo(self.home / "a.fifo")
+        rc, out, err = run_main(["exec", str(cell)])
+        self.assertEqual(rc, 0, err)
+        run = self.record(cell)
+        self.assertEqual((run["key_prefix_before"], run["key_prefix_after"]), (1, 1))
+        self.assertEqual(run["scan_not_read_before"], ["fifo <tm home>/a.fifo"])
+        self.assertIn("key scan before: found key_prefix=1 in regular files of the tm home\n", out)
+
+    def test_step0_counts_the_tm_home_once(self) -> None:
+        self.stub_tm(f"(home / 'leak').write_text({FAKE_KEY!r})")
+        self.assertEqual(run_main(["step0", *self.common()])[0], 0)
+        self.assertEqual(run_main(["exec", str(self.root)])[0], 4)
+        self.assertEqual(self.record(self.root)["key_prefix_after"], 1)
+
+    def test_a_missing_tm_home_is_a_failure_never_a_clean_scan(self) -> None:
+        self.stub_tm("shutil.rmtree(home)")
+        self.assertEqual(run_main(["step0", *self.common()])[0], 0)
+        for cell in (self.make("shutil.rmtree(home)"), self.root):
+            with self.subTest(cell.name):
+                self.assertEqual(run_main(["exec", str(cell)])[0], 1)
+                self.assertTrue(self.record(cell)["after_scan"].startswith("failed: FileNotFoundError"))
+                self.assertEqual(run_main(["final-scan", str(cell)])[0], 1)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_an_unreadable_tm_home_is_a_failure(self) -> None:
+        cell = self.make()
+        self.assertEqual(run_main(["exec", str(cell)])[0], 0)
+        self.home.chmod(0)
+        self.addCleanup(self.home.chmod, 0o700)
+        self.assertEqual(run_main(["final-scan", str(cell)])[0], 1)
+
+
+class CaptureEnvTests(Base):
+    """#13697: the runner child gets the capture variables of the recorded trial, exactly."""
+
+    NAMES = (
+        "OTEL_LOG_RAW_API_BODIES", "CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER",
+    )  # fmt: skip
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("claude", "tcode", "tm"):
+            path = self.bin / name
+            path.write_text(f"#!{sys.executable}\nimport json, os\nprint(json.dumps(dict(os.environ)))\n")
+            path.chmod(0o755)
+
+    def child_env(self, cell_dir: Path, out: str = "runner.json") -> dict[str, str]:
+        """The capture variables the child sees, while the operator's own environment holds other values."""
+        with mock.patch.dict(os.environ, {n: "operator" for n in self.NAMES}):
+            rc, _o, err = run_main(["exec", str(cell_dir)])
+        self.assertEqual(rc, 0, err)
+        env = json.loads((cell_dir / "out" / out).read_text())
+        return {k: v for k, v in env.items() if k.startswith("OTEL_") or "TELEMETRY" in k}
+
+    def want(self, cell_dir: Path) -> dict[str, str]:
+        return dict(zip(self.NAMES, (f"file:{cell_dir}/capture", "1", "none", "none"), strict=True))
+
+    def test_claude_code_children_get_the_recorded_set(self) -> None:
+        flag = ("--capture-env", self.NAMES[0])
+        for runner, arm, extra in (("c2", "a", flag), ("c2", "b", ()), ("tm", "a", ()), ("tm", "b", flag)):
+            with self.subTest(runner + arm):
+                self.assertEqual(self.cell(runner, arm, "w1", *extra)[0], 0)
+                cell_dir = self.root / f"{runner}w1{arm}"
+                self.assertEqual(self.child_env(cell_dir), self.want(cell_dir))
+                self.assertTrue((cell_dir / "capture").is_dir())
+        self.assertEqual(run_main(["step0", *self.common(*flag)])[0], 0)
+        self.assertEqual(self.child_env(self.root, "s0.json"), self.want(self.root))
+
+    def test_trusty_code_children_are_unchanged(self) -> None:
+        self.assertEqual(self.cell("tc", "a", "w1")[0], 0)
+        self.assertEqual(self.child_env(self.root / "tcw1a"), {})
+
+    def test_a_passed_name_the_study_sets_and_another_switch_are_refused(self) -> None:
+        for name in (*self.NAMES, "TRUSTY_DATA_DIR_OVERRIDE"):
+            for runner in ("c2", "tm"):
+                rc, _o, err = self.cell(runner, "a", "w1", "--pass-env", name)
+                self.assertEqual((rc, name in err), (2, True), err)
+        rc, _o, err = self.cell("c2", "a", "w1", "--capture-env", "OTHER_SWITCH")
+        self.assertEqual((rc, "OTHER_SWITCH" in err), (2, True), err)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+
 class RunRecordTests(Base):
     """#13697: a cell whose runner may have started keeps its record and never launches again."""
 
@@ -593,7 +727,7 @@ class RunRecordTests(Base):
         kill = "import signal; os.kill(os.getppid(), signal.SIGKILL)"
         in_scan = (
             "import os, signal, sys; sys.path.insert(0, sys.argv[1]); import launch_cell as lc; real = lc._report_scan\n"
-            "lc._report_scan = lambda w, r: os.kill(os.getpid(), signal.SIGKILL) if w == 'after' else real(w, r)\n"
+            "lc._report_scan = lambda w, *r: os.kill(os.getpid(), signal.SIGKILL) if w == 'after' else real(w, *r)\n"
             "lc.main(['exec', sys.argv[2]])"
         )
         plain = "import sys; sys.path.insert(0, sys.argv[1]); import launch_cell as lc; lc.main(['exec', sys.argv[2]])"

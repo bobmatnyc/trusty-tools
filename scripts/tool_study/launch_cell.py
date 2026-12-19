@@ -11,8 +11,8 @@ What:
             prints the launch command. A gap cell is written and marked, not launched.
   `step0`   the same for step 0 of the run plan, rooted at the run root itself.
   `fixture` copies the three fixture files into `<sandbox>/fixture/`.
-  `exec`    runs a written cell: counts `sk-or-` occurrences under the cell before
-            and after (counts only), prints each entry the scan did not read,
+  `exec`    runs a written cell: counts `sk-or-` occurrences under the cell (`tm`: and the
+            home tm resolves) before and after, prints each entry the scan did not read,
             records the clock in out/run.json and exits with the runner's status.
             Environment values passed by name are read at exec time and never
             written to a file. A tm cell's two config files are first copied to
@@ -217,8 +217,8 @@ def _scan_entry(path: Path) -> tuple[str | None, int]:
         os.close(fd)
 
 
-def key_prefix_scan(root: Path, live: bool) -> tuple[int, list[str]]:
-    """Count the provider key prefix under root; return (count, entries not read as `<kind> <path>`).
+def key_prefix_scan(root: Path, live: bool, shown: str = "") -> tuple[int, list[str]]:
+    """Count the provider key prefix under root; return (count, entries not read as `<kind> <shown><path>`).
 
     Why: this is a credential-leak check, so it must not fail open; live daemon sockets sit under step 0's root.
     What: reads every regular file. Skips only SKIP_KINDS and lists each one. While daemons run (`live`), an entry
@@ -233,7 +233,7 @@ def key_prefix_scan(root: Path, live: bool) -> tuple[int, list[str]]:
     not_read: list[str] = []
 
     def note(kind: str, path: Path) -> None:
-        not_read.append(f"{kind} {_redact(str(path.relative_to(root)))}")
+        not_read.append(f"{kind} {shown}{_redact(str(path.relative_to(root)))}")
 
     def read_failed(exc: OSError) -> None:  # #13697: the one place that decides what a read error means
         if not live or not isinstance(exc, FileNotFoundError) or Path(exc.filename) == root:
@@ -254,11 +254,39 @@ def key_prefix_scan(root: Path, live: bool) -> tuple[int, list[str]]:
     return n, sorted(not_read)
 
 
-def _report_scan(when: str, root: Path) -> tuple[int, list[str]]:
+def scan_roots(cell_dir: Path, launch: dict) -> dict[str, Path]:
+    """The directories one cell's key scan reads, by label.
+
+    Why: a sandboxed tm keeps its live config under `<sandbox>/home`, outside the directory of a row cell (#13697).
+    What: the cell directory, and for tm the home tm resolves unless it lies under the cell directory (step 0), where
+      the first walk reads it. `launch["env"]` is enough: `sc.build` refuses a passed name that is also a fixed one.
+      `exec` creates that home before its first scan, so a missing or unreadable one raises in every scan.
+    Test: `TmHomeScanTests` in scripts/tool_study/tests/test_launcher.py.
+    """
+    roots = {"cell directory": cell_dir}
+    if launch["runner"] == "tm":
+        home = sc.tm_launch_home(launch["env"])
+        os.listdir(home)  # checked here too: under step 0's root a missing home would only be absent from the walk
+        if not _under(home, cell_dir):
+            roots["tm home"] = home
+    return roots
+
+
+def _report_scan(when: str, cell_dir: Path, launch: dict) -> tuple[int, list[str]]:
     """Scan and print the counts and every entry not read at once, so a later failure cannot hide them."""
-    n, not_read = key_prefix_scan(root, live=when != "final")
+    n = 0
+    not_read: list[str] = []
+    found: list[str] = []
+    for label, root in scan_roots(cell_dir, launch).items():
+        count, entries = key_prefix_scan(root, when != "final", "" if root == cell_dir else f"<{label}>/")
+        n += count
+        not_read += entries
+        if count:
+            found.append(f"key scan {when}: found key_prefix={count} in regular files of the {label}")
     gone = sum(1 for e in not_read if e.startswith("vanished "))
     print(f"key scan {when}: key_prefix={n} skipped={len(not_read) - gone} vanished={gone}")
+    for line in found:
+        print(line)
     for entry in not_read:
         print(f"key scan {when}: not read {entry!r}")
     return n, not_read
@@ -275,9 +303,10 @@ def run_final_scan(cell_dir: Path) -> int:
     before = run.get("key_prefix_before") if isinstance(run, dict) else None
     if type(before) is not int:
         return fail(f"no key-prefix `before` count recorded in {path}")
-    n, _not_read = _report_scan("final", cell_dir)
+    launch = json.loads((cell_dir / "out/launch.json").read_text(encoding="utf-8"))
+    n, _not_read = _report_scan("final", cell_dir, launch)
     if n > before:
-        return fail(f"STOP: key-prefix count rose under {cell_dir} ({before} -> {n})", 4)
+        return fail(f"STOP: key-prefix count rose for {cell_dir} ({before} -> {n})", 4)
     return 0
 
 
@@ -332,7 +361,7 @@ def run_exec(cell_dir: Path) -> int:
     env.update({n: os.environ[n] for n in launch["pass_env"]})
     if launch["runner"] == "tm":
         stage_tm_config(cell_dir, env)
-    before, not_read_before = _report_scan("before", cell_dir)
+    before, not_read_before = _report_scan("before", cell_dir, launch)
     (cell_dir / "out/start.stamp").write_text("", encoding="utf-8")
     start = time.time()
     run = {"cell": launch["cell"], "start": round(start, 3), "key_prefix_before": before}
@@ -348,7 +377,7 @@ def run_exec(cell_dir: Path) -> int:
     run.update({"rc": rc, "end": round(end, 3), "wall_s": round(end - start, 3)})
     _write_run(run_path, run)
     try:
-        after, not_read_after = _report_scan("after", cell_dir)
+        after, not_read_after = _report_scan("after", cell_dir, launch)
     except OSError as exc:
         _write_run(run_path, {**run, "after_scan": _redact(f"failed: {type(exc).__name__}: {exc}")})
         raise
@@ -356,7 +385,7 @@ def run_exec(cell_dir: Path) -> int:
     _write_run(run_path, run)
     print(f"{launch['cell']} rc={rc} wall_s={run['wall_s']} key_prefix before={before} after={after}")
     if after > before:
-        return fail(f"STOP: key-prefix count rose under {cell_dir} ({before} -> {after})", 4)
+        return fail(f"STOP: key-prefix count rose for {cell_dir} ({before} -> {after})", 4)
     if rc != 0:
         return fail(f"{launch['cell']}: runner exited {rc}; see {launch['stderr']}", rc if 0 < rc < 256 else 1)
     return 0
@@ -370,7 +399,7 @@ def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--model", required=True)
     p.add_argument("--sandbox", help="default <run-root>/sb; must lie under the run root")
     p.add_argument("--tc-agent")
-    p.add_argument("--capture-env", help="name of the capture switch set to <cell>/capture (c2, tm)")
+    p.add_argument("--capture-env", help=f"c2 and tm always set {sc.CAPTURE_SWITCH}; any other name is refused")
     p.add_argument("--pass-env", action="append", default=[], help="name passed from this environment")
 
 
