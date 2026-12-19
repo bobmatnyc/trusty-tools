@@ -9,7 +9,8 @@
 //! bound) and stamps `<inbox>/factory-check.json`. Before each send it reads
 //! the cutover marker again (it must say `live`) and tmux's sessions (the
 //! Python poller's must be absent). One cycle starts at most one relay; other
-//! due cues wait for a later cycle. `FACTORY_AUTOSEND=off` sends nothing. A
+//! due cues wait for a later cycle. `FACTORY_AUTOSEND` unset or `on` sends,
+//! `off` holds, and any other value holds and is an `ERROR` line. A
 //! missing or non-open band holds. A failed read is one `ERROR` line, so one
 //! `step-factory_overdue` alert, and no send.
 //! The relay's answer: `sent` with exit 0 is sent; a `SKIP` line with exit 1
@@ -24,6 +25,7 @@
 //! (tests/sched_rollback_lock.rs).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::ledger_dash::{DashDeps, class_line};
@@ -31,6 +33,7 @@ use super::ledger_factory::{collections, open};
 use super::ledger_fleet::to_json;
 use super::ledger_probe::FACTORY_CHECK;
 use super::scripts::{ChildOutput, Subprocess};
+use crate::SystemClock;
 use crate::classify::{Alert, alert, parse_pane};
 use crate::dashboard::store::py::PyStore;
 use crate::il::json::{Json, obj};
@@ -45,11 +48,12 @@ use crate::tasks::track::factory_send::{
     CuePorts, MAX_SENDS, Relayed, SendPass, SendPaths, auto_send,
 };
 use crate::tasks::track::overdue::{Item, overdue_alert};
+use crate::tasks::track::unrecorded;
 use crate::tmux::Tmux;
 
 /// How long one `relay.sh` run may take (the script's `timeout=60`).
 pub const RELAY_TIMEOUT: Duration = Duration::from_secs(60);
-/// The variable that turns the cues off when it is `off`.
+/// The variable that turns the cues `on` (also when unset) or `off`.
 pub const AUTOSEND_VAR: &str = "FACTORY_AUTOSEND";
 /// The session `start-fleet-poll.sh` starts the Python poller in, whatever
 /// `ARCHITECT_POLL_SESSION` says.
@@ -211,6 +215,88 @@ impl CuePorts for LivePorts<'_> {
     }
 }
 
+/// Why: the owner's hold switch must not send on a value it does not know.
+/// What: unset or `on` is true, `off` false, whatever the case and the outer
+/// spaces (departure: the script sends on everything but the exact `off`).
+/// Test: `factory_autosend_holds_on_every_value_but_on`.
+///
+/// # Errors
+/// Any other value; the caller sends nothing and logs it.
+fn autosend(value: Option<String>) -> Result<bool, String> {
+    let Some(value) = value else {
+        return Ok(true);
+    };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        other => {
+            let shown: String = other.chars().take(20).collect();
+            Err(format!(
+                "{AUTOSEND_VAR} is {shown:?}, neither on nor off: no cue is sent"
+            ))
+        }
+    }
+}
+
+/// The records of the sends as they were before the Python poller was stopped.
+pub struct SendRecords(Json);
+
+/// Why: a cutover refuses before it stops anything when the records or the
+/// store cannot be read (#12301).
+/// What: reads all that [`hold_unrecorded`] needs and changes no record.
+/// Test: `cutover_refuses_unreadable_records_or_store_and_changes_nothing`.
+///
+/// # Errors
+/// What cannot be read.
+pub fn read_records(checkout: &Path) -> Result<SendRecords, String> {
+    let paths = SendPaths::inbox(&checkout.join("inbox"));
+    let state = unrecorded::send_state(&paths.state)?;
+    unrecorded::hold(&store_items(checkout)?, &mut state.clone(), &paths)?;
+    Ok(SendRecords(state))
+}
+
+/// Why: no poller may type a cue again that the Python poller may have typed
+/// without a record (#12301).
+/// What: marks these cues as used up in `factory-send.json` and returns their
+/// sessions; see `tasks::track::unrecorded`. `before` stands in for records
+/// the poller's death cut off in the middle of its own save. Nothing to mark:
+/// the file is not written. Call it only while no poller runs.
+/// Test: `cutover_holds_a_cue_typed_without_a_record`,
+/// `cutover_survives_a_poller_killed_in_its_save`.
+///
+/// # Errors
+/// The records or the store cannot be read, or the records not written.
+pub fn hold_unrecorded(
+    checkout: &Path,
+    before: Option<SendRecords>,
+) -> Result<Vec<String>, String> {
+    let paths = SendPaths::inbox(&checkout.join("inbox"));
+    let (mut state, cut) = match (unrecorded::send_state(&paths.state), before) {
+        (Ok(state), _) => (state, false),
+        (Err(_), Some(SendRecords(state))) => (state, true),
+        (Err(e), None) => return Err(e),
+    };
+    let held = unrecorded::hold(&store_items(checkout)?, &mut state, &paths)?;
+    if cut || !held.is_empty() {
+        unrecorded::save(&state, &paths)?;
+    }
+    Ok(held)
+}
+
+/// The items of the checkout's own store, the one the live step uses: the
+/// scheduler hands its poll job no `DASHBOARD_ROOT`.
+fn store_items(checkout: &Path) -> Result<Vec<Item>, String> {
+    let d = DashDeps {
+        env: &|_| None,
+        cwd: checkout.to_path_buf(),
+        clock: Arc::new(SystemClock),
+    };
+    let store = d
+        .open(checkout, Some("poller"))
+        .map_err(|e| class_line(&e))?;
+    Ok(collections(&store)?.0)
+}
+
 /// Applies the check's updates, each pinned to the version it was read at.
 fn apply(store: &PyStore, writes: &[DashWrite]) -> Result<(), String> {
     let text = |s: &str| PyValue::Str(s.to_owned());
@@ -341,7 +427,11 @@ pub(super) fn factory_live(
     };
     let mut pass = SendPass::default();
     let mut answers = Vec::new();
-    if env(AUTOSEND_VAR).as_deref() != Some("off") {
+    let send = autosend(env(AUTOSEND_VAR)).unwrap_or_else(|e| {
+        pass.error = Some(e);
+        false
+    });
+    if send {
         let mut ports = LivePorts {
             live,
             tmux,
@@ -392,7 +482,6 @@ pub(super) fn factory_live(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     /// #12301 ruling B: an update read at an older version is refused, so the
     /// step stops before it can send on values another writer replaced.

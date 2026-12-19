@@ -638,3 +638,100 @@ fn live_cycle_runs_the_factory_step_in_rust() -> TestResult {
     }
     Ok(())
 }
+
+/// #12301: only `on` (or no value) sends. `off` holds; any other value holds
+/// and fails the step, so a person sees it. Case and outer spaces are ignored.
+#[test]
+fn factory_autosend_holds_on_every_value_but_on() -> TestResult {
+    for (value, sends, problem) in [
+        (None, 1, false),
+        (Some("on"), 1, false),
+        (Some(" On\t"), 1, false),
+        (Some("off"), 0, false),
+        (Some("OFF"), 0, false),
+        (Some("off "), 0, false),
+        (Some("0"), 0, true),
+        (Some("1"), 0, true),
+        (Some("false"), 0, true),
+        (Some("o ff"), 0, true),
+        (Some(""), 0, true),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        world(root, "")?;
+        let vars: Vec<(&str, &str)> = value.map(|v| ("FACTORY_AUTOSEND", v)).into_iter().collect();
+        let relay = Relay::default();
+        let cfg = config_at(root, &[])?;
+        let got = step_with(root, &cfg, &relay, &tmux(), &vars, NOW)?;
+        assert_eq!(relay.sends(), sends, "{value:?}: {got:?}");
+        assert_eq!(got.failed, problem, "{value:?}: {got:?}");
+        let told = got.logged("ERROR FACTORY_AUTOSEND is ");
+        assert_eq!(told, problem, "{value:?}: {got:?}");
+        assert_eq!(got.kinds(), ["factory_overdue"], "{value:?}: the check ran");
+    }
+    Ok(())
+}
+
+/// Sends the cue and then makes every later write of the send state fail.
+struct BlocksTheSave<'a> {
+    relay: Relay,
+    blocker: &'a Path,
+}
+
+impl Subprocess for BlocksTheSave<'_> {
+    fn spawn_detached(&self, argv: &[String], cwd: Option<&Path>) -> io::Result<u32> {
+        self.relay.spawn_detached(argv, cwd)
+    }
+    fn output(&self, argv: &[String], timeout: Duration) -> Answer {
+        self.relay.output(argv, timeout)
+    }
+    fn output_in(&self, argv: &[String], cwd: &Path, timeout: Duration) -> Answer {
+        fs::create_dir(self.blocker)?;
+        self.relay.output_in(argv, cwd, timeout)
+    }
+}
+
+/// #12301: the save after the relay fails, so the record stays `sending`
+/// though the cue went out. The step fails at once; the next pass reports the
+/// cue as unknown, once, and never sends it again.
+#[test]
+fn factory_live_a_failed_save_after_the_relay_is_unknown_and_not_sent_again() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    world(root, "")?;
+    let blocker = root.join("inbox/factory-send.json.tmp");
+    let relay = BlocksTheSave {
+        relay: Relay::default(),
+        blocker: &blocker,
+    };
+    let first = step(root, &relay, &tmux(), NOW)?;
+    assert_eq!(relay.relay.sends(), 1);
+    assert!(
+        first.failed && first.logged("factory auto-send ERROR"),
+        "{first:?}"
+    );
+    let rec = json_at(root, "inbox/factory-send.json")?["pm-beta"].clone();
+    assert_eq!(
+        (&rec["status"], &rec["sends"]),
+        (&json!("sending"), &json!(2))
+    );
+    fs::remove_dir(&blocker)?;
+    let unknown = |s: &factory_live_support::Step| {
+        s.kinds()
+            .iter()
+            .filter(|k| **k == "factory_send_unknown")
+            .count()
+    };
+    let next = step(root, &relay.relay, &tmux(), NOW + 60.0)?;
+    assert!(
+        next.logged("factory auto-send pm-beta: unknown_alert"),
+        "{next:?}"
+    );
+    assert_eq!(unknown(&next), 1, "{next:?}");
+    for later in [120.0, 3700.0, 90_000.0] {
+        let got = step(root, &relay.relay, &tmux(), NOW + later)?;
+        assert_eq!(unknown(&got), 0, "{got:?}");
+    }
+    assert_eq!(relay.relay.sends(), 1, "never sent again");
+    Ok(())
+}

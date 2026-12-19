@@ -38,10 +38,11 @@
 
 use std::path::{Path, PathBuf};
 
-use super::drive_io::{append_lines, atomic_write, dumps, gm_iso, num, read_state};
+use super::drive_io::{append_lines, atomic_write, dumps, gm_iso, num};
 use super::factory::{COMMON_ACTIONS, FactoryRig, epoch, is_factory, session_active};
 use super::shadow::ShadowRoot;
 use super::steer::Item;
+use super::unrecorded::send_state;
 use crate::il::json::{Json, obj};
 use crate::sha1::sha1_hex;
 
@@ -217,16 +218,16 @@ pub fn item_actions(f: &Json) -> Result<Vec<String>, String> {
 }
 
 /// One session's record, checked.
-struct Record {
-    json: Json,
-    sends: f64,
-    last: f64,
+pub(super) struct Record {
+    pub(super) json: Json,
+    pub(super) sends: f64,
+    pub(super) last: f64,
     /// A send of this due time that nothing confirmed.
-    unknown: bool,
+    pub(super) unknown: bool,
 }
 
 /// The state record of one session: reused when its `due` is this due time.
-fn record_of(state: &Json, name: &str, due: &Json) -> Result<Record, String> {
+pub(super) fn record_of(state: &Json, name: &str, due: &Json) -> Result<Record, String> {
     let rec = match state.get(name) {
         Some(rec @ Json::Obj(_)) if rec.get("due").unwrap_or(&Json::Null) == due => rec,
         _ => {
@@ -266,7 +267,7 @@ fn record_of(state: &Json, name: &str, due: &Json) -> Result<Record, String> {
 /// Marks a record as used up for both readers: the script reads `sends` at the
 /// cap with `alerted` as `maxed` and sends nothing.
 // #12301 ruling H.
-fn use_up(rec: &mut Json, status: &'static str) {
+pub(super) fn use_up(rec: &mut Json, status: &'static str) {
     rec.set("sends", Json::Int(MAX_SENDS));
     rec.set("alerted", Json::Bool(true));
     rec.set("status", status);
@@ -305,7 +306,7 @@ impl Pass<'_> {
         outs[0]
     }
 
-    /// One cue, write-ahead: the actions file, the port's checks, the record
+    /// One cue, write-ahead: the port's checks, the actions file, the record
     /// saved as `sending` and used up, the relay, the record saved as `sent`
     /// or `refused` with its true count or as `unknown`, the log line.
     ///
@@ -320,6 +321,9 @@ impl Pass<'_> {
         rec: Record,
         ports: &mut dyn CuePorts,
     ) -> Result<(&'static str, Option<String>), String> {
+        // #12301: before the actions file, which is the trace of an attempt
+        // (`unrecorded`); a refused check is none.
+        ports.ready(name)?;
         let text = send_text(
             name,
             &item_actions(f)?,
@@ -327,7 +331,6 @@ impl Pass<'_> {
             &self.paths.actions,
             self.rig,
         )?;
-        ports.ready(name)?;
         let before = self.state.clone();
         let mut json = rec.json;
         json.set("last", Json::Float(self.now));
@@ -403,11 +406,7 @@ pub fn auto_send(
     rig: &FactoryRig,
     band: Option<&str>,
 ) -> Result<SendPass, String> {
-    let state = match read_state(&paths.state)? {
-        Some(s @ Json::Obj(_)) => s,
-        Some(_) => return Err(format!("{}: not an object", paths.state.display())),
-        None => Json::Obj(Vec::new()),
-    };
+    let state = send_state(&paths.state)?;
     let mut pass = Pass {
         now,
         paths,

@@ -28,8 +28,10 @@ use trusty_architect::sched::cutover::{Mode, Ops, read_mode, rollback, rollback_
 /// Names the tempdir root for [`cycle_child`]; unset, that test does nothing.
 const CHILD_ROOT: &str = "TRUSTY_TEST_ROLLBACK_CHILD_ROOT";
 const BOUND: Duration = Duration::from_secs(50);
-/// Logs the session, then waits (bounded) for the release file.
-const STUB_RELAY: &str = r#"echo "$1" >> relay-calls
+/// Logs the session, then waits (bounded) for the release file. The step runs
+/// at [`NOW`], so its actions file gets that time too.
+const STUB_RELAY: &str = r#"TZ=UTC0 touch -t 202611300800.01 "inbox/factory-actions/$1.md"
+echo "$1" >> relay-calls
 i=0
 while [ ! -e release ] && [ "$i" -lt 900 ]; do sleep 0.05; i=$((i + 1)); done
 echo "$1 sent 08:00:01Z"
