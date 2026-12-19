@@ -39,6 +39,11 @@
 #                FASTEMBED_CACHE_DIR never reaches it, and it is dead after a
 #                clean exit and after a refusal; dry-run starts nothing; the
 #                default run keeps <dir>/no-memory-daemon.sock (See #12453 R2)
+#     plan-tick  `--plan-tick` with a correct stub passes every case and exits
+#                0, forwards only the allowlisted names, never a provider key,
+#                and leaves no daemon; each stub defect (a re-post, a failure
+#                recorded as done, a failure reported again) is FAILED with
+#                evidence and exit 1; bad flag mixes refuse (#12836)
 #
 # Usage: ./scripts/sandbox_assistants_ask_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -416,6 +421,135 @@ touch "$dir/ingest-fail"
 run m2 --dir "$dir" --role personal --memory-daemon --memory-bin "$MEMSTUB" --ingest "$fixture" personal hi
 [ "$RC" -eq 1 ] || fail "memory-daemon: failing ingest exit $RC, want 1"
 mem_stub_dead "$dir" || fail "memory-daemon: trusty-memory alive after a refusal"
+
+# --- plan-tick (#12836) ---------------------------------------------------
+# A stand-in for `ta plan add|list|tick` with its own small store. A name in
+# <dir>/bug makes it misbehave in one way, so each check is shown to fail.
+PTSTUB="$WORK/pt/ta"
+mkdir -p "$WORK/pt"
+cat > "$PTSTUB" <<'STUB'
+#!/usr/bin/env perl
+use strict; use warnings; use JSON::PP; use POSIX qw(strftime); use File::Path qw(make_path);
+my $js = JSON::PP->new->canonical;
+my $top = "$ENV{HOME}/..";
+my ($homes) = glob("$ENV{HOME}/trusty-agents/*");
+my ($id) = $homes =~ m{([^/]+)$};
+my ($store, $threads) = ("$homes/stores/plans.jsonl", "$homes/stores/threads");
+my $data = "$ENV{TRUSTY_DATA_DIR_OVERRIDE}/trusty-agents";
+my ($sock, $log) = ("$data/trusty-agents-$id.sock", "$data/trusty-agents-$id.log");
+make_path($threads, $data);
+sub slurp { open my $f, "<", $_[0] or return ""; local $/; my $t = <$f>; defined $t ? $t : "" }
+sub put { my ($m, $p, $t) = @_; open my $f, $m, $p or die "$p: $!"; print $f $t; close $f }
+sub iso { strftime("%Y-%m-%dT%H:%M:%SZ", gmtime($_[0])) }
+sub rec { put(">>", $store, $js->encode({ v => 1, @_ }) . "\n") }
+my $bug = slurp("$top/bug"); chomp $bug;
+if ($ARGV[0] eq "ask-daemon") {
+  $SIG{TERM} = sub { unlink $sock; put(">>", $log, "ask daemon `$id`: pid $$ exited (signalled)\n"); exit 0 };
+  put(">", $sock, "");
+  put(">>", $log, "ask daemon `$id`: serving $sock as pid $$\n");
+  $| = 1; print "ready\n";
+  sleep 1 while 1;
+}
+my %plan; my @order;
+for (split /\n/, slurp($store)) {
+  my $r = $js->decode($_);
+  if ($r->{kind} eq "created") {
+    $plan{ $r->{id} } = { %$r, state => "active", misses => 0 }; push @order, $r->{id};
+  } elsif ($r->{kind} eq "fired") {
+    @{ $plan{ $r->{id} } }{qw(state next_run last_state key)} = ("complete", undef, "running", $r->{key});
+  } else { @{ $plan{ $r->{id} } }{qw(last_state last_error)} = @$r{qw(state error)} }
+}
+my $verb = $ARGV[1];
+if ($verb eq "add") {
+  my %o = @ARGV[2 .. 9];
+  my $new = sprintf "%012x", 1 + @order;
+  rec(kind => "created", id => $new, at => iso(time), rule => { kind => "once", at => $o{"--once"} }, next_run => "$o{'--once'}:00Z");
+  print $js->encode({ id => $new }), "\n";
+} elsif ($verb eq "list") {
+  print $js->encode({ plans => [map { $plan{$_} } @order] }), "\n";
+} else {
+  open my $e, ">>", "$top/tick.env"; print $e "$_=$ENV{$_}\n" for sort keys %ENV; close $e;
+  put(">>", "$top/tick.argv", "@ARGV\n");
+  my @runs;
+  for my $p (map { $plan{$_} } @order) {
+    if ($p->{state} ne "active") {
+      my $f = "$threads/$p->{id}.json";
+      if ($bug eq "repost" && $p->{last_state} eq "done") {
+        my $t = $js->decode(slurp($f)); push @{ $t->{turns} }, $t->{turns}[0]; put(">", $f, $js->encode($t));
+      }
+      push @runs, { id => $p->{id}, state => "failed" } if $bug eq "renotify" && $p->{last_state} eq "failed";
+      next;
+    }
+    next if $p->{next_run} gt iso(time);
+    my ($y, $mo, $d, $h, $mi) = $p->{next_run} =~ /(\d+)/g;
+    require Time::Local;
+    my $key = "plan_$p->{id}\@" . Time::Local::timegm(0, $mi, $h, $d, $mo - 1, $y);
+    rec(kind => "fired", id => $p->{id}, slot => $p->{next_run}, key => $key, next_run => undef);
+    my $turn = sub { put(">", "$threads/$p->{id}.json", $js->encode({ key => $key, turns => [{ at => "t", @_ }] })) };
+    my $error;
+    if (-d $sock) { $error = "the socket path is a directory" }
+    elsif ($ENV{TCODE_MOCK_LLM} eq "echo-wait") {
+      $turn->(state => "open");
+      sleep 2;
+      $error = "no reply within 2 s"; $turn->(state => "failed", error => "hung up");
+    } elsif (!$ENV{TCODE_MOCK_LLM_RECORD_LOG}) { $error = "model"; $turn->(state => "failed", error => $error) }
+    else { $turn->(state => "done", reply => "ok"); put(">>", $ENV{TCODE_MOCK_LLM_RECORD_LOG}, "{}\n") }
+    my $state = $error && $bug ne "failed-as-done" ? "failed" : "done";
+    rec(kind => "settled", id => $p->{id}, state => $state, $error ? (error => $error) : ());
+    push @runs, { id => $p->{id}, state => $state };
+  }
+  print $js->encode({ runs => \@runs, errors => [] }), "\n";
+}
+STUB
+chmod +x "$PTSTUB"
+# plan_tick NAME BUG: the mode on a new sandbox whose stub has defect BUG.
+plan_tick() {
+  mkdir -p "$WORK/$1"
+  printf '%s\n' "$2" > "$WORK/$1/bug"
+  SANDBOX_PLAN_TICK_BACKDATE=1 run "$1" --bin "$PTSTUB" --dir "$WORK/$1" --role personal --plan-tick demo
+}
+OR_KEY=sk-or-fake OR_URL=http://or.invalid/v1 USAGE_LOG="$WORK/pt-usage.jsonl"
+plan_tick p1 none
+OR_KEY="" OR_URL="" USAGE_LOG=""
+[ "$RC" -eq 0 ] || fail "plan-tick: a correct stub exit $RC: $(cat "$WORK/p1.out")"
+[ "$(grep -cE 'plan-tick: case (1|2|3|4a|4b|5) .*: PASS$' "$WORK/p1.out")" = 6 ] || fail "plan-tick: want 6 PASS lines"
+grep -q 'stopped daemon pid [0-9]* mid-turn' "$WORK/p1.out" || fail "plan-tick: case 5 stopped no daemon"
+want="HOME PATH TCODE_MOCK_LLM TCODE_MOCK_LLM_RECORD_LOG TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_SOCKET TRUSTY_SANDBOX "
+names="$(sed 's/=.*//' "$WORK/p1/tick.env" | grep -vxE 'PWD|SHLVL|_|OLDPWD|__CF_USER_TEXT_ENCODING|VERSIONER_PERL_.*' | sort -u | tr '\n' ' ')"
+[ "$names" = "$want" ] || fail "plan-tick: the ticks saw [$names], want [$want]"
+sbx_home="$WORK/p1/home"
+[ "$(grep '^HOME=' "$WORK/p1/tick.env" | sort -u)" = "HOME=$sbx_home" ] || fail "plan-tick: a tick ran outside the sandbox HOME"
+[ "$(sort -u "$WORK/p1/tick.argv")" = "plan tick --json" ] || fail "plan-tick: tick argv [$(sort -u "$WORK/p1/tick.argv")]"
+grep -qE 'ghp_fake|xoxb-fake|sk-or-fake|or\.invalid' "$WORK/p1/tick.env" "$WORK/p1.out" && fail "plan-tick: a caller secret leaked"
+pid="$(sed -n 's/.*stopped daemon pid \([0-9]*\) mid-turn.*/\1/p' "$WORK/p1.out")"
+if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then fail "plan-tick: daemon pid $pid outlived the mode"; fi
+# plan_tick_fails NAME BUG CASE: BUG makes CASE FAILED, with evidence, exit 1.
+plan_tick_fails() {
+  plan_tick "$1" "$2"
+  [ "$RC" -eq 1 ] || fail "plan-tick: defect $2 exit $RC, want 1"
+  grep -qF "plan-tick: case $3: FAILED" "$WORK/$1.out" || fail "plan-tick: defect $2 left case $3 unfailed: $(cat "$WORK/$1.out")"
+  grep -A20 -F "case $3: FAILED" "$WORK/$1.out" | grep -q '^    store: .*"kind":"settled"' || fail "plan-tick: defect $2 shows no store line"
+  grep -A20 -F "case $3: FAILED" "$WORK/$1.out" | grep -q '^    thread: ' || fail "plan-tick: defect $2 shows no thread line"
+  grep -q 'plan-tick: [0-9]* passed, FAILED:' "$WORK/$1.out" || fail "plan-tick: defect $2 has no failing summary"
+}
+plan_tick_fails p2 repost "2 repeated-run"
+plan_tick_fails p3 failed-as-done "4a failed-delivery daemon-unreachable"
+plan_tick_fails p4 renotify "4b failed-delivery model-failure"
+# p1's store exists now; a second run there would count old records.
+plan_tick p1 none
+{ [ "$RC" -eq 1 ] && grep -q 'needs a new instance' "$WORK/p1.out"; } || fail "plan-tick: a used instance exit $RC, want 1"
+mkdir -p "$WORK/p5"
+run p5 --bin "$PTSTUB" --dir "$WORK/p5" --role personal --plan-tick --dry-run demo
+{ [ "$RC" -eq 0 ] && grep -q 'argv: .* plan tick --json' "$WORK/p5.out" && [ ! -e "$WORK/p5/home" ]; } || fail "plan-tick: dry-run exit $RC or created files"
+run p5q --dir "$WORK/p5" --dry-run --plan-tick demo "a question"
+[ "$RC" -eq 2 ] || fail "plan-tick: a QUESTION exit $RC, want 2"
+run p5n --dir "$WORK/p5" --dry-run --plan-tick
+[ "$RC" -eq 2 ] || fail "plan-tick: no INSTANCE exit $RC, want 2"
+for bad in --warm --mcp-stubs --memory-daemon "--runner other" "--provider-key owner/or-key" "--ingest $STUB" "--config-dir $WORK/p5"; do
+  # shellcheck disable=SC2086  # a flag and its value, no spaces in either
+  run p5b --dir "$WORK/p5" --dry-run --plan-tick $bad demo
+  { [ "$RC" -eq 1 ] && grep -q 'plan-tick combines only with' "$WORK/p5b.out"; } || fail "plan-tick: [$bad] exit $RC, want 1"
+done
 
 # --- dry-run ------------------------------------------------------------
 dir="$WORK/s4"
