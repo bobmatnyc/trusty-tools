@@ -12,11 +12,15 @@
 //! and text. Idleness, the pre-send checks and the relay are the [`CuePorts`]
 //! the caller supplies.
 //! #12301 wire-3f, write-ahead: the record is saved with `status: sending`
-//! before the relay runs, and `sent` or `unknown` after it. `unknown` is every
-//! send not confirmed, and every record a later pass still finds at
-//! `sending`; such a cue is not sent again for that due time and has the
-//! outcome `unknown_alert` once. The Python reader uses `due`, `sends`,
-//! `last` and `alerted` and keeps the other keys.
+//! before the relay runs, and `sent`, `refused` or `unknown` after it.
+//! `refused` is an answer that proves nothing was typed; like `sent` it may be
+//! followed by a second send after [`CYCLE_S`]. `unknown` is every other
+//! answer, and every record a later pass still finds at `sending`; such a cue
+//! is not sent again for that due time and has the outcome `unknown_alert`
+//! once. The Python reader uses `due`, `sends`, `last` and `alerted` and keeps
+//! the other keys, so a `sending` or `unknown` record carries `sends`
+//! [`MAX_SENDS`] and `alerted`: used up for Python too, after a rollback or a
+//! kill. `unknown_alerted` is the port's own flag for its one alert.
 //! Departures (fail closed, #12293): an unreadable or corrupt send state,
 //! an actions file that cannot be written (no cue is sent naming a missing
 //! file), a session name that is not a plain file name, `actions` that is not
@@ -28,7 +32,8 @@
 //! `factory_auto_send_saves_a_counted_send_when_a_later_item_errors`,
 //! `factory_send_text_refuses_a_session_name_that_leaves_the_actions_dir`,
 //! `factory_send_saves_the_record_before_the_send`,
-//! `factory_send_crash_between_record_and_send_never_double_sends`.
+//! `factory_send_crash_between_record_and_send_never_double_sends`,
+//! `factory_send_refused_is_tried_once_more_after_an_hour`.
 // #12293: W3d2 tasks part 2.
 
 use std::path::{Path, PathBuf};
@@ -49,8 +54,22 @@ pub const MAX_SENDS: i64 = 2;
 pub const SENDING: &str = "sending";
 /// Record `status` of a confirmed send.
 pub const SENT: &str = "sent";
+/// Record `status` of a send the relay refused with nothing typed.
+pub const REFUSED: &str = "refused";
 /// Record `status` of a send nothing confirmed.
 pub const UNKNOWN: &str = "unknown";
+
+/// What the relay's answer proves.
+// #12301 ruling G: only `Refused` and `Sent` may be followed by a second send.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relayed {
+    /// The cue was typed and submitted.
+    Sent,
+    /// The relay typed nothing.
+    Refused,
+    /// Anything else: text may be in the box, or the cue may have gone out.
+    Unknown,
+}
 
 /// What [`auto_send`] asks the poller.
 pub trait CuePorts {
@@ -62,8 +81,8 @@ pub trait CuePorts {
     /// Why nothing may be sent now; the pass stops.
     // #12301: the live port re-reads the cutover marker here.
     fn ready(&mut self, session: &str) -> Result<(), String>;
-    /// `send(session, text)`: `(ok, message)` of the relay.
-    fn send(&mut self, session: &str, text: &str) -> (bool, String);
+    /// `send(session, text)`: what the relay's answer proves, and its message.
+    fn send(&mut self, session: &str, text: &str) -> (Relayed, String);
 }
 
 /// The files one [`auto_send`] pass writes.
@@ -227,7 +246,7 @@ fn record_of(state: &Json, name: &str, due: &Json) -> Result<Record, String> {
     // #12301: a record still `sending` belongs to a pass that died in its send.
     let unknown = match rec.get("status") {
         None => false,
-        Some(Json::Str(s)) if s == SENT => false,
+        Some(Json::Str(s)) if s == SENT || s == REFUSED => false,
         Some(Json::Str(s)) if s == SENDING || s == UNKNOWN => true,
         Some(_) => return Err(format!("factory-send.json: {name}.status is not known")),
     };
@@ -237,6 +256,15 @@ fn record_of(state: &Json, name: &str, due: &Json) -> Result<Record, String> {
         unknown,
         json: rec.clone(),
     })
+}
+
+/// Marks a record as used up for both readers: the script reads `sends` at the
+/// cap with `alerted` as `maxed` and sends nothing.
+// #12301 ruling H.
+fn use_up(rec: &mut Json, status: &'static str) {
+    rec.set("sends", Json::Int(MAX_SENDS));
+    rec.set("alerted", Json::Bool(true));
+    rec.set("status", status);
 }
 
 /// One pass's working values.
@@ -271,8 +299,8 @@ impl Pass<'_> {
     }
 
     /// One cue, write-ahead: the actions file, the port's checks, the record
-    /// saved as `sending`, the relay, the record saved as `sent` or
-    /// `unknown`, the log line.
+    /// saved as `sending` and used up, the relay, the record saved as `sent`
+    /// or `refused` with its true count or as `unknown`, the log line.
     ///
     /// # Errors
     /// Before the relay: nothing was sent and no send is counted. After it:
@@ -295,17 +323,26 @@ impl Pass<'_> {
         ports.ready(name)?;
         let before = self.state.clone();
         let mut json = rec.json;
-        json.set("sends", Json::Int(rec.sends as i64 + 1));
         json.set("last", Json::Float(self.now));
-        json.set("status", SENDING);
+        let mut counted = json.clone();
+        counted.set("sends", Json::Int(rec.sends as i64 + 1));
+        use_up(&mut json, SENDING);
         self.state.set(name, json.clone());
         // #12301: no record on disk, no send.
         if let Err(e) = self.save() {
             self.state = before;
             return Err(e);
         }
-        let (ok, msg) = ports.send(name, &text);
-        json.set("status", if ok { SENT } else { UNKNOWN });
+        let (answer, msg) = ports.send(name, &text);
+        let status = match answer {
+            Relayed::Sent => SENT,
+            Relayed::Refused => REFUSED,
+            Relayed::Unknown => UNKNOWN,
+        };
+        if answer != Relayed::Unknown {
+            json = counted;
+        }
+        json.set("status", status);
         self.state.set(name, json.clone());
         // #12301: a failed save leaves `sending`, which the next pass reads
         // as unknown; the cue is not sent twice.
@@ -314,15 +351,16 @@ impl Pass<'_> {
             ("ts", gm_iso(self.now).into()),
             ("session", name.into()),
             ("item", item.into()),
-            ("ok", Json::Bool(ok)),
+            ("ok", Json::Bool(answer == Relayed::Sent)),
             ("result", msg.chars().take(200).collect::<String>().into()),
             ("text", text.chars().take(400).collect::<String>().into()),
         ]));
         let logged = append_lines(&self.paths.log, &[line]);
-        let outcome = if ok {
-            "sent"
-        } else {
-            self.once(name, &json, "unknown_alerted", ["unknown_alert", "unknown"])
+        let outcome = match answer {
+            Relayed::Unknown => {
+                self.once(name, &json, "unknown_alerted", ["unknown_alert", "unknown"])
+            }
+            _ => status,
         };
         Ok((outcome, saved.and(logged).err()))
     }
@@ -331,7 +369,8 @@ impl Pass<'_> {
 /// Why: the poller types a due factory run into an idle session, with a
 /// per-due-time cap, and a killed pass never types the same cue twice.
 /// What: `auto_send(now, idle, send, band=band)`; outcomes per session:
-/// `sent`, `unknown_alert` (the pass that finds an unconfirmed send),
+/// `sent`, `refused` (nothing typed), `unknown_alert` (the pass that finds an
+/// unconfirmed send),
 /// `unknown` (later passes), `busy`, `wait`, `hold` (band not `open`),
 /// `maxed`, `maxed_alert` (the first pass at the cap). Each send is
 /// write-ahead (see the module docs). An error stops the pass; the earlier
@@ -417,7 +456,7 @@ fn one(
     let mut rec = record_of(&pass.state, &name, f.get("next_due").unwrap_or(&Json::Null))?;
     let outcome = if rec.unknown {
         // #12301: text may be in the box; never send this due time again.
-        rec.json.set("status", UNKNOWN);
+        use_up(&mut rec.json, UNKNOWN);
         pass.once(
             &name,
             &rec.json,

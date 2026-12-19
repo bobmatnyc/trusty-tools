@@ -14,7 +14,7 @@ use trusty_architect::tasks::track::factory::{
     record_dash_writes, seed, summarize,
 };
 use trusty_architect::tasks::track::factory_send::{
-    CuePorts, SendPass, SendPaths, auto_send, overdue_alert_parts, send_text,
+    CuePorts, Relayed, SendPass, SendPaths, auto_send, overdue_alert_parts, send_text,
 };
 use trusty_architect::tasks::track::shadow::ShadowRoot;
 use trusty_architect::tasks::track::steer::Item;
@@ -247,7 +247,7 @@ struct Ports<'a> {
     /// What `ready` answers with, when it refuses.
     refuse: Option<String>,
     /// The relay's answer.
-    ok: bool,
+    answer: Relayed,
     /// The send state read inside each `send`.
     state: Option<std::path::PathBuf>,
     seen: Vec<String>,
@@ -259,7 +259,7 @@ impl<'a> Ports<'a> {
             idle,
             sends: Vec::new(),
             refuse: None,
-            ok: true,
+            answer: Relayed::Sent,
             state: None,
             seen: Vec::new(),
         }
@@ -273,13 +273,18 @@ impl CuePorts for Ports<'_> {
     fn ready(&mut self, _: &str) -> Result<(), String> {
         self.refuse.clone().map_or(Ok(()), Err)
     }
-    fn send(&mut self, session: &str, text: &str) -> (bool, String) {
+    fn send(&mut self, session: &str, text: &str) -> (Relayed, String) {
         if let Some(p) = &self.state {
             self.seen
                 .push(std::fs::read_to_string(p).expect("state before the send"));
         }
         self.sends.push((session.to_owned(), text.to_owned()));
-        (self.ok, if self.ok { "ok" } else { "refused" }.to_owned())
+        let msg = match self.answer {
+            Relayed::Sent => "ok",
+            Relayed::Refused => "SKIP",
+            Relayed::Unknown => "NOT-OURS",
+        };
+        (self.answer, msg.to_owned())
     }
 }
 
@@ -580,7 +585,8 @@ fn saved(paths: &SendPaths) -> Json {
 }
 
 /// #12301 ruling A: inside the send the record on disk says `sending` and
-/// counts the send; after it, `sent`.
+/// counts the send; after it, `sent`. Ruling H: it is also used up for the
+/// script, in case the process dies there; the confirmed answer corrects it.
 #[test]
 fn factory_send_saves_the_record_before_the_send() {
     let tmp = tempfile::tempdir().expect("tmp");
@@ -593,12 +599,12 @@ fn factory_send_saves_the_record_before_the_send() {
     assert_eq!(
         ports.seen,
         [
-            r#"{"tm-a": {"due": "2026-11-20T08:00:00Z", "sends": 1, "last": 1795176000.0, "status": "sending"}}"#
+            r#"{"tm-a": {"due": "2026-11-20T08:00:00Z", "sends": 2, "last": 1795176000.0, "alerted": true, "status": "sending"}}"#
         ]
     );
     assert_eq!(
-        saved(&paths).get("tm-a").map(|r| r.s("status")),
-        Some("sent")
+        dumps(&saved(&paths)),
+        r#"{"tm-a": {"due": "2026-11-20T08:00:00Z", "sends": 1, "last": 1795176000.0, "status": "sent"}}"#
     );
 }
 
@@ -611,7 +617,7 @@ fn factory_send_crash_between_record_and_send_never_double_sends() {
     let (items, paths) = one_due(tmp.path());
     std::fs::write(
         &paths.state,
-        r#"{"tm-a": {"due": "2026-11-20T08:00:00Z", "sends": 1, "last": 1795176000.0, "status": "sending"}}"#,
+        r#"{"tm-a": {"due": "2026-11-20T08:00:00Z", "sends": 2, "last": 1795176000.0, "alerted": true, "status": "sending"}}"#,
     )
     .expect("state");
     let idle = Json::Obj(Vec::new());
@@ -635,23 +641,56 @@ fn factory_send_crash_between_record_and_send_never_double_sends() {
     assert_eq!(outcomes(&p), [("tm-a", "sent")], "a new due time is new");
 }
 
-/// #12301 ruling A: a relay that did not confirm (refusal, timeout,
-/// NOT-OURS) is `unknown`: one alert, no second send.
+/// #12301 rulings A and H: a relay that did not confirm (timeout, NOT-OURS)
+/// is `unknown`: one alert though `alerted` is true on disk, no second send,
+/// and a record the script reads as used up.
 #[test]
 fn factory_send_unconfirmed_alerts_once_and_is_not_sent_again() {
     let tmp = tempfile::tempdir().expect("tmp");
     let (items, paths) = one_due(tmp.path());
     let idle = Json::Obj(Vec::new());
     let mut ports = Ports::new(&idle);
-    ports.ok = false;
+    ports.answer = Relayed::Unknown;
     let p = pass(NOW, &items, &mut ports, &paths);
     assert_eq!(outcomes(&p), [("tm-a", "unknown_alert")]);
-    ports.ok = true;
+    assert_eq!(
+        dumps(&saved(&paths)),
+        r#"{"tm-a": {"due": "2026-11-20T08:00:00Z", "sends": 2, "last": 1795176000.0, "alerted": true, "status": "unknown", "unknown_alerted": true}}"#
+    );
+    ports.answer = Relayed::Sent;
     let p = pass(NOW + 4000.0, &items, &mut ports, &paths);
     assert_eq!(outcomes(&p), [("tm-a", "unknown")]);
     assert_eq!(ports.sends.len(), 1);
     let log = std::fs::read_to_string(&paths.log).expect("log");
-    assert!(log.contains(r#""ok": false, "result": "refused""#), "{log}");
+    assert!(
+        log.contains(r#""ok": false, "result": "NOT-OURS""#),
+        "{log}"
+    );
+}
+
+/// #12301 ruling G: a refusal that typed nothing, and a confirmed cue with no
+/// reported run, are each tried once more after 3600 s, then never again.
+#[test]
+fn factory_send_refused_is_tried_once_more_after_an_hour() {
+    for (answer, name) in [(Relayed::Refused, "refused"), (Relayed::Sent, "sent")] {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let (items, paths) = one_due(tmp.path());
+        let idle = Json::Obj(Vec::new());
+        let mut ports = Ports::new(&idle);
+        ports.answer = answer;
+        for (after, want) in [
+            (0.0, name),
+            (3599.0, "wait"),
+            (3600.0, name),
+            (7300.0, "maxed_alert"),
+            (90_000.0, "maxed"),
+        ] {
+            let p = pass(NOW + after, &items, &mut ports, &paths);
+            assert_eq!(outcomes(&p), [("tm-a", want)], "{name} after {after}");
+            assert_eq!(p.error, None);
+        }
+        assert_eq!(ports.sends.len(), 2, "{name}: at most two sends");
+    }
 }
 
 /// #12301: no record on disk, no send; and the failed write counts nothing.
@@ -718,31 +757,37 @@ fn factory_send_bad_inputs_send_nothing() {
     assert!(ports.sends.is_empty(), "no cue sent");
 }
 
-/// #12301: the script over a state the port wrote: it reads it, waits as
-/// its own records make it wait, and keeps `status`. `state_in` is what the
-/// port writes: the port reads it back with the same meaning.
+/// #12301 ruling H: the real script over a state the port wrote. It never
+/// sends an `unknown` or a still `sending` cue again, also after its 3600 s;
+/// it retries a `sent` and a `refused` one once, and keeps `status`. The
+/// records are the ones `factory_send_unconfirmed_alerts_once_and_is_not_sent_again`
+/// and `factory_send_saves_the_record_before_the_send` pin as the port's.
 #[test]
 fn factory_python_reads_the_ports_send_state() {
     let f = fixture();
     let case = f.get("rollback").expect("rollback");
     let cycles = case.arr("cycles");
-    let outs = |c: &Json| -> Vec<(String, String)> {
-        c.arr("out")
-            .iter()
-            .map(|p| {
-                let p = p.as_arr().expect("pair");
-                (p[0].s_or().to_owned(), p[1].s_or().to_owned())
-            })
-            .collect()
-    };
-    let first = outs(&cycles[0]);
-    for s in ["tm-a", "tm-b", "tm-f"] {
-        assert!(first.contains(&(s.to_owned(), "wait".to_owned())), "{s}");
+    assert_eq!(cycles.len(), 2);
+    let want = [("tm-a", "maxed", "maxed"), ("tm-f", "maxed", "maxed")]
+        .into_iter()
+        .chain([("tm-b", "wait", "sent"), ("tm-d", "wait", "sent")]);
+    for (s, early, late) in want {
+        for (c, outcome) in cycles.iter().zip([early, late]) {
+            let pair = Json::Arr(vec![s.into(), outcome.into()]);
+            assert!(c.arr("out").contains(&pair), "{s} {outcome}");
+        }
     }
-    assert!(first.contains(&("tm-d".to_owned(), "maxed".to_owned())));
+    let sent = |c: &Json| -> Vec<String> { c.arr("sent").iter().map(Json::py_str).collect() };
+    assert!(sent(&cycles[0]).is_empty());
+    assert_eq!(sent(&cycles[1]), ["tm-b", "tm-d"], "after 4000 s");
     for c in cycles {
         let state = Json::parse(c.s("state")).expect("state");
-        for (s, status) in [("tm-a", "unknown"), ("tm-b", "sent"), ("tm-f", "sending")] {
+        for (s, status) in [
+            ("tm-a", "unknown"),
+            ("tm-b", "sent"),
+            ("tm-d", "refused"),
+            ("tm-f", "sending"),
+        ] {
             assert_eq!(state.get(s).expect("record").s("status"), status);
         }
     }
@@ -766,7 +811,7 @@ fn factory_python_reads_the_ports_send_state() {
         [
             ("tm-a", "unknown"),
             ("tm-b", "wait"),
-            ("tm-d", "maxed"),
+            ("tm-d", "wait"),
             ("tm-e", "busy"),
             ("tm-f", "unknown_alert"),
         ]
