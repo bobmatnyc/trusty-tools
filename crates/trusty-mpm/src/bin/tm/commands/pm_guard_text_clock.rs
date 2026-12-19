@@ -78,10 +78,11 @@ impl TextClock {
 /// [`TextClock::reading`] on this process's clock.
 pub(crate) fn reading<T>(read: impl FnOnce() -> T) -> T {
     #[cfg(test)]
-    tests::STRETCHES.set(tests::STRETCHES.get() + 1);
+    return tests::on_this_thread(read);
+    #[cfg(not(test))]
     TEXT_CLOCK.reading(read)
 }
 
 #[cfg(test)]
 #[path = "pm_guard_text_clock_tests.rs"]
-mod tests;
+pub(crate) mod tests;

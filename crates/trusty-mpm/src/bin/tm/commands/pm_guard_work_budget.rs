@@ -57,6 +57,8 @@ pub(crate) fn spend(units: usize) {
 
 /// [`spend`] for a callback that may not unwind: `false` when spent.
 pub(crate) fn try_spend(units: usize) -> bool {
+    #[cfg(test)]
+    crate::commands::pm_guard_text_clock::tests::step();
     let Some(left) = LEFT.get() else {
         return true;
     };

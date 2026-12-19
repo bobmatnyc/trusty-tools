@@ -207,6 +207,83 @@ fn time_spent_reading_the_text_refuses_in_every_session() {
     }
 }
 
+/// What the watchdog of a PM or agent session prints for `command` when the
+/// process stops at the first step of `read` and goes on after the deadline.
+///
+/// The deadline counts from the stop, so the answer depends only on where the
+/// stop falls, not on how fast the host is.
+fn paused_past_the_deadline(command: &str, read: fn(&str)) -> String {
+    use crate::commands::pm_guard_text_clock::tests::{pause_at_next_step, this_thread};
+
+    let decision: &'static Decision = Box::leak(Box::new(Decision::new()));
+    let payload = json!({ "session_id": "s-1", "cwd": "/repo", "tool_name": "Bash",
+                          "tool_input": { "command": command } });
+    let out = SharedOut::default();
+    let printed = out.clone();
+    let (tx, rx) = mpsc::channel();
+    let clock = this_thread();
+    pause_at_next_step(move || {
+        let wait = std::time::Duration::from_millis(50);
+        let expire = move || {
+            let _ = tx.send(());
+        };
+        spawn_watchdog(
+            decision,
+            wait,
+            clock,
+            FailMode::Open,
+            || Some(payload),
+            out,
+            expire,
+        );
+        rx.recv().expect("the watchdog fired");
+    });
+    read(command);
+    assert!(decision.is_decided(), "`read` took no step");
+    printed.text()
+}
+
+/// A write to a protected file in a long command is refused when the host
+/// stops the process until the deadline while a rule reads the text, whether
+/// the write comes before the long part or after it. The command is judged
+/// only, never run.
+#[test]
+fn a_protected_write_paused_in_its_text_is_refused() {
+    use crate::commands::pm_guard_bash::{evaluate_architect_pane, split_heredoc_bodies};
+    use crate::commands::pm_guard_text_clock::tests::NoPanes;
+
+    let write = "echo x > ~/.trusty-mpm/config.toml\n";
+    let newlines = "\n".repeat(200);
+    let heredocs = "a <<E\nx\nE\n".repeat(20);
+    let tmux: fn(&str) = |command| drop(evaluate_architect_pane(command, &NoPanes));
+    let bodies: fn(&str) = |command| drop(split_heredoc_bodies(command));
+    let allowed: Vec<&str> = [
+        ("newlines, write", format!("a {newlines}{write}"), tmux),
+        ("write, newlines", format!("{write}{newlines}"), tmux),
+        (
+            "here-documents, write",
+            format!("{heredocs}{write}"),
+            bodies,
+        ),
+        (
+            "write, here-documents",
+            format!("{write}{heredocs}"),
+            bodies,
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, command, read)| {
+        let text = paused_past_the_deadline(command, *read);
+        let refused = text.contains("\"permissionDecision\":\"deny\"");
+        assert_eq!(refused, text.contains("ran out of time"), "{text}");
+        assert_eq!(refused, text.contains("[policy GP-004 "), "{text}");
+        !refused
+    })
+    .map(|(name, ..)| name)
+    .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:?}");
+}
+
 /// Past the deadline in a disk, daemon or process read: a PM or agent call
 /// runs and the Architect's is refused under GP-049, as before. So too when
 /// text was read before it, or is read in the last moment after it.

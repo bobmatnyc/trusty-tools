@@ -4,10 +4,56 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
+use crate::commands::pm_guard_bash::{
+    Pane, PaneProbe, evaluate_architect_pane, split_heredoc_bodies,
+};
 
 thread_local! {
-    /// The stretches this thread put on the process clock.
-    pub(super) static STRETCHES: Cell<usize> = const { Cell::new(0) };
+    /// The stretches this thread marked.
+    static STRETCHES: Cell<usize> = const { Cell::new(0) };
+    /// This thread's clock, so tests that run beside it do not share one.
+    static CLOCK: &'static TextClock = Box::leak(Box::new(TextClock::new()));
+    /// What [`step`] runs, once.
+    static PAUSE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+}
+
+/// [`reading`] in a test build.
+pub(super) fn on_this_thread<T>(read: impl FnOnce() -> T) -> T {
+    STRETCHES.set(STRETCHES.get() + 1);
+    this_thread().reading(read)
+}
+
+/// The clock [`reading`] uses on this thread.
+pub(crate) fn this_thread() -> &'static TextClock {
+    CLOCK.with(|clock| *clock)
+}
+
+/// Run `pause` at the next [`step`] of this thread.
+pub(crate) fn pause_at_next_step(pause: impl FnOnce() + 'static) {
+    PAUSE.set(Some(Box::new(pause)));
+}
+
+/// A step of the guard's counted work (`work_budget::spend`,
+/// `scan_work::charge`).
+pub(crate) fn step() {
+    if let Some(pause) = PAUSE.take() {
+        pause();
+    }
+}
+
+/// No tmux server runs.
+pub(crate) struct NoPanes;
+
+impl PaneProbe for NoPanes {
+    fn architect_live(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn panes(&self, _server: &[String]) -> Result<Vec<Pane>, String> {
+        Ok(Vec::new())
+    }
+    fn current_pane(&self) -> Option<String> {
+        None
+    }
 }
 
 const LIMIT: Duration = Duration::from_millis(200);
@@ -54,7 +100,8 @@ fn nested_stretches_and_unwinds_end_the_stretch_once() {
     assert!(!clock.ran_out(LIMIT), "an unwind ends the stretch");
 }
 
-/// The parse of a command and the `tm` verb walk are on the clock.
+/// The parse of a command, the `tm` verb walk, the tmux walk and the search
+/// for here-document operators are on the clock.
 #[test]
 fn the_text_readers_are_on_the_clock() {
     use crate::commands::pm_guard_bash::fleet_relaunch::evaluate_fleet_relaunch;
@@ -70,4 +117,8 @@ fn the_text_readers_are_on_the_clock() {
     assert!(stretches(&parse) > 0, "the parse");
     let walk = || drop(evaluate_fleet_relaunch("echo a"));
     assert!(stretches(&walk) > 0, "the verb walk");
+    let tmux = || drop(evaluate_architect_pane("echo a", &NoPanes));
+    assert_eq!(stretches(&tmux), 1, "the tmux walk");
+    let heredocs = || drop(split_heredoc_bodies("cat <<E\na\nE\n"));
+    assert_eq!(stretches(&heredocs), 1, "the here-document operators");
 }
