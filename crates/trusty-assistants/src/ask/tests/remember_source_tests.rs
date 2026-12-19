@@ -12,16 +12,26 @@
 //! checks what the daemon stored and forgot.
 //! Test: this module IS the test surface.
 
+use std::path::Path;
+
 use serde_json::{Value, json};
+use trusty_code::tools::{ToolRegistry, ToolResult};
 
 use super::memory_fixture::{
     COLOUR_ID, DAUGHTER_ID, DAUGHTER_SLOT, Fixture, ask_calling, fixture_daemon,
 };
 use super::memory_write_tests::home;
-use crate::ask::owner_turns::WINDOW_NAME_REQUEST;
-use crate::ask::owner_turns::test_support::log_owner_turn;
+use crate::ask::live_state::ToolCalls;
+use crate::ask::memory_read::own_palace_of;
+use crate::ask::memory_write::{MEMORY_REMEMBER_TOOL_NAME, TEST_SOCKET, register};
+use crate::ask::owner_turns::test_support::{engine_turn, log_owner_turn};
+use crate::ask::owner_turns::{WINDOW_NAME_REQUEST, in_turn};
 use crate::ask::tool_fence::fenced_body;
+use crate::ask::turn_log::TURN_LOG_FILE;
 use crate::ask::{Origin, ThreadRef};
+use crate::assistants::AssistantHome;
+use crate::assistants::home::STORES_DIR;
+use crate::handoff::architect::ask_thread_id;
 
 /// The old owner request a window replays.
 const PAST: &str = "Remember my daughter is Ann.";
@@ -684,7 +694,6 @@ async fn run_after_tool(
     use super::live_state_tests::{fixture_with, ready};
     use super::{Scripted, text, tool_call};
     use crate::ask::AskOrigin;
-    use crate::ask::memory_write::TEST_SOCKET;
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let a = home(&tmp, "izzie");
@@ -877,4 +886,90 @@ async fn a_yes_saves_only_the_pending_offers_own_words() {
     assert!(fixture.forgotten().is_empty(), "{:?}", fixture.forgotten());
     assert!(saved(&results[0]), "{results:?}");
     assert!(!saved(&results[1]) && !saved(&results[2]), "{results:?}");
+}
+
+/// One `memory_remember` of "my locker is 42" through the registered tool, in
+/// an owner turn that is a bare "yes", against `socket`.
+async fn save_on_yes(a: &AssistantHome, socket: &Path) -> ToolResult {
+    let mut registry = ToolRegistry::new();
+    register(
+        &mut registry,
+        a,
+        own_palace_of(a),
+        &[MEMORY_REMEMBER_TOOL_NAME],
+        &ToolCalls::default(),
+    );
+    let turn = engine_turn(&ask_thread_id(a.id()), Some("yes"));
+    let save = registry.dispatch(
+        MEMORY_REMEMBER_TOOL_NAME,
+        json!({"text": "my locker is 42"}),
+    );
+    TEST_SOCKET
+        .scope(socket.to_path_buf(), in_turn(turn, save))
+        .await
+}
+
+/// #13543: the turn log a bare yes needs is read off the async runtime. The
+/// log is a FIFO, so its read waits until the writer thread has opened it,
+/// which it does once another task of this one-thread runtime ran (or after
+/// five seconds, so a read that blocks the runtime fails and does not hang).
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn reading_the_pending_save_does_not_block_the_runtime() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let offer = "Got it. Shall I remember that your locker is 42?";
+    log_owner_turn(a.path(), None, "My locker is 42.", offer);
+    let log = a.path().join(STORES_DIR).join(TURN_LOG_FILE);
+    let record = std::fs::read(&log).expect("read the turn log");
+    std::fs::remove_file(&log).expect("remove the turn log");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&log)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo: {made}");
+
+    let (ticked, tick) = mpsc::channel::<()>();
+    let (report, ran) = mpsc::channel::<bool>();
+    std::thread::spawn(move || {
+        let in_time = tick.recv_timeout(Duration::from_secs(5)).is_ok();
+        report.send(in_time).expect("report the tick");
+        std::fs::write(&log, record).expect("write the turn log");
+    });
+
+    let fixture = fixture_daemon().await;
+    let (result, ()) = tokio::join!(save_on_yes(&a, fixture.socket()), async {
+        // The save is polled, and its read started, before this goes on.
+        tokio::task::yield_now().await;
+        // The writer is gone when the read blocked past its wait.
+        ticked.send(()).ok();
+    });
+
+    assert!(
+        ran.recv().expect("the writer reported"),
+        "no other task ran while the turn log was read"
+    );
+    assert!(!result.is_error(), "{result:?}");
+    assert_eq!(fixture.texts(), ["my locker is 42"]);
+}
+
+/// #13543: a turn log that cannot be read at all leaves a bare yes nothing to
+/// confirm, so the save is refused and nothing is stored.
+#[tokio::test]
+async fn a_yes_with_an_unreadable_turn_log_saves_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    // A directory in the log's place: every read of it fails.
+    std::fs::create_dir_all(a.path().join(STORES_DIR).join(TURN_LOG_FILE)).expect("block the log");
+    let fixture = fixture_daemon().await;
+    let result = save_on_yes(&a, fixture.socket()).await;
+    assert!(result.is_error(), "{result:?}");
+    assert!(
+        format!("{result:?}").contains("ask the owner to restate"),
+        "{result:?}"
+    );
+    assert!(fixture.texts().is_empty(), "{:?}", fixture.texts());
 }
