@@ -318,8 +318,9 @@ fn hook_request_failure_does_not_change_the_deny_8878() {
 }
 
 /// #13033: on the Architect's main thread a destination whose variable has no
-/// readable value needs a grant, and passes with one; a destination the guard
-/// places elsewhere needs none.
+/// readable value needs a grant; a destination the guard places elsewhere
+/// needs none. With a grant it passes, unless a required variable or a script
+/// argument is the whole file name: the question table (#9815) denies that.
 #[test]
 fn an_unread_destination_needs_a_grant_13033() {
     let fx = fixture();
@@ -355,7 +356,11 @@ fn an_unread_destination_needs_a_grant_13033() {
         assert_eq!(run(command), None, "{command}");
     }
     grant_idle(&fx, 0);
+    let table = [gated[0], gated[4], gated[10], gated[11], gated[12]];
     for command in gated {
-        assert_eq!(run(command), None, "denied with a grant: {command}");
+        let reason = run(command);
+        let denied = reason.as_ref().is_some_and(|r| r.contains("#9815"));
+        assert_eq!(denied, table.contains(&command), "{command}: {reason:?}");
+        assert_eq!(denied, reason.is_some(), "{command}: {reason:?}");
     }
 }
