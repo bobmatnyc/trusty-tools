@@ -2219,7 +2219,8 @@ fn output_styles_name_the_todowrite_fallback() {
 /// The #7723 trim target was ~40,000; 42,000 leaves headroom without licensing
 /// the file to regrow back toward its pre-trim size.
 /// #8021: raised 175 bytes, the measured overage of the guard-refusal rule.
-const RESIDENT_BODY_BUDGET_BYTES: usize = 42_175;
+/// #13599: raised 156 bytes, the BASE-AGENT credential-file rule.
+const RESIDENT_BODY_BUDGET_BYTES: usize = 42_331;
 
 /// Bodies already over [`RESIDENT_BODY_BUDGET_BYTES`] when #7825 widened the
 /// gate from rust-engineer alone to every deployed agent, each pinned at a
@@ -2238,13 +2239,14 @@ const RESIDENT_BODY_BUDGET_BYTES: usize = 42_175;
 /// the allowlist empties itself.
 /// Test: `every_deployed_agent_composed_body_stays_within_its_resident_budget`.
 const OVER_BUDGET_BODY_BASELINES: &[(&str, usize, &str)] = &[
-    ("dotnet-engineer", 43_500, "#7825"),
-    ("elixir-engineer", 44_000, "#7825"),
+    // #13599: every entry +156, the BASE-AGENT credential-file rule.
+    ("dotnet-engineer", 43_656, "#7825"),
+    ("elixir-engineer", 44_156, "#7825"),
     // #8021: ticketing and version-control raised by their measured overage.
     // #11469: +160 for the acceptance-criteria bullet and close-note line, kept
     // resident because the ticketing agent has no `Skill` tool.
-    ("ticketing", 47_389, "#7727"),
-    ("version-control", 47_724, "#7727"),
+    ("ticketing", 47_545, "#7727"),
+    ("version-control", 47_880, "#7727"),
 ];
 
 /// The bundled agent assets directory the composer reads.

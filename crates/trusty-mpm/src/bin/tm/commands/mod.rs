@@ -345,6 +345,8 @@ pub(crate) mod pm_guard_secret_nested;
 pub(crate) mod pm_guard_secret_consumers;
 // #9001: a `for` loop whose words reach only `echo` and a gh search.
 pub(crate) mod pm_guard_secret_search_loop;
+// #13599: a search or glob that reaches a credential store through its directory.
+pub(crate) mod pm_guard_secret_store_tree;
 // #8093, #8110, #8520, #8660: same-class copies, tokeninfo URLs, refusal hints.
 pub(crate) mod pm_guard_secret_handling;
 // #10685: the inert operands of a command that only prints.
