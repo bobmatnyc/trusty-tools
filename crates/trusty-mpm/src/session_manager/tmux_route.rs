@@ -500,6 +500,8 @@ pub(crate) struct HeldLost {
     pub(crate) reason: &'static str,
     /// The command that clears it.
     pub(crate) clear: String,
+    /// What the command does beyond stopping, shown after it; empty for a stop.
+    pub(crate) clear_note: &'static str,
 }
 
 impl HeldLost {
@@ -510,6 +512,7 @@ impl HeldLost {
             tmux_name: record.tmux_name.clone(),
             reason,
             clear: clearing_command(record),
+            clear_note: clearing_note(record),
         }
     }
 
@@ -518,8 +521,8 @@ impl HeldLost {
     pub(crate) fn describe(&self) -> String {
         format!(
             "session {} (tmux '{}') is held Active: its tmux server is lost but not proven \
-             dead ({}); if it is gone, clear it with `{}`",
-            self.id, self.tmux_name, self.reason, self.clear
+             dead ({}); if it is gone, clear it with `{}`{}",
+            self.id, self.tmux_name, self.reason, self.clear, self.clear_note
         )
     }
 }
@@ -539,6 +542,17 @@ pub(crate) fn clearing_command(record: &SessionRecord) -> String {
         "tm fleet init".to_owned()
     } else {
         format!("tm session stop {}", record.id)
+    }
+}
+
+/// What [`clearing_command`] does for `record` beyond stopping it (#13883):
+/// `tm fleet init` relaunches the Architect session, so the text says so.
+/// Test: `a_held_record_names_itself_and_its_clearing_command_13883`.
+pub(crate) fn clearing_note(record: &SessionRecord) -> &'static str {
+    if record.kind.is_protected() {
+        " (relaunches the Architect session)"
+    } else {
+        ""
     }
 }
 

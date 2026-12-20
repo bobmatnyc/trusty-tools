@@ -183,6 +183,13 @@ async fn tm_fleet_init_replaces_a_held_architect_record_13883() {
         (held[0].id.as_str(), held[0].clear.as_str()),
         (id.to_string().as_str(), "tm fleet init")
     );
+    assert!(
+        held[0]
+            .describe()
+            .ends_with("clear it with `tm fleet init` (relaunches the Architect session)"),
+        "{}",
+        held[0].describe()
+    );
     assert!(mgr.stop(&id).await.is_err(), "stop refuses the Architect");
 
     mgr.register_architect(&reg, &Verifier::bound())

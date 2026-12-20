@@ -64,7 +64,16 @@ async fn a_held_record_names_itself_and_its_clearing_command_13883() {
     assert!(line.contains(&format!("`tm session stop {id}`")), "{line}");
 
     record.kind = SessionKind::Architect;
-    assert_eq!(HeldLost::of(&record, reason).clear, "tm fleet init");
+    let architect = HeldLost::of(&record, reason);
+    assert_eq!(architect.clear, "tm fleet init");
+    assert!(
+        architect
+            .describe()
+            .ends_with("clear it with `tm fleet init` (relaunches the Architect session)"),
+        "{}",
+        architect.describe()
+    );
+    assert!(!line.contains("relaunches"), "{line}");
 }
 
 /// The row is `Ok` with none held, `Warn` naming each held record with its
@@ -79,6 +88,7 @@ fn the_doctor_row_names_each_held_record_and_its_command_13883() {
         tmux_name: "tm-abc".into(),
         reason: "the record has no tmux server identity",
         clear: "tm session stop abc".into(),
+        clear_note: "",
     };
     let row = held_lost_row(Ok(vec![held.clone()]));
     assert_eq!(row.status, CheckStatus::Warn);
