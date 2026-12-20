@@ -297,9 +297,11 @@ pub(super) fn tmux_options_row(
 /// What: the three option probes on `server` (`None` is the default server)
 /// within `budget`, and not at all while an earlier probe of `key` still
 /// blocks. Then `Unknown` naming `label` (#4005: a probe that timed out
-/// learned nothing), never `Ok`.
+/// learned nothing), never `Ok`, even when some options were read (#13880).
 /// Test: `a_hung_workspace_server_reads_unknown_within_the_budget`,
-/// `a_hung_default_server_reads_unknown_within_the_budget_12689`.
+/// `a_hung_default_server_reads_unknown_within_the_budget_12689`,
+/// `a_server_that_hangs_mid_probe_reads_unknown_13880`,
+/// `a_probe_that_ends_in_time_keeps_its_row_13880`.
 fn bounded_server_check(
     bin: &str,
     server: Option<&str>,
@@ -311,8 +313,12 @@ fn bounded_server_check(
     let (probe_bin, probe_server) = (bin.to_owned(), server.map(str::to_owned));
     let observed = crate::core::tmux_server::bounded_probe(key, budget, move || {
         // #12689: the probe thread kills its own tmux client at `budget`.
-        observe_server(&probe_bin, probe_server.as_deref(), budget)
-    });
+        let started = std::time::Instant::now();
+        let observed = observe_server(&probe_bin, probe_server.as_deref(), budget);
+        // #13880: a probe that used up its budget did not answer, whoever times out first.
+        (started.elapsed() < budget).then_some(observed)
+    })
+    .flatten();
     match observed {
         Some(observed) => build_tmux_options_check(observed, expected),
         None => DoctorCheck::new(
