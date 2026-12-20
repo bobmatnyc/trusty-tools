@@ -150,6 +150,7 @@ pub(super) fn wrapped_command(segment: &str) -> WrappedCommand {
 /// Test: `grouped_steps_scopes_a_child_shell_but_not_eval`,
 /// `a_cd_inside_eval_persists_9127`.
 pub(super) fn wrapped_command_scoped(segment: &str) -> (WrappedCommand, Scope) {
+    crate::commands::pm_guard_work_budget::spend(segment.len());
     let Some(argv) = shlex::split(segment) else {
         return (WrappedCommand::None, Scope::Child);
     };
@@ -488,6 +489,7 @@ impl QuoteScan {
     /// carry a multi-line `"…"` from the line that opens it to the lines after.
     /// Test: `heredoc_bodies_carry_a_multi_line_quote_12429`.
     pub(super) fn starting_in(command: &str, start: Quote) -> Self {
+        crate::commands::pm_guard_work_budget::spend(command.len());
         let bytes = command.as_bytes();
         let mut states = Vec::with_capacity(bytes.len());
         let mut cur = start;

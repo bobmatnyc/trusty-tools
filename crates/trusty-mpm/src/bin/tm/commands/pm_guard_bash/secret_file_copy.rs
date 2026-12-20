@@ -373,6 +373,7 @@ fn pattern_reaches(pattern: &str, lower_candidate: &str) -> bool {
 
 /// Whether `name` matches one of [`SECRET_BEARING_FILE_PATTERNS`], case-insensitively.
 fn is_secret_bearing_name(name: &str) -> bool {
+    crate::commands::pm_guard_work_budget::spend(8 * name.len());
     // #7479: a placeholder name is not a secret under any family.
     if is_placeholder_name(name) {
         return false;

@@ -109,7 +109,7 @@ mod write_targets;
 // #7228: copy-verb, `dd of=` and `sed -i` destinations for the write boundary.
 mod write_verbs;
 // #8878: the trust-anchor floor's reading — the classifier plus copy verbs.
-mod anchor_verbs;
+pub(crate) mod anchor_verbs;
 // #8902: the Architect pane floor — no tmux verb aimed at the Architect's pane.
 mod architect_pane;
 mod architect_pane_env;
