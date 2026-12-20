@@ -21,8 +21,10 @@
 //! one sends no further factory cue), takes `inbox/poll.lock` so that no
 //! Rust cycle is running, then runs `scripts/start-fleet-poll.sh` through
 //! [`Ops`]. If the lock stays held for [`ROLLBACK_WAIT`] it starts nothing:
-//! nobody sends until the rollback is run again (#12301 finding 1). Both are
-//! idempotent and each appends a line to `inbox/cutover.log`. [`SystemOps`] is the real stop and
+//! neither it nor the scheduler sends until the rollback is run again (#12301
+//! finding 1). Both are idempotent and each appends a line to
+//! `inbox/cutover.log`; a failure after which no poller may run appends one
+//! alert too (#13844). [`SystemOps`] is the real stop and
 //! start; tests inject a fake and use temp directories.
 //! Test: `cutover_refuses_below_the_parity_threshold`, `cutover_flips_to_live_after_stopping_the_supervisor`,
 //! `cutover_is_idempotent_when_already_live`, `rollback_flips_to_shadow_then_starts_the_supervisor`,
@@ -125,16 +127,20 @@ fn log_line(layout: &Layout, now: i64, msg: &str) {
 /// Why: no poller may run after these refusals, so a person must learn of
 /// them from the alert log too (#12301).
 /// What: logs `msg` in `cutover.log`, appends one `meta_miss` alert with
-/// `alert` (its first 200 characters) and returns `msg` as the error. A write
-/// that fails is reported on stderr and does not replace the error.
+/// `alert` (its first 200 characters) and returns `msg` as the error. The
+/// fingerprint is `<verb>-<epoch>-<pid>`, so a reader that de-duplicates
+/// keeps every refusal (#13844). A write that fails is reported on stderr and
+/// does not replace the error.
 /// Test: `tests/sched_cutover_refusal_alert.rs`.
 fn refuse(layout: &Layout, now: i64, verb: &str, alert: &str, msg: String) -> SchedError {
     log_line(layout, now, &format!("{verb}: {msg}"));
     let path = layout.alerts();
+    let fingerprint = format!("{verb}-{now}-{}", std::process::id());
+    let alert = meta_alert(now, &fingerprint, &clean(alert));
     let wrote = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| append_alerts(&path, &[meta_alert(now, verb, &clean(alert))]));
+        .and_then(|()| append_alerts(&path, &[alert]));
     if let Err(e) = wrote {
         tracing::error!(error = %e, "alert not written");
     }
@@ -290,8 +296,8 @@ impl Default for Thresholds {
 /// store cannot be read (the mode and the supervisor are as before); the
 /// records cannot be judged or written once the supervisor is stopped (the
 /// mode is as before, the supervisor stays stopped); parity read errors as
-/// [`parity::load`]. A refusal at or after the stop that starts no poller
-/// also appends one alert.
+/// [`parity::load`]. A refusal at or after the stop that starts no poller,
+/// or whose restart of the supervisor fails, also appends one alert.
 pub fn cutover(
     layout: &Layout,
     ops: &dyn Ops,
@@ -363,11 +369,18 @@ pub fn cutover_within(
         write_mode(layout, "live", now).map_err(|e| format!("marker not written ({e})"))
     });
     if let Err(e) = moved {
-        let restored = ops.start_supervisor();
-        return Err(SchedError::Cutover(format!(
-            "{e}; supervisor restart: {}{held}",
-            restored.unwrap_or_else(|m| m)
-        )));
+        let refusal = |restart: &str| format!("{e}; supervisor restart: {restart}{held}");
+        return Err(match ops.start_supervisor() {
+            Ok(m) => SchedError::Cutover(refusal(&m)),
+            // #13844: "known", as a start that timed out may have worked.
+            Err(m) => {
+                let alert = format!(
+                    "NO POLLER IS KNOWN TO RUN: cutover stopped it, then refused, and the restart \
+                     failed. Repair (inbox/cutover.log), then run rollback: {m}; {e}"
+                );
+                refuse(layout, now, "cutover", &alert, refusal(&m))
+            }
+        });
     }
     log_line(
         layout,
@@ -400,8 +413,9 @@ fn hold_cues(
     let held = hold_unrecorded(&layout.root, records).map_err(|e| {
         let msg = format!(
             "the factory cues cannot be judged: {e}; the mode is shadow and no poller was \
-             started, because it could type a cue twice; nothing wakes the fleet until this is \
-             repaired and the cutover or the rollback is run again"
+             started, because it could type a cue twice; unless a Python poller is still up, \
+             nothing wakes the fleet until this is repaired and the cutover or the rollback is \
+             run again"
         );
         refuse(layout, now, verb, &format!("{alert}: {e}"), msg)
     })?;
@@ -423,7 +437,8 @@ fn hold_cues(
 /// [`SchedError::Cutover`] when a Rust cycle still holds the poll lock after
 /// [`ROLLBACK_WAIT`], the lock cannot be taken, or the supervisor cannot be
 /// started, or the factory send records cannot be judged (the mode is already
-/// `shadow`, so the scheduler is not waking either).
+/// `shadow`, so the scheduler is not waking either). Each of these appends one
+/// alert.
 pub fn rollback(layout: &Layout, ops: &dyn Ops, now: i64) -> Result<String, SchedError> {
     rollback_within(layout, ops, now, ROLLBACK_WAIT)
 }
@@ -464,12 +479,17 @@ pub fn rollback_within(
     // The lock is held over the start; later cycles read the shadow marker.
     let _lock = lock_within(layout, wait).map_err(|e| {
         let msg = format!(
-            "mode is shadow, supervisor not started: no poll lock within {} s ({e}); \
-             nothing wakes the fleet until the rollback is run again",
+            "mode is shadow, supervisor not started: no poll lock within {} s ({e}); unless a \
+             Python poller is still up or the lock's holder polls, nothing wakes the fleet until \
+             the rollback is run again",
             wait.as_secs()
         );
-        log_line(layout, now, &format!("rollback: {msg}"));
-        SchedError::Cutover(msg)
+        // #13844: `serve` holds the lock for its whole life, so the holder may poll.
+        let alert = format!(
+            "NO POLLER RUNS unless the Python one or the poll lock's holder does: rollback got no \
+             lock, started none. Repair (inbox/cutover.log), run rollback again: {e}"
+        );
+        refuse(layout, now, "rollback", &alert, msg)
     })?;
     // A cutover that died after its stop left a cue unjudged.
     // The Python poller may be up: a rollback does not look for it.
@@ -477,12 +497,13 @@ pub fn rollback_within(
                  factory cues, started none. Repair (inbox/cutover.log), run rollback again";
     let held = hold_cues(layout, now, "rollback", alert, None)?;
     let started = ops.start_supervisor().map_err(|e| {
-        log_line(
-            layout,
-            now,
-            &format!("rollback: mode is shadow but the supervisor did not start: {e}"),
+        // #13844: "known", as the Python poller may be up or a timed-out start have worked.
+        let alert = format!(
+            "NO POLLER IS KNOWN TO RUN: mode is shadow and the start script of the rollback \
+             failed. Repair (inbox/cutover.log), then run rollback again: {e}"
         );
-        SchedError::Cutover(format!("mode is shadow, supervisor did not start: {e}"))
+        let msg = format!("mode is shadow but the supervisor did not start: {e}");
+        refuse(layout, now, "rollback", &alert, msg)
     })?;
     log_line(
         layout,
