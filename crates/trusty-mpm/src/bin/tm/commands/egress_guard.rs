@@ -365,15 +365,14 @@ where
 {
     match AssertUnwindSafe(run).catch_unwind().await {
         Ok(response) => response,
-        // A spent work budget is a refusal, not a panic.
-        Err(caught) if let Some(reason) = work_budget::refusal(&*caught) => Some(
-            build_pm_guard_deny_response(&guard_policy::UNCLASSIFIABLE_COMMAND, reason),
-        ),
-        // #10641: GP-048.
-        Err(_) => Some(build_pm_guard_deny_response(
-            &guard_policy::EGRESS_GUARD_PANIC,
-            PANIC_REASON,
-        )),
+        Err(caught) => Some(match work_budget::refusal(&*caught) {
+            // A spent work budget is a refusal, not a panic.
+            Some(reason) => {
+                build_pm_guard_deny_response(&guard_policy::UNCLASSIFIABLE_COMMAND, reason)
+            }
+            // #10641: GP-048.
+            None => build_pm_guard_deny_response(&guard_policy::EGRESS_GUARD_PANIC, PANIC_REASON),
+        }),
     }
 }
 
