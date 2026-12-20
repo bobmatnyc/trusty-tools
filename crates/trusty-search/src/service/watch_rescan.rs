@@ -100,6 +100,8 @@ pub struct RescanStats {
     /// exactly the shape this fix exists to eliminate, so the count is carried
     /// out and the watch loop reports a non-zero value at `warn` rather than
     /// letting it disappear into a `debug` line.
+    /// #13873: also tracked files kept because the walk could not read the
+    /// root or directory they live in.
     pub files_unreadable: usize,
     /// Files the walk read and fingerprinted, whose content was byte-identical
     /// to what the index already holds, so nothing was re-parsed or committed
@@ -302,10 +304,13 @@ pub(crate) async fn reconcile_registered(
 /// #9059: a held policy refuses with [`RescanError::Held`] before the walk.
 /// #7434: walks and keys every root of `roots`, and the sweep resolves a
 /// tracked `@root<n>/…` key against its own root.
+/// #13873: a tracked file under any root or entry the walk could not read is
+/// kept and counted in [`RescanStats::files_unreadable`].
 /// Test: `rescan_drops_sops_files_and_files_the_policy_now_excludes`,
 /// `every_ingest_path_refuses_a_held_index`, `rescan_covers_every_root`,
 /// `rescan_does_not_sweep_another_root_s_files`,
-/// `a_rescan_keeps_the_chunks_of_an_absent_additional_root`.
+/// `a_rescan_keeps_the_chunks_of_an_absent_additional_root`,
+/// `a_rescan_with_an_absent_primary_root_keeps_its_tracked_files`.
 pub(crate) async fn reconcile_with_policy(
     index_id: &IndexId,
     roots: &[WatchedRoot],
@@ -320,12 +325,21 @@ pub(crate) async fn reconcile_with_policy(
         });
     }
     // #7434: the policy walk covers every root; the unfiltered walk does too.
-    let walked: Vec<PathBuf> = match policy {
-        Some(handle) => crate::service::index_admission::walk(handle).files,
-        None => roots
-            .iter()
-            .flat_map(|r| walk_source_files(r.canonical()).files)
-            .collect(),
+    // #13873: each also names the locations it could not read.
+    let (walked, unread): (Vec<PathBuf>, Vec<PathBuf>) = match policy {
+        Some(handle) => {
+            let walk = crate::service::index_admission::walk(handle);
+            (walk.files, walk.unread_paths)
+        }
+        None => {
+            let (mut files, mut unread) = (Vec::new(), Vec::new());
+            for root in roots {
+                let walk = walk_source_files(root.canonical());
+                files.extend(walk.files);
+                unread.extend(walk.unread_paths);
+            }
+            (files, unread)
+        }
     };
     // #11655: the index's own office/PDF cap; defaults with no policy handle.
     let office_cap = policy.map_or_else(
@@ -473,14 +487,16 @@ pub(crate) async fn reconcile_with_policy(
 
     // #7434: an absent ADDITIONAL root walked nothing, which is no evidence its
     // files were deleted; its keys are kept, as the reindex prune keeps them.
-    // An absent primary keeps the pre-#7434 sweep.
+    // #13873 (case e): so are an absent primary root's keys, and the keys under
+    // every location the walk could not read.
     let absent: Vec<&Path> = roots
         .iter()
-        .filter(|r| r.slot().is_some() && !r.canonical().is_dir())
+        .filter(|r| !r.canonical().is_dir())
         .map(WatchedRoot::canonical)
+        .chain(unread.iter().map(PathBuf::as_path))
         .collect();
     for root in &absent {
-        tracing::warn!(index_id = %index_id, root = %root.display(), "rescan: index root absent; its files are kept, not swept (#7434)");
+        tracing::warn!(index_id = %index_id, root = %root.display(), "rescan: could not read this location; its files are kept, not swept (#7434, #13873)");
     }
     let swept = sweep_deleted(
         index_id,
@@ -495,6 +511,8 @@ pub(crate) async fn reconcile_with_policy(
     stats.files_removed = swept.deleted;
     stats.files_excluded += swept.excluded;
     stats.files_failed += swept.failed;
+    // #13873: kept unread files leave the pass incomplete, so it is retried.
+    stats.files_unreadable += swept.kept_unread;
 
     if stats.files_reindexed > 0 || stats.files_removed > 0 || stats.files_excluded > 0 {
         // One rebuild for the whole pass — `index_files_batch_no_rebuild` and
@@ -629,6 +647,8 @@ struct Swept {
     committed: bool,
     /// #9230: removals redb refused; each file stays tracked for a retry.
     failed: usize,
+    /// #13873: unwalked files kept because their location could not be read.
+    kept_unread: usize,
 }
 
 /// Drop chunks for tracked files that the walk did not find: files gone from
@@ -670,7 +690,9 @@ async fn sweep_deleted(
         // #7434: an `@root<n>/…` key is stat'd at its own root, not the primary.
         let abs = crate::service::watch_roots::absolute_for_key(roots, &tracked);
         // #7434: a key under an absent additional root is kept (fail closed).
+        // #13873: and under any root or entry the walk could not read.
         if absent.iter().any(|a| abs.starts_with(a)) {
+            swept.kept_unread += 1;
             continue;
         }
         let on_disk = abs.exists();

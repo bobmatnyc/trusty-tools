@@ -57,6 +57,9 @@ pub(super) struct PruneOutcome {
     pub(super) pruned: usize,
     /// Deleted files kept for the next walk, plus a failed batched hash delete.
     pub(super) failed: usize,
+    /// #13873: unwalked files kept because the walk could not read where they
+    /// live; the run withholds its stamps so the next walk looks again.
+    pub(super) kept_unread: usize,
 }
 
 /// Prune stale data from the staging corpus for files deleted from disk (issue #848).
@@ -102,6 +105,7 @@ pub(super) struct PruneOutcome {
 pub(super) async fn prune_deleted_files_from_staging(
     handle: &IndexHandle,
     walked_files: &[PathBuf],
+    unread: &[PathBuf],
     canonical_root: &Path,
     hashes: &Arc<DashMap<PathBuf, String>>,
     index_id: &IndexId,
@@ -183,14 +187,18 @@ pub(super) async fn prune_deleted_files_from_staging(
     // every one of its keys is "unwalked". That is the same evidence an absent
     // primary root gives, and that one fails closed; so does this — its chunks
     // are kept until the root is back.
-    let missing_roots: Vec<PathBuf> = handle
-        .walk_diagnostics
-        .read()
-        .await
-        .missing_index_roots
-        .iter()
-        .map(PathBuf::from)
-        .collect();
+    // #13873: so is every other location the walk could not read: an absent
+    // primary root, an unresolved include path, a locked directory; the walk
+    // passes them in `unread`.
+    let missing_roots: Vec<PathBuf> = {
+        let diag = handle.walk_diagnostics.read().await;
+        diag.missing_index_roots
+            .iter()
+            .map(PathBuf::from)
+            .chain(unread.iter().cloned())
+            .collect()
+    };
+    let mut kept_unread = 0usize;
     for file_path in &deleted_files {
         // SAFETY GUARD (fix 1): before removing anything, confirm the file
         // is genuinely absent from disk.  Reconstruct the absolute path from
@@ -210,10 +218,11 @@ pub(super) async fn prune_deleted_files_from_staging(
         );
         if missing_roots.iter().any(|m| absolute.starts_with(m)) {
             tracing::warn!(
-                "reindex[{}]: prune: keeping {file_path} — its index root is absent, so the \
-                 walk is no evidence it was deleted (#7434)",
+                "reindex[{}]: prune: keeping {file_path} — the walk could not read where it \
+                 lives, so it is no evidence it was deleted (#7434, #13873)",
                 index_id.0,
             );
+            kept_unread += 1;
             continue;
         }
         // #8922: a file still on disk that the walker now excludes is not a
@@ -301,6 +310,7 @@ pub(super) async fn prune_deleted_files_from_staging(
     PruneOutcome {
         pruned: pruned_paths_for_hash.len(),
         failed: failed_count,
+        kept_unread,
     }
 }
 

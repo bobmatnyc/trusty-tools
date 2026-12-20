@@ -26,6 +26,8 @@ pub mod grep;
 // #7674: glob normalization, matching and the zero-match diagnostic for `/grep`.
 pub mod grep_glob;
 pub(crate) mod index_admission;
+// #13873: where an unresolved include path points, for the prune.
+pub(crate) mod include_target;
 pub mod index_budget;
 // #10738: the persisted `(instance_id, generation)` index identity.
 pub mod index_identity;
@@ -131,6 +133,9 @@ mod delete_stamp_9230_tests;
 // #7434: the same fail-closed delete and stamp, under an additional root.
 #[cfg(test)]
 mod delete_stamp_7434_tests;
+// #13873: a rescan with an absent primary root keeps its tracked files.
+#[cfg(test)]
+mod rescan_unread_13873_tests;
 
 pub use mcp_descriptor::SearchMcpService;
 
