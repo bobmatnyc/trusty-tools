@@ -18,7 +18,8 @@ use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress, ReindexS
 use crate::service::storage_layout::storage_layout_8438_tests::Fixture;
 use crate::service::storage_layout::StorageLayout;
 
-const WORDS: [&str; 2] = ["alphazero13768", "betazero13768"];
+/// No shared BM25 sub-token (a common digit suffix is one), so each finds one file.
+const WORDS: [&str; 2] = ["alphazero", "betazulu"];
 
 struct Index {
     /// Declared first: the corpus closes before the fixture's dirs go.
@@ -178,11 +179,8 @@ async fn a_forced_reindex_over_zero_files_keeps_every_store() {
     assert_eq!(index.stored().await, before, "the old corpus is on disk");
 
     // One file back: the next forced run replaces the index as before.
-    std::fs::write(
-        index.root.join("alphazero13768.rs"),
-        "pub fn alphazero13768() {}\n",
-    )
-    .expect("write source");
+    std::fs::write(index.root.join("alphazero.rs"), "pub fn alphazero() {}\n")
+        .expect("write source");
     assert_eq!(index.reindex(true).await, ReindexStatus::Complete);
     let after = index.stored().await;
     assert!(after.bm25_hits[0] > 0, "{after:?}");
