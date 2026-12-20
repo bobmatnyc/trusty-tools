@@ -1396,3 +1396,24 @@ $R record --clock 1795784400 --out $D/serve-malformed.json --stdin-file $S/stdin
 $R record --clock 1795784400 --out $D/list-all.json --seed $S/full/inbox=inbox -- $P/am_driver.py list
 $R replay $D/*.json -- <target>/debug/examples/replay_port architect_mcp
 ```
+
+## runtime_selftest
+
+Twenty-five runs of the Architect's `runtime_selftest.py` (#12087), replayed in
+`tests/replay_runtime_selftest.rs` against `examples/replay_port.rs
+runtime_selftest`. `gen_runtime_selftest.py` builds every input and records;
+`runtime_selftest/driver.py` runs the frozen script on the sandbox, with the
+file ages, exec bits, SQLite file and dashboard replies that `case.json`
+names; `shim.py` freezes the clock of the script's children and gives the
+ledger the made-up code `zq` (`Options::prefix` in the port). The source
+record is `tests/fixtures/runtime_selftest/source.json`.
+
+Both sides run the sandbox's own `scripts/ilio.py` and
+`scripts/ledger_spec_check.py`, small stand-ins: the port starts those Python
+files, it does not port them. Not recordable: the traceback the script shows
+when its sync child crashes (the Rust child prints one line), a timeout, and
+the live Rust poller; `tests/runtime_selftest_checks.rs` covers those.
+
+```sh
+python3 -B tests/fixtures/replay/gen_runtime_selftest.py $FROZEN/scripts trusty-architect-replay
+```

@@ -95,7 +95,8 @@ fn exe(name: &str) -> String {
 }
 
 /// Whether package-id key `key` (`<name> <version> (<source>)`) names `name`.
-fn names(key: &str, name: &str) -> bool {
+// #13842: `tctl uninstall` reads the same keys to decide on `cargo uninstall`.
+pub(crate) fn names(key: &str, name: &str) -> bool {
     key.split_whitespace().next() == Some(name)
 }
 

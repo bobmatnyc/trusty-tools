@@ -142,7 +142,8 @@ pub fn execute(argv: &[String], d: &Deps<'_>) -> Result<Outcome, SchedError> {
             let msg = if args.verb == "cutover" {
                 cutover::cutover(&layout, ops, &thresholds(&args), now)?
             } else {
-                cutover::rollback(&layout, ops, now)?
+                // #13852: the config the timeout of a running cycle comes from.
+                cutover::rollback(&layout, ops, now, &config, d.clock)?
             };
             ok(format!("{msg}\n"))
         }

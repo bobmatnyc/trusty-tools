@@ -128,7 +128,7 @@ pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
 // #13523: a recall keeps only own-palace hits.
-mod own_hits;
+pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
 // #13152: forget queued per turn; several drawers ask first.

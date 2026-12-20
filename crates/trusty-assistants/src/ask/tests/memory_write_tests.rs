@@ -815,3 +815,69 @@ fn two_homes_sharing_a_palace_get_no_memory_read() {
     let refused = own_palace_in(&dirs, &a).expect_err("a shared palace is refused for reads");
     assert!(refused.contains("also bound to home-b"), "{refused}");
 }
+
+/// Why: #12453 R2 — "recall in a new chat after restart" must come from the
+/// palace; an answer could also come from `ask-turns.jsonl` replay or
+/// [`crate::ask::recall_block`], which survive a restart too.
+/// What: the palace holds the fact and the home has no turn log; an
+/// owner-channel ask in a new window thread calls `memory_list`. The fact is
+/// in no message of the first model request, and the turn's `memory_list`
+/// result carries it from the daemon.
+/// Test: itself.
+#[tokio::test]
+async fn an_ask_in_a_new_thread_recalls_from_the_palace_not_the_turn_log() {
+    const TOKEN: &str = "zephyr-4417";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let fact = format!("The owner's locker code is {TOKEN}");
+    let drawers: Drawers = Arc::new(Mutex::new(vec![(own, "d900".to_string(), None, fact)]));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let log = crate::ask::TurnLog::for_home(&a);
+    assert!(
+        !log.path().exists(),
+        "precondition: the home has no turn log"
+    );
+
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call("memory_list", json!({})),
+        text("Your locker code is on file."),
+    ]));
+    let engine = AskEngine::new(a.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .with_thread_key(Some("new-chat-r2".into()))
+        .with_origin(Some(AskOrigin::Cli));
+    TEST_SOCKET
+        .scope(
+            daemon.socket().to_path_buf(),
+            engine.ask("What is my locker code?"),
+        )
+        .await
+        .expect("the ask answers");
+
+    let requests = llm.requests();
+    let first: Vec<String> = requests[0]
+        .messages
+        .iter()
+        .filter_map(|m| m.content.clone())
+        .collect();
+    assert!(
+        !first.iter().any(|m| m.contains(TOKEN)),
+        "the fact reached the model before any memory read: {first:?}"
+    );
+    let results: Vec<String> = requests
+        .last()
+        .map(|r| {
+            r.messages
+                .iter()
+                .filter(|m| m.role == "tool")
+                .filter_map(|m| m.content.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(results.len(), 1, "one memory read: {results:?}");
+    assert!(
+        results[0].contains(TOKEN),
+        "the memory read did not return the palace's fact: {results:?}"
+    );
+}

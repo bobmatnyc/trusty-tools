@@ -13,6 +13,7 @@
 mod cycle_support;
 mod exec_stub;
 mod factory_live_support;
+mod sched_support;
 
 use std::fs;
 use std::path::Path;
@@ -22,6 +23,7 @@ use std::time::Duration;
 use cycle_support::TestResult;
 use factory_live_support::{set_mode, world};
 use serde_json::Value;
+use trusty_architect::SystemClock;
 use trusty_architect::poller::PollLock;
 use trusty_architect::sched::Layout;
 use trusty_architect::sched::cutover::{Mode, Ops, read_mode, rollback_within};
@@ -42,7 +44,9 @@ fn stubs(root: &Path, stop: &str, after: &str) -> TestResult<Layout> {
     exec_stub::write_executable(&bin.join("tmux"), format!("#!/bin/sh\n{stop}\n"))?;
     let ps = format!("#!/bin/sh\n[ -e stopped ] && {{ {after}; }}\necho \"$PPID own\"\n");
     exec_stub::write_executable(&bin.join("ps"), ps)?;
-    Ok(Layout::new(root, root))
+    let l = Layout::new(root, root);
+    sched_support::put_default_registry(root)?;
+    Ok(l)
 }
 
 /// Runs the verb, which must fail without starting a poller: its stderr.
@@ -247,7 +251,13 @@ fn rollback_that_gets_no_poll_lock_writes_one_alert() -> TestResult {
         let l = stubs(dir.path(), "exit 1", ENDED)?;
         let err = if held {
             let _lock = PollLock::acquire(&l.poll_lock())?;
-            let got = rollback_within(&l, &NoOps, 1_796_025_600, Duration::from_millis(200));
+            let got = rollback_within(
+                &l,
+                &NoOps,
+                1_796_025_600,
+                Duration::from_millis(200),
+                &SystemClock,
+            );
             assert_eq!(read_mode(&l)?, Mode::Shadow);
             got.err().ok_or("a held lock must fail")?.to_string()
         } else {

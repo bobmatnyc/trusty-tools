@@ -268,7 +268,8 @@ impl StableMember {
 
 /// The members `tctl` installs only on request — see
 /// [`StableMember::is_opt_in`] (#13770).
-const OPT_IN_MEMBERS: &[&str] = &["trusty-review"];
+// #13842: crate-visible so a test pins `tctl uninstall`'s allow-list inside it.
+pub(crate) const OPT_IN_MEMBERS: &[&str] = &["trusty-review"];
 
 /// Whether `m`'s binary is on this host: on `PATH` or in the install directory.
 ///
@@ -285,8 +286,17 @@ const OPT_IN_MEMBERS: &[&str] = &["trusty-review"];
 /// (both in `review_opt_in_13770.rs`).
 pub(crate) fn is_on_host(m: &StableMember) -> bool {
     which::which(&m.binary).is_ok()
-        || crate::download::default_install_dir()
-            .is_some_and(|dir| std::fs::symlink_metadata(dir.join(&m.binary)).is_ok())
+        || crate::download::default_install_dir().is_some_and(|dir| present_in(&dir, &m.binary))
+}
+
+/// [`is_on_host`]'s install-directory half: any entry at `<dir>/<binary>`,
+/// including a directory or a dangling symlink.
+///
+/// Why (#13842): `tctl uninstall`'s final check reads the same rule over an
+/// injected install directory.
+/// Test: `uninstall_tests::final_check_names_a_dangling_symlink_or_a_directory_13842`.
+pub(crate) fn present_in(dir: &std::path::Path, binary: &str) -> bool {
+    std::fs::symlink_metadata(dir.join(binary)).is_ok()
 }
 
 /// The members a bare (unnamed) run covers on this host (#13770).

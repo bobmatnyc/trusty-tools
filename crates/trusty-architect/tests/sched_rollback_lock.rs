@@ -11,6 +11,7 @@
 
 mod cycle_support;
 mod factory_live_support;
+mod sched_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use cycle_support::TestResult;
 use factory_live_support::{NOW, json_at, put_item, set_mode, step, tmux, world};
+use trusty_architect::SystemClock;
 use trusty_architect::poller::PollLock;
 use trusty_architect::poller::steps::scripts::SystemSubprocess;
 use trusty_architect::sched::Layout;
@@ -134,7 +136,7 @@ fn rollback_waits_for_a_running_cycle_and_its_next_send_is_refused() -> TestResu
     wait_for("the first relay run", || calls.exists())?;
     let ops = Starts::new(root);
     let rolled = std::thread::scope(|s| -> TestResult<String> {
-        let back = s.spawn(|| rollback_within(&layout, &ops, NOW as i64, BOUND));
+        let back = s.spawn(|| rollback_within(&layout, &ops, NOW as i64, BOUND, &SystemClock));
         let shadow = || read_mode(&layout).is_ok_and(|m| m == Mode::Shadow);
         let flipped = wait_for("the shadow marker", shadow);
         std::thread::sleep(Duration::from_millis(400));
@@ -165,10 +167,17 @@ fn rollback_with_the_lock_held_stays_shadow_and_starts_nothing() -> TestResult {
     let root = dir.path();
     let layout = Layout::new(root, root);
     set_mode(root, "live")?;
+    sched_support::put_default_registry(root)?;
     fs::create_dir_all(root.join("inbox"))?;
     let held = PollLock::acquire(&layout.poll_lock())?;
     let ops = Starts::new(root);
-    let got = rollback_within(&layout, &ops, NOW as i64, Duration::from_millis(250));
+    let got = rollback_within(
+        &layout,
+        &ops,
+        NOW as i64,
+        Duration::from_millis(250),
+        &SystemClock,
+    );
     let err = got.err().ok_or("a held lock must fail the rollback")?;
     assert!(err.to_string().contains("supervisor not started"), "{err}");
     assert_eq!(read_mode(&layout)?, Mode::Shadow);
@@ -176,7 +185,13 @@ fn rollback_with_the_lock_held_stays_shadow_and_starts_nothing() -> TestResult {
     let log = fs::read_to_string(layout.cutover_log())?;
     assert!(log.contains("supervisor not started"), "{log}");
     drop(held);
-    rollback(&layout, &ops, NOW as i64 + 60)?;
+    rollback(
+        &layout,
+        &ops,
+        NOW as i64 + 60,
+        &layout.registry(),
+        &SystemClock,
+    )?;
     assert_eq!(ops.seen().len(), 1);
     Ok(())
 }

@@ -1,0 +1,49 @@
+{
+  "version": 3,
+  "argv": [
+    "--only",
+    "canary,http,poller,tasks_db,hooks,inbox,factory,events,ledger_spec"
+  ],
+  "stdin": "",
+  "env": {
+    "QUESTIONS_RC_KICK": "off",
+    "TZ": "UTC"
+  },
+  "files": {
+    "case.json": "{}\n",
+    "scripts/ilio.py": "def apply_block(text, project):\n    print(\"ilio stand-in: nothing applied\")\n",
+    "scripts/ledger_spec_check.py": "import sys\nsys.stdout.write('')\nsys.stderr.write('')\nsys.exit(1)\n"
+  },
+  "reads": [
+    "case.json",
+    "scripts/ilio.py",
+    "scripts/ledger_spec_check.py"
+  ],
+  "stdout": "ilio stand-in: nothing applied\ncanary: RuntimeError: datg show: datg: state.json missing; run init\nhttp: / URLError, /api/chat/threads URLError\npoller: no fleet-poll.py process\ntasks_db: unable to open database file\nhooks: not installed/executable: commit-msg, post-commit\ninbox: twin check RuntimeError: datg show: datg: state.json missing; run init\nfactory: inbox/factory-check.json missing (the poller's factory check never ran)\nevents: tasks.db events table unreadable: tasks.db missing\nledger_spec: check failed\n",
+  "stderr": "",
+  "exit": 1,
+  "writes": {},
+  "fakes": {
+    "stubs": {
+      "ps": [
+        {
+          "argv": [
+            "-axo",
+            "command"
+          ],
+          "stdout": "",
+          "stderr": "",
+          "exit": 0
+        }
+      ]
+    },
+    "calls": [
+      [
+        "ps",
+        "-axo",
+        "command"
+      ]
+    ]
+  },
+  "clock": 1795784400
+}
