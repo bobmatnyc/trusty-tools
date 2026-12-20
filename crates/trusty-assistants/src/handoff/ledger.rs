@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -326,6 +327,63 @@ impl<R: JsonlRecord> LockedJsonl<R> {
         self.records.push(record);
         Ok(())
     }
+
+    /// Replace the whole file with `keep`, still holding the lock.
+    ///
+    /// Why: #13784 — the calendar create record is bounded; dropping its
+    /// finished lines must never lose an unresolved one to a crash.
+    /// What: writes `keep` to a fresh owner-only `<file>.tmp`, syncs and locks
+    /// it, renames it over the file and syncs the directory. Until the rename
+    /// the old file is whole. A process that waited on the old file's lock
+    /// reopens the new one (`lock_file`).
+    /// Test: `super::tests::ledger_tests::a_rewrite_keeps_only_the_named_lines`,
+    /// `super::tests::ledger_tests::a_waiter_on_a_rewritten_file_reads_the_new_one`.
+    pub(crate) fn rewrite(&mut self, keep: Vec<R>) -> Result<(), HandoffError> {
+        let mut body = String::new();
+        for record in &keep {
+            let line = serde_json::to_string(record).map_err(|e| {
+                ledger_io(&self.path, std::io::Error::new(ErrorKind::InvalidData, e))
+            })?;
+            body.push_str(&line);
+            body.push('\n');
+        }
+        self.file = replace_file(&self.path, &body).map_err(|e| ledger_io(&self.path, e))?;
+        self.records = keep;
+        Ok(())
+    }
+}
+
+/// Publish `body` at `path` by rename; the returned handle holds its lock.
+fn replace_file(path: &Path, body: &str) -> std::io::Result<File> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".tmp");
+    let tmp = PathBuf::from(name);
+    // A leftover of a crashed rewrite; the caller holds the lock, so it is dead.
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    let mut file = crate::state_writer::private_mode(&mut opts)
+        .read(true)
+        .append(true)
+        .create_new(true)
+        .open(&tmp)?;
+    file.lock()?;
+    file.write_all(body.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    sync_parent(path)?;
+    Ok(file)
+}
+
+/// Sync the directory holding `path`, so a created or renamed file survives
+/// a power loss (#13784).
+pub(crate) fn sync_parent(path: &Path) -> std::io::Result<()> {
+    match path.parent() {
+        Some(dir) => File::open(dir)?.sync_all(),
+        None => Ok(()),
+    }
 }
 
 /// One instance's handoff ledger, locked for as long as this value lives.
@@ -628,19 +686,31 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
 
 /// Create the parent directory, open `path` read+append (creating it 0600 on
 /// unix, #12453), and wait for its exclusive lock.
-/// Test: `crate::ask::approval::tests::the_store_file_is_owner_only`.
+///
+/// #13784: a [`LockedJsonl::rewrite`] renames a new file over `path`, so a
+/// waiter whose locked file is no longer the one at `path` opens again.
+/// Test: `crate::ask::approval::tests::the_store_file_is_owner_only`,
+/// `super::tests::ledger_tests::a_waiter_on_a_rewritten_file_reads_the_new_one`.
 fn lock_file(path: &Path) -> std::io::Result<File> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut opts = std::fs::OpenOptions::new();
-    let file = crate::state_writer::private_mode(&mut opts)
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(path)?;
-    file.lock()?;
-    Ok(file)
+    loop {
+        let mut opts = std::fs::OpenOptions::new();
+        let file = crate::state_writer::private_mode(&mut opts)
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(path)?;
+        file.lock()?;
+        let held = file.metadata()?;
+        match std::fs::metadata(path) {
+            Ok(now) if now.dev() == held.dev() && now.ino() == held.ino() => return Ok(file),
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 fn ledger_io(path: &Path, source: std::io::Error) -> HandoffError {

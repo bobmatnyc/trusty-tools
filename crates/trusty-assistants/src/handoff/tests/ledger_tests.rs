@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::super::ledger::{LEDGER_RECORD_VERSION, NO_COMPLETION};
+use super::super::ledger::{LEDGER_RECORD_VERSION, LockedJsonl, NO_COMPLETION};
 use super::super::{HandoffError, Ledger, LedgerRecord, Outcome, Target, TmSessionUse};
 use super::home;
 
@@ -265,4 +265,66 @@ async fn a_snapshot_ignores_a_torn_tail_and_never_truncates() {
         Ledger::snapshot(&path).unwrap_err(),
         HandoffError::CorruptLedger { line: 2, .. }
     ));
+}
+
+/// #13784: a rewrite leaves exactly the kept lines, owner-only, with no
+/// temporary file, and the same handle still appends to the file at the path.
+/// Test: itself.
+#[tokio::test]
+async fn a_rewrite_keeps_only_the_named_lines() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_root, home) = home();
+    let path = Ledger::path_for(&home);
+    let mut log = LockedJsonl::<LedgerRecord>::open(&path)
+        .await
+        .expect("open");
+    for key in ["a", "b", "c"] {
+        log.append(intent(key, Target::Tc, "x")).expect("append");
+    }
+    let keep = vec![intent("b", Target::Tc, "x")];
+    log.rewrite(keep.clone()).expect("rewrite");
+    assert_eq!(log.records(), keep.as_slice());
+    log.append(intent("d", Target::Tc, "x")).expect("append");
+    drop(log);
+
+    let want = [line(&keep[0]), line(&intent("d", Target::Tc, "x"))].concat();
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), want);
+    let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let files = std::fs::read_dir(home.stores_dir()).expect("dir").count();
+    assert_eq!(files, 1, "a temporary file was left behind");
+}
+
+/// #13784: an opener that waited on the file a rewrite replaced reads, and
+/// appends to, the new file; on the old one its line would be lost.
+/// Test: itself.
+#[test]
+fn a_waiter_on_a_rewritten_file_reads_the_new_one() {
+    let (_root, home) = home();
+    let path = Ledger::path_for(&home);
+    let mut log = LockedJsonl::<LedgerRecord>::open_blocking(&path).expect("open");
+    log.append(intent("a", Target::Tc, "x")).expect("append");
+    // The waiter's handle on the file that is about to be replaced.
+    let old = std::fs::File::open(&path).expect("old handle");
+    assert!(old.try_lock().is_err(), "the store is not locked");
+
+    let (started, waiting) = std::sync::mpsc::channel();
+    let at = path.clone();
+    let waiter = std::thread::spawn(move || {
+        started.send(()).expect("started");
+        let mut log = LockedJsonl::<LedgerRecord>::open_blocking(&at).expect("reopen");
+        log.append(intent("late", Target::Tc, "x")).expect("append");
+    });
+    waiting.recv().expect("the waiter started");
+    log.rewrite(vec![intent("kept", Target::Tc, "x")])
+        .expect("rewrite");
+    drop(log);
+    waiter.join().expect("waiter");
+
+    let log = LockedJsonl::<LedgerRecord>::open_blocking(&path).expect("open");
+    let want = [
+        intent("kept", Target::Tc, "x"),
+        intent("late", Target::Tc, "x"),
+    ];
+    assert_eq!(log.records(), want);
 }
