@@ -36,7 +36,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::commands::hook_rewrite::strip_wrapper_prefix;
-use crate::commands::pm_guard_bash::{split_shell_segments, split_shell_segments_raw, tokenize};
+use crate::commands::pm_guard_bash::{
+    split_heredoc_bodies, split_shell_segments, split_shell_segments_raw, tokenize,
+};
 use crate::commands::pm_guard_secret_read::{
     NESTED_COMMAND_MARKERS, command_basename, pattern_argument_index,
 };
@@ -127,8 +129,10 @@ fn grep_tool_reaches_a_store(
 /// segment searches a tree holding a store or names a glob that can expand
 /// onto one.
 fn bash_reaches_a_store(command: &str, home: &Path, cwd: Option<&Path>) -> Option<String> {
+    // #13599: a here-document body is stdin data, not a command line.
+    let (command, _) = split_heredoc_bodies(command);
     let cwd = Cwd::new(cwd);
-    pipeline_reason(command, home, &cwd).or_else(|| segments_reason(command, home, cwd))
+    pipeline_reason(&command, home, &cwd).or_else(|| segments_reason(&command, home, cwd))
 }
 
 /// Each segment of `command` in order, carrying the directory a `cd`,
@@ -204,7 +208,7 @@ fn segment_reason(
     }
     // #13599: a command substitution's output (`cat $(find ~/.aws)`) is read
     // as operands; any word inside that reaches a store refuses.
-    if nested && let Some(reason) = substituted_store_reason(&operands, home, cwd) {
+    if nested && let Some(reason) = substituted_store_reason(segment, home, cwd) {
         return Some(reason);
     }
     search_reason(label, &search?, home, &search_cwd)
@@ -256,8 +260,9 @@ fn glob_operand_reason(operands: &[&str], home: &Path, cwd: &Cwd) -> Option<Stri
                 store_file_matching(&path.to_string_lossy(), home)
                     .map(|store| deny_reason(word, &store, home, "a glob"))
             }
-            // #13599: a glob under a `$` the guard cannot resolve.
-            _ if word.contains('$') => Some(reach_reason(
+            // #13599: a glob under a `$` the guard cannot resolve; a `${…}`
+            // operator or a `$` inside program text is no glob root.
+            _ if variable_rooted_glob(word) => Some(reach_reason(
                 word,
                 &Reach::Unresolved(UNRESOLVED_VARIABLE),
                 home,
@@ -268,33 +273,117 @@ fn glob_operand_reason(operands: &[&str], home: &Path, cwd: &Cwd) -> Option<Stri
     })
 }
 
-/// The first operand of a segment holding a command substitution whose word,
-/// with the substitution's delimiters trimmed, is at or above a store.
+/// The first word inside a segment's command substitution that is at or above
+/// a store.
 ///
-/// What: only [`Reach::Store`] refuses here; the words are the inner
-/// command's, so an unresolved one is not known to be a path. An earlier `cd`
-/// to or above a store refuses too.
+/// What: reads only the text of each `$(…)`, `<(…)`, `>(…)` and backtick span
+/// that [`substitution_bodies`] finds, so a quoted argument or program text
+/// around it is never a root. Only [`Reach::Store`] refuses here; the words
+/// are the inner command's, so an unresolved one is not known to be a path.
+/// A segment with a substitution after a `cd` to or above a store refuses too.
 /// Test: `refuses_a_command_substitution_feeding_a_reader_13599`,
 /// `refuses_a_command_substitution_after_a_cd_to_a_store_13599`,
 /// `refuses_a_quoted_command_substitution_feeding_a_reader_13599`.
-fn substituted_store_reason(operands: &[&str], home: &Path, cwd: &Cwd) -> Option<String> {
+fn substituted_store_reason(segment: &str, home: &Path, cwd: &Cwd) -> Option<String> {
     let how = "a command substitution";
+    // #13599: `${VAR}` alone marks a segment nested; it substitutes no command.
+    let bodies = substitution_bodies(segment);
+    if bodies.is_empty() {
+        return None;
+    }
     // #13599: `cd ~/.aws && cat $(ls)` reads the directory the `cd` moved to.
     if cwd.moved
         && let Some(store) = cwd.path.as_deref().and_then(|dir| store_under(dir, home))
     {
         return Some(deny_reason(".", &store, home, how));
     }
-    operands.iter().find_map(|word| {
-        // #13599: a double-quoted substitution is one word; check each inner word.
-        word.split_whitespace().find_map(|part| {
+    bodies
+        .iter()
+        .flat_map(|body| body.split_whitespace())
+        .find_map(|part| {
+            // #13599: only the substitution's own words, never an empty one,
+            // which would resolve to the working directory.
             let inner = part
+                .trim_matches(['\'', '"'])
                 .trim_start_matches(['$', '<', '>', '(', '`'])
                 .trim_end_matches([')', '`']);
+            if inner.is_empty() {
+                return None;
+            }
             let store = store_under(&resolve(inner, home, cwd.path.as_deref())?, home)?;
-            Some(deny_reason(word, &store, home, how))
+            Some(deny_reason(part, &store, home, how))
         })
-    })
+}
+
+/// The text inside each `$(…)`, `<(…)`, `>(…)` and backtick span of `text`
+/// that is not single-quoted (#13599).
+///
+/// What: a byte scan that tracks single and double quotes and `\` escapes; a
+/// paren span ends at its matching `)`, or at the end of `text` when unclosed.
+/// Nested spans stay inside their outer span's text.
+/// Test: `refuses_a_quoted_command_substitution_feeding_a_reader_13599`,
+/// `a_single_quoted_substitution_in_a_quoted_heredoc_body_allows`.
+fn substitution_bodies(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let (mut bodies, mut i) = (Vec::new(), 0);
+    let (mut single, mut double) = (false, false);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if !single => i += 1,
+            b'\'' if !double => single = !single,
+            b'"' if !single => double = !double,
+            b'`' if !single => {
+                let end = text[i + 1..].find('`').map_or(text.len(), |n| i + 1 + n);
+                bodies.push(&text[i + 1..end]);
+                i = end;
+            }
+            b'$' | b'<' | b'>' if !single && bytes.get(i + 1) == Some(&b'(') => {
+                let mut depth = 0usize;
+                let end = (i + 1..bytes.len())
+                    .find(|&j| {
+                        match bytes[j] {
+                            b'(' => depth += 1,
+                            b')' => depth -= 1,
+                            _ => {}
+                        }
+                        depth == 0
+                    })
+                    .unwrap_or(text.len());
+                bodies.push(&text[i + 2..end]);
+                i = end;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    bodies
+}
+
+/// Whether `word` is a glob rooted at a `$` expansion the guard may not
+/// resolve (#13599).
+///
+/// What: true when a `$` opens the word or a path component (`$D/*`,
+/// `~/$D/*`), the word holds no whitespace, and a glob character sits outside
+/// every `${…}`. `${OUT_DIR:-build}`, `${HOME##*/}` and awk's `{p+=$4}` are
+/// not globs rooted at a variable.
+/// Test: `pm_guard_reads_a_parameter_expansion_as_its_operand`,
+/// `pm_guard_allows_a_brace_literal_passed_as_an_argument_value`.
+fn variable_rooted_glob(word: &str) -> bool {
+    if word.contains(char::is_whitespace) || !(word.starts_with('$') || word.contains("/$")) {
+        return false;
+    }
+    let (mut depth, mut prev) = (0usize, '\0');
+    let mut glob = false;
+    for c in word.chars() {
+        match c {
+            '{' if prev == '$' || depth > 0 => depth += 1,
+            '}' if depth > 0 => depth -= 1,
+            '*' | '?' | '[' | '{' if depth == 0 => glob = true,
+            _ => {}
+        }
+        prev = c;
+    }
+    glob
 }
 
 /// A recursive search whose root reaches a store, unless its `--include`,
