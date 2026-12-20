@@ -8,27 +8,41 @@
 #   them; this mode shows the whole path on a real `ta` binary, offline.
 # What: adds one-time plans with `ta plan add`, runs `ta plan tick --json`, and
 #   reads three witnesses: the plan store, the thread files, and `ta plan list`.
-#   Five cases, each printed PASS or FAILED with its store and thread lines:
+#   Five cases, each printed PASS or FAILED with its store and thread lines
+#   (4 and 5 have two parts each):
 #     1 normal-delivery  one turn, key plan_<id>@<slot>, settled done, complete
 #     2 repeated-run     a second tick for case 1's slot posts nothing
 #     3 late-start       a plan 2 h overdue (grace is 24 h) runs once
 #     4a daemon-unreachable, 4b model-failure  settled failed with an error,
 #                        never done; two more ticks report and post nothing
-#     5 unknown-outcome  the post times out while the thread holds the turn;
+#     5a unknown-outcome turn-open  the post times out while the turn is open;
+#                        the resumed turn ends failed, as the plan says, and
 #                        the next tick makes no second turn
+#     5b unknown-outcome turn-finished  the turn ends done, its reply never
+#                        reaches the tick, and the tick dies. The slot stays
+#                        `running`; a tick inside RETRY_AFTER posts nothing, a
+#                        later one settles it under the same key with no second
+#                        model call or turn
 #   Case 1 waits for the real minute of its plan. `ta plan add` refuses a past
 #   time, so the other cases move their own `created` record's due time back.
 #   Faults, none of which needs a crate change:
 #     4a  a directory stands at the daemon's socket path
 #     4b  TCODE_MOCK_LLM=record with no record log: that mock fails every
 #         request
-#     5   TCODE_MOCK_LLM=echo-wait, and SIGSTOP to the daemon while its turn is
+#     5a  TCODE_MOCK_LLM=echo-wait, and SIGSTOP to the daemon while its turn is
 #         open, until `ta` gives up (150 s); then SIGCONT. The launcher starts
 #         this daemon itself, as --warm does: one started by the tick is
 #         orphaned when the tick exits, and the kernel sends a stopped orphan
 #         SIGHUP, which would kill it.
-#   Not driven: a post that times out after its turn is already `done`. No
-#   signal can separate the daemon's thread write from its reply.
+#     5b  a one-connection relay stands at the daemon's socket path and the
+#         daemon's own socket is renamed. The relay passes the request on and
+#         keeps the reply, which the daemon sends after it wrote the turn. Only
+#         the tick gets SIGKILL; the same daemon serves the recovery. The
+#         `fired` record is moved back past RETRY_AFTER (10 min), not waited out.
+#   Limit: 5b alone drives the replay path. In 2, 3, 4a, 4b and 5a the once
+#   plan has already settled when the extra tick runs, and a settled once plan
+#   is never claimed again, so those ticks cannot show a duplicate delivery.
+#   Not driven: `ta` itself giving up (150 s) on a turn that is already done.
 # Test: scripts/sandbox_assistants_ask_selftest.sh, the plan-tick cases.
 # shellcheck disable=SC2154  # the launcher sets SANDBOX, SBX_HOME, BIN, LOG, ...
 
@@ -37,6 +51,8 @@ PT_PASSED=0
 PT_WHY=""
 PT_PID=""
 PT_STOPPED=""
+PT_RELAY_PID=""
+PT_WARM="" # 1 while one daemon serves several ticks, so a tick expects no idle exit
 PT_WAIT_SECS="${SANDBOX_PLAN_TICK_WAIT_SECS:-200}"
 
 pt_say() { echo "sandbox_assistants_ask: plan-tick: $*"; }
@@ -81,20 +97,28 @@ pt_overdue() {
   now="$(date +%s)"
   pt_add "$1" "$(pt_utc $((now + 86400)))"
   PT_DUE=$(((now - $2) / 60 * 60))
+  pt_move_back created "$PT_DUE"
+}
+
+# pt_move_back KIND EPOCH: in plan PT_ID's `created` record set the due time,
+# or in its `fired` record the claim time, to EPOCH. The sandbox's store only.
+pt_move_back() {
   perl -MJSON::PP -MPOSIX=strftime -e '
-    my ($file, $id, $due) = @ARGV;
+    my ($file, $id, $kind, $to) = @ARGV;
     my $js = JSON::PP->new->canonical;
     open my $in, "<", $file or die "$file: $!"; my @lines = <$in>; close $in;
     for (@lines) {
       my $r = $js->decode($_);
-      next unless $r->{kind} eq "created" && $r->{id} eq $id;
-      $r->{at} = strftime("%Y-%m-%dT%H:%M:%SZ", gmtime($due - 60));
-      $r->{next_run} = strftime("%Y-%m-%dT%H:%M:%SZ", gmtime($due));
-      $r->{rule}{at} = strftime("%Y-%m-%dT%H:%M", gmtime($due));
+      next unless $r->{kind} eq $kind && $r->{id} eq $id;
+      $r->{at} = strftime("%Y-%m-%dT%H:%M:%SZ", gmtime($kind eq "created" ? $to - 60 : $to));
+      if ($kind eq "created") {
+        $r->{next_run} = strftime("%Y-%m-%dT%H:%M:%SZ", gmtime($to));
+        $r->{rule}{at} = strftime("%Y-%m-%dT%H:%M", gmtime($to));
+      }
       $_ = $js->encode($r) . "\n";
     }
     open my $out, ">", $file or die "$file: $!"; print $out @lines; close $out or die $!;
-  ' "$PT_STORE" "$PT_ID" "$PT_DUE" || die "--plan-tick: could not backdate plan $PT_ID in $PT_STORE"
+  ' "$PT_STORE" "$PT_ID" "$1" "$2" || die "--plan-tick: could not backdate plan $PT_ID in $PT_STORE"
 }
 
 # pt_start NAME MODEL: start one `ta plan tick --json` as our own child.
@@ -133,7 +157,7 @@ pt_idle() {
   idle || pt_why "a daemon did not exit idle within ${IDLE_WAIT_SECS}s after $PT_NAME"
 }
 
-pt_tick() { pt_start "$@"; pt_finish; pt_idle; }
+pt_tick() { pt_start "$@"; pt_finish; [ -n "$PT_WARM" ] || pt_idle; }
 
 # SIGCONT the daemon pt_unknown stopped. A stopped process keeps its pid.
 pt_resume() {
@@ -147,6 +171,7 @@ pt_resume() {
 pt_cleanup() {
   local pid
   if [ -n "$PT_PID" ] && is_alive "$PT_PID"; then kill -TERM "$PT_PID" 2>/dev/null || true; fi
+  if [ -n "$PT_RELAY_PID" ] && is_alive "$PT_RELAY_PID"; then kill -TERM "$PT_RELAY_PID" 2>/dev/null || true; fi
   pt_resume
   for pid in $(served_pids); do
     if is_alive "$pid" && owned_daemon "$pid"; then
@@ -264,7 +289,7 @@ pt_report() {
   PT_WHY=""
 }
 
-# Case 5: stop the daemon while the turn it runs is open, so the post times out.
+# Case 5a: stop the daemon while the turn it runs is open, so the post times out.
 pt_unknown() {
   local waited=0
   pt_overdue unknown 60
@@ -280,7 +305,7 @@ pt_unknown() {
   done
   if is_alive "$DAEMON_PID" && owned_daemon "$DAEMON_PID" && kill -STOP "$DAEMON_PID"; then
     PT_STOPPED="$DAEMON_PID"
-    pt_say "case 5: stopped daemon pid $DAEMON_PID mid-turn; waiting for ta to give up (up to ${PT_WAIT_SECS}s)"
+    pt_say "case 5a: stopped daemon pid $DAEMON_PID mid-turn; waiting for ta to give up (up to ${PT_WAIT_SECS}s)"
   else
     pt_why "fault not driven: the daemon could not be stopped"
   fi
@@ -297,12 +322,115 @@ pt_unknown() {
   stop_daemon
   pt_idle
   pt_failed_once unknown-tick1
+  # #12836: the plan can say failed over a turn that ended done; check the turn.
+  pt_want "the resumed turn's settled state" "$(pt_fact turn_states)" failed
   case "$(pt_fact result_error)" in "no reply within "*) ;; *) pt_why "the post did not time out" ;; esac
   pt_quiet unknown-tick2 echo
   pt_facts
   pt_want "threads after the next tick" "$(pt_fact threads)" 1
   pt_want "turns after the next tick" "$(pt_fact turns)" 1
   pt_want "the thread key" "$(pt_fact thread_keys)" "plan_$PT_ID@$PT_DUE"
+}
+
+# pt_requests PATTERN: model log lines so far that match PATTERN.
+pt_requests() { if [ -f "$PT_MODEL_LOG" ]; then grep -c "$1" "$PT_MODEL_LOG" || true; else echo 0; fi; }
+
+# pt_calls: model calls logged so far. One call is one run of the mock for one
+# turn: its fixed script makes 3 requests, numbered from 0 in each run.
+pt_calls() { pt_requests '"call":0[,}]'; }
+
+# pt_relay_start: move the daemon's socket aside and stand a test-only relay at
+# its path. The relay serves one connection: it passes the request line on,
+# writes the reply line to PT_HELD, and sends the client nothing.
+pt_relay_start() {
+  local waited=0
+  PT_HELD="$PT_OUT/held-reply"
+  PT_REAL="$DATA/pt.sock"
+  mv "$SOCKET" "$PT_REAL" || pt_why "fault not driven: $SOCKET could not be moved aside"
+  perl -MIO::Socket::UNIX -e '
+    my ($listen, $daemon, $held) = @ARGV;
+    umask 0177;
+    alarm 120;
+    my $l = IO::Socket::UNIX->new(Local => $listen, Listen => 1) or die "$listen: $!";
+    my $client = $l->accept or die "accept: $!";
+    my $up = IO::Socket::UNIX->new(Peer => $daemon) or die "$daemon: $!";
+    my $ask = <$client>; print $up $ask;
+    my $reply = <$up>; defined $reply or die "the daemon sent no reply";
+    open my $f, ">", $held or die "$held: $!"; print $f $reply; close $f or die $!;
+    sleep 1 while 1;
+  ' "$SOCKET" "$PT_REAL" "$PT_HELD" 3>&- </dev/null > /dev/null 2> "$PT_OUT/relay.err" &
+  PT_RELAY_PID=$!
+  while [ "$waited" -lt 100 ] && [ ! -S "$SOCKET" ] && is_alive "$PT_RELAY_PID"; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  [ -S "$SOCKET" ] || pt_why "fault not driven: no relay at $SOCKET; see $PT_OUT/relay.err"
+}
+
+# pt_relay_stop: end the relay and put the daemon's own socket back.
+pt_relay_stop() {
+  kill -TERM "$PT_RELAY_PID" 2>/dev/null || pt_why "the relay ended early; see $PT_OUT/relay.err"
+  wait "$PT_RELAY_PID" 2>/dev/null || true
+  PT_RELAY_PID=""
+  rm -f "$SOCKET"
+  mv "$PT_REAL" "$SOCKET" || pt_why "could not restore $SOCKET"
+}
+
+# Case 5b: the turn is done, its reply is held back, and only the tick dies.
+pt_unreceived() {
+  local waited=0 rc=0 calls requests daemons key turn
+  pt_overdue unreceived 1200
+  key="plan_$PT_ID@$PT_DUE"
+  calls="$(pt_calls)"
+  daemons="$(served_pids | grep -c '' || true)"
+  pt_env echo
+  ENV_WORDS=("${PT_ENV[@]}")
+  start_daemon
+  pt_relay_start
+  pt_start unreceived-tick1 echo
+  while [ "$waited" -lt 600 ] && is_alive "$PT_PID" && [ ! -s "$PT_HELD" ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  [ -s "$PT_HELD" ] || pt_why "fault not driven: no finished reply was held back; see $PT_OUT/relay.err"
+  # Our own unreaped child, so its pid cannot have been reused.
+  kill -KILL "$PT_PID" 2>/dev/null || true
+  wait "$PT_PID" 2>/dev/null || rc=$?
+  pt_want "the stopped tick's exit status" "$rc" 137
+  pt_say "case 5b: killed tick pid $PT_PID with the finished reply held back"
+  PT_PID=""
+  pt_relay_stop
+  pt_facts
+  pt_want "claims before recovery" "$(pt_fact claims)" 1
+  pt_want "the turn state before recovery" "$(pt_fact turn_states)" "done"
+  pt_want "the recorded result before recovery" "$(pt_fact results)" ""
+  pt_want "the plan's last_state before recovery" "$(pt_fact last_state)" running
+  pt_want "model calls before recovery" "$(($(pt_calls) - calls))" 1
+  turn="$(pt_fact turn_detail)"
+  requests="$(pt_requests '')"
+
+  PT_WARM=1
+  pt_quiet unreceived-tick2 echo
+  pt_move_back fired $(($(date +%s) - 660))
+  pt_tick unreceived-tick3 echo
+  pt_facts
+  pt_want "the state tick unreceived-tick3 reported" "$(pt_reported unreceived-tick3)" "done"
+  pt_want "the claim and its replay" "$(pt_fact claim_keys)" "$key,$key"
+  pt_want "model calls" "$(($(pt_calls) - calls))" 1
+  pt_want "model requests the recovery made" "$(($(pt_requests '') - requests))" 0
+  pt_want "threads" "$(pt_fact threads)" 1
+  pt_want "the thread key" "$(pt_fact thread_keys)" "$key"
+  pt_want "turns" "$(pt_fact turns)" 1
+  pt_want "the turn after recovery" "$(pt_fact turn_detail)" "$turn"
+  pt_want "the recorded result" "$(pt_fact results)" "done"
+  pt_want "the plan's last_state" "$(pt_fact last_state)" "done"
+  pt_want "the plan state" "$(pt_fact plan_state)" complete
+  pt_quiet unreceived-tick4 echo
+  pt_want "daemons that served the case" "$(($(served_pids | grep -c '' || true) - daemons))" 1
+  PT_WARM=""
+  stop_daemon
+  pt_idle
+  pt_say "case 5b: model calls=$(($(pt_calls) - calls)), recovery requests=$(($(pt_requests '') - requests)), key=$key"
 }
 
 # run_plan_tick: every case, then one summary line; 1 when any case failed.
@@ -364,7 +492,10 @@ run_plan_tick() {
   pt_report "4b failed-delivery model-failure"
 
   pt_unknown
-  pt_report "5 unknown-outcome"
+  pt_report "5a unknown-outcome turn-open"
+
+  pt_unreceived
+  pt_report "5b unknown-outcome turn-finished"
 
   if [ -n "$PT_FAILED" ]; then
     pt_say "$PT_PASSED passed, FAILED:$PT_FAILED (ticks kept in $PT_OUT)"

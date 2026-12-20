@@ -41,9 +41,11 @@
 #                default run keeps <dir>/no-memory-daemon.sock (See #12453 R2)
 #     plan-tick  `--plan-tick` with a correct stub passes every case and exits
 #                0, forwards only the allowlisted names, never a provider key,
-#                and leaves no daemon; each stub defect (a re-post, a failure
-#                recorded as done, a failure reported again) is FAILED with
-#                evidence and exit 1; bad flag mixes refuse (#12836)
+#                and leaves no daemon; each stub defect (a wrong thread key,
+#                no thread turn, a re-post, a failure recorded as done, a
+#                failure reported again, a resumed turn that ends done, a
+#                replay with a second model call or turn) is FAILED with its
+#                reason, evidence and exit 1; bad flag mixes refuse (#12836)
 #
 # Usage: ./scripts/sandbox_assistants_ask_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -430,6 +432,7 @@ mkdir -p "$WORK/pt"
 cat > "$PTSTUB" <<'STUB'
 #!/usr/bin/env perl
 use strict; use warnings; use JSON::PP; use POSIX qw(strftime); use File::Path qw(make_path);
+use IO::Socket::UNIX;
 my $js = JSON::PP->new->canonical;
 my $top = "$ENV{HOME}/..";
 my ($homes) = glob("$ENV{HOME}/trusty-agents/*");
@@ -443,12 +446,30 @@ sub put { my ($m, $p, $t) = @_; open my $f, $m, $p or die "$p: $!"; print $f $t;
 sub iso { strftime("%Y-%m-%dT%H:%M:%SZ", gmtime($_[0])) }
 sub rec { put(">>", $store, $js->encode({ v => 1, @_ }) . "\n") }
 my $bug = slurp("$top/bug"); chomp $bug;
+# One turn under a key; a key whose turn is done answers from its file.
+sub answer {
+  my ($id, $key) = @_;
+  my $f = "$threads/$id.json";
+  my $old = -f $f ? $js->decode(slurp($f)) : undef;
+  return "ok" if $old && $bug !~ /^replay-/;
+  # Like the real mock: several requests, numbered from 0 in each model call.
+  put(">>", $ENV{TCODE_MOCK_LLM_RECORD_LOG}, qq({"call":0,"tools":[]}\n{"call":1,"tools":[]}\n)) unless $old && $bug eq "replay-turn";
+  return "ok" if $old && $bug eq "replay-call";
+  my @turns = ($old ? @{ $old->{turns} } : (), { at => "t", state => "done", reply => "ok" });
+  $key =~ s/\d$/x/ if $bug eq "wrong-key";
+  put(">", $f, $js->encode({ key => $key, turns => \@turns })) unless $bug eq "no-turn";
+  return "ok";
+}
 if ($ARGV[0] eq "ask-daemon") {
   $SIG{TERM} = sub { unlink $sock; put(">>", $log, "ask daemon `$id`: pid $$ exited (signalled)\n"); exit 0 };
-  put(">", $sock, "");
+  my $l = IO::Socket::UNIX->new(Local => $sock, Listen => 5) or die "$sock: $!";
   put(">>", $log, "ask daemon `$id`: serving $sock as pid $$\n");
   $| = 1; print "ready\n";
-  sleep 1 while 1;
+  while (1) {
+    my $c = $l->accept or next;
+    my $ask = <$c>; next unless defined $ask;
+    chomp $ask; print $c answer(split / /, $ask), "\n";
+  }
 }
 my %plan; my @order;
 for (split /\n/, slurp($store)) {
@@ -456,7 +477,7 @@ for (split /\n/, slurp($store)) {
   if ($r->{kind} eq "created") {
     $plan{ $r->{id} } = { %$r, state => "active", misses => 0 }; push @order, $r->{id};
   } elsif ($r->{kind} eq "fired") {
-    @{ $plan{ $r->{id} } }{qw(state next_run last_state key)} = ("complete", undef, "running", $r->{key});
+    @{ $plan{ $r->{id} } }{qw(state next_run last_state key slot fired_at)} = ("complete", undef, "running", @$r{qw(key slot at)});
   } else { @{ $plan{ $r->{id} } }{qw(last_state last_error)} = @$r{qw(state error)} }
 }
 my $verb = $ARGV[1];
@@ -472,7 +493,9 @@ if ($verb eq "add") {
   put(">>", "$top/tick.argv", "@ARGV\n");
   my @runs;
   for my $p (map { $plan{$_} } @order) {
-    if ($p->{state} ne "active") {
+    # A slot claimed over 10 min ago and never settled is replayed.
+    my $replay = ($p->{last_state} // "") eq "running" && $p->{fired_at} lt iso(time - 600);
+    if ($p->{state} ne "active" && !$replay) {
       my $f = "$threads/$p->{id}.json";
       if ($bug eq "repost" && $p->{last_state} eq "done") {
         my $t = $js->decode(slurp($f)); push @{ $t->{turns} }, $t->{turns}[0]; put(">", $f, $js->encode($t));
@@ -480,20 +503,26 @@ if ($verb eq "add") {
       push @runs, { id => $p->{id}, state => "failed" } if $bug eq "renotify" && $p->{last_state} eq "failed";
       next;
     }
-    next if $p->{next_run} gt iso(time);
-    my ($y, $mo, $d, $h, $mi) = $p->{next_run} =~ /(\d+)/g;
+    my $slot = $replay ? $p->{slot} : $p->{next_run};
+    next if $slot gt iso(time);
+    my ($y, $mo, $d, $h, $mi) = $slot =~ /(\d+)/g;
     require Time::Local;
     my $key = "plan_$p->{id}\@" . Time::Local::timegm(0, $mi, $h, $d, $mo - 1, $y);
-    rec(kind => "fired", id => $p->{id}, slot => $p->{next_run}, key => $key, next_run => undef);
+    rec(kind => "fired", id => $p->{id}, at => iso(time), slot => $slot, key => $key, next_run => undef);
     my $turn = sub { put(">", "$threads/$p->{id}.json", $js->encode({ key => $key, turns => [{ at => "t", @_ }] })) };
     my $error;
     if (-d $sock) { $error = "the socket path is a directory" }
     elsif ($ENV{TCODE_MOCK_LLM} eq "echo-wait") {
       $turn->(state => "open");
       sleep 2;
-      $error = "no reply within 2 s"; $turn->(state => "failed", error => "hung up");
+      $error = "no reply within 2 s";
+      $turn->($bug eq "resumed-done" ? (state => "done", reply => "late") : (state => "failed", error => "hung up"));
+    } elsif (-S $sock) {
+      my $c = IO::Socket::UNIX->new(Peer => $sock) or die "$sock: $!";
+      print $c "$p->{id} $key\n";
+      $error = "hung up" unless defined <$c>;
     } elsif (!$ENV{TCODE_MOCK_LLM_RECORD_LOG}) { $error = "model"; $turn->(state => "failed", error => $error) }
-    else { $turn->(state => "done", reply => "ok"); put(">>", $ENV{TCODE_MOCK_LLM_RECORD_LOG}, "{}\n") }
+    else { answer($p->{id}, $key) }
     my $state = $error && $bug ne "failed-as-done" ? "failed" : "done";
     rec(kind => "settled", id => $p->{id}, state => $state, $error ? (error => $error) : ());
     push @runs, { id => $p->{id}, state => $state };
@@ -512,8 +541,10 @@ OR_KEY=sk-or-fake OR_URL=http://or.invalid/v1 USAGE_LOG="$WORK/pt-usage.jsonl"
 plan_tick p1 none
 OR_KEY="" OR_URL="" USAGE_LOG=""
 [ "$RC" -eq 0 ] || fail "plan-tick: a correct stub exit $RC: $(cat "$WORK/p1.out")"
-[ "$(grep -cE 'plan-tick: case (1|2|3|4a|4b|5) .*: PASS$' "$WORK/p1.out")" = 6 ] || fail "plan-tick: want 6 PASS lines"
-grep -q 'stopped daemon pid [0-9]* mid-turn' "$WORK/p1.out" || fail "plan-tick: case 5 stopped no daemon"
+[ "$(grep -cE 'plan-tick: case (1|2|3|4a|4b|5a|5b) .*: PASS$' "$WORK/p1.out")" = 7 ] || fail "plan-tick: want 7 PASS lines"
+grep -q 'stopped daemon pid [0-9]* mid-turn' "$WORK/p1.out" || fail "plan-tick: case 5a stopped no daemon"
+grep -q 'killed tick pid [0-9]* with the finished reply held back' "$WORK/p1.out" || fail "plan-tick: case 5b killed no tick"
+grep -q 'case 5b: model calls=1, recovery requests=0, ' "$WORK/p1.out" || fail "plan-tick: case 5b did not count one model call"
 want="HOME PATH TCODE_MOCK_LLM TCODE_MOCK_LLM_RECORD_LOG TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_SOCKET TRUSTY_SANDBOX "
 names="$(sed 's/=.*//' "$WORK/p1/tick.env" | grep -vxE 'PWD|SHLVL|_|OLDPWD|__CF_USER_TEXT_ENCODING|VERSIONER_PERL_.*' | sort -u | tr '\n' ' ')"
 [ "$names" = "$want" ] || fail "plan-tick: the ticks saw [$names], want [$want]"
@@ -523,18 +554,25 @@ sbx_home="$WORK/p1/home"
 grep -qE 'ghp_fake|xoxb-fake|sk-or-fake|or\.invalid' "$WORK/p1/tick.env" "$WORK/p1.out" && fail "plan-tick: a caller secret leaked"
 pid="$(sed -n 's/.*stopped daemon pid \([0-9]*\) mid-turn.*/\1/p' "$WORK/p1.out")"
 if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then fail "plan-tick: daemon pid $pid outlived the mode"; fi
-# plan_tick_fails NAME BUG CASE: BUG makes CASE FAILED, with evidence, exit 1.
+# plan_tick_fails NAME BUG CASE WHY: BUG makes CASE FAILED for the reason WHY,
+# with evidence, exit 1.
 plan_tick_fails() {
   plan_tick "$1" "$2"
   [ "$RC" -eq 1 ] || fail "plan-tick: defect $2 exit $RC, want 1"
   grep -qF "plan-tick: case $3: FAILED" "$WORK/$1.out" || fail "plan-tick: defect $2 left case $3 unfailed: $(cat "$WORK/$1.out")"
+  grep -A20 -F "case $3: FAILED" "$WORK/$1.out" | sed -n '2,/^    store: /p' | grep -qF "    why: $4" || fail "plan-tick: defect $2 did not fail case $3 for [$4]: $(cat "$WORK/$1.out")"
   grep -A20 -F "case $3: FAILED" "$WORK/$1.out" | grep -q '^    store: .*"kind":"settled"' || fail "plan-tick: defect $2 shows no store line"
   grep -A20 -F "case $3: FAILED" "$WORK/$1.out" | grep -q '^    thread: ' || fail "plan-tick: defect $2 shows no thread line"
   grep -q 'plan-tick: [0-9]* passed, FAILED:' "$WORK/$1.out" || fail "plan-tick: defect $2 has no failing summary"
 }
-plan_tick_fails p2 repost "2 repeated-run"
-plan_tick_fails p3 failed-as-done "4a failed-delivery daemon-unreachable"
-plan_tick_fails p4 renotify "4b failed-delivery model-failure"
+plan_tick_fails p2 repost "2 repeated-run" "tick normal-tick2 changed the store, a thread or the model log"
+plan_tick_fails p3 failed-as-done "4a failed-delivery daemon-unreachable" "the recorded result is [done], want [failed]"
+plan_tick_fails p4 renotify "4b failed-delivery model-failure" "the runs tick model-tick2 reported for the plan is [failed"
+plan_tick_fails p6 wrong-key "1 normal-delivery" "the thread key is [plan_"
+plan_tick_fails p7 no-turn "3 late-start" "turns is [0], want [1]"
+plan_tick_fails p8 resumed-done "5a unknown-outcome turn-open" "the resumed turn's settled state is [done], want [failed]"
+plan_tick_fails p9 replay-call "5b unknown-outcome turn-finished" "model calls is [2], want [1]"
+plan_tick_fails p10 replay-turn "5b unknown-outcome turn-finished" "turns is [2], want [1]"
 # p1's store exists now; a second run there would count old records.
 plan_tick p1 none
 { [ "$RC" -eq 1 ] && grep -q 'needs a new instance' "$WORK/p1.out"; } || fail "plan-tick: a used instance exit $RC, want 1"
