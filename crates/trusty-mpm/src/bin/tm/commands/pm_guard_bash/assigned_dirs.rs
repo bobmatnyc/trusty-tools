@@ -11,6 +11,7 @@
 //! [`Assigned::reads_all`] finds a value the guard does not read.
 //! Test: `pm_guard_trust_anchor_work_dir_tests.rs`
 //! (`a_program_directory_is_judged_by_all_its_values_followup`,
+//! `a_program_directory_with_a_fallback_is_judged_by_all_its_values_followup`,
 //! `an_ordinary_write_in_many_directories_stays_allowed_followup`).
 
 use std::collections::BTreeSet;
@@ -69,6 +70,11 @@ impl Assigned {
                 let Some((names, default)) = self.expanded(&word[at..]) else {
                     return false;
                 };
+                // Where nothing is assigned, the inherited value is not in the
+                // readings: they hold the default word alone.
+                if default.is_some() && names.iter().any(|name| !self.kinds.contains_key(*name)) {
+                    return false;
+                }
                 words.extend(default.map(str::to_owned));
                 for name in names {
                     if !seen.insert(name.to_owned()) {

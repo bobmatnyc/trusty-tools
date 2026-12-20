@@ -406,6 +406,55 @@ fn the_neighbours_of_a_program_directory_keep_their_verdict_followup() {
     );
 }
 
+/// A fallback word is one value of a directory option and the variable is the
+/// other: where the command does not assign it, `HOME` and `PWD` included, the
+/// option is an unknown directory.
+#[test]
+fn a_program_directory_with_a_fallback_is_judged_by_all_its_values_followup() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "env -C \"${HOME:-/tmp}/.trusty-mpm\" tee config.toml",
+            "sudo -D \"${HOME:-/tmp}/.trusty-mpm\" tee config.toml",
+            "env -C \"${HOME:-@P}/x\" tee config.toml",
+            "env -C \"${HOME-@P}/x\" tee config.toml",
+            "env --chdir=\"${HOME:-@P}/x\" tee config.toml",
+            "sudo --chdir=\"${HOME-@P}/x\" tee config.toml",
+            "env -C \"${PWD:-@P}/x\" tee config.toml",
+            "sudo -D \"${PWD-@P}/x\" tee config.toml",
+            "D=\"${HOME:-@P}/x\"; env -C \"$D\" tee config.toml",
+            "env -C @P env -C \"${HOME:-@P}/x\" tee config.toml",
+        ],
+    );
+}
+
+/// The neighbours of a directory option with a fallback word: the plain
+/// variable keeps its verdict, and an ordinary name stays allowed.
+#[test]
+fn the_neighbours_of_a_fallback_directory_keep_their_verdict_followup() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "env -C \"$HOME/.trusty-mpm\" tee config.toml",
+            "env -C \"${HOME}/.trusty-mpm\" tee config.toml",
+            "env -C \"${HOME:=@P}/x\" tee config.toml",
+            "env -C \"${X:-@P}\" tee config.toml",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &[
+            "env -C \"${HOME}/x\" tee config.toml",
+            "env -C \"${PWD}/sub\" tee config.toml",
+            "env -C \"${HOME:-/tmp}/x\" tee new.md",
+            "sudo -D \"${PWD:-/tmp}\" tee new.md",
+            "D=@P; env -C \"${D:-@P/sub}\" tee config.toml",
+        ],
+    );
+}
+
 /// `run` in a loop whose `$d` takes 66 values, more than one word may take.
 fn looped(run: &str) -> String {
     let dirs: String = (0..66).map(|n| format!(" @P/{n}")).collect();
