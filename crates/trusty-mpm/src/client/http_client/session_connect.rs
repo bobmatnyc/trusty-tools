@@ -195,7 +195,8 @@ impl DaemonClient {
     /// `the_tui_connect_launches_on_the_workspace_server_10101`,
     /// `a_live_legacy_record_refuses_the_launch_10101`,
     /// `the_tui_resumes_a_stopped_holder_10101`,
-    /// `a_sandboxed_connect_writes_nothing_under_the_real_home_13351`.
+    /// `a_sandboxed_connect_writes_nothing_under_the_real_home_13351`,
+    /// `a_connect_with_an_unknown_sandbox_dir_refuses_before_any_write_13351`.
     pub async fn connect_session(&self, workdir: &str) -> anyhow::Result<String> {
         // #8405: the operator's config decides the renderer (see `client_claude_spec`).
         let config_root = crate::core::alt_screen::operator_config_root();
@@ -369,19 +370,34 @@ impl DaemonClient {
     /// directory under the pinned home (#8545) or the process home; the error
     /// names the session and the step that failed. #11270: an Architect it
     /// could not bind is killed and is an error
-    /// ([`crate::runtime::architect_bind::require_bound`]).
-    /// Test: `a_tui_architect_left_unbound_is_killed_and_errors_11270`.
+    /// ([`crate::runtime::architect_bind::require_bound`]). #13351: in a
+    /// sandbox the spec and the binding root sit under `<sandbox>/home`; an
+    /// unknown sandbox dir is an error before any write.
+    /// Test: `a_tui_architect_left_unbound_is_killed_and_errors_11270`,
+    /// `a_sandboxed_launch_spec_lands_under_the_sandbox_home_13351`.
     pub(crate) fn send_client_spec(
         &self,
         server: Option<&str>,
         session: &str,
         spec: &crate::runtime::launch_spec::LaunchSpec,
     ) -> anyhow::Result<()> {
-        let home = self.home.clone().or_else(dirs::home_dir);
+        // #13351: the sandbox home in a sandbox, as `launch_session` and
+        // `connect_session` use; an unknown sandbox dir refuses before the write.
+        let home = self
+            .scope()
+            .launch_home(self.home.clone())
+            .map_err(|why| {
+                anyhow::anyhow!(
+                    "tmux session {session} created but its launch spec was not written: \
+                     the sandbox dir is unknown ({why})"
+                )
+            })?
+            .or_else(dirs::home_dir);
         let spec_dir = crate::runtime::cli_launch::spec_dir(home.as_deref()).ok_or_else(|| {
             anyhow::anyhow!("tmux session {session} created but no home holds its launch spec")
         })?;
         // #11270: the grant and the record live under the same home.
+        // #13351: so in a sandbox the binding root is the sandbox home's too.
         let root = home
             .filter(|home| home.is_absolute())
             // #11821 P3: under the configured config dir.

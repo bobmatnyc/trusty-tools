@@ -362,8 +362,11 @@ async fn a_sandboxed_launch_deploys_nothing_under_the_real_home_13351() {
 /// `<sandbox>/home`, so the whole real home is byte-identical afterwards.
 ///
 /// What: the same pinned real home and sandbox scope as the `/launch` test;
-/// `/connect` runs no prep, so the only home write is the `--settings` body
-/// `client_prompt_spec` provisions. Red on 4b75ca52c7: `connect_session`
+/// `/connect` runs no prep. It writes two things under a home: the
+/// `--settings` body `client_prompt_spec` provisions, and, once tmux created
+/// the session, the launch spec `send_client_spec` writes. The stub refuses
+/// the registration, so this test covers the body only; the launch spec is
+/// `a_sandboxed_launch_spec_lands_under_the_sandbox_home_13351`. Red on 4b75ca52c7: `connect_session`
 /// passed the pinned real home, so the body landed in that home's
 /// session-settings dir and the snapshot gained a file.
 /// Test: itself.
@@ -396,6 +399,132 @@ async fn a_sandboxed_connect_writes_nothing_under_the_real_home_13351() {
         .crate_config_root()
         .join(crate::core::launch_policy::carrier::SESSION_SETTINGS_DIR);
     assert!(ours.exists(), "no settings body under {}", ours.display());
+}
+
+/// A fake `tmux` that logs every argv to `argv.log` and exits 0, both inside
+/// the returned temp dir (#13351).
+fn logging_tmux_13351() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let log = bin_dir.path().join("argv.log");
+    let tmux = bin_dir.path().join("fake-tmux");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+        log.display()
+    );
+    // See #10248
+    trusty_common::exec_stub::write_executable(&tmux, script).unwrap();
+    (bin_dir, tmux, log)
+}
+
+/// #13351: the launch spec a sandboxed TUI `/launch` or `/connect` writes
+/// once tmux created the session lands under `<sandbox>/home`, so the whole
+/// real home is byte-identical; an unknown sandbox dir writes nothing and
+/// types nothing.
+///
+/// What: `send_client_spec` for a PM spec with a fake tmux that succeeds, so
+/// the spec is written, the line typed and the call answers `Ok`. Red on
+/// 35eef42ec4: `send_client_spec` took the pinned real home, so the spec
+/// landed in that home's `launch-specs` dir and the snapshot gained a file.
+/// Test: itself.
+#[serial_test::serial]
+#[tokio::test]
+async fn a_sandboxed_launch_spec_lands_under_the_sandbox_home_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let (_bin_dir, tmux, log) = logging_tmux_13351();
+    let home = crate::test_support::hermetic_temp_dir();
+    let live = seed_live_home_13351(home.path());
+    let before = tree_bytes_13351(home.path());
+    let sandbox = crate::test_support::hermetic_temp_dir();
+    let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
+    let scope = SandboxScope::Root(sandbox.clone());
+    let sandbox_home = scope.launch_home(None).unwrap().expect("a sandbox home");
+    let spec = crate::runtime::launch_spec::LaunchSpec {
+        session_id: String::new(),
+        launch_id: String::new(),
+        cwd: sandbox.clone(),
+        program: "claude".to_owned(),
+        args: Vec::new(),
+        env_unset: Vec::new(),
+        env_set: Vec::new(),
+    };
+    let client_in = |scope: SandboxScope| {
+        DaemonClient::new("http://127.0.0.1:1")
+            .with_home(home.path())
+            .with_claude_config_dir(&live)
+            .with_sandbox_scope(scope)
+    };
+
+    let client = client_in(scope);
+    crate::core::tmux::with_tmux_binary(tmux.clone(), async {
+        client.send_client_spec(None, "tm-sbx-13351", &spec)
+    })
+    .await
+    .expect("the fake tmux accepts the launch");
+    assert!(
+        std::fs::read_to_string(&log).unwrap().contains("send-keys"),
+        "the launch line was typed"
+    );
+    assert_eq!(
+        tree_bytes_13351(home.path()),
+        before,
+        "the real home changed"
+    );
+    let ours = crate::runtime::cli_launch::spec_dir(Some(&sandbox_home)).expect("a spec dir");
+    assert!(
+        std::fs::read_dir(&ours).is_ok_and(|mut d| d.next().is_some()),
+        "no launch spec under {}",
+        ours.display()
+    );
+
+    std::fs::remove_file(&log).unwrap();
+    let client = client_in(SandboxScope::Unresolved("no data dir".to_owned()));
+    let err = crate::core::tmux::with_tmux_binary(tmux, async {
+        client.send_client_spec(None, "tm-sbx-13351", &spec)
+    })
+    .await
+    .expect_err("an unknown sandbox dir refuses the launch spec");
+    assert!(err.to_string().contains("sandbox dir is unknown"), "{err}");
+    assert!(!log.exists(), "tmux ran for a refused launch spec");
+    assert_eq!(tree_bytes_13351(home.path()), before);
+}
+
+/// #13351: a TUI `/connect` with an unknown sandbox dir refuses before any
+/// write: no prompt-spec body, no daemon call, no tmux call, and the whole
+/// real home byte-identical.
+///
+/// What: `connect_session` under [`crate::core::launch_home::SandboxScope::Unresolved`]
+/// with a pinned real home and a logging fake tmux, against a daemon URL
+/// nothing listens on. Coverage for the refusal at the top of
+/// `connect_session`; red if that refusal falls back to the pinned home,
+/// since the `--settings` body then lands in the real home.
+/// Test: itself.
+#[tokio::test]
+async fn a_connect_with_an_unknown_sandbox_dir_refuses_before_any_write_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let (_bin_dir, tmux, log) = logging_tmux_13351();
+    let home = crate::test_support::hermetic_temp_dir();
+    let live = seed_live_home_13351(home.path());
+    let before = tree_bytes_13351(home.path());
+    let project = crate::test_support::hermetic_temp_dir();
+    let workdir = project.path().to_string_lossy().into_owned();
+    let client = DaemonClient::new("http://127.0.0.1:1")
+        .with_home(home.path())
+        .with_claude_config_dir(&live)
+        .with_sandbox_scope(SandboxScope::Unresolved("no data dir".to_owned()));
+
+    let result = crate::core::tmux::with_tmux_binary(tmux, client.connect_session(&workdir));
+    let err = result
+        .await
+        .expect_err("an unknown sandbox dir refuses the connect");
+    let text = err.to_string();
+    assert!(text.contains("refusing to connect"), "{text}");
+    assert!(text.contains("sandbox dir is unknown"), "{text}");
+    assert!(!log.exists(), "tmux ran for a refused connect");
+    assert_eq!(
+        tree_bytes_13351(home.path()),
+        before,
+        "the real home changed"
+    );
 }
 
 /// A stub daemon answering the launch's `/health`, name-rule and register calls.
