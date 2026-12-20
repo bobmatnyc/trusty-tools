@@ -77,7 +77,7 @@ pub static GUARD_FAILURE: GuardPolicy = policy(
 pub static UNCLASSIFIABLE_COMMAND: GuardPolicy = policy(
     "GP-004",
     "unclassifiable-command",
-    "A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes), or that takes more work or time to read than one call may spend, is denied.",
+    "A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes), or that takes more work to read than one call may spend, is denied, and so is one whose counted text reading runs at the 8 s deadline and took at least half of that time.",
     "#6660, #9001",
     ALL,
     true,
