@@ -5,7 +5,10 @@ use std::{path::Path, time::Duration};
 use trusty_common::search_rpc;
 
 pub(crate) mod at_start;
+mod load;
 mod repair;
+
+use load::Registration;
 
 /// #10740: the OKG binding admits every concept path except these trees
 /// (SPEC-OKF-01 §5.3.1 rule 1, D3). Literal entries, so the §5.3.1 rule 4
@@ -26,8 +29,9 @@ pub(crate) fn matches(root: &Path, value: &Value) -> bool {
         .is_some_and(|(a, b)| a == b)
 }
 
-/// Whether the own index is registered; an error when its root is another's.
-async fn registered(socket: &Path, store: &ProtectedStore) -> anyhow::Result<bool> {
+/// How the own index is registered; an error when its root is another's.
+/// Test: `a_parked_index_with_a_foreign_root_is_never_loaded`.
+async fn registered(socket: &Path, store: &ProtectedStore) -> anyhow::Result<Registration> {
     let indexes = call(
         socket,
         search_rpc::METHOD_INDEXES_LIST,
@@ -39,23 +43,26 @@ async fn registered(socket: &Path, store: &ProtectedStore) -> anyhow::Result<boo
         .and_then(Value::as_array)
         .or_else(|| indexes.as_array())
         .ok_or_else(|| anyhow::anyhow!("Search returned an invalid index catalogue"))?;
-    let existing = list.iter().find(|v| {
+    let own = |v: &&Value| {
         v.get("id")
             .or_else(|| v.get("index_id"))
             .and_then(Value::as_str)
             == Some(store.index_id.as_str())
-    });
-    if let Some(existing) = existing {
-        anyhow::ensure!(
-            matches(&store.root, existing),
-            "Protected index is registered to another root; no changes were made"
-        );
-    }
-    Ok(existing.is_some())
-}
-
-fn unregistered(store: &ProtectedStore) -> Value {
-    json!({"connected":false,"index_id":store.index_id,"reason":"Protected OKG has not been registered with trusty-search"})
+    };
+    // #13766: search lists an index that is not in memory apart (#8727).
+    let parked = indexes.get("parked").and_then(Value::as_array);
+    let (existing, how) = if let Some(row) = list.iter().find(own) {
+        (row, Registration::Loaded)
+    } else if let Some(row) = parked.and_then(|rows| rows.iter().find(own)) {
+        (row, Registration::Parked)
+    } else {
+        return Ok(Registration::Absent);
+    };
+    anyhow::ensure!(
+        matches(&store.root, existing),
+        "Protected index is registered to another root; no changes were made"
+    );
+    Ok(how)
 }
 
 async fn index_status(socket: &Path, store: &ProtectedStore) -> anyhow::Result<Value> {
@@ -98,22 +105,37 @@ pub(super) async fn status(socket: Option<&Path>, store: &ProtectedStore, create
 /// Why: the binding decides which bundle paths trusty-search admits (#10740).
 /// What: creates the index with [`OKG_EXCLUDE_GLOBS`] and no allowlist, or
 /// reconciles an existing `assistant-okg-` binding to carry them and to drop
-/// the allowlist an older `ta` wrote (#13766).
+/// the allowlist an older `ta` wrote (#13766). A parked index is loaded first,
+/// with one query; a new one over documents gets its first reindex.
 /// Test: `new_okg_binding_admits_every_concept_and_no_bookkeeping`,
 /// `existing_okg_binding_gains_exclusions_and_drops_indexed_bookkeeping`,
 /// `failed_bookkeeping_removal_is_retried_on_the_next_bind`,
 /// `config_set_purge_error_fails_the_bind`,
-/// `bind_clears_the_legacy_include_paths_and_reindexes_once`.
+/// `bind_clears_the_legacy_include_paths_and_reindexes_once`,
+/// `a_bind_loads_and_corrects_a_parked_legacy_index`,
+/// `a_new_index_over_documents_is_filled_by_one_reindex`.
 pub(super) async fn at(
     socket: &Path,
     store: &ProtectedStore,
     create: bool,
 ) -> anyhow::Result<Value> {
-    if registered(socket, store).await? {
+    let found = registered(socket, store).await?;
+    let mut unfilled = false;
+    if found == Registration::Loaded {
         // Bound below.
+    } else if found == Registration::Parked {
+        if !create {
+            return Ok(load::parked(store));
+        }
+        load::load(socket, store, 1, Duration::ZERO).await?;
     } else if create {
         // #10740: no `include_paths` allowlist — a concept can sit in any directory.
         let request = json!({"id":store.index_id,"root_path":store.root,"follow_links":false,"exclude_globs":OKG_EXCLUDE_GLOBS,"extensions":["md"]});
+        // #13766: search walks a new index only on request; the pending mark
+        // goes first, so a stop after the create is made good later.
+        if store.index_id.starts_with("assistant-okg-") {
+            unfilled = repair::mark_new(store, &request).await?;
+        }
         if let Err(error) = call(socket, search_rpc::METHOD_INDEX_CREATE, request.clone()).await {
             if error
                 .downcast_ref::<search_rpc::SearchRpcError>()
@@ -132,7 +154,7 @@ pub(super) async fn at(
             call(socket, search_rpc::METHOD_INDEX_CREATE, request).await?;
         }
     } else {
-        return Ok(unregistered(store));
+        return Ok(load::unlisted(socket, store).await);
     }
     if store.index_id.starts_with("assistant-okg-") && create {
         let config = config(socket, store).await?;
@@ -170,7 +192,7 @@ pub(super) async fn at(
         if !body.is_empty() {
             set_config(socket, store, Value::Object(body)).await?;
         }
-        let requested = repair::resume(socket, store, corrected).await?;
+        let requested = repair::resume(socket, store, corrected || unfilled).await?;
         if wrong_extensions && !requested {
             // Reconcile old generated indexes to remove formerly indexed bookkeeping documents.
             call(

@@ -7,6 +7,7 @@
 //! instance and by the Runner for all of its instances.
 //! Test: `a_start_corrects_the_smallest_folder_first_one_at_a_time`.
 
+use super::load::{self, Registration};
 use super::repair::{self, Own};
 use crate::assistants::AssistantHome;
 use crate::knowledge::{ProtectedStore, protected_index_id};
@@ -42,9 +43,10 @@ pub(crate) fn spawn(homes: Vec<(AssistantHome, Arc<InstanceLog>)>) {
     });
 }
 
-/// Report every index, then correct and fill those that need it.
+/// Report every index in memory, then correct and fill those that need it.
 ///
-/// What: an index whose check failed is left to the next start.
+/// What: an index whose check failed is left to the next start. A parked one
+/// is reported only if it is loaded for a correction.
 /// Test: `a_start_corrects_the_smallest_folder_first_one_at_a_time`.
 pub(super) async fn run(socket: &Path, owns: Vec<Own>, every: Duration) {
     let mut answered = Vec::new();
@@ -60,14 +62,13 @@ pub(super) async fn run(socket: &Path, owns: Vec<Own>, every: Duration) {
 
 /// Log what is wrong with one index, changing nothing; whether search answered.
 async fn observe(socket: &Path, store: &ProtectedStore) -> bool {
-    let seen = async {
-        if super::registered(socket, store).await? {
-            super::verdict(socket, store).await
-        } else {
-            Ok(super::unregistered(store))
-        }
-    }
-    .await;
+    let seen = match super::registered(socket, store).await {
+        // #13766: `correct_all` decides whether it has to be loaded.
+        Ok(Registration::Parked) => return true,
+        Ok(Registration::Loaded) => super::verdict(socket, store).await,
+        Ok(Registration::Absent) => Ok(load::unlisted(socket, store).await),
+        Err(e) => Err(e),
+    };
     report(store, &seen);
     seen.is_ok()
 }

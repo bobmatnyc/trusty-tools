@@ -7,11 +7,12 @@
 //! pending mark ([`mark`]) BEFORE it clears the value, because afterwards the
 //! config no longer shows that the index was never filled. [`resume`] asks
 //! for one reindex, never a forced one (#13768), and [`finish`] removes the
-//! mark only once a walk begun after the correction has ended with the index
-//! filled. [`correct_all`] runs all of it for a daemon start (`super::at_start`).
+//! mark only once a walk begun after the correction has ended cleanly. A new
+//! index owes its first reindex the same way ([`mark_new`]). [`correct_all`] runs all of it for a daemon start (`super::at_start`).
 //! [`empty_reason`] says why a ready index with 0 chunks is not healthy.
 //! Test: `super::repair_tests`.
 
+use super::load::{self, Registration, Unseen};
 use super::{OKG_EXCLUDE_GLOBS, at_start, call};
 use crate::knowledge::{ProtectedStore, persistence};
 use crate::runner::log::{self, InstanceLog};
@@ -34,11 +35,6 @@ pub(super) struct Own {
     pub(super) store: ProtectedStore,
     pub(super) log: Arc<InstanceLog>,
 }
-
-/// A reindex may still run, and search no longer says whether it does.
-#[derive(Debug, thiserror::Error)]
-#[error("the end of the reindex could not be seen: {0:#}")]
-struct Unseen(anyhow::Error);
 
 /// Whether `config` carries exactly the list an older `ta` wrote.
 ///
@@ -77,6 +73,20 @@ fn mark_path(root: &Path) -> anyhow::Result<PathBuf> {
 /// Record that the index still has to be filled.
 pub(super) async fn mark(store: &ProtectedStore) -> anyhow::Result<()> {
     save(store, json!({})).await
+}
+
+/// [`mark`] an index about to be created by `request`, unless its folder has
+/// no file to admit; whether it did. An unreadable folder may hold one.
+/// Test: `an_interrupted_first_fill_is_completed_by_a_later_start`,
+/// `a_new_index_over_an_empty_folder_asks_for_no_reindex`.
+pub(super) async fn mark_new(store: &ProtectedStore, request: &Value) -> anyhow::Result<bool> {
+    let (root, request) = (store.root.clone(), request.clone());
+    let found = tokio::task::spawn_blocking(move || first_admitted(&root, &request)).await?;
+    let owed = found.unwrap_or(true);
+    if owed {
+        mark(store).await?;
+    }
+    Ok(owed)
 }
 
 async fn save(store: &ProtectedStore, mark: Value) -> anyhow::Result<()> {
@@ -124,8 +134,9 @@ fn chunks(status: &Value) -> Option<u64> {
 ///
 /// Why: the request can fail, or the process can stop, after the config was
 /// corrected; the mark then brings a later start or bind back here.
-/// What: nothing without a mark. Unless `corrected` just now, nothing while
-/// the index is building, and an index already filled only loses its mark.
+/// What: nothing without a mark. Unless `corrected` or created just now,
+/// nothing while the index is building, and an index whose walk already ended
+/// cleanly only loses its mark.
 /// The mark gains `walk_before` after the daemon accepted the request: it
 /// accepts one reindex per index, so every later walk is a corrected one.
 /// Test: `an_interrupted_correction_is_filled_by_a_later_start`.
@@ -166,35 +177,45 @@ pub(super) async fn resume(
     Ok(true)
 }
 
-/// Remove the mark when `status` shows the index filled; whether it did.
+/// Remove the mark when `status` shows the job done; whether it did.
 ///
-/// What: an index with chunks is filled once a walk other than `walk_before`
-/// ended with no error. One with none is filled when its folder has no file
-/// to admit.
+/// What: it is done once a walk other than `walk_before` ended with no error.
+/// With 0 chunks that walk must also have read every file it saw, and at
+/// least one, or the folder must have no file to admit.
 /// Test: `start_clears_the_legacy_include_paths_and_a_second_start_is_quiet`,
-/// `an_empty_folder_is_corrected_once_and_not_reported`.
+/// `an_empty_folder_is_corrected_once_and_not_reported`,
+/// `a_clean_walk_with_no_chunks_ends_the_job_and_is_still_reported`,
+/// `a_walk_that_did_not_end_cleanly_does_not_end_the_job`.
 async fn finish(socket: &Path, store: &ProtectedStore, status: &Value) -> anyhow::Result<bool> {
     let Some(mark) = pending(store).await? else {
         return Ok(true);
     };
     let absent = |key: &str| status.get(key).is_none_or(Value::is_null);
-    let filled = match chunks(status) {
-        Some(0) => !admits_a_file(socket, store).await?,
-        Some(_) => {
-            let walk = status.get("last_walk_started_at").filter(|w| w.is_string());
-            state(status) == Some("ready")
-                && absent("last_walk_error")
-                && absent("promotion_deferred")
-                && mark
-                    .get("walk_before")
-                    .is_some_and(|before| walk.is_some_and(|walk| walk != before))
-        }
+    let walk = status.get("last_walk_started_at").filter(|w| w.is_string());
+    let ended = state(status) == Some("ready")
+        && absent("last_walk_error")
+        && absent("promotion_deferred")
+        && mark
+            .get("walk_before")
+            .is_some_and(|before| walk.is_some_and(|walk| walk != before));
+    let done = match chunks(status) {
+        Some(0) => ended && read_every_file(status) || !admits_a_file(socket, store).await?,
+        Some(_) => ended,
         None => false,
     };
-    if filled {
+    if done {
         clear(store).await?;
     }
-    Ok(filled)
+    Ok(done)
+}
+
+/// Whether the last walk saw a file and read every one it saw.
+// #13766: a reindex stopped at the memory limit reads `ready` with no error;
+// only its count of files read stays short.
+fn read_every_file(status: &Value) -> bool {
+    let count = |at: &str| status.pointer(at).and_then(Value::as_u64).unwrap_or(0);
+    let seen = count("/last_walk_files_seen");
+    seen > 0 && count("/stages/lexical/files") >= seen
 }
 
 /// The index's status once no reindex is running or queued for it.
@@ -226,11 +247,12 @@ async fn settled(socket: &Path, store: &ProtectedStore, every: Duration) -> anyh
 /// Why: one instance has about 14,600 documents; the small ones would wait
 /// behind it.
 /// What: nothing is measured when no index needs it. A folder that cannot be
-/// measured goes last. The next reindex is requested only after the previous
-/// one ended or failed; when that end cannot be seen, the rest is left to the
-/// next start. Every failure is logged.
+/// measured goes last. The next load or reindex is requested only after the
+/// previous one ended or failed; when that end cannot be seen, the rest is
+/// left to the next start. Every failure is logged.
 /// Test: `a_start_corrects_the_smallest_folder_first_one_at_a_time`,
-/// `an_unseen_end_stops_the_remaining_corrections`.
+/// `an_unseen_end_stops_the_remaining_corrections`,
+/// `a_load_with_no_end_leaves_the_rest_to_the_next_start`.
 pub(super) async fn correct_all(socket: &Path, owns: Vec<Own>, every: Duration) {
     let mut due = Vec::new();
     for own in owns {
@@ -267,13 +289,19 @@ pub(super) async fn correct_all(socket: &Path, owns: Vec<Own>, every: Duration) 
     }
 }
 
-/// Whether the index has the legacy list or a reindex still owed; reads only.
+/// Whether the index has the legacy list or a reindex still owed; reads only,
+/// and loads nothing. A parked index whose list is not recorded may have it.
+/// Test: `a_parked_index_that_needs_nothing_is_not_loaded`.
 async fn needs_work(socket: &Path, store: &ProtectedStore) -> anyhow::Result<bool> {
-    if !super::registered(socket, store).await? {
-        return Ok(false);
-    }
-    Ok(stale_include(store, &super::config(socket, store).await?)
-        || pending(store).await?.is_some())
+    let config = match super::registered(socket, store).await? {
+        Registration::Absent => return Ok(false),
+        Registration::Loaded => super::config(socket, store).await?,
+        Registration::Parked => match load::recorded(socket, store).await {
+            Some(config) => config,
+            None => return Ok(true),
+        },
+    };
+    Ok(stale_include(store, &config) || pending(store).await?.is_some())
 }
 
 /// The bytes of the Markdown files under `root` from their directory entries,
@@ -306,19 +334,22 @@ fn bookkeeping(name: &std::ffi::OsStr) -> bool {
 /// Why: the confirmed bind was the only place that corrected an index, and an
 /// instance set up long ago never binds again.
 /// What: an unregistered index is reported and left alone, a foreign root is
-/// an error before any write. A running reindex is waited out first, since it
+/// an error before any load or write. A parked index is loaded first. A running reindex is waited out first, since it
 /// may walk with the old list. Returns the same status value as `super::at`.
 /// Test: `start_clears_the_legacy_include_paths_and_a_second_start_is_quiet`,
 /// `start_changes_nothing_on_a_foreign_root`,
 /// `start_never_creates_an_unregistered_index`,
-/// `a_failed_config_write_asks_for_no_reindex_and_is_retried`.
+/// `a_failed_config_write_asks_for_no_reindex_and_is_retried`,
+/// `a_start_loads_and_corrects_a_parked_legacy_index`.
 pub(super) async fn check_at_start(
     socket: &Path,
     store: &ProtectedStore,
     every: Duration,
 ) -> anyhow::Result<Value> {
-    if !super::registered(socket, store).await? {
-        return Ok(super::unregistered(store));
+    match super::registered(socket, store).await? {
+        Registration::Absent => return Ok(load::unlisted(socket, store).await),
+        Registration::Parked => load::load(socket, store, load::TRIES, every).await?,
+        Registration::Loaded => {}
     }
     settled(socket, store, every).await?;
     let corrected = stale_include(store, &super::config(socket, store).await?);
