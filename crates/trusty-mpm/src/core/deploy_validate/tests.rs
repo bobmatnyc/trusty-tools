@@ -889,8 +889,8 @@ fn tree_bytes_13351(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf
 }
 
 /// #13351: a sandboxed `tm validate --repair` deploys under the sandbox home,
-/// so the live claude-config dir nested under the real home (as in production)
-/// is byte-identical afterwards — agents, skills, `settings.json`, `.claude.json`.
+/// so the whole real home — including the live claude-config dir nested under
+/// it, as in production — is byte-identical afterwards.
 ///
 /// What: `fw` is the layout `tm validate` builds from the real config base
 /// (`for_managed_workspace_under(<home>, ..)`), and the live dir is
@@ -920,7 +920,8 @@ fn a_sandboxed_repair_deploys_nothing_under_the_real_home_13351() {
     fw.trusty_mpm_root = None;
     seed_agent_source(&fw, &["engineer"]);
     seed_skill_source(&fw, &["tm-doctor"]);
-    let before = tree_bytes_13351(&live);
+    // #13351: the whole real home, not only the claude-config subtree.
+    let before = tree_bytes_13351(home.path());
     let sandbox = TempDir::new().unwrap();
     let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
     let scope = SandboxScope::Root(sandbox.clone());
@@ -936,9 +937,9 @@ fn a_sandboxed_repair_deploys_nothing_under_the_real_home_13351() {
     );
     assert!(outcome.attempted, "the sandbox starts incomplete");
     assert_eq!(
-        tree_bytes_13351(&live),
+        tree_bytes_13351(home.path()),
         before,
-        "the live claude-config dir changed"
+        "the real home changed"
     );
     let ours = scope.claude_config_dir().expect("a sandbox config dir");
     assert!(

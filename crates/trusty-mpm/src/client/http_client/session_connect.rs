@@ -189,13 +189,21 @@ impl DaemonClient {
     /// freshly-started `claude` is a configured PM — that is prompt composition,
     /// not artifact deployment. Returns the daemon-assigned tmux session name.
     /// #10101 D3c: the same name rule and workspace server as `launch_session`.
+    /// #13351: in a sandbox the `--settings` body lands under `<sandbox>/home`;
+    /// an unknown sandbox dir refuses before any write.
     /// Test: `connect_session_errors_when_daemon_unreachable`,
     /// `the_tui_connect_launches_on_the_workspace_server_10101`,
     /// `a_live_legacy_record_refuses_the_launch_10101`,
-    /// `the_tui_resumes_a_stopped_holder_10101`.
+    /// `the_tui_resumes_a_stopped_holder_10101`,
+    /// `a_sandboxed_connect_writes_nothing_under_the_real_home_13351`.
     pub async fn connect_session(&self, workdir: &str) -> anyhow::Result<String> {
         // #8405: the operator's config decides the renderer (see `client_claude_spec`).
         let config_root = crate::core::alt_screen::operator_config_root();
+        // #13351: the `--settings` body lands under `<sandbox>/home` in a
+        // sandbox, as `/launch`'s does; an unknown sandbox dir refuses first.
+        let launch_home = self.scope().launch_home(self.home.clone()).map_err(|why| {
+            anyhow::anyhow!("refusing to connect: the sandbox dir is unknown ({why})")
+        })?;
         // Build the `--append-system-prompt` text so a freshly-started `claude`
         // is a configured PM, resolved *for this project directory* so override
         // files under `<workdir>/.trusty-mpm/` take effect (issue #381). This is
@@ -208,7 +216,8 @@ impl DaemonClient {
             &std::env::temp_dir(),
             workdir,
             config_root.as_deref(),
-            self.home.as_deref(),
+            // #13351: the sandbox home in a sandbox; else the pinned home, if any.
+            launch_home.as_deref(),
             "connect",
         )?;
         // #10101: D3c — the CLI's name rule, after the #10459 floor check.

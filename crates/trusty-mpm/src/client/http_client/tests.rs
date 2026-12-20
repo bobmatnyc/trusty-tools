@@ -290,25 +290,10 @@ fn tree_bytes_13351(
     out
 }
 
-/// #13351: a sandboxed TUI `/launch` takes its home from the sandbox, so the
-/// live claude-config dir nested under the real home (as in production) is
-/// byte-identical afterwards — agents, skills, `settings.json`, `.claude.json`.
-///
-/// What: the pinned home stands in for the process home and holds the live
-/// `<home>/.trusty-tools/trusty-mpm/claude-config`, also pinned as the config
-/// dir. Red before #13351 PR 2: `launch_session` built `FrameworkPaths` from
-/// that home, so prep deployed the bundled agents and skills into the live
-/// `agents/` and `skills/`, and nothing landed under `<sandbox>/home`.
-/// Test: itself.
-#[tokio::test]
-async fn a_sandboxed_launch_deploys_nothing_under_the_real_home_13351() {
-    use crate::core::launch_home::SandboxScope;
-    let bin_dir = tempfile::tempdir().unwrap();
-    let tmux = bin_dir.path().join("fake-tmux");
-    // See #10248
-    trusty_common::exec_stub::write_executable(&tmux, "#!/bin/sh\nexit 1\n").unwrap();
-    let home = crate::test_support::hermetic_temp_dir();
-    let live = crate::core::trusty_tools_config::managed_claude_config_dir_at(home.path());
+/// Seed the live `<home>/.trusty-tools/trusty-mpm/claude-config` as an
+/// operator's real home holds it; returns that dir (#13351).
+fn seed_live_home_13351(home: &std::path::Path) -> std::path::PathBuf {
+    let live = crate::core::trusty_tools_config::managed_claude_config_dir_at(home);
     for sub in ["agents", "skills/operator-skill"] {
         std::fs::create_dir_all(live.join(sub)).unwrap();
     }
@@ -320,7 +305,36 @@ async fn a_sandboxed_launch_deploys_nothing_under_the_real_home_13351() {
     .unwrap();
     std::fs::write(live.join("settings.json"), "{\n  \"model\": \"opus\"\n}\n").unwrap();
     std::fs::write(live.join(".claude.json"), "{}\n").unwrap();
-    let before = tree_bytes_13351(&live);
+    live
+}
+
+/// A fake `tmux` that exits 1, inside the returned temp dir (#13351).
+fn failing_tmux_13351() -> (tempfile::TempDir, std::path::PathBuf) {
+    let bin_dir = tempfile::tempdir().unwrap();
+    let tmux = bin_dir.path().join("fake-tmux");
+    // See #10248
+    trusty_common::exec_stub::write_executable(&tmux, "#!/bin/sh\nexit 1\n").unwrap();
+    (bin_dir, tmux)
+}
+
+/// #13351: a sandboxed TUI `/launch` takes its home from the sandbox, so the
+/// whole real home — including the live claude-config dir nested under it, as
+/// in production — is byte-identical afterwards.
+///
+/// What: the pinned home stands in for the process home and holds the live
+/// `<home>/.trusty-tools/trusty-mpm/claude-config`, also pinned as the config
+/// dir. Red before #13351 PR 2: `launch_session` built `FrameworkPaths` from
+/// that home, so prep deployed the bundled agents and skills into the live
+/// `agents/` and `skills/`, and nothing landed under `<sandbox>/home`.
+/// Test: itself.
+#[tokio::test]
+async fn a_sandboxed_launch_deploys_nothing_under_the_real_home_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let (_bin_dir, tmux) = failing_tmux_13351();
+    let home = crate::test_support::hermetic_temp_dir();
+    let live = seed_live_home_13351(home.path());
+    // #13351: the whole real home, not only the claude-config subtree.
+    let before = tree_bytes_13351(home.path());
     let sandbox = crate::test_support::hermetic_temp_dir();
     let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
     let project = crate::test_support::hermetic_temp_dir();
@@ -334,14 +348,54 @@ async fn a_sandboxed_launch_deploys_nothing_under_the_real_home_13351() {
     let result = crate::core::tmux::with_tmux_binary(tmux, client.launch_session(&workdir));
     assert!(result.await.is_err(), "the fake tmux ends this launch");
     assert_eq!(
-        tree_bytes_13351(&live),
+        tree_bytes_13351(home.path()),
         before,
-        "the live claude-config dir changed"
+        "the real home changed"
     );
     assert!(
         sandbox.join("home").join(".trusty-mpm").exists(), // path-literal: allow (#13351 test asserts the sandbox home)
         "prep ran under the sandbox home"
     );
+}
+
+/// #13351: a sandboxed TUI `/connect` writes its `--settings` body under
+/// `<sandbox>/home`, so the whole real home is byte-identical afterwards.
+///
+/// What: the same pinned real home and sandbox scope as the `/launch` test;
+/// `/connect` runs no prep, so the only home write is the `--settings` body
+/// `client_prompt_spec` provisions. Red on 4b75ca52c7: `connect_session`
+/// passed the pinned real home, so the body landed in that home's
+/// session-settings dir and the snapshot gained a file.
+/// Test: itself.
+#[tokio::test]
+async fn a_sandboxed_connect_writes_nothing_under_the_real_home_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let (_bin_dir, tmux) = failing_tmux_13351();
+    let home = crate::test_support::hermetic_temp_dir();
+    let live = seed_live_home_13351(home.path());
+    let before = tree_bytes_13351(home.path());
+    let sandbox = crate::test_support::hermetic_temp_dir();
+    let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
+    let project = crate::test_support::hermetic_temp_dir();
+    let workdir = project.path().to_string_lossy().into_owned();
+    let url = spawn_launch_stub_12048().await;
+    let client = DaemonClient::new(url)
+        .with_home(home.path())
+        .with_claude_config_dir(&live)
+        .with_sandbox_scope(SandboxScope::Root(sandbox.clone()));
+
+    let result = crate::core::tmux::with_tmux_binary(tmux, client.connect_session(&workdir));
+    assert!(result.await.is_err(), "the stub refuses the registration");
+    assert_eq!(
+        tree_bytes_13351(home.path()),
+        before,
+        "the real home changed"
+    );
+    let ours = crate::core::paths::FrameworkPaths::try_under_home(&sandbox.join("home"))
+        .expect("no install.toml in the sandbox home")
+        .crate_config_root()
+        .join(crate::core::launch_policy::carrier::SESSION_SETTINGS_DIR);
+    assert!(ours.exists(), "no settings body under {}", ours.display());
 }
 
 /// A stub daemon answering the launch's `/health`, name-rule and register calls.
