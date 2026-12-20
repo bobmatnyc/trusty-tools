@@ -21,6 +21,10 @@
 #     no-leak       no fake secret value appears in the launcher's output
 #     daemon-socket the launcher prints <dir>/data/trusty-mpm/trusty-mpm.sock
 #                   and the TRUSTY_MPM_SOCKET pin for it (#6288)
+#     claude-config-dir  the client line pins CLAUDE_CONFIG_DIR inside <dir>;
+#                   claude-config-dir-symlinked: a --config-dir named through
+#                   a symlink to <dir> is admitted and pinned by its physical
+#                   path (#13351; dry run, skips without python3)
 #     daemon-socket-too-long  a --dir whose daemon socket path is over
 #                   sun_path refuses, even where the tmux path fits (#6288)
 #     dry-run       prints the names, creates and starts nothing
@@ -228,6 +232,26 @@ if printf '%s' "$OUT1" | grep -qF "CLAUDE_CONFIG_DIR=$DIR1/home/.trusty-tools/tr
   pass claude-config-dir
 else
   fail claude-config-dir "the client line did not pin CLAUDE_CONFIG_DIR inside <dir>"
+fi
+# #13351: a --config-dir named through a symlink to <dir> (macOS /tmp is one)
+# is admitted, and the pinned dir is its physical path. A dry run: nothing starts.
+if command -v python3 >/dev/null 2>&1; then
+  DIRC="$TMP_ROOT/case-cfg"
+  mkdir -p "$DIRC"
+  ln -s "$DIRC" "$TMP_ROOT/case-cfg-link"
+  set +e
+  OUTC="$(run_launcher --bin "$STUB" --dir "$DIRC" --config-dir "$TMP_ROOT/case-cfg-link/cfg" --dry-run 2>&1)"
+  STATUSC=$?
+  set -e
+  if [ "$STATUSC" -ne 0 ]; then
+    fail claude-config-dir-symlinked "launcher exit $STATUSC: $OUTC"
+  elif printf '%s' "$OUTC" | grep -qF "CLAUDE_CONFIG_DIR=$DIRC/cfg/.trusty-tools/trusty-mpm/claude-config tm <command>"; then
+    pass claude-config-dir-symlinked
+  else
+    fail claude-config-dir-symlinked "the client line did not pin the physical config dir"
+  fi
+else
+  echo "skip claude-config-dir-symlinked (no python3)"
 fi
 
 # 1b. daemon-socket-too-long (#6288): a --dir whose daemon socket path is over

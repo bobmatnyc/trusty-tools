@@ -34,13 +34,15 @@ impl DaemonClient {
     /// D3c: the CLI's name rule runs before prep (a `Stopped`/`Errored` holder
     /// is resumed, a live holder refuses), and the PM lands on its workspace
     /// server through [`Self::start_on_workspace_server`]. #12048: a malformed
-    /// `install.toml` refuses before prep.
+    /// `install.toml` refuses before prep. #13351: the user tier is bounded by
+    /// the sandbox, and an unknown sandbox dir refuses before prep.
     /// Test: `launch_session_errors_when_daemon_unreachable`,
     /// `launch_session_writes_nothing_when_daemon_unreachable`,
     /// `launch_session_prepares_under_the_pinned_home_before_tmux`,
     /// `launch_session_writes_the_user_tier_under_the_config_dir_9999`,
     /// `launch_session_deploys_under_the_config_dir_launch_reads_12048`,
-    /// `launch_session_refuses_a_malformed_install_toml_12048`.
+    /// `launch_session_refuses_a_malformed_install_toml_12048`,
+    /// `launch_session_in_a_sandbox_leaves_the_live_config_dir_byte_identical_13351`.
     pub async fn launch_session(&self, workdir: &str) -> anyhow::Result<String> {
         // #8405: the operator's config decides the renderer (see `client_claude_spec`).
         let config_root = crate::core::alt_screen::operator_config_root();
@@ -66,10 +68,10 @@ impl DaemonClient {
             .map_err(|err| anyhow::anyhow!("refusing to deploy the framework: {err}"))?;
         let native = crate::core::output_style::claude_supports_native_output_style();
         // #9999: the user tier `CLAUDE_CONFIG_DIR` names, unless a test pinned the home.
-        let config_dir = crate::core::session_launch::user_tier_config_dir(
-            self.home.as_deref(),
-            self.claude_config_dir.as_deref(),
-        );
+        // #13351: bounded by the sandbox; an unknown sandbox dir refuses here.
+        let config_dir = self
+            .launch_config_dir()
+            .map_err(|why| anyhow::anyhow!("refusing to launch: {why}"))?;
         let prep = crate::core::session_launch::prepare_session_with_home_in(
             &fw,
             dir,
@@ -127,6 +129,34 @@ impl DaemonClient {
         // POST-to-tmux window holds nothing that can fail slowly.
         self.start_on_workspace_server("/sessions", workdir, &claude_spec)
             .await
+    }
+
+    /// The user-tier config dir `launch_session` prepares under (#9999, #13351).
+    ///
+    /// Why: #13351 — the TUI `/launch` passed the caller's raw
+    /// `CLAUDE_CONFIG_DIR`, so a sandboxed launch wrote the operator's live
+    /// `.claude.json` and could rewrite the live `settings.json`.
+    /// What: a pinned home takes the pinned config dir as its
+    /// `CLAUDE_CONFIG_DIR`; otherwise the process home and `CLAUDE_CONFIG_DIR`.
+    /// Either goes through
+    /// [`crate::core::session_launch::config_dir_for_home_in`] under the
+    /// pinned or ambient [`crate::core::launch_home::SandboxScope`]; outside a
+    /// sandbox the answer is unchanged. `Err` for an unknown sandbox dir.
+    /// Test: `launch_session_in_a_sandbox_leaves_the_live_config_dir_byte_identical_13351`.
+    fn launch_config_dir(&self) -> Result<Option<std::path::PathBuf>, String> {
+        let scope = self
+            .sandbox_scope
+            .clone()
+            .unwrap_or_else(crate::core::launch_home::sandbox_scope);
+        let (home, ambient) = match self.home.as_deref() {
+            Some(home) => (Some(home.to_path_buf()), self.claude_config_dir.clone()),
+            None => (
+                dirs::home_dir(),
+                crate::core::session_record::claude_config_dir_override(),
+            ),
+        };
+        let home = home.as_deref();
+        crate::core::session_launch::config_dir_for_home_in(home, home, ambient, &scope)
     }
 
     /// Connect to — or start — a Claude Code session in `workdir` *without*

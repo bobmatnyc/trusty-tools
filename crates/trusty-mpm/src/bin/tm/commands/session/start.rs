@@ -109,7 +109,8 @@ pub(crate) async fn start_session(
         dirs::home_dir().as_deref(),
         ambient,
         &scope,
-    );
+    )
+    .map_err(|why| anyhow::anyhow!(why))?;
     start_session_in_place(daemon, &path, &fw, home.as_deref(), config_dir.as_deref()).await
 }
 
@@ -121,7 +122,7 @@ pub(crate) async fn start_session(
 /// What: `ambient` only when `home` is `process_home`; a sandbox home keeps
 /// the user tier under `<sandbox>/home/.claude`. #13351: in a sandbox, never a
 /// dir outside it, even with `HOME=<sandbox>/home`
-/// (`config_dir_for_home_in`).
+/// (`config_dir_for_home_in`); `Err` when the sandbox dir is unknown.
 /// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`,
 /// `a_sandboxed_session_start_with_the_sandbox_home_leaves_the_live_config_byte_identical_13351`.
 pub(crate) fn start_config_dir(
@@ -129,7 +130,7 @@ pub(crate) fn start_config_dir(
     process_home: Option<&std::path::Path>,
     ambient: Option<std::path::PathBuf>,
     scope: &trusty_mpm::core::launch_home::SandboxScope,
-) -> Option<std::path::PathBuf> {
+) -> Result<Option<std::path::PathBuf>, String> {
     // #10025: a sandbox home never takes the caller's raw `CLAUDE_CONFIG_DIR`.
     trusty_mpm::core::session_launch::config_dir_for_home_in(home, process_home, ambient, scope)
 }

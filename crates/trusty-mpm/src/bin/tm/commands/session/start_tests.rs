@@ -1404,7 +1404,8 @@ async fn a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025()
         Some(data.as_os_str()),
     );
     let config_dir =
-        super::start_config_dir(Some(&home), Some(process_home.path()), ambient, &scope);
+        super::start_config_dir(Some(&home), Some(process_home.path()), ambient, &scope)
+            .expect("a resolved sandbox");
 
     let (bin, _log) = scripted_fake_tmux(target.path(), "has-session");
     let (_seen, url) = spawn_inplace_daemon(Vec::new()).await;
@@ -1465,7 +1466,8 @@ async fn a_sandboxed_session_start_with_the_sandbox_home_leaves_the_live_config_
         Some(data.as_os_str()),
     );
     let ambient = Some(live.path().to_path_buf());
-    let config_dir = super::start_config_dir(Some(&home), Some(&home), ambient, &scope);
+    let config_dir = super::start_config_dir(Some(&home), Some(&home), ambient, &scope)
+        .expect("a resolved sandbox");
     assert_ne!(
         config_dir.as_deref(),
         Some(live.path()),

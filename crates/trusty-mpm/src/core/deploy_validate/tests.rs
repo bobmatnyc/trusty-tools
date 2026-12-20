@@ -793,6 +793,80 @@ fn repair_writes_the_user_tier_under_claude_config_dir() {
     }
 }
 
+/// #13351: `tm validate --repair` in a sandbox, with the caller's live
+/// `CLAUDE_CONFIG_DIR`, leaves that dir byte-identical; an unknown sandbox dir
+/// repairs nothing.
+///
+/// What: a temp "live" config dir seeded with a legacy `trusty-memory` hook,
+/// repaired through [`super::repair_scoped`] under [`SandboxScope::Root`] with
+/// a home outside the sandbox. Red before #13351 round 2: the repair passed
+/// the raw `CLAUDE_CONFIG_DIR`, stripped the hook from the live
+/// `settings.json` and wrote the trust seed to the live `.claude.json`. No env
+/// is written.
+/// Test: itself.
+#[test]
+fn a_sandboxed_repair_leaves_the_live_config_dir_byte_identical_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let home = TempDir::new().unwrap();
+    let live = TempDir::new().unwrap();
+    let sandbox = TempDir::new().unwrap();
+    let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
+    let seeded = r#"{"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"trusty-memory hooks fire claude.stop","timeout":60}]}]}}"#;
+    let live_settings = live.path().join("settings.json");
+    std::fs::write(&live_settings, seeded).unwrap();
+    let base = TempDir::new().unwrap();
+    let workspace = base.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let mut fw = FrameworkPaths::for_managed_project(base.path(), &workspace);
+    fw.trusty_mpm_root = None;
+    seed_agent_source(&fw, &["engineer"]);
+    seed_skill_source(&fw, &["tm-doctor"]);
+    let exe = Some(Path::new(crate::test_support::STABLE_HOOK_EXE));
+    let ambient = Some(live.path().to_path_buf());
+
+    let scope = SandboxScope::Root(sandbox.clone());
+    let outcome = super::repair_scoped(
+        &fw,
+        &workspace,
+        None,
+        exe,
+        Some(home.path()),
+        ambient.clone(),
+        &scope,
+    );
+    assert!(outcome.attempted, "the fixture starts incomplete");
+    assert_eq!(std::fs::read(&live_settings).unwrap(), seeded.as_bytes());
+    assert!(
+        !live.path().join(".claude.json").exists(),
+        "no trust seed in the live dir"
+    );
+    let ours = scope.claude_config_dir().expect("a sandbox config dir");
+    assert!(
+        ours.join(".claude.json").exists(),
+        "the trust seed lands in the sandbox"
+    );
+
+    // An unknown sandbox dir refuses: no prep, nothing written anywhere.
+    let unresolved = SandboxScope::Unresolved("no data dir".to_owned());
+    let outcome = super::repair_scoped(
+        &fw,
+        &workspace,
+        None,
+        exe,
+        Some(home.path()),
+        ambient,
+        &unresolved,
+    );
+    assert!(
+        !outcome.attempted && !outcome.repaired,
+        "{:?}",
+        outcome.repair_error
+    );
+    assert!(outcome.repair_error.is_some());
+    assert_eq!(std::fs::read(&live_settings).unwrap(), seeded.as_bytes());
+    assert!(!home.path().join(".claude.json").exists());
+}
+
 // ---------------------------------------------------------------------------
 // #12077 part 4c — no repair writes tm's hooks into the project file.
 // ---------------------------------------------------------------------------

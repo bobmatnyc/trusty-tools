@@ -136,9 +136,13 @@ impl SandboxScope {
         }
     }
 
-    /// The sandbox-owned Claude config dir: `<root>/home/.trusty-tools/trusty-mpm/claude-config`,
-    /// the dir `scripts/sandbox_daemon.sh` prints as the client's
-    /// `CLAUDE_CONFIG_DIR`; `None` unless [`SandboxScope::Root`] (#13351).
+    /// The sandbox-owned Claude config dir: `<root>/home/.trusty-tools/trusty-mpm/claude-config`;
+    /// `None` unless [`SandboxScope::Root`] (#13351).
+    ///
+    /// `scripts/sandbox_daemon.sh` prints this dir as the client's
+    /// `CLAUDE_CONFIG_DIR` only when no `install.toml` `config_dir` is set; with
+    /// one it prints `<config_dir>/.trusty-tools/trusty-mpm/claude-config`,
+    /// which is also inside the sandbox, so [`Self::admits`] keeps it.
     pub fn claude_config_dir(&self) -> Option<PathBuf> {
         match self {
             Self::Root(root) => Some(

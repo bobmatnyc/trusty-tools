@@ -90,7 +90,7 @@
 #   Claude config dir (#13351): the printed client line pins
 #   CLAUDE_CONFIG_DIR=<config base>/.trusty-tools/trusty-mpm/claude-config, the
 #   dir the daemon's managed spawn uses (<config base> is <dir>/home, or the
-#   install.toml config_dir inside <dir>). A client that keeps the caller's
+#   install.toml config_dir inside <dir>), as a physical path. A client that keeps the caller's
 #   live CLAUDE_CONFIG_DIR is still held inside <dir> by tm itself
 #   (`SandboxScope`, crates/trusty-mpm/src/core/launch_home.rs): no launch
 #   resolves, or the #12077 settings migration rewrites, a user tier outside it.
@@ -415,6 +415,14 @@ if [ -n "$SIP_CONFIG" ]; then
 elif [ "${SANDBOX#<}" = "$SANDBOX" ] && [ -f "$SANDBOX/home/.trusty-tools/install.toml" ]; then
   sip_config_dir sandbox_daemon "$SANDBOX" || exit 1
   CLAUDE_CFG_BASE="$SIP_CONFIG_DIR"
+fi
+# #13351: physical, as $SANDBOX is (`resolve`), so a /tmp or $TMPDIR value,
+# a symlink on macOS, compares equal. realpath as sip_check's own test uses it,
+# which also resolves a config dir sip_write has not created yet. python3 is
+# present: sip_check needed it to admit either value.
+if [ "$CLAUDE_CFG_BASE" != "$SANDBOX/home" ]; then
+  CLAUDE_CFG_BASE="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$CLAUDE_CFG_BASE")" \
+    || die "cannot resolve the sandbox Claude config base: $CLAUDE_CFG_BASE"
 fi
 CLAUDE_CFG="$CLAUDE_CFG_BASE/.trusty-tools/trusty-mpm/claude-config"
 case "$CLAUDE_CFG" in
