@@ -85,22 +85,6 @@ async fn set_config(socket: &Path, store: &ProtectedStore, body: Value) -> anyho
     Ok(())
 }
 
-/// The index's `exclude_globs` with the [`OKG_EXCLUDE_GLOBS`] it lacks added
-/// after its own entries; `None` when it lacks none.
-/// Test: `existing_okg_binding_gains_exclusions_and_drops_indexed_bookkeeping`,
-/// `a_start_adds_the_missing_exclusions_in_the_same_write`.
-fn completed_globs(config: &Value) -> Option<Value> {
-    let globs = config.get("exclude_globs").and_then(Value::as_array);
-    let mut globs = globs.cloned().unwrap_or_default();
-    let before = globs.len();
-    for glob in OKG_EXCLUDE_GLOBS {
-        if !globs.iter().any(|v| v.as_str() == Some(glob)) {
-            globs.push(json!(glob));
-        }
-    }
-    (globs.len() > before).then_some(Value::Array(globs))
-}
-
 /// Observe or provision only the fixed Assistant-owned index; never relabel a foreign root.
 /// Test: `index_collision_never_reindexes_a_foreign_root`.
 pub(super) async fn status(socket: Option<&Path>, store: &ProtectedStore, create: bool) -> Value {
@@ -122,21 +106,20 @@ pub(super) async fn status(socket: Option<&Path>, store: &ProtectedStore, create
 /// What: creates the index with [`OKG_EXCLUDE_GLOBS`] and no allowlist, or
 /// reconciles an existing `assistant-okg-` binding to carry them and to drop
 /// the allowlist an older `ta` wrote (#13766). A parked index is loaded first,
-/// with one query; a new one over documents gets its first reindex.
+/// with one query. It asks for no reindex of its own; the owner rebuilds.
 /// Test: `new_okg_binding_admits_every_concept_and_no_bookkeeping`,
 /// `existing_okg_binding_gains_exclusions_and_drops_indexed_bookkeeping`,
 /// `failed_bookkeeping_removal_is_retried_on_the_next_bind`,
 /// `config_set_purge_error_fails_the_bind`,
-/// `bind_clears_the_legacy_include_paths_and_reindexes_once`,
+/// `bind_clears_the_legacy_include_paths_and_starts_no_reindex`,
 /// `a_bind_loads_and_corrects_a_parked_legacy_index`,
-/// `a_new_index_over_documents_is_filled_by_one_reindex`.
+/// `a_new_index_asks_for_no_reindex`.
 pub(super) async fn at(
     socket: &Path,
     store: &ProtectedStore,
     create: bool,
 ) -> anyhow::Result<Value> {
     let found = registered(socket, store).await?;
-    let mut unfilled = false;
     if found == Registration::Loaded {
         // Bound below.
     } else if found == Registration::Parked {
@@ -147,11 +130,6 @@ pub(super) async fn at(
     } else if create {
         // #10740: no `include_paths` allowlist — a concept can sit in any directory.
         let request = json!({"id":store.index_id,"root_path":store.root,"follow_links":false,"exclude_globs":OKG_EXCLUDE_GLOBS,"extensions":["md"]});
-        // #13766: search walks a new index only on request; the pending mark
-        // goes first, so a stop after the create is made good later.
-        if store.index_id.starts_with("assistant-okg-") {
-            unfilled = repair::mark_new(store, &request).await?;
-        }
         if let Err(error) = call(socket, search_rpc::METHOD_INDEX_CREATE, request.clone()).await {
             if error
                 .downcast_ref::<search_rpc::SearchRpcError>()
@@ -185,24 +163,28 @@ pub(super) async fn at(
         }
         // #10740: an existing binding gains the literal exclusions, keeping any
         // other entries it already carries.
-        if let Some(globs) = completed_globs(&config) {
-            body.insert("exclude_globs".into(), globs);
+        let mut globs = config
+            .get("exclude_globs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let missing: Vec<&str> = OKG_EXCLUDE_GLOBS
+            .into_iter()
+            .filter(|glob| !globs.iter().any(|v| v.as_str() == Some(glob)))
+            .collect();
+        globs.extend(missing.iter().map(|glob| json!(glob)));
+        if !missing.is_empty() {
+            body.insert("exclude_globs".into(), Value::Array(globs));
         }
-        // #13766: an older `ta` wrote `include_paths: ["notes"]`; the pending
-        // mark goes first, so a stop before the reindex is made good later.
-        let corrected = repair::stale_include(store, &config);
-        if corrected {
-            repair::mark(store).await?;
+        // #13766: an older `ta` wrote `include_paths: ["notes"]`; cleared
+        // here, and the owner runs the rebuild.
+        if repair::stale_include(store, &config) {
             body.insert("include_paths".into(), json!([]));
         }
-        let (tries, every) = (repair::BIND_TRIES, Duration::from_secs(1));
         if !body.is_empty() {
-            let body = Value::Object(body);
-            repair::write_config(socket, store, &body, tries, every).await?;
+            set_config(socket, store, Value::Object(body)).await?;
         }
-        let owed = corrected || unfilled;
-        let requested = repair::request(socket, store, owed, tries, every).await?;
-        if wrong_extensions && !requested {
+        if wrong_extensions {
             // Reconcile old generated indexes to remove formerly indexed bookkeeping documents.
             call(
                 socket,
@@ -366,8 +348,6 @@ fn approve_owned_root(store: &ProtectedStore, config: Option<&Path>) -> anyhow::
 }
 
 #[cfg(test)]
-mod live_tests;
-#[cfg(test)]
 mod repair_tests;
 #[cfg(test)]
 use repair::check_at_start;
@@ -396,32 +376,14 @@ mod tests {
         pub(super) chunks: Option<u64>,
         /// The status reply's `status`; `None` is `ready`.
         pub(super) state: Option<&'static str>,
-        /// Walks run; the status reply shows the last one as completed.
-        pub(super) walks: usize,
-        /// The chunks the last walk counted at its end.
-        pub(super) counted: Option<u64>,
-        /// What `barren` was during the last walk.
-        pub(super) left: Option<Value>,
         /// Calls of a method still to refuse, with no effect.
         pub(super) refuse: Option<(&'static str, usize)>,
-        /// `config.set` calls to apply and then answer with an error, as a
-        /// caller that stopped before the reply sees them.
-        pub(super) lose_set_replies: usize,
-        /// Reindexes to accept and never run, as a daemon that stopped does.
-        pub(super) drop_reindexes: usize,
         /// The index is listed under `parked`; only a query loads it.
         pub(super) parked: bool,
         /// Queries still to answer `index_loading`.
         pub(super) loading: usize,
         /// How long the query that loads the index takes.
         pub(super) load_takes: std::time::Duration,
-        /// Walks change no chunk, and the status then carries these fields.
-        pub(super) barren: Option<Value>,
-        /// Settings writes and reindexes still to refuse: search walks the
-        /// index on its own account.
-        pub(super) running: usize,
-        /// Walks run before the last load; a loaded index forgets them.
-        pub(super) forgotten: usize,
     }
 
     /// What a parked index answers everything but a query with.
@@ -481,7 +443,7 @@ mod tests {
                     return Box::pin(async move {
                         tokio::time::sleep(takes).await;
                         let mut d = shared.lock().unwrap();
-                        (d.parked, d.forgotten) = (false, d.walks);
+                        d.parked = false;
                         Ok(json!({"results": []}))
                     });
                 }
@@ -492,25 +454,9 @@ mod tests {
                     json!({"created": true})
                 }
                 "search.index.config.get" => d.config.clone(),
-                "search.index.config.set" if d.running > 0 => {
-                    d.running -= 1;
-                    return Box::pin(async {
-                        Err(crate::uds_mock::RpcError::new(
-                            -32009,
-                            "a reindex or component catch-up is already in progress for \
-                             index 'assistant-okg-twin' — retry once it completes",
-                        ))
-                    });
-                }
                 "search.index.config.set" => {
                     for (key, value) in params["body"].as_object().unwrap() {
                         d.config[key] = value.clone();
-                    }
-                    if d.lose_set_replies > 0 {
-                        d.lose_set_replies -= 1;
-                        return Box::pin(async {
-                            Err(crate::uds_mock::RpcError::new(-32050, "reply lost"))
-                        });
                     }
                     match &d.purge_error {
                         Some(error) => json!({"persisted": true, "profile_purge": {"error": error}}),
@@ -533,46 +479,11 @@ mod tests {
                     });
                     json!({})
                 }
-                search_rpc::METHOD_INDEX_REINDEX if d.running > 0 => {
-                    d.running -= 1;
-                    return Box::pin(async {
-                        Err(crate::uds_mock::RpcError::new(
-                            -32009,
-                            "reindex_already_running: a reindex is already running",
-                        ))
-                    });
-                }
-                search_rpc::METHOD_INDEX_REINDEX if d.drop_reindexes > 0 => {
-                    d.drop_reindexes -= 1;
-                    json!({"queued": true})
-                }
-                search_rpc::METHOD_INDEX_REINDEX => {
-                    d.walks += 1;
-                    let narrowed = d.config["include_paths"]
-                        .as_array()
-                        .is_some_and(|paths| !paths.is_empty());
-                    if !narrowed && d.barren.is_none() {
-                        d.chunks = Some(7);
-                    }
-                    (d.counted, d.left) = (d.chunks, d.barren.clone());
-                    json!({"queued": true})
-                }
                 search_rpc::METHOD_INDEX_STATUS => {
                     let mut status =
                         json!({"root_path": root, "status": d.state.unwrap_or("ready")});
                     if let Some(chunks) = d.chunks {
                         status["chunk_count"] = json!(chunks);
-                    }
-                    if d.walks > d.forgotten {
-                        let at = |second| format!("2026-01-01T00:{:02}:{second}Z", d.walks);
-                        status["last_walk_started_at"] = json!(at("00.25"));
-                        status["last_walk_files_seen"] = json!(1);
-                        status["stages"] = json!({"lexical": {"status": "ready",
-                            "completed_at": at("01"), "files": 1, "chunks": d.counted}});
-                        let left = d.left.iter().filter_map(Value::as_object).flatten();
-                        for (key, value) in left {
-                            status[key] = value.clone();
-                        }
                     }
                     status
                 }

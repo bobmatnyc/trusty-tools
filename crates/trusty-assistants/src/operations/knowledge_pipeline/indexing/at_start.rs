@@ -1,14 +1,15 @@
 //! What a daemon start does about the document indexes (#13766).
 //!
-//! Why: whether a start corrects and rebuilds an index by itself is the
-//! owner's choice, so the one call that does it stands in [`run`], apart from
-//! the correction (`super::repair`) and from the report.
+//! Why: an older `ta` left `include_paths: ["notes"]` on its indexes, and an
+//! index that holds none of its documents said nothing.
 //! What: [`spawn`] is called once per process, by the ask daemon for its own
-//! instance and by the Runner for all of its instances.
-//! Test: `a_start_corrects_the_smallest_folder_first_one_at_a_time`.
+//! instance and by the Runner for all of its instances. Each index in turn has
+//! the legacy list cleared and is logged unless healthy. A start asks for no
+//! reindex; the owner rebuilds each index by command.
+//! Test: `start_clears_the_legacy_include_paths_and_a_second_start_is_quiet`.
 
-use super::load::{self, Registration};
-use super::repair::{self, Own};
+use super::load::Registration;
+use super::repair;
 use crate::assistants::AssistantHome;
 use crate::knowledge::{ProtectedStore, protected_index_id};
 use crate::runner::log::{self, InstanceLog};
@@ -18,8 +19,14 @@ use std::sync::Arc;
 use std::time::Duration;
 use trusty_common::search_rpc;
 
-/// How often a start reads the status of an index being built.
+/// How long a start waits between the queries that load a parked index.
 const POLL: Duration = Duration::from_secs(5);
+
+/// One instance's own index and the log its lines go to.
+pub(super) struct Own {
+    pub(super) store: ProtectedStore,
+    pub(super) log: Arc<InstanceLog>,
+}
 
 /// Check `homes`' own indexes in a task of its own, so a search daemon that
 /// is slow or absent never holds a start. Each instance's lines go to its log.
@@ -43,34 +50,37 @@ pub(crate) fn spawn(homes: Vec<(AssistantHome, Arc<InstanceLog>)>) {
     });
 }
 
-/// Report every index in memory, then correct and fill those that need it.
+/// Clear the legacy list and report each index, one at a time.
 ///
-/// What: an index whose check failed is left to the next start. A parked one
-/// is reported only if it is loaded for a correction.
-/// Test: `a_start_corrects_the_smallest_folder_first_one_at_a_time`.
+/// What: a parked index is loaded only when it may carry the legacy list, and
+/// is otherwise left out of the report. A failed check is left to the next
+/// start.
+/// Test: `a_start_loads_and_corrects_a_parked_legacy_index`,
+/// `a_parked_index_that_needs_nothing_is_not_loaded`.
 pub(super) async fn run(socket: &Path, owns: Vec<Own>, every: Duration) {
-    let mut answered = Vec::new();
     for own in owns {
-        let seen = log::scope(Arc::clone(&own.log), observe(socket, &own.store)).await;
-        if seen {
-            answered.push(own);
-        }
+        let store = &own.store;
+        log::scope(Arc::clone(&own.log), async {
+            if let Some(result) = check(socket, store, every).await {
+                report(store, &result);
+            }
+        })
+        .await;
     }
-    // #13766: the only place a start corrects and rebuilds anything.
-    repair::correct_all(socket, answered, every).await;
 }
 
-/// Log what is wrong with one index, changing nothing; whether search answered.
-async fn observe(socket: &Path, store: &ProtectedStore) -> bool {
-    let seen = match super::registered(socket, store).await {
-        // #13766: `correct_all` decides whether it has to be loaded.
-        Ok(Registration::Parked) => return true,
-        Ok(Registration::Loaded) => super::verdict(socket, store).await,
-        Ok(Registration::Absent) => Ok(load::unlisted(socket, store).await),
-        Err(e) => Err(e),
-    };
-    report(store, &seen);
-    seen.is_ok()
+/// [`repair::check_at_start`], unless the index is parked with nothing to clear.
+async fn check(
+    socket: &Path,
+    store: &ProtectedStore,
+    every: Duration,
+) -> Option<anyhow::Result<Value>> {
+    if let Ok(Registration::Parked) = super::registered(socket, store).await
+        && !repair::parked_is_stale(socket, store).await
+    {
+        return None;
+    }
+    Some(repair::check_at_start(socket, store, every).await)
 }
 
 /// Log `result` unless the index is healthy.

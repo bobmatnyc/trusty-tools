@@ -31,17 +31,11 @@ pub(super) enum Registration {
     Loaded,
 }
 
-/// Work that may still run, and search no longer says whether it does.
-#[derive(Debug, thiserror::Error)]
-#[error("search did not say that its work on the index ended: {0:#}")]
-pub(super) struct Unseen(pub(super) anyhow::Error);
-
 /// Load the parked own index, whose root the caller has checked.
 ///
 /// What: one lexical query, which needs no embedding, then a status read: the
 /// index is loaded when that answers. A refusal that names no later time is
-/// returned as it is; an index still not loaded after `tries` is [`Unseen`],
-/// since the daemon goes on with a load its caller stopped waiting for.
+/// returned as it is, and so is an index still not loaded after `tries`.
 /// Test: `a_start_loads_and_corrects_a_parked_legacy_index`,
 /// `a_bind_loads_and_corrects_a_parked_legacy_index`,
 /// `a_load_that_fails_or_is_too_slow_is_retried_at_the_next_start`.
@@ -71,7 +65,7 @@ pub(super) async fn load(
             return Err(error.context("search could not load the index"));
         }
         if tried >= tries {
-            return Err(Unseen(error).into());
+            return Err(error.context("search did not finish loading the index"));
         }
         tried += 1;
         tokio::time::sleep(every).await;
