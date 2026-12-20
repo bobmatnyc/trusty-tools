@@ -316,6 +316,22 @@ pub enum Commands {
         no_verify: bool,
     },
 
+    /// Remove trusty-review, which tctl installs on request only. (#13842)
+    ///
+    /// Evicts its retired launchd units, removes the binaries tctl placed, its
+    /// install-record entry, this directory's `.mcp.json` key and the tm-wide
+    /// entry. Keeps its data, logs and credentials, and trusty-search and
+    /// trusty-analyze. Exit codes: 0 removed or already absent, 2 a step
+    /// failed, 3 usage error, or no terminal without `--yes`.
+    Uninstall {
+        /// The member to remove; only `trusty-review` is accepted.
+        members: Vec<String>,
+
+        /// List every step and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Upgrade the stack (or named members) to the BOM-pinned versions, then restart. (DOC-9)
     ///
     /// `trusty-installer update` is a visible alias. Non-interactive: add `--yes` or `-y`.

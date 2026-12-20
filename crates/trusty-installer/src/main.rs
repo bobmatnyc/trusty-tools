@@ -25,7 +25,7 @@ use trusty_installer::{
     cli::{Cli, Commands, ConfigSubcommand, StackCmd},
     commands::{
         config, doctor, ensure, install, lifecycle, passthrough, port, run_up, runtime,
-        self_update, sign, stack, status, ui, updates, upgrade, version,
+        self_update, sign, stack, status, ui, uninstall, updates, upgrade, version,
     },
 };
 
@@ -139,6 +139,11 @@ fn dispatch(cli: Cli) {
             std::process::exit(install::run(
                 &members, yes, json, no_service, dry_run, force, no_verify,
             ));
+        }
+
+        // #13842: exit 0 removed or absent, 2 a failed step, 3 usage.
+        Commands::Uninstall { members, dry_run } => {
+            std::process::exit(uninstall::run(&members, dry_run, yes, json));
         }
 
         Commands::Ensure { wait } => {
