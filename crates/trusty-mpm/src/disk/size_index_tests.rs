@@ -459,6 +459,7 @@ fn the_node_backstop_bound_is_exact() {
         own_bytes: 999,
         children: Vec::new(),
         read_at,
+        sealed_dirs: 0,
     };
 
     let mut inside =
