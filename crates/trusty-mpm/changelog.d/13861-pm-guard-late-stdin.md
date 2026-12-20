@@ -1,0 +1,2 @@
+Fixed
+- A pm-guard call whose payload arrives late on stdin, because the read is slow or the process pauses during it, is now refused when its deadline falls while the guard still reads the command's text. The guard judged that text against the full time from process start, so a late payload could reach the deadline with too little text time counted and be allowed. It now judges the text against the time since the payload arrived.

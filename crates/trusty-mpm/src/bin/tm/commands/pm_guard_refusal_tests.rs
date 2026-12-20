@@ -336,6 +336,47 @@ fn a_protected_write_paused_in_its_placing_is_refused_13887() {
     assert!(text.contains("[policy GP-004 "), "{text}");
 }
 
+/// #13861: a payload that arrives late on stdin, by a slow read or a pause of
+/// the process during it, leaves its text less than the limit. A deadline in
+/// that text refuses a PM's or agent's protected write. The deadline falls at
+/// the text's first step, so the answer does not depend on how fast the host
+/// is once the payload is in.
+#[test]
+fn a_late_payload_paused_in_its_text_is_refused_13861() {
+    use crate::commands::pm_guard_bash::evaluate_architect_pane;
+    use crate::commands::pm_guard_text_clock::tests::{NoPanes, pause_at_next_step, this_thread};
+
+    let wait = Duration::from_secs(2);
+    let command = format!("a {}echo x > ~/.trusty-mpm/config.toml\n", "\n".repeat(200)); // path-literal: allow (guard input)
+    let payload = json!({ "session_id": "s-1", "cwd": "/repo", "tool_name": "Bash",
+                          "tool_input": { "command": command } });
+    let decision: &'static Decision = Box::leak(Box::new(Decision::new()));
+    let out = SharedOut::default();
+    let printed = out.clone();
+    let (tx, rx) = mpsc::channel();
+    let guard = std::thread::spawn(move || {
+        let (clock, start) = (this_thread(), std::time::Instant::now());
+        let expire = move || {
+            let _ = tx.send(());
+        };
+        let payload = move || Some(payload);
+        spawn_watchdog(decision, wait, clock, FailMode::Open, payload, out, expire);
+        // The stdin read, or a pause during it, takes three fifths of the limit.
+        while start.elapsed() < wait * 3 / 5 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        clock.payload_arrived();
+        pause_at_next_step(move || rx.recv().expect("the watchdog fired"));
+        drop(evaluate_architect_pane(&command, &NoPanes));
+    });
+    guard.join().expect("the guard ran");
+    assert!(decision.is_decided());
+    let text = printed.text();
+    assert!(text.contains("\"permissionDecision\":\"deny\""), "{text:?}");
+    assert!(text.contains("ran out of time"), "{text}");
+    assert!(text.contains("[policy GP-004 "), "{text}");
+}
+
 /// Past the deadline in a disk, daemon or process read: a PM or agent call
 /// runs and the Architect's is refused under GP-049, as before. So too when
 /// text was read before it, or is read in the last moment after it.

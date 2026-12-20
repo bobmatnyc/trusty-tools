@@ -29,6 +29,8 @@ struct State {
     reading: usize,
     /// #13887: how many disk, daemon or process reads are open.
     outside: usize,
+    /// #13861: when the payload arrived; the text has had only the time since.
+    arrived: Option<Instant>,
 }
 
 impl State {
@@ -69,6 +71,7 @@ impl TextClock {
             ended: Duration::ZERO,
             reading: 0,
             outside: 0,
+            arrived: None,
         }))
     }
 
@@ -127,17 +130,35 @@ impl TextClock {
         io()
     }
 
+    /// #13861: mark that the payload arrived; the first mark stands.
+    ///
+    /// Why: the deadline counts from process start, so a payload that arrives
+    /// late, by a slow stdin or a pause of the process before it, leaves its
+    /// text less time than the limit.
+    /// What: records `now` once; [`TextClock::ran_out`] then measures the
+    /// half against the time since this mark.
+    /// Test: `a_late_payload_whose_text_still_runs_ran_out_13861`.
+    pub(crate) fn payload_arrived(&self) {
+        let mut state = self.lock();
+        state.arrived.get_or_insert_with(Instant::now);
+    }
+
     /// Whether reading text is what used up `limit`: it is going on now, and
-    /// it took at least half of the limit.
+    /// it took at least half of the time the text had.
     ///
     /// Why the half: a hung disk can use up the time and come back just before
     /// the deadline, and the stretch after it is then no slow command.
-    /// Test: `only_a_long_stretch_that_is_still_running_ran_out`.
+    /// What: #13861: the text had `limit`, or the time since
+    /// [`TextClock::payload_arrived`] when that is shorter. Never more than
+    /// `limit`, so this answers `true` wherever the limit alone did.
+    /// Test: `only_a_long_stretch_that_is_still_running_ran_out`,
+    /// `a_late_payload_whose_text_still_runs_ran_out_13861`.
     pub(crate) fn ran_out(&self, limit: Duration) -> bool {
         let state = self.lock();
+        let had = state.arrived.map_or(limit, |at| at.elapsed().min(limit));
         state
             .since
-            .is_some_and(|since| state.ended + since.elapsed() >= limit / 2)
+            .is_some_and(|since| state.ended + since.elapsed() >= had / 2)
     }
 }
 

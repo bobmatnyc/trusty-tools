@@ -84,6 +84,46 @@ fn only_a_long_stretch_that_is_still_running_ran_out() {
     }));
 }
 
+/// #13861: a payload that arrived late had only the time since it arrived.
+/// Text that still runs and took half of that ran out, however long the stdin
+/// read, or a pause of the process during it, took. A read after the payload
+/// that used up that time keeps the answer, and with no payload the limit
+/// stands.
+#[test]
+fn a_late_payload_whose_text_still_runs_ran_out_13861() {
+    // The deadline counts from a start long ago: the stdin read took it.
+    let limit = Duration::from_secs(3_600);
+    let late = TextClock::new();
+    late.reading(|| {
+        late.payload_arrived();
+        assert!(late.ran_out(limit), "the text runs and had no more time");
+    });
+    assert!(!late.ran_out(limit), "the deadline falls in another read");
+    let hung = TextClock::new();
+    hung.payload_arrived();
+    hung.outside(|| std::thread::sleep(LIMIT));
+    assert!(
+        !hung.reading(|| hung.ran_out(limit)),
+        "a read took the time"
+    );
+    let none = TextClock::new();
+    assert!(
+        !none.reading(|| none.ran_out(limit)),
+        "no payload: the limit"
+    );
+}
+
+/// #13861: the guard's record of its payload marks the arrival on the
+/// process clock, and the first mark stands.
+#[test]
+fn recording_the_payload_marks_its_arrival_13861() {
+    crate::commands::pm_guard_refusal::record_payload(&serde_json::json!({}));
+    let first = TEXT_CLOCK.lock().arrived;
+    assert!(first.is_some(), "the payload's arrival is marked");
+    TEXT_CLOCK.payload_arrived();
+    assert_eq!(TEXT_CLOCK.lock().arrived, first, "the first mark stands");
+}
+
 /// #13887: a disk, daemon or process read inside a stretch is off the clock;
 /// the stretch runs again when it ends, also by an unwind, and a stretch
 /// opened inside the read does not count.

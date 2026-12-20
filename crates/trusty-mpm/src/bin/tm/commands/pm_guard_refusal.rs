@@ -126,8 +126,12 @@ static DECISION: Decision = Decision::new();
 static PAYLOAD: OnceLock<Value> = OnceLock::new();
 
 /// Record the payload the guard read (#10641): the failure arms judge it.
+///
+/// #13861: it also marks the payload's arrival on [`TEXT_CLOCK`], so a late
+/// payload's text is judged against the time it had.
 pub(crate) fn record_payload(payload: &Value) {
     let _ = PAYLOAD.set(payload.clone());
+    TEXT_CLOCK.payload_arrived();
 }
 
 /// Print one `PreToolUse` decision object on stdout, unless one is out.
