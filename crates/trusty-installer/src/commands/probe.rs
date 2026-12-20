@@ -75,7 +75,17 @@ pub(super) fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
     if let Ok(p) = which::which(binary) {
         return Some(p);
     }
-    let candidate = crate::download::default_install_dir()?.join(binary);
+    installed_executable(&crate::download::default_install_dir()?, binary)
+}
+
+/// [`resolve_binary_path`]'s install-directory half: `<dir>/<binary>` when it
+/// is an executable file.
+///
+/// Why (#13842): `tctl uninstall`'s final check reads the same rule over an
+/// injected install directory.
+/// Test: `uninstall_tests::final_check_names_a_dangling_symlink_or_a_directory_13842`.
+pub(crate) fn installed_executable(dir: &Path, binary: &str) -> Option<PathBuf> {
+    let candidate = dir.join(binary);
     is_executable(&candidate).then_some(candidate)
 }
 

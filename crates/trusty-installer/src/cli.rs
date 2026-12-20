@@ -316,6 +316,22 @@ pub enum Commands {
         no_verify: bool,
     },
 
+    /// Remove trusty-review, which tctl installs on request only. (#13842)
+    ///
+    /// Evicts its retired launchd units, removes the binaries tctl placed, its
+    /// install-record entry, this directory's `.mcp.json` key and the tm-wide
+    /// entry. Keeps its data, logs and credentials, and trusty-search and
+    /// trusty-analyze. Exit codes: 0 removed or already absent, 2 a step
+    /// failed, 3 usage error, or no terminal without `--yes`.
+    Uninstall {
+        /// The member to remove; only `trusty-review` is accepted.
+        members: Vec<String>,
+
+        /// List every step and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Upgrade the stack (or named members) to the BOM-pinned versions, then restart. (DOC-9)
     ///
     /// `trusty-installer update` is a visible alias. Non-interactive: add `--yes` or `-y`.
@@ -574,6 +590,30 @@ pub enum ConfigSubcommand {
     /// `config keys set/list/test/unset` surface shared by every trusty-*
     /// binary (epic #2400 Wave 1, #2405).
     Keys(trusty_common::inference::config::ConfigKeysCommand),
+}
+
+/// Whether `args` (argv, program first) invoke the `uninstall` subcommand.
+///
+/// Why (#13842 review): a clap usage error exits 2, which for `tctl uninstall`
+/// means "a step failed"; `main` needs to know the subcommand of an argv clap
+/// refused, so it can exit 3 for `uninstall` alone.
+/// What: the first token that is neither a flag nor the value of a
+/// value-taking global flag (`--scope`, `--timeout`, `--manifest`) is the
+/// subcommand; `--` ends the search.
+/// Test: `cli_tests::names_uninstall_finds_the_subcommand_13842`.
+pub fn names_uninstall(args: &[std::ffi::OsString]) -> bool {
+    let mut tokens = args.iter().skip(1).filter_map(|a| a.to_str());
+    while let Some(token) = tokens.next() {
+        match token {
+            "--" => return false,
+            "--scope" | "--timeout" | "--manifest" => {
+                tokens.next();
+            }
+            flag if flag.starts_with('-') => {}
+            sub => return sub == "uninstall",
+        }
+    }
+    false
 }
 
 // ── Unit tests ───────────────────────────────────────────────────────────────
