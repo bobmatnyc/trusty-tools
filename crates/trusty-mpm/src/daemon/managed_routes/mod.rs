@@ -108,12 +108,12 @@ mod resume_reactivate_tests;
 // #10989 F3: a resume unparks a decommission-parked index.
 #[cfg(test)]
 mod resume_restore_tests;
-// #13775: the `tcode` runtimes through spawn, resume and reconnect.
 pub(crate) mod route_outcome_http;
 mod session_prep;
 mod session_summary;
 pub(crate) mod summary;
 pub mod sync_assets;
+// #13775: the `tcode` runtimes through spawn, resume and reconnect.
 #[cfg(test)]
 mod tcode_session_tests;
 pub use activity::{ActivityResponse, get_session_activity};
