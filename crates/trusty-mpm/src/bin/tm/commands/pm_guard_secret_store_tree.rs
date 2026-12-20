@@ -22,7 +22,9 @@
 //! lexically and compare ASCII-case-insensitively: `~`, `~name`, `$HOME` and
 //! `${HOME}` from the home, a relative path from the hook's directory as moved
 //! by an earlier `cd` segment. A root the guard cannot resolve (a command
-//! substitution, a relative path after a `cd` it lost) refuses.
+//! substitution, any other `$` expansion, a relative path after a `cd` it
+//! lost) refuses, as does a command substitution holding a word at or above
+//! a store; `|&` is a pipe.
 //! Test: `refuses_a_search_rooted_at_or_above_a_store_13599`,
 //! `refuses_a_glob_that_can_expand_onto_a_store_13599`,
 //! `refuses_find_exec_and_xargs_fed_store_paths_13599`,
@@ -45,7 +47,10 @@ mod paths;
 #[path = "pm_guard_secret_store_search.rs"]
 mod search;
 
-use paths::{Cwd, Reach, normalize, resolve, root_reach, store_file_matching, store_under};
+use paths::{
+    Cwd, Reach, UNRESOLVED_VARIABLE, normalize, resolve, root_reach, store_file_matching,
+    store_under, word_reach,
+};
 use search::{
     GIT_GREP, SearchArgs, filters_rule_out_a_store, git_grep_no_index, glob_can_name_a_store,
     parse_search,
@@ -197,6 +202,11 @@ fn segment_reason(
     if !lists && let Some(reason) = glob_operand_reason(&operands, home, cwd) {
         return Some(reason);
     }
+    // #13599: a command substitution's output (`cat $(find ~/.aws)`) is read
+    // as operands; any word inside that reaches a store refuses.
+    if nested && let Some(reason) = substituted_store_reason(&operands, home, cwd) {
+        return Some(reason);
+    }
     search_reason(label, &search?, home, &search_cwd)
 }
 
@@ -241,9 +251,36 @@ fn glob_operand_reason(operands: &[&str], home: &Path, cwd: &Cwd) -> Option<Stri
         if !word.contains(['*', '?', '[', '{']) {
             return None;
         }
-        let path = resolve(word, home, cwd.path.as_deref())?;
-        store_file_matching(&path.to_string_lossy(), home)
-            .map(|store| deny_reason(word, &store, home, "a glob"))
+        match resolve(word, home, cwd.path.as_deref()) {
+            Some(path) if !path.to_string_lossy().contains('$') => {
+                store_file_matching(&path.to_string_lossy(), home)
+                    .map(|store| deny_reason(word, &store, home, "a glob"))
+            }
+            // #13599: a glob under a `$` the guard cannot resolve.
+            _ if word.contains('$') => Some(reach_reason(
+                word,
+                &Reach::Unresolved(UNRESOLVED_VARIABLE),
+                home,
+                "a glob",
+            )),
+            _ => None,
+        }
+    })
+}
+
+/// The first operand of a segment holding a command substitution whose word,
+/// with the substitution's delimiters trimmed, is at or above a store.
+///
+/// What: only [`Reach::Store`] refuses here; the words are the inner
+/// command's, so an unresolved one is not known to be a path.
+/// Test: `refuses_a_command_substitution_feeding_a_reader_13599`.
+fn substituted_store_reason(operands: &[&str], home: &Path, cwd: &Cwd) -> Option<String> {
+    operands.iter().find_map(|word| {
+        let inner = word
+            .trim_start_matches(['$', '<', '>', '(', '`'])
+            .trim_end_matches([')', '`']);
+        let store = store_under(&resolve(inner, home, cwd.path.as_deref())?, home)?;
+        Some(deny_reason(word, &store, home, "a command substitution"))
     })
 }
 
@@ -329,11 +366,15 @@ fn pipeline_reason(command: &str, home: &Path, cwd: &Cwd) -> Option<String> {
         .collect();
     let mut cwd = cwd.clone();
     let mut fed: Option<(&str, Reach)> = None;
+    let mut last_piped = false;
     for (k, argv) in words.iter().enumerate() {
         let piped = k > 0 && {
             let end = offset(raws[k - 1]) + raws[k - 1].len();
-            command.get(end..offset(raws[k])).map(str::trim) == Some("|")
+            let gap = command.get(end..offset(raws[k])).map(str::trim);
+            // #13599: `|&` is cut at `|` then `&`, leaving an empty stage.
+            gap == Some("|") || (gap == Some("&") && last_piped && raws[k - 1].trim().is_empty())
         };
+        last_piped = piped;
         if !piped {
             fed = None;
         }
@@ -377,10 +418,8 @@ fn stage_reach<'a>(
         return argv[start + 1..]
             .iter()
             .filter(|w| !w.starts_with('-'))
-            .find_map(|w| {
-                let store = store_under(&resolve(w, home, cwd.path.as_deref())?, home)?;
-                Some((w.as_str(), Reach::Store(store)))
-            });
+            // #13599: an unresolved `$` word fed to `xargs` refuses too.
+            .find_map(|w| Some((w.as_str(), word_reach(w, home, cwd.path.as_deref())?)));
     };
     roots
         .into_iter()

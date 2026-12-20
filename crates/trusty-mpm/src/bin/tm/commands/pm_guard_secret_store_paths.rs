@@ -85,11 +85,14 @@ pub(super) enum Reach {
     Unresolved(&'static str),
 }
 
+/// Why [`Reach::Unresolved`] names a `$` expansion [`resolve`] cannot read.
+pub(super) const UNRESOLVED_VARIABLE: &str = "a `$` expansion the guard cannot resolve";
+
 /// Whether `word`, as a root a command walks, reaches a store (#13599).
 ///
 /// What: a command substitution (`$(…)`, a backtick) is unresolved; so is a
-/// relative word after a `cd` the guard lost. Otherwise the resolved word,
-/// glob or not, goes to [`store_under`].
+/// relative word after a `cd` the guard lost. Otherwise the word goes to
+/// [`word_reach`].
 pub(super) fn root_reach(word: &str, home: &Path, cwd: &Cwd) -> Option<Reach> {
     if word.contains("$(") || word.contains('`') {
         return Some(Reach::Unresolved("a command substitution"));
@@ -99,7 +102,26 @@ pub(super) fn root_reach(word: &str, home: &Path, cwd: &Cwd) -> Option<Reach> {
             "a path relative to a directory an earlier `cd` moved to that the guard cannot resolve",
         ));
     }
-    store_under(&resolve(word, home, cwd.path.as_deref())?, home).map(Reach::Store)
+    word_reach(word, home, cwd.path.as_deref())
+}
+
+/// Whether `word`, resolved, reaches a store; a `$` the guard cannot resolve
+/// is [`Reach::Unresolved`].
+///
+/// What: the resolved word, glob or not, goes to [`store_under`]. A word
+/// holding a `$` that [`resolve`] cannot read, or that resolves to a path
+/// still holding a `$` component (`$HOME/../$USER`), is unresolved.
+/// Test: `refuses_unresolvable_roots_13599`.
+pub(super) fn word_reach(word: &str, home: &Path, cwd: Option<&Path>) -> Option<Reach> {
+    match resolve(word, home, cwd) {
+        Some(path) if !path.to_string_lossy().contains('$') => {
+            store_under(&path, home).map(Reach::Store)
+        }
+        // #13599: `${HOME%/}`, `$PWD`, `$D` expand to a directory the guard
+        // cannot name, as `Cwd::change` already treats an unresolved `cd`.
+        _ if word.contains('$') => Some(Reach::Unresolved(UNRESOLVED_VARIABLE)),
+        _ => None,
+    }
 }
 
 /// The store at or below `root`, when `root` can be a store's directory or a
