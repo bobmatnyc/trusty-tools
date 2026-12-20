@@ -58,8 +58,9 @@ impl LlmProvider for FixedLlm {
             input_tokens: 50,
             output_tokens: 20,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -125,7 +126,9 @@ fn speculative_finding(kind: &str, desc: &str, effort: Effort, conf: f32) -> Fin
 const BASE_MAP_TOKENS: TokenUsage = TokenUsage {
     input_tokens: 500,
     output_tokens: 100,
-    cost_usd: 0.0,
+    cache_read_input_tokens: 0,
+    cache_write_input_tokens: 0,
+    cost_usd: Some(0.0),
 };
 
 fn reduced_with_findings(verdict: Verdict, findings: Vec<Finding>) -> ReducedReview {

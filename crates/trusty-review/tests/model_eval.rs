@@ -470,8 +470,9 @@ impl LlmProvider for Priced {
             input_tokens: self.input,
             output_tokens: self.output,
             latency_ms: 7,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }

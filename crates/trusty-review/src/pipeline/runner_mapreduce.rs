@@ -227,7 +227,10 @@ pub(super) async fn run_mapreduce_branch(
     result.model = input.reviewer_model.clone();
     result.input_tokens = reduced.tokens.input_tokens;
     result.output_tokens = reduced.tokens.output_tokens;
-    result.cost_estimate_usd = reduced.tokens.cost_usd;
+    result.cache_read_input_tokens = reduced.tokens.cache_read_input_tokens;
+    result.cache_write_input_tokens = reduced.tokens.cache_write_input_tokens;
+    // #13849: one unpriced call makes the whole aggregate unpriced.
+    result.set_cost_estimate(reduced.tokens.cost_usd);
 
     // Narrative body: use the synthesis prose summary when available (#1663);
     // fall back to the deterministic stats string when synthesis is disabled.
@@ -611,7 +614,7 @@ fn apply_shallow_review_flag(result: &mut ReviewResult, filtered_byte_size: usiz
         verdict = %result.verdict,
         diff_len = filtered_byte_size,
         output_tokens = result.output_tokens,
-        cost_usd = result.cost_estimate_usd,
+        cost_usd = ?result.cost_estimate_usd,
         "flagged shallow clean review on map-reduce path — zero findings with \
          implausibly low aggregate token spend for this diff size (#1885); grade capped at B-"
     );

@@ -213,11 +213,7 @@ pub(crate) async fn synthesize_review_graded(
     // here: even if the response fails to parse below we return `reduced`
     // unchanged (its map-stage total already stands), so we only add this on the
     // success path where the new `ReducedReview` is built.
-    let synth_tokens = TokenUsage {
-        input_tokens: resp.input_tokens,
-        output_tokens: resp.output_tokens,
-        cost_usd: resp.cost_usd,
-    };
+    let synth_tokens = TokenUsage::of_response(&resp);
 
     // Parse the synthesis response.
     let synthesis = match parse_synthesis_response(&resp.text) {

@@ -27,19 +27,22 @@ fn new_succeeds_with_valid_key() {
 
 #[test]
 fn cost_estimate_for_nano_model() {
-    let cost = estimate_cost_usd("openai/gpt-5.4-nano-20260317", 1_000_000, 1_000_000);
+    let cost = estimate_cost_usd("openai/gpt-5.4-nano-20260317", 1_000_000, 1_000_000)
+        .expect("priced model");
     assert!((cost - 1.45_f64).abs() < 1e-9, "expected $1.45, got {cost}");
 }
 
 #[test]
 fn cost_estimate_for_mini_model() {
-    let cost = estimate_cost_usd("openai/gpt-5.4-mini-20260317", 1_000_000, 1_000_000);
+    let cost = estimate_cost_usd("openai/gpt-5.4-mini-20260317", 1_000_000, 1_000_000)
+        .expect("priced model");
     assert!((cost - 5.25_f64).abs() < 1e-9, "expected $5.25, got {cost}");
 }
 
 #[test]
 fn cost_estimate_for_full_model() {
-    let cost = estimate_cost_usd("openai/gpt-5.4-20260305", 1_000_000, 1_000_000);
+    let cost =
+        estimate_cost_usd("openai/gpt-5.4-20260305", 1_000_000, 1_000_000).expect("priced model");
     assert!(
         (cost - 17.50_f64).abs() < 1e-9,
         "expected $17.50, got {cost}"
@@ -48,24 +51,35 @@ fn cost_estimate_for_full_model() {
 
 #[test]
 fn cost_estimate_for_pro_model() {
-    let cost = estimate_cost_usd("openai/gpt-5.5-pro-20260423", 1_000_000, 1_000_000);
+    let cost = estimate_cost_usd("openai/gpt-5.5-pro-20260423", 1_000_000, 1_000_000)
+        .expect("priced model");
     assert!(
         (cost - 210.0_f64).abs() < 1e-9,
         "expected $210.00, got {cost}"
     );
 }
 
+/// #13849: an unknown OpenRouter model is unpriced (JSON `null`), not `0.0`.
+///
+/// Reads the serialised value so the test also compiles, and fails, on v0.42.5.
+/// Test: this test itself.
 #[test]
-fn cost_estimate_for_unknown_model() {
-    let cost = estimate_cost_usd("unknown/model", 100_000, 50_000);
-    assert_eq!(cost, 0.0);
+fn cost_estimate_unknown_model_is_unpriced() {
+    let cost = serde_json::json!(estimate_cost_usd("unknown/model", 100_000, 50_000));
+    assert!(cost.is_null(), "unknown model must be unpriced, got {cost}");
+    let non_gemini = serde_json::json!(estimate_cost_usd("anthropic/claude-x", 1, 1));
+    assert!(
+        non_gemini.is_null(),
+        "non-Gemini miss must be unpriced, got {non_gemini}"
+    );
 }
 
 #[test]
 fn cost_estimate_gemini_pro_nonzero() {
     // #1241: a versioned google/gemini-* Pro slug must get a non-zero estimate via
     // the family substring match (1.25 in + 10.00 out per million).
-    let cost = estimate_cost_usd("google/gemini-2.5-pro", 1_000_000, 1_000_000);
+    let cost =
+        estimate_cost_usd("google/gemini-2.5-pro", 1_000_000, 1_000_000).expect("priced model");
     assert!(
         (cost - 11.25_f64).abs() < 1e-9,
         "expected $11.25 for gemini pro, got {cost}"
@@ -75,7 +89,8 @@ fn cost_estimate_gemini_pro_nonzero() {
 #[test]
 fn cost_estimate_gemini_flash_nonzero() {
     // #1241: Flash tier (0.30 in + 2.50 out per million).
-    let cost = estimate_cost_usd("google/gemini-2.5-flash", 1_000_000, 1_000_000);
+    let cost =
+        estimate_cost_usd("google/gemini-2.5-flash", 1_000_000, 1_000_000).expect("priced model");
     assert!(
         (cost - 2.80_f64).abs() < 1e-9,
         "expected $2.80 for gemini flash, got {cost}"
@@ -85,7 +100,8 @@ fn cost_estimate_gemini_flash_nonzero() {
 #[test]
 fn cost_estimate_gemini_flash_lite_cheapest() {
     // #1241: Flash-Lite is the cheapest tier and must be matched before "flash".
-    let cost = estimate_cost_usd("google/gemini-2.5-flash-lite", 1_000_000, 1_000_000);
+    let cost = estimate_cost_usd("google/gemini-2.5-flash-lite", 1_000_000, 1_000_000)
+        .expect("priced model");
     assert!(
         (cost - 0.50_f64).abs() < 1e-9,
         "expected $0.50 for gemini flash-lite, got {cost}"

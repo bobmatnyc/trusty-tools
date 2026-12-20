@@ -49,11 +49,14 @@ pub mod pricing;
 pub(crate) mod reasoning; // #13849: per-model thinking fields
 mod request_metadata;
 pub mod tool_use;
+// #13849: Converse usage with prompt-cache tokens, and its cost.
+pub mod usage;
 // #10759: the vendor a model id names (non-Anthropic Converse reviewers).
 pub(crate) mod vendor;
 
 pub use pricing::{estimate_bedrock_cost_usd, normalize_model_family};
 pub use tool_use::{build_tool_config, document_to_json_string, json_to_document};
+pub use usage::ConverseUsage;
 
 use std::time::Instant;
 
@@ -357,7 +360,7 @@ impl LlmProvider for BedrockProvider {
                         input_tokens = resp.input_tokens,
                         output_tokens = resp.output_tokens,
                         latency_ms = resp.latency_ms,
-                        cost_usd = resp.cost_usd,
+                        cost_usd = ?resp.cost_usd,
                         "bedrock complete response"
                     );
                     return Ok(resp);
@@ -565,8 +568,10 @@ fn llm_response(
 ) -> LlmResponse {
     let text = response_text(resp, req.response_schema.is_some());
 
-    let (input_tokens, output_tokens) = extract_token_usage(resp);
-    let cost_usd = estimate_bedrock_cost_usd(model, input_tokens, output_tokens);
+    // #13849: cache tokens are read and priced; an unpriceable call is `None`.
+    let usage = ConverseUsage::from_output(resp);
+    let (input_tokens, output_tokens) = (usage.input_tokens, usage.output_tokens);
+    let cost_usd = usage.cost_usd(model);
 
     // Bedrock Converse surfaces a stop reason (`end_turn`, `max_tokens`, …);
     // thread it through as the PRIMARY truncation signal (#1357).  `max_tokens`
@@ -597,6 +602,8 @@ fn llm_response(
         model: model.to_string(),
         input_tokens,
         output_tokens,
+        cache_read_input_tokens: usage.cache_read_input_tokens,
+        cache_write_input_tokens: usage.cache_write_input_tokens,
         latency_ms,
         cost_usd,
         finish_reason,
@@ -651,26 +658,6 @@ fn extract_converse_text(
     if out.is_empty() { None } else { Some(out) }
 }
 
-/// Extract input and output token counts from the Converse response usage.
-///
-/// Why: the Converse response includes `usage.inputTokens` and
-/// `usage.outputTokens`; we need these for cost estimation and telemetry.
-/// What: returns `(input_tokens, output_tokens)` as `(u32, u32)`.
-/// Returns `(0, 0)` if usage is absent (some model variants omit it).
-/// Test: covered by `bedrock_cost_estimate_sonnet`.
-fn extract_token_usage(
-    resp: &aws_sdk_bedrockruntime::operation::converse::ConverseOutput,
-) -> (u32, u32) {
-    resp.usage()
-        .map(|u| {
-            (
-                u.input_tokens().max(0) as u32,
-                u.output_tokens().max(0) as u32,
-            )
-        })
-        .unwrap_or((0, 0))
-}
-
 // ─── Unit tests ───────────────────────────────────────────────────────────────
 // Tests extracted to bedrock/tests.rs to keep this file under the 500-line cap.
 
@@ -681,3 +668,7 @@ mod tests;
 #[cfg(test)]
 #[path = "arn_tests.rs"]
 mod arn_tests;
+
+#[cfg(test)]
+#[path = "usage_tests.rs"]
+mod usage_tests;

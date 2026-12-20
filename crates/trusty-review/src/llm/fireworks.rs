@@ -164,8 +164,8 @@ struct FwUsage {
 /// this uses family/size substring matching (like the Gemini table in
 /// `openrouter.rs`) rather than exact ids.
 /// What: returns per-family pricing when the lowercased slug contains a
-/// matching token; `(0.0, 0.0)` for unknown slugs so cost is simply
-/// unestimated rather than wrong.
+/// matching token; `None` for unknown slugs, which are unpriced rather than
+/// a `0.0` that reads as measured (#13849).
 ///
 /// PRICING PROVENANCE:
 ///   Source:    Fireworks serverless pricing page —
@@ -174,10 +174,10 @@ struct FwUsage {
 ///   match, NOT per-slug exact pricing).
 ///   TODO: refresh pricing when new families are added to the compare set.
 /// Test: `cost_estimate_*` in `fireworks_tests.rs`.
-fn cost_per_million(model: &str) -> (f64, f64) {
+fn cost_per_million(model: &str) -> Option<(f64, f64)> {
     let m = model.to_ascii_lowercase();
     // Order matters: check the most specific family tokens first.
-    if m.contains("kimi-k2") {
+    let rates = if m.contains("kimi-k2") {
         (0.60, 2.50)
     } else if m.contains("deepseek-r1") {
         (3.00, 8.00)
@@ -190,20 +190,26 @@ fn cost_per_million(model: &str) -> (f64, f64) {
     } else if m.contains("8b") || m.contains("7b") {
         (0.20, 0.20)
     } else {
-        (0.0, 0.0)
-    }
+        return None;
+    };
+    Some(rates)
 }
 
 /// Compute USD cost estimate from token counts and model pricing.
 ///
 /// Why: surfaces cost per call so `compare` mode can rank by cost-efficiency.
-/// What: applies the `cost_per_million` family table; returns 0.0 for unknown
-/// models.
-/// Test: `cost_estimate_kimi`, `cost_estimate_unknown_model_is_zero`.
-pub fn estimate_cost_usd(model: &str, input_tokens: u32, output_tokens: u32) -> f64 {
-    let (in_price, out_price) = cost_per_million(model);
-    (input_tokens as f64 / 1_000_000.0) * in_price
-        + (output_tokens as f64 / 1_000_000.0) * out_price
+/// What: applies the `cost_per_million` family table; `None` for an unknown
+/// model, which is unpriced (#13849), with a warn log.
+/// Test: `cost_estimate_kimi`, `cost_estimate_unknown_model_is_unpriced`.
+pub fn estimate_cost_usd(model: &str, input_tokens: u32, output_tokens: u32) -> Option<f64> {
+    let Some((in_price, out_price)) = cost_per_million(model) else {
+        warn!(model = %model, "Fireworks: no pricing entry for model — cost is unpriced (null)");
+        return None;
+    };
+    Some(
+        (input_tokens as f64 / 1_000_000.0) * in_price
+            + (output_tokens as f64 / 1_000_000.0) * out_price,
+    )
 }
 
 // ─── Provider implementation ──────────────────────────────────────────────────
@@ -467,6 +473,9 @@ impl LlmProvider for FireworksProvider {
             model: model_used,
             input_tokens,
             output_tokens,
+            // #13849: this provider reports no prompt-cache token counts.
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
             latency_ms,
             cost_usd,
             finish_reason,

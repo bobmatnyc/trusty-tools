@@ -35,7 +35,8 @@ fn new_succeeds_with_valid_key_and_name_is_fireworks() {
 
 #[test]
 fn cost_estimate_kimi() {
-    let cost = estimate_cost_usd("accounts/fireworks/models/kimi-k2p5", 1_000_000, 1_000_000);
+    let cost = estimate_cost_usd("accounts/fireworks/models/kimi-k2p5", 1_000_000, 1_000_000)
+        .expect("priced model");
     assert!((cost - 3.10_f64).abs() < 1e-9, "expected $3.10, got {cost}");
 }
 
@@ -45,7 +46,8 @@ fn cost_estimate_llama_70b() {
         "accounts/fireworks/models/llama-v3p1-70b-instruct",
         1_000_000,
         1_000_000,
-    );
+    )
+    .expect("priced model");
     assert!((cost - 1.80_f64).abs() < 1e-9, "expected $1.80, got {cost}");
 }
 
@@ -55,7 +57,8 @@ fn cost_estimate_llama_8b_cheapest() {
         "accounts/fireworks/models/llama-v3p1-8b-instruct",
         1_000_000,
         1_000_000,
-    );
+    )
+    .expect("priced model");
     assert!((cost - 0.40_f64).abs() < 1e-9, "expected $0.40, got {cost}");
 }
 
@@ -66,21 +69,26 @@ fn cost_estimate_deepseek_r1_before_v3() {
         "accounts/fireworks/models/deepseek-r1",
         1_000_000,
         1_000_000,
-    );
+    )
+    .expect("priced model");
     assert!(
         (cost - 11.00_f64).abs() < 1e-9,
         "expected $11.00, got {cost}"
     );
 }
 
+/// #13849: an unknown Fireworks model is unpriced (JSON `null`), not `0.0`.
+///
+/// Reads the serialised value so the test also compiles, and fails, on v0.42.5.
+/// Test: this test itself.
 #[test]
-fn cost_estimate_unknown_model_is_zero() {
-    let cost = estimate_cost_usd(
+fn cost_estimate_unknown_model_is_unpriced() {
+    let cost = serde_json::json!(estimate_cost_usd(
         "accounts/fireworks/models/some-future-model",
         100_000,
         50_000,
-    );
-    assert_eq!(cost, 0.0);
+    ));
+    assert!(cost.is_null(), "unknown model must be unpriced, got {cost}");
 }
 
 // ── Wire-format shape ───────────────────────────────────────────────────────

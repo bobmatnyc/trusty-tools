@@ -49,8 +49,9 @@ impl LlmProvider for ToolCallLlm {
             input_tokens: 100,
             output_tokens: 50,
             latency_ms: 42,
-            cost_usd: 0.000042,
+            cost_usd: Some(0.000042),
             finish_reason: Some("tool_use".to_string()),
+            ..Default::default()
         })
     }
 }

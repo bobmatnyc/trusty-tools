@@ -60,8 +60,9 @@ impl LlmProvider for Recorder {
             input_tokens: 0,
             output_tokens: 0,
             latency_ms: 0,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }

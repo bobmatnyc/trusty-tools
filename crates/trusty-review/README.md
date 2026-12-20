@@ -487,7 +487,11 @@ Returns a `ReviewResult` JSON object with:
 - `verdict` (APPROVE | APPROVE* | REQUEST_CHANGES | BLOCK | UNKNOWN)
 - `findings` (array of findings with severity + confidence)
 - `input_tokens` / `output_tokens` — LLM token usage
-- `cost_estimate_usd` — estimated API cost
+- `cache_read_input_tokens` / `cache_write_input_tokens` — Bedrock prompt-cache
+  token usage, omitted when 0
+- `cost_estimate_usd` — estimated API cost, including cache tokens; `null` when
+  any model call could not be priced
+- `cost_unpriced` — `true` when `cost_estimate_usd` is `null`; omitted otherwise
 
 #### Grade → Verdict mapping
 
