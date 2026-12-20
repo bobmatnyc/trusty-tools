@@ -478,15 +478,17 @@ pub(super) async fn finish_reindex(
         // #7991 / #7920: nothing landed, so no `last_indexed_at` stamp and no
         // HEAD-SHA marker — either would claim the live corpus is current.
         unsettled
-    } else if prune.failed > 0 {
+    } else if prune.failed > 0 || prune.kept_unread > 0 {
         // #9212: a refused prune delete left rows the walk said are gone, so
         // the corpus is not current; no HEAD-SHA or `last_indexed_at` stamp,
         // and the next reindex retries the prune.
+        // #13873: so did files kept because the walk could not read them.
         tracing::warn!(
-            "reindex[{}]: prune left {} deleted file(s) in the corpus ({} pruned) — \
-             HEAD SHA and last_indexed_at not stamped",
+            "reindex[{}]: prune left {} deleted and {} unread file(s) in the corpus \
+             ({} pruned) — HEAD SHA and last_indexed_at not stamped",
             index_id.0,
             prune.failed,
+            prune.kept_unread,
             prune.pruned,
         );
         ReindexStatus::Complete
