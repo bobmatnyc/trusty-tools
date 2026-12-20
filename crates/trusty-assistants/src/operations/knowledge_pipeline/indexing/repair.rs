@@ -29,8 +29,13 @@ use trusty_common::search_rpc;
 const MARK: &str = "_state/search-reindex-pending.json";
 
 /// Times a bind sends a settings write, and then a reindex request, one second
-/// apart, while search runs a walk of its own; a start waits for that walk's end.
+/// apart, while search runs a walk of its own; a start has [`WAIT_LIMIT`].
 pub(super) const BIND_TRIES: u32 = 5;
+
+/// How long one request waits for a walk of search's own: twice the 1800 s
+/// after which search ends a stalled walk (`DEFAULT_WALK_DEADLINE` there),
+/// since the reindex around the walk goes on after it.
+const WAIT_LIMIT: Duration = Duration::from_secs(2 * 1800);
 
 /// Status reads in a row that may fail while a reindex is waited for.
 const MISSES: u32 = 12;
@@ -139,20 +144,29 @@ fn chunks(status: &Value) -> Option<u64> {
 ///
 /// Why: a load makes search walk an index with 0 chunks by itself, with the
 /// old list, and its status does not show that walk (#4680 there).
-/// What: at most `tries` times, `every` apart; any other answer is returned
-/// as it is.
+/// What: at most `tries` times, `every` apart, and for [`WAIT_LIMIT`]; any
+/// other answer is returned as it is. At the limit the caller logs the error,
+/// and the mark stays.
 /// Test: `a_walk_search_started_at_the_load_is_waited_out`,
-/// `a_settings_write_refused_to_the_end_keeps_the_correction_owed`.
+/// `a_settings_write_refused_to_the_end_keeps_the_correction_owed`,
+/// `a_start_stops_waiting_for_a_walk_that_does_not_end`.
 async fn waited<T, F: Future<Output = anyhow::Result<T>>>(
     store: &ProtectedStore,
     tries: u32,
     every: Duration,
     ask: impl Fn() -> F,
 ) -> anyhow::Result<T> {
+    let begun = tokio::time::Instant::now();
     let mut tried = 1;
     loop {
         match ask().await {
             Err(e) if already_running(&e) => {
+                if begun.elapsed() >= WAIT_LIMIT {
+                    let limit = WAIT_LIMIT.as_secs();
+                    return Err(e.context(format!(
+                        "not corrected, search still runs another reindex after {limit} s"
+                    )));
+                }
                 if tried >= tries {
                     tracing::warn!(index_id = %store.index_id,
                         "document index: search still runs another reindex after {tried} tries, \
@@ -340,10 +354,12 @@ async fn settled(socket: &Path, store: &ProtectedStore, every: Duration) -> anyh
 /// What: nothing is measured when no index needs it. A folder that cannot be
 /// measured goes last. The next load or reindex is requested only after the
 /// previous one ended or failed; when that end cannot be seen, the rest is
-/// left to the next start. Every failure is logged.
+/// left to the next start. A request refused up to [`WAIT_LIMIT`] started
+/// nothing, so the rest goes on. Every failure is logged.
 /// Test: `a_start_corrects_the_smallest_folder_first_one_at_a_time`,
 /// `an_unseen_end_stops_the_remaining_corrections`,
-/// `a_load_with_no_end_leaves_the_rest_to_the_next_start`.
+/// `a_load_with_no_end_leaves_the_rest_to_the_next_start`,
+/// `a_start_stops_waiting_for_a_walk_that_does_not_end`.
 pub(super) async fn correct_all(socket: &Path, owns: Vec<Own>, every: Duration) {
     let mut due = Vec::new();
     for own in owns {
