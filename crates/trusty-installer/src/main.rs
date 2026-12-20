@@ -40,7 +40,20 @@ fn main() {
         )
         .try_init();
 
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            // #13842 review: for `uninstall`, exit 2 means a failed step, so its
+            // usage errors exit 3. `--help`/`--version` (stdout) and every other
+            // subcommand keep clap's own exit.
+            let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+            if e.use_stderr() && trusty_installer::cli::names_uninstall(&args) {
+                let json = args.iter().any(|a| a == "--json");
+                std::process::exit(uninstall::usage_error(&e.render().to_string(), json));
+            }
+            e.exit()
+        }
+    };
 
     dispatch(cli);
 }

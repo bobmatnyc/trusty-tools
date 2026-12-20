@@ -16,6 +16,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use serde_json::{json, Value};
 use trusty_common::launchd_labels::{EvictionOutcome, LabelEviction};
 
+use super::preflight::CargoState;
 use super::steps::{self, leftover};
 use super::*;
 use crate::commands::content_step::RunOutput;
@@ -715,29 +716,34 @@ fn recorded_path_not_naming_the_member_is_refused_13842() {
 }
 
 /// Why (step 3): `cargo uninstall` runs only when cargo's metadata lists the
-/// crate and its binary is there; cargo exits 101 on a listed, missing binary.
-/// What: both metadata files are read; with the binary present cargo is
-/// called, without it the run still exits 0 and cargo is not called.
+/// crate under one key and its binary is there; cargo exits 101 on a listed,
+/// missing binary.
+/// What: both metadata files are read, and one key in both counts once; with
+/// the binary present cargo is called, without it the run still exits 0 and
+/// cargo is not called.
 /// Test: This is the test.
 #[test]
 fn cargo_uninstall_runs_only_when_cargo_can_13842() {
     let key = "trusty-review 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)";
     let fx = Fx::new();
     let home = fx.p("cargo");
-    assert_eq!(preflight::cargo_lists(&home, M), Ok(false));
+    let state = |name| preflight::cargo_state(&home, Some(&fx.cargo_bin()), name);
+    assert_eq!(state(M), Ok(CargoState::NotListed));
     std::fs::write(
         home.join(".crates.toml"),
         format!("[v1]\n\"{key}\" = [\"{M}\"]\n"),
     )
     .expect("v1");
-    assert_eq!(preflight::cargo_lists(&home, M), Ok(true));
-    assert_eq!(preflight::cargo_lists(&home, "trusty-search"), Ok(false));
+    assert!(matches!(state(M), Ok(CargoState::Skip(why)) if why.contains("not installed")));
+    assert_eq!(state("trusty-search"), Ok(CargoState::NotListed));
     std::fs::write(
         home.join(".crates2.json"),
-        json!({"installs": {key: {}}}).to_string(),
+        json!({"installs": {key: {"bins": [M]}}}).to_string(),
     )
     .expect("v2");
-    assert_eq!(preflight::cargo_lists(&home, M), Ok(true));
+    exe(&fx.cargo_bin().join(M));
+    assert_eq!(state(M), Ok(CargoState::Uninstall));
+    std::fs::remove_file(fx.cargo_bin().join(M)).expect("rm");
 
     let (svc, runner) = (Svc::new(&fx), Runner::ok());
     assert_eq!(
@@ -803,4 +809,91 @@ fn notes_report_kept_data_inbox_and_leftovers_13842() {
     ] {
         assert!(lines.contains(needle), "{needle}:\n{lines}");
     }
+}
+
+/// Cargo's source suffix for a crates.io package-id key.
+const CRATES_IO: &str = "(registry+https://github.com/rust-lang/crates.io-index)";
+
+/// Writes `$CARGO_HOME/.crates2.json` with `installs`.
+fn crates2(fx: &Fx, installs: Value) {
+    let body = json!({ "installs": installs }).to_string();
+    std::fs::write(fx.p("cargo/.crates2.json"), body).expect("crates2");
+}
+
+/// A runner whose cargo fails the way real cargo does on a record it cannot
+/// honour (exit 101), so a wrongly issued `cargo uninstall` fails the run.
+fn runner_with_strict_cargo() -> Runner {
+    Runner::with(|name, _| match name {
+        "cargo" => out(false, "error: corrupt metadata"),
+        "git" => out(false, ""),
+        _ => out(true, ""),
+    })
+}
+
+fn assert_cargo_skipped(report: &Report, runner: &Runner, needle: &str) {
+    assert_eq!(report.exit_code, EXIT_OK, "{report:#?}");
+    assert!(!runner.called("cargo uninstall"), "{:?}", runner.calls);
+    let remove = step(report, steps::REMOVE);
+    assert!(
+        remove.detail.contains("cargo uninstall skipped") && remove.detail.contains(needle),
+        "{}",
+        remove.detail
+    );
+}
+
+/// Why (#13842 review): pre-#1318 trusty-review shipped a `trusty-console`
+/// bin, and cargo keeps it under the old key, so `cargo uninstall
+/// trusty-review` would delete trusty-console's binary (AC9).
+/// What: a key owning `trusty-console` too skips cargo with a note naming it;
+/// trusty-console's binary stays and the run exits 0.
+/// Test: This is the test.
+#[test]
+fn cargo_record_owning_another_members_bin_is_not_uninstalled_13842() {
+    let fx = Fx::new();
+    fx.install();
+    let console = fx.cargo_bin().join("trusty-console");
+    exe(&console);
+    let key = format!("trusty-review 0.3.0 {CRATES_IO}");
+    crates2(&fx, json!({ key: {"bins": [M, "trusty-console"]} }));
+    let runner = runner_with_strict_cargo();
+    let report = run(&fx, fx.path(true, &[]), &Svc::new(&fx), &runner, false);
+    assert_cargo_skipped(&report, &runner, "trusty-console");
+    assert!(console.exists(), "another member's binary was deleted");
+    assert!(!fx.cargo_bin().join(M).exists());
+}
+
+/// Why (#13842 review): two keys naming trusty-review make `cargo uninstall`
+/// ambiguous; cargo refuses, which would break every rerun (AC2).
+/// What: two matching keys skip cargo; the run exits 0.
+/// Test: This is the test.
+#[test]
+fn two_cargo_keys_for_the_member_skip_cargo_uninstall_13842() {
+    let fx = Fx::new();
+    fx.install();
+    let a = format!("trusty-review 0.3.0 {CRATES_IO}");
+    let b = "trusty-review 1.0.0 (git+https://github.com/bobmatnyc/trusty-tools#abc)".to_owned();
+    crates2(&fx, json!({ a: {"bins": [M]}, b: {"bins": [M]} }));
+    let runner = runner_with_strict_cargo();
+    let report = run(&fx, fx.path(true, &[]), &Svc::new(&fx), &runner, false);
+    assert_cargo_skipped(&report, &runner, "2 keys");
+}
+
+/// Why (#13842 review): cargo exits 101 on a listed bin that is not there,
+/// which would fail the run and every rerun (AC2).
+/// What: the listed `trusty-review` is a dangling symlink; cargo is skipped,
+/// the link is deleted, and the run exits 0.
+/// Test: This is the test.
+#[test]
+fn missing_listed_bin_skips_cargo_uninstall_13842() {
+    let fx = Fx::new();
+    fx.install();
+    let bin = fx.cargo_bin().join(M);
+    std::fs::remove_file(&bin).expect("rm");
+    std::os::unix::fs::symlink(fx.p("nowhere"), &bin).expect("symlink");
+    let key = format!("trusty-review 0.3.0 {CRATES_IO}");
+    crates2(&fx, json!({ key: {"bins": [M]} }));
+    let runner = runner_with_strict_cargo();
+    let report = run(&fx, fx.path(true, &[]), &Svc::new(&fx), &runner, false);
+    assert_cargo_skipped(&report, &runner, "not installed");
+    assert!(std::fs::symlink_metadata(&bin).is_err());
 }

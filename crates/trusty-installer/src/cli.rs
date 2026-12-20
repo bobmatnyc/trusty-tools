@@ -592,6 +592,30 @@ pub enum ConfigSubcommand {
     Keys(trusty_common::inference::config::ConfigKeysCommand),
 }
 
+/// Whether `args` (argv, program first) invoke the `uninstall` subcommand.
+///
+/// Why (#13842 review): a clap usage error exits 2, which for `tctl uninstall`
+/// means "a step failed"; `main` needs to know the subcommand of an argv clap
+/// refused, so it can exit 3 for `uninstall` alone.
+/// What: the first token that is neither a flag nor the value of a
+/// value-taking global flag (`--scope`, `--timeout`, `--manifest`) is the
+/// subcommand; `--` ends the search.
+/// Test: `cli_tests::names_uninstall_finds_the_subcommand_13842`.
+pub fn names_uninstall(args: &[std::ffi::OsString]) -> bool {
+    let mut tokens = args.iter().skip(1).filter_map(|a| a.to_str());
+    while let Some(token) = tokens.next() {
+        match token {
+            "--" => return false,
+            "--scope" | "--timeout" | "--manifest" => {
+                tokens.next();
+            }
+            flag if flag.starts_with('-') => {}
+            sub => return sub == "uninstall",
+        }
+    }
+    false
+}
+
 // ── Unit tests ───────────────────────────────────────────────────────────────
 // Tests are in a sibling file to keep this definition file under the 500-line cap.
 #[cfg(test)]

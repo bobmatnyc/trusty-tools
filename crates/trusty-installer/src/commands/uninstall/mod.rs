@@ -220,6 +220,14 @@ pub(crate) fn gate(dry_run: bool, yes: bool, is_tty: bool) -> Gate {
     }
 }
 
+/// A clap usage error on `uninstall`: exit 3, nothing run (#13842 review).
+///
+/// What: prints clap's message as a usage error (one JSON object with `json`).
+/// Test: `tests/uninstall_review_13842.rs::uninstall_usage_errors_exit_3_and_other_subcommands_keep_2_13842`.
+pub fn usage_error(message: &str, json: bool) -> i32 {
+    Report::usage(None, false, message.trim_end().to_owned()).emit(json)
+}
+
 /// `tctl uninstall <member> [--dry-run] [-y] [--json]`.
 ///
 /// Why: the one supported way to take trusty-review off a host so that no

@@ -706,3 +706,48 @@ fn parse_uninstall_13842() {
         matches!(named.command, Commands::Uninstall { ref members, dry_run: true } if members == &["trusty-review"])
     );
 }
+
+/// Why (#13842 review): `main` exits 3 for a refused `uninstall` argv only.
+/// What: the subcommand is found past global flags and their values; another
+/// subcommand, a bare argv and `--` do not match.
+/// Test: This is the test.
+#[test]
+fn names_uninstall_finds_the_subcommand_13842() {
+    let argv = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+    assert!(crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "uninstall",
+        "x",
+        "--force"
+    ])));
+    assert!(crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "--json",
+        "--manifest",
+        "m",
+        "-y",
+        "uninstall"
+    ])));
+    assert!(crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "--timeout=3",
+        "uninstall"
+    ])));
+    assert!(!crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "--manifest",
+        "uninstall",
+        "install"
+    ])));
+    assert!(!crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "install",
+        "uninstall"
+    ])));
+    assert!(!crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "--",
+        "uninstall"
+    ])));
+    assert!(!crate::cli::names_uninstall(&argv(&["tctl"])));
+}

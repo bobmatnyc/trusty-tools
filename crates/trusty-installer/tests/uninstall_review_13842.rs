@@ -282,3 +282,44 @@ fn full_uninstall_then_no_reinstall_13842() {
         updates.stdout
     );
 }
+
+/// Why (#13842 review): for `uninstall`, exit 2 means "a step failed", so a
+/// clap usage error there must exit 3; other subcommands keep clap's 2.
+/// What: unknown flags on `uninstall` exit 3 and change nothing, and with
+/// `--json` print one `usage_error` object; `install --bogus` and `stack health
+/// --bogus` still exit 2; `uninstall --help` and `--version` exit 0.
+/// Test: This is the test.
+#[test]
+fn uninstall_usage_errors_exit_3_and_other_subcommands_keep_2_13842() {
+    let sb = Sandbox::new();
+    sb.install();
+    let before = sb.snapshot();
+    for args in [
+        &["uninstall", M, "--force"][..],
+        &["-y", "uninstall", "--bogus"],
+    ] {
+        let run = sb.tctl(args);
+        assert_eq!(
+            run.code,
+            Some(3),
+            "{args:?}: {}\n{}",
+            run.stdout,
+            run.stderr
+        );
+        assert_eq!(sb.snapshot(), before, "{args:?} changed the sandbox");
+    }
+    let json = object(&sb.tctl(&["--json", "uninstall", M, "--nope"]));
+    assert_eq!(
+        (json["status"].as_str(), json["exit_code"].as_i64()),
+        (Some("usage_error"), Some(3))
+    );
+    for args in [&["install", "--bogus"][..], &["stack", "health", "--bogus"]] {
+        let run = sb.tctl(args);
+        assert_eq!(run.code, Some(2), "{args:?}: {}", run.stderr);
+    }
+    for args in [&["uninstall", "--help"][..], &["--version"]] {
+        let run = sb.tctl(args);
+        assert_eq!(run.code, Some(0), "{args:?}: {}", run.stderr);
+    }
+    assert_eq!(sb.snapshot(), before);
+}

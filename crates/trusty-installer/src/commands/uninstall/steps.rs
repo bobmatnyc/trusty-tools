@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::preflight::{is_mise_shim, same_location, HitClass, Preflight};
+use super::preflight::{is_mise_shim, same_location, CargoState, HitClass, Preflight};
 use super::{Host, Step};
 use crate::commands::content_step::RunOutput;
 use crate::commands::service_bootstrap::{evict_retired_unit, BootstrapAction};
@@ -62,17 +62,6 @@ fn targets(host: &Host<'_>, pre: &Preflight, member: &str) -> Vec<PathBuf> {
     unique
 }
 
-/// Whether cargo can uninstall the crate: its metadata lists it and the binary
-/// is still in `$CARGO_HOME/bin`. Cargo calls a listed but missing binary
-/// "corrupt metadata" and exits 101, which would block every repair run.
-fn cargo_can_uninstall(host: &Host<'_>, pre: &Preflight, member: &str) -> bool {
-    pre.cargo_lists
-        && host
-            .install_dir
-            .as_ref()
-            .is_some_and(|d| std::fs::symlink_metadata(d.join(member)).is_ok())
-}
-
 /// Step 3: `cargo uninstall` when cargo can, then delete what is left.
 ///
 /// What: deletes each target that is a regular file or symlink; leaves a
@@ -82,7 +71,8 @@ fn cargo_can_uninstall(host: &Host<'_>, pre: &Preflight, member: &str) -> bool {
 /// `cargo_uninstall_runs_only_when_cargo_can_13842`.
 pub(crate) fn remove_binaries(host: &Host<'_>, pre: &Preflight, member: &str) -> Step {
     let mut notes: Vec<String> = Vec::new();
-    if cargo_can_uninstall(host, pre, member) {
+    // #13842 review: only a record owning nothing but this member's present bins.
+    if pre.cargo == CargoState::Uninstall {
         let Some(cargo) = host.which("cargo") else {
             return Step::failed(
                 REMOVE,
@@ -96,10 +86,10 @@ pub(crate) fn remove_binaries(host: &Host<'_>, pre: &Preflight, member: &str) ->
             return Step::failed(REMOVE, format!("`cargo uninstall {member}` failed: {why}"));
         }
         notes.push(format!("ran `cargo uninstall {member}`"));
-    } else if pre.cargo_lists {
+    } else if let CargoState::Skip(why) = &pre.cargo {
         notes.push(format!(
-            "cargo's metadata still lists {member} but its binary is gone, so cargo cannot \
-             uninstall it; `cargo install {member} --force` replaces that record"
+            "cargo uninstall skipped: {why}; `cargo install {member} --force` replaces that \
+             record"
         ));
     }
     let mut removed: Vec<String> = Vec::new();
@@ -309,7 +299,7 @@ pub(crate) fn plan(host: &Host<'_>, pre: &Preflight, member: &str) -> Vec<Step> 
         .filter(|p| std::fs::symlink_metadata(p).is_ok())
         .map(|p| p.display().to_string())
         .collect();
-    if cargo_can_uninstall(host, pre, member) {
+    if pre.cargo == CargoState::Uninstall {
         remove.insert(0, format!("`cargo uninstall {member}`"));
     }
     let has_shim = pre.hits.iter().any(|h| h.class == HitClass::MiseShim);

@@ -46,8 +46,8 @@ pub(crate) struct Preflight {
     pub(crate) hits: Vec<PathHit>,
     /// The member's recorded binary paths, each checked to name its file.
     pub(crate) recorded: Vec<PathBuf>,
-    /// Whether cargo's install metadata lists the member's crate.
-    pub(crate) cargo_lists: bool,
+    /// What cargo's install metadata allows (#13842 review).
+    pub(crate) cargo: CargoState,
 }
 
 impl Preflight {
@@ -111,14 +111,14 @@ pub(crate) fn run(host: &Host<'_>, member: &str) -> Result<Preflight, String> {
             foreign.join(", ")
         ));
     }
-    let cargo_lists = match host.cargo_home() {
-        Some(cargo_home) => cargo_lists(cargo_home, member)?,
-        None => false,
+    let cargo = match host.cargo_home() {
+        Some(cargo_home) => cargo_state(cargo_home, host.install_dir.as_deref(), member)?,
+        None => CargoState::NotListed,
     };
     Ok(Preflight {
         hits,
         recorded,
-        cargo_lists,
+        cargo,
     })
 }
 
@@ -216,12 +216,76 @@ pub(crate) fn same_location(a: &Path, b: &Path) -> bool {
         }
 }
 
-/// Whether `$CARGO_HOME/.crates2.json` or `.crates.toml` lists `crate_name`.
+/// What cargo's install metadata means for `cargo uninstall <crate>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CargoState {
+    /// No key names the crate.
+    NotListed,
+    /// One key names it, and it owns only the crate's own binaries, all present.
+    Uninstall,
+    /// Listed, but `cargo uninstall` could delete another member's binary or
+    /// exit 101; the text says why.
+    Skip(String),
+}
+
+/// Decides whether `cargo uninstall crate_name` is safe (#13842 review).
 ///
-/// What: an absent or empty file lists nothing; one that does not parse is an
-/// `Err`, because cargo would refuse it too.
-/// Test: `uninstall_tests::cargo_uninstall_runs_only_when_cargo_can_13842`.
-pub(crate) fn cargo_lists(cargo_home: &Path, crate_name: &str) -> Result<bool, String> {
+/// Why: pre-#1318 trusty-review shipped a `trusty-console` bin that cargo
+/// keeps under the old key, so an unchecked `cargo uninstall trusty-review`
+/// deletes trusty-console's binary. Two matching keys, or a listed bin that is
+/// not there, make cargo exit 101 and would fail every rerun.
+/// What: [`CargoState::Uninstall`] only when exactly one key (across
+/// `.crates2.json` and `.crates.toml`) names the crate, and each bin it lists
+/// is one of the crate's own installed binaries and a file in `install_dir`.
+/// A file that does not parse is an `Err`, because cargo would refuse it too.
+/// Test: `uninstall_tests::cargo_record_owning_another_members_bin_is_not_uninstalled_13842`,
+/// `uninstall_tests::two_cargo_keys_for_the_member_skip_cargo_uninstall_13842`,
+/// `uninstall_tests::missing_listed_bin_skips_cargo_uninstall_13842`,
+/// `uninstall_tests::cargo_uninstall_runs_only_when_cargo_can_13842`.
+pub(crate) fn cargo_state(
+    cargo_home: &Path,
+    install_dir: Option<&Path>,
+    crate_name: &str,
+) -> Result<CargoState, String> {
+    let keys = cargo_keys(cargo_home, crate_name)?;
+    let own: Vec<String> = trusty_common::bin_resolve::installed_binaries(crate_name)
+        .into_iter()
+        .map(|b| format!("{b}{}", std::env::consts::EXE_SUFFIX))
+        .collect();
+    let (key, bins) = match keys.len() {
+        0 => return Ok(CargoState::NotListed),
+        1 => keys.into_iter().next().ok_or("unreachable: one key")?,
+        n => {
+            return Ok(CargoState::Skip(format!(
+                "cargo's metadata lists {crate_name} under {n} keys"
+            )));
+        }
+    };
+    let Some(bins) = bins else {
+        return Ok(CargoState::Skip(format!(
+            "cargo's record `{key}` has no readable bin list"
+        )));
+    };
+    if let Some(other) = bins.iter().find(|b| !own.contains(b)) {
+        return Ok(CargoState::Skip(format!(
+            "cargo's record `{key}` also owns `{other}`, which is not a {crate_name} binary"
+        )));
+    }
+    let present = |b: &String| install_dir.is_some_and(|d| d.join(b).is_file());
+    if let Some(missing) = bins.iter().find(|b| !present(b)) {
+        return Ok(CargoState::Skip(format!(
+            "cargo's record `{key}` lists `{missing}`, which is not installed"
+        )));
+    }
+    Ok(CargoState::Uninstall)
+}
+
+/// Every package-id key naming `crate_name`, with the bins it lists (`None`
+/// when unreadable), merged across `.crates2.json` and `.crates.toml`.
+fn cargo_keys(
+    cargo_home: &Path,
+    crate_name: &str,
+) -> Result<std::collections::BTreeMap<String, Option<Vec<String>>>, String> {
     use crate::download::cargo_record::names;
     let read = |file: &str| -> Result<Option<(PathBuf, String)>, String> {
         let path = cargo_home.join(file);
@@ -232,26 +296,35 @@ pub(crate) fn cargo_lists(cargo_home: &Path, crate_name: &str) -> Result<bool, S
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
     };
+    let strings = |items: Option<Vec<Option<&str>>>| -> Option<Vec<String>> {
+        items?.into_iter().map(|b| b.map(str::to_owned)).collect()
+    };
+    let mut keys = std::collections::BTreeMap::new();
     if let Some((path, text)) = read(".crates2.json")? {
         let doc: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| format!("{} is not JSON: {e}", path.display()))?;
-        let listed = doc
-            .get("installs")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|m| m.keys().any(|k| names(k, crate_name)));
-        if listed {
-            return Ok(true);
+        let installs = doc.get("installs").and_then(serde_json::Value::as_object);
+        for (key, record) in installs.into_iter().flatten() {
+            if names(key, crate_name) {
+                let bins = record.get("bins").and_then(serde_json::Value::as_array);
+                let bins = strings(bins.map(|a| a.iter().map(serde_json::Value::as_str).collect()));
+                keys.insert(key.clone(), bins);
+            }
         }
     }
     if let Some((path, text)) = read(".crates.toml")? {
         let doc: toml_edit::DocumentMut = text
             .parse()
             .map_err(|e| format!("{} is not TOML: {e}", path.display()))?;
-        let listed = doc
-            .get("v1")
-            .and_then(toml_edit::Item::as_table_like)
-            .is_some_and(|t| t.iter().any(|(k, _)| names(k, crate_name)));
-        return Ok(listed);
+        let table = doc.get("v1").and_then(toml_edit::Item::as_table_like);
+        for (key, item) in table.into_iter().flat_map(|t| t.iter()) {
+            if names(key, crate_name) && !keys.contains_key(key) {
+                let bins = item
+                    .as_array()
+                    .map(|a| a.iter().map(|v| v.as_str()).collect());
+                keys.insert(key.to_owned(), strings(bins));
+            }
+        }
     }
-    Ok(false)
+    Ok(keys)
 }
