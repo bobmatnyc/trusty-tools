@@ -33,14 +33,15 @@ fn provider_fromstr() {
 
 #[test]
 fn role_models_precedence_defaults() {
-    // No CLI, no env, no file → built-in defaults (Bedrock as of #548).
+    // No CLI, no env, no file → built-in defaults. #13701: Bedrock is only the
+    // placeholder provider here; with no connector no provider is ever built.
     let env = RoleEnv::default();
     let roles = RoleModels::from_env(&env);
     assert_eq!(
         roles.reviewer.model,
         crate::llm::models::DEFAULT_REVIEWER_MODEL
     );
-    // Default provider is now Bedrock (changed from OpenRouter in #548).
+    // Placeholder provider with no OpenRouter key (#548, #13701).
     assert_eq!(roles.reviewer.provider, Provider::Bedrock);
     assert!((roles.reviewer.temperature - 0.3_f32).abs() < f32::EPSILON);
     assert_eq!(
@@ -53,6 +54,8 @@ fn role_models_precedence_defaults() {
         crate::llm::models::DEFAULT_SUMMARIZER_MODEL
     );
     assert_eq!(roles.summarizer.provider, Provider::Bedrock);
+    // #13701: the placeholder is not an opt-in — no layer named a provider.
+    assert_eq!(roles.explicit_provider, None);
 }
 
 #[test]

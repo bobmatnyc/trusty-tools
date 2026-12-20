@@ -10,9 +10,10 @@ use std::path::Path;
 
 use crate::ask::handoff_claims::{approve_commands, claims, pending_claims};
 use crate::ask::okg_docs::{
-    Document, Head, Sources, closest_titles, documents, editor_link, has_term, named_title,
+    Document, Head, Sources, closest_titles, documents_of, editor_link, has_term, named_title,
     parse_head, terms,
 };
+use crate::ask::okg_index::seam;
 use crate::ask::writing::append_note;
 
 fn doc(rel: &str, titles: &[&str]) -> Document {
@@ -96,7 +97,10 @@ fn a_document_points_at_its_source_file() {
     std::fs::write(okg.join("sources/missing.md"), missing).unwrap();
     std::fs::write(okg.join("log.md"), "# Log\n").unwrap();
 
-    let docs = documents(&okg, 100);
+    // #13620: the files a search returning every OKG file would give.
+    let files = seam::okg_files(&okg);
+    let (docs, skipped) = documents_of(&okg, &files);
+    assert_eq!(skipped, 0);
     let by_rel = |rel: &str| {
         docs.iter()
             .find(|d| d.rel == rel)
@@ -108,8 +112,11 @@ fn a_document_points_at_its_source_file() {
     assert_eq!(by_rel("sources/draft.md"), store.join("draft.md"));
     assert_eq!(by_rel("sources/escape.md"), okg.join("sources/escape.md"));
     assert_eq!(by_rel("sources/missing.md"), okg.join("sources/missing.md"));
-    // The budget bounds the files read: `log.md`, then `sources/draft.md`.
-    assert_eq!(documents(&okg, 2).len(), 1);
+    // #13620: only the given files are read: `log.md`, then `sources/draft.md`.
+    assert_eq!(documents_of(&okg, &files[..2]).0.len(), 1);
+    // A file the index still names but the disk does not is dropped.
+    let gone = okg.join("sources/gone.md");
+    assert!(documents_of(&okg, &[gone]).0.is_empty());
 }
 
 #[test]

@@ -25,7 +25,7 @@ use trusty_installer::{
     cli::{Cli, Commands, ConfigSubcommand, StackCmd},
     commands::{
         config, doctor, ensure, install, lifecycle, passthrough, port, run_up, runtime,
-        self_update, sign, stack, status, ui, updates, upgrade, version,
+        self_update, sign, stack, status, ui, uninstall, updates, upgrade, version,
     },
 };
 
@@ -40,7 +40,20 @@ fn main() {
         )
         .try_init();
 
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) => {
+            // #13842 review: for `uninstall`, exit 2 means a failed step, so its
+            // usage errors exit 3. `--help`/`--version` (stdout) and every other
+            // subcommand keep clap's own exit.
+            let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+            if e.use_stderr() && trusty_installer::cli::names_uninstall(&args) {
+                let json = args.iter().any(|a| a == "--json");
+                std::process::exit(uninstall::usage_error(&e.render().to_string(), json));
+            }
+            e.exit()
+        }
+    };
 
     dispatch(cli);
 }
@@ -139,6 +152,11 @@ fn dispatch(cli: Cli) {
             std::process::exit(install::run(
                 &members, yes, json, no_service, dry_run, force, no_verify,
             ));
+        }
+
+        // #13842: exit 0 removed or absent, 2 a failed step, 3 usage.
+        Commands::Uninstall { members, dry_run } => {
+            std::process::exit(uninstall::run(&members, dry_run, yes, json));
         }
 
         Commands::Ensure { wait } => {

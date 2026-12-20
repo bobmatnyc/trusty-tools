@@ -1,0 +1,29 @@
+{
+  "leak": "B",
+  "about": "Fail-open guard (#13652): a placed quote, then a fabricated span behind a fix verb in mid-clause. The verb cues nothing, so the absent span withholds the finding.",
+  "diff": [
+    "diff --git a/tests/admin.spec.ts b/tests/admin.spec.ts",
+    "--- /dev/null",
+    "+++ b/tests/admin.spec.ts",
+    "@@ -0,0 +1,6 @@",
+    "+import { test, expect } from '@playwright/test';",
+    "+",
+    "+test('lists users', async ({ page }) => {",
+    "+  await page.goto('/admin/users');",
+    "+  expect(await page.locator('tr.user').count()).toBe(3);",
+    "+});"
+  ],
+  "reviewer": {
+    "prose": "The users test waits on a helper that skips the admin lock.",
+    "verdict": "REQUEST_CHANGES",
+    "grade": "C",
+    "findings": [
+      {"title": "unlocked-wait", "body": "`expect(await page.locator('tr.user').count()).toBe(3)` passes only because the handlers use `await waitForUsers(page, { lock: false })` first.", "quoted_snippet": "expect(await page.locator('tr.user').count()).toBe(3);", "severity": "medium", "confidence": 0.9, "code_provable": true, "file": "tests/admin.spec.ts", "line": 5}
+    ]
+  },
+  "verifier": "CONFIRMED",
+  "hallucinated": ["unlocked-wait"],
+  "forbidden_in_body": ["skips the admin lock"],
+  "expect_survivors": 0,
+  "expect_verdict": "REQUEST_CHANGES"
+}

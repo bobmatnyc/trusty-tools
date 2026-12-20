@@ -36,7 +36,8 @@ const LIST_ROW_FIELDS: [&str; 12] = [
 ];
 
 /// The field names of a `memory_recall` row.
-const RECALL_ROW_FIELDS: [&str; 10] = [
+/// #13617: a recall row carries `palace_id` (#13776 data contract).
+const RECALL_ROW_FIELDS: [&str; 11] = [
     "access_count",
     "accumulated_boost",
     "content",
@@ -45,6 +46,7 @@ const RECALL_ROW_FIELDS: [&str; 10] = [
     "importance",
     "last_accessed_at",
     "layer",
+    "palace_id",
     "score",
     "tags",
 ];
@@ -128,6 +130,7 @@ async fn a_memory_recall_row_has_an_id_and_content_but_no_fact_key() {
         assert!(row.get("fact_key").is_none(), "{row}");
         assert!(row["drawer_id"].as_str().is_some_and(|s| !s.is_empty()));
         assert!(row["content"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_eq!(row["palace_id"], json!(own), "{row}");
     }
 }
 

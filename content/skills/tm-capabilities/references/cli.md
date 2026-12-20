@@ -237,6 +237,9 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
 - `rm` — Remove a managed alias: deregister and delete its project dir (DOC-24)
 - `run` — Start a session for a GitHub repo (`<owner>/<repo>`) or a managed alias
 - `savings` — Tool-output savings read side (#11033)
+  - `record` — Record one Trusty Summarizer measurement on the savings ledger
+    - `build` — One summary build: the model tokens and cost it took
+    - `read` — One read: the whole document against what the reader returned
   - `status` — Per-day tool-output tokens seen, compressed and saved, and why the rest was skipped
 - `secrets` — Store project secrets and list key names: `set`, `list`, `remove`, `import`, `copy`, `assign`, `doctor`. No verb prints a value
   - `__exec-stub` — The helper `exec` runs as its child; never run by hand

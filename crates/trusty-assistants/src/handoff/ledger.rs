@@ -45,6 +45,10 @@ pub enum LedgerRecord {
         at: String,
         target: Target,
         task: String,
+        /// #13648: the tc managed session id (a UUID) this key dispatches
+        /// under; `None` on tm, Architect and rows written before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        managed_session_id: Option<String>,
     },
     /// Written after the dispatch returned.
     Done {
@@ -130,6 +134,11 @@ pub struct LedgerEntry {
     pub notify_text: Option<String>,
     /// #12797: when the finished turn was posted; terminal.
     pub notified: Option<String>,
+    /// #13648: the managed session id the key's first intent carried.
+    pub managed_session_id: Option<String>,
+    /// #13619: the stamp of the `done` row that recorded the latest
+    /// dispatch; `None` unless the outcome is dispatched.
+    pub dispatched_at: Option<String>,
 }
 
 impl LedgerEntry {
@@ -540,14 +549,16 @@ fn parse_line<R: JsonlRecord>(path: &Path, line: usize, bytes: &[u8]) -> Result<
 
 /// Fold `records` per key.
 ///
-/// What: a key's target and task come from its first intent; its outcome is
+/// What: a key's target, task and (#13648) managed session id come from its
+/// first intent; its outcome is
 /// its latest completion, or [`Outcome::OutcomeUnknown`] with
 /// [`NO_COMPLETION`] when an intent is the last completion-bearing record
 /// for it. A `Resolved` record sets `resolved`; a later intent clears it.
 /// #12797: `CancelIntent` sets `cancel_requested` (the first one wins) and
 /// `Cancelled` sets `cancelled`; neither is cleared. `NotifyIntent` sets
 /// `notify_text` (the first one wins) and `Notified` sets `notified`;
-/// neither is cleared. A completion,
+/// neither is cleared. #13619: a completion sets `dispatched_at` to its
+/// stamp when it is dispatched, else clears it. A completion,
 /// resolution or cancel record with no intent before it is ignored.
 /// Test: `super::tests::ledger_tests::an_intent_without_completion_reads_outcome_unknown`,
 /// `super::tests::ledger_tests::a_resolution_folds_into_the_entry`,
@@ -558,7 +569,11 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
     for record in records {
         match record {
             LedgerRecord::Intent {
-                key, target, task, ..
+                key,
+                target,
+                task,
+                managed_session_id,
+                ..
             } => {
                 let open = Outcome::OutcomeUnknown {
                     error: NO_COMPLETION.to_string(),
@@ -577,11 +592,18 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
                         cancelled: None,
                         notify_text: None,
                         notified: None,
+                        managed_session_id: managed_session_id.clone(),
+                        dispatched_at: None,
                     });
             }
-            LedgerRecord::Done { key, result, .. } => {
+            LedgerRecord::Done {
+                key, result, at, ..
+            } => {
                 if let Some(entry) = out.get_mut(key) {
                     entry.outcome = result.clone();
+                    // #13619: the finished notice's age counts from here.
+                    entry.dispatched_at =
+                        matches!(result, Outcome::Dispatched { .. }).then(|| at.clone());
                 }
             }
             LedgerRecord::Resolved { key, at, .. } => {

@@ -1032,12 +1032,12 @@ fn any_budget_exhausted_detects_any_row() {
 #[test]
 fn root_install_tail_writes_no_mcp_json() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ok = project_stages(Some(0), dir.path());
+    let ok = project_stages(Some(0), dir.path(), None);
     assert!(
         !dir.path().join(".mcp.json").exists(),
         "uid 0 wrote .mcp.json from the install tail"
     );
-    assert!(ok, "the root skip must not change the install verdict");
+    assert!(ok.ok, "the root skip must not change the install verdict");
 }
 
 /// Selected members for the #12485 tests: two launchd daemons and a non-daemon.

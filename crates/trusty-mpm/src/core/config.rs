@@ -409,6 +409,31 @@ impl Default for SessionRefsConfig {
     }
 }
 
+/// Default `[manager] digest_prompt_budget_tokens` (#13624).
+pub const DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS: usize = 32_000;
+
+/// `[manager]` — portfolio manager (`tm manager`) knobs (#13624).
+///
+/// Why: the digest sent the whole portfolio snapshot to the model with no size
+/// cap, so a large portfolio could exceed the model's context.
+/// What: `digest_prompt_budget_tokens` caps the digest prompt, estimated as
+/// bytes / 4; absent → [`DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS`].
+/// Test: `config_manager_digest_budget_defaults_and_parses`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ManagerConfig {
+    /// Token budget for the digest prompt (system + user message).
+    pub digest_prompt_budget_tokens: usize,
+}
+
+impl Default for ManagerConfig {
+    fn default() -> Self {
+        Self {
+            digest_prompt_budget_tokens: DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS,
+        }
+    }
+}
+
 // ──────────────────────────────────────────────
 // Root config
 // ──────────────────────────────────────────────
@@ -534,6 +559,9 @@ pub struct MpmConfig {
     /// `refs/tm/sessions/**` ref and lease-pushes it. Set `enabled = false` to
     /// restore the pre-ADR-0062 behaviour exactly.
     pub session_refs: SessionRefsConfig,
+
+    /// `[manager]` — portfolio manager knobs (#13624). Absent → defaults.
+    pub manager: ManagerConfig,
 
     /// `[architect]` — projects allowed to run the Architect profile (#8453).
     ///

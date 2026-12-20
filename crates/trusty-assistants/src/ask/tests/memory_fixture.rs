@@ -98,6 +98,12 @@ pub(super) async fn fixture_daemon() -> Fixture {
                     let mut result: Value = serde_json::from_str(captured)
                         .map_err(|_| RpcError::internal("fixture"))?;
                     result["palace"] = json!(palace);
+                    // #13617: a recall hit names its source palace (#13776 contract).
+                    if let Some(hits) = result["results"].as_array_mut() {
+                        for hit in hits {
+                            hit["palace_id"] = json!(palace);
+                        }
+                    }
                     Ok(result)
                 }
                 "memory_forget" => {

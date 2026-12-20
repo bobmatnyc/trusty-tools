@@ -9,6 +9,8 @@ if (!globalThis.TrustyEmulation && typeof importScripts === "function") importSc
 if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importScripts("pages_frames.js");
 // #13486: the rendering timing observer (page_timing), under its own guard.
 if (!globalThis.TrustyTiming && typeof importScripts === "function") importScripts("timing.js");
+// #13580: the network capture (page_capture_network), under its own guard.
+if (!globalThis.TrustyNetCapture && typeof importScripts === "function") importScripts("netcapture.js");
 globalThis.TrustyPages = (() => {
   // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
   // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).
@@ -754,7 +756,10 @@ TrustyPages.commands = deps => {
   const marks = globalThis.TrustyControlIndicator ?? {};
   // #12983: tab ops that only look at the tab, or end it, do not mark it as worked in. #13486: page_timing draws
   //   nothing into the page it measures.
-  const UNMARKED = ["page_tab","page_downloads","page_close_tab","page_timing"];
+  const UNMARKED = ["page_tab","page_downloads","page_close_tab","page_timing","page_capture_network",
+    "page_capture_fetch"]; // #13580: a capture draws nothing into the page either.
+  // #13580: the capture ops exist where netcapture.js is loaded (the worker always loads it).
+  const netcap = globalThis.TrustyNetCapture;
   const SPECS = {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
@@ -786,6 +791,8 @@ TrustyPages.commands = deps => {
     page_type_at:{tab, document:doc, x:coord, y:coord, metrics:view, dialog,
       text:v => typeof v === "string" && v.length <= 8192},
     grant_end:{reason:v => REASONS.includes(v), last:v => typeof v === "boolean"},
+    ...(netcap ? {page_capture_network:{tab, document:doc, ...netcap.spec}, page_capture_fetch:{tab, ...netcap.fetchSpec}}
+      : {}), // #13580: settings as data only.
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
   // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
@@ -1606,6 +1613,8 @@ TrustyPages.commands = deps => {
     page_reload:req => step(req.tab, "reload"),
     page_emulate:req => TrustyEmulation.apply(req),
     page_timing:req => TrustyTiming.observe(req, {probe, hidden, claim:TrustyEmulation.claim}), // #13486
+    page_capture_network:req => netcap.capture(req, {probe, claim:TrustyEmulation.claim}), // #13580
+    page_capture_fetch:req => netcap.fetch(req), // #13580
     // #11293: focus changes browser-wide state, so a tab grant may not switch even to its own tab.
     async page_switch(req, row) {
       if (row.scope === "tab") throw refuse("OutOfScope", {tab:req.tab});
@@ -1631,6 +1640,7 @@ TrustyPages.commands = deps => {
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       // #11371, #13486: the grant's emulation is reset and its observation, if any, ends.
       await TrustyEmulation.resetGrant(req.grant); await TrustyTiming.cancelGrant(req.grant);
+      await netcap?.cancelGrant(req.grant); // #13580: its capture and any buffer it left end too.
       await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
     }
@@ -1648,7 +1658,10 @@ TrustyPages.commands = deps => {
   }
   // A refusal carries only the fields the contract lets accompany an error.
   // An unexpected exception never relays Chrome's text (it can carry a URL): a command that may have
-  // changed the page answers OutcomeUnknown, any other BrowserDisconnected.
+  // changed the page answers OutcomeUnknown, any other BrowserDisconnected with reason `worker_exception`
+  // and the op as its `site` (#13580: a bare BrowserDisconnected read like a lost browser link).
+  // Test: tests/js/netcapture.test.mjs `an unexpected exception in a read op names worker_exception and its site,
+  //   never a bare BrowserDisconnected`.
   function failure(req, error) {
     if (!error?.fields) {
       const acting = ["page_click","page_hover","page_type","page_press","page_select","page_scroll","page_navigate",
@@ -1656,7 +1669,8 @@ TrustyPages.commands = deps => {
         "page_close_tab","page_click_at","page_type_at"].includes(req.op);
       // #12255: the unexpected exception is named by its site, never by Chrome's text.
       return acting ? {id:req.id, ok:false, error:"OutcomeUnknown", reason:"exception", site:"failure"}
-        : {id:req.id, ok:false, error:"BrowserDisconnected"};
+        : {id:req.id, ok:false, error:"BrowserDisconnected", reason:"worker_exception",
+          site:Object.hasOwn(SPECS, req.op) ? req.op : "failure"};
     }
     const fields = Object.fromEntries(Object.entries(error.fields || {}).filter(([k]) => RELAYED.includes(k)));
     return {id:req.id, ok:false, error:error.message, ...fields};

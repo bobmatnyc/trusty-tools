@@ -197,6 +197,8 @@ repair push-guard	SAFE	$H	repair push-guard --path $H/proj --dry-run	-	0	-
 repair session-store	SAFE	$H	repair session-store --path $H/s.json --dry-run	-	1	No such file or directory	pinned 1: no session store at the --path's companion file in this HOME. 
 repair savings-ledger	SAFE	$H	repair savings-ledger --root $H --dry-run	-	0	-	
 savings status	SAFE	$H	savings status --days 2	-	0	UPPER BOUND	reads the usage ledgers only (#11033)
+savings record read	SAFE	$H	savings record read --session-id gate --read-id gate-r1 --doc-version gate-v1 --form summary --full-tokens 1000 --returned-tokens 200 --input-per-million 3	-	0	recorded	writes one summarizer read row to the temp-HOME savings ledger (#13629)
+savings record build	SAFE	$H	savings record build --session-id gate --doc-version gate-v1 --input-tokens 900 --output-tokens 100 --cost-usd 0.01	-	0	recorded	writes one summarizer build row to the temp-HOME savings ledger (#13629)
 turns	SAFE	$H	turns --limit 5	-	0	-	reads the turn ledger only (#12897)
 repair delegation	SANDBOX	$H	repair delegation --list $H	-	0	-	D: lists through the daemon
 auth set-token	SKIP	-	-	-	-	-	stores a token; macOS Keychain, not HOME-scoped

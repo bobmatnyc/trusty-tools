@@ -22,7 +22,8 @@
 #   in-tree-only resolution and is reported as SKIP, not silently ignored.
 #
 #   Fails CLOSED. A member manifest that cannot be read, a version that is not a
-#   plain `X.Y.Z[-pre]`, and a requirement operator this script does not model
+#   plain `X.Y.Z[-pre]`, a prerelease on either side that is not an exact
+#   match (#13578), and a requirement operator this script does not model
 #   (anything but a bare or `^` requirement) are all failures naming the row —
 #   an unverifiable row is never a silent pass. It also enforces a SCAN FLOOR
 #   (#4618): examining zero rows exits non-zero rather than reporting success
@@ -136,7 +137,30 @@ member_version() {
 #   ^1.2.3 -> <2.0.0    ^0.2.3 -> <0.3.0    ^0.0.3 -> <0.0.4
 #   ^1.2   -> <2.0.0    ^0.2   -> <0.3.0    ^0.0   -> <0.1.0
 #   ^1     -> <2.0.0    ^0     -> <1.0.0
+#
+# A prerelease on either side (#13578) is stricter than Cargo: the requirement
+# must equal the crate version exactly, else exit 3. Cargo would let
+# `^2.0.0-rc.1` accept `2.0.0-rc.2`; a release-candidate pin that lags its
+# crate is drift all the same.
 # ---------------------------------------------------------------------------
+
+# pre_shape_ok <v> — 0 when <v> is a plain `X[.Y[.Z]]` or `X.Y.Z-<pre>` with a
+# dot-separated alphanumeric prerelease; 1 otherwise (build metadata included).
+pre_shape_ok() {
+  local v="$1" core pre
+  case "${v}" in *+*) return 1 ;; esac
+  core="${v%%-*}"
+  case "${core}" in ''|*[!0-9.]*|*..*|.*|*.) return 1 ;; esac
+  case "${v}" in
+    *-*)
+      case "${core}" in *.*.*.*) return 1 ;; *.*.*) ;; *) return 1 ;; esac
+      pre="${v#*-}"
+      case "${pre}" in ''|*[!0-9A-Za-z.-]*|*..*|.*|*.) return 1 ;; esac
+      ;;
+  esac
+  return 0
+}
+
 satisfies() {
   local req="$1" ver="$2"
 
@@ -147,10 +171,21 @@ satisfies() {
     [0-9]*) ;;
     *) return 2 ;;
   esac
+
+  # #13578: a prerelease on either side passes only on exact equality; any
+  # other prerelease pairing is a mismatch (3), never a caret-range verdict.
+  case "${req}${ver}" in
+    *-*)
+      pre_shape_ok "${req}" && pre_shape_ok "${ver}" || return 2
+      [ "${req}" = "${ver}" ] && return 0
+      return 3
+      ;;
+  esac
+
   case "${req}" in *[!0-9.]*) return 2 ;; esac
   case "${req}" in *..*|.*|*.) return 2 ;; esac
 
-  # A prerelease/build version is not modelled; the workspace has none.
+  # Build metadata is not modelled; prereleases were handled above.
   case "${ver}" in *[!0-9.]*) return 2 ;; esac
   case "${ver}" in *..*|.*|*.) return 2 ;; esac
 
@@ -271,6 +306,10 @@ while IFS="$(printf '\t')" read -r name path req; do
       fail "$(printf '%s: root Cargo.toml requires version = "%s" but %s is %s.\n         ^%s does not accept %s%s.\n         Fix: set the row to version = "%s" in [workspace.dependencies].' \
         "${name}" "${req}" "${path}" "${crate_ver}" \
         "${req}" "${crate_ver}" "${note}" "${suggest}")"
+      ;;
+    3)
+      fail "$(printf '%s: prerelease mismatch — root Cargo.toml requires version = "%s" but %s is %s.\n         A prerelease requirement or crate must match exactly.\n         Fix: set the row to version = "%s" in [workspace.dependencies].' \
+        "${name}" "${req}" "${path}" "${crate_ver}" "${crate_ver}")"
       ;;
     *)
       fail "$(printf '%s: unmodelled version shape (req "%s", crate "%s"). Extend %s rather than skipping the row.' \

@@ -18,6 +18,7 @@ All of them are MIT-licensed.
 | style-mod | 4.1.5 | MIT | dependency of @codemirror/view |
 | w3c-keyname | 2.2.8 | MIT | dependency of @codemirror/view |
 | crelt | 1.0.7 | MIT | dependency of @codemirror/view |
+| temml | 0.14.1 | MIT | direct (TeX math as MathML, `src/math.js`) |
 
 Build and test only, never bundled: vite 6.4.3, vitest 4.1.11 and
 jsdom 25.0.1 (all MIT).

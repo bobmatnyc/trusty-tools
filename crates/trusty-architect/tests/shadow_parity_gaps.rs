@@ -156,6 +156,7 @@ fn record(slot: i64, woken: u64, wake: Option<&str>) -> ShadowRecord {
         haiku_woken: None,
         alert_keys: None,
         woken_keys: None,
+        ledger: None,
     }
 }
 

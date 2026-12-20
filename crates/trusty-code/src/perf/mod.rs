@@ -78,6 +78,21 @@ impl TokenUsage {
         }
     }
 
+    /// Whether the provider reported token counts for this one call (#13775).
+    ///
+    /// Test: `task::micro_tests::context::an_unknown_total_is_not_recorded_as_a_figure`.
+    pub(crate) fn is_counted(&self) -> bool {
+        self.prompt_tokens != 0 || self.completion_tokens != 0
+    }
+
+    /// Whether this one call of `model` has a cost of its own: the provider's,
+    /// or counted tokens and a listed price (#13775).
+    ///
+    /// Test: `task::micro_tests::context::an_unknown_total_is_not_recorded_as_a_figure`.
+    pub(crate) fn is_priced(&self, model: &str) -> bool {
+        self.cost_usd.is_some() || (self.is_counted() && pricing::is_listed(model))
+    }
+
     /// Add another usage record into this one (in place).
     ///
     /// Why: Each phase may comprise multiple LLM turns (tool loop); we sum
@@ -227,6 +242,10 @@ pub struct PerfCollector {
     tests_passed: Option<u64>,
     /// QA-emitted failed test count, when available.
     tests_failed: Option<u64>,
+    /// #13775: some call reported no token counts.
+    unmetered: bool,
+    /// #13775: some call has neither a reported cost nor a listed price.
+    unpriced: bool,
 }
 
 impl PerfCollector {
@@ -252,6 +271,8 @@ impl PerfCollector {
             skills_considered: Vec::new(),
             tests_passed: None,
             tests_failed: None,
+            unmetered: false,
+            unpriced: false,
         }
     }
 
@@ -344,6 +365,9 @@ impl PerfCollector {
     /// `PhaseRecord`.
     /// Test: `collector_records_phases`, `record_phase_prefers_authoritative_cost`.
     pub fn record_phase(&mut self, name: &str, duration_ms: u64, model: &str, usage: &TokenUsage) {
+        // #13775: the totals below stay numbers; these say when they are guesses.
+        self.unmetered |= !usage.is_counted();
+        self.unpriced |= !usage.is_priced(model);
         let cost = usage.cost_usd.unwrap_or_else(|| {
             cost_usd(
                 model,
@@ -362,6 +386,21 @@ impl PerfCollector {
             cache_creation_tokens: usage.cache_creation_tokens,
             cost_usd: cost,
         });
+    }
+
+    /// Whether every call so far reported its token counts (#13775).
+    ///
+    /// Test: `task::micro_tests::context::an_unknown_figure_is_shown_as_unknown`.
+    pub(crate) fn tokens_known(&self) -> bool {
+        !self.phases.is_empty() && !self.unmetered
+    }
+
+    /// Whether every call so far has a reported cost or a listed price
+    /// (#13775).
+    ///
+    /// Test: `task::micro_tests::context::an_unknown_figure_is_shown_as_unknown`.
+    pub(crate) fn cost_known(&self) -> bool {
+        !self.phases.is_empty() && !self.unpriced
     }
 
     /// Sum all phase records into a single `PerfTotals`.

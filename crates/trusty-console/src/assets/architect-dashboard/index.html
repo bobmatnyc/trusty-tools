@@ -3990,7 +3990,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!(typeof SESSION !== "undefined" && SESSION) && it.session) m.appendChild(rich("span", "chip", txt(it.session)));
     if (it.goal) m.appendChild(rich("span", null, txt(it.goal)));
     else if (it.goal_legacy) { const lg = el("span", null, txt(it.goal_legacy)); lg.style.color = "var(--ink-2)"; m.appendChild(lg); }   /* unmigrated free text, shown muted */
-    if (it.created) m.appendChild(el("span", null, "raised " + utc(it.created)));
+    const raised = it.created ? shortDate(it.created) : "";   /* #13565: arrival as "Dec 15 16:01"; no created, no text (never updated) */
+    if (raised) m.appendChild(el("span", null, "raised " + raised));
     const tl = taskLink(it); if (tl) m.appendChild(tl);
     return m;
   }

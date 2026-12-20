@@ -327,6 +327,15 @@ fn same_path(a: &str, b: &str) -> bool {
     trim(a) == trim(b) || (exists(a) && exists(b) && realpath(a) == realpath(b))
 }
 
+/// The files [`tm_session_projects`] reads under `root` (#13585: the view
+/// memo keys on their stat).
+pub fn tm_session_project_inputs(root: &Path) -> Vec<PathBuf> {
+    vec![
+        root.join("session-manager/sessions.json"),
+        root.join("project-paths.json"),
+    ]
+}
+
 /// Why: `tm_session_projects(root)`: `{tmux session: project}` from tm's
 /// session list (`<root>/session-manager/sessions.json`).
 /// What: a record's project is the `project-paths.json` alias whose path is
@@ -336,6 +345,7 @@ fn same_path(a: &str, b: &str) -> bool {
 /// reads both small files on every call.
 /// Test: `viz_with_projects_matches_python_goldens`.
 pub fn tm_session_projects(root: &Path) -> BTreeMap<String, String> {
+    // #13585: keep in step with [`tm_session_project_inputs`].
     let r = root.to_string_lossy();
     let mut out = BTreeMap::new();
     let Ok(doc) = load_json(&join(&r, "session-manager/sessions.json")) else {

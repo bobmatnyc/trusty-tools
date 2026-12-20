@@ -25,8 +25,8 @@ use trusty_code::tools::ToolResult;
 
 use super::category::{ALREADY_SAVED, ProjectTarget, project_root, write_new};
 use super::{
-    Body, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, labelled, provenance, read_source,
-    retyped_document, text_arg,
+    Body, Found, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, found, labelled, provenance,
+    read_source, retyped_document, text_arg,
 };
 use crate::ask::approval::{self, ApprovalCtx, AskTurn};
 use crate::ask::read_saved::{is_saved_name, path_like, stored_name};
@@ -178,9 +178,14 @@ pub async fn execute(tool: &SaveMarkdownTool, args: Value) -> ToolResult {
         Err(why) => return not_saved(&why),
     };
     let home = tool.home.clone();
-    let (session, okg, calls) = (
+    // #13620: a project save's documents are read from the index first.
+    let found = match &request {
+        Gated::Project { body, title, .. } => found(&tool.index, body, title.as_deref()).await,
+        Gated::Restore { .. } => Found::default(),
+    };
+    let (session, index, calls) = (
         tool.session.clone(),
-        tool.okg.clone(),
+        tool.index.clone(),
         tool.calls.snapshot(),
     );
     let attachments = tool.root.clone();
@@ -203,7 +208,7 @@ pub async fn execute(tool: &SaveMarkdownTool, args: Value) -> ToolResult {
                 let (title, text) = match body {
                     Body::Content(content) => {
                         if let Some(doc) =
-                            retyped_document(&okg, title.as_deref(), &content, &calls)
+                            retyped_document(&found.docs, title.as_deref(), &content, &calls)
                         {
                             return Err(format!(
                                 "existing document: pass source=\"{doc}\" to export it unchanged"
@@ -212,7 +217,7 @@ pub async fn execute(tool: &SaveMarkdownTool, args: Value) -> ToolResult {
                         (title, labelled(&content))
                     }
                     Body::Source(source) => {
-                        let exported = read_source(&okg, &source)?;
+                        let exported = read_source(&index, &found, &source)?;
                         (title.or(exported.heading.clone()), provenance(&exported))
                     }
                 };

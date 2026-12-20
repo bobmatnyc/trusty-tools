@@ -3,6 +3,9 @@
 //! through [`FakeRunner`].
 #![allow(dead_code)]
 
+// #12301 wire-3e: shadow cycles that pass the whole parity verdict.
+pub mod parity_pass;
+
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
@@ -105,6 +108,20 @@ pub fn script(id: &str, every: &str, fields: &str) -> String {
         "script":{{"argv":["job-{id}","x"]}},"schedule":{{"every":"{every}"}},
         "enabled":true{more}}}"#
     )
+}
+
+/// Writes `registry.json` with one job and the top-level `extra`, so a
+/// rollback of this root knows the timeout of a cycle (#13852).
+pub fn put_registry(root: &Path, extra: &str) -> std::io::Result<()> {
+    let path = layout(root).registry();
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let job = script("job1", "1h", "");
+    std::fs::write(path, format!(r#"{{"version":1,{extra},"jobs":[{job}]}}"#))
+}
+
+/// [`put_registry`] with the default poll job.
+pub fn put_default_registry(root: &Path) -> std::io::Result<()> {
+    put_registry(root, r#""poll":{}"#)
 }
 
 pub fn engine<'a>(

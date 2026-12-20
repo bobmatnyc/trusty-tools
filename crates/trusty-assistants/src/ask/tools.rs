@@ -53,6 +53,9 @@ pub mod google_create;
 // #12797: the owner's read of a keyed handoff's state; same reason.
 #[path = "handoff_status_tool.rs"]
 pub mod handoff_status_tool;
+// #13633: trusty-search reads held to the pinned index; same reason.
+#[path = "search_scope.rs"]
+pub mod search_scope;
 
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
@@ -70,7 +73,7 @@ use super::gw_scope::{self, SharedBinding};
 use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
 use super::mail::{GworkspaceSender, SEND_EMAIL_TOOL_NAME, SendEmailTool};
-use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
+use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER, OwnPalace};
 use super::memory_write;
 use super::okg_search::OkgSearchTool;
 use super::owner_turns::AskOrigin;
@@ -121,7 +124,11 @@ use crate::channels::accounts::ConfigAccountBinding;
 /// #12981 (Architect option A): `metro-north` contributes its two named
 /// reads; the server is Izzie-owned and outside this repo, bound per
 /// instance by its `[mcp]` table and instance-scoped (`mcp_scope`).
+/// #13633: `trusty-search` keeps only reads that target one index, each
+/// wrapped by [`search_scope`]; `search_all`, `list_indexes`,
+/// `search_health` and `index_status` list, report on or search every index.
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
+/// `super::tests::search_scope_tests::no_tool_that_lists_or_crosses_indexes_is_offered`,
 /// `super::tests::tools_tests::path_argument_tools_are_never_registered`,
 /// `super::tests::connector_scope_tests::a_trusty_things_tool_off_the_read_list_is_refused`,
 /// `super::tests::metro_north_scope_tests::an_instance_defining_metro_north_is_offered_its_two_reads`,
@@ -131,8 +138,8 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
     (
         "trusty-search",
         &[
+            // #13633: single-index reads only; wrapped by `search_scope`.
             "search",
-            "search_all",
             "search_lexical",
             "search_semantic",
             "search_kg",
@@ -140,9 +147,6 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
             "typeahead",
             "get_call_chain",
             "list_chunks",
-            "list_indexes",
-            "index_status",
-            "search_health",
         ],
     ),
     // #12453 M42: palace-taking reads only; wrapped by `memory_read`.
@@ -418,7 +422,7 @@ pub fn build_registry_bound(
     turn: AboutTurn,
     session: &str,
 ) -> AskTools {
-    build_registry_with(home, set, binding, turn, session, true)
+    build_registry_with(home, set, binding, turn, session, true, None)
 }
 
 /// [`build_registry_bound`] with no approved-write wrapper: each write tool
@@ -434,18 +438,23 @@ pub(crate) fn build_registry_direct(
     turn: AboutTurn,
     session: &str,
 ) -> AskTools {
-    build_registry_with(home, set, binding, turn, session, false)
+    build_registry_with(home, set, binding, turn, session, false, None)
 }
 
 /// The builder behind [`build_registry_bound`] and [`build_registry_direct`];
 /// `gate_writes` puts the outside writes behind [`approved_write::wrap`].
-fn build_registry_with(
+/// #13633: `search_pin` is the `--index` the loaded set spawned trusty-search
+/// with ([`search_scope::pin_from_servers`]); the two builders above pass
+/// `None`, so their trusty-search reads refuse every call.
+/// Test: `super::tests::search_scope_tests::engine::an_ask_spawned_with_an_index_flag_reaches_only_that_index`.
+pub(crate) fn build_registry_with(
     home: &AssistantHome,
     set: &McpToolSet,
     binding: SharedBinding,
     turn: AboutTurn,
     session: &str,
     gate_writes: bool,
+    search_pin: Option<String>,
 ) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
@@ -464,15 +473,16 @@ fn build_registry_with(
     }
     let assistant = home.id().as_str();
     // #12453 M42: resolved per ask; an error refuses every memory read.
-    let own = memory_read::own_palace_of(home);
+    let own = memory_read::checked_palace_of(home);
     // #12945: `about_me` names the palace the memory reads are held to.
-    let palace = own.clone().ok();
+    let palace = own.as_ref().ok().map(|own| own.name.clone());
     // #12453 M47: the memory writes use the palace the reads are held to.
-    let own_for_writes = own.clone();
+    let own_for_writes = own.clone().map(|own| own.name);
     // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
     let slack = SlackReadScope::for_home(home);
-    let (mut registry, excluded) =
-        read_only_view_with_slack(&scratch, &loaded, &binding, assistant, own, slack);
+    let (mut registry, excluded) = read_only_view_with_slack(
+        &scratch, &loaded, &binding, assistant, own, slack, search_pin,
+    );
     registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
     // #13437: read-only native task lists; the viewer is fixed here, never by the
     // model, and a turn off the owner channel has none, so every call is refused.
@@ -699,8 +709,11 @@ pub(crate) fn reads_only(registry: &ToolRegistry) -> ToolRegistry {
 /// [`gw_scope::GwScopedTool`] bound through `binding` for `assistant`; never
 /// bare. #12453 M42: the trusty-memory reads are registered wrapped in
 /// [`memory_read::MemoryReadTool`], held to `own` (the instance's own palace,
-/// or why it cannot be resolved).
+/// or why it cannot be resolved). #13633: the trusty-search reads are
+/// registered wrapped in [`search_scope::SearchScopeTool`], held to the
+/// server's pinned index.
 /// Test: `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
+/// `super::tests::search_scope_tests::another_assistants_index_is_refused_and_nothing_is_forwarded`,
 /// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`,
 /// `super::tests::gw_scope_tests::every_allowlisted_gworkspace_tool_is_wrapped`,
 /// `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
@@ -710,7 +723,7 @@ pub(crate) fn read_only_view(
     loaded: &[String],
     binding: &SharedBinding,
     assistant: &str,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
     read_only_view_with_slack(
         scratch,
@@ -719,12 +732,15 @@ pub(crate) fn read_only_view(
         assistant,
         own,
         SlackReadScope::Unrestricted,
+        None,
     )
 }
 
 /// The allowlisted subset of `scratch`, with the Slack reads held to `slack`,
 /// the instance's `[slack_read]` channel allowlist (#13538). The test-only
-/// `read_only_view` calls it with every channel admitted.
+/// `read_only_view` calls it with every channel admitted and no search pin.
+/// #13633: the trusty-search reads are held to `search_pin`; `None` refuses
+/// every one.
 /// Test: `super::tests::slack_allowlist_tests::a_channel_off_the_list_is_refused_before_any_slack_call`,
 /// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
 pub(crate) fn read_only_view_with_slack(
@@ -732,16 +748,24 @@ pub(crate) fn read_only_view_with_slack(
     loaded: &[String],
     binding: &SharedBinding,
     assistant: &str,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
     slack: SlackReadScope,
+    search_pin: Option<String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
     let (kept, excluded) = classify(loaded);
     let (kept, slack) = slack_read::wrap(scratch, kept, slack);
     // See #12453: every gworkspace read runs as the bound account.
     let (kept, gworkspace) = gw_scope::wrap(scratch, kept, binding, assistant);
-    let (plain, memory) = memory_read::wrap(scratch, kept, own);
+    let (kept, memory) = memory_read::wrap(scratch, kept, own);
+    // #13633: no trusty-search read names another assistant's index.
+    let (plain, search) = search_scope::wrap(scratch, kept, search_pin);
     let mut registry = scratch.gated(&plain);
-    for tool in slack.into_iter().chain(gworkspace).chain(memory) {
+    for tool in slack
+        .into_iter()
+        .chain(gworkspace)
+        .chain(memory)
+        .chain(search)
+    {
         registry.register(tool);
     }
     (registry, excluded)

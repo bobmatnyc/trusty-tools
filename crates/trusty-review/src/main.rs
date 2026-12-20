@@ -156,6 +156,13 @@ enum Commands {
     /// binary (epic #2400 Wave 1, #2405).
     Config(trusty_common::inference::config::ConfigCommand),
 
+    /// Print whether a model connector is configured, and how to configure one.
+    ///
+    /// #13701: review is off until the user sets `OPENROUTER_API_KEY` or
+    /// selects Bedrock with `TRUSTY_REVIEW_PROVIDER=bedrock`. Exits 0 when a
+    /// connector is configured, 1 when none is. Reads config only; no network.
+    Status,
+
     /// Serve the console webhook relay over a Unix socket, then exit (#5182).
     ///
     /// Binds `trusty-review-webhook.sock` in the hardened scratch directory —
@@ -256,6 +263,27 @@ fn main() -> Result<()> {
         return commands::content::run(cmd);
     }
 
+    // #13701: answered from config alone, before the runtime and any network.
+    if let Commands::Status = &cli.command {
+        let config = ReviewConfig::from_env_and_file(cli.config.as_deref(), None);
+        // #13701: `status` reports the same refusal `run` would print.
+        match config.require_runnable(None) {
+            Ok(connector) => println!(
+                "{}",
+                trusty_review::config::connector::status_report(Some(connector))
+            ),
+            Err(refusal) => {
+                println!("{refusal}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+
+    // #13701: a reviewing command checks the connector FIRST — before the
+    // prompts, the runtime, and any search, GitHub or provider work.
+    connector_preflight(&cli)?;
+
     // #9015: the reviewer prompts are runtime content; refuse before any work.
     preflight_prompts(&cli.command)?;
 
@@ -263,6 +291,70 @@ fn main() -> Result<()> {
     // `service` subcommand, because there is no unit for it to manage.
     let rt = tokio::runtime::Runtime::new().context("build tokio runtime")?;
     rt.block_on(async_main(cli))
+}
+
+/// The `--provider` a reviewing command carries, or `None` for a command that
+/// the connector gate does not cover (#13701).
+///
+/// What: `Some(cli_provider)` for `run`, `compare`, `calibrate` and
+/// `webhook-listen`; `None` for every other command. `mcp` gates per tool call
+/// instead, so it still answers `initialize`.
+fn connector_gate(command: &Commands) -> Option<Option<&str>> {
+    match command {
+        Commands::Run(args) => Some(args.provider.as_deref()),
+        Commands::Compare(args) => Some(args.provider.as_deref()),
+        Commands::Calibrate(args) => Some(args.provider.as_deref()),
+        Commands::WebhookListen => Some(None),
+        _ => None,
+    }
+}
+
+/// Refuse a reviewing command when no model connector is configured (#13701).
+///
+/// Why: the owner ruling is that review stays off, with no model request of
+/// any kind, until the user configures OpenRouter or Bedrock.
+/// What: for a command [`connector_gate`] covers, loads the config (no
+/// network) with the command's `--reviewer-model` and `--provider`, and
+/// returns the [`ReviewConfig::require_runnable`] refusal as the error, so
+/// `main` prints it and exits 1. `compare` also checks its model set. Builds
+/// no client of any kind.
+/// Test: `connector_gate_covers_the_reviewing_commands`;
+/// `tests/connector_gate_cli.rs::run_without_a_connector_exits_non_zero_naming_both_ways`,
+/// `tests/connector_gate_cli.rs::compare_and_webhook_listen_refuse_without_a_connector`.
+fn connector_preflight(cli: &Cli) -> Result<()> {
+    let Some(cli_provider) = connector_gate(&cli.command) else {
+        return Ok(());
+    };
+    // #13701: the command's own model flags decide where each role runs.
+    let overrides = trusty_review::config::RoleCliOverrides {
+        reviewer_model: match &cli.command {
+            Commands::Run(args) => args.reviewer_model.clone(),
+            Commands::Calibrate(args) => args.reviewer_model.clone(),
+            _ => None,
+        },
+        provider: cli_provider.map(str::to_owned),
+        ..Default::default()
+    };
+    let config = ReviewConfig::from_env_and_file(cli.config.as_deref(), Some(&overrides));
+    let connector = config.require_runnable(cli_provider)?;
+    if let Commands::Compare(args) = &cli.command {
+        // #13701: the compared models run too; a malformed set errors in `compare`.
+        let models = match &args.models {
+            Some(models) => models.clone(),
+            None => config
+                .role_models
+                .compare_default_models()
+                .unwrap_or_default(),
+        };
+        let provider = &config.role_models.reviewer.provider;
+        trusty_review::config::connector::refuse_bedrock_routes(
+            connector,
+            models
+                .iter()
+                .map(|m| ("compared model", m.as_str(), provider)),
+        )?;
+    }
+    Ok(())
 }
 
 /// What a missing reviewer prompt does to a command (#9015).
@@ -351,6 +443,8 @@ async fn async_main(cli: Cli) -> Result<()> {
         Commands::Content(_) => {
             unreachable!("content dispatched before the tokio runtime is built")
         }
+        // #13701: dispatched in `main`, before the runtime.
+        Commands::Status => unreachable!("status dispatched before the tokio runtime is built"),
     }
 }
 
@@ -391,6 +485,32 @@ mod tests {
         }
         let run = production(include_str!("commands/run.rs"));
         assert!(run.contains("run_config(config_path, &args)"));
+    }
+
+    // ── connector gate (#13701) ─────────────────────────────────────────────
+
+    /// The gate covers exactly the commands that review, and reads `--provider`.
+    #[test]
+    fn connector_gate_covers_the_reviewing_commands() {
+        let parse = |argv: &[&str]| Cli::try_parse_from(argv).expect("argv must parse");
+        let run = parse(&[
+            "trusty-review",
+            "run",
+            "o",
+            "r",
+            "1",
+            "--provider",
+            "bedrock",
+        ]);
+        assert_eq!(connector_gate(&run.command), Some(Some("bedrock")));
+        let listen = parse(&["trusty-review", "webhook-listen"]);
+        assert_eq!(connector_gate(&listen.command), Some(None));
+        for free in [
+            &["trusty-review", "status"][..],
+            &["trusty-review", "version"][..],
+        ] {
+            assert_eq!(connector_gate(&parse(free).command), None, "{free:?}");
+        }
     }
 
     // ── stderr log filter (#8948) ───────────────────────────────────────────

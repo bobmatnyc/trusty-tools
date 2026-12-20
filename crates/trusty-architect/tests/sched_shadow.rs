@@ -43,6 +43,7 @@ fn record(slot: i64, ok: bool, wake: Option<&str>, alerts: Vec<ShadowAlert>) -> 
         digest_sha: "d".into(),
         band_load15: None,
         pm_intake: None,
+        ledger: None,
         error: None,
         haiku_woken: None,
         alert_keys: None,

@@ -8,3 +8,6 @@ Changed
   memory on the list stays, except one in the save's own slot. The save's result
   says that the older one stays, and the reply gets the line "Not replaced: I
   saved the new fact, but I didn't change or remove the older memory."
+  A reply replaced by the no-Slack line, or given the Slack search line, gets
+  the "Not replaced" line after it
+  ([#13617](https://github.com/bobmatnyc/trusty-tools/issues/13617)).

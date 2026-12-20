@@ -27,7 +27,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::llm::{ChatMessage, ChatResponse, ToolCall};
-use crate::tools::USE_SKILL_TOOL_NAME;
+use crate::tools::{RECALL_SESSION_TOOL_NAME, ToolRegistry, USE_SKILL_TOOL_NAME};
 
 use super::compaction::{CompactionConfig, should_compact, summarize_span};
 use super::goals::GoalSlots;
@@ -145,6 +145,13 @@ pub struct Transcript {
     /// read-only via [`Self::compaction_events`] and, from there, onto
     /// `session::TranscriptRecord.compaction_events`.
     threshold_compaction_events: u32,
+    /// (#13698) Whether the current run registers `recall_session`; the
+    /// compaction note names that tool only when this is `true`.
+    recall_tool_registered: bool,
+    /// (#13775) Set in micro mode only: a compacted span is summarised in a
+    /// `user` message instead of a `system` one, and nothing is pinned; see
+    /// [`Self::summarize_as_user`] and [`Self::mark_compacted`].
+    user_summaries: bool,
 }
 
 impl Transcript {
@@ -170,7 +177,24 @@ impl Transcript {
             cadence_last_fire_turn: 0,
             cadence_fire_count: 0,
             threshold_compaction_events: 0,
+            recall_tool_registered: false,
+            user_summaries: false,
         }
+    }
+
+    /// Record which tools the current run registers (#13698).
+    ///
+    /// Why: the compaction note must name only tools the run can call; a note
+    /// naming an unregistered `recall_session` drew "no schema registered"
+    /// failures.
+    /// What: sets the flag [`flush_span`] reads from
+    /// `tools.contains(RECALL_SESSION_TOOL_NAME)`. `AgentLoop` calls it once at
+    /// the start of every run, so a persistent session transcript follows the
+    /// registry of the run that is sending it.
+    /// Test: `agent_loop::tests::cadence::compaction_note_omits_unregistered_recall_tool`,
+    /// `agent_loop::tests::cadence::compaction_note_names_registered_recall_tool`.
+    pub(super) fn sync_registered_tools(&mut self, tools: &ToolRegistry) {
+        self.recall_tool_registered = tools.contains(RECALL_SESSION_TOOL_NAME);
     }
 
     /// Append the assistant turn from a model response.
@@ -295,10 +319,10 @@ impl Transcript {
                 compacted_span.push((entry.message.clone(), entry.cadence_turn_range));
                 continue;
             }
-            flush_span(&mut out, &mut compacted_span);
+            self.flush_span(&mut out, &mut compacted_span);
             out.push(entry.message.clone());
         }
-        flush_span(&mut out, &mut compacted_span);
+        self.flush_span(&mut out, &mut compacted_span);
 
         let goals_text = self.goals.lock().ok().and_then(|g| g.render());
         if let Some(text) = goals_text {
@@ -306,7 +330,9 @@ impl Transcript {
             out.insert(insert_at, ChatMessage::system(text));
         }
 
-        if self.last_compaction_len == Some(self.entries.len())
+        // #13775: not in micro mode, see `summarize_as_user`.
+        if !self.user_summaries
+            && self.last_compaction_len == Some(self.entries.len())
             && let Some(last_user) = self.entries.iter().rev().find(|e| e.message.role == "user")
         {
             out.push(last_user.message.clone());
@@ -377,14 +403,17 @@ impl Transcript {
     /// already `compacted`, not `pinned`, and not `system`/`user` role, sets
     /// `compacted = true` and `cadence_turn_range = cadence_range`. Records
     /// `last_compaction_len` and returns whether anything was newly marked,
-    /// exactly as `maybe_compact` did before this extraction.
+    /// exactly as `maybe_compact` did before this extraction. (#13775) In micro
+    /// mode `pinned` is ignored: it has no `use_skill` tool, so such a result
+    /// answers an invented call and must go together with that call.
     /// Test: `transcript::tests::maybe_compact_marks_middle_span_only` (via
     /// `maybe_compact`); `transcript::tests::compact_span_tagged_*` (via the
-    /// cadence path).
+    /// cadence path);
+    /// `transcript::tests::micro_compaction_keeps_no_result_without_its_call`.
     fn mark_compacted(&mut self, keep_from: usize, cadence_range: Option<(usize, usize)>) -> bool {
         let mut newly_compacted = false;
         for entry in &mut self.entries[..keep_from] {
-            if entry.compacted || entry.pinned {
+            if entry.compacted || (entry.pinned && !self.user_summaries) {
                 continue;
             }
             if entry.message.role == "system" || entry.message.role == "user" {
@@ -398,6 +427,126 @@ impl Transcript {
             self.last_compaction_len = Some(self.entries.len());
         }
         newly_compacted
+    }
+
+    /// [`flush_span`] with this transcript's settings.
+    fn flush_span(
+        &self,
+        out: &mut Vec<ChatMessage>,
+        span: &mut Vec<(ChatMessage, Option<(usize, usize)>)>,
+    ) {
+        let summaries = out.len();
+        flush_span(out, span, self.recall_tool_registered);
+        if self.user_summaries {
+            for summary in &mut out[summaries..] {
+                summary.role = "user".to_string();
+            }
+        }
+    }
+
+    /// Summarise compacted spans in `user` messages from now on, and never
+    /// repeat the last user message after a compaction (#13775).
+    ///
+    /// Why: Converse keeps system text apart from the conversation. A `system`
+    /// summary there changes the cached prefix and can leave two user messages
+    /// in a row; `user` text joins the message beside it. The repeated message
+    /// would stand after the meter line for one request only, and a long one can
+    /// overflow the window that the compaction just made room in.
+    /// Test: `task::micro_tests::context::an_overflow_compacts_the_history_and_retries_once`.
+    pub(super) fn summarize_as_user(&mut self) {
+        self.user_summaries = true;
+    }
+
+    /// How many turns the session has had, dropped ones included (#13775).
+    ///
+    /// What: a turn is one assistant message. Its number never changes, because
+    /// no entry is ever removed.
+    pub(super) fn turn_count(&self) -> usize {
+        self.turn_starts().len()
+    }
+
+    /// The entry index of every turn, in order.
+    fn turn_starts(&self) -> Vec<usize> {
+        let entries = self.entries.iter().enumerate();
+        entries
+            .filter(|(_, entry)| entry.message.role == "assistant")
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Whether every tool call has its result, so that the next step is a model
+    /// call (#13775).
+    ///
+    /// Why: a run that its deadline stops here was waiting for the model. One
+    /// that stops during a command still misses a result.
+    /// Test: `task::micro_tests::context::a_call_cut_off_by_the_deadline_leaves_the_totals_unknown`,
+    /// `task::micro_tests::context::a_run_that_ends_between_calls_keeps_its_totals`.
+    pub(crate) fn awaits_model(&self) -> bool {
+        let Some(&turn) = self.turn_starts().last() else {
+            return true;
+        };
+        let calls = self.entries[turn].message.tool_calls.as_ref();
+        let later = self.entries[turn..].iter();
+        let results = later.filter(|entry| entry.message.role == "tool").count();
+        results >= calls.map_or(0, Vec::len)
+    }
+
+    /// Mark the turns in `ranges` (from 1, inclusive) as compacted (#13775).
+    ///
+    /// What: a turn is the assistant message with the tool results that answer
+    /// it, so no system or user message can be named. One unknown, repeated,
+    /// already removed or current turn refuses the whole request. Returns how
+    /// many turns were dropped.
+    /// Test: `task::micro_tests::context::dropped_turns_leave_the_conversation_and_stay_in_the_record`,
+    /// `task::micro_tests::context::a_bad_drop_request_changes_nothing`.
+    pub(super) fn drop_turns(&mut self, ranges: &[(usize, usize)]) -> Result<usize, String> {
+        let starts = self.turn_starts();
+        let current = starts.len();
+        let mut chosen = std::collections::BTreeSet::new();
+        for &(first, last) in ranges {
+            if last > current {
+                return Err(format!("turn {last} does not exist"));
+            }
+            if last == current {
+                return Err(format!("turn {last} is the current turn"));
+            }
+            for (turn, &start) in (1..).zip(&starts).take(last).skip(first - 1) {
+                if self.entries[start].compacted {
+                    return Err(format!("turn {turn} is already removed"));
+                }
+                if !chosen.insert(start) {
+                    return Err(format!("turn {turn} is listed twice"));
+                }
+            }
+        }
+        for &start in &chosen {
+            let end = turn_group_end(&self.entries, start);
+            for entry in &mut self.entries[start..=end] {
+                entry.compacted = true;
+            }
+        }
+        Ok(chosen.len())
+    }
+
+    /// Compact everything but the system and user messages (#13775).
+    ///
+    /// Test: `task::micro_tests::context::an_overflow_compacts_the_history_and_retries_once`.
+    pub(super) fn compact_all(&mut self) {
+        if self.mark_compacted(self.entries.len(), None) {
+            self.record_threshold_compaction();
+        }
+    }
+
+    /// Add harness text on a line of its own at the end of the last message
+    /// (#13775).
+    ///
+    /// Test: `task::micro_tests::context::the_meter_is_the_last_line_of_every_later_request`.
+    pub(super) fn append_to_last(&mut self, text: &str) {
+        if let Some(entry) = self.entries.last_mut() {
+            let content = entry.message.content.get_or_insert_default();
+            content.push('\n');
+            content.push_str(text);
+        }
     }
 
     /// Advance the cadence turn counter and report whether THIS turn is a
@@ -732,10 +881,17 @@ fn turn_group_end(entries: &[TranscriptEntry], group_start: usize) -> usize {
 /// one cadence fire once the continuous-budget-enforcement loop has run more
 /// than once on the same turn). A span with no tagged entries (the threshold
 /// path, or #2070 pre-#2346 behaviour) gets no pointer appended — byte-
-/// identical to before this ticket. Clears `span` either way.
+/// identical to before this ticket. Clears `span` either way. (#13698) The
+/// `; use recall_session to retrieve` clause is appended only when
+/// `recall_registered` is `true`; without it the pointer names no tool.
 /// Test: `transcript::tests::to_messages_collapses_compacted_span` (no
-/// pointer, threshold path unchanged); `cadence::tests::summary_references_turn_range`.
-fn flush_span(out: &mut Vec<ChatMessage>, span: &mut Vec<(ChatMessage, Option<(usize, usize)>)>) {
+/// pointer, threshold path unchanged); `cadence::tests::summary_references_turn_range`,
+/// `cadence::tests::summary_omits_recall_session_when_not_registered`.
+fn flush_span(
+    out: &mut Vec<ChatMessage>,
+    span: &mut Vec<(ChatMessage, Option<(usize, usize)>)>,
+    recall_registered: bool,
+) {
     if span.is_empty() {
         return;
     }
@@ -746,9 +902,14 @@ fn flush_span(out: &mut Vec<ChatMessage>, span: &mut Vec<(ChatMessage, Option<(u
     let end = span.iter().filter_map(|(_, r)| r.map(|(_, e)| e)).max();
     if let (Some(start), Some(end)) = (start, end) {
         text.push_str(&format!(
-            " — full detail preserved in session memory (turns {start}-{end}); \
-             use recall_session to retrieve"
+            " — full detail preserved in session memory (turns {start}-{end})"
         ));
+        // #13698: name the recall tool only when this run registered it.
+        if recall_registered {
+            text.push_str("; use ");
+            text.push_str(RECALL_SESSION_TOOL_NAME);
+            text.push_str(" to retrieve");
+        }
     }
 
     out.push(ChatMessage::system(text));

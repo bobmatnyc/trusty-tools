@@ -38,7 +38,8 @@
 //! (including a Q2 verb run by `xargs`), and an identity that cannot be
 //! established are each a deny. An arming directory that does not resolve
 //! fences the `twin/` tree only, not every write. The caller reads stdin before
-//! the bypass variables, so an unreadable payload denies.
+//! the bypass variables, so neither one decides an unreadable payload: #13758
+//! allows and logs it in a stamped PM or agent session, and denies it otherwise.
 //! Limit: after a `cd`, a relative path cannot be placed, so `cd X && cp Y .`
 //! is denied for every session but the Architect's main thread: `.` could be
 //! `~/.trusty-mpm`, and the guard does not evaluate the `cd`. Spell the
@@ -214,21 +215,28 @@ pub(crate) fn evaluate(
         return Some(reason);
     }
     // #8433: a live channel taint binds every session, the Architect included.
-    if let Some(reason) = taint::taint_verdict(&writes, cwd, env.home.as_deref()) {
+    // #13033: the taint, presence and question-table rules read a script
+    // argument as any text.
+    let read = || match command.filter(|_| tool_name == "Bash") {
+        Some(command) => AnchorWrite::with_arguments(command),
+        None => writes.clone(),
+    };
+    if let Some(reason) = taint::taint_verdict(read, cwd, env.home.as_deref()) {
         return Some(reason);
     }
     // #8878: the ONE identity decision; an identity ruling swaps this call only.
     // #8878 PR-I: the deny names the identity check that failed.
     let Err(why) = architect_main_thread(payload, env, config) else {
         // #8878 PR2a: the Architect's anchor write needs a live presence grant.
-        let anchor = decide(writes.clone(), cwd, env.home.as_deref(), command);
+        // #13033: a destination the guard does not read needs the grant too.
+        let anchor = decide(read(), cwd, env.home.as_deref(), command, true);
         if let Some(reason) = anchor.and_then(|anchor| presence_gate(anchor, payload, env)) {
             return Some(reason);
         }
         // #9815: the question table binds the Architect too, taint or none.
-        return questions::questions_verdict(&writes, cwd, env.home.as_deref());
+        return questions::questions_verdict(&read(), cwd, env.home.as_deref());
     };
-    decide(writes, cwd, env.home.as_deref(), command)
+    decide(writes, cwd, env.home.as_deref(), command, false)
         // #12322 (ruling A): a destination the guard cannot resolve is refused.
         .or_else(|| command.and_then(opaque_dest))
         .map(|reason| with_identity(reason, why))
@@ -298,7 +306,7 @@ fn call_writes(
 /// What: an unknown home ([`unknown_home_reason`]), an unplaceable write, or
 /// a config location that does not resolve deny outright; otherwise the first
 /// write [`Anchors::judge`] denies. A `cd` anywhere in the command makes every
-/// relative path unplaceable.
+/// relative path unplaceable. #13033: `plain_only` is [`Anchors::plain_only`].
 /// Test: `an_unknown_home_denies_every_write`, `an_unplaceable_write_is_denied`,
 /// `an_unlocatable_anchor_denies_every_write`.
 fn decide(
@@ -306,6 +314,7 @@ fn decide(
     cwd: Option<&Path>,
     home: Option<&Path>,
     command: Option<&str>,
+    plain_only: bool,
 ) -> Option<String> {
     // #8878 Q4 (i): no home, no anchor location — every write is refused.
     let Some(home) = home else {
@@ -321,6 +330,7 @@ fn decide(
     };
     // #12322: the deny text quotes the command as written.
     anchors.command = command.map(str::to_owned);
+    anchors.plain_only = plain_only;
     // #12419 fix round: a spelled working directory that is an anchor directory.
     anchors.anchored_work_dir = anchors.work_dir_is_anchor(&writes, cwd, home);
     judge_writes(&anchors, &writes, cwd, home)
@@ -391,6 +401,10 @@ struct Anchors {
     /// anchor directory ([`Self::work_dir_is_anchor`]), so a bare variable or
     /// glob written there is refused.
     anchored_work_dir: bool,
+    /// #13033: set for the Architect's main thread, whose write needs a grant,
+    /// and for every session while a channel taint is live (#8433): a `${…}`
+    /// form other than `${NAME}` is read as any text.
+    plain_only: bool,
 }
 
 /// The live arming records.
@@ -415,6 +429,7 @@ impl Anchors {
             table_names: None,
             command: None,
             anchored_work_dir: false,
+            plain_only: false,
         }
     }
 
@@ -470,6 +485,7 @@ impl Anchors {
             table_names: None,
             command: None,
             anchored_work_dir: false,
+            plain_only: false,
         })
     }
 

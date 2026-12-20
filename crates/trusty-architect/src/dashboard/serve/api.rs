@@ -72,6 +72,7 @@ pub(crate) fn new_state(opts: ServeOptions, views: Arc<dyn Views>) -> Result<Sta
         harness_state: Arc::default(),
         hbody: Mutex::new(None),
         doc_put: Mutex::new(()),
+        view_memo: super::view_memo::ViewMemo::default(),
         views,
         prefix: None,
         opts,
@@ -138,12 +139,51 @@ fn digits(v: Option<&str>) -> Option<i64> {
         .and_then(|t| t.parse().ok())
 }
 
+/// The ETag's content type for every list body.
+const JSON: &str = "application/json; charset=utf-8";
+
+/// Why: `GET /api/<coll>`, the page's per-view poll (#13585: its cost must
+/// follow the view, not the collection).
+/// What: answers from [`super::view_memo::ViewMemo`] while the collection's
+/// list-memo generation is unchanged (a 304 on a matching ETag, else the
+/// memoised body), without reading a doc or building the body. Otherwise
+/// reads the shared list, filters, annotates the items, builds the body and
+/// ETag, and memoises them under the generation the docs came from; a read
+/// or annotate failure returns before anything is memoised.
+/// Test: `a_matching_etag_is_a_304_without_building_the_body`,
+/// `repeated_history_polls_build_the_body_once`,
+/// `a_failed_rebuild_never_answers_from_the_old_entry`.
 fn list(cx: &mut Ctx, coll: &str) -> Res {
     let q = cx.query.clone();
+    // #13585: the ETag hashes the sorted pairs (the oracle's text, made
+    // unambiguous); the memo key is the raw query as received, since the
+    // value order within a key picks `first()`.
+    let pairs = super::view_memo::query_basis(&q);
+    let key = format!("{coll}?{}", super::url::split_target(&cx.conn.req.target).1);
+    // #13585: the items body reads the project mapping too; its stat is part
+    // of the key, taken before the build. Unknown inputs: no memo.
+    let inputs = match coll {
+        "items" => cx
+            .st
+            .views
+            .annotate_inputs()
+            .map(|p| super::view_memo::stamps(&p)),
+        _ => Some(Vec::new()),
+    };
+    // #13585: the early ETag check: no doc read, no body built.
+    let now = cx.st.store.memo_now_ns();
+    if let Some(inputs) = &inputs
+        && let Some(g) = cx.st.store.list_generation(&s(coll))?
+        && let Some(hit) = cx.st.view_memo.get(&key, g, inputs, now)
+    {
+        return cx.send_validated(hit.body.to_vec(), &hit.etag, JSON);
+    }
     let order_by = first(&q, "order_by");
     let desc = first(&q, "dir").unwrap_or("asc") == "desc";
     let status = first(&q, "status").map(s);
-    let mut docs = cx.st.store.list_docs(
+    // #13585: the shared read (`list_docs(..., shared=True)`), as the prototype's
+    // handler, with the generation its docs came from.
+    let (mut docs, generation) = cx.st.store.list_docs_shared_gen(
         &s(coll),
         status.as_ref(),
         order_by,
@@ -181,7 +221,8 @@ fn list(cx: &mut Ctx, coll: &str) -> Res {
         });
     }
     let mut rev = rev_of(docs.iter().map(|d| (d.id.as_str(), int_text(&d.version))));
-    let mut list = PyValue::List(docs.iter().map(doc_value).collect());
+    let mut list = PyValue::List(docs.iter().map(|d| doc_value(d)).collect());
+    let mut keep = true;
     if items {
         let text = cx.st.views.annotate_items(dumps(&list, None, true))?;
         list = crate::pyjson_load::loads(&text).map_err(|e| RouteError::Internal(e.py_str()))?;
@@ -198,6 +239,7 @@ fn list(cx: &mut Ctx, coll: &str) -> Res {
             _ => Vec::new(),
         };
         let mv: Vec<PyValue> = field("movement");
+        keep = super::view_memo::memoisable(&docs, &mv);
         let mut basis = rev + &dumps(&PyValue::List(field("project")), None, true);
         if mv.iter().any(crate::pyval::truthy) {
             basis += &dumps(&PyValue::List(mv), None, true);
@@ -209,14 +251,20 @@ fn list(cx: &mut Ctx, coll: &str) -> Res {
         None,
         true,
     );
-    let mut pairs: Vec<String> = q
-        .iter()
-        .flat_map(|(k, vs)| vs.iter().map(move |v| format!("{k}={v}")))
-        .collect();
-    pairs.sort();
-    let tag = crate::sha1::sha1_hex(format!("{rev}?{}", pairs.join("&")).as_bytes());
+    let tag = crate::sha1::sha1_hex(format!("{rev}?{pairs}").as_bytes());
     let etag = format!("\"{}\"", &tag[..20]);
-    cx.send_validated(body.into_bytes(), &etag, "application/json; charset=utf-8")
+    if let (Some(generation), Some(inputs)) = (generation.filter(|_| keep), inputs) {
+        // #13585: only a body built whole, under the generation its docs had.
+        let entry = super::view_memo::Entry {
+            generation,
+            built: now,
+            inputs,
+            etag: etag.clone(),
+            body: body.as_bytes().into(),
+        };
+        cx.st.view_memo.put(key, entry);
+    }
+    cx.send_validated(body.into_bytes(), &etag, JSON)
 }
 
 /// `_api(parts, q)`.

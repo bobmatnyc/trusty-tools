@@ -610,8 +610,9 @@ impl LazyEmbedderHandle {
     /// What: `true` iff a sidecar is currently "spawned" from this handle's
     /// perspective (`state` is `Some`) AND that spawn's supervisor set its
     /// [`trusty_common::embedder_client::EmbedderSupervisor::terminated_signal`]
-    /// to `true` (exhausted `max_restarts` / a wedge-restart storm — never a
-    /// clean exit or an intentional `shutdown()`). Returns `false` whenever
+    /// to `true` (exhausted `max_restarts` / a wedge-restart storm, unrequested
+    /// clean exits included per #13576 — never an intentional `shutdown()`).
+    /// Returns `false` whenever
     /// `state` is `None` — which covers BOTH "never spawned yet" and "an
     /// idle-shutdown (or an explicit `shutdown()`) already reset the spawn
     /// gate": in either case there is no reason to believe this handle is

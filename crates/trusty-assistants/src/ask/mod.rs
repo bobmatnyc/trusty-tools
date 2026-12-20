@@ -109,6 +109,8 @@ pub mod invite;
 pub mod mcp_scope;
 // #12832: query terms and document titles over the OKG.
 pub mod okg_docs;
+// #13620: documents come from the assistant's own trusty-search index.
+pub mod okg_index;
 pub mod okg_search;
 // #12453: gated owner-event reschedule; unwired until the owner names the scope.
 pub mod owner_event;
@@ -126,7 +128,7 @@ pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
 // #13523: a recall keeps only own-palace hits.
-mod own_hits;
+pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
 // #13543: where a saved memory's words come from, and its labels.

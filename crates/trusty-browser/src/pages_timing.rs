@@ -77,7 +77,7 @@ fn kinds_ok(items: &[Json]) -> bool {
 }
 
 /// DOC-97 4.7: 1 to 64 characters of `A-Za-z0-9._-`.
-fn trace_ok(id: &str) -> bool {
+pub(crate) fn trace_ok(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id
             .bytes()

@@ -43,3 +43,33 @@ def test_store_stamps_created_and_updated_and_ignores_client_values(tmp_path, fm
 
     store.update("docs", "a", {"title": "t2"})   # no stamp sent: the store still records the write time
     assert store.get("docs", "a")["data"]["updated"] == "2026-11-02T06:10:00Z"
+
+
+@pytest.mark.parametrize("fmt", ds.FORMATS)
+def test_new_item_gets_created_once_and_later_writes_keep_it(tmp_path, fmt):
+    """#13565: an items document written without created gets the store's time on its first write, and keeps it."""
+    ticks = iter(["2026-12-15T16:01:00Z", "2026-12-15T16:30:00Z", "2026-12-15T17:00:00Z", "2026-12-15T17:30:00Z"])
+    store = ds.Store(str(tmp_path / "q"), fmt=fmt, schema_mode="off", clock=lambda: next(ticks))
+    body = {"kind": "question", "status": "open", "title": "Pick one", "session": "s", "updated": "x"}
+    store.set("items", "D01", body, if_version=0)
+    assert store.get("items", "D01")["data"]["created"] == "2026-12-15T16:01:00Z"
+
+    store.set("items", "D01", dict(body, title="Pick one, again"), if_version=1)   # a full rewrite that omits created
+    again = store.get("items", "D01")["data"]
+    assert (again["created"], again["updated"]) == ("2026-12-15T16:01:00Z", "2026-12-15T16:30:00Z")
+
+    store.update("items", "D01", {"status": "answered", "created": "2099-01-01T00:00:00Z"})
+    assert store.get("items", "D01")["data"]["created"] == "2026-12-15T16:01:00Z"
+
+    store.set("sessions", "S01", {"name": "s"})   # other collections: a field the document lacks is still not added
+    assert "created" not in store.get("sessions", "S01")["data"]
+
+
+def test_item_stored_without_created_is_not_backfilled(tmp_path):
+    """#13565: an item already on disk without created stays without it; a later time would misstate its arrival."""
+    root = tmp_path / "q"
+    (root / "items").mkdir(parents=True)
+    (root / "items" / "D02.json").write_text('{"kind": "question", "status": "open", "title": "t", "version": 1}\n')
+    store = ds.Store(str(root), fmt="dir", schema_mode="off", clock=lambda: "2026-12-15T16:01:00Z")
+    store.update("items", "D02", {"status": "answered"})
+    assert "created" not in store.get("items", "D02")["data"]

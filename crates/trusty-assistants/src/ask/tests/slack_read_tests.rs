@@ -72,6 +72,8 @@ fn view_in(
         "izzie",
         Ok("izzie".into()),
         scope,
+        // #13633: no trusty-search tool in this view.
+        None,
     );
     (view.0, logs)
 }

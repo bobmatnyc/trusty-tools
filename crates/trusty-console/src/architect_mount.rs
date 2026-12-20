@@ -7,7 +7,8 @@
 //! ([`ENV_ARCHITECT_DIR`], which must name an existing directory) and the
 //! store root ([`ENV_STORE_ROOT`], else `<dir>/local/owner-queue`). Without
 //! that explicit directory nothing mounts, so no host mounts the dashboard
-//! by accident. [`build`] writes
+//! by accident: the feature is on by default (#12717 PR3d), and with
+//! `ARCHITECT_PROJECT_DIR` unset `/tools/architect/` answers 404. [`build`] writes
 //! the embedded page ([`PAGE_FILES`]) to a page directory, then composes PR1's
 //! production dashboard (`ServeOptions::from_checkout`,
 //! `LiveSources::from_checkout`, `production_views`, `Dashboard::new`) with

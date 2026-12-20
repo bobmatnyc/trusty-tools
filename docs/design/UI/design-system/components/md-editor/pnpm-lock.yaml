@@ -26,6 +26,9 @@ importers:
       '@lezer/markdown':
         specifier: 1.8.3
         version: 1.8.3
+      temml:
+        specifier: 0.14.1
+        version: 0.14.1
     devDependencies:
       jsdom:
         specifier: 25.0.1
@@ -685,6 +688,10 @@ packages:
 
   symbol-tree@3.2.4:
     resolution: {integrity: sha512-9QNk5KwDF+Bvz+PyObkmSYjI5ksVUYtjW7AU22r2NKcfLJcXp96hkDWU3+XndOsUb+AQ9QhfzfCT2O+CNWT5Tw==}
+
+  temml@0.14.1:
+    resolution: {integrity: sha512-g4mi74qfAvLPLxI6QRnIIxOVhy3q7cZPMrXFWyh0JOVM47yYWpz5zd7n+Sk+aPDEue/t9rvSnxSW7KKvYPJHRg==}
+    engines: {node: '>=18.13.0'}
 
   tinybench@2.9.0:
     resolution: {integrity: sha512-0+DUvqWMValLmha6lr4kD8iAMK1HzV0/aKnCtWb9v9641TnP/MFb7Pc2bxoxQjTXAErryXVgUOfv2YqNllqGeg==}
@@ -1423,6 +1430,8 @@ snapshots:
   style-mod@4.1.5: {}
 
   symbol-tree@3.2.4: {}
+
+  temml@0.14.1: {}
 
   tinybench@2.9.0: {}
 

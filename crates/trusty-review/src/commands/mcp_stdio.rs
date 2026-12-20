@@ -35,7 +35,7 @@ use anyhow::Result;
 use tracing::{error, info};
 
 use trusty_review::{
-    config::ReviewConfig,
+    config::{ReviewConfig, connector::build_if_configured},
     integrations::{
         search_client::HttpSearchClient, subprocess_analyze_client::SubprocessAnalyzeClient,
     },
@@ -148,14 +148,20 @@ pub async fn cmd_mcp_stdio(config: ReviewConfig, args: McpArgs) -> Result<()> {
     tokio::spawn(async move {
         // #5064: the MCP surface hardcodes `allow_posting: false`, so it never
         // reaches the dedup write path and must not open the file.
-        let value: DeferredStateValue = match build_app_state(config, DedupNeed::NotNeeded).await {
+        // #13701: with no model connector nothing is built — no provider and no
+        // verifier liveness call; every tool call answers the not-configured status.
+        let built = build_if_configured(config, |config, _connector| {
+            build_app_state(config, DedupNeed::NotNeeded)
+        })
+        .await;
+        let value: DeferredStateValue = match built {
             Ok(state) => {
                 info!("trusty-review AppState ready — tool calls now accepted");
                 Some(Ok(Arc::new(state)))
             }
-            Err(e) => {
-                error!("trusty-review AppState build failed: {e:#}");
-                Some(Err(format!("{e:#}")))
+            Err(reason) => {
+                error!("trusty-review AppState not built: {reason}");
+                Some(Err(reason))
             }
         };
         // Ignore SendError: it means the stdio loop already exited (EOF).

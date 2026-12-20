@@ -67,9 +67,30 @@ Homebrew provides:
 >. `run`
 > prints the resolved posting mode before doing any work.
 >
-> **LLM credentials:** AWS Bedrock credentials (env vars, `~/.aws/credentials`,
-> IAM role, or SSO) for the default `bedrock/` provider, or `OPENROUTER_API_KEY`
-> for OpenRouter models.
+> **Model connector (required, #13701):** trusty-review is off until you
+> configure one. With none, `run`, `compare`, `calibrate`, `report` and
+> `webhook-listen` exit 1 before any search, GitHub or model call, and the MCP tools return a
+> "not configured" error. Configure one of:
+>
+> - **OpenRouter:** `export OPENROUTER_API_KEY=<key>`.
+> - **AWS Bedrock:** `export TRUSTY_REVIEW_PROVIDER=bedrock` (the canonical
+>   opt-in; `--provider bedrock`, a report manifest's `[inference].provider`,
+>   or `provider = "bedrock"` under `[models.reviewer]` in a file passed with
+>   `--config` select it too), plus AWS credentials for that account. Ambient
+>   AWS credentials (`AWS_*`, `~/.aws`, an instance role) alone do not turn
+>   review on. An explicit `fireworks` provider with `FIREWORKS_API_KEY` set
+>   is a connector too, but name a Fireworks model for each role: the
+>   built-in role models are Bedrock ids.
+>
+> With a connector set, every role's default provider is that connector's:
+> an OpenRouter key alone moves every role to OpenRouter. Under a connector
+> other than Bedrock, a run in which any role's model id would run on Bedrock
+> (a `us.` or `bedrock/` id) exits 1 naming each such role, unless that role
+> sets `provider = "bedrock"` itself; name a model the connector serves, or
+> set `TRUSTY_REVIEW_PROVIDER=bedrock`.
+>
+> `trusty-review status` prints the configured connector, or how to configure
+> one, and exits 1 when none is set.
 >
 > **Contributor profiling** moved to `tga profile` in tga 2.19.0
 >.
@@ -90,7 +111,7 @@ Homebrew provides:
 ## Quick start — one-shot review
 
 ```bash
-# Review a GitHub PR (Bedrock credentials required)
+# Review a GitHub PR (needs a model connector; see Prerequisites)
 trusty-review run owner repo 123
 
 # Review a local unified diff file

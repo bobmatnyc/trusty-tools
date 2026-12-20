@@ -55,6 +55,11 @@ pub trait Sources {
     fn resolve_names(&self, prompt: &str) -> Result<String, PyErr>;
     /// `instructions_intake.line(instructions.Ctx())`, `""` for none.
     fn intake(&self) -> Result<String, PyErr>;
+    /// #12291: `true` drops the `INSTRUCTIONS INTAKE: check failed` line (the
+    /// sources report the failure on stderr themselves); the throttle is skipped either way.
+    fn quiet_intake_failure(&self) -> bool {
+        false
+    }
     /// `os.path.isfile(datg.paths(il_remind.il_dir())[1])`.
     fn remind_ready(&self) -> Result<bool, PyErr>;
     /// `il_remind.ack(project, prompt, clock)` (a write): `(acked, problems)`.
@@ -67,6 +72,11 @@ pub trait Sources {
     fn unasked_line(&self) -> Result<String, PyErr>;
     /// `model_cases.tick(now)` (a detached spawn; the caller's no-op until the switch).
     fn tick(&self, now: f64) -> Result<(), PyErr>;
+    /// #12294: `queued_in_questions()`: the ids in `inbox/interactive-queue.txt` while
+    /// the questions session runs, else none (the default: nothing is parked).
+    fn queued_in_questions(&self) -> Result<Vec<String>, PyErr> {
+        Ok(Vec::new())
+    }
 }
 
 /// What `build_output` reads besides the hook input and the sources.
@@ -211,7 +221,16 @@ fn state_lines(
         Err(e) => return Err(PyErr::new("ValueError", e.py_str())),
     };
     let (us, reason) = src.effective(ctx.now)?;
-    if let Some(line) = decide(&items, ctx.state_path, &session, ctx.now, &us, &reason)? {
+    let queued = || src.queued_in_questions();
+    if let Some(line) = decide(
+        &items,
+        ctx.state_path,
+        &session,
+        ctx.now,
+        &us,
+        &reason,
+        &queued,
+    )? {
         parts.push(line);
     }
     match src
@@ -283,17 +302,24 @@ pub(crate) fn build_output(
             parts.push(names);
         }
     }
-    match src.intake().and_then(|t| {
-        throttle(
+    // #12291: an `intake()` failure is already one stderr line from the live
+    // source; a failed throttle (a corrupt `intake:<session>` entry) has none.
+    match src.intake() {
+        Ok(t) => match throttle(
             ctx.state_path,
             &format!("intake:{session}"),
             &t,
             false,
             ctx.now,
-        )
-    }) {
-        Ok(Some(t)) => parts.push(t),
-        Ok(None) => {}
+        ) {
+            Ok(Some(t)) => parts.push(t),
+            Ok(None) => {}
+            Err(e) if src.quiet_intake_failure() => out
+                .stderr
+                .push(format!("hooks: live: intake throttle: {}", e.line())),
+            Err(e) => parts.push(format!("INSTRUCTIONS INTAKE: check failed ({})", e.line())),
+        },
+        Err(_) if src.quiet_intake_failure() => {}
         Err(e) => parts.push(format!("INSTRUCTIONS INTAKE: check failed ({})", e.line())),
     }
     match reminder_lines(d, src, ctx) {

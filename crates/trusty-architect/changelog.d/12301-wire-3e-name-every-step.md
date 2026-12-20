@@ -1,0 +1,2 @@
+Fixed
+- The `step gate (#12301)` line now names every ledger step the gate leaves out, each with its reason, in the no gate evidence list: `reminder` (its alert kind is unattributed) and `run_dashboard_updates` (no alert kind and no state key) appear on every report, including a passing one. The per-step `overall` line is a sum of all rows and no longer prints a `meets` or `below` word that could contradict the verdict. The exit code is unchanged (#12301).

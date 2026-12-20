@@ -42,9 +42,10 @@
 //! supervisor itself: [`trusty_common::embedder_client::EmbedderSupervisor::terminated_signal`]
 //! is an `Arc<AtomicBool>` the supervision loop sets to `true` at the exact
 //! instant — and ONLY the instant — it decides to give up permanently
-//! (exhausted `max_restarts` or a wedge-restart storm). It is never set on a
-//! clean exit, an intentional `shutdown()` (which is exactly what
-//! idle-shutdown performs), or an ordinary respawn. `LazyEmbedderHandle`
+//! (exhausted `max_restarts` or a wedge-restart storm). It is never set on an
+//! intentional `shutdown()` (which is exactly what idle-shutdown performs) or
+//! an ordinary respawn; an unrequested clean exit is a crash cycle and counts
+//! toward `max_restarts` like any crash (#13576). `LazyEmbedderHandle`
 //! exposes this through `is_confirmed_terminated()` — which ALSO returns
 //! `false` whenever its own spawn gate has been reset (idle-shutdown or an
 //! explicit `shutdown()` already cleared `state` to `None`), so there is no

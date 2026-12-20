@@ -15,6 +15,8 @@
 // #12488: `tm install` deploys agents and skills once content is fetched.
 pub mod agent_skill_step;
 pub mod auto_update;
+// #13675: restart the com.trusty.browser broker on a new trusty-browser.
+pub mod browser_service;
 // #4714: `tctl install` bundle keywords (`core`, `agents`).
 pub mod bundles;
 pub mod config;
@@ -80,6 +82,8 @@ pub mod python_prereq; // #13349
 pub mod test_support;
 pub mod tmux_gap;
 pub mod ui;
+// #13842: `tctl uninstall trusty-review`.
+pub mod uninstall;
 pub mod up;
 pub mod update_engine;
 pub mod updates;

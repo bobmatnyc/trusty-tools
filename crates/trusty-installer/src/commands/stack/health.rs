@@ -22,7 +22,7 @@ use crate::commands::deployment_record::{
     RunningVersion,
 };
 use crate::commands::probe::{health_str, probe_member_health};
-use crate::commands::stable_set::daemon_members;
+use crate::commands::stable_set::{daemon_members, default_scope_with, is_on_host, StableMember};
 use crate::output::render_json;
 
 /// One member's health row.
@@ -129,6 +129,16 @@ impl HealthReport {
     }
 }
 
+/// The daemons `tctl stack health` sweeps: the bare scope (#13770).
+///
+/// Why: an absent opt-in daemon read `not_installed` and degraded a healthy
+/// stack.
+/// What: [`default_scope_with`] over [`daemon_members`], `present` injected.
+/// Test: `tests::an_absent_opt_in_daemon_leaves_health_ready_13770`.
+fn swept(present: impl Fn(&StableMember) -> bool) -> Vec<StableMember> {
+    default_scope_with(daemon_members(), present)
+}
+
 /// Handle `tctl stack health`.
 ///
 /// Why: Phase-2 stack-wide liveness rollup (DOC-4).
@@ -138,7 +148,7 @@ impl HealthReport {
 pub fn run_health(json: bool) -> i32 {
     // The daemon rule is pinned once in `stable_set::daemon_members`.
     let mut running: HashMap<String, RunningVersion> = HashMap::new();
-    let members: Vec<HealthRow> = daemon_members()
+    let members: Vec<HealthRow> = swept(is_on_host)
         .into_iter()
         .map(|m| {
             // #4246: typed probe; the rollup renders the flat word.
@@ -193,6 +203,26 @@ mod tests {
         assert_eq!(v["command"], "stack health");
         assert_eq!(v["verdict"], "ready");
         assert_eq!(v["members"][0]["health"], "healthy");
+    }
+
+    /// Why (#13770): with trusty-review absent, a healthy stack read
+    /// `degraded` on its `not_installed` row.
+    /// What: the sweep without review's binary holds no review row; healthy
+    /// rows for it read `ready`, exit 0. With the binary present it returns.
+    /// Test: This is the test.
+    #[test]
+    fn an_absent_opt_in_daemon_leaves_health_ready_13770() {
+        let rows: Vec<HealthRow> = swept(|m| !m.is_opt_in())
+            .iter()
+            .map(|m| row(&m.crate_name, "healthy"))
+            .collect();
+        assert!(rows.iter().all(|r| r.member != "trusty-review"));
+        let r = HealthReport::build(rows);
+        assert_eq!(r.verdict, "ready");
+        assert_eq!(r.exit_code(), 0);
+        assert!(swept(|_| true)
+            .iter()
+            .any(|m| m.crate_name == "trusty-review"));
     }
 
     /// Why: a down daemon degrades the whole verdict.

@@ -777,7 +777,9 @@ fn the_ledger_mirror_matches_the_source() {
     declares(LEDGER, "home.stores_dir().join(LEDGER_FILE)");
     for needle in [
         "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum LedgerRecord {",
-        "    Intent {\n        v: u32,\n        key: String,\n        at: String,\n        target: Target,\n        task: String,\n    },",
+        // #13648: `Intent` gained an optional `managed_session_id`; the
+        // console ignores it (`a_tc_intent_with_a_managed_session_id_is_read`).
+        "    Intent {\n        v: u32,\n        key: String,\n        at: String,\n        target: Target,\n        task: String,\n        /// #13648: the tc managed session id (a UUID) this key dispatches\n        /// under; `None` on tm, Architect and rows written before it.\n        #[serde(default, skip_serializing_if = \"Option::is_none\")]\n        managed_session_id: Option<String>,\n    },",
         "    Done {\n        v: u32,\n        key: String,\n        at: String,\n        result: Outcome,\n    },",
         "#[serde(tag = \"outcome\", rename_all = \"snake_case\")]\npub enum Outcome {",
         "    Dispatched {",
@@ -806,6 +808,33 @@ fn the_ledger_mirror_matches_the_source() {
     declares(
         HANDOFF,
         "#[serde(rename_all = \"snake_case\")]\npub enum Target {\n    /// trusty-mpm, through its durable managed session.\n    Tm,\n    /// trusty-code, through `task.run`.\n    Tc,\n    /// The Architect, through `architect_send`; only `ta approve` sends to it.\n    // #12453 M22\n    Architect,\n}",
+    );
+}
+
+/// #13648: a tc intent carrying `managed_session_id` is a valid record to the
+/// console's reader, not a skipped line; the reader does not serve the id.
+#[test]
+fn a_tc_intent_with_a_managed_session_id_is_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ledger = dir.path().join(handoffs::LEDGER_FILE);
+    let line = format!(
+        r#"{{"kind":"intent","v":{},"key":"k1","at":"2026-12-01T10:00:00+00:00","target":"tc","task":"summarise the notes","managed_session_id":"0b7e6f2a-3c1d-4e5f-9a8b-7c6d5e4f3a2b"}}"#,
+        handoffs::LEDGER_RECORD_VERSION
+    );
+    std::fs::write(&ledger, line + "\n").expect("write");
+    let list = handoffs::read_ledger(&ledger)
+        .expect("read")
+        .expect("the ledger exists");
+    assert_eq!((list.skipped, list.truncated), (0, false));
+    assert_eq!(
+        list.tasks,
+        [handoffs::Task {
+            key: "k1".into(),
+            harness: handoffs::Harness::Tc,
+            at: "2026-12-01T10:00:00+00:00".into(),
+            outcome: handoffs::TaskOutcome::Pending,
+            title: "summarise the notes".into(),
+        }]
     );
 }
 

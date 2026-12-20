@@ -1,10 +1,10 @@
 {
  "source": {
   "repo": "architect",
-  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
-  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "commit": "8f07e79e0fab359fdeb73548e8a63be72abfd760",
+  "scripts_tree": "5fc4318751c21ec145e2ee0e36fe747908acf70b",
   "scripts": {
-   "dashboard-db.py": "32374efd4fb6c1ae36c6e68b36fa6aae8ca8f613",
+   "dashboard-db.py": "c51572d6f2a132f1cd9ed2cf1700061b737a56f4",
    "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce"
   }
  },
@@ -74,7 +74,7 @@
      "items",
      "B",
      "--json",
-     "{\"title\": \"Fix it\", \"steps\": [{\"title\": \"one\"}, {\"title\": \"two\", \"detail\": \"Run: tm doctor --fix\"}]}"
+     "{\"title\": \"Fix it\", \"summary\": \"The build is red\", \"steps\": [{\"title\": \"one\"}, {\"title\": \"two\", \"detail\": \"Run: tm doctor --fix\"}]}"
     ]
    ],
    "expect": [
@@ -148,7 +148,7 @@
      "items",
      "B",
      "--json",
-     "{\"title\": \"Check\", \"detail\": 5, \"steps\": [{\"title\": \"a\", \"detail\": [\"git push --force\"]}], \"options\": [{\"label\": \"L\", \"desc\": 7}]}"
+     "{\"title\": \"Check\", \"summary\": \"Check the build\", \"detail\": 5, \"steps\": [{\"title\": \"a\", \"detail\": [\"git push --force\"]}], \"options\": [{\"label\": \"L\", \"desc\": 7}]}"
     ]
    ],
    "expect": [
@@ -334,13 +334,240 @@
       "batch",
       "-"
      ],
-     "stdin": "{\"ops\": [{\"op\": \"set\", \"collection\": \"items\", \"id\": \"B07\", \"data\": {\"kind\": \"blocker\", \"title\": \"Blocked...\"}}]}"
+     "stdin": "{\"ops\": [{\"op\": \"set\", \"collection\": \"items\", \"id\": \"B07\", \"data\": {\"kind\": \"blocker\", \"title\": \"Blocked...\", \"summary\": \"The build is blocked\"}}]}"
     }
    ],
    "expect": [
     {
      "rc": 2,
      "stderr": "dashboard-db: invalid_argument: item B07: title ends in an ellipsis (a cut text); write the whole title, or shorten it at a word and put the rest in the detail\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "item-text-create-blocker-bare",
+   "steps": [
+    [
+     "create",
+     "items",
+     "B",
+     "--json",
+     "{\"steps\": [{\"title\": \"one\"}]}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item B01: a blocker needs a non-empty \"title\" and a non-empty \"summary\" or \"detail\" (the description); without them the dashboard row renders blank\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "item-text-create-blocker-no-description",
+   "steps": [
+    [
+     "create",
+     "items",
+     "B",
+     "--json",
+     "{\"title\": \"Renew the key\", \"detail\": \"  \"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item B01: a blocker needs a non-empty \"summary\" or \"detail\" (the description); without them the dashboard row renders blank\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "item-text-create-blocker-summary-ok",
+   "steps": [
+    [
+     "create",
+     "items",
+     "B",
+     "--json",
+     "{\"title\": \"Renew the key\", \"summary\": \"The key ends on Friday\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": ""
+    }
+   ]
+  },
+  {
+   "name": "item-text-set-action-blank-title",
+   "steps": [
+    [
+     "set",
+     "items",
+     "A05",
+     "--allow-id",
+     "--json",
+     "{\"kind\": \"action\", \"title\": \" \", \"detail\": \"Sign the form\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item A05: a action needs a non-empty \"title\"; without them the dashboard row renders blank\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "item-text-set-question-passes",
+   "steps": [
+    [
+     "set",
+     "items",
+     "Q05",
+     "--allow-id",
+     "--json",
+     "{\"kind\": \"question\", \"title\": \"\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": "warning: item Q05 (kind question) has no `task`; a decision names its T and a blocker names the T it unblocks\n"
+    }
+   ]
+  },
+  {
+   "name": "item-text-update-legacy-untitled",
+   "steps": [
+    [
+     "set",
+     "items",
+     "X01",
+     "--allow-id",
+     "--json",
+     "{\"kind\": \"info\", \"status\": \"open\"}"
+    ],
+    [
+     "update",
+     "items",
+     "X01",
+     "--json",
+     "{\"kind\": \"blocker\"}"
+    ],
+    [
+     "update",
+     "items",
+     "X01",
+     "--json",
+     "{\"status\": \"done\"}"
+    ],
+    [
+     "update",
+     "items",
+     "X01",
+     "--json",
+     "{\"title\": \"\"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": ""
+    },
+    {
+     "rc": 0,
+     "stderr": ""
+    },
+    {
+     "rc": 0,
+     "stderr": ""
+    },
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item X01: a blocker needs a non-empty \"title\"; without them the dashboard row renders blank\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "item-text-update-description-from-store",
+   "steps": [
+    [
+     "create",
+     "items",
+     "B",
+     "--json",
+     "{\"title\": \"Renew\", \"detail\": \"The key ends on Friday\"}"
+    ],
+    [
+     "update",
+     "items",
+     "B01",
+     "--json",
+     "{\"summary\": \"\"}"
+    ],
+    [
+     "update",
+     "items",
+     "B01",
+     "--json",
+     "{\"detail\": \"\", \"summary\": \" \"}"
+    ]
+   ],
+   "expect": [
+    {
+     "rc": 0,
+     "stderr": ""
+    },
+    {
+     "rc": 0,
+     "stderr": ""
+    },
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item B01: a blocker needs a non-empty \"summary\" or \"detail\" (the description); without them the dashboard row renders blank\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "item-text-batch-update-missing",
+   "steps": [
+    {
+     "argv": [
+      "batch",
+      "-"
+     ],
+     "stdin": "[{\"op\": \"update\", \"collection\": \"items\", \"id\": \"B09\", \"data\": {\"kind\": \"blocker\", \"title\": \"\"}}]"
+    }
+   ],
+   "expect": [
+    {
+     "rc": 1,
+     "stderr": "dashboard-db: not_found: items/B09 not found\n",
+     "stdout": ""
+    }
+   ]
+  },
+  {
+   "name": "item-text-batch-refused",
+   "steps": [
+    {
+     "argv": [
+      "batch",
+      "-"
+     ],
+     "stdin": "[{\"op\": \"set\", \"collection\": \"items\", \"id\": \"B08\", \"data\": {\"kind\": \"blocker\", \"title\": \"Blocked\"}}]"
+    }
+   ],
+   "expect": [
+    {
+     "rc": 2,
+     "stderr": "dashboard-db: invalid_argument: item B08: a blocker needs a non-empty \"summary\" or \"detail\" (the description); without them the dashboard row renders blank\n",
      "stdout": ""
     }
    ]

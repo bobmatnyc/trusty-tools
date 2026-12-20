@@ -35,7 +35,15 @@ Other exports:
   elements built with `textContent`, so raw HTML in the text stays text.
   Links and images show their label only. The handle has `kind` `"rendered"`,
   and `getValue()` returns `value` byte for byte. Edit with `createMdEditor`.
+  TeX math renders as MathML (see `renderMath`).
 - `renderMarkdown(element, text)`: the same rendering into an element.
+- `renderMath(document, raw, { display })`: one delimited TeX formula
+  (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`) as a MathML element, built by
+  temml with `createElementNS`; no HTML string is parsed, no font is loaded.
+  Invalid TeX answers its source text with the class `md-math-error`.
+  `mathSyntax` is the @lezer/markdown extension the read view parses with:
+  `\$`, code spans and code fences are never math. This is the one math
+  renderer for every surface; there is no TeX engine and no `.tex` typesetting.
 - `createLazyViews({ mount, unmount, cap, rootMargin })`: mounts a view
   for each observed element when it comes near the viewport. It keeps at most
   `cap` views (default 40) and destroys the oldest off-screen view first.

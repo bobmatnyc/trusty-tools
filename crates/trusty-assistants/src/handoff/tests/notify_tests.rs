@@ -165,6 +165,7 @@ fn intent(key: &str, target: Target) -> LedgerRecord {
         at: "2026-01-01T00:00:00Z".into(),
         target,
         task: "build it".into(),
+        managed_session_id: None,
     }
 }
 
@@ -172,7 +173,8 @@ fn done(key: &str, result: Outcome) -> LedgerRecord {
     LedgerRecord::Done {
         v: 1,
         key: key.into(),
-        at: "2026-01-01T00:00:01Z".into(),
+        // #13619: stamped now; a dispatch past the age limit gets no turn.
+        at: super::super::ledger::now(),
         result,
     }
 }
@@ -667,4 +669,141 @@ async fn the_tick_posts_a_finished_handoff_after_the_plan_slots() {
     let again = crate::plan::tick::tick_homes(&homes, &tick, chrono::Utc::now()).await;
     assert!(again.handoffs.is_empty(), "{again:?}");
     assert_eq!(tick.poster.posts().len(), 1);
+}
+
+/// `key` dispatched to tc as `handle`, its `done` row stamped `at`.
+async fn dispatch_at(home: &AssistantHome, key: &str, handle: &str, at: String) {
+    let row = LedgerRecord::Done {
+        v: 1,
+        key: key.into(),
+        at,
+        result: dispatched(handle),
+    };
+    write(home, vec![intent(key, Target::Tc), row]).await;
+}
+
+/// RFC 3339 time `hours` and `minutes` before now.
+fn ago(hours: i64, minutes: i64) -> String {
+    let at =
+        chrono::Utc::now() - chrono::Duration::hours(hours) - chrono::Duration::minutes(minutes);
+    at.to_rfc3339()
+}
+
+/// The reason `key`'s finished turn was skipped: its `notify_intent` text
+/// after the `skipped: ` marker, read from the raw line.
+fn skipped_reason(home: &AssistantHome, key: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(Ledger::path_for(home)).expect("read");
+    raw.lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|v| v["kind"] == "notify_intent" && v["key"] == key)
+        .and_then(|v| {
+            v["text"]
+                .as_str()?
+                .strip_prefix("skipped: ")
+                .map(str::to_string)
+        })
+}
+
+/// Why: #13619 — the first tick after an install posted a model turn for a
+/// handoff that finished days earlier. A key dispatched more than 24 h
+/// before the tick gets no turn and no target read; it is recorded as
+/// notified, with the reason in its `notify_intent` row, and a later tick
+/// reads and writes nothing.
+/// Test: itself.
+#[tokio::test]
+async fn a_key_dispatched_before_the_age_limit_gets_no_turn() {
+    let (_root, home) = home();
+    dispatch_at(&home, "old", "tc-old", ago(24, 1)).await;
+    let reader = FakeReader::default();
+    reader.set("tc-old", finished(Some("built days ago")));
+    let poster = ThreadPoster::new(&home);
+
+    let pass = notify_home(&home, &reader, &poster).await;
+    assert!(poster.posts().is_empty(), "no model turn: {pass:?}");
+    assert!(pass.posted.is_empty() && pass.errors.is_empty(), "{pass:?}");
+    assert!(reader.reads().is_empty(), "the target is not read");
+    assert_eq!(turns(&home, "old"), 0);
+    assert_eq!(notify_kinds(&home, "old"), ["notify_intent", "notified"]);
+    let reason = skipped_reason(&home, "old").expect("the skip records its reason");
+    assert!(reason.contains("24 h"), "{reason}");
+
+    let before = tree(home.path());
+    let again = notify_home(&home, &reader, &poster).await;
+    assert_eq!(again, NotifyPass::default());
+    assert_eq!(tree(home.path()), before, "no byte changed");
+    assert!(poster.posts().is_empty());
+}
+
+/// Why: #13619 — the other side of the limit: a key dispatched just inside
+/// it, still running at one tick and finished at the next, gets exactly one
+/// turn and no skip reason.
+/// Test: itself.
+#[tokio::test]
+async fn a_key_dispatched_inside_the_age_limit_gets_exactly_one_turn() {
+    let (_root, home) = home();
+    dispatch_at(&home, "recent", "tc-recent", ago(23, 59)).await;
+    let reader = FakeReader::default();
+    reader.set("tc-recent", running());
+    let poster = ThreadPoster::new(&home);
+
+    let pass = notify_home(&home, &reader, &poster).await;
+    assert_eq!(pass, NotifyPass::default());
+    assert!(notify_kinds(&home, "recent").is_empty(), "nothing written");
+
+    reader.set("tc-recent", finished(Some("built")));
+    let pass = notify_home(&home, &reader, &poster).await;
+    assert_eq!(pass.posted.len(), 1, "{pass:?}");
+    assert_eq!(notify_kinds(&home, "recent"), ["notify_intent", "notified"]);
+    assert_eq!(skipped_reason(&home, "recent"), None);
+
+    let again = notify_home(&home, &reader, &poster).await;
+    assert_eq!(again, NotifyPass::default());
+    assert_eq!(poster.posts().len(), 1, "exactly one turn");
+    assert_eq!(turns(&home, "recent"), 1);
+}
+
+/// Why: #13619, no fail-open — a dispatch stamp that does not parse never
+/// causes a turn; the key is recorded as notified with the reason.
+/// Test: itself.
+#[tokio::test]
+async fn an_unreadable_dispatch_time_gets_no_turn() {
+    let (_root, home) = home();
+    dispatch_at(&home, "bad", "tc-bad", "not a time".into()).await;
+    let reader = FakeReader::default();
+    reader.set("tc-bad", finished(Some("built")));
+    let poster = ThreadPoster::new(&home);
+
+    let pass = notify_home(&home, &reader, &poster).await;
+    assert!(poster.posts().is_empty(), "no model turn: {pass:?}");
+    assert!(reader.reads().is_empty(), "the target is not read");
+    assert_eq!(notify_kinds(&home, "bad"), ["notify_intent", "notified"]);
+    let reason = skipped_reason(&home, "bad").expect("the skip records its reason");
+    assert!(reason.contains("not a time"), "{reason}");
+}
+
+/// Why: #13619 — a crash between the skip's `notify_intent` and its
+/// `notified` row: the next tick records `notified` and posts nothing, as
+/// for a crash after a real post.
+/// Test: itself.
+#[tokio::test]
+async fn a_skip_interrupted_before_notified_never_posts() {
+    let (_root, home) = home();
+    dispatch_at(&home, "old", "tc-old", ago(48, 0)).await;
+    let skip = LedgerRecord::NotifyIntent {
+        v: 1,
+        key: "old".into(),
+        at: super::super::ledger::now(),
+        text: "skipped: dispatched more than 24 h before this tick".into(),
+    };
+    write(&home, vec![skip]).await;
+    let reader = FakeReader::default();
+    reader.set("tc-old", finished(Some("built")));
+    let poster = ThreadPoster::new(&home);
+
+    let pass = notify_home(&home, &reader, &poster).await;
+    assert!(poster.posts().is_empty(), "no model turn: {pass:?}");
+    assert!(pass.errors.is_empty(), "{pass:?}");
+    assert!(reader.reads().is_empty(), "the target is not read");
+    assert_eq!(notify_kinds(&home, "old"), ["notify_intent", "notified"]);
+    assert_eq!(turns(&home, "old"), 0);
 }

@@ -26,17 +26,18 @@ use crate::service::query_timeout::{with_query_deadline, QueryTimeoutConfig};
 const RESTORE_BOUND_ENV: &str = "TRUSTY_WARMBOOT_INDEX_TIMEOUT_SECS";
 
 /// The query deadline under test; the restore bound is set far above it.
-const QUERY_DEADLINE: Duration = Duration::from_secs(2);
+pub(super) const QUERY_DEADLINE: Duration = Duration::from_secs(2);
 
 /// Sets a 60 s restore bound and arms the restore hold; undoes both on drop,
 /// even on panic, so a failing run leaves no blocked thread or stale env.
-struct HoldGuard {
+/// #13392: shared with `tests_13392`.
+pub(super) struct HoldGuard {
     prior_bound: Option<String>,
     release: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl HoldGuard {
-    fn arm(id: &str) -> Self {
+    pub(super) fn arm(id: &str) -> Self {
         let prior_bound = std::env::var(RESTORE_BOUND_ENV).ok();
         // SAFETY: `#[serial]` keeps every env-var mutator in this crate apart.
         unsafe { std::env::set_var(RESTORE_BOUND_ENV, "60") };
@@ -52,7 +53,7 @@ impl HoldGuard {
     }
 
     /// Lets the held restore run to completion.
-    fn release(&mut self) {
+    pub(super) fn release(&mut self) {
         if let Some(release) = self.release.take() {
             let _ = release.send(());
         }
@@ -78,7 +79,7 @@ fn query(text: &str) -> crate::core::indexer::SearchQuery {
 }
 
 /// One search under `cfg`'s deadline, flattened to `(status, body)`.
-async fn search_under_deadline(
+pub(super) async fn search_under_deadline(
     state: &Arc<SearchAppState>,
     id: &str,
     cfg: &QueryTimeoutConfig,

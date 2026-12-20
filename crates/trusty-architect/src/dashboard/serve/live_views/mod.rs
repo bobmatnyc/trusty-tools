@@ -7,7 +7,7 @@
 //! `build::gh_cancel`) over [`LiveSources`]. [`ServeOptions::from_checkout`]
 //! and [`LiveSources::from_checkout`] fill both from an Architect checkout
 //! and a store root ([`checkout`]); [`production`] wraps [`LiveViews`] in
-//! [`AnnotatingViews`] with no token ledger. A view failure is a
+//! [`AnnotatingViews`] with the transcript token ledger (#13508). A view failure is a
 //! [`ViewError::Failed`] (the route's 500), never a partial body.
 //! PR3a-1 serves `key_names` ([`keynames`]), `cli_profiles` ([`cliprof`]) and
 //! `features` (the page's tab flags), and keeps `doc_sync` read-only.
@@ -46,6 +46,7 @@ mod media_write; // #12717: PR3c-1, `POST /api/media-archive/<id>`
 mod own;
 mod reads;
 mod share; // #12717: PR3c-1, `/api/share`
+mod shares; // #13676: the token shares and session names of `Movement`
 pub mod tailnet; // #12717: PR3a-1, the tailnet guard names
 #[cfg(test)]
 mod tests;
@@ -58,7 +59,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use super::annotated::AnnotatingViews;
+use super::annotated::{AnnotatingViews, Refresher, load_ledger};
 use super::seam::{Attachment, Exchange, OwnRoute, PaneOutcome, ViewError, Views};
 use super::{Dashboard, DiskSwr, ProjectsFn, ServeError, ServeOptions};
 use crate::architect_config::ConfigError;
@@ -75,6 +76,7 @@ use crate::lifecycle::Row;
 use crate::lifecycle::dashboard::{CtxFactory, Lifecycle};
 use crate::tasks::track::annotate::{Movement, MovementInputs};
 use crate::tasks::track::event_store::{EventStore, Ledgers};
+use crate::tasks::track::token_ledger::TokenLedger;
 
 pub use build_inputs::{BuildInputError, BuildSources, RunFn};
 pub use checkout::{StoreDocs, load_projects};
@@ -368,6 +370,9 @@ impl Views for LiveViews {
         let listed = viz::tm_session_projects(&self.src.mpm_root);
         viz::with_projects(&docs, &listed).map_err(|e| failed(&e))
     }
+    fn annotate_inputs(&self) -> Option<Vec<PathBuf>> {
+        Some(viz::tm_session_project_inputs(&self.src.mpm_root))
+    }
     fn media_rows(&self, want: &[String]) -> Result<String, ViewError> {
         // #12717: PR3a-2, over `list_briefs` so the id sync sees the brief keys.
         self.briefs.media_rows(self, want).map_err(|e| failed(&e))
@@ -430,9 +435,14 @@ impl Views for LiveViews {
 /// the production views read (#12717 step 4).
 /// What: [`AnnotatingViews::open`] over `live`, with the ledgers from
 /// `dashboard_il.discover` (`task_movement.ledger_dirs`), `tasks.db` and tm's
-/// root from `src`. The token ledger, `shares`, `names` and `on_adjust` are
-/// empty: they are the token ledger's wiring.
-/// Test: `dashboard_serve_fd_count_stays_flat`.
+/// root from `src`, and the token ledger [`load_ledger`] opens over
+/// `src.env`, refreshed by a [`Refresher`] the views own (stopped and
+/// joined when they drop). `names` is the session registry under
+/// `src.env`, `shares` its 60 s cached fold of the ledger's 7-day
+/// session share (`shares.rs`); `on_adjust` stays empty.
+/// Test: `dashboard_serve_fd_count_stays_flat`,
+/// `production_views_annotate_with_the_token_ledger`,
+/// `production_views_fill_unattr_pct_from_the_registry`.
 ///
 /// # Errors
 /// The store `opts` names cannot open.
@@ -458,14 +468,18 @@ pub fn production_views(
             })
             .collect()
     });
+    // #13508: `movement.tokens` from the transcript ledger the Python server
+    // builds; only an unresolvable transcript base leaves `tokens: null`.
+    let tokens = load_ledger(&*src.env, Arc::clone(&src.clock));
+    // #13676: `token_shares` and `token_watch.session_names`, from the registry.
+    let cache = Arc::new(shares::ShareCache::new(shares::registry_dir(&*src.env)));
+    let (for_shares, for_names) = (Arc::clone(&cache), Arc::clone(&cache));
     let movement = Movement::new(
         EventStore::new(&opts.inbox, ledgers, tick()),
         MovementInputs {
             events_db: src.tasks_db.clone(),
-            // #12717: deferred to PR3 (cutover): token shares and session names
-            // belong to the token ledger wiring.
-            shares: Box::new(BTreeMap::new),
-            names: Box::new(BTreeMap::new),
+            shares: Box::new(move || for_shares.shares()),
+            names: Box::new(move || for_names.names()),
             on_adjust: None,
         },
         tick(),
@@ -473,12 +487,29 @@ pub fn production_views(
     let (tasks_db, mpm_root) = (src.tasks_db.clone(), src.mpm_root.clone());
     let live: Arc<dyn Views> = Arc::new(LiveViews::new(opts, src)?);
     let views = AnnotatingViews::open(live, opts, tasks_db, movement, mpm_root)?;
+    let views = match tokens {
+        None => views,
+        Some((led, base)) => {
+            // #13508: the views own the thread, so dropping them stops it.
+            let refresher = Refresher::spawn(&led, base)
+                .inspect_err(|e| {
+                    tracing::warn!("dashboard-serve: token ledger refresher did not start: {e}");
+                })
+                .ok();
+            views
+                .with_tokens(Some(led))
+                .with_refresher(refresher)
+                .with_ledger_hook(Box::new(move |l: &TokenLedger, now: f64| {
+                    cache.offer(l, now)
+                }))
+        }
+    };
     Ok(Arc::new(views))
 }
 
 /// Why: one call builds the production dashboard the console mounts (#12717).
 /// What: [`ServeOptions::from_checkout`], [`LiveSources::from_checkout`]
-/// with the process environment, [`production_views`] (no token ledger),
+/// with the process environment, [`production_views`] (with the token ledger),
 /// then [`Dashboard::new`]. Nothing is read before the store root is checked.
 /// Test: `production_refuses_a_missing_store_root`.
 ///

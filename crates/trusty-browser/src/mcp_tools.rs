@@ -268,6 +268,33 @@ pub const CONNECT: &[Tool] = &[
             "trace_id",
         ],
     ),
+    // #13580: network capture to a private JSONL file; the result is a summary only.
+    tool(
+        "page_capture_network",
+        &[
+            LEASE,
+            field("window_ms", K::Int, D::Int(10_000)),
+            field("until", K::Str, D::Str("idle")),
+            field("include_bodies", K::Bool, D::Bool(false)),
+            field("url_filter", K::OptStr, D::Null),
+            field("max_body_bytes", K::Int, D::Int(2_097_152)),
+            field("out_path", K::OptStr, D::Null),
+            field("trace_id", K::OptStr, D::Null),
+            field("reload", K::Bool, D::Bool(false)),
+        ],
+        "page_capture_network",
+        &[
+            "lease",
+            "window_ms",
+            "until",
+            "include_bodies",
+            "url_filter",
+            "max_body_bytes",
+            "out_path",
+            "trace_id",
+            "reload",
+        ],
+    ),
     tool("browser_release", &[LEASE], "release", &["lease"]),
 ];
 
@@ -335,16 +362,15 @@ impl Server {
             return Err(format!("Unknown tool: {name}"));
         };
         // #13486: page_timing's settings are data only; an argument it does not list is refused, not dropped.
-        if tool.name == "page_timing"
+        // #13580: so are page_capture_network's.
+        if matches!(tool.name, "page_timing" | "page_capture_network")
             && let Json::Object(items) = args
             && let Some((key, _)) = items
                 .iter()
                 .find(|(k, _)| tool.fields.iter().all(|f| f.name != k.as_str()))
         {
-            let mut refusal = local(
-                "InvalidRequest",
-                "page_timing takes only the settings it lists",
-            );
+            let text = format!("{} takes only the settings it lists", tool.name);
+            let mut refusal = local("InvalidRequest", &text);
             refusal.insert("field", Json::from(key.as_str()));
             return Err(error_text(name, &refusal));
         }

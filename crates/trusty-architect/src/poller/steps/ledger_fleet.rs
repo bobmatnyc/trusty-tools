@@ -10,9 +10,19 @@
 //! `remind_fire` commit through [`Ledger::write_ops`]) and `ctx_watch_alerts`
 //! ([`crate::ctxwatch::cli::step`]). Each builds `fleet-poll.alert` dicts; a
 //! failure is the wrapper's `<step> ERROR <Class>: <message>` log line and no
-//! alerts, as the wrapper's `except` does. Every other [`FleetPoll`] method
-//! raises `NotImplementedError`: those steps still run in
-//! `fleet-poll-ledger.py` ([`super::ledger_cycle`] keeps them there).
+//! alerts, as the wrapper's `except` does.
+//! #12301 wire-3b: `run_dashboard_updates` and `stale_task_alerts` run in
+//! Rust too ([`super::ledger_dash`]), over the [`DashDeps`] that
+//! [`RustFleetPoll::with_dashboard`] gives; without them each raises.
+//! #12301 wire-3c: `morning_brief_alerts` and `dream_alerts`
+//! ([`super::ledger_daily`]) read the same store seam; `list_panes` and
+//! `exited_step` ([`super::ledger_exited`]) read tmux through
+//! [`RustFleetPoll::with_tmux`] and the store seam; without a seam each
+//! raises. `factory_overdue_alerts` is, dry, the compute-only shadow tap
+//! ([`super::ledger_factory`]), whose cues are handed over in
+//! [`FleetPoll::take_would_send`].
+//! #12301 wire-3f: live, it is [`super::ledger_factory_live`] over the seam
+//! [`RustFleetPoll::with_factory_live`] gives; without it the step raises.
 //! A dry run (shadow) writes no file and starts no job.
 //! Departures, each marked `// #12301: departure` at its site: the step log
 //! lines join the cycle's log (`poll.log`, or the shadow inbox's), never a
@@ -22,11 +32,19 @@
 //! logged ERROR, so the step fails loud (the module already refuses to
 //! write it, #12294).
 //! Test: `ledger_steps_replay_the_frozen_wrappers`,
-//! `rust_fleet_poll_raises_for_the_python_steps`.
+//! `rust_fleet_poll_raises_without_its_seams`,
+//! `dashboard_steps_replay_the_frozen_wrappers`, `tests/ledger_wire3c.rs`.
 
 use std::path::{Path, PathBuf};
 
-use super::ledger_run::{Alerts, Factory, FleetPoll, Raised};
+use super::ledger_daily::{dream_alerts, morning_alerts};
+use super::ledger_dash::{DashDeps, dashboard_updates, stale_alerts};
+use super::ledger_exited::{exited, pane_rows};
+use super::ledger_factory::factory_tap;
+use super::ledger_factory_live::{FactoryLive, factory_live};
+// #12301 wire-3c: the sibling step modules name the error through this file.
+pub(super) use super::ledger_run::Raised;
+use super::ledger_run::{Alerts, Factory, FleetPoll};
 use crate::Clock;
 use crate::classify::{Alert, alert};
 use crate::ctxwatch::cli::{Deps as CtxDeps, Stepped, paths as ctx_paths, step as ctx_step};
@@ -37,6 +55,7 @@ use crate::ilcron::cli::{Deps as CronDeps, paths as cron_paths};
 use crate::ilcron::{Cx, step as cron_step};
 use crate::share::ShareError;
 use crate::share::requests::{alert_rows, inbox_dir};
+use crate::tmux::Tmux;
 
 /// What the Rust steps read besides the files.
 pub struct LedgerDeps<'a> {
@@ -65,6 +84,16 @@ pub struct RustFleetPoll<'a> {
     logged: Vec<String>,
     /// Lines written through `log`, in order: the cycle's log lines.
     written: Vec<String>,
+    // #12301 wire-3b: the dashboard steps' store seam; `None` makes them raise.
+    dash: Option<DashDeps<'a>>,
+    // #12301 wire-3c: `list_panes`' tmux; `None` makes it raise.
+    tmux: Option<&'a dyn Tmux>,
+    // #12301 wire-3f: the live factory step's seam; `None` makes it raise.
+    live: Option<FactoryLive<'a>>,
+    // #12301 wire-3c: the factory tap's `(session, cue)` pairs, not yet taken.
+    would_send: Vec<(String, String)>,
+    // #12301 wire-3d: the factory tap's overdue sessions, not yet taken.
+    overdue: Vec<String>,
 }
 
 impl<'a> RustFleetPoll<'a> {
@@ -74,7 +103,33 @@ impl<'a> RustFleetPoll<'a> {
             deps,
             logged: Vec::new(),
             written: Vec::new(),
+            dash: None,
+            tmux: None,
+            live: None,
+            would_send: Vec::new(),
+            overdue: Vec::new(),
         }
+    }
+
+    /// These steps with the dashboard steps on, over `dash` (#12301 wire-3b).
+    #[must_use]
+    pub fn with_dashboard(mut self, dash: DashDeps<'a>) -> Self {
+        self.dash = Some(dash);
+        self
+    }
+
+    /// These steps with `list_panes` on, over `tmux` (#12301 wire-3c).
+    #[must_use]
+    pub fn with_tmux(mut self, tmux: &'a dyn Tmux) -> Self {
+        self.tmux = Some(tmux);
+        self
+    }
+
+    /// These steps with the live factory step on, over `live` (#12301 wire-3f).
+    #[must_use]
+    pub fn with_factory_live(mut self, live: FactoryLive<'a>) -> Self {
+        self.live = Some(live);
+        self
     }
 
     /// The lines written through `log` so far, emptied.
@@ -330,7 +385,8 @@ fn share_class(e: &ShareError) -> &'static str {
     }
 }
 
-fn raised(class: &str, message: &str) -> Raised {
+/// A [`Raised`] from its class and message.
+pub(super) fn raised(class: &str, message: &str) -> Raised {
     Raised {
         class: class.to_owned(),
         message: message.to_owned(),
@@ -351,12 +407,19 @@ pub fn to_json(a: &Alert) -> Json {
     ])
 }
 
-/// The error a step still in Python raises if the Rust side is asked for it.
-fn in_python(name: &str) -> Raised {
-    raised(
-        "NotImplementedError",
-        &format!("{name} runs in fleet-poll-ledger.py (#12301 remainder)"),
-    )
+/// The error a dashboard step raises when no store seam was given (#12301 wire-3b).
+fn no_dashboard() -> Raised {
+    raised("RuntimeError", "no dashboard store seam (#12301 wire-3b)")
+}
+
+/// The error a `list_panes` without a tmux seam raises (#12301 wire-3c).
+fn no_tmux() -> Raised {
+    raised("RuntimeError", "no tmux seam (#12301 wire-3c)")
+}
+
+/// The error a live factory step without its seam raises (#12301 wire-3f).
+fn no_live() -> Raised {
+    raised("RuntimeError", "no live factory seam (#12301 wire-3f)")
 }
 
 impl FleetPoll for RustFleetPoll<'_> {
@@ -372,26 +435,86 @@ impl FleetPoll for RustFleetPoll<'_> {
     fn ctx_watch_alerts(&mut self, now: f64, dry_run: bool) -> Alerts {
         self.ctx_watch(now, dry_run)
     }
+    // #12301 wire-3b: the ingest at the wall clock (the script's `datetime.now`).
     fn run_dashboard_updates(&mut self) -> Result<(), Raised> {
-        Err(in_python("run_dashboard_updates"))
+        let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        let wall = self.deps.clock.now_unix();
+        dashboard_updates(d, self.deps.root, wall, &mut self.logged);
+        Ok(())
     }
-    fn stale_task_alerts(&mut self, _now: f64) -> Alerts {
-        Err(in_python("stale_tasks"))
+    // #12301 wire-3b: reads only, so a shadow run calls it too.
+    fn stale_task_alerts(&mut self, now: f64) -> Alerts {
+        let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        let found = stale_alerts(d, self.deps.root, now, &mut self.logged);
+        Ok(found.iter().map(to_json).collect())
     }
-    fn factory_overdue_alerts(&mut self, _now: f64, _dry_run: bool) -> Result<Factory, Raised> {
-        Err(in_python("factory_overdue"))
+    // #12301: dry, the compute-only tap (no stamp: `checked` stays `None`);
+    // live, the step that updates the store and types the due cues.
+    fn factory_overdue_alerts(&mut self, now: f64, dry_run: bool) -> Result<Factory, Raised> {
+        let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        if !dry_run {
+            let live = self.live.as_ref().ok_or_else(no_live)?;
+            let tmux = self.tmux.ok_or_else(no_tmux)?;
+            let (root, env) = (self.deps.root, self.deps.env);
+            return Ok(Factory {
+                alerts: factory_live(live, tmux, d, root, env, now, &mut self.logged),
+                checked: None,
+            });
+        }
+        let (alerts, cues, overdue) =
+            factory_tap(d, self.deps.root, self.deps.env, now, &mut self.logged);
+        self.would_send = cues;
+        self.overdue = overdue;
+        Ok(Factory {
+            alerts,
+            checked: None,
+        })
     }
-    fn morning_brief_alerts(&mut self, _state: &mut Json, _now: f64) -> Alerts {
-        Err(in_python("morning_brief"))
+    fn take_would_send(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.would_send)
     }
-    fn dream_alerts(&mut self, _state: &mut Json, _now: f64) -> Alerts {
-        Err(in_python("dream"))
+    // #12301 wire-3d: the tap trace's overdue sessions.
+    fn take_overdue(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.overdue)
     }
+    // #12301 wire-3c: the store's `meta/settings`, `TZ` from the environment seam.
+    fn morning_brief_alerts(&mut self, state: &mut Json, now: f64) -> Alerts {
+        let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        let tz = (self.deps.env)("TZ");
+        let root = self.deps.root;
+        Ok(morning_alerts(
+            d,
+            root,
+            tz.as_deref(),
+            state,
+            now,
+            &mut self.logged,
+        ))
+    }
+    // #12301 wire-3c: as `morning_brief_alerts`; the zone alone is read.
+    fn dream_alerts(&mut self, state: &mut Json, now: f64) -> Alerts {
+        let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        let tz = (self.deps.env)("TZ");
+        let root = self.deps.root;
+        Ok(dream_alerts(
+            d,
+            root,
+            tz.as_deref(),
+            state,
+            now,
+            &mut self.logged,
+        ))
+    }
+    // #12301 wire-3c: reads only, so a shadow run calls it too.
     fn list_panes(&mut self) -> Result<Json, Raised> {
-        Err(in_python("list_panes"))
+        pane_rows(self.tmux.ok_or_else(no_tmux)?)
     }
-    fn exited_step(&mut self, _: &mut Json, _: &Json, _: f64, _: bool) -> Alerts {
-        Err(in_python("exited_step"))
+    // #12301 wire-3c: the store seam's `sessions`; `dry_run` writes no record.
+    fn exited_step(&mut self, state: &mut Json, panes: &Json, now: f64, dry_run: bool) -> Alerts {
+        let d = self.dash.as_ref().ok_or_else(no_dashboard)?;
+        let skip = crate::poller::skip::skip_sessions(self.deps.env);
+        let root = self.deps.root;
+        exited(d, root, &skip, state, panes, now, dry_run, &mut self.logged)
     }
     fn take_logged(&mut self) -> Vec<String> {
         std::mem::take(&mut self.logged)

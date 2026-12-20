@@ -18,7 +18,7 @@
     "inbox/mcp-messages.jsonl",
     "inbox/pm-messages.jsonl"
   ],
-  "stdout": "id=78beba932854 ts=not a time sender=None kind=fyi\nqueued before the body store\n",
+  "stdout": "id=78beba932854 ts=? sender=None kind=fyi\nqueued before the body store\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

@@ -1,27 +1,27 @@
 {
  "source": {
   "repo": "architect",
-  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
-  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "commit": "8f07e79e0fab359fdeb73548e8a63be72abfd760",
+  "scripts_tree": "5fc4318751c21ec145e2ee0e36fe747908acf70b",
   "scripts": {
    "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
    "dashboard_derive.py": "c54492966b89c4b17fe38ed4168951464a917005",
    "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
    "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
    "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
-   "dashboard_store.py": "8bf29b423c58cfcc68c4cb782385e332b520b7f4",
+   "dashboard_store.py": "5a66f48c80f38aa7b325c297b41469e2e20668ac",
    "dashboard_tasks.py": "0889953e67efdf02e47aae0cdff75db5fb67e9cd",
-   "datg.py": "1b2fb4ea5a013c9d0ba865a7b0ec8b6599b8236e",
+   "datg.py": "69af1d62919e525067921502fb14778ece360285",
    "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
    "factory_tasks.py": "43ce2423ab3a031d22f155a1f5a5d6d9c8711166",
    "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
-   "il_dashboard_sync.py": "3e06850e1b629dfb417e9b809faddd1f8de33cd1",
+   "il_dashboard_sync.py": "5d4c351cd3ae8d7d4a1999776c41ea3e86fe4285",
    "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
    "il_timeline.py": "541007f3c44b12c998cf5f7ee9393196cd6dd67d",
    "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
    "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
    "pm_event.py": "b9eb808127804df1b8374a6f56696a010931a76a",
-   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+   "task_tag.py": "da42b0ba607c8ffc464f3b7d0db93119f16bf6f4"
   }
  },
  "now": "2026-12-15T07:00:00+00:00",

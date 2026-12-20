@@ -443,6 +443,8 @@ pub mod savings_opportunity_reason;
 pub mod savings_repair;
 // #11033: read side for `tm savings status` and the doctor rows/day check.
 pub mod savings_status;
+// #13629: Trusty Summarizer read/build rows and their signed net fold.
+pub mod savings_summarizer;
 // #7245: the side files that carry an instruction-compression row from the
 // compiling process to the hook that learns the session id, and that keep the
 // "nothing folded" decline to one warning per project.

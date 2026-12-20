@@ -10,6 +10,7 @@
 //! - `detect` — binary detection + version query (extra-path fallback for claude).
 //! - `hints` — platform/pkg-mgr detection and OS-specific install-command selection.
 //! - `phase` — full check-confirm-offer-install-reverify phase orchestration.
+//! - `privilege` — the root/`sudo` prefix decision for package-manager installs.
 //! - `exec_heartbeat` — captured, heartbeat-emitting command execution for
 //!   long-running auto-install commands (#3821).
 //!
@@ -20,8 +21,11 @@ pub mod detect;
 pub mod exec_heartbeat;
 pub mod hints;
 pub mod phase;
+pub mod privilege; // #13673
 #[cfg(test)]
 mod remote_script_tests; // #12473
+#[cfg(test)]
+mod root_sudo_tests; // #13673
 
 use crate::commands::progress_ui::narrator;
 

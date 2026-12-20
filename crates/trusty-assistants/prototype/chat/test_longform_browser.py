@@ -307,7 +307,7 @@ class DocumentViewWithoutBundleBrowserTests(DocumentViewBrowserTests):
 
 @unittest.skipUnless(chrome(), "Chrome is not installed")
 class ArtifactsListBrowserTests(unittest.TestCase):
-    """#12453: bare ``/docs`` with one root lists that folder's folders and ``.md`` files, and a pick renders."""
+    """#12453: bare ``/docs`` with one root lists that folder's folders, ``.md`` and ``.tex`` files, and a pick renders."""
 
     got: dict
 
@@ -320,13 +320,14 @@ class ArtifactsListBrowserTests(unittest.TestCase):
         (root / "notes").mkdir(parents=True)
         (root / "a.md").write_bytes(b"# A\n\nFirst paragraph.\n")
         (root / "b.txt").write_bytes(b"not markdown\n")
+        (root / "paper.tex").write_bytes(b"\\documentclass{article}\n")  # listed; opens read-only
         (root / ".hidden.md").write_bytes(b"# hidden\n")
         cls.got = run_probe(root, base / "run", "/list-probe.html")
 
     def test_bare_docs_opens_the_picker_on_the_roots_folders_and_md_files(self) -> None:
         self.assertNotIn("error", self.got)
         self.assertTrue(self.got["dialog_open"])
-        self.assertEqual(self.got["listed"], ["notes/", "a.md"])
+        self.assertEqual(self.got["listed"], ["notes/", "a.md", "paper.tex"])
 
     def test_picking_a_file_renders_its_blocks(self) -> None:
         self.assertTrue(self.got["closed"])

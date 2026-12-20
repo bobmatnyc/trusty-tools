@@ -130,7 +130,11 @@ pub(crate) async fn chat_retrying<A: InferenceAdapter + ?Sized>(
     for _ in 0..MAX_FIELD_RETRIES {
         match adapter.chat(&current).await {
             Err(err) => match without_rejected_openai_field(&current, &err) {
-                Some(retry) => current = Cow::Owned(retry),
+                Some(retry) => {
+                    // #13793: nobody above sees this failure.
+                    super::charge::note_failed_call(&err);
+                    current = Cow::Owned(retry);
+                }
                 None => return Err(err),
             },
             reply => return reply,
@@ -152,7 +156,11 @@ pub(crate) async fn chat_stream_retrying<A: InferenceAdapter + ?Sized>(
     for _ in 0..MAX_FIELD_RETRIES {
         match adapter.chat_stream(&current).await {
             Err(err) => match without_rejected_openai_field(&current, &err) {
-                Some(retry) => current = Cow::Owned(retry),
+                Some(retry) => {
+                    // #13793: nobody above sees this failure.
+                    super::charge::note_failed_call(&err);
+                    current = Cow::Owned(retry);
+                }
                 None => return Err(err),
             },
             opened => return opened,

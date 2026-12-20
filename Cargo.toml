@@ -112,7 +112,7 @@ trusty-code = { path = "crates/trusty-code", version = "0.8" }
 # new `ReplEvent::ToolInvocation` field is breaking pre-1.0).
 trusty-code-tui = { path = "crates/trusty-code-tui", version = "0.3" }
 trusty-agents-common = { path = "crates/trusty-agents-common", version = "0.11.0" }
-trusty-common = { path = "crates/trusty-common", version = "0.71.0" }
+trusty-common = { path = "crates/trusty-common", version = "0.71.3" }
 # #7521: secret storage and its on-demand socket (DOC-74 §15.2). Defaults off
 # here so each member names the features it needs (#5466 pattern).
 trusty-secrets = { path = "crates/trusty-secrets", version = "0.9", default-features = false }
@@ -147,7 +147,7 @@ trusty-embedderd = { path = "crates/trusty-embedderd", version = "0.6", default-
 # now `trusty_memory::bm25_lane::Bm25Lane`, in-process.
 # trusty-mpm: unified crate (replaces the former trusty-mpm-{core,mcp,client,
 # daemon,cli,tui,telegram} sub-crates).
-trusty-mpm = { path = "crates/trusty-mpm", version = "1.0.0" }
+trusty-mpm = { path = "crates/trusty-mpm", version = "2.0.0-rc.2" }
 # trusty-review: LLM-backed PR-review service. Referenced by trusty-analyze
 # (behind the optional `review` feature) so the analyze MCP server can expose
 # the trusty-review pipeline as `tr_review_*` tools (#630).
@@ -158,7 +158,7 @@ trusty-mpm = { path = "crates/trusty-mpm", version = "1.0.0" }
 #      this line existed. Both consumers name what they need: trusty-analyze's
 #      `review` feature pulls `trusty-review/mcp`; trusty-mpm's dev-dependency
 #      only touches `integrations`, which is unconditional.
-trusty-review = { path = "crates/trusty-review", version = "0.42", default-features = false }
+trusty-review = { path = "crates/trusty-review", version = "0.43", default-features = false }
 # trusty-console: web dashboard for trusty services. As of #1318 the standalone
 # `trusty-console` crate is the SOLE producer of the `trusty-console` binary
 # (de-bundled from the host crates for single-owner-per-binary). It is still a

@@ -87,8 +87,9 @@ pub mod routes;
 // own `<domain>.*` methods.
 pub mod analyze_uds;
 // #12302: the Architect dashboard's routes over the in-process port, compiled
-// under the non-default `architect-dashboard` feature. #12717 PR2:
-// `build_router` mounts them when `run_serve` built a mount.
+// under the default `architect-dashboard` feature (#12717 PR3d). #12717 PR2:
+// `build_router` mounts them when `run_serve` built a mount, which needs
+// `ARCHITECT_PROJECT_DIR`; unset, `/tools/architect/` answers 404.
 #[cfg(feature = "architect-dashboard")]
 pub mod architect_dashboard;
 // #11747: the Trusty Assistants list and turn-history routes, and the ask wire.

@@ -56,6 +56,7 @@ pub mod actuator;
 pub mod chat;
 pub mod chat_store;
 pub mod digest;
+pub mod digest_budget;
 pub mod inference;
 pub mod memory;
 pub mod proposal;

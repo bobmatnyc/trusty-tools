@@ -23,6 +23,7 @@ use super::checks::{
     check_settings_level, check_site, check_steps, check_task_goal_projects, check_task_progress,
     validate,
 };
+use super::item_text::check_item_text;
 use super::normalize::{
     default_item_fields, has_specs, normalize_options, normalize_specs, normalize_subs,
     with_question_title,
@@ -174,6 +175,7 @@ pub(crate) fn set_or_update(
     match coll {
         "items" => {
             check_steps(&idv, &data)?;
+            check_item_text(ctx, cmd, &idv, &data)?; // #12294: Architect b06f75973c
             check_task_progress(ctx, cmd, &idv, &data)?;
             check_task_goal_projects(ctx, cmd, &idv, &data)?;
             warn_no_task(ctx, cmd, &idv, &data)?;
@@ -292,6 +294,7 @@ pub(crate) fn create(
     if coll == "items" {
         data = default_item_fields(ctx, prefix, data)?;
         check_steps(&nv, &data)?;
+        check_item_text(ctx, "create", &nv, &data)?; // #12294: Architect b06f75973c
         check_task_progress(ctx, "create", &nv, &data)?;
         check_task_goal_projects(ctx, "create", &nv, &data)?;
         warn_no_task(ctx, "create", &nv, &data)?;

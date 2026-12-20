@@ -811,6 +811,32 @@ check_raw "version/(i) --check-only keeps the preview" 0 "[FAIL]"
 raw="$(run_version_guard 0 1.6.4 1.6.4)"
 check_raw "version/(i) full run, argument == manifest" 0 "[FAIL]"
 
+# --- (v) #13578: the manifest version read accepts a prerelease, so a
+#         2.0.0-rc.1 crate resolves a version and passes the full-mode guard.
+run_manifest_version() {
+  (
+    set +e
+    eval "$(awk '/^read_manifest_version\(\) \{/,/^\}/' "$UNDER_TEST")"
+    if ! declare -f read_manifest_version > /dev/null; then
+      echo "127"
+      echo "SELF-TEST HARNESS: ${UNDER_TEST} defines no read_manifest_version()"
+      exit 0
+    fi
+    printf '[package]\nname = "trusty-mpm"\nversion = "%s"\n\n[dependencies.x]\nversion = "1.2.3"\n' \
+      "$1" > "${SCRATCH}/v-Cargo.toml"
+    out="$(read_manifest_version "${SCRATCH}/v-Cargo.toml" 2>&1)"
+    echo "$?"
+    printf 'read=<%s>\n' "$out"
+  )
+}
+raw="$(run_manifest_version 2.0.0-rc.1)"
+check_raw "version/(v) prerelease manifest version is read" 0 "read=<>" \
+  "read=<2.0.0-rc.1>"
+raw="$(run_manifest_version 1.6.4)"
+check_raw "version/(v) plain manifest version is read" 0 "read=<>" "read=<1.6.4>"
+raw="$(run_version_guard 0 2.0.0-rc.1 2.0.0-rc.1)"
+check_raw "version/(v) full run, prerelease argument == manifest" 0 "[FAIL]"
+
 echo
 if [[ "$FAILED" -ne 0 ]]; then
   echo "preflight-check5-selftest: ${PASSED} passed, ${FAILED} FAILED." >&2

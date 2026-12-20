@@ -23,14 +23,18 @@
 //! | `remind_*` | [`super::live_remind`], `il::remind` | none | `remind_done` in the ledger |
 //! | `stalled_line`, `unasked_line` | `tasks::stalled` | none | none |
 //! | `tick` | [`super::live_tick`] | none | `local/model-compare/tick.*`, detached `run-tick` |
+//! | `queued_in_questions` (#12294) | `questions::rc::read_queue`, `tmux has-session` | none | none |
 //!
 //! A read the script swallows silently (a pending `OSError`, the alias
 //! table, an unreadable inbox) or turns into a context line (unread,
 //! intake, reminders) also leaves one `hooks: live: <source>: <error>`
 //! line in [`LiveSources::take_warnings`], for the binary's stderr; the
 //! script's own stderr lines (the tick, the sync refusal) are kept as they are.
+//! #12291: no intake failure adds a context line or a dedupe state change, as
+//! the bundled script (no intake step) prints none; the warning stays.
 //! Test: `live_sources_match_python_goldens`,
-//! `every_live_source_failure_fails_open_with_one_stderr_line` (tests/hooks_live_sources.rs),
+//! `every_live_source_failure_fails_open_with_one_stderr_line`,
+//! `every_intake_failure_goes_to_stderr_only` (tests/hooks_live_sources.rs),
 //! `tests/hooks_live_writes.rs`.
 
 use std::cell::RefCell;
@@ -342,8 +346,13 @@ impl Sources for LiveSources<'_> {
             owner: self.d.owner.clone(),
             projects: Vec::new(),
         };
-        let r = intake_line(&o).map_err(intake_err);
-        self.noted("instructions intake", r)
+        self.noted("instructions intake", intake_line(&o).map_err(intake_err))
+    }
+
+    // #12291: the bundled pending_hook_dedupe.py has no intake step, so no intake
+    // failure reaches stdout; `noted` leaves its one stderr line.
+    fn quiet_intake_failure(&self) -> bool {
+        true
     }
 
     fn remind_ready(&self) -> Result<bool, PyErr> {
@@ -405,6 +414,25 @@ impl Sources for LiveSources<'_> {
             self.warnings.borrow_mut().push(line);
         }
         Ok(())
+    }
+
+    // #12294 (Architect 46b4c60a96): `questions_rc.read_queue()` while `tmux_up(SESSION)`.
+    fn queued_in_questions(&self) -> Result<Vec<String>, PyErr> {
+        use crate::questions::{TmuxCli, rc};
+        let session = (self.d.env)("ARCH_Q_SESSION").unwrap_or_else(|| rc::DEFAULT_SESSION.into());
+        let queue = (self.d.env)("ARCH_Q_QUEUE").map_or_else(
+            || self.d.checkout.join("inbox").join("interactive-queue.txt"),
+            |p| self.d.cwd.join(p),
+        );
+        let up = TmuxCli::live().and_then(|t| t.has_session(&session));
+        let r = match up {
+            Ok(true) => rc::read_queue(&queue),
+            Ok(false) => Ok(Vec::new()),
+            Err(e) => Err(e),
+        };
+        // The script's `except Exception` hides this one; say it here.
+        r.map_err(|e| PyErr::new("OSError", e.to_string()))
+            .inspect_err(|e| self.warn("questions queue", e))
     }
 }
 

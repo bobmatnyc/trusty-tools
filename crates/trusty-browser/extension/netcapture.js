@@ -1,0 +1,461 @@
+// Network capture for page_capture_network (#13580; DOC-97 4.8 and 7.5 as amended for this tool).
+// Why: a consumer needs the JSON data a signed-in page loads, child and cross-origin iframes included, without the
+//   capture reaching the agent or keeping a credential. The capture is written to a private file by the
+//   broker, and only JSON bodies are kept (form, multipart and text bodies carry credentials and no consumer
+//   data), so this file buffers it and hands it over under the 1 MiB frame.
+// What: `capture` checks the lease's document, takes the tab's debugger turn (TrustyEmulation.claim, which refuses
+//   DebuggerBusy rather than hang), enables Network on the tab and, through Target.setAutoAttach {flatten:true}, on
+//   every child iframe and worker session, optionally reloads, and records until `until` (idle, the top load, or
+//   the window). Every entry is redacted here first, by the rules src/pages_netcap_names.rs and
+//   src/pages_netcap_scan.rs mirror: denied headers masked; URLs keep IDs, dates and slugs and lose secret-named
+//   query and path-parameter values, JWTs and opaque tokens; only JSON bodies are kept (others are "not_json"),
+//   masked whole under secret names (normalized; short names as whole segments; key/code/access only over a
+//   non-plain value), in name/value pairs and inside JSON strings, then dropped as "too_large" past
+//   max_body_bytes, never cut. A body read unsettled after BODY_WAIT is marked "unavailable" and truncated, and an
+//   attachment another command replaced ends the capture as `debugger_lost`. The finally block disables what it
+//   enabled, detaches the child sessions and ends the turn on every exit path. `fetch` hands the buffer over in
+//   batches, and an entry over one batch in `part` slices; the broker redacts each entry again before it writes.
+//   Top-level code touches no `chrome` API.
+// Test: tests/js/netcapture.test.mjs.
+globalThis.TrustyNetCapture = (() => {
+  const MASK = "[REDACTED]";
+  // #13580 R5: a kept body is at most 2 MiB; raw text over SCAN_CAP is dropped unscanned (R2).
+  const MAX_WINDOW = 60000, MAX_BODY = 2 * 1024 * 1024, MAX_ENTRIES = 2000, MAX_FILTER = 512;
+  const SCAN_CAP = 2 * MAX_BODY;
+  // Bytes of body text one capture buffers; past it a body is skipped as "budget". The broker's file cap is 20 MB.
+  const BUDGET = 24 * 1024 * 1024;
+  // Largest batch, in frame bytes (wire()), so the reply stays under the 1 MiB native frame (as CAPTURE_BUDGET).
+  const BATCH = 700000;
+  // #13580 R5: UTF-16 units of an entry's JSON text per `part` reply; Chrome's frame writer turns one unit into at
+  //   most 6 bytes (`<` as <), so a part stays under 900 KB. MAX_PART is the longest entry text sent in parts.
+  const PART = 150000, MAX_PART = 12 * 1024 * 1024;
+  // `until:"idle"` ends after this long with no request in flight; body reads get at most BODY_WAIT after the end.
+  const IDLE_MS = 1000, BODY_WAIT = 3000, STEP = 100;
+  // A finished capture the broker never fetched is dropped after KEEP_MS.
+  const KEEP_MS = 120000;
+  const UNTIL = ["idle", "navigation", "window"];
+  const TARGETS = {iframe:"iframe", worker:"worker"};
+  const DENIED = ["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "sec-websocket-protocol"];
+  // #13580 R3: a normalized name holding a part is a secret; a SHORT or WEAK name only as the whole name or its
+  //   first or last segment; a WEAK name's value only when it is not a plain word (R6).
+  const PARTS = ["token", "secret", "passw", "passphrase", "auth", "session", "sessid", "connectsid", "csrf", "xsrf",
+    "cookie", "apikey", "credential", "privatekey", "jwt", "signature", "ticket", "saml", "relaystate", "bearer", "totp",
+    "hmac", "pswd", "pword", "codeverifier", "assertion"];
+  const SHORT = ["pw", "pin", "sid", "otp", "psk", "tkn", "pass", "pwd", "sess", "mfa", "sig", "sso", "refresh"];
+  const WEAK = ["key", "code", "access"];
+  // #13580 R4: a pair object's name fields and value fields; JSON inside a string is masked to STRING_DEPTH layers.
+  const NAME_FIELDS = ["name", "key", "id", "field", "param", "setting", "label", "header", "k"];
+  const VALUE_FIELDS = ["value", "val", "v", "data", "text", "content"];
+  const STRING_DEPTH = 3;
+  const URL_HEADERS = ["referer", "location", "content-location", "origin", ":path"];
+  const WEB = /^(https?|wss?):\/\//i;
+  // A parsed JSON body nested deeper than this is not redacted but dropped as "unparsed" (the broker's rule too).
+  const MAX_DEPTH = 100;
+  // #13580 R2: a JWT starts only where a base64url run starts, so a run of "eyJ" is tried once, not per offset.
+  const JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}(?:\.[A-Za-z0-9_-]*)?/g;
+  const JWT_ONE = new RegExp(JWT.source), JWT_WHOLE = new RegExp(`^${JWT.source}$`);
+  const URL_IN_TEXT = /\b(?:https?|wss?):\/\/[^\s"'<>`\\]+/gi;
+  const XSSI = /^\s*\)\]\}'[^\n]*\n?/;
+  // `name=value` or `name: value`, the name starting a word; whether it is a secret is decided per match.
+  const KEYED = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)(["']?\s*[:=]\s*["']?)([^&;,"'}\]\s]+)/g;
+  const SCHEME = /\b(bearer|basic) +([^\s"',;]+)/gi;
+  const flag = v => typeof v === "boolean";
+  const spec = {
+    window_ms:v => Number.isInteger(v) && v >= 0 && v <= MAX_WINDOW,
+    until:v => UNTIL.includes(v), include_bodies:flag, reload:flag,
+    url_filter:v => v === null || (typeof v === "string" && v.length >= 1 && v.length <= MAX_FILTER),
+    max_body_bytes:v => Number.isInteger(v) && v >= 1 && v <= MAX_BODY,
+  };
+  const fetchSpec = {capture:v => typeof v === "string" && /^[0-9a-f]{32}$/.test(v),
+    from:v => Number.isInteger(v) && v >= 0 && v <= MAX_ENTRIES,
+    offset:v => Number.isInteger(v) && v >= 0 && v <= MAX_PART};
+  const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
+  const encoder = new TextEncoder();
+  const bytes = text => encoder.encode(text).length;
+  // Bytes of `text` in a native frame: UTF-8, plus 5 for each character Chrome writes as a \uXXXX escape.
+  const wire = text => bytes(text) + 5 * (text.match(/[<>&\u2028\u2029]/g)?.length ?? 0);
+  const handle = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
+  // handle -> {grant, tab, entries, timer} of each finished capture; run -> {grant, tab, stopped} of each running one.
+  const held = new Map(), running = new Set();
+
+  const normalize = name => String(name).replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+  const segments = name => String(name).replace(/([a-z0-9])(?=[A-Z])/g, "$1 ").split(/[^A-Za-z0-9]+/)
+    .filter(Boolean).map(s => s.toLowerCase());
+  const shortMatch = (name, norm, set) => {
+    const s = segments(name);
+    return set.includes(norm) || set.includes(s[0]) || set.includes(s[s.length - 1]);
+  };
+  // "strong", "weak" or null (#13580 R3).
+  function nameClass(name) {
+    const norm = normalize(name);
+    if (!norm) return null;
+    if (PARTS.some(p => norm.includes(p)) || shortMatch(name, norm, SHORT)) return "strong";
+    return shortMatch(name, norm, WEAK) ? "weak" : null;
+  }
+  const plain = v => /^[A-Za-z0-9_.-]{1,15}$/.test(v) && /[A-Za-z]/.test(v);
+  const masksText = (name, value) => { const c = nameClass(name); return c === "strong" || (c === "weak" && !plain(value)); };
+  const secretJson = (name, value) => {
+    const c = nameClass(name);
+    return c === "strong" || (c === "weak" && typeof value === "string" && !plain(value));
+  };
+  const headerDenied = name => {
+    const s = segments(name);
+    return DENIED.includes(String(name).toLowerCase()) || nameClass(name) === "strong" || s[s.length - 1] === "key";
+  };
+  // #13580 R6: a JWT, or 32 or more base64url characters mixing upper, lower and digits (an opaque token).
+  const tokenish = text => JWT_WHOLE.test(text) || (text.length >= 32 && /^[A-Za-z0-9_-]+$/.test(text) &&
+    /[0-9]/.test(text) && /[A-Z]/.test(text) && /[a-z]/.test(text));
+  const decode = t => t.replace(/\+/g, " ").replace(/%([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  // `name=value` with the value masked when the decoded name is secret or the value token-shaped or holding a JWT.
+  function maskPair(pair) {
+    const eq = pair.indexOf("=");
+    if (eq < 0) return tokenish(decode(pair)) ? MASK : pair;
+    if (eq === pair.length - 1) return pair;
+    const name = pair.slice(0, eq), value = decode(pair.slice(eq + 1));
+    return masksText(decode(name), value) || tokenish(value) || JWT_ONE.test(value) ? `${name}=${MASK}` : pair;
+  }
+  // Drops user info and the fragment; masks secret query and `;name=value` values and token-shaped path segments
+  //   and bare query words; keeps IDs, dates and slugs. `:path` (no scheme) is masked the same way.
+  function maskUrl(url) {
+    let text = String(url).split("#")[0];
+    text = text.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
+    const at = text.indexOf("?");
+    const base = at < 0 ? text : text.slice(0, at);
+    const m = /^([a-z][a-z0-9+.-]*:\/\/[^/]*)([\s\S]*)$/i.exec(base);
+    const path = (m ? m[2] : base).split("/").map(seg => {
+      const [first, ...params] = seg.split(";");
+      return [tokenish(decode(first)) ? MASK : first, ...params.map(maskPair)].join(";");
+    }).join("/");
+    const masked = (m ? m[1] : "") + path;
+    return at < 0 ? masked : `${masked}?${text.slice(at + 1).split("&").map(maskPair).join("&")}`;
+  }
+  // URLs masked, JWTs masked, then credential schemes and keyed secrets. #13580 R8: a value already masked (the
+  //   JWT pass ran first) is left alone, so `password=[REDACTED]` gains no stray `]`.
+  const scrubText = text => String(text).replace(URL_IN_TEXT, u => maskUrl(u)).replace(JWT, MASK)
+    .replace(SCHEME, (_, scheme) => `${scheme} ${MASK}`)
+    .replace(KEYED, (all, key, sep, value, at, whole) =>
+      (whole.startsWith(MASK, at + key.length + sep.length) || !masksText(key, value) ? all : `${key}${sep}${MASK}`));
+  function maskHeaders(headers) {
+    if (!headers || typeof headers !== "object") return null;
+    const out = {};
+    for (const [name, value] of Object.entries(headers)) {
+      const text = String(value);
+      out[name] = headerDenied(name) ? MASK : URL_HEADERS.includes(name.toLowerCase()) ? maskUrl(text) : scrubText(text);
+    }
+    return out;
+  }
+  const tooDeep = (v, depth) => depth > MAX_DEPTH ||
+    (v !== null && typeof v === "object" && Object.values(v).some(x => tooDeep(x, depth + 1)));
+  // #13580 R3, R4, R6: secret-named values, a pair's value beside a secret name, the second of a [name, value]
+  //   array, and secrets inside JSON strings are masked; `st.hits` counts them. GraphQL variables are no exception.
+  function maskJson(value, depth, st) {
+    if (Array.isArray(value)) {
+      if (value.length === 2 && typeof value[0] === "string" && secretJson(value[0], value[1])) {
+        st.hits += 1;
+        return [value[0], MASK];
+      }
+      return value.map(v => maskJson(v, depth, st));
+    }
+    if (value && typeof value === "object") {
+      const entries = Object.entries(value);
+      const named = entries.find(([k, v]) => NAME_FIELDS.includes(k.toLowerCase()) && typeof v === "string" &&
+        nameClass(v))?.[1];
+      return Object.fromEntries(entries.map(([k, v]) => {
+        const beside = named !== undefined && VALUE_FIELDS.includes(k.toLowerCase()) && secretJson(named, v);
+        if (secretJson(k, v) || beside) { st.hits += 1; return [k, MASK]; }
+        return [k, maskJson(v, depth, st)];
+      }));
+    }
+    if (typeof value !== "string") return value;
+    if (depth > 0 && /^\s*[{[]/.test(value)) {
+      let inner;
+      try { inner = JSON.parse(value); } catch { inner = null; }
+      if (inner !== null && typeof inner === "object" && !tooDeep(inner, 1)) {
+        const sub = {hits:0}, out = maskJson(inner, depth - 1, sub);
+        st.hits += sub.hits;
+        return sub.hits > 0 ? JSON.stringify(out) : value;
+      }
+    }
+    const out = scrubText(value);
+    if (out !== value) st.hits += 1;
+    return out;
+  }
+  // #13580 R1: application/json or any */*+json, parameters allowed.
+  function jsonMime(mime) {
+    const [kind, sub, extra] = String(mime ?? "").split(";")[0].trim().toLowerCase().split("/");
+    const tok = t => typeof t === "string" && /^[a-z0-9!#$&^_.+-]+$/.test(t);
+    return extra === undefined && tok(kind) && tok(sub) &&
+      ((kind === "application" && sub === "json") || (sub.length > 5 && sub.endsWith("+json")));
+  }
+  // {body} redacted, or {skipped}: "not_json" (R1), "too_large" (R2 unscanned, or R5 after masking, never cut) or
+  //   "unparsed" (#13580 S10: a JSON body that does not parse within MAX_DEPTH). Unmasked, the text is kept as sent.
+  function maskBody(text, mime, max = MAX_BODY) {
+    if (!jsonMime(mime)) return {skipped:"not_json"};
+    text = String(text);
+    if (bytes(text) > SCAN_CAP) return {skipped:"too_large"};
+    const inner = text.replace(XSSI, "");
+    if (inner.trim() === "") return {body:""};
+    let parsed;
+    try { parsed = JSON.parse(inner); } catch { return {skipped:"unparsed"}; }
+    if (tooDeep(parsed, 1)) return {skipped:"unparsed"};
+    const st = {hits:0}, masked = maskJson(parsed, STRING_DEPTH, st);
+    const out = st.hits === 0 ? inner : JSON.stringify(masked);
+    return bytes(out) > max ? {skipped:"too_large"} : {body:out};
+  }
+  const within = (promise, ms) => Promise.race([promise, new Promise(done => setTimeout(done, ms))]);
+  // #13580 C4: Chrome fires no onDetach when this extension detaches a tab itself (another command's claim clearing
+  //   what it took for a leftover, an emulation reset), so a running capture watches our own detaches of its tab.
+  //   #13580 fix3: the watch is put back to Chrome's own detach once no capture runs.
+  function watchDetach() {
+    const api = chrome.debugger;
+    if (api.detach?.netcapWatched) return;
+    const real = api.detach;
+    const watched = function (target, ...rest) {
+      for (const run of running) if (run.tab === target?.tabId) run.lost = true;
+      return real.call(this, target, ...rest);
+    };
+    Object.assign(watched, {netcapWatched:true, netcapReal:real});
+    api.detach = watched;
+  }
+  function unwatchDetach() {
+    const api = chrome.debugger;
+    if (running.size === 0 && api.detach?.netcapWatched) api.detach = api.detach.netcapReal;
+  }
+
+  // One entry as the contract shapes it, from what the events recorded.
+  function shaped(e) {
+    return {target:e.target, method:e.method, url:maskUrl(e.url), resource_type:e.resource_type ?? null,
+      status:e.status ?? null, status_text:e.status_text ?? null, mime_type:e.mime_type ?? null,
+      request_headers:maskHeaders(e.request_headers), response_headers:maskHeaders(e.response_headers),
+      request_body:e.request_body ?? null, response_body:e.response_body ?? null, body_skipped:e.body_skipped ?? null,
+      body_truncated:Boolean(e.body_truncated), encoded_bytes:Number.isInteger(e.encoded_bytes) ? e.encoded_bytes : null,
+      started_ms:Math.max(0, Math.round((e.started ?? 0) * 10) / 10),
+      duration_ms:Number.isFinite(e.duration) ? Math.max(0, Math.round(e.duration * 10) / 10) : null,
+      failed:e.failed ?? null};
+  }
+  // Why: the page's own traffic, as the page made it, with no request of ours (DOC-97 7.4).
+  // What: see the file header. Returns {capture, entries, truncated}; the entries stay here for `fetch`.
+  //   #13580 fix3: an exception no step named is BrowserDisconnected with reason `worker_exception` and the
+  //   step it left in `site` (`netcapture.<step>`), never Chrome's text.
+  // Test: tests/js/netcapture.test.mjs `a capture records the tab and a child iframe and detaches`,
+  //   `the debugger is released on every exit path`, `a busy debugger is DebuggerBusy, not a hang`,
+  //   `an unexpected exception in a read op names worker_exception and its site, never a bare BrowserDisconnected`,
+  //   `a teardown command Chrome throws on synchronously still ends the tab's turn and removes the listeners`,
+  //   `the detach watch is removed once no capture runs, after a refusal too`.
+  async function capture(req, deps) {
+    let step = "probe";
+    try { return await record(req, deps, now => { step = now; }); } catch (error) {
+      if (error?.fields) throw error;
+      throw refuse("BrowserDisconnected", {tab:req.tab, reason:"worker_exception", site:`netcapture.${step}`});
+    }
+  }
+  async function record(req, deps, at) {
+    const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
+    if (req.document === null) throw changed(await deps.probe(req.tab));
+    const first = await deps.probe(req.tab);
+    if (!first.access || first.document !== req.document) throw changed(first);
+    if (req.include_bodies && req.url_filter === null) throw refuse("InvalidRequest");
+    at("claim");
+    const turn = await deps.claim(req.tab);
+    const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false};
+    const tabId = req.tab, sessions = new Map(), byKey = new Map(), early = new Map(), entries = [], pending = [];
+    const state = {dropped:0, budget:0, base:null, last:Date.now(), loaded:false, detached:false, page:false,
+      ended:false, closed:false};
+    // #13580 C1: entries whose body read has not settled; past the wait each is marked, never left silently null.
+    const reads = new Set();
+    const unread = e => { e.body_skipped = "unavailable"; e.body_truncated = true; };
+    // #13580 fix3: an argument Chrome's schema refuses throws before any Promise exists; as a rejection, every
+    //   `.catch` and `quiet` below sees it, so teardown always reaches the turn's release.
+    const cdp = (method, params = {}, sessionId) => {
+      try {
+        return chrome.debugger.sendCommand(sessionId ? {tabId, sessionId} : {tabId}, method, params);
+      } catch (error) { return Promise.reject(error); }
+    };
+    const filtered = url => req.url_filter !== null && !url.split(/[?#]/)[0].includes(req.url_filter);
+    const since = t => (state.base === null ? 0 : (t - state.base) * 1000);
+    const inFlight = () => [...byKey.values()].some(e => !e.done);
+    function body(e, sid, requestId) {
+      if (!req.include_bodies) { e.body_skipped = "not_requested"; return; }
+      if (!jsonMime(e.mime_type)) { e.body_skipped = "not_json"; return; } // #13580 R1: nothing else is read.
+      if (state.ended) { unread(e); return; } // #13580 C1: no read starts once the capture stopped recording.
+      reads.add(e);
+      pending.push(cdp("Network.getResponseBody", {requestId}, sid).then(got => {
+        if (state.closed) return;
+        reads.delete(e);
+        if (got?.base64Encoded) { e.body_skipped = "binary"; return; }
+        const out = maskBody(String(got?.body ?? ""), e.mime_type, req.max_body_bytes);
+        if (out.skipped) { e.body_skipped = out.skipped; e.body_truncated ||= out.skipped === "too_large"; return; }
+        if (state.budget + out.body.length > BUDGET) { e.body_skipped = "budget"; e.body_truncated = true; return; }
+        state.budget += out.body.length;
+        e.response_body = out.body;
+      }, () => { if (!state.closed) { reads.delete(e); e.body_skipped = "unavailable"; } }));
+    }
+    function start(sid, p) {
+      const key = `${sid}|${p.requestId}`, request = p.request ?? {}, url = String(request.url ?? "");
+      if (!WEB.test(url) || filtered(url)) { byKey.set(key, null); return; }
+      if (entries.length >= MAX_ENTRIES) { state.dropped += 1; byKey.set(key, null); return; }
+      if (state.base === null) state.base = p.timestamp;
+      const e = {target:sid ? sessions.get(sid) ?? "iframe" : "tab", method:String(request.method ?? "GET").toUpperCase().replace(/[^A-Z-]/g, "").slice(0, 16) || "GET",
+        url, resource_type:p.type ?? null, request_headers:{...(request.headers ?? {}), ...(early.get(key) ?? {})},
+        started:since(p.timestamp), t0:p.timestamp, done:false};
+      early.delete(key);
+      if (req.include_bodies && typeof request.postData === "string") {
+        // #13580 R1: a request body follows the response rule: only JSON, by its Content-Type, is kept.
+        const type = Object.entries(request.headers ?? {}).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
+        const out = maskBody(request.postData, type, req.max_body_bytes);
+        if (out.skipped) [e.body_skipped, e.body_truncated] = [out.skipped, out.skipped === "too_large"];
+        else e.request_body = out.body;
+      }
+      entries.push(e);
+      byKey.set(key, e);
+    }
+    function onEvent(source, method, p = {}) {
+      if (source.tabId !== tabId || run.stopped) return;
+      const sid = source.sessionId ?? "";
+      if (method === "Target.attachedToTarget") {
+        const kind = TARGETS[p.targetInfo?.type];
+        if (!kind) { void cdp("Target.detachFromTarget", {sessionId:p.sessionId}, sid || undefined).catch(() => {}); return; }
+        sessions.set(p.sessionId, kind);
+        void cdp("Network.enable", {}, p.sessionId).catch(() => {});
+        void cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true}, p.sessionId)
+          .catch(() => {});
+        return;
+      }
+      if (method === "Target.detachedFromTarget") { sessions.delete(p.sessionId); return; }
+      if (method === "Page.loadEventFired" && !sid) { state.loaded = true; return; }
+      if (!method.startsWith("Network.")) return;
+      state.last = Date.now();
+      const key = `${sid}|${p.requestId}`, e = byKey.get(key);
+      if (method === "Network.requestWillBeSent") {
+        if (e && p.redirectResponse) {
+          Object.assign(e, {status:p.redirectResponse.status, status_text:p.redirectResponse.statusText,
+            response_headers:p.redirectResponse.headers, duration:(p.timestamp - e.t0) * 1000, done:true});
+          byKey.delete(key);
+        }
+        start(sid, p);
+      } else if (method === "Network.requestWillBeSentExtraInfo") {
+        if (e) Object.assign(e.request_headers, p.headers ?? {});
+        else if (e === undefined) early.set(key, p.headers ?? {});
+      } else if (!e) {
+        // Filtered, over the cap, or not seen starting: nothing to record.
+      } else if (method === "Network.responseReceived") {
+        const r = p.response ?? {};
+        Object.assign(e, {status:r.status, status_text:r.statusText, mime_type:r.mimeType ?? null,
+          resource_type:p.type ?? e.resource_type, response_headers:{...(r.headers ?? {}), ...(e.response_headers ?? {})}});
+      } else if (method === "Network.responseReceivedExtraInfo") {
+        e.response_headers = {...(e.response_headers ?? {}), ...(p.headers ?? {})};
+      } else if (method === "Network.loadingFinished") {
+        Object.assign(e, {encoded_bytes:p.encodedDataLength, duration:(p.timestamp - e.t0) * 1000, done:true});
+        body(e, sid || undefined, p.requestId);
+      } else if (method === "Network.loadingFailed") {
+        Object.assign(e, {failed:String(p.errorText ?? "failed").slice(0, 128), duration:(p.timestamp - e.t0) * 1000,
+          done:true});
+      }
+    }
+    const onDetach = source => { if (source.tabId === tabId) state.detached = true; };
+    const deadline = Date.now() + req.window_ms;
+    try {
+      // #13580 fix3: registered inside the try, so the finally below undoes each one on every exit path.
+      running.add(run);
+      watchDetach();
+      chrome.debugger.onEvent.addListener(onEvent);
+      chrome.debugger.onDetach.addListener(onDetach);
+      at("enable");
+      await cdp("Network.enable", {});
+      if (req.reload || req.until === "navigation") { at("page_enable"); await cdp("Page.enable", {}); state.page = true; }
+      at("auto_attach");
+      await cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
+      if (req.reload) { at("reload"); state.loaded = false; await cdp("Page.reload", {ignoreCache:false}); }
+      at("record");
+      for (;;) {
+        const now = Date.now();
+        if (now >= deadline || run.stopped || state.detached || run.lost) break;
+        if (req.until === "navigation" && state.loaded) break;
+        if (req.until === "idle" && !inFlight() && now - state.last >= IDLE_MS) break;
+        await new Promise(done => setTimeout(done, STEP));
+      }
+      state.ended = true;
+      at("bodies");
+      await within(Promise.allSettled(pending), BODY_WAIT);
+      state.closed = true;
+      for (const e of reads) unread(e);
+    } finally {
+      state.ended = state.closed = true;
+      // #13580 fix3: the turn ends even when a teardown step throws, or every later command on the tab waits on it.
+      try {
+        chrome.debugger.onEvent.removeListener(onEvent);
+        chrome.debugger.onDetach.removeListener(onDetach);
+        running.delete(run);
+        unwatchDetach();
+        // #13580 C4: an attachment another command replaced is not ours to tear down or detach.
+        if (!state.detached && !run.lost) {
+          const quiet = p => within(p.catch(() => {}), 1000);
+          await Promise.all([...sessions.keys()].map(async sessionId => {
+            await quiet(cdp("Network.disable", {}, sessionId));
+            await quiet(cdp("Target.detachFromTarget", {sessionId}));
+          }));
+          await quiet(cdp("Target.setAutoAttach", {autoAttach:false, waitForDebuggerOnStart:false, flatten:true}));
+          await quiet(cdp("Network.disable", {}));
+          if (state.page) await quiet(cdp("Page.disable", {}));
+        }
+      } catch (error) { at("teardown"); throw error; } finally { await turn.release(turn.own && !run.lost); }
+    }
+    if (state.detached) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_detached", site:"netcapture.detach"});
+    if (run.lost) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_lost", site:"netcapture.lost"});
+    if (run.stopped) throw refuse("BrowserDisconnected", {tab:tabId, reason:"capture_cancelled", site:"netcapture.cancel"});
+    at("shape");
+    const out = entries.map(shaped);
+    const id = handle();
+    if (out.length > 0) {
+      held.set(id, {grant:req.grant, tab:tabId, entries:out, timer:setTimeout(() => held.delete(id), KEEP_MS)});
+    }
+    return {capture:id, entries:out.length, truncated:state.dropped > 0 || out.some(e => e.body_truncated)};
+  }
+
+  // Hands over the entries from `from` in one batch of at most BATCH frame bytes; the last batch frees the buffer.
+  //   #13580 R5: an entry over BATCH alone goes as `part` slices of its JSON text, PART units each, from `offset`;
+  //   `next` moves past it with the last slice.
+  // Test: tests/js/netcapture.test.mjs `batches stay under the native frame and free the buffer`,
+  //   `R5: a 2 MiB entry crosses the 1 MiB frame in parts`.
+  function fetch(req) {
+    const kept = held.get(req.capture);
+    if (!kept || kept.grant !== req.grant || kept.tab !== req.tab || req.from >= kept.entries.length) {
+      throw refuse("InvalidRequest");
+    }
+    const done = next => {
+      if (next >= kept.entries.length) { clearTimeout(kept.timer); held.delete(req.capture); }
+    };
+    if (kept.text?.from !== req.from) kept.text = {from:req.from, json:JSON.stringify(kept.entries[req.from])};
+    const json = kept.text.json;
+    if (req.offset > 0 || wire(json) + 2 > BATCH) {
+      if (req.offset >= json.length) throw refuse("InvalidRequest");
+      let end = Math.min(json.length, req.offset + PART);
+      if (end < json.length && /[\uD800-\uDBFF]/.test(json[end - 1])) end -= 1; // never split a surrogate pair
+      const next = end === json.length ? req.from + 1 : req.from;
+      done(next);
+      return {entries:[], next, part:json.slice(req.offset, end), part_end:end, part_total:json.length};
+    }
+    const batch = [];
+    let size = 2;
+    for (let i = req.from; i < kept.entries.length; i++) {
+      const next = wire(JSON.stringify(kept.entries[i])) + 1;
+      if (batch.length > 0 && size + next > BATCH) break;
+      batch.push(kept.entries[i]);
+      size += next;
+    }
+    const next = req.from + batch.length;
+    done(next);
+    return {entries:batch, next};
+  }
+
+  function drop(keep) {
+    for (const run of running) if (keep(run)) run.stopped = true;
+    for (const [id, kept] of held) if (keep(kept)) { clearTimeout(kept.timer); held.delete(id); }
+  }
+  return {
+    spec, fetchSpec, capture, fetch, maskUrl, maskHeaders, maskBody, headerDenied, nameClass, jsonMime, scrubText,
+    // #13580: a capture, and any buffer it left, ends with its grant and with the native link (worker.js).
+    async cancelGrant(grant) { drop(r => r.grant === grant); },
+    async cancelAll() { drop(() => true); },
+  };
+})();
