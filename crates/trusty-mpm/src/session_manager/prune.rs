@@ -1159,6 +1159,11 @@ mod orphan_tests;
 #[path = "prune_slot_tests.rs"]
 mod slot_tests;
 
+// #13775: the ephemeral reap tears down a finished `tcode-micro` session.
+#[cfg(test)]
+#[path = "prune_micro_tests.rs"]
+mod micro_tests;
+
 #[cfg(test)]
 #[path = "prune_unresolvable_tests.rs"]
 mod prune_unresolvable_tests;

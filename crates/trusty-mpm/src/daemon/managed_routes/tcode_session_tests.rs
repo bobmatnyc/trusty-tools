@@ -212,13 +212,25 @@ impl Fixture {
         force_new: bool,
         worktree: bool,
     ) -> Result<SessionRecord, String> {
+        self.spawn_with(runtime, force_new, worktree, Some(true))
+            .await
+    }
+
+    /// [`Self::spawn`] with the request's `ephemeral` field.
+    async fn spawn_with(
+        &self,
+        runtime: Option<&str>,
+        force_new: bool,
+        worktree: bool,
+        ephemeral: Option<bool>,
+    ) -> Result<SessionRecord, String> {
         let params = SpawnParams {
             repo_url: self.checkout.to_string_lossy().into_owned(),
             git_ref: "main".into(),
             task: NEW_TASK.into(),
             name_hint: None,
             runtime: runtime.map(str::to_owned),
-            ephemeral: Some(true),
+            ephemeral,
             mcp_initiated: false,
             inject_task: None,
             deliverable_id: None,
@@ -227,6 +239,35 @@ impl Fixture {
             claude_sandbox: false,
         };
         spawn_managed(&self.state, ManagedSessionId::new(), params).await
+    }
+
+    /// Register the checkout as a project, which an MCP spawn requires.
+    async fn register_project(&self) -> String {
+        let repo_url = self.checkout.to_string_lossy().into_owned();
+        self.state
+            .project_registry()
+            .await
+            .register(crate::project::Project {
+                name: "widget".into(),
+                repo_url: repo_url.clone(),
+                default_branch: "main".into(),
+                stack_hint: None,
+                tags: vec![],
+                description: None,
+                gh_user: None,
+                gh_account: None,
+                github: None,
+                commit_name: None,
+                commit_email: None,
+                worktree: None,
+                project_key: None,
+                decommissioned_at: None,
+                archived_at: None,
+                registered_via: None,
+            })
+            .await
+            .expect("register the project");
+        repo_url
     }
 
     async fn records(&self) -> Vec<SessionRecord> {
@@ -457,30 +498,7 @@ async fn a_micro_request_starts_a_new_session_beside_any_live_session() {
 async fn an_mcp_micro_request_beside_a_live_pm_session_starts_a_new_one() {
     let fx = Fixture::new(Site::OnMain).await;
     let pm = fx.live_session(RuntimeKind::ClaudeCode).await;
-    let repo_url = fx.checkout.to_string_lossy().into_owned();
-    fx.state
-        .project_registry()
-        .await
-        .register(crate::project::Project {
-            name: "widget".into(),
-            repo_url: repo_url.clone(),
-            default_branch: "main".into(),
-            stack_hint: None,
-            tags: vec![],
-            description: None,
-            gh_user: None,
-            gh_account: None,
-            github: None,
-            commit_name: None,
-            commit_email: None,
-            worktree: None,
-            project_key: None,
-            decommissioned_at: None,
-            archived_at: None,
-            registered_via: None,
-        })
-        .await
-        .expect("register the project");
+    let repo_url = fx.register_project().await;
 
     let json = crate::daemon::mcp_session::session_new(
         &fx.state,
@@ -580,6 +598,90 @@ async fn a_finished_micro_session_is_reaped() {
         !after.is_auto_resumable(),
         "a stopped micro run stays stopped"
     );
+}
+
+/// #13775: a micro record is ephemeral whatever the request sent, so the 24 h
+/// ephemeral reap tears it down; a plain `tcode` one keeps the request's value.
+/// Covers the HTTP, MCP and in-process spawn routes, at all three sites, and
+/// the manager's own `create_with_id`, which the CLI launch calls.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_micro_record_is_ephemeral_by_default() {
+    for site in [Site::OnMain, Site::Worktree, Site::LocalOnly] {
+        for runtime in TCODE_RUNTIMES {
+            for ephemeral in [None, Some(false)] {
+                let fx = Fixture::new(site).await;
+                let got = fx
+                    .spawn_with(
+                        Some(runtime.as_str()),
+                        true,
+                        matches!(site, Site::Worktree),
+                        ephemeral,
+                    )
+                    .await
+                    .unwrap_or_else(|e| panic!("{site:?} {runtime:?} {ephemeral:?}: {e}"));
+                let stored = fx.state.session_manager().await.get(&got.id).await;
+                let micro = runtime == RuntimeKind::TcodeMicro;
+                assert_eq!(
+                    stored.expect("stored").ephemeral,
+                    micro,
+                    "{site:?} {runtime:?} {ephemeral:?}"
+                );
+            }
+        }
+    }
+
+    // HTTP: a spawn body with no `ephemeral` field.
+    let fx = Fixture::new(Site::OnMain).await;
+    let req: super::SpawnRequest = serde_json::from_value(serde_json::json!({
+        "repo_url": fx.checkout.to_string_lossy(),
+        "ref": "main",
+        "task": NEW_TASK,
+        "runtime": "tcode-micro",
+    }))
+    .expect("spawn body");
+    let outcome = super::cores::spawn_core(&fx.state, req).await;
+    assert_eq!(outcome.status, 201, "{:?}", outcome.body);
+
+    // MCP `session_new` with `ephemeral` omitted.
+    let repo_url = fx.register_project().await;
+    crate::daemon::mcp_session::session_new(
+        &fx.state,
+        &repo_url,
+        "main",
+        NEW_TASK,
+        None,
+        Some("tcode-micro"),
+        None,
+        None,
+    )
+    .await
+    .expect("MCP session_new");
+
+    // The manager's own create, as the CLI launch calls it.
+    let mgr = fx.state.session_manager().await;
+    let id = ManagedSessionId::new();
+    mgr.create_with_id(
+        id,
+        NEW_TASK.into(),
+        Some(fx.checkout.clone()),
+        None,
+        None,
+        None,
+        None,
+        RuntimeKind::TcodeMicro,
+        false,
+        false,
+    )
+    .await
+    .expect("create");
+
+    let records = fx.records().await;
+    assert_eq!(records.len(), 3, "three micro sessions");
+    for record in records {
+        assert!(record.ephemeral, "{} is not ephemeral", record.id);
+    }
 }
 
 /// Control: a request for any other runtime still reconnects to whatever
