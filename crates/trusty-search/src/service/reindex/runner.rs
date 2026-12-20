@@ -211,8 +211,9 @@ pub(super) async fn run_reindex(
     let walk_ms = started.elapsed().as_millis() as u64;
     let total = walk.files.len();
     // #13768: zero files must not empty a populated index; refuse like a budget.
+    // #13873: nor may a forced run drop what the walk could not read.
     let budget = match budget {
-        Ok(()) if total == 0 => super::zero_walk::check_zero_walk(&handle, force, &walk).await,
+        Ok(()) => super::zero_walk::check_walk(&handle, force, &walk).await,
         verdict => verdict,
     };
     {

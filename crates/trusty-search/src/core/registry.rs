@@ -619,6 +619,10 @@ pub struct WalkDiagnostics {
     /// Test: `walk_records_a_missing_additional_root`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing_index_roots: Vec<String>,
+    /// #13873: roots, include paths and directories the last walk could not
+    /// read. Their stored chunks are kept, and a forced run is refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread_locations: Vec<String>,
     /// #11651: files the last walk refused for size, at most
     /// [`MAX_SKIPPED_FILE_RECORDS`] entries; in memory only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

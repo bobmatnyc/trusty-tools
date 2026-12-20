@@ -8,12 +8,57 @@
 //! the run through its budget-refusal arm, before any store is touched. The old
 //! index stays searchable. To empty an index on purpose, delete it with
 //! `trusty-search index remove` and register it again.
-//! Test: `zero_walk_13768_tests`.
+//! #13873: [`check_walk`] also refuses a forced run over a walk that found
+//! files but could not read a root, include path or directory.
+//! Test: `zero_walk_13768_tests`, `unread_walk_13873_tests`.
 
 use super::walk_bound::{walk_deadline_from, zero_files_reason, WALK_DEADLINE_ENV};
 use crate::core::bounded_io::run_bounded;
 use crate::core::registry::IndexHandle;
 use crate::service::walker::WalkResult;
+
+/// `Err(reason)` when `walk` must not replace or prune the index.
+///
+/// Why (#13873): a forced run stages an empty corpus, so the chunks of every
+/// location the walk could not read are gone after the promotion, whatever
+/// number of files it found elsewhere. Ruling 1: refuse, keep, name it.
+/// What: a zero-file walk goes to [`check_zero_walk`]; otherwise a forced run
+/// over a populated index with unread locations is refused. An incremental
+/// run passes: the prune keeps those locations' files.
+/// Test: `a_forced_reindex_with_an_unreadable_subdirectory_keeps_every_store`,
+/// `a_forced_reindex_with_an_absent_additional_root_keeps_every_store`,
+/// `a_forced_reindex_ignores_an_unreadable_excluded_subdirectory`.
+pub(super) async fn check_walk(
+    handle: &IndexHandle,
+    force: bool,
+    walk: &WalkResult,
+) -> Result<(), String> {
+    if walk.files.is_empty() {
+        return check_zero_walk(handle, force, walk).await;
+    }
+    if !force || walk.unread_paths.is_empty() || !may_hold_chunks(handle).await {
+        return Ok(());
+    }
+    let unread: Vec<String> = walk
+        .unread_paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    Err(format!(
+        "the walk could not read {}; nothing was replaced, the index keeps its stored chunks \
+         (#13873). Make it readable, or exclude it with `exclude_globs`, and run the forced \
+         reindex again",
+        unread.join(", ")
+    ))
+}
+
+/// #13873: the report of an incremental run that kept unread locations.
+pub(super) fn unread_report(unread: &[String]) -> String {
+    format!(
+        "the walk could not read {}; their stored chunks were kept, not pruned (#13873)",
+        unread.join(", ")
+    )
+}
 
 /// `Err(reason)` when a walk that found zero files must not replace the index.
 ///

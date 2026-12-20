@@ -171,11 +171,17 @@ pub(crate) fn walk(handle: &IndexHandle) -> walker::WalkResult {
 ///
 /// Why (#7434): an index can span several trees, and a missing additional
 /// root must degrade that root's coverage visibly rather than contribute
-/// nothing silently. An absent PRIMARY root keeps the existing empty-walk
-/// failure in `reindex::runner`, so it is not listed here.
+/// nothing silently. An absent PRIMARY root is not in the returned list; it
+/// is in `unread_paths` (#13873).
 /// What: the merged, filtered, sorted and de-duplicated walk of
 /// [`configured_roots`], plus each additional root that is not a directory.
-/// Test: `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`.
+/// #13873: `unread_paths` lists every location whose stored chunks must stay:
+/// the missing additional roots, the primary root when it is not a directory,
+/// an include path that failed to resolve with an error other than not-found
+/// (also counted in `unreadable`), and each unreadable entry the walker met
+/// outside the index's `exclude_globs`.
+/// Test: `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`,
+/// `an_incremental_reindex_with_a_locked_include_parent_prunes_nothing`.
 pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathBuf>) {
     let missing: Vec<PathBuf> = handle
         .additional_roots
@@ -183,6 +189,12 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         .filter(|r| !r.is_dir())
         .cloned()
         .collect();
+    // #13873: an absent primary root is no evidence its files were deleted.
+    let mut unread = missing.clone();
+    if !handle.root_path.is_dir() {
+        unread.push(handle.root_path.clone());
+    }
+    let mut unreadable = 0usize;
     // #10739: walk the real path the containment check returned, so a link
     // swapped in after the check is not followed; refused include paths are
     // skipped (the check logged why).
@@ -192,11 +204,17 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         .filter_map(|r| match r.resolution {
             RootResolution::Inside(real) => Some(real),
             RootResolution::Unresolved(_) if !r.include => Some(r.raw),
+            // #13873 (case g): a locked parent or a failing mount may hide files.
+            RootResolution::Unresolved(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                unreadable += 1;
+                unread.push(on_real_root(handle, &r.raw));
+                None
+            }
             _ => None,
         })
         .collect();
     let mut walked_files: Vec<PathBuf> = Vec::new();
-    let (mut total_skipped_dirs, mut unreadable) = (0usize, 0usize);
+    let mut total_skipped_dirs = 0usize;
     let mut oversized: Vec<(PathBuf, u64)> = Vec::new();
     let (mut cloud_only, mut unsupported_ext) = (Vec::new(), 0usize);
     let walk_opts = walk_options(handle);
@@ -208,7 +226,15 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         unsupported_ext += w.unsupported_ext;
         total_skipped_dirs = total_skipped_dirs.saturating_add(w.skipped_dirs);
         unreadable += w.unreadable;
+        // #13873: ruling 1, an excluded folder does not count.
+        unread.extend(
+            w.unread_paths
+                .into_iter()
+                .filter(|p| !excluded_dir(handle, p)),
+        );
     }
+    unread.sort();
+    unread.dedup();
 
     walked_files.retain(|path| configured_file(handle, path));
     // #11651: a file the index's own filters exclude is not a size skip.
@@ -228,11 +254,40 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         files: walked_files,
         skipped_dirs: total_skipped_dirs,
         unreadable,
+        unread_paths: unread,
         oversized,
         cloud_only,
         unsupported_ext,
     };
     (walked, missing)
+}
+
+/// #13873: an include path re-based onto the primary root's real path, the
+/// form a stored key resolves to; unchanged when either side cannot be mapped.
+fn on_real_root(handle: &IndexHandle, raw: &Path) -> PathBuf {
+    match (
+        handle.root_path.canonicalize(),
+        raw.strip_prefix(&handle.root_path),
+    ) {
+        (Ok(real), Ok(rel)) => real.join(rel),
+        _ => raw.to_path_buf(),
+    }
+}
+
+/// #13873: whether `exclude_globs` drop the directory `dir`. A glob such as
+/// `vendor/**` matches the entries below a directory, not the directory, so
+/// one probe child is tested too.
+/// Test: `a_forced_reindex_ignores_an_unreadable_excluded_subdirectory`.
+fn excluded_dir(handle: &IndexHandle, dir: &Path) -> bool {
+    let globs_drop = |p: &Path| {
+        globs_exclude(
+            &handle.root_path,
+            &handle.additional_roots,
+            &handle.exclude_globs,
+            p,
+        )
+    };
+    globs_drop(dir) || globs_drop(&dir.join("13873-probe"))
 }
 
 /// Does the include path `path` really resolve under the index `root` (#10739)?
