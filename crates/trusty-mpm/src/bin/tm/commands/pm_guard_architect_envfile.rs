@@ -142,6 +142,8 @@ pub(crate) fn evaluate_secret_file_read_gated(
     hook_cwd: &Path,
     gate: &ArchitectGate<'_>,
 ) -> Option<FloorDeny> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     let secret = |reason| FloorDeny {
         rule: SECRET_FILE_READ_RULE,
         reason,
@@ -397,7 +399,8 @@ fn place_envfile(word: &str, hook_cwd: &Path, may_be_absent: bool) -> Option<Pat
     if !dotenv(&placed) {
         return None;
     }
-    match std::fs::symlink_metadata(&placed) {
+    // #13887: a disk read, off the text clock.
+    match crate::commands::pm_guard_text_clock::outside(|| std::fs::symlink_metadata(&placed)) {
         Ok(meta) if meta.file_type().is_file() => {}
         Err(e) if may_be_absent && e.kind() == std::io::ErrorKind::NotFound => {}
         _ => return None,
@@ -421,6 +424,12 @@ fn place_envfile(word: &str, hook_cwd: &Path, may_be_absent: bool) -> Option<Pat
 /// `a_project_paths_json_entry_grants_no_scope`,
 /// `an_unreadable_config_leaves_only_the_project_dir_in_scope`.
 fn in_scope(path: &Path, env: &HookEnv, config: impl FnOnce() -> MpmConfig) -> bool {
+    // #13887: config and path lookups on the disk, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| in_scope_on_disk(path, env, config))
+}
+
+/// [`in_scope`], reading the disk.
+fn in_scope_on_disk(path: &Path, env: &HookEnv, config: impl FnOnce() -> MpmConfig) -> bool {
     let home = env
         .home
         .as_deref()

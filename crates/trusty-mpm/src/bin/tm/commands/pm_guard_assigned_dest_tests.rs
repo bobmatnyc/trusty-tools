@@ -1033,3 +1033,18 @@ fn a_default_form_inside_a_value_gets_the_plain_variable_verdict_13033() {
         assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
     }
 }
+
+/// #13887: an array value, a split value and a removed name are destinations
+/// the guard does not resolve, with no `cd` in the command.
+#[test]
+fn an_array_split_or_removed_destination_is_refused_13887() {
+    let fx = fixture();
+    for command in [
+        "O=(/tmp/out-13887/a.md); echo x > $O",
+        "O=\"/tmp/out 13887\"; echo x > $O",
+        "O=/tmp/out-13887; unset O; echo x > ${O}a.md",
+    ] {
+        unresolved(&fx, command);
+    }
+    allowed(&fx, "O=/tmp/out-13887; echo x > $O");
+}
