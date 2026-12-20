@@ -713,6 +713,30 @@ Bedrock), and otherwise the call routes to the provider whose catalogue the id
 belongs to. Every adjustment is logged and, for `report`, printed on the page as
 `requested → ran`.
 
+### Reviewer output cap
+
+The reviewer call's output-token cap resolves in this order, first match wins:
+
+1. `[models.reviewer.max_tokens_by_model]` — an entry for the reviewer model id,
+   matched exactly as configured (routing prefix and case included).
+2. `[models.reviewer].max_tokens` — one cap for every reviewer model.
+3. Built-in default: 8192 for a Gemini model, 4096 for any other.
+
+```toml
+[models.reviewer]
+max_tokens = 8192
+
+[models.reviewer.max_tokens_by_model]
+"bedrock/us.anthropic.claude-opus-4-7" = 32000
+```
+
+A zero reads as unset. The cap applies to the single-pass review and to each
+map-reduce per-file call. A per-model entry also raises two other limits for
+that model: the map-reduce synthesis call sends `max(512, cap)` instead of 512,
+and the `report` synthesis ladder starts at the cap and may escalate to
+`max(16384, cap)` instead of 16384. A model with no entry sends the same
+requests as before; an empty or absent table changes nothing.
+
 ### `report --manifest`: the manifest decides
 
 A report manifest may declare the run's inference identity:

@@ -76,6 +76,45 @@ pub(super) const SYNTHESIS_DEFAULT_MAX_TOKENS: u32 = 4096;
 /// provider bills every token an escalation buys.
 pub(super) const SYNTHESIS_ESCALATED_MAX_TOKENS: u32 = 16384;
 
+/// The output budget the retry ladder scales: a base and the ceiling it may
+/// escalate to (#13849).
+///
+/// Why: a per-model reviewer cap above 16384 was clamped back down here, so a
+/// model given a larger output window could never use it in synthesis.
+/// What: `From<u32>` sets the base and keeps the 16384 ceiling, as before;
+/// [`Self::with_per_model_cap`] with `Some(cap)` makes `cap` the base and
+/// raises the ceiling to `max(16384, cap)`.
+/// Test: `synthesis_budget_without_a_per_model_cap_keeps_the_16384_ceiling`,
+/// `synthesis_budget_ceiling_rises_with_a_per_model_cap`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SynthesisBudget {
+    base: u32,
+    ceiling: u32,
+}
+
+impl From<u32> for SynthesisBudget {
+    fn from(base: u32) -> Self {
+        Self {
+            base,
+            ceiling: SYNTHESIS_ESCALATED_MAX_TOKENS,
+        }
+    }
+}
+
+impl SynthesisBudget {
+    /// Apply `[models.reviewer.max_tokens_by_model]`'s entry for the synthesis
+    /// model; `None` leaves the budget unchanged.
+    pub(crate) fn with_per_model_cap(self, cap: Option<u32>) -> Self {
+        match cap {
+            Some(cap) => Self {
+                base: cap,
+                ceiling: cap.max(SYNTHESIS_ESCALATED_MAX_TOKENS),
+            },
+            None => self,
+        }
+    }
+}
+
 /// One rung of the synthesis retry ladder: how much output budget the request
 /// asks for, and how large an ask it spends that budget on.
 ///
@@ -135,15 +174,18 @@ impl SynthesisTier {
     }
 
     /// The request's `max_tokens` for this rung, from the caller's configured
-    /// ceiling, clamped into
-    /// `[SYNTHESIS_MIN_MAX_TOKENS, SYNTHESIS_ESCALATED_MAX_TOKENS]`.
-    pub(crate) fn budget(self, configured: u32) -> u32 {
+    /// base, clamped into `[SYNTHESIS_MIN_MAX_TOKENS, ceiling]` (#13849: the
+    /// ceiling is 16384 unless a per-model cap raised it).
+    pub(crate) fn budget(self, budget: impl Into<SynthesisBudget>) -> u32 {
+        let SynthesisBudget { base, ceiling } = budget.into();
         let scaled = match self {
-            SynthesisTier::Full => configured,
-            SynthesisTier::Concise => configured.saturating_mul(2),
-            SynthesisTier::NarrativeOnly => configured.saturating_mul(4),
+            SynthesisTier::Full => base,
+            SynthesisTier::Concise => base.saturating_mul(2),
+            SynthesisTier::NarrativeOnly => base.saturating_mul(4),
         };
-        scaled.clamp(SYNTHESIS_MIN_MAX_TOKENS, SYNTHESIS_ESCALATED_MAX_TOKENS)
+        // `ceiling >= SYNTHESIS_ESCALATED_MAX_TOKENS > SYNTHESIS_MIN_MAX_TOKENS`,
+        // so the clamp bounds are ordered.
+        scaled.clamp(SYNTHESIS_MIN_MAX_TOKENS, ceiling)
     }
 
     /// True for every rung after the first — the response was truncated, so the
@@ -445,9 +487,9 @@ Populate the structured response:
 /// generic default, via [`section_instructions::resolve`]), assembles the
 /// dynamic system prompt, a compact data digest, and the size-bounded
 /// forced-output schema.  `tier` decides both array caps and the request's
-/// `max_tokens` (see [`SynthesisTier`]); `configured_max_tokens` is the
-/// reviewer role's own ceiling, which reaches the request here rather than
-/// being overridden by a constant (#6093).  Strips any provider routing prefix
+/// `max_tokens` (see [`SynthesisTier`]); `budget` is the reviewer role's own
+/// ceiling, which reaches the request here rather than being overridden by a
+/// constant (#6093), plus any per-model ceiling raise (#13849).  Strips any provider routing prefix
 /// from `llm_model`.
 /// Test: `synthesize_tests.rs::{prompt_excludes_greens, prompt_strips_prefix,
 /// synthesis_schema_shape, template_override_reaches_system_prompt,
@@ -458,7 +500,7 @@ pub(super) fn build_synthesis_prompt(
     model: &ReportModel,
     llm_model: &str,
     tier: SynthesisTier,
-    configured_max_tokens: u32,
+    budget: impl Into<SynthesisBudget>,
 ) -> LlmRequest {
     let resolved = section_instructions::resolve(&model.section_instructions);
     // #6009 shape 3: built from the SAME schema value forced via
@@ -474,7 +516,7 @@ pub(super) fn build_synthesis_prompt(
             content: build_digest(model, tier.elaboration_cap()),
         }],
         temperature: SYNTHESIS_TEMPERATURE,
-        max_tokens: tier.budget(configured_max_tokens),
+        max_tokens: tier.budget(budget),
         response_schema: Some(schema),
     }
 }

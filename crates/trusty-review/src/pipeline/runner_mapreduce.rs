@@ -119,7 +119,7 @@ pub(super) async fn run_mapreduce_branch(
         reviewer_model: &input.reviewer_model,
         voice_config: &run.voice_config,
         coverage_enabled: config.coverage.enabled,
-        reviewer_max_tokens: config.role_models.reviewer_max_tokens_configured, // #13226
+        reviewer_caps: &config.role_models.reviewer_output_caps, // #13226, #13849
     };
 
     info!(

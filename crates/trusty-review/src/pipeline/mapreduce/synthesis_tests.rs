@@ -14,7 +14,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::{
-    config::mapreduce::MapReduceConfig,
+    config::{ReviewerOutputCaps, mapreduce::MapReduceConfig},
     llm::{LlmError, LlmProvider, LlmRequest, LlmResponse},
     models::{Effort, Finding, Verdict},
     pipeline::{
@@ -22,7 +22,8 @@ use crate::{
             MapContext,
             outcome::{MapReduceStats, ReducedReview, TokenUsage},
             synthesis::{
-                apply_high_severity_floor_only, synthesize_review, synthesize_review_graded,
+                apply_high_severity_floor_only, synthesis_max_tokens, synthesize_review,
+                synthesize_review_graded,
             },
         },
         prompt::{ReviewContext, ReviewPrMeta},
@@ -144,6 +145,9 @@ fn pr_meta() -> ReviewPrMeta {
     ReviewPrMeta::default()
 }
 
+/// No configured reviewer caps: today's defaults (#13849).
+static NO_CAPS: ReviewerOutputCaps = ReviewerOutputCaps::new(None);
+
 fn ctx<'a>(
     pr_meta: &'a ReviewPrMeta,
     context: &'a ReviewContext,
@@ -159,7 +163,7 @@ fn ctx<'a>(
         reviewer_model: "test/fake-synthesis-model",
         voice_config: voice,
         coverage_enabled: false,
-        reviewer_max_tokens: None,
+        reviewer_caps: &NO_CAPS,
     }
 }
 
@@ -875,5 +879,48 @@ async fn synthesize_review_graded_floors_on_the_raw_grade() {
         let reduced = reduced_with_findings(Verdict::Approve, Vec::new());
         let (_, got) = synthesize_review_graded(reduced, &llm, &c, &config).await;
         assert_eq!(got, None);
+    }
+}
+
+/// #13849: with no per-model entry for the reviewer model, synthesis sends 512
+/// tokens, whatever the role-wide value or another model's entry says.
+#[test]
+fn synthesis_max_tokens_is_512_without_a_per_model_entry() {
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let other = ReviewerOutputCaps {
+        configured: Some(16_000),
+        by_model: [("google/gemini-2.5-pro".to_string(), 32_000)]
+            .into_iter()
+            .collect(),
+    };
+    for caps in [&NO_CAPS, &other] {
+        let c = MapContext {
+            reviewer_caps: caps,
+            ..ctx(&pm, &context, &voice)
+        };
+        assert_eq!(synthesis_max_tokens(&c), 512, "caps {caps:?}");
+    }
+}
+
+/// #13849: a per-model entry for the reviewer model raises synthesis to
+/// `max(512, cap)`; an entry below 512 keeps 512.
+#[test]
+fn synthesis_max_tokens_rises_with_a_per_model_entry() {
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let model = ctx(&pm, &context, &voice).reviewer_model.to_string();
+    for (cap, expected) in [(20_000, 20_000), (256, 512)] {
+        let caps = ReviewerOutputCaps {
+            configured: None,
+            by_model: [(model.clone(), cap)].into_iter().collect(),
+        };
+        let c = MapContext {
+            reviewer_caps: &caps,
+            ..ctx(&pm, &context, &voice)
+        };
+        assert_eq!(synthesis_max_tokens(&c), expected, "cap {cap}");
     }
 }

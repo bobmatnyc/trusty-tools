@@ -14,6 +14,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::{MapContext, run_map_stage, run_map_stage_graded};
+use crate::config::ReviewerOutputCaps;
 use crate::llm::{LlmError, LlmProvider, LlmRequest, LlmResponse};
 use crate::models::Verdict;
 use crate::pipeline::mapreduce::outcome::MapOutcome;
@@ -156,6 +157,9 @@ fn pr_meta() -> ReviewPrMeta {
     ReviewPrMeta::default()
 }
 
+/// No configured reviewer caps: today's defaults (#13849).
+static NO_CAPS: ReviewerOutputCaps = ReviewerOutputCaps::new(None);
+
 fn ctx<'a>(
     pr_meta: &'a ReviewPrMeta,
     context: &'a ReviewContext,
@@ -171,7 +175,7 @@ fn ctx<'a>(
         reviewer_model: "openai/gpt-5.4-mini-20260317",
         voice_config: voice,
         coverage_enabled: false,
-        reviewer_max_tokens: None,
+        reviewer_caps: &NO_CAPS,
     }
 }
 
@@ -465,4 +469,55 @@ async fn sections_ride_the_first_prompting_chunk_only() {
             ("src/b.rs".to_string(), true),
         ]
     );
+}
+
+/// Records the `max_tokens` of every request (#13849).
+struct CeilingLlm {
+    seen: std::sync::Mutex<Vec<u32>>,
+}
+
+#[async_trait]
+impl LlmProvider for CeilingLlm {
+    fn name(&self) -> &str {
+        "ceiling-fake"
+    }
+    async fn complete(&self, req: LlmRequest) -> Result<LlmResponse, LlmError> {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.push(req.max_tokens);
+        }
+        RecordingLlm::approving().complete(req).await
+    }
+}
+
+/// #13849: each per-file request carries the per-model cap for the reviewer
+/// model; with no entry it keeps the built-in 4096 for this model.
+#[tokio::test]
+async fn map_per_file_request_carries_the_per_model_cap() {
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let base = ctx(&pm, &context, &voice);
+    let with_entry = ReviewerOutputCaps {
+        configured: None,
+        by_model: [(base.reviewer_model.to_string(), 24_000)]
+            .into_iter()
+            .collect(),
+    };
+    let units = vec![
+        review_unit("src/a.rs", "+fn a() {}"),
+        review_unit("src/b.rs", "+fn b() {}"),
+    ];
+    for (caps, expected) in [(&NO_CAPS, 4096), (&with_entry, 24_000)] {
+        let recorder = Arc::new(CeilingLlm {
+            seen: std::sync::Mutex::new(Vec::new()),
+        });
+        let llm: Arc<dyn LlmProvider> = recorder.clone();
+        let c = MapContext {
+            reviewer_caps: caps,
+            ..ctx(&pm, &context, &voice)
+        };
+        let _ = run_map_stage(&units, &llm, &c, 2).await;
+        let seen = recorder.seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert_eq!(seen, vec![expected, expected], "caps {caps:?}");
+    }
 }
