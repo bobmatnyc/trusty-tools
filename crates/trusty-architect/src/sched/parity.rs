@@ -66,8 +66,9 @@ use super::parity_join::{
 };
 use super::parity_kind::{self, ByKind, unraised_row};
 use super::parity_live;
-use super::parity_race::{self, Listed};
+use super::parity_race::{self, Listed, read_lines};
 use super::parity_relax::{self, Relax, RelaxReport};
+use super::parity_remind;
 use super::parity_step;
 use super::shadow::{EventKey, ShadowAlert, ShadowRecord};
 use super::slot::parse_iso;
@@ -144,6 +145,14 @@ pub struct Report {
     /// Unmatched `idle` and `dialog` rows the live state proves raced, left
     /// out like `ack_races` (#11826, [`parity_live`]).
     pub state_races: Vec<AckRace>,
+    /// Repeating-reminder alert and wake rows, either side, left out
+    /// ([`parity_remind`], #13716).
+    pub reminder_repeating_excluded: u64,
+    /// One proof line per shadow-only row of a one-time reminder acked
+    /// while pending, left out ([`parity_remind`], #13716).
+    pub reminder_races: Vec<String>,
+    /// Why the ledger state could not be read; no reminder row left out.
+    pub reminder_ledger_error: Option<String>,
     /// Rows still counted but listed: possible races, window-edge rows and
     /// live rows in a failed shadow slot (#11826).
     pub listed: Vec<Listed>,
@@ -499,8 +508,11 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
             None => unread += 1,
         }
     }
+    // #13716: repeating and acked-unfired reminder rows leave before the join.
+    let rem = parity_remind::apply(layout, since, &mut records, &mut live, &mut wakes);
     let mut rep = compute_sids(&records, &live, &wakes, &haiku, &sids);
     rep.unread = unread;
+    rem.fill(&mut rep);
     // #11826 fix round: the ack time is the earliest ack or reply row.
     let inbox = layout.root.join("inbox");
     let acked =
@@ -542,12 +554,6 @@ fn live_woke(line: &str) -> bool {
         Some(n) => n.parse::<u64>().is_ok_and(|n| n > 0),
         None => line.contains(" wake=sent"),
     }
-}
-
-fn read_lines(path: &std::path::Path) -> Vec<String> {
-    std::fs::read_to_string(path)
-        .map(|t| t.lines().map(str::to_owned).collect())
-        .unwrap_or_default()
 }
 
 /// The report as text against the default [`Thresholds`].
@@ -601,6 +607,7 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "ctxwatch excluded: {} (shared debounce state: the first poller to run raises it)\n",
         r.ctxwatch_excluded
     );
+    s += &parity_remind::summary(r);
     let [due, miss, maxed, account] = r.unraised_excluded;
     s += &format!(
         "never raised by a dry-run poll, excluded: {} ({} {due}, {} {miss}, {} {maxed}, {} {account}: meta_due.py writes them; a dry run skips auto-send and the account check)\n",

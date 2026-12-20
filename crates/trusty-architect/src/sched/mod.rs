@@ -44,6 +44,7 @@ pub mod parity_owner; // #11826: poller-only owner_answer relay race
 pub mod parity_pair;
 pub mod parity_race; // #11826: owner_answer race, listed rows
 pub mod parity_relax; // #11826: relaxed pairing rules, strict numbers
+pub mod parity_remind; // #13716: repeating and acked-unfired reminder rows
 pub mod parity_step; // #12301 wire-3d: per-step parity section
 pub mod parity_step_gate; // #12301 wire-3e: per-step gate, evidence lists
 pub mod parity_step_kinds; // #12301 wire-3d: kind to ledger step
