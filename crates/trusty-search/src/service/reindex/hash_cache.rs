@@ -27,23 +27,22 @@ use dashmap::DashMap;
 
 use crate::core::registry::IndexHandle;
 
-/// Load all persisted file hashes from redb into `map`, warming the in-process
-/// cache before the batch loop starts (issue #662).
+/// Replace `map` with the file hashes persisted in redb, before the batch loop
+/// starts (issue #662).
 ///
-/// Why: called once per reindex run, just after `hashes_for()` returns an
-/// arc to the (initially empty, for a fresh daemon) per-index DashMap.  If
-/// the map already has entries — from a previous reindex in this daemon's
-/// lifetime — the redb values are merged in, with redb winning on collision
-/// (the persisted values reflect a completed commit; in-process values are at
-/// most equally fresh).
+/// Why: called once per reindex run on the process-wide per-index DashMap.
+/// #13888: an entry the attached corpus does not hold may name chunks that a
+/// rollback discarded, and it would make this run skip the file, so nothing
+/// from an earlier run is merged in.
 /// What: grabs a read lock on the indexer, clones the corpus Arc, then runs
-/// `load_file_hashes` on a blocking worker.  Entries are inserted into `map`
-/// only when the redb value differs from the in-process one, to avoid
-/// unnecessary hash churn.  Returns the number of hashes actually loaded from
-/// redb so callers can surface it in SSE events for operator observability
-/// (issue #840 Part 2).  Errors are logged at `warn` and the function returns
-/// 0 — the cache is a pure speed optimisation; a miss just causes a re-embed.
-/// Test: `load_into_cache_populates_map` below.
+/// `load_file_hashes` on a blocking worker and replaces the map's contents.
+/// With no durable corpus the map is left alone: it is the only record.
+/// Returns the number of hashes actually loaded from redb so callers can
+/// surface it in SSE events for operator observability (issue #840 Part 2).
+/// An error is logged at `warn`, empties the map and returns 0 — a miss just
+/// causes a re-embed, a stale hit loses the file.
+/// Test: `load_into_cache_populates_map` below,
+/// `loading_the_cache_drops_a_hash_the_corpus_does_not_hold`.
 pub(super) async fn load_into_cache(
     handle: &IndexHandle,
     map: &Arc<DashMap<PathBuf, String>>,
@@ -60,14 +59,7 @@ pub(super) async fn load_into_cache(
     match result {
         Ok(Ok(entries)) => {
             let count = entries.len();
-            for (path_str, hash) in entries {
-                let path = PathBuf::from(&path_str);
-                // Only insert if absent or stale; avoids unnecessary clones.
-                let needs_insert = map.get(&path).map(|v| v.value() != &hash).unwrap_or(true);
-                if needs_insert {
-                    map.insert(path, hash);
-                }
-            }
+            super::checkpoint::seed_hash_cache_from_staging(map, &entries);
             if count > 0 {
                 tracing::info!(
                     "reindex: loaded {} persisted file hashes from redb (warm skip-cache)",
@@ -77,10 +69,12 @@ pub(super) async fn load_into_cache(
             count
         }
         Ok(Err(e)) => {
+            map.clear();
             tracing::warn!("reindex: could not load persisted file hashes ({e}) — cold start");
             0
         }
         Err(e) => {
+            map.clear();
             tracing::warn!("reindex: file-hash load task panicked ({e}) — cold start");
             0
         }

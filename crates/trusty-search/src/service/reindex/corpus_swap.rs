@@ -704,12 +704,13 @@ async fn rename_staging_over_live(
 /// on disk between reindexes wastes space. The live `index.redb` is untouched
 /// by an aborted reindex, so reverting just means deleting the temp and
 /// re-opening the original live store.
-/// What: takes the staging store out of the indexer, drops its `Arc`, deletes
-/// `index.redb.tmp`, then re-opens and re-installs the live `index.redb` store
+/// What: takes the staging store out of the indexer, drops its `Arc`, clears
+/// the in-process file hashes (#13888), deletes `index.redb.tmp`, then re-opens and re-installs the live `index.redb` store
 /// so the indexer's durable corpus points back at the untouched original.
 /// When the live path is unresolvable or the re-open fails, no corpus is
 /// attached, so the index is quarantined (#7920).
 /// Test: `incremental_reindex_carryover_failure_aborts`,
+/// `a_rescan_after_a_rollback_indexes_the_discarded_put`,
 /// `shutdown_flush_after_failed_reattach_leaves_chunks_json_byte_identical`.
 pub(super) async fn abort_staged_corpus_swap(
     handle: &IndexHandle,
@@ -721,6 +722,10 @@ pub(super) async fn abort_staged_corpus_swap(
     let layout = {
         let mut indexer = handle.indexer.write().await;
         let _ = indexer.take_corpus_store();
+        // #13888: the cached hashes name chunks only staging held. Cleared with
+        // the detach, before any step that can fail; later writes are refused
+        // until a corpus is attached again.
+        super::hash::hashes_for(index_id).clear();
         indexer.storage_layout()
     };
     #[cfg(test)]
