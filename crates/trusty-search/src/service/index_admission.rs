@@ -277,20 +277,25 @@ fn on_real_root(handle: &IndexHandle, raw: &Path) -> PathBuf {
     }
 }
 
-/// #13873: whether `exclude_globs` drop the directory `dir`. A glob such as
-/// `vendor/**` matches the entries below a directory, not the directory, so
-/// one probe child is tested too.
-/// Test: `a_forced_reindex_ignores_an_unreadable_excluded_subdirectory`.
+/// #13873: whether `exclude_globs` drop the directory `dir`.
+///
+/// What: tests `dir`, then `dir` with a trailing separator, which a glob such
+/// as `vendor/**` matches while it does not match `vendor`. No child name is
+/// invented: a file-name glob (`*[0-9]*`) would match the child and mark a
+/// folder whose files are kept as excluded, and the prune would drop them.
+/// Test: `a_forced_reindex_ignores_an_unreadable_excluded_subdirectory`,
+/// `a_file_name_glob_does_not_exclude_a_locked_folder`.
 fn excluded_dir(handle: &IndexHandle, dir: &Path) -> bool {
-    let globs_drop = |p: &Path| {
-        globs_exclude(
+    let globs_drop = |as_dir: bool| {
+        globs_match(
             &handle.root_path,
             &handle.additional_roots,
             &handle.exclude_globs,
-            p,
+            dir,
+            as_dir,
         )
     };
-    globs_drop(dir) || globs_drop(&dir.join("13873-probe"))
+    globs_drop(false) || globs_drop(true)
 }
 
 /// Does the include path `path` really resolve under the index `root` (#10739)?
@@ -350,20 +355,48 @@ pub(crate) fn globs_exclude(
     globs: &[String],
     path: &Path,
 ) -> bool {
+    globs_match(root, additional, globs, path, false)
+}
+
+/// [`globs_exclude`]; with `as_dir`, every matched form of `path` ends in a
+/// separator (#13873), since `Path` drops a trailing one.
+fn globs_match(
+    root: &Path,
+    additional: &[PathBuf],
+    globs: &[String],
+    path: &Path,
+    as_dir: bool,
+) -> bool {
     use crate::core::repo_config::path_matches_any_glob;
     if globs.is_empty() {
         return false;
     }
+    let mark = |p: PathBuf| {
+        if !as_dir || p.as_os_str().is_empty() {
+            return p;
+        }
+        let mut s = p.into_os_string();
+        s.push("/");
+        PathBuf::from(s)
+    };
     let owning = std::iter::once(root)
         .chain(additional.iter().map(PathBuf::as_path))
         .filter_map(|r| path.strip_prefix(r).ok().map(|rel| (r, rel)))
         .max_by_key(|(r, _)| r.components().count())
         .map(|(_, rel)| rel.to_path_buf())
         .or_else(|| crate::core::index_roots::strip_root(root, path));
+    // A file path, the hot case, is not copied.
+    let marked;
+    let path: &Path = if as_dir {
+        marked = mark(path.to_path_buf());
+        &marked
+    } else {
+        path
+    };
     let Some(rel) = owning else {
         return path_matches_any_glob(path, globs);
     };
-    if path_matches_any_glob(&rel, globs) {
+    if path_matches_any_glob(&mark(rel), globs) {
         return true;
     }
     let absolute: Vec<String> = globs
