@@ -4,7 +4,7 @@ use super::*;
 use serde_json::json;
 
 /// The synthetic home every case resolves `~` and `$HOME` from.
-const HOME: &str = "/home/u";
+const HOME: &str = "/home/user";
 
 /// The verdict for a Bash `command` run from `cwd`.
 fn bash(command: &str, cwd: &str) -> Option<String> {
@@ -41,17 +41,17 @@ fn refuses_a_search_rooted_at_or_above_a_store_13599() {
         );
     }
     for input in [
-        json!({ "pattern": "k", "path": "/home/u/.trusty-tools" }),
+        json!({ "pattern": "k", "path": "/home/user/.trusty-tools" }),
         json!({ "pattern": "k", "path": "~/.trusty-tools/" }),
-        json!({ "pattern": "k", "path": "/home/u", "glob": "*.toml" }),
+        json!({ "pattern": "k", "path": "/home/user", "glob": "*.toml" }),
         json!({ "pattern": "k", "path": "/home", "glob": "**" }),
-        json!({ "pattern": "k", "path": "/home/u/.aws", "glob": "cred*" }),
-        json!({ "pattern": "k", "path": "/home/u/.trusty-tools", "type": "toml" }),
+        json!({ "pattern": "k", "path": "/home/user/.aws", "glob": "cred*" }),
+        json!({ "pattern": "k", "path": "/home/user/.trusty-tools", "type": "toml" }),
     ] {
         assert!(grep(input.clone(), "/work/proj").is_some(), "{input}");
     }
     // No `path`: the tool searches its working directory.
-    assert!(grep(json!({ "pattern": "k" }), "/home/u/.trusty-tools").is_some());
+    assert!(grep(json!({ "pattern": "k" }), "/home/user/.trusty-tools").is_some());
 }
 
 #[test]
@@ -100,13 +100,13 @@ fn allows_ordinary_work_near_a_store_13599() {
     for input in [
         json!({ "pattern": "credentials.toml", "path": "/work/proj" }),
         json!({ "pattern": "credentials.toml" }),
-        json!({ "pattern": "k", "path": "/home/u/.trusty-tools/trusty-mpm" }),
-        json!({ "pattern": "k", "path": "/home/u/.trusty-tools", "glob": "*.md" }),
-        json!({ "pattern": "k", "path": "/home/u", "type": "rust" }),
+        json!({ "pattern": "k", "path": "/home/user/.trusty-tools/trusty-mpm" }),
+        json!({ "pattern": "k", "path": "/home/user/.trusty-tools", "glob": "*.md" }),
+        json!({ "pattern": "k", "path": "/home/user", "type": "rust" }),
     ] {
         assert_eq!(grep(input.clone(), "/work/proj"), None, "{input}");
     }
-    let read = json!({ "file_path": "/home/u/.trusty-tools/trusty-mpm/notes.md" });
+    let read = json!({ "file_path": "/home/user/.trusty-tools/trusty-mpm/notes.md" });
     assert_eq!(
         store_tree_read_at("Read", Some(&read), None, Path::new(HOME)),
         None
