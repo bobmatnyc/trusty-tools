@@ -129,7 +129,8 @@ pub(crate) fn evaluate_stale_copy(
 
 /// The verdict against an explicit config and store.
 ///
-/// Test: the `pm_guard_stale_copy_tests.rs` suite.
+/// Test: the `pm_guard_stale_copy_tests.rs` suite;
+/// `an_edit_stalled_on_the_disk_keeps_the_answer_13887`.
 pub(crate) fn evaluate_with(
     cfg: &StaleCopyConfig,
     store: &ObservedStore,
@@ -137,14 +138,17 @@ pub(crate) fn evaluate_with(
     tool_input: Option<&Value>,
     cwd: &Path,
 ) -> Option<StaleCopyDeny> {
+    // #13887: each classify (which resolves the path on the disk) and each
+    // file or store read runs off the text clock.
+    let classify = |p: &str| outside(|| cfg.classify(p, cwd));
     if tool_name == "Read" {
-        if let Some(art) = edit_tool_target_path(tool_input).and_then(|p| cfg.classify(p, cwd)) {
-            observe(store, &art);
+        if let Some(art) = edit_tool_target_path(tool_input).and_then(classify) {
+            outside(|| observe(store, &art));
         }
         return None;
     }
     if EDIT_TOOLS.contains(&tool_name) {
-        let art = edit_tool_target_path(tool_input).and_then(|p| cfg.classify(p, cwd))?;
+        let art = edit_tool_target_path(tool_input).and_then(classify)?;
         if let Some(deny) = judge(store, &art) {
             return Some(deny);
         }
@@ -236,15 +240,16 @@ fn after_edit_allow(store: &ObservedStore, art: &Artifact, tool: &str, input: Op
             .and_then(|i| i.get("content"))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        "Edit" | "MultiEdit" => std::fs::read_to_string(&art.abs)
+        // #13887: the file and store reads off the text clock, the edit on it.
+        "Edit" | "MultiEdit" => outside(|| std::fs::read_to_string(&art.abs))
             .ok()
             .and_then(|current| apply_edits(&current, tool, input?)),
         _ => None,
     };
-    let result = match next {
+    let result = outside(|| match next {
         Some(text) => store.record(&art.abs, text.as_bytes()).map(|_| ()),
         None => store.forget(&art.abs),
-    };
+    });
     if let Err(e) = result {
         eprintln!("trusty-mpm: stale-copy record not updated (#10574): {e}");
     }

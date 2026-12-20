@@ -384,6 +384,78 @@ fn a_hung_read_inside_a_rule_keeps_the_answer_13887() {
     );
 }
 
+/// #13887: an `Edit` of a `[stale_copy]` artifact whose file read stalls
+/// past the deadline keeps the deadline's other answer: that read is a disk
+/// read, not text. The artifact is a FIFO, so each read waits for a writer;
+/// the freshness check gets one at once, the edit's read only after the
+/// deadline.
+#[cfg(unix)]
+#[test]
+fn an_edit_stalled_on_the_disk_keeps_the_answer_13887() {
+    use crate::commands::pm_guard_stale_copy::evaluate_with;
+    use crate::commands::pm_guard_text_clock::{reading, tests::this_thread};
+    use trusty_mpm::core::stale_copy::{ObservedStore, StaleCopyConfig, StaleCopyLists};
+
+    for mode in [FailMode::Open, FailMode::Closed] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().canonicalize().expect("canonical tempdir");
+        let doc = root.join("doc.md");
+        nix::unistd::mkfifo(&doc, nix::sys::stat::Mode::S_IRWXU).expect("mkfifo");
+        let lists = StaleCopyLists {
+            paths: vec!["doc.md".into()],
+            locked: Vec::new(),
+        };
+        let cfg = StaleCopyConfig::new(&root, &lists).expect("cfg");
+        let store = ObservedStore::at(root.join(".trusty-mpm/stale-copy"));
+        store.record(&doc, b"old").expect("the read version");
+        let (release, released) = mpsc::channel::<()>();
+        let fifo = doc.clone();
+        let writer = std::thread::spawn(move || {
+            std::fs::write(&fifo, "old").expect("the freshness read");
+            released.recv().expect("released");
+            std::fs::write(&fifo, "old").expect("the edit's read");
+        });
+        let input = json!({ "file_path": doc.display().to_string(),
+                            "old_string": "old", "new_string": "new" });
+        let payload = json!({ "session_id": "s-1", "cwd": root.display().to_string(),
+                              "tool_name": "Edit", "tool_input": input.clone() });
+        let decision: &'static Decision = Box::leak(Box::new(Decision::new()));
+        let out = SharedOut::default();
+        let printed = out.clone();
+        let (tx, rx) = mpsc::channel();
+        let guard = std::thread::spawn(move || {
+            let expire = move || {
+                let _ = tx.send(());
+            };
+            let wait = Duration::from_secs(1);
+            spawn_watchdog(
+                decision,
+                wait,
+                this_thread(),
+                mode,
+                move || Some(payload),
+                out,
+                expire,
+            );
+            reading(|| evaluate_with(&cfg, &store, "Edit", Some(&input), &root)).map(|d| d.reason)
+        });
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the watchdog fired");
+        release.send(()).expect("release the writer");
+        writer.join().expect("writer");
+        assert_eq!(guard.join().expect("guard"), None, "the edit is fresh");
+        assert!(decision.is_decided());
+        let text = printed.text();
+        match mode {
+            FailMode::Open => assert_eq!(text, "", "a PM or agent call runs"),
+            FailMode::Closed => {
+                assert!(text.contains("before its deadline"), "{text}");
+                assert!(text.contains(&guard_policy::GUARD_TIMEOUT.tag()), "{text}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_slow_judgement_is_decided_by_the_watchdog() {
     // #10641 timeout arm: the judgement is still running at the deadline. The
