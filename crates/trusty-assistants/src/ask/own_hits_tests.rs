@@ -28,6 +28,9 @@ const OWN_FACT: &str = "Parking spot is B12";
 const FOREIGN: &str = "SUPERVISOR-RULING never merge a red check";
 /// A drawer that names no readable palace.
 const UNATTRIBUTED: &str = "NO-PALACE-ROW";
+/// What a page the filter shortened says, word for word (#13891).
+const SHORTENED_TEXT: &str =
+    "Some hits were left out of this page; a narrower query may find others.";
 
 /// A fixture palace that is no alias: it reaches itself.
 impl From<&str> for OwnPalace {
@@ -136,6 +139,81 @@ async fn a_bound_deep_recall_of_own_hits_is_unchanged() {
     let result = recall_deep(reply.clone()).await;
 
     assert_eq!(page_of(&result), reply);
+}
+
+/// Asserts `result` says memory could not be checked (#13891): an error that
+/// suggests no narrower query and carries nothing of a dropped hit.
+fn assert_unchecked(result: &ToolResult) {
+    let text = result.content();
+    assert!(result.is_error(), "{text}");
+    assert!(text.contains("memory could not be checked"), "{text}");
+    for wrong in ["narrower", FOREIGN, "supervisor", UNATTRIBUTED] {
+        assert!(!text.contains(wrong), "`{wrong}` in: {text}");
+    }
+}
+
+/// Why: #13891 — a trusty-memory too old to send `palace_id` had every hit
+/// dropped, and the page told the model that a narrower query may find others.
+#[tokio::test]
+async fn a_recall_whose_every_hit_names_no_palace_says_memory_could_not_be_checked() {
+    let reply = envelope(
+        OWN,
+        vec![
+            json!({ "drawer_id": "d-1", "content": UNATTRIBUTED }),
+            json!({ "palace_id": null, "content": UNATTRIBUTED }),
+        ],
+    );
+
+    assert_unchecked(&recall_deep(reply).await);
+}
+
+/// Why: #13891, mixed — with nothing kept, the hit that names no palace may be
+/// an own one, so a foreign hit beside it does not make the recall checked.
+#[tokio::test]
+async fn a_recall_of_only_foreign_and_unnamed_hits_says_memory_could_not_be_checked() {
+    let reply = envelope(
+        OWN,
+        vec![
+            hit("supervisor", FOREIGN),
+            json!({ "drawer_id": "d-2", "content": UNATTRIBUTED }),
+        ],
+    );
+
+    assert_unchecked(&recall_deep(reply).await);
+}
+
+/// Control (#13891): a recall that finds nothing is returned as it stands.
+#[tokio::test]
+async fn a_recall_that_finds_nothing_is_unchanged() {
+    let reply = envelope(OWN, vec![]);
+
+    let result = recall_deep(reply.clone()).await;
+
+    assert_eq!(page_of(&result), reply);
+}
+
+/// Control (#13891), mixed — a page with an own hit, or with only another
+/// palace's, was checked and keeps its text word for word. `returned` counts
+/// the kept hits; no field names or counts a dropped one.
+#[tokio::test]
+async fn a_shortened_page_keeps_its_text_and_discloses_no_dropped_hit() {
+    let own = || hit(OWN, OWN_FACT);
+    let foreign = || hit("supervisor", FOREIGN);
+    let unnamed = json!({ "drawer_id": "d-2", "content": UNATTRIBUTED });
+    for (case, hits, kept) in [
+        ("only foreign", vec![foreign(), foreign()], vec![]),
+        ("own and foreign", vec![foreign(), own()], vec![own()]),
+        ("own and unnamed", vec![unnamed, own()], vec![own()]),
+    ] {
+        let mut expected = envelope(OWN, kept.clone());
+        expected["truncated"] = json!(true);
+        expected["returned"] = json!(kept.len());
+        expected["truncation_notice"] = json!(SHORTENED_TEXT);
+
+        let result = recall_deep(envelope(OWN, hits)).await;
+
+        assert_eq!(page_of(&result), expected, "{case}");
+    }
 }
 
 /// [`envelope`] for `palace`, resolved by the daemon to `resolved` (#13550).
@@ -259,13 +337,26 @@ fn a_resolved_palace_not_from_an_own_palace_request_widens_nothing() {
 /// Why: #13550 — `resolved_palace` is the daemon's word; only the id the
 /// sharing check approved is the own palace. Any other id keeps no hit, not
 /// even one under the own name, and a differing case is the same palace.
+/// #13891: the own palace was then not searched, so the result is an error,
+/// also when the other palace had no hit; never an empty or shortened page.
 #[test]
 fn a_resolved_palace_the_check_did_not_approve_keeps_no_hit() {
     for (approved, resolved) in [(CANONICAL, "home-b"), (CANONICAL, OWN), (OWN, "home-b")] {
         let hits = vec![hit(resolved, FOREIGN), hit(OWN, FOREIGN)];
-        let (page, dropped) = kept_for(approved, &resolved_envelope(OWN, json!(resolved), hits));
-        assert_eq!(page["results"], json!([]), "{approved} -> {resolved}");
-        assert_eq!(dropped.foreign, 2, "{approved} -> {resolved}");
+        let held = Held {
+            palace: OWN,
+            reaches: Some(approved),
+        };
+        for hits in [hits, vec![]] {
+            let page = resolved_envelope(OWN, json!(resolved), hits);
+            let refused = keep_own(held, &page.to_string());
+            let says = refused.as_ref().err().copied().unwrap_or_default();
+            assert!(
+                says.contains("memory could not be checked"),
+                "{approved} -> {resolved}: {refused:?}"
+            );
+            assert!(!says.contains("narrower"), "{approved} -> {resolved}");
+        }
     }
     let hits = vec![hit("A-Notes", OWN_FACT)];
     let (page, _) = kept_for(OWN, &resolved_envelope(OWN, json!("A-Notes"), hits));
