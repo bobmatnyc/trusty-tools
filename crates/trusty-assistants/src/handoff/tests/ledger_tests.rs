@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use super::super::ledger::{LEDGER_RECORD_VERSION, LockedJsonl, NO_COMPLETION};
+use super::super::ledger::{
+    LEDGER_RECORD_VERSION, LockedJsonl, NO_COMPLETION, lock_opened, open_log,
+};
 use super::super::{HandoffError, Ledger, LedgerRecord, Outcome, Target, TmSessionUse};
 use super::home;
 
@@ -304,18 +306,17 @@ fn a_waiter_on_a_rewritten_file_reads_the_new_one() {
     let path = Ledger::path_for(&home);
     let mut log = LockedJsonl::<LedgerRecord>::open_blocking(&path).expect("open");
     log.append(intent("a", Target::Tc, "x")).expect("append");
-    // The waiter's handle on the file that is about to be replaced.
-    let old = std::fs::File::open(&path).expect("old handle");
+    // The waiter's own handle, opened before the file is replaced.
+    let old = open_log(&path).expect("old handle");
     assert!(old.try_lock().is_err(), "the store is not locked");
 
-    let (started, waiting) = std::sync::mpsc::channel();
     let at = path.clone();
     let waiter = std::thread::spawn(move || {
-        started.send(()).expect("started");
-        let mut log = LockedJsonl::<LedgerRecord>::open_blocking(&at).expect("reopen");
+        let file = lock_opened(&at, old).expect("lock");
+        let mut log = LockedJsonl::<LedgerRecord>::from_locked(at, file).expect("read");
+        assert_eq!(log.records(), [intent("kept", Target::Tc, "x")]);
         log.append(intent("late", Target::Tc, "x")).expect("append");
     });
-    waiting.recv().expect("the waiter started");
     log.rewrite(vec![intent("kept", Target::Tc, "x")])
         .expect("rewrite");
     drop(log);

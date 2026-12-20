@@ -230,7 +230,7 @@ impl<R: JsonlRecord> LockedJsonl<R> {
         Self::from_locked(path.to_path_buf(), file)
     }
 
-    fn from_locked(path: PathBuf, file: File) -> Result<Self, HandoffError> {
+    pub(super) fn from_locked(path: PathBuf, file: File) -> Result<Self, HandoffError> {
         let mut log = Self {
             path,
             file,
@@ -695,13 +695,25 @@ fn lock_file(path: &Path) -> std::io::Result<File> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    lock_opened(path, open_log(path)?)
+}
+
+/// Open `path` read+append, creating it owner-only; takes no lock.
+pub(super) fn open_log(path: &Path) -> std::io::Result<File> {
+    let mut opts = std::fs::OpenOptions::new();
+    crate::state_writer::private_mode(&mut opts)
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)
+}
+
+/// Wait for the lock of `file`, opened at `path`, until the locked file is the
+/// one at `path`. #13784: apart from [`open_log`] so a test can hold the old
+/// file before a rewrite.
+/// Test: `super::tests::ledger_tests::a_waiter_on_a_rewritten_file_reads_the_new_one`.
+pub(super) fn lock_opened(path: &Path, mut file: File) -> std::io::Result<File> {
     loop {
-        let mut opts = std::fs::OpenOptions::new();
-        let file = crate::state_writer::private_mode(&mut opts)
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(path)?;
         file.lock()?;
         let held = file.metadata()?;
         match std::fs::metadata(path) {
@@ -710,6 +722,8 @@ fn lock_file(path: &Path) -> std::io::Result<File> {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
+        drop(file);
+        file = open_log(path)?;
     }
 }
 
