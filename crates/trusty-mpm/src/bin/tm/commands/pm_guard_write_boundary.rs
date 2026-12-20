@@ -216,22 +216,24 @@ fn evaluate_main_checkout_write_with(
         Ok(targets) => targets,
         Err(what) => return Some(unplaceable_write_reason(what)),
     };
+    // #13887: each target's text work is on the clock; only its disk reads,
+    // inside [`deny_reason_for_target`], run outside it.
     targets
         .into_iter()
-        // #13887: each target is placed on the disk, off the text clock.
-        .find_map(|target| {
-            crate::commands::pm_guard_text_clock::outside(|| {
-                deny_reason_for_target(&target, cwd, home)
-            })
-        })
+        .find_map(|target| deny_reason_for_target(&target, cwd, home))
 }
 
 /// [`evaluate_main_checkout_write_with`]'s per-target decision, unchanged from
 /// before #8468 except for its caller now supplying one of several targets
 /// instead of the command's only one.
 ///
-/// Why/What/Test: see [`evaluate_main_checkout_write_with`].
+/// Why/What/Test: see [`evaluate_main_checkout_write_with`]; #13887: the text
+/// work is charged and on the clock, and only the disk reads run outside it
+/// (`a_protected_write_paused_in_its_placing_is_refused_13887`).
 fn deny_reason_for_target(target: &str, cwd: &Path, home: Option<&str>) -> Option<String> {
+    use crate::commands::pm_guard_text_clock::outside;
+    // #13887: about one unit per byte each pass over the target reads.
+    crate::commands::pm_guard_work_budget::spend(4 * (target.len() + cwd.as_os_str().len()));
     // #7838: only the part of the path that decides the BASE directory has to
     // be literal; an expansion deeper in the path lands under a base this
     // guard already knows.
@@ -244,7 +246,7 @@ fn deny_reason_for_target(target: &str, cwd: &Path, home: Option<&str>) -> Optio
     }
     let resolved = resolve_write_target(&resolvable, cwd);
     // One ancestor walk, reused by both halves below.
-    let root = main_checkout_root(&resolved)?;
+    let root = outside(|| main_checkout_root(&resolved))?;
     // #7778: a disposable clone under the session scratchpad is nobody's shared
     // tree, so ADR-0044 has no other session's work to protect there.
     if write_lands_in_a_scratchpad_clone(&resolved, &root) {
@@ -286,20 +288,11 @@ const GITDIR_FILE_LIMIT: u64 = 4096;
 /// Test: `keeps_the_same_repo_text_for_a_sibling_linked_worktree`,
 /// `gives_the_cross_repo_text_when_the_gitdir_pointer_is_not_into_the_checkout`.
 fn is_linked_worktree_of(cwd: &Path, root: &Path) -> bool {
-    use std::io::Read as _;
-    let Some(tree) = cwd.ancestors().find(|dir| dir.join(".git").exists()) else {
+    use crate::commands::pm_guard_text_clock::outside;
+    // #13887: the `.git` lookup and read are disk reads; the parse is on the clock.
+    let Some((tree, text)) = outside(|| linked_worktree_pointer_file(cwd)) else {
         return false;
     };
-    let dot_git = tree.join(".git");
-    if !dot_git.is_file() {
-        return false;
-    }
-    let mut text = String::new();
-    let read = std::fs::File::open(&dot_git)
-        .and_then(|file| file.take(GITDIR_FILE_LIMIT).read_to_string(&mut text));
-    if read.is_err() {
-        return false;
-    }
     let Some(pointer) = text
         .lines()
         .find_map(|line| line.trim().strip_prefix("gitdir:"))
@@ -314,9 +307,27 @@ fn is_linked_worktree_of(cwd: &Path, root: &Path) -> bool {
         return true;
     }
     matches!(
-        (gitdir.canonicalize(), worktrees.canonicalize()),
+        outside(|| (gitdir.canonicalize(), worktrees.canonicalize())),
         (Ok(gitdir), Ok(worktrees)) if gitdir.starts_with(&worktrees)
     )
+}
+
+/// The nearest ancestor of `cwd` with a `.git` entry, and that entry's text
+/// when it is a file: at most [`GITDIR_FILE_LIMIT`] bytes. `None` when there
+/// is no such ancestor, the entry is no file, or the read fails.
+/// Test: `keeps_the_same_repo_text_for_a_sibling_linked_worktree`.
+fn linked_worktree_pointer_file(cwd: &Path) -> Option<(&Path, String)> {
+    use std::io::Read as _;
+    let tree = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
+    let dot_git = tree.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(&dot_git)
+        .and_then(|file| file.take(GITDIR_FILE_LIMIT).read_to_string(&mut text))
+        .ok()?;
+    Some((tree, text))
 }
 
 /// The directory name the agent harness gives each session's scratch space.
@@ -370,13 +381,15 @@ const SCRATCHPAD_SEGMENT: &str = "scratchpad";
 // #8339: shared with the ADR-0037 destructive-git rule, so both boundaries
 // exempt the same scratchpad clones by the same proof.
 pub(crate) fn write_lands_in_a_scratchpad_clone(resolved: &Path, root: &Path) -> bool {
-    let Ok(real_root) = root.canonicalize() else {
+    use crate::commands::pm_guard_text_clock::outside;
+    // #13887: the two path lookups are disk reads; the rest is on the clock.
+    let Ok(real_root) = outside(|| root.canonicalize()) else {
         return false;
     };
     if scratchpad_root(&real_root).is_none() {
         return false;
     }
-    canonical_existing_ancestor(resolved).is_some_and(|dir| dir.starts_with(&real_root))
+    outside(|| canonical_existing_ancestor(resolved)).is_some_and(|dir| dir.starts_with(&real_root))
 }
 
 /// The canonical form of the nearest ancestor of `path` that exists on disk.
@@ -418,8 +431,9 @@ pub(crate) fn scratchpad_root(path: &Path) -> Option<PathBuf> {
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component);
+        // #13887: the temp-root lookup reads the disk, off the text clock.
         if component.as_os_str() == SCRATCHPAD_SEGMENT
-            && trusty_common::bin_resolve::is_under_system_temp(&prefix)
+            && super::pm_guard_bash::io_islands::is_under_system_temp(&prefix)
         {
             return Some(prefix);
         }

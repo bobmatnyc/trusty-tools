@@ -47,6 +47,7 @@ use super::pm_guard_bash::shell_write_targets;
 use super::pm_guard_deny_log::DenyContext;
 use super::pm_guard_floor::ArchitectGate;
 use super::pm_guard_refusal::refuse;
+use super::pm_guard_text_clock::outside;
 
 /// Deny-code prefix of a stale or unjudgeable replacing write.
 pub(crate) const STALE_INPUT_HASH: &str = "STALE_INPUT_HASH";
@@ -110,7 +111,7 @@ pub(crate) fn evaluate_stale_copy(
         return None;
     }
     // #13887: config reads, off the text clock.
-    match crate::commands::pm_guard_text_clock::outside(|| stale_copy_for(cwd)) {
+    match outside(|| stale_copy_for(cwd)) {
         StaleCopyState::Inert => None,
         StaleCopyState::Rejected(reason) => {
             eprintln!(
@@ -152,27 +153,27 @@ pub(crate) fn evaluate_with(
     }
     let command = tool_input?.get("command")?.as_str()?;
     // #13887: disk reads and the observed store, off the text clock.
-    let is_dir = |t: &str| crate::commands::pm_guard_text_clock::outside(|| cwd.join(t).is_dir());
+    let is_dir = |t: &str| outside(|| cwd.join(t).is_dir());
     // An unplaceable write is the write boundary's to refuse (#8730).
     let targets = shell_write_targets(command, &is_dir).ok()?;
-    crate::commands::pm_guard_text_clock::outside(|| {
-        let arts: Vec<Artifact> = targets
-            .iter()
-            .filter(|t| !t.starts_with('$') && !t.starts_with('~'))
-            .filter_map(|t| cfg.classify(t, cwd))
-            .collect();
-        for art in &arts {
-            if let Some(deny) = judge(store, art) {
-                return Some(deny);
-            }
+    // #13887: the target walk is on the clock; each classify (which resolves
+    // the path on the disk) and each store read runs outside it.
+    let arts: Vec<Artifact> = targets
+        .iter()
+        .filter(|t| !t.starts_with('$') && !t.starts_with('~'))
+        .filter_map(|t| outside(|| cfg.classify(t, cwd)))
+        .collect();
+    for art in &arts {
+        if let Some(deny) = judge(store, art) {
+            return Some(deny);
         }
-        for art in &arts {
-            if let Err(e) = store.forget(&art.abs) {
-                eprintln!("trusty-mpm: stale-copy record not dropped (#10574): {e}");
-            }
+    }
+    for art in &arts {
+        if let Err(e) = outside(|| store.forget(&art.abs)) {
+            eprintln!("trusty-mpm: stale-copy record not dropped (#10574): {e}");
         }
-        None
-    })
+    }
+    None
 }
 
 /// Record the on-disk bytes of `art` as observed; a failure is logged only,
@@ -204,7 +205,8 @@ fn judge(store: &ObservedStore, art: &Artifact) -> Option<StaleCopyDeny> {
             ),
         });
     }
-    let why = match store.freshness(&art.abs) {
+    // #13887: the freshness check reads the file and the store, off the clock.
+    let why = match outside(|| store.freshness(&art.abs)) {
         Freshness::Fresh | Freshness::Absent => return None,
         Freshness::NeverRead => "has no observed version: it was never read in this project",
         Freshness::Changed { .. } => "changed on disk since it was last read",

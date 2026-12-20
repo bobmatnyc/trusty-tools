@@ -313,6 +313,29 @@ fn a_protected_write_paused_in_any_rule_is_refused_13887() {
     assert!(allowed.is_empty(), "allowed: {allowed:#?}");
 }
 
+/// #13887: a deadline in the write boundary's text work on a target (the
+/// path parsing between its disk reads) refuses a PM's or agent's source
+/// write into a main checkout; that work ran inside a disk-read island before.
+#[test]
+fn a_protected_write_paused_in_its_placing_is_refused_13887() {
+    use crate::commands::pm_guard_write_boundary::evaluate_main_checkout_write;
+
+    let checkout = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(checkout.path().join(".git")).expect("mkdir .git");
+    let cwd = checkout.path().to_path_buf();
+    let target = cwd.join("crates/a/src/lib.rs").display().to_string();
+    let judge = move |path: &str| {
+        let input = json!({ "file_path": path, "content": "fn main() {}" });
+        evaluate_main_checkout_write("Write", Some(&input), &cwd)
+    };
+    assert!(judge(&target).is_some(), "the write is a protected one");
+    let text = paused_in(&target, &|path: &str| drop(judge(path)))
+        .expect("the target's text work takes a step");
+    assert!(text.contains("\"permissionDecision\":\"deny\""), "{text}");
+    assert!(text.contains("ran out of time"), "{text}");
+    assert!(text.contains("[policy GP-004 "), "{text}");
+}
+
 /// Past the deadline in a disk, daemon or process read: a PM or agent call
 /// runs and the Architect's is refused under GP-049, as before. So too when
 /// text was read before it, or is read in the last moment after it.
