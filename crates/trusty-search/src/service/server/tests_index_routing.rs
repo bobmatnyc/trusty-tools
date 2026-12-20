@@ -128,12 +128,19 @@ async fn semantic_stage_on_a_ready_vector_lane_is_not_refused() {
         semantic: ready_stage,
         ..Default::default()
     };
+    let state = state_with_handle("ok-idx", |_| {});
+    let ok = state.registry.get(&IndexId::new("ok-idx")).expect("ok-idx");
+    let state = state_with_handle("off-idx", |h| h.skip_vector = true);
+    let off = state
+        .registry
+        .get(&IndexId::new("off-idx"))
+        .expect("off-idx");
     assert!(
-        super::degraded::vector_lane_unavailable("ok-idx", false, &ready).is_none(),
+        super::degraded::vector_lane_unavailable("ok-idx", &ok, &ready).is_none(),
         "a Ready, enabled vector lane must serve the query"
     );
     assert!(
-        super::degraded::vector_lane_unavailable("off-idx", true, &ready).is_some(),
+        super::degraded::vector_lane_unavailable("off-idx", &off, &ready).is_some(),
         "skip_vector wins even when the stage says Ready — the lane is off by config"
     );
 }
