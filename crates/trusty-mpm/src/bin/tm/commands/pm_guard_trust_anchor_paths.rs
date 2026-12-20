@@ -151,6 +151,7 @@ pub(crate) struct Param<'a> {
 /// `a_quoted_or_braced_default_word_is_refused_13033`.
 pub(crate) fn braced_param(text: &str) -> Option<Param<'_>> {
     // #13033 fix round: bash ends `${` at the first `}`, nesting aside.
+    crate::commands::pm_guard_work_budget::spend(text.len());
     let close = text.find('}')?;
     let body = &text[..close];
     let end = body
@@ -264,6 +265,9 @@ pub(crate) fn resolve(path: &Path) -> Resolved {
 }
 
 fn resolve_hops(path: &Path, hops: usize) -> Resolved {
+    crate::commands::pm_guard_work_budget::spend(
+        crate::commands::pm_guard_work_budget::RESOLVE + path.as_os_str().len(),
+    );
     if let Ok(canonical) = std::fs::canonicalize(path) {
         return Resolved::Path(canonical);
     }

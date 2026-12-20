@@ -1450,7 +1450,11 @@ jobs:
       # fingerprint and forced a ~91s recompile — measured in #4402.)
       - name: cargo test --workspace --no-run (build phase)
         if: needs.changes.outputs.docs_only != 'true'
-        timeout-minutes: 30
+        timeout-minutes: 35 # #13742: was 30; 3 jobs ran 14.0-20.1 min; 2 jobs est. up to ~1.5x = ~30 min, so 35 still fits
+        env:
+          # #13742: runner lost under memory pressure at 4 jobs (peak 15.2 GB of 16 GB). 3 jobs still peaked
+          # at 13.2 GB (shard 8, main run 50635153773; 2760 MB available at its lowest); 2 jobs drops one more rustc (6.6-8.9 GB).
+          CARGO_BUILD_JOBS: "2"
         run: |
           # #13742: temporary measurement, remove after 14 days of main runs with no lost runner.
           # The cause of the lost runners is not proven. Every 15 s this logs memory, swap, disk,

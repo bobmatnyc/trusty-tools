@@ -441,6 +441,9 @@ fn classify_at_depth(
             worst = worst.max(inner);
             judged.insert(body.text().to_string());
         }
+        // Each `cd` compares its path with every directory seen before.
+        let path = 64 + effective_cwd.as_os_str().len();
+        crate::commands::pm_guard_work_budget::spend(path * cwds_seen.len());
         // Same `cd`-tracking shape as `evaluate_worktree_add_command_in`: a
         // deliberate, partial closing of `cd /tmp && rm -rf x` — see that
         // function's doc for the residual (shell-variable / substitution
