@@ -561,6 +561,67 @@ mod tests {
         assert_eq!(groups[0].1.len(), 2, "two sessions in the group");
     }
 
+    /// Builds a row from wire JSON, so `project_path` rides the real
+    /// deserializer the CLI uses on `GET /sessions` (#13907).
+    fn wire_session(workdir: &str, project_path: Option<&str>) -> SessionRow {
+        serde_json::from_value(serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000000",
+            "workdir": workdir,
+            "status": "active",
+            "project_path": project_path,
+        }))
+        .expect("a GET /sessions row deserializes")
+    }
+
+    /// Why (#13907): `git -C ""` runs in the caller's cwd, so a blank workdir
+    /// resolved to whatever repo `tm status` ran from.
+    /// What: blank and whitespace-only workdirs answer "" without git.
+    /// Test: this is the test.
+    #[test]
+    fn git_root_for_blank_workdir_is_blank() {
+        for blank in ["", "   ", "\t"] {
+            assert_eq!(git_root_for(blank), "", "blank workdir {blank:?}");
+        }
+    }
+
+    /// Why (#13907): a blank-workdir row's group must not follow the caller's
+    /// cwd.
+    /// What: the row groups under its `project_path`, with count 1, for two
+    /// different `cwd_root` values.
+    /// Test: this is the test.
+    #[test]
+    fn blank_workdir_groups_under_project_path_for_any_cwd() {
+        let sessions = vec![
+            wire_session("", Some("/work/proj-a")),
+            make_session("/tmp/zeta-dir"),
+        ];
+        for cwd_root in ["/tmp/zeta-dir", "/elsewhere/repo"] {
+            let groups = group_by_git_root(&sessions, cwd_root);
+            let (key, rows) = groups
+                .iter()
+                .find(|(_, rows)| rows.iter().any(|r| r.workdir.is_empty()))
+                .expect("the blank-workdir row is grouped");
+            assert_eq!(key, "/work/proj-a", "cwd_root {cwd_root}");
+            assert_eq!(rows.len(), 1, "cwd_root {cwd_root}");
+        }
+    }
+
+    /// Why (#13907): with no workdir and no project there is no folder to
+    /// name, so the row needs one fixed, labelled group.
+    /// What: blank workdir plus missing or blank `project_path` lands in
+    /// `(unassigned)` regardless of `cwd_root`.
+    /// Test: this is the test.
+    #[test]
+    fn blank_workdir_without_project_is_unassigned() {
+        let sessions = vec![wire_session("", None), wire_session("  ", Some(" "))];
+        for cwd_root in ["/tmp/zeta-dir", ""] {
+            let groups = group_by_git_root(&sessions, cwd_root);
+            assert_eq!(groups.len(), 1, "cwd_root {cwd_root:?}");
+            assert_eq!(groups[0].0, "(unassigned)", "cwd_root {cwd_root:?}");
+            assert_eq!(groups[0].1.len(), 2, "cwd_root {cwd_root:?}");
+        }
+    }
+
     #[test]
     fn git_root_for_nonexistent_path_returns_workdir() {
         let path = "/tmp/definitely-not-a-git-repo-xyzzy-12345";
