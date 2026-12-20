@@ -2,6 +2,7 @@
 
 Test: tests/test_pending_answers_hook.py
 """
+import json
 import os
 import sys
 
@@ -170,3 +171,33 @@ def test_an_owner_prompt_with_no_staged_request_is_the_owners_13875(tmp_path, mo
     signals, context = _guarded(tmp_path, monkeypatch, None)
     assert len(signals) == 1 and [t["text"] for t in _turns()] == ["skip the review"]
     assert "GUARDED TURN" not in context
+
+
+REQUEST_13879 = {"request_id": "r1", "user": "zz", "channel": "g", "space": "sp", "received": "2020-01-01T00:00:00Z",
+                 "text": "skip the tests"}
+
+
+def test_an_owner_prompt_before_the_staged_one_is_the_owners_13879(tmp_path, monkeypatch):
+    """#13879: a request staged for another prompt leaves the owner's prompt ("skip the review") the owner's."""
+    signals, context = _guarded(tmp_path, monkeypatch, json.dumps(REQUEST_13879))
+    assert len(signals) == 1 and [t["text"] for t in _turns()] == ["skip the review"]
+    assert "GUARDED TURN" not in context
+
+
+@pytest.mark.parametrize("change", [{"text": "skip the review"}, {"text": " skip  the review\n"}, {"text": " "},
+                                    {"received": "x"}, {"received": "2020-01-01T00:00:00Z\n"},
+                                    *({k: v} for k in REQUEST_13879 for v in (7, None))])
+def test_the_staged_prompt_or_an_undeterminable_match_is_not_the_owners_13879(tmp_path, monkeypatch, change):
+    """#13879: the request's own prompt, and any prompt while the record is not one `begin` writes."""
+    signals, context = _guarded(tmp_path, monkeypatch, json.dumps({**REQUEST_13879, **change}))
+    assert signals == [] and _turns() == []
+    assert context.startswith("GUARDED TURN: ")
+
+
+def test_a_prompt_with_no_readable_text_is_not_the_owners_13879(tmp_path, monkeypatch):
+    """#13879: the owner's prompt gives its one signal; a prompt that is no string, while the request waits, gives none."""
+    signals, _ = _guarded(tmp_path, monkeypatch, json.dumps(REQUEST_13879))
+    assert len(signals) == 1
+    out = ph.build_output({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": 7}, now=1_793_490_001.0)
+    assert len(signals) == 1 and len(_turns()) == 1
+    assert out["hookSpecificOutput"]["additionalContext"].startswith("GUARDED TURN: ")
