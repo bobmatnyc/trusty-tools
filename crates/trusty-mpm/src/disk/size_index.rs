@@ -125,9 +125,12 @@ pub const DEFAULT_WALK_BUDGET: Duration = Duration::from_secs(30);
 /// `node_modules/`). Sealing such a subtree keeps one node for it instead of
 /// one per directory, so the index grows with the number of those subtrees.
 /// What: a sealed node is revalidated on its OWN mtime and the node backstop
-/// only; a change confined to a directory inside it shows up within
-/// [`DEFAULT_NODE_MAX_AGE`] — the same staleness bound an in-place file growth
-/// already has. 512 keeps a re-read of a dirty sealed subtree small.
+/// only. A file or directory created or deleted inside a sealed subtree, below
+/// its top directory, therefore shows up only within the 15-minute
+/// [`DEFAULT_NODE_MAX_AGE`] re-read bound. That is wider than before sealing,
+/// when such a change showed up on the next per-root refresh, within the
+/// 60-second [`DEFAULT_MAX_AGE`]. 512 keeps a re-read of a dirty sealed
+/// subtree small.
 pub const DEFAULT_SEAL_MAX_DIRS: usize = 512;
 
 /// Directories opened between two clock reads during a refresh.
@@ -609,6 +612,13 @@ impl DirSizeIndex {
             };
             self.stats.directories_read += 1;
             let listing = sum_entries(entries, deadline);
+            // #13915: a cut listing keeps the cached children it did not reach
+            // linked, so a later prune can still find their subtrees.
+            let children = if listing.cut {
+                self.keep_unreached_children(&dir, listing.children)
+            } else {
+                listing.children
+            };
             let previous = self.nodes.insert(
                 dir.clone(),
                 DirNode {
@@ -616,7 +626,7 @@ impl DirSizeIndex {
                     // next time rather than reused as this directory's whole.
                     mtime: if listing.cut { None } else { mtime },
                     own_bytes: listing.own_bytes,
-                    children: listing.children,
+                    children,
                     read_at: Instant::now(),
                     sealed_dirs: 0,
                 },
@@ -769,6 +779,33 @@ impl DirSizeIndex {
         for child in children {
             self.prune_subtree(&child);
         }
+    }
+
+    /// `reached` plus every child `dir`'s cached node links that `reached`
+    /// lacks.
+    ///
+    /// Why: a cut listing proves nothing about the children it did not reach.
+    /// Dropping them from `dir`'s node unlinked their cached subtrees, so
+    /// [`prune_subtree`](Self::prune_subtree) could never remove them after a
+    /// deletion and they stayed for the daemon's lifetime.
+    /// What: the walk stops at the cut, so a kept child is never visited; it
+    /// folds in as zero and marks `dir` incomplete, which leaves the total and
+    /// sealing as they were. The next whole listing prunes what is gone.
+    /// Test: `a_cut_re_read_keeps_unreached_children_reachable_for_pruning`.
+    // #13915: keep unreached children linked so deleted subtrees stay prunable.
+    fn keep_unreached_children(&self, dir: &Path, mut reached: Vec<PathBuf>) -> Vec<PathBuf> {
+        let Some(node) = self.nodes.get(dir) else {
+            return reached;
+        };
+        let seen: HashSet<&PathBuf> = reached.iter().collect();
+        let missing: Vec<PathBuf> = node
+            .children
+            .iter()
+            .filter(|child| !seen.contains(child))
+            .cloned()
+            .collect();
+        reached.extend(missing);
+        reached
     }
 
     /// Drop the subtrees of `previous` children that `dir`'s node no longer
