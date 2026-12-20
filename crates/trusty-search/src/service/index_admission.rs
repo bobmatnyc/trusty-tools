@@ -182,7 +182,8 @@ pub(crate) fn walk(handle: &IndexHandle) -> walker::WalkResult {
 /// `exclude_globs`. `unreadable` counts those last two kinds only.
 /// Test: `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`,
 /// `an_incremental_reindex_with_a_locked_include_parent_prunes_nothing`,
-/// `an_incremental_zero_file_walk_ignores_an_unreadable_excluded_subdirectory`.
+/// `an_incremental_zero_file_walk_ignores_an_unreadable_excluded_subdirectory`,
+/// `an_unresolved_symlinked_include_path_keeps_its_files`.
 pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathBuf>) {
     let missing: Vec<PathBuf> = handle
         .additional_roots
@@ -208,7 +209,9 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
             // #13873 (case g): a locked parent or a failing mount may hide files.
             RootResolution::Unresolved(err) if err.kind() != std::io::ErrorKind::NotFound => {
                 unreadable += 1;
-                unread.push(on_real_root(handle, &r.raw));
+                // #13873: where the path points, links resolved as far as they
+                // read, so a `pkg -> vendor/pkg` include keeps `vendor/pkg/`.
+                unread.push(crate::service::include_target::readable_target(&r.raw));
                 None
             }
             _ => None,
@@ -263,18 +266,6 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         unsupported_ext,
     };
     (walked, missing)
-}
-
-/// #13873: an include path re-based onto the primary root's real path, the
-/// form a stored key resolves to; unchanged when either side cannot be mapped.
-fn on_real_root(handle: &IndexHandle, raw: &Path) -> PathBuf {
-    match (
-        handle.root_path.canonicalize(),
-        raw.strip_prefix(&handle.root_path),
-    ) {
-        (Ok(real), Ok(rel)) => real.join(rel),
-        _ => raw.to_path_buf(),
-    }
 }
 
 /// #13873: whether `exclude_globs` drop the directory `dir`.

@@ -26,6 +26,8 @@ pub mod grep;
 // #7674: glob normalization, matching and the zero-match diagnostic for `/grep`.
 pub mod grep_glob;
 pub(crate) mod index_admission;
+// #13873: where an unresolved include path points, for the prune.
+pub(crate) mod include_target;
 pub mod index_budget;
 // #10738: the persisted `(instance_id, generation)` index identity.
 pub mod index_identity;
