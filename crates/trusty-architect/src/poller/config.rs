@@ -358,6 +358,12 @@ impl Config {
         self.out_dir().join("script-clocks.json")
     }
 
+    /// `<inbox>/script-runs`: each timed script's last exit status and stderr
+    /// (#13847).
+    pub fn script_runs(&self) -> PathBuf {
+        self.out_dir().join("script-runs")
+    }
+
     /// The state file a run reads: [`Config::dry_run_state`] in a dry run
     /// that names one, else [`Config::state`].
     pub fn state_read(&self, dry_run: bool) -> PathBuf {

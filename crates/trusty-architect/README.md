@@ -929,6 +929,24 @@ rules. The poller starts `runtime_selftest.py` and reads its state file
 sends to its Haiku gate wake in the port, as they do in a Python dry run, so
 those wakes can differ from live (MB1595).
 
+The five timed scripts (`task_ingest.py`, `task_progress.py`,
+`il_dashboard_sync.py`, `track_gh.py`, `runtime_selftest.py`) run detached.
+Each leaves `inbox/script-runs/<script>.status` (`<start> <exit code>`) and
+`<script>.stderr` (the last 64 KiB of the last run that failed or wrote to
+stderr; owner-only, it may hold message text). These alerts of kind
+`script_clocks` name the script and not its output (#13834, #13847):
+
+| Fingerprint | Raised after | Cleared by |
+|---|---|---|
+| `start:<script>` | 3 failed starts in a row | a start |
+| `exit:<script>` | 3 non-zero exits in a row | a run that exits 0 |
+| `silent:<script>` | 10 starts with no exit status | any exit status |
+| `stale:runtime selftest` | 4 selftest starts that left `selftest-state.json` unchanged | a new state |
+
+Exit 1 of `runtime_selftest.py` means a check failed, which `selftest_fail`
+reports. `task_ingest.py --sweep` and `task_progress.py` exit 0 on most of
+their own errors: only their stderr file shows those.
+
 Each shadow record in `inbox/shadow-wakes.jsonl` carries `band_load15`
 (`<load15>/<cores>`, one decimal as the band display prints it) when its
 cycle raised a `band` row, so a later window can prove band rows.
