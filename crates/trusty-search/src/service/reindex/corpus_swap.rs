@@ -36,7 +36,7 @@ mod adopt;
 // #10738: parks a test inside the detach windows below.
 #[cfg(test)]
 #[path = "corpus_swap_detach_hook.rs"]
-pub(super) mod detach_hook;
+pub(in crate::service) mod detach_hook;
 
 /// Resolve this run's staging corpus path for this index, or `None` when it
 /// cannot be resolved.

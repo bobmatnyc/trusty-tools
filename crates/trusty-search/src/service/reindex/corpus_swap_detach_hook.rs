@@ -25,6 +25,11 @@ pub(crate) enum Window {
     /// #11087: `commit_parsed_and_finalize`, after the pre-commit delete and
     /// before the insert.
     BatchCommit,
+    /// #13888: the watcher rescan, after a batch commit's indexer guard ends.
+    RescanCommit,
+    /// #13888: the watcher rescan, after it loads the persisted hashes and
+    /// before it puts them in the cache.
+    RescanWarm,
 }
 
 struct Park {
@@ -63,8 +68,8 @@ pub(crate) fn park(index_id: &str, window: Window) -> Parked {
 }
 
 /// Park here when a test registered `window` for `index_id`.
-// #11087: reindex-wide, so the batch commit can park too.
-pub(in crate::service::reindex) async fn at(index_id: &str, window: Window) {
+// #11087: the batch commit parks here too; #13888: so does the rescan.
+pub(in crate::service) async fn at(index_id: &str, window: Window) {
     let park = parks()
         .lock()
         .unwrap_or_else(|e| e.into_inner())

@@ -393,3 +393,108 @@ async fn loading_the_cache_drops_a_hash_the_corpus_does_not_hold() {
     assert_eq!(loaded, 1);
     assert_eq!(keys, vec![PathBuf::from("a.rs")]);
 }
+
+/// One rescan of `root`, as the watch loop runs it.
+async fn rescan(
+    handle: &Arc<IndexHandle>,
+    root: &Path,
+) -> Result<crate::service::watch_rescan::RescanStats, crate::service::watch_rescan::RescanError> {
+    crate::service::watch_rescan::reconcile_after_rescan(
+        &handle.id,
+        root,
+        root,
+        &handle.indexer,
+        &crate::service::indexed_files::IndexedFiles::new(),
+    )
+    .await
+}
+
+/// Park a rescan in `window` and roll the staged run back from there.
+///
+/// With the indexer lock free the rollback completes inside the window. With
+/// the rescan holding the lock it queues behind the rescan, which is then
+/// released. Either way both have ended on return.
+async fn roll_back_during_a_rescan(
+    handle: &Arc<IndexHandle>,
+    root: &Path,
+    tmp: &Path,
+    window: Window,
+) {
+    let Parked { reached, release } = detach_hook::park(&handle.id.0, window);
+    let (task_handle, task_root) = (handle.clone(), root.to_path_buf());
+    let pass = tokio::spawn(async move { rescan(&task_handle, &task_root).await });
+    tokio::time::timeout(std::time::Duration::from_secs(60), reached)
+        .await
+        .expect("the rescan reaches the window")
+        .expect("the park stays registered");
+    let lock_is_free = handle.indexer.try_write().is_ok();
+    let reason = rollback();
+    let aborted = resolve(handle, tmp, &reason, false);
+    if lock_is_free {
+        aborted.await;
+        release.send(()).expect("the rescan is still parked");
+    } else {
+        tokio::join!(aborted, async {
+            release.send(()).expect("the rescan is still parked");
+        });
+    }
+    // A pass that meets the detached corpus is refused; that is no defect.
+    let _ = pass.await.expect("rescan task");
+}
+
+/// Assert every cached hash names a file the attached corpus holds, and that
+/// the next rescan indexes [`PUSHED`].
+async fn assert_no_stale_hash(handle: &Arc<IndexHandle>, root: &Path) {
+    let cached: Vec<String> = hashes_for(&handle.id)
+        .iter()
+        .map(|e| e.key().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        missing(handle, &cached).await,
+        Vec::<String>::new(),
+        "every cached hash names chunks the attached corpus holds"
+    );
+    write_pushed(root);
+    let stats = rescan(handle, root).await.expect("next rescan");
+    assert!(
+        corpus_holds(handle, PUSHED).await,
+        "the next rescan indexes the file: {stats:?}"
+    );
+}
+
+/// Why: the rescan committed a batch into staging, let the indexer lock go,
+/// and recorded the hashes afterwards. A rollback in between cleared the cache
+/// first, so the hashes named discarded chunks and later rescans skipped them.
+/// What: park the rescan after its batch commit, roll back, release it.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel]
+async fn a_rollback_after_a_rescan_batch_leaves_no_stale_hash() {
+    let (dir, _registry, handle, _state) = registered("rollback-rescan-batch-13888").await;
+    let tmp = begin(&handle, false).await;
+    write_pushed(dir.path());
+
+    roll_back_during_a_rescan(&handle, dir.path(), &tmp, Window::RescanCommit).await;
+
+    assert_no_stale_hash(&handle, dir.path()).await;
+}
+
+/// Why: a rescan that finds the cache empty fills it from the attached
+/// corpus. With staging attached, a rollback between the load and the insert
+/// left the discarded rows in the cache.
+/// What: put during a staged run, empty the cache, park the rescan after its
+/// load, roll back, release it.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel]
+async fn a_rollback_while_a_rescan_warms_the_cache_leaves_no_stale_hash() {
+    let id = "rollback-rescan-warm-13888";
+    let (dir, _registry, handle, state) = registered(id).await;
+    let tmp = begin(&handle, false).await;
+    put_generation(&state, id).await;
+    hashes_for(&handle.id).clear();
+
+    roll_back_during_a_rescan(&handle, dir.path(), &tmp, Window::RescanWarm).await;
+
+    assert_no_stale_hash(&handle, dir.path()).await;
+}
