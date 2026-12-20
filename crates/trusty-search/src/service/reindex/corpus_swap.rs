@@ -711,6 +711,7 @@ async fn rename_staging_over_live(
 /// attached, so the index is quarantined (#7920).
 /// Test: `incremental_reindex_carryover_failure_aborts`,
 /// `a_rescan_after_a_rollback_indexes_the_discarded_put`,
+/// `a_rollback_after_a_rescan_batch_leaves_no_stale_hash`,
 /// `shutdown_flush_after_failed_reattach_leaves_chunks_json_byte_identical`.
 pub(super) async fn abort_staged_corpus_swap(
     handle: &IndexHandle,
@@ -722,9 +723,12 @@ pub(super) async fn abort_staged_corpus_swap(
     let layout = {
         let mut indexer = handle.indexer.write().await;
         let _ = indexer.take_corpus_store();
-        // #13888: the cached hashes name chunks only staging held. Cleared with
-        // the detach, before any step that can fail; later writes are refused
-        // until a corpus is attached again.
+        // #13888: the cached hashes may name chunks only staging held. Cleared
+        // with the detach, before any step that can fail. A put and a rescan
+        // record a hash under the read guard of its commit (or corpus load),
+        // so either it is in the cache by now, or that commit comes after this
+        // and is refused until a corpus is attached. The insert itself is never
+        // refused. The run's own batches record before the run rolls back.
         super::hash::hashes_for(index_id).clear();
         indexer.storage_layout()
     };

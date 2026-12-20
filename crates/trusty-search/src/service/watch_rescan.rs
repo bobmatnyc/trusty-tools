@@ -444,6 +444,13 @@ pub(crate) async fn reconcile_with_policy(
             for (key, rel) in recorded {
                 committed.push((key, idx.file_chunk_ids(&rel).await.map_err(index_err)?));
             }
+            // #6570: recorded only after the batch committed, so a failed batch
+            // cannot leave a hash claiming content the index does not hold.
+            // #13888: and before `idx` is released, so a rollback that discards
+            // the batch runs later and clears these hashes too.
+            for (key, fingerprint) in fingerprints {
+                hashes.insert(key, fingerprint);
+            }
             (added, committed)
         };
         #[cfg(test)]
@@ -456,11 +463,6 @@ pub(crate) async fn reconcile_with_policy(
         stats.chunks_indexed += added;
         for (key, ids) in committed {
             indexed_files.record(key, ids).await;
-        }
-        // #6570: recorded only after the batch committed, so a failed batch
-        // cannot leave a hash claiming content the index does not hold.
-        for (key, fingerprint) in fingerprints {
-            hashes.insert(key, fingerprint);
         }
     }
 
@@ -518,7 +520,8 @@ pub(crate) async fn reconcile_with_policy(
 /// and is correct — the cache is an optimisation whose miss penalty is the old
 /// behaviour.
 ///
-/// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`.
+/// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`,
+/// `a_rollback_while_a_rescan_warms_the_cache_leaves_no_stale_hash`.
 async fn warm_hashes_from_corpus(
     index_id: &IndexId,
     indexer: &Arc<RwLock<CodeIndexer>>,
@@ -527,7 +530,10 @@ async fn warm_hashes_from_corpus(
     if !hashes.is_empty() {
         return;
     }
-    let Some(corpus) = indexer.read().await.corpus_store() else {
+    // #13888: held until the hashes are in the cache, so a rollback cannot
+    // discard this corpus between the load and the inserts.
+    let idx = indexer.read().await;
+    let Some(corpus) = idx.corpus_store() else {
         return;
     };
     let loaded = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
