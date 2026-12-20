@@ -272,15 +272,28 @@ fn glob_operand_reason(operands: &[&str], home: &Path, cwd: &Cwd) -> Option<Stri
 /// with the substitution's delimiters trimmed, is at or above a store.
 ///
 /// What: only [`Reach::Store`] refuses here; the words are the inner
-/// command's, so an unresolved one is not known to be a path.
-/// Test: `refuses_a_command_substitution_feeding_a_reader_13599`.
+/// command's, so an unresolved one is not known to be a path. An earlier `cd`
+/// to or above a store refuses too.
+/// Test: `refuses_a_command_substitution_feeding_a_reader_13599`,
+/// `refuses_a_command_substitution_after_a_cd_to_a_store_13599`,
+/// `refuses_a_quoted_command_substitution_feeding_a_reader_13599`.
 fn substituted_store_reason(operands: &[&str], home: &Path, cwd: &Cwd) -> Option<String> {
+    let how = "a command substitution";
+    // #13599: `cd ~/.aws && cat $(ls)` reads the directory the `cd` moved to.
+    if cwd.moved
+        && let Some(store) = cwd.path.as_deref().and_then(|dir| store_under(dir, home))
+    {
+        return Some(deny_reason(".", &store, home, how));
+    }
     operands.iter().find_map(|word| {
-        let inner = word
-            .trim_start_matches(['$', '<', '>', '(', '`'])
-            .trim_end_matches([')', '`']);
-        let store = store_under(&resolve(inner, home, cwd.path.as_deref())?, home)?;
-        Some(deny_reason(word, &store, home, "a command substitution"))
+        // #13599: a double-quoted substitution is one word; check each inner word.
+        word.split_whitespace().find_map(|part| {
+            let inner = part
+                .trim_start_matches(['$', '<', '>', '(', '`'])
+                .trim_end_matches([')', '`']);
+            let store = store_under(&resolve(inner, home, cwd.path.as_deref())?, home)?;
+            Some(deny_reason(word, &store, home, how))
+        })
     })
 }
 
