@@ -267,6 +267,83 @@ async fn launch_session_in_a_sandbox_leaves_the_live_config_dir_byte_identical_1
     );
 }
 
+/// Every file under `dir`, with its bytes (#13351).
+fn tree_bytes_13351(
+    dir: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        for path in std::fs::read_dir(&cur)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+        {
+            if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                stack.push(path);
+            } else {
+                out.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// #13351: a sandboxed TUI `/launch` takes its home from the sandbox, so the
+/// live claude-config dir nested under the real home (as in production) is
+/// byte-identical afterwards — agents, skills, `settings.json`, `.claude.json`.
+///
+/// What: the pinned home stands in for the process home and holds the live
+/// `<home>/.trusty-tools/trusty-mpm/claude-config`, also pinned as the config
+/// dir. Red before #13351 PR 2: `launch_session` built `FrameworkPaths` from
+/// that home, so prep deployed the bundled agents and skills into the live
+/// `agents/` and `skills/`, and nothing landed under `<sandbox>/home`.
+/// Test: itself.
+#[tokio::test]
+async fn a_sandboxed_launch_deploys_nothing_under_the_real_home_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let bin_dir = tempfile::tempdir().unwrap();
+    let tmux = bin_dir.path().join("fake-tmux");
+    // See #10248
+    trusty_common::exec_stub::write_executable(&tmux, "#!/bin/sh\nexit 1\n").unwrap();
+    let home = crate::test_support::hermetic_temp_dir();
+    let live = crate::core::trusty_tools_config::managed_claude_config_dir_at(home.path());
+    for sub in ["agents", "skills/operator-skill"] {
+        std::fs::create_dir_all(live.join(sub)).unwrap();
+    }
+    std::fs::write(live.join("agents/operator-agent.md"), "operator agent\n").unwrap();
+    std::fs::write(
+        live.join("skills/operator-skill/SKILL.md"),
+        "operator skill\n",
+    )
+    .unwrap();
+    std::fs::write(live.join("settings.json"), "{\n  \"model\": \"opus\"\n}\n").unwrap();
+    std::fs::write(live.join(".claude.json"), "{}\n").unwrap();
+    let before = tree_bytes_13351(&live);
+    let sandbox = crate::test_support::hermetic_temp_dir();
+    let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
+    let project = crate::test_support::hermetic_temp_dir();
+    let workdir = project.path().to_string_lossy().into_owned();
+    let url = spawn_launch_stub_12048().await;
+    let client = DaemonClient::new(url)
+        .with_home(home.path())
+        .with_claude_config_dir(&live)
+        .with_sandbox_scope(SandboxScope::Root(sandbox.clone()));
+
+    let result = crate::core::tmux::with_tmux_binary(tmux, client.launch_session(&workdir));
+    assert!(result.await.is_err(), "the fake tmux ends this launch");
+    assert_eq!(
+        tree_bytes_13351(&live),
+        before,
+        "the live claude-config dir changed"
+    );
+    assert!(
+        sandbox.join("home").join(".trusty-mpm").exists(),
+        "prep ran under the sandbox home"
+    );
+}
+
 /// A stub daemon answering the launch's `/health`, name-rule and register calls.
 async fn spawn_launch_stub_12048() -> String {
     use std::future::IntoFuture as _;
