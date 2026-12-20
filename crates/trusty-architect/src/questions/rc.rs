@@ -20,7 +20,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{QuestionsError, TmuxCli, run_command};
+use super::{QuestionsError, TmuxCli, run_command, tmux_session_name};
 use crate::clock::Clock;
 use crate::dashboard::store::py::{Options as StoreOptions, PyStore};
 use crate::pyjson_load::PyValue;
@@ -103,9 +103,12 @@ impl<'a> Options<'a> {
         })
     }
 
-    /// `SESSION`: `ARCH_Q_SESSION` when set (even empty), else the default.
+    /// `SESSION`: `ARCH_Q_SESSION` when set (even empty), else the default,
+    /// with `:` and `.` as `_`.
     pub fn session(&self) -> String {
-        (self.env)("ARCH_Q_SESSION").unwrap_or_else(|| DEFAULT_SESSION.into())
+        let raw = (self.env)("ARCH_Q_SESSION").unwrap_or_else(|| DEFAULT_SESSION.into());
+        // #13643: the name the session is created under, for tmux and the rc scripts.
+        tmux_session_name(&raw)
     }
 
     /// `QUEUE`: `ARCH_Q_QUEUE` when set, else `<root>/inbox/interactive-queue.txt`.

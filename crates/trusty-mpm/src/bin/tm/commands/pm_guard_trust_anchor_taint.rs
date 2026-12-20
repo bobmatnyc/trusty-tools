@@ -83,11 +83,13 @@ impl TaintAnchor {
 /// The deny for a call that writes into a live taint directory, for every
 /// session; `None` when no taint is live or the call misses it.
 ///
+/// What: #13033: `writes` is asked only while a taint is live.
 /// Test: `anchor_denies_rm_of_taint_file`, `anchor_denies_write_and_mv_of_taint_dir`,
 /// `anchor_denies_truncate_of_taint_file`, `the_architect_cannot_write_a_live_taint`,
-/// `the_architect_cannot_write_a_variable_after_cd_into_a_live_taint_12419`.
+/// `the_architect_cannot_write_a_variable_after_cd_into_a_live_taint_12419`,
+/// `a_live_taint_denies_an_unread_destination_to_every_session_13033`.
 pub(super) fn taint_verdict(
-    writes: &Result<Vec<AnchorWrite>, UnplaceableWrite>,
+    writes: impl FnOnce() -> Result<Vec<AnchorWrite>, UnplaceableWrite>,
     cwd: Option<&Path>,
     home: Option<&Path>,
 ) -> Option<String> {
@@ -96,17 +98,19 @@ pub(super) fn taint_verdict(
     if !anchor.live {
         return None;
     }
-    let writes = match writes {
+    let writes = match writes() {
         Ok(writes) => writes,
         Err(what) => return Some(taint_reason(what)),
     };
     let mut anchors = Anchors::bare(true);
+    // #13033: only a plain variable is a variable to this rule.
+    anchors.plain_only = true;
     let mut paths = Vec::new();
     anchor.extend(&mut anchors.guarded, &mut anchors.fence, &mut paths);
     anchors.names = component_names(&paths);
     // #12419: a bare variable or glob after `cd` into the taint dir lands in it.
-    anchors.anchored_work_dir = anchors.work_dir_is_anchor(writes, cwd, home);
-    super::judge_writes(&anchors, writes, cwd, home).map(|_| taint_reason("this write"))
+    anchors.anchored_work_dir = anchors.work_dir_is_anchor(&writes, cwd, home);
+    super::judge_writes(&anchors, &writes, cwd, home).map(|_| taint_reason("this write"))
 }
 
 /// The deny text for a write that could reach the taint directory.

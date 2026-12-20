@@ -13,6 +13,7 @@
 //! exit, timeout-kill, cwd honoring, stdout/stderr truncation, registry
 //! registration, and dispatch.
 
+mod sandbox;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +27,9 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::tools::traits::{ServiceTier, ToolExecutor, ToolResult};
+
+use sandbox::Sandbox;
+pub use sandbox::{SandboxError, SandboxedBashTool};
 
 /// Maximum bytes captured from stdout or stderr before truncation.
 pub(crate) const MAX_OUTPUT_BYTES: usize = 100 * 1024; // 100 KB
@@ -145,6 +149,19 @@ impl ToolExecutor for BashTool {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
+        self.run(args, None).await
+    }
+}
+
+impl BashTool {
+    /// Runs one call, confined when `sandbox` is given.
+    ///
+    /// Why: #13775: one body keeps the timeout, group kill and output capture
+    /// the same for the plain and the confined tool.
+    /// What: `None` runs `sh -c` as the user. With a sandbox, a command that
+    /// cannot be confined is refused before anything is spawned.
+    /// Test: `bash::tests`, `bash::sandbox::tests`.
+    async fn run(&self, args: Value, sandbox: Option<&Sandbox>) -> ToolResult {
         // ── Parse arguments ────────────────────────────────────────────────
         let Some(command) = args.get("command").and_then(Value::as_str) else {
             return ToolResult::err("bash: missing required 'command' parameter");
@@ -160,8 +177,19 @@ impl ToolExecutor for BashTool {
         let call_timeout = Duration::from_secs(timeout_secs);
 
         // ── Build the subprocess ───────────────────────────────────────────
-        let mut cmd = Command::new("sh");
-        cmd.arg("-c").arg(command);
+        let mut cmd = match sandbox {
+            None => {
+                let mut sh = Command::new("sh");
+                sh.arg("-c").arg(command);
+                sh
+            }
+            Some(sandbox) => match sandbox.shell_command(command).await {
+                Ok(confined) => confined,
+                Err(e) => {
+                    return ToolResult::err(format!("bash: command refused, not sandboxed: {e}"));
+                }
+            },
+        };
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
         cmd.stdin(std::process::Stdio::null());
@@ -191,6 +219,12 @@ impl ToolExecutor for BashTool {
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
+            // #13775: a sandbox set up in the child reports its failure here.
+            Err(e) if sandbox.is_some() => {
+                return ToolResult::err(format!(
+                    "bash: command refused, cannot start it sandboxed: {e}"
+                ));
+            }
             Err(e) => {
                 return ToolResult::err(format!("bash: failed to spawn command: {e}"));
             }

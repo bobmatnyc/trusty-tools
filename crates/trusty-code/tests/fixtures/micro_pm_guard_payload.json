@@ -1,0 +1,10 @@
+{
+  "agent_id": "{{AGENT_ID}}",
+  "agent_type": "worker",
+  "cwd": "{{PROJECT}}",
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "default",
+  "session_id": "{{SESSION}}",
+  "tool_input": { "command": "{{COMMAND}}" },
+  "tool_name": "Bash"
+}

@@ -50,15 +50,17 @@ pub const BUNDLE_KEYWORDS: &[&str] = &["agents", "core"];
 ///
 /// What: `core` is every `up::manifest` member in [`BootStage::Core`] — today
 /// `trusty-memory`, `trusty-search`. `agents` is every [`stable_set`] member
-/// with `required: true` — today `trusty-search`, `trusty-memory`,
-/// `trusty-review`, `trusty-mpm`, the set whose closure is the agent
-/// orchestrator plus the daemons it and the review gate need. Returns `None`
+/// with `required: true` that is not on request — today `trusty-search`,
+/// `trusty-memory`, `trusty-mpm`, the agent orchestrator plus the daemons it
+/// needs (#13770: trusty-review is installed only when named). Returns `None`
 /// for any name that is not a keyword, which is how [`expand_bundles`] tells a
 /// keyword from a member name. The returned names are NOT closed over the
 /// dependency graph — `select_members_transitive` does that.
 ///
 /// Test: `tests::core_is_the_boot_stage_core_members`,
-/// `tests::agents_is_the_required_members`, `tests::unknown_keyword_is_none`.
+/// `tests::agents_is_the_required_members`,
+/// `tests::agents_never_names_an_opt_in_member_13770`,
+/// `tests::unknown_keyword_is_none`.
 pub fn bundle_members(keyword: &str) -> Option<Vec<String>> {
     match keyword {
         "core" => Some(
@@ -70,7 +72,8 @@ pub fn bundle_members(keyword: &str) -> Option<Vec<String>> {
         "agents" => Some(
             stable_set()
                 .into_iter()
-                .filter(|m| m.required)
+                // #13770: an on-request member joins only when named.
+                .filter(|m| m.required && !m.is_opt_in())
                 .map(|m| m.crate_name)
                 .collect(),
         ),
@@ -146,19 +149,29 @@ mod tests {
 
     /// Why: `agents` is derived from `stable_set`'s `required` flag, so the
     /// pin doubles as a guard on that classification changing unnoticed.
-    /// What: Pins the derived membership in stable-set order.
+    /// What: Pins the derived membership in stable-set order. #13770:
+    /// trusty-review left it; it is installed only when named.
     /// Test: This is the test.
     #[test]
     fn agents_is_the_required_members() {
         assert_eq!(
             bundle_members("agents"),
-            Some(owned(&[
-                "trusty-search",
-                "trusty-memory",
-                "trusty-review",
-                "trusty-mpm",
-            ]))
+            Some(owned(&["trusty-search", "trusty-memory", "trusty-mpm"]))
         );
+    }
+
+    /// Why (#13770): `tctl install agents` fetched trusty-review on a host
+    /// that never asked for it.
+    /// What: the keyword's transitive selection holds no opt-in member.
+    /// Test: This is the test.
+    #[test]
+    fn agents_never_names_an_opt_in_member_13770() {
+        let names = expand_bundles(&owned(&["agents"]));
+        let sel = crate::commands::stable_set::select_members_transitive(&names);
+        assert!(sel.unknown.is_empty(), "{sel:?}");
+        let picked: Vec<&str> = sel.members.iter().map(|m| m.crate_name.as_str()).collect();
+        assert!(!picked.contains(&"trusty-review"), "{picked:?}");
+        assert!(sel.members.iter().all(|m| !m.is_opt_in()), "{picked:?}");
     }
 
     /// Why: A member name must NOT be treated as a keyword, or expansion would

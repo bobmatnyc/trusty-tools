@@ -51,7 +51,7 @@ use super::deployment_record::{finish, Finisher, Placement};
 use super::progress_ui::{is_tty, narrator, prompt_yes_no};
 use super::runtime::with_runtime;
 use super::shadow_check;
-use super::stable_set::select_members;
+use super::stable_set::{default_scope, select_members};
 use super::update_engine::{
     check_candidates, decide_apply, ApplyDecision, ApplyInputs, CheckOutcome, LookupFailure,
     UpdateCandidate, EXIT_SKIPPED_UNPUBLISHED,
@@ -298,6 +298,10 @@ pub fn run(
     }
 
     let (mut selected, unknown) = select_members(members);
+    // #13770: a bare run skips an absent opt-in member; a named one keeps it.
+    if members.is_empty() {
+        selected = default_scope(selected);
+    }
     if !unknown.is_empty() {
         let msg = format!("unknown member(s): {}", unknown.join(", "));
         if json {

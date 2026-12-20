@@ -599,11 +599,13 @@ fn preflight_inference_credential(config: &ReviewConfig) -> Result<()> {
 ///
 /// Why: a report runs inference; with no connector it must not reach any
 /// provider, and the ambient AWS chain is not a connector.
-/// What: `Err` carrying `NOT_CONFIGURED_MESSAGE` when none resolves.
+/// What: `Err` carrying `NOT_CONFIGURED_MESSAGE` when none resolves, or the
+/// Bedrock refusal when a role would run on Bedrock under another connector.
 /// Test: `run_tests::report_preflight_refuses_without_a_connector`.
 fn preflight_connector(config: &ReviewConfig) -> Result<()> {
+    // #13701: the same gate `run` uses, roles included.
     config
-        .require_connector(None)
+        .require_runnable(None)
         .map(|_| ())
         .map_err(anyhow::Error::new)
 }

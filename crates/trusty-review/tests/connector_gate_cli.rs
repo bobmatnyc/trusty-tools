@@ -9,7 +9,9 @@
 //! naming both ways to configure. `run` must not print its posting banner, the
 //! first thing `cmd_run` does, which shows the gate fires before the command
 //! starts. `serve --stdio` must answer `initialize` and return the status for
-//! `tools/call review_pr`. These tests do not count outbound connections.
+//! `tools/call review_pr`. A Fireworks connector whose roles route to Bedrock
+//! gets the same exit and surfaces with the Bedrock-route refusal. These tests
+//! do not count outbound connections.
 //! Test: this file IS the test.
 
 use std::io::Write as _;
@@ -35,6 +37,25 @@ fn run_clean(args: &[&str], extra_env: &[(&str, &str)]) -> Output {
     cmd.output().expect("spawn trusty-review")
 }
 
+/// #13701: a Fireworks connector with no role model named: every role's
+/// built-in id routes to Bedrock, which that connector did not choose.
+const FIREWORKS_DEFAULT_ROLES: &[(&str, &str)] = &[
+    ("FIREWORKS_API_KEY", "fw-13701"),
+    ("TRUSTY_REVIEW_PROVIDER", "fireworks"),
+];
+
+/// The Bedrock-route refusal: names the roles, an id, and both ways on.
+fn assert_refuses_bedrock_routes(stream: &str) {
+    assert!(stream.contains("would run on AWS Bedrock"), "{stream}");
+    assert!(stream.contains("  - reviewer: us."), "{stream}");
+    assert!(stream.contains("TRUSTY_REVIEW_REVIEWER_MODEL"), "{stream}");
+    assert!(
+        stream.contains("TRUSTY_REVIEW_PROVIDER=bedrock"),
+        "{stream}"
+    );
+    assert!(!stream.contains("fw-13701"), "the key must not print");
+}
+
 fn assert_names_both_ways(stream: &str) {
     assert!(stream.contains("no model connector"), "{stream}");
     assert!(stream.contains("OPENROUTER_API_KEY"), "{stream}");
@@ -54,6 +75,13 @@ fn run_without_a_connector_exits_non_zero_naming_both_ways() {
         !stderr.contains("posting:"),
         "cmd_run started before the connector gate:\n{stderr}"
     );
+
+    // #13701: a Fireworks connector whose roles route to Bedrock refuses too.
+    let out = run_clean(&["run", "octo", "repo", "1"], FIREWORKS_DEFAULT_ROLES);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr:\n{stderr}");
+    assert_refuses_bedrock_routes(&stderr);
+    assert!(!stderr.contains("posting:"), "{stderr}");
 }
 
 #[test]
@@ -67,6 +95,27 @@ fn compare_and_webhook_listen_refuse_without_a_connector() {
         assert_eq!(out.status.code(), Some(1), "{args:?} stderr:\n{stderr}");
         assert_names_both_ways(&stderr);
     }
+    // #13701: a Bedrock-routed role refuses on each preflight-gated command.
+    for args in [
+        &["compare", "octo", "repo", "1"][..],
+        &["calibrate", "--corpus", "missing.jsonl"][..],
+        &["webhook-listen"][..],
+    ] {
+        let out = run_clean(args, FIREWORKS_DEFAULT_ROLES);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?} stderr:\n{stderr}");
+        assert_refuses_bedrock_routes(&stderr);
+    }
+    // #13701: `compare`'s built-in model set is Bedrock ids; an OpenRouter
+    // connector refuses it by name.
+    let out = run_clean(
+        &["compare", "octo", "repo", "1"],
+        &[("OPENROUTER_API_KEY", "sk-or-v1-13701")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr:\n{stderr}");
+    assert!(stderr.contains("  - compared model: "), "{stderr}");
+    assert!(!stderr.contains("sk-or-v1-13701"), "the key must not print");
 }
 
 #[test]
@@ -97,6 +146,11 @@ fn status_names_the_configured_connector() {
         assert!(stdout.contains(want), "{key}: {stdout}");
         assert!(!stdout.contains("sk-or-v1-13701"), "the key must not print");
     }
+    // #13701: `status` prints the refusal `run` would, and exits 1.
+    let out = run_clean(&["status"], FIREWORKS_DEFAULT_ROLES);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "stdout:\n{stdout}");
+    assert_refuses_bedrock_routes(&stdout);
 }
 
 #[test]
@@ -113,13 +167,31 @@ fn report_without_a_connector_exits_non_zero_naming_both_ways() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "stderr:\n{stderr}");
     assert_names_both_ways(&stderr);
+    // #13701: a Bedrock-routed role refuses the report too.
+    let out = run_clean(&["report", "--manifest", path], FIREWORKS_DEFAULT_ROLES);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr:\n{stderr}");
+    assert_refuses_bedrock_routes(&stderr);
 }
 
 #[test]
 fn serve_stdio_answers_initialize_and_refuses_review_pr() {
+    let message = serve_stdio_review_pr_error(&[]);
+    assert!(message.contains("no model connector"), "{message}");
+    assert!(
+        message.contains("TRUSTY_REVIEW_PROVIDER=bedrock"),
+        "{message}"
+    );
+    // #13701: a Bedrock-routed role refuses the tools; `initialize` still answers.
+    assert_refuses_bedrock_routes(&serve_stdio_review_pr_error(FIREWORKS_DEFAULT_ROLES));
+}
+
+/// Send `initialize` and `review_pr` to `serve --stdio`; assert `initialize`
+/// answered and return the `review_pr` error message.
+fn serve_stdio_review_pr_error(extra_env: &[(&str, &str)]) -> String {
     let home = tempfile::tempdir().expect("tempdir");
-    let mut child = Command::new(BIN)
-        .args(["serve", "--stdio"])
+    let mut cmd = Command::new(BIN);
+    cmd.args(["serve", "--stdio"])
         .env_clear()
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join(".config"))
@@ -129,9 +201,11 @@ fn serve_stdio_answers_initialize_and_refuses_review_pr() {
         .current_dir(home.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn serve --stdio");
+        .stderr(Stdio::piped());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().expect("spawn serve --stdio");
     {
         let mut stdin = child.stdin.take().expect("stdin");
         let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
@@ -147,11 +221,8 @@ fn serve_stdio_answers_initialize_and_refuses_review_pr() {
         .collect();
     assert_eq!(replies.len(), 2, "stdout:\n{stdout}");
     assert_eq!(replies[0]["result"]["serverInfo"]["name"], "trusty-review");
-    let message = replies[1]["error"]["message"].as_str().unwrap_or_default();
-    assert!(message.contains("no model connector"), "{}", replies[1]);
-    assert!(
-        message.contains("TRUSTY_REVIEW_PROVIDER=bedrock"),
-        "{}",
-        replies[1]
-    );
+    replies[1]["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
 }

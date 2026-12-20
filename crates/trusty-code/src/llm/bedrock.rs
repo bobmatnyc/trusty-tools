@@ -338,7 +338,11 @@ async fn chat_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     for _ in 0..MAX_FIELD_RETRIES {
         match inner.chat(&current).await {
             Err(err) => match without_rejected_field(&current, &err, overrides) {
-                Some(retry) => current = Cow::Owned(retry),
+                Some(retry) => {
+                    // #13793: nobody above sees this failure.
+                    super::charge::note_failed_call(&err);
+                    current = Cow::Owned(retry);
+                }
                 None => return Err(err),
             },
             reply => return reply,
@@ -366,7 +370,11 @@ async fn chat_stream_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     for _ in 0..MAX_FIELD_RETRIES {
         match inner.chat_stream(&current).await {
             Err(err) => match without_rejected_field(&current, &err, overrides) {
-                Some(retry) => current = Cow::Owned(retry),
+                Some(retry) => {
+                    // #13793: nobody above sees this failure.
+                    super::charge::note_failed_call(&err);
+                    current = Cow::Owned(retry);
+                }
                 None => return Err(err),
             },
             opened => return opened,

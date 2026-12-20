@@ -19,10 +19,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `tm fleet init --no-launch` no longer runs `cargo install trusty-browser`. It lays out the fleet only and builds nothing. Its report line says the install was skipped under `--no-launch` and that `tm install --install-mcp-servers` installs it. A `tm fleet init` without `--no-launch` still installs the browser as before ([#13504](https://github.com/bobmatnyc/trusty-tools/issues/13504))
 - The control-plane tmux backend now names its session `tm_<project>_<n>` and uses that one name to create, type into and kill the session. tmux 3.7 keeps a `:` in a session name and then cannot address it, so starting a session failed there. A start that fails after the session exists now kills that session, unless a session of that name was already running before the start ([#13643](https://github.com/bobmatnyc/trusty-tools/issues/13643))
 - `tm presence local` run from the Architect's `!` shell or Bash tool, where `CLAUDE_PROJECT_DIR` is unset, now takes the project from the one recorded Architect, as `tm fleet bind` does, and runs every identity check against it. It refused with "`CLAUDE_PROJECT_DIR` is unset or empty" ([#13682](https://github.com/bobmatnyc/trusty-tools/issues/13682)).
+- The GP-006 trust-anchor guard no longer refuses a write to `"${D:?}/x"`, `"${D:?msg}/x"`, `"${D:-word}/x"` or `"${D-word}/x"` that the plain `"${D}/x"` form passes; a default word is judged as its own write, so one naming a trust anchor is still refused ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
+- A `for f in "$@"` (or `$*`, `$1`..`$9`, `${N}`) loop value is now an unknown variable, not the literal text `$@`, so `: > "$t/$f"` inside it gets the verdict a plain `$f` gets ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
+- `tm manager` digest: the prompt sent to the model is now capped at a token budget (default 32,000, estimated as bytes / 4) and the status snapshot is compact JSON. Over budget, idle projects are reduced to a count, then the oldest active projects are dropped, and the prompt states how many were dropped. Set `[manager] digest_prompt_budget_tokens` in the daemon config to change the budget ([#13624](https://github.com/bobmatnyc/trusty-tools/issues/13624))
 
 ### Changed
 
 - `tm install` no longer builds the trusty-browser MCP server by default. Before this release it ran `cargo install trusty-browser` whenever the binary was missing; now it runs no `cargo install` unless you pass `tm install --install-mcp-servers`. Without the flag, its report line says the build was skipped and names the flag. A server binary that is already installed is still registered ([#13504](https://github.com/bobmatnyc/trusty-tools/issues/13504))
+- Pre-release, installed from git by commit. These workspace crates changed source since their last version with no version bump: trusty-architect 0.4.9, trusty-search 1.2.3, trusty-code 0.8.5, trusty-okf 0.1.0, trusty-assistants 0.1.0.
+
+### Security
+
+- The GP-006 trust-anchor guard refuses a write destination whose reading is not finished ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
+- On the Architect's main thread, a write whose destination the guard does not read needs a presence grant, and is refused while a channel taint is live ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
 
 ## [2.0.0-rc.1] — 2026-12-16
 

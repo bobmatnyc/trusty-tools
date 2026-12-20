@@ -5,6 +5,7 @@ use crate::knowledge::{KnowledgeError, Result, persistence};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use trusty_common::palace_alias::{palace_registry_dir_from, try_alias_target_if_absent};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MemoryPolicy {
@@ -13,6 +14,11 @@ pub struct MemoryPolicy {
     pub revision: String,
     #[serde(default)]
     pub cross_palace_query: bool,
+    /// The palace id `ensure_unshared` approved for `namespace` when this
+    /// policy was resolved (#13550). Never stored: an alias can move. `None`
+    /// on a policy no check produced; its recalls accept `namespace` only.
+    #[serde(skip)]
+    pub reached: Option<String>,
 }
 
 /// Where `home`'s policy, and so its pinned namespace, is persisted.
@@ -86,17 +92,21 @@ fn resolve_at(
         &read_memory_config(&home),
     )
     .map_err(|e| KnowledgeError::InvalidState(e.to_string()))?;
-    ensure_unshared(dirs, &instances, &root, name, &namespace)?;
+    let reached = ensure_unshared(dirs, &instances, &root, name, &namespace)?;
     let mut policy = old.clone().unwrap_or(MemoryPolicy {
         assistant_id: name.into(),
         namespace,
         revision: String::new(),
         cross_palace_query: false,
+        reached: None,
     });
     if policy.assistant_id != name
         || policy.namespace.is_empty()
         || policy.namespace.contains(['/', '\\', '*'])
-        || palaces.first().is_some_and(|p| *p != policy.namespace)
+        || palaces
+            .first()
+            // #13550: `own_palace_for` trims the bound name, so this does too.
+            .is_some_and(|p| p.trim() != policy.namespace)
     {
         return Err(KnowledgeError::InvalidState(
             "Memory identity does not match this assistant".into(),
@@ -120,16 +130,60 @@ fn resolve_at(
             .map_err(|e| KnowledgeError::InvalidState(e.to_string()))?;
         persistence::write_bytes(&path, &data)?;
     }
+    policy.reached = Some(reached);
     Ok(policy)
 }
 
-/// Refuse `namespace` when another discovered instance also claims it.
+/// The directory holding the palaces and aliases of the daemon the reads dial.
+///
+/// What: the daemon's socket sits in its data directory, so this is that
+/// directory, or its `palaces/`. Creates nothing (#11667).
+/// Test: `alias_tests::the_aliases_are_those_of_the_daemon_the_reads_dial`,
+/// `alias_tests::an_unresolvable_data_directory_refuses`.
+fn palace_registry() -> anyhow::Result<PathBuf> {
+    let socket = trusty_common::memory_rpc::resolve_memory_dial_socket()?;
+    let data_dir = socket
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("the memory socket has no parent directory"))?;
+    Ok(palace_registry_dir_from(data_dir.to_path_buf()))
+}
+
+/// The id of the palace a request for `palace` reaches, by the daemon's rule.
+///
+/// What: the target of a live alias, else `palace` itself, also when no such
+/// palace exists yet. An alias file that cannot be read is an error.
+/// Test: `alias_tests::an_unreadable_alias_file_refuses_a_name_without_a_palace`,
+/// `alias_tests::an_unparseable_alias_file_redirects_nothing`.
+fn reached_palace(registry: &Path, palace: &str) -> anyhow::Result<String> {
+    Ok(try_alias_target_if_absent(registry, palace)?.unwrap_or_else(|| palace.to_string()))
+}
+
+/// Whether `a` and `b` name one palace on some disk the daemon may use.
+///
+/// Why: #13550 — the daemon opens `<registry>/<name>`, so two names differing
+/// in case are one palace on a case-insensitive disk, the macOS default.
+/// What: equal without outer spaces and without regard to case, on any disk.
+/// Test: `alias_tests::names_differing_only_in_case_are_refused_by_every_caller`,
+/// `alias_tests::names_differing_only_in_outer_spaces_are_refused_by_every_caller`.
+pub(crate) fn same_palace(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Refuse `namespace` when another discovered instance also claims it; else
+/// the id of the palace it reaches.
 ///
 /// Why: two assistants writing one palace can read, overwrite and forget each
 /// other's facts. What: for every discovered instance but `name`, its pinned
 /// namespace, any `[[stores]] palace`, its `[memory] palace` (#12453 M47), or,
-/// with no binding palace, its derived name equal to `namespace` is an error.
+/// with no binding palace, its derived name that names or reaches the palace
+/// `namespace` names or reaches ([`same_palace`]) is an error. #13550: a name
+/// may be a palace alias, so ids are resolved from the daemon's alias file,
+/// with no daemon call; when they cannot be, the palace is refused. The
+/// returned id is the one compared, for the recall filter to hold answers to.
 /// Test: `policy_persists_legacy_binding_and_rejects_stale_revision`,
+/// `alias_tests::two_names_reaching_one_palace_are_refused_by_every_caller`,
+/// `alias_tests::names_differing_only_in_case_are_refused_by_every_caller`,
+/// `alias_tests::an_alias_repointed_after_the_check_returns_none_of_that_palaces_hits`,
 /// `crate::ask::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_write`.
 pub(crate) fn ensure_unshared(
     dirs: &[PathBuf],
@@ -137,7 +191,15 @@ pub(crate) fn ensure_unshared(
     root: &Path,
     name: &str,
     namespace: &str,
-) -> Result<()> {
+) -> Result<String> {
+    // #13550: fail closed, an unresolved id may be another assistant's palace.
+    let unresolved = |e: anyhow::Error| {
+        KnowledgeError::Unavailable(format!(
+            "Cannot tell which palace a memory namespace reaches: {e:#}"
+        ))
+    };
+    let registry = palace_registry().map_err(unresolved)?;
+    let reached = reached_palace(&registry, namespace).map_err(unresolved)?;
     for other in instances.iter().filter(|id| id.as_str() != name) {
         let other_home = AssistantHome::under(root, other.clone());
         let stored: Option<MemoryPolicy> = persistence::read(&state_path(&other_home))?;
@@ -145,21 +207,41 @@ pub(crate) fn ensure_unshared(
             .map_err(|e| KnowledgeError::Unavailable(e.to_string()))?;
         let bindings = &other_config.stores.bindings;
         let configured = read_memory_config(&other_home).palace;
-        if stored.as_ref().is_some_and(|p| p.namespace == namespace)
-            || bindings
+        let derived = bindings
+            .iter()
+            .all(|b| b.palace.is_none())
+            .then(|| derived_namespace(other.as_str()));
+        let claims = stored
+            .iter()
+            // #13550: the tools send a pin as stored, the ask sends it trimmed.
+            .flat_map(|p| [p.namespace.as_str(), p.namespace.trim()])
+            // `own_palace_for` trims a bound and a configured name.
+            .chain(
+                bindings
+                    .iter()
+                    .filter_map(|b| b.palace.as_deref())
+                    .map(str::trim),
+            )
+            .chain(configured.as_deref().map(str::trim))
+            .chain(derived.as_deref());
+        for claim in claims {
+            let claimed = reached_palace(&registry, claim).map_err(unresolved)?;
+            let shared = [claim, claimed.as_str()]
                 .iter()
-                .any(|b| b.palace.as_deref() == Some(namespace))
-            || configured.as_deref().map(str::trim) == Some(namespace)
-            || (bindings.iter().all(|b| b.palace.is_none())
-                && namespace == derived_namespace(other.as_str()))
-        {
-            return Err(KnowledgeError::InvalidState(format!(
-                "Memory namespace {namespace} is also bound to {other}; repair ownership before using memory"
-            )));
+                .any(|c| same_palace(c, namespace) || same_palace(c, &reached));
+            if shared {
+                return Err(KnowledgeError::InvalidState(format!(
+                    "Memory namespace {namespace} is also bound to {other}; repair ownership before using memory"
+                )));
+            }
         }
     }
-    Ok(())
+    Ok(reached)
 }
+
+#[cfg(test)]
+#[path = "memory_policy_alias_tests.rs"]
+mod alias_tests;
 
 #[cfg(test)]
 mod tests {

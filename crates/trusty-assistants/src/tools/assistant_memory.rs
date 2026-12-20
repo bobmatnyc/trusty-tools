@@ -228,7 +228,7 @@ impl ToolExecutor for BoundMemory {
             json!({"query":{"type":"string"},"top_k":{"type":"integer","minimum":1,"maximum":50},"room":{"type":"string"},"wing":{"type":"string"},"across_palaces":{"type":"boolean","description":"Query all palaces when Settings enables cross-palace reads."}})
         };
         if !write {
-            properties["palace"] = json!({"type":"string","description":"Defaults to this assistant; other palaces require cross-palace reads enabled."});
+            properties["palace"] = json!({"type":"string","description":"Defaults to this assistant's own palace, returning only its own memories. With cross-palace reads enabled in Settings, a read may name another palace, and memory_recall_all or across_palaces reads several."});
         }
         json!({"type":"function","function":{"name":self.name,"description":if write {"Persist a fact in this assistant's durable memory. A plain write adds a fact beside any earlier version; to correct one, use its fact_key or name its drawers in replaces. The result states what was replaced and whether an expiry was set; report only that, in plain words, with no drawer, id, slot or palace unless the owner asks for details. A skipped or failed write is not saved."}else{"Recall durable memory in the assistant namespace; cross-palace reads require Settings opt-in."},"parameters":{"type":"object","additionalProperties":false,"properties":properties,"required":if write {vec!["text"]}else if list {vec![]}else{vec!["query"]}}}})
     }
@@ -469,6 +469,9 @@ pub(crate) async fn try_in_palace(
         namespace: palace.into(),
         revision: String::new(),
         cross_palace_query: false,
+        // #13550: the ask's write tools run no recall; one would be held to
+        // `palace` itself.
+        reached: None,
     };
     let args = if args.is_null() { json!({}) } else { args };
     // #13138: the ask path registers `memory_forget` beside `memory_remember`
@@ -543,6 +546,9 @@ async fn call(
             "{NOT_IN_PALACE}: {result}"
         );
     }
+    // #13549: only an explicit cross-palace read returns another palace's hits.
+    let held = args::held_palace(policy, method, &namespace);
+    let result = crate::ask::own_hits::held_page(method, held, result)?;
     Ok(json!({"namespace":namespace,"assistant":policy.assistant_id,"result":result}))
 }
 
@@ -708,6 +714,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let (_,args)=arguments(&policy,"memory_write",json!({"text":"Blue","allow_secret_like":true,"force":false,"admin":true,"context":"preference"})).unwrap();
         assert_eq!(args["force"], true);
@@ -733,6 +740,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         for _ in 0..2 {
             let error = call(
@@ -789,6 +797,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let (method, args) =
             arguments(&policy, "memory_write", json!({"content":"A durable fact"})).unwrap();
@@ -878,7 +887,8 @@ mod tests {
                     assistant_id: "one".into(),
                     namespace: "own".into(),
                     revision: "r".into(),
-                    cross_palace_query: true
+                    cross_palace_query: true,
+                    reached: None,
                 },
                 "kg_assert",
                 json!({})
@@ -944,6 +954,7 @@ mod tests {
             namespace: namespace.into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let one = policy("one", "alpha");
         let two = policy("two", "beta");
@@ -991,6 +1002,7 @@ mod tests {
                 namespace: "cto".into(),
                 revision: "r".into(),
                 cross_palace_query: cross,
+                reached: None,
             };
             for tool in [
                 "memory_remember",

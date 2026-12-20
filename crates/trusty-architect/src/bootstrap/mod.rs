@@ -33,6 +33,18 @@
 //!   makes the command exit 1 after the rest of its output (the script exits
 //!   0); a `start-fleet-poll.sh` that cannot run is one `architect-start:`
 //!   line where bash prints its own error;
+//! - init, doctor (#13749, owner ruling Dca A: default off): init sets
+//!   `env.TRUSTY_MPM_PM_UNRESTRICTED` only on `--guard-lift` or
+//!   `ARCHITECT_GUARD_LIFT=1`, never removes or changes it otherwise, and
+//!   accepts `--start` and `--guard-lift` in any position; doctor reports the
+//!   lift as `INFO     guard lift: lifted|off` after the `statusLine` check and
+//!   never fails on it. This follows the bundled `init.sh` and `doctor.sh`
+//!   (`python/trusty-architect/scripts` at e67be70476); the frozen scripts the
+//!   goldens were recorded from lift by default and fail doctor without the
+//!   key, so the goldens are corrected for this point only
+//!   (`tests/fixtures/bootstrap/dca_a.py`). An `env` that is not an object
+//!   still stops init without the lift (the bundled script checks it only
+//!   under the lift);
 //! - init: the settings merge error is one `init:` line naming the file (the
 //!   script prints a Python traceback); both exit 1 and leave the settings
 //!   file as it was;

@@ -78,6 +78,7 @@ tctl updates
 tctl upgrade --check
 tctl ensure --wait
 tctl restart trusty-search
+tctl uninstall trusty-review --dry-run
 ```
 
 `install` takes `--dry-run`, `--no-service` and `--no-verify` (plus `--force`); `tctl` has no `--no-launch`, which belongs to `tm fleet init`. `tctl status` prints one row per stable-set member (11 today), and is authoritative for the rows. `doctor --self-check <member>` runs the DOC-1 conformance check on one member.
@@ -87,6 +88,9 @@ tctl restart trusty-search
 required dependencies, verify downloaded artifacts, and run a post-operation
 health tail. `ensure` patches project MCP configuration and establishes the
 project's search and memory resources.
+Outside a project folder, `install` and `ensure`
+skip the search-index and memory-palace stages, name them in the output, and
+exit 0; run `tctl ensure` inside a project to finish them.
 
 `ensure` reaches trusty-search over its Unix socket only and reads no stale
 `http_addr` file. It writes the trusty-mpm `.mcp.json` entry as `tm serve
@@ -94,6 +98,9 @@ project's search and memory resources.
 next `tctl ensure`. `install` and `upgrade` run `tm content update` after every
 member finishes whenever trusty-mpm was installed or upgraded, and a failure
 there exits non-zero with `tm content update` as the remedy.
+
+`uninstall trusty-review` removes the one member tctl installs only on request; it keeps
+its data, logs and credentials (`--dry-run` lists every step).
 
 Other supported surfaces include `start`, `stop`, `config`, `config keys`,
 `port`, `doctor`, `ui`, `self-update`, and macOS `sign`. Run `tctl <command>

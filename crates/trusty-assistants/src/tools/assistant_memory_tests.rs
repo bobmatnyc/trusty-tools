@@ -27,7 +27,18 @@ fn policy(assistant: &str) -> MemoryPolicy {
         namespace: crate::assistants::derived_palace(assistant),
         revision: "r".into(),
         cross_palace_query: false,
+        reached: None,
     }
+}
+
+/// [`run_in_policy`] for a test outside this module (#13550).
+pub(crate) async fn run_bound(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    tool: &str,
+    args: Value,
+) -> ToolResult {
+    run_in_policy(socket, policy, tool, args, Replaces::Refused).await
 }
 
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
@@ -114,7 +125,7 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     let hits: Vec<_> = rows
                         .iter()
                         .filter(|r| r.0 == palace)
-                        .map(|r| json!({"drawer_id": r.1, "content": r.3}))
+                        .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
                     let mut out = json!({ "results": hits });
                     if method == "memory_list" {
@@ -1421,7 +1432,7 @@ fn graph_reads(
         }));
         kept.push(name);
     }
-    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, kept, Ok(own.to_string()));
+    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, kept, Ok(own.into()));
     let find = |tool: &str| {
         wrapped
             .iter()
