@@ -203,7 +203,7 @@ fn an_owner_turn_records_only_its_own_tasks() {
 }
 
 /// Why: #13871: a secondary user's message was recorded as an owner turn.
-/// What: a prompt that starts with the marker `secondary::intake::begin`
+/// What: a prompt that starts with the marker `secondary::intake::on_prompt`
 /// writes, leading whitespace or not, records `owner_turn` false; one that
 /// names the marker later in its text stays an owner turn.
 /// Test: this test.

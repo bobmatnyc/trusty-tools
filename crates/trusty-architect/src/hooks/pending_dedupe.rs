@@ -28,7 +28,7 @@ pub const MAX_SESSIONS: usize = 20;
 pub const SELF_CLEAR_RESUME: &str = "Resume from the Architect IL:";
 /// `DAILY_RECONCILE`: the cron prompt, kept out of `NON_OWNER`.
 pub const DAILY_RECONCILE: &str = "[daily goal reconcile";
-/// The start of a secondary user's prompt (`secondary::intake::begin`), matched
+/// The start of a secondary user's prompt (`secondary::intake::on_prompt`), matched
 /// in this exact case as the bundled `owner_prompt` does. #13871: kept out of
 /// `NON_OWNER`, which also decides what `ilio_stop` rejects.
 pub const SECONDARY_USER: &str = "[SECONDARY USER ";
