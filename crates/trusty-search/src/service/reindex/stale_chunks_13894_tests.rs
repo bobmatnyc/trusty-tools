@@ -391,8 +391,8 @@ async fn a_retry_after_a_dropped_run_drops_old_chunks() {
 /// ids in the staged run's map, and must not be lost to the cache reload.
 /// What: put `a.rs` and a new file during the run, park the rollback with the
 /// corpus detached, and repeat the same puts from a task until each is
-/// accepted. Both must be in the corpus and in search at once, with no old
-/// text, and survive the retry.
+/// accepted; release the rollback after the first refusal. Both must be in the
+/// corpus and in search at once, with no old text, and survive the retry.
 /// Test: this function IS the test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::parallel]
@@ -407,22 +407,26 @@ async fn a_put_at_the_end_of_a_rollback_is_kept_and_replaces_the_old_chunks() {
     let aborted = tokio::spawn(async move { resolve(&handle, &tmp, &reason, false).await });
     reached.await.expect("the rollback reaches its window");
     let handle = fx.handle.clone();
+    let (refused_tx, refused) = tokio::sync::oneshot::channel();
     let puts = tokio::spawn(async move {
-        let mut refused = 0usize;
+        let mut refused_tx = Some(refused_tx);
         for (path, body) in [("a.rs", CHANGED), (PUSHED, PUSHED_BODY)] {
             while let Err(e) = handle.indexer.read().await.index_file(path, body).await {
                 assert!(format!("{e:#}").contains("#10738"), "{e:#}");
-                refused += 1;
+                if let Some(first) = refused_tx.take() {
+                    let _ = first.send(());
+                }
                 tokio::task::yield_now().await;
             }
         }
-        refused
     });
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    tokio::time::timeout(Duration::from_secs(60), refused)
+        .await
+        .expect("no put was refused within 60 s while the corpus was detached")
+        .expect("the put task ended without a refusal while the corpus was detached");
     release.send(()).expect("the rollback is still parked");
     aborted.await.expect("rollback task");
-    let refused = puts.await.expect("put task");
-    assert!(refused > 0, "test setup: the puts began while detached");
+    puts.await.expect("put task");
 
     for text in ["changed_text_13894", "pushed_10738"] {
         assert_eq!(files_with_text(&fx.handle, text).await.len(), 1, "{text}");

@@ -283,9 +283,40 @@ async fn quarantine_is_refused_when_a_corpus_was_re_attached_first() {
     );
 }
 
-/// Owning arm: the re-attach succeeds and the flush runs. #13894: live holds
-/// `a` and `b`, the run's chunk map also holds `c`; the discarded `c` must not
-/// be flushed into live.
+/// Make every `upsert_batch` on `corpus` fail inside redb, or undo that.
+///
+/// The decoy replaces the (empty) entities table with another value type, so
+/// the batch transaction aborts and the chunk rows stay as they are.
+fn set_batch_writes_fail(corpus: &CorpusStore, fail: bool) {
+    const ENTITIES: redb::TableDefinition<'static, &str, &[u8]> =
+        redb::TableDefinition::new("entities");
+    const DECOY: redb::TableDefinition<'static, &str, u64> = redb::TableDefinition::new("entities");
+    let txn = corpus.db().begin_write().unwrap();
+    if fail {
+        txn.delete_table(ENTITIES).unwrap();
+        txn.open_table(DECOY).unwrap();
+    } else {
+        txn.delete_table(DECOY).unwrap();
+    }
+    txn.commit().unwrap();
+}
+
+/// The files that have a chunk in `corpus`, sorted.
+fn files_in(corpus: &CorpusStore) -> Vec<String> {
+    let mut files = corpus.list_indexed_files().unwrap();
+    files.sort();
+    files
+}
+
+/// Owning arm: the re-attach succeeds and the shutdown flush lands in redb.
+///
+/// Why: #7920 is data lost at shutdown. #13894: a chunk of the discarded run
+/// must not come back through the same flush.
+/// What: live holds `a` and `b`; the run's chunk map also holds `c`. After the
+/// rollback, write `d` while redb refuses the batch: `commit_corpus_to_redb`
+/// only warns, so `d` is in the chunk map alone until the flush. The flush
+/// must write `d` and must not write `c`.
+/// Test: this function IS the test.
 #[tokio::test]
 #[serial_test::serial]
 async fn owning_daemon_reattaches_and_shutdown_flush_persists() {
@@ -297,17 +328,37 @@ async fn owning_daemon_reattaches_and_shutdown_flush_persists() {
     drop(live);
 
     abort_staged_corpus_swap(&fx.handle(), &fx.id, &fx.staging).await;
-    fx.shutdown_flush().await;
-
-    let idx = fx.indexer.read().await;
-    let corpus = idx
+    crate::core::indexer::warm_corpus(&fx.indexer)
+        .await
+        .unwrap();
+    let corpus = fx
+        .indexer
+        .read()
+        .await
         .corpus_store()
         .expect("the live corpus must be re-attached");
+    set_batch_writes_fail(&corpus, true);
+    fx.indexer
+        .read()
+        .await
+        .index_file("src/d.rs", "fn d() {}\n")
+        .await
+        .expect("a failed redb batch is only logged; the write answers Ok");
+    set_batch_writes_fail(&corpus, false);
     assert_eq!(
-        corpus.chunk_count().unwrap(),
-        2,
-        "live keeps its own chunks and no chunk of the discarded run"
+        files_in(&corpus),
+        ["src/a.rs", "src/b.rs"],
+        "test setup: before the flush, `d` is not in live"
     );
+
+    fx.shutdown_flush().await;
+
+    assert_eq!(
+        files_in(&corpus),
+        ["src/a.rs", "src/b.rs", "src/d.rs"],
+        "the flush writes the chunk only memory held, and no chunk of the discarded run"
+    );
+    let idx = fx.indexer.read().await;
     assert!(!idx.corpus_open_failed);
     assert_eq!(idx.refused_incremental_writes(), 0);
     assert_eq!(std::fs::read(&fx.chunks_json).unwrap(), before);
