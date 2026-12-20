@@ -140,7 +140,7 @@ fn resolve_at(
 /// directory, or its `palaces/`. Creates nothing (#11667).
 /// Test: `alias_tests::the_aliases_are_those_of_the_daemon_the_reads_dial`,
 /// `alias_tests::an_unresolvable_data_directory_refuses`.
-// #13892: pub(crate) so the ask's reads re-check the approved id per call.
+// #13892: pub(crate) so the ask's list and kg reads find the own store.
 pub(crate) fn palace_registry() -> anyhow::Result<PathBuf> {
     let socket = trusty_common::memory_rpc::resolve_memory_dial_socket()?;
     let data_dir = socket

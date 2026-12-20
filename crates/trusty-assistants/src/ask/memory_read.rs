@@ -29,7 +29,6 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
-use trusty_common::palace_alias::try_alias_target_if_absent;
 
 use super::own_hits::Held;
 use crate::assistants::{AssistantHome, memory_policy, own_palace_for, read_memory_config};
@@ -150,28 +149,27 @@ pub(crate) fn checked_palace_in(
 /// name re-pointed mid-turn reaches another palace.
 const HELD_BY_ID: &[&str] = super::own_hits::NOT_HIT_LISTS;
 
-/// `Ok` when a request for `reached` still reaches `reached`: it has a palace
-/// dir, or no live alias redirects it (#13892).
+/// Whether the approved id `reached` has a store of its own on disk (#13892).
 ///
-/// Why: before the first save the own palace has no dir, so the daemon
-/// follows an alias created or re-pointed after the sharing check, and the
-/// [`HELD_BY_ID`] reads have no hit filter. An alias file that cannot be read
-/// is refused too.
-/// Test: `crate::assistants::memory_policy::alias_tests::a_list_after_the_own_name_is_aliased_away_is_refused`,
-/// `crate::assistants::memory_policy::alias_tests::a_kg_query_after_the_own_name_is_aliased_away_is_refused`,
-/// `crate::assistants::memory_policy::alias_tests::a_kg_subject_list_after_the_own_name_is_aliased_away_is_refused`.
-fn still_unaliased(reached: &str) -> Result<(), String> {
+/// Why: a name with no `palace.json` is resolved through the daemon's alias
+/// file at each call, so an alias created or re-pointed at any moment before
+/// the daemon resolves it redirects the read; a check of the alias just
+/// before the call cannot close that window, and the [`HELD_BY_ID`] reads have
+/// no hit filter. A name with a store is never redirected.
+/// What: whether `<registry>/<reached>/palace.json` exists in the registry of
+/// the daemon the reads dial; a registry or file that cannot be read is an
+/// error.
+/// Test: `crate::assistants::memory_policy::alias_tests::a_list_with_no_own_store_never_sends_the_name`,
+/// `crate::assistants::memory_policy::alias_tests::a_kg_query_with_no_own_store_never_sends_the_name`,
+/// `crate::assistants::memory_policy::alias_tests::a_kg_subject_list_with_no_own_store_never_sends_the_name`.
+fn own_store_exists(reached: &str) -> Result<bool, String> {
     let registry = crate::assistants::memory_policy::palace_registry()
         .map_err(|e| format!("refused: the palace registry cannot be found ({e:#})"))?;
-    match try_alias_target_if_absent(&registry, reached) {
-        Ok(None) => Ok(()),
-        Ok(Some(target)) => Err(format!(
-            "refused: palace `{reached}` now redirects to `{target}` after the check"
-        )),
-        Err(e) => Err(format!(
-            "refused: the alias of palace `{reached}` cannot be read ({e:#})"
-        )),
-    }
+    registry
+        .join(reached)
+        .join("palace.json")
+        .try_exists()
+        .map_err(|e| format!("refused: palace `{reached}` cannot be checked ({e})"))
 }
 
 /// `args` of read `tool` (its bare name) with the palace forced to `own`, or
@@ -328,14 +326,17 @@ impl ToolExecutor for MemoryReadTool {
             }
         };
         let tool = self.name.rsplit("__").next().unwrap_or(&self.name);
-        // #13892: just before the call, the approved id must still reach itself.
-        if HELD_BY_ID.contains(&tool)
-            && let Err(detail) = still_unaliased(&own.reached)
-        {
-            return plain_error(&self.name, READ_REFUSED, &detail);
-        }
         match scoped_args(own, tool, args) {
             Ok(args) => {
+                // #13892: no store of its own, so no name the daemon may redirect.
+                if HELD_BY_ID.contains(&tool) {
+                    match own_store_exists(&own.reached) {
+                        Ok(true) => {}
+                        // #13470: an own palace not created yet holds nothing.
+                        Ok(false) => return ToolResult::ok(NO_MEMORIES_YET),
+                        Err(detail) => return plain_error(&self.name, READ_REFUSED, &detail),
+                    }
+                }
                 let result = self.inner.dispatch(&self.name, args).await;
                 if !result.is_error() && tool == "memory_list" {
                     // #13432: fail closed on a daemon that did not hide retired drawers.
