@@ -1,2 +1,3 @@
 Fixed
 - The pm-guard deadline now counts the text work of every rule, not only the readers it counted before. A command whose judgement runs out of time in any rule is refused instead of allowed. Disk, process and daemon reads inside a rule are not counted, so a slow read keeps the earlier deadline answer.
+- The pm-guard no longer judges a write by a variable value the shell does not use. A variable that a later command removes, resets or redeclares, a value that word splitting can split, an array or reference variable, an append that repeats in a loop, and a value set from input now count as unread, so a write through one is refused. A `HOME` or `PWD` default is read as inherited even where the command assigns the name.

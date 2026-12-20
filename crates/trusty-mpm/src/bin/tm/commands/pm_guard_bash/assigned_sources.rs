@@ -143,6 +143,11 @@ impl Assigned {
         self.kind(name).literal = true;
     }
 
+    /// #13887: record an input source (`printf -vNAME`) for `name`.
+    pub(super) fn mark_input(&mut self, name: &str) {
+        self.kind(name).input = true;
+    }
+
     /// Record a value the guard cannot read for `name`.
     pub(super) fn mark_opaque(&mut self, name: &str) {
         self.kind(name).opaque = true;

@@ -93,6 +93,8 @@ pub(crate) struct Assigned {
     arguments: Vec<(String, String)>,
     /// #13033: which `${…}` forms also stay as written.
     keep: Keep,
+    /// #13887: what the lines do to names beyond assigning them.
+    unmodeled: unmodeled::Unmodeled,
 }
 
 /// #13033: the `${…}` forms other than `${NAME}` that stay as written beside
@@ -129,6 +131,8 @@ impl Assigned {
     pub(crate) fn of(command: &str) -> Self {
         let mut assigned = Self::default();
         assigned.scan(command, 0);
+        // #13887: emptied, split, array and looped names.
+        assigned.finish_unmodeled();
         // #12322 fix round: a `$TMPDIR` the command sets decides where a
         // default `mktemp` lands, and a `PATH` it sets decides which runs.
         assigned.finish_mktemp();
@@ -157,6 +161,8 @@ impl Assigned {
             ..Self::default()
         };
         assigned.scan(command, 0);
+        // #13887: emptied, split, array and looped names.
+        assigned.finish_unmodeled();
         assigned.finish_mktemp();
         assigned
     }
@@ -206,6 +212,8 @@ impl Assigned {
             }
             // #12322: `read`, `for` and the other assigning builtins.
             self.add_line_sources(&words);
+            // #13887: `unset`, `local`, arrays, loops and the like.
+            self.unmodeled.note(&words);
         }
         // #13020: the command-position reading takes its sources from the
         // lexed assignments; the base reading takes every `NAME=$(…)`.
@@ -672,6 +680,10 @@ fn is_shell_name(s: &str) -> bool {
         .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
         && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
+
+// #13887: shell forms that change a value the readers do not follow.
+#[path = "assigned_unmodeled.rs"]
+mod unmodeled;
 
 // #13068: which shell text binds `HOME`.
 #[path = "home_binding.rs"]

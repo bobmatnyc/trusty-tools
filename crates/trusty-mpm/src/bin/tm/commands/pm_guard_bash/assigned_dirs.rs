@@ -72,7 +72,12 @@ impl Assigned {
                 };
                 // Where nothing is assigned, the inherited value is not in the
                 // readings: they hold the default word alone.
-                if default.is_some() && names.iter().any(|name| !self.kinds.contains_key(*name)) {
+                // #13887: `HOME` and `PWD` are inherited even where the command
+                // assigns them: a child's or a skipped assignment leaves them.
+                let inherited = |name: &&str| {
+                    !self.kinds.contains_key(*name) || matches!(*name, "HOME" | "PWD")
+                };
+                if default.is_some() && names.iter().any(inherited) {
                     return false;
                 }
                 words.extend(default.map(str::to_owned));

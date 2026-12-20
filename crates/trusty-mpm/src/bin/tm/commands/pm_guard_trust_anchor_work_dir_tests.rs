@@ -30,14 +30,19 @@ fn plain(fx: &Fixture) -> PathBuf {
     dir
 }
 
-/// Every command, with `@F` the fenced and `@P` the plain directory.
+/// Every command, with `@F` the fenced and `@P` the plain directory, and
+/// `@H` the directory holding the config anchor.
 fn each(fx: &Fixture, commands: &[&str], judge: impl Fn(&str, Option<String>)) {
     let (f, p) = (
         fenced(fx).display().to_string(),
         plain(fx).display().to_string(),
     );
+    let h = fx.anchor.parent().expect("parent").display().to_string();
     for command in commands {
-        let command = command.replace("@F", &f).replace("@P", &p);
+        let command = command
+            .replace("@F", &f)
+            .replace("@P", &p)
+            .replace("@H", &h);
         judge(&command, bash(fx, &command));
     }
 }
@@ -505,4 +510,109 @@ fn a_protected_write_in_many_directories_stays_refused_followup() {
     ];
     all_refused(&fx, &commands);
     all_refused(&fx, &unread);
+}
+
+/// #13887: a variable the shell resets (`PWD` at a `cd`) or removes (`unset`,
+/// `local`, `env -u`) holds no value the guard reads, so a relative write
+/// through it after a `cd` into a fenced tree is refused.
+#[test]
+fn a_variable_the_shell_resets_or_removes_is_unread_13887() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@F; PWD=@P; cd $D; echo x > $PWD/new.md",
+            "D=@F; O=@P/out; unset O; cd $D; echo x > ${O}new.md",
+            "D=@F; O=@P/out; unset -v O; cd $D; echo x > ${O}new.md",
+            "D=@F; O=@P/out; f() { local O; cd $D; echo x > ${O}new.md; }; f",
+            "D=@F; O=@P/out; cd $D; env -u O sh -c 'echo x > ${O}new.md'",
+            "D=@F; O=@P/out; cd $D; env --unset=O sh -c 'echo x > ${O}new.md'",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &[
+            "PWD=@P; echo x > $PWD/new.md",
+            "D=@F; O=@P/out; cd $D; echo x > $O",
+            "D=@F; O=@P/out; cd $D; echo x > ${O}new.md",
+        ],
+    );
+}
+
+/// #13887: a value word splitting can split (a blank in it, or an `IFS`
+/// character) is unread; an ordinary value keeps its verdict.
+#[test]
+fn a_variable_word_splitting_can_split_is_unread_13887() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@F; O=\"@P/a new.md\"; cd $D; tee $O",
+            "D=@F; O=@P/out; IFS=/; cd $D; tee $O",
+        ],
+    );
+    all_allowed(&fx, &["D=@F; O=@P/out; cd $D; tee $O"]);
+}
+
+/// #13887: an array, an array element or a name reference holds a value the
+/// guard does not read.
+#[test]
+fn an_array_or_nameref_variable_is_unread_13887() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@F; O=(new.md); cd $D; echo x > $O",
+            "D=@F; O=@P/out; O[0]=new.md; cd $D; echo x > $O",
+            "D=@F; R=new.md; declare -n O=R; cd $D; echo x > $O",
+        ],
+    );
+}
+
+/// #13887: an append repeated in a loop and an attached `printf -vNAME`
+/// leave a directory option the guard does not know.
+#[test]
+fn a_repeated_append_or_attached_printf_is_unread_13887() {
+    let fx = fixture();
+    let holder = fx.anchor.parent().expect("parent");
+    std::fs::create_dir_all(holder.join("a/b")).expect("mkdir a/b");
+    all_refused(
+        &fx,
+        &[
+            "D=@H/a/b; for i in 1 2; do D+=/..; done; env -C $D tee config.toml",
+            "D=@H/a/b; for i in 1 2; do D=$D/..; done; env -C $D tee config.toml",
+            "D=@P; printf -vD %s @H; env -C $D tee config.toml",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &[
+            "D=@P; env -C $D tee config.toml",
+            "D=@P; for i in 1 2; do echo $i; done; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13887: a `HOME` or `PWD` fallback is unread even where the command
+/// assigns the name, as a child's or a skipped assignment leaves the
+/// inherited value in place.
+#[test]
+fn an_assigned_home_does_not_hide_the_inherited_one_13887() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "HOME=@P true; env -C \"${HOME:-@P}/x\" tee config.toml",
+            "false && HOME=@P; env -C \"${HOME:-@P}/x\" tee config.toml",
+            "PWD=@P true; env --chdir=\"${PWD-@P}/x\" tee config.toml",
+            "HOME=@P true; sudo -D \"${HOME-@P}/x\" tee config.toml",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &[
+            "D=@P; env -C \"${D:-@P/sub}\" tee config.toml",
+            "env -C \"${HOME:-/tmp}/x\" tee new.md",
+        ],
+    );
 }
