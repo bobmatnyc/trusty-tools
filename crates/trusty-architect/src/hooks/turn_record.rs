@@ -27,6 +27,7 @@ use crate::hooks::py::non_owner;
 use crate::hooks::{HookError, Outcome, stdin_text};
 use crate::il::Json;
 use crate::pystr::{lstrip, splitlines, strip};
+use crate::secondary::sender;
 use crate::tasks::track::tag::{b34, find_tasks};
 
 /// `CHUNKS`: how much of the transcript end each read takes.
@@ -246,8 +247,13 @@ pub(crate) fn owner_prompt(prompt: &str) -> bool {
 }
 
 /// `summarize(prompt, recs)`: the record fields after `transcript`, in the
-/// script's order; `None` for a turn with no assistant record.
-fn summarize(prompt: &str, recs: &[Value]) -> Result<Option<Vec<(String, Json)>>, String> {
+/// script's order; `None` for a turn with no assistant record. `guarded`, or
+/// a guard marker in the prompt's hook context, is no owner turn (#13875).
+fn summarize(
+    prompt: &str,
+    guarded: bool,
+    recs: &[Value],
+) -> Result<Option<Vec<(String, Json)>>, String> {
     let mut usage: Vec<(String, &Value)> = Vec::new();
     let (mut last_uuid, mut tasks, mut il) = (None::<&Value>, Vec::<String>::new(), None);
     let see = |text: &str, tasks: &mut Vec<String>| {
@@ -326,7 +332,8 @@ fn summarize(prompt: &str, recs: &[Value]) -> Result<Option<Vec<(String, Json)>>
             *slot += u.get(name).and_then(Value::as_i64).unwrap_or(0);
         }
     }
-    let owner = owner_prompt(prompt);
+    // #13875: the prompt itself never names a guarded sender.
+    let owner = owner_prompt(prompt) && !guarded && !recs.iter().any(sender::marks);
     let primary = il.or_else(|| tasks.first().cloned());
     let tokens = ["input", "output", "cache_read", "cache_create"]
         .iter()
@@ -374,7 +381,7 @@ fn session_name(ctx: &Context) -> String {
 }
 
 /// The full line for a Stop payload, or `None` (subagent, no assistant record).
-fn record(stdin: &[u8], ctx: &Context) -> Result<Option<String>, HookError> {
+fn record(stdin: &[u8], guarded: bool, ctx: &Context) -> Result<Option<String>, HookError> {
     let hook: Value = serde_json::from_str(stdin_text(stdin)?)
         .map_err(|e| HookError::InputJson(e.to_string()))?;
     if !hook.is_object() {
@@ -389,7 +396,7 @@ fn record(stdin: &[u8], ctx: &Context) -> Result<Option<String>, HookError> {
         .ok_or(HookError::TranscriptPath)?;
     let path: PathBuf = ctx.cwd.join(path);
     let (prompt, recs) = turn_records(&path)?;
-    let Some(fields) = summarize(&prompt, &recs).map_err(HookError::Raised)? else {
+    let Some(fields) = summarize(&prompt, guarded, &recs).map_err(HookError::Raised)? else {
         return Ok(None);
     };
     let ts = chrono::DateTime::from_timestamp(ctx.now.floor() as i64, 0)
@@ -413,7 +420,15 @@ fn record(stdin: &[u8], ctx: &Context) -> Result<Option<String>, HookError> {
 /// creating the directory. Prints nothing; an error is kept, not printed.
 /// Test: `a_routed_stop_appends_the_turn_record_line` (tests/hooks_turn_record.rs).
 pub fn run(stdin: &[u8], ctx: &Context) -> Outcome {
-    let r = record(stdin, ctx).and_then(|line| {
+    run_guarded(stdin, false, ctx)
+}
+
+/// Why: #13875: a turn the secondary guard brought in was recorded as the
+/// owner's. What: [`run`]; `guarded` (the guard's request is live, or that
+/// cannot be ruled out) records `owner_turn` false.
+/// Test: `either_trace_of_a_guarded_request_is_enough_at_stop`.
+pub fn run_guarded(stdin: &[u8], guarded: bool, ctx: &Context) -> Outcome {
+    let r = record(stdin, guarded, ctx).and_then(|line| {
         let Some(line) = line else {
             return Ok(None);
         };

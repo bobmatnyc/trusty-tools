@@ -19,10 +19,16 @@ use super::{Ctx, dict, is_code, s, text};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::py_repr;
 use crate::pyval::{get, py_str, truthy};
+use crate::secondary::sender::Guarded;
 
 /// The transcript line with `uuid` (or a queued command's `source_uuid`) in
-/// `<transcripts>/*/<session>.jsonl`, and whether any such file exists.
-fn claude(transcripts: &str, session: &str, uuid: &str) -> (Option<Map<String, Value>>, bool) {
+/// `<transcripts>/*/<session>.jsonl` with its file's guarded lines (#13875), and
+/// whether any such file exists.
+fn claude(
+    transcripts: &str,
+    session: &str,
+    uuid: &str,
+) -> (Option<(Map<String, Value>, Guarded)>, bool) {
     let mut dirs: Vec<_> = std::fs::read_dir(transcripts)
         .into_iter()
         .flatten()
@@ -47,7 +53,7 @@ fn claude(transcripts: &str, session: &str, uuid: &str) -> (Option<Map<String, V
                 .and_then(|a| a.get("source_uuid"))
                 .and_then(Value::as_str);
             if d.get("uuid").and_then(Value::as_str) == Some(uuid) || source == Some(uuid) {
-                return (Some(d), true);
+                return (Some((d, Guarded::scan(&bytes))), true);
             }
         }
     }
@@ -164,7 +170,7 @@ pub(crate) fn verify(ctx: &Ctx, src: &PyValue, prev: Option<&str>) -> PyValue {
         }
         Ref::Claude(session, uuid) => {
             let (d, had) = claude(&ctx.paths.transcripts, &session, &uuid);
-            let Some(d) = d else {
+            let Some((d, guarded)) = d else {
                 return lost(
                     "locate",
                     if had {
@@ -174,7 +180,7 @@ pub(crate) fn verify(ctx: &Ctx, src: &PyValue, prev: Option<&str>) -> PyValue {
                     },
                 );
             };
-            let (body, trust) = match owner_turn(&d) {
+            let (body, trust) = match owner_turn(&d, &guarded) {
                 Ok(t) => t,
                 Err(why) => return res("unverified", Some(("owner_turn", why))),
             };
