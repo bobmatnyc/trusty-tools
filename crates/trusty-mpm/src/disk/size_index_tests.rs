@@ -777,3 +777,53 @@ fn a_vanished_root_drops_its_cached_subtree() {
         "no orphan nodes"
     );
 }
+
+/// Regression (#13915): a re-read the deadline cut kept only the children it
+/// reached, so the subtrees of the rest were no longer linked from `D` and
+/// `prune_subtree` could never reach them once they were deleted.
+///
+/// The subdirectories are created before the 20,000 files, and there are
+/// eight of them, so a 1 ms cut misses at least one under hash order (APFS,
+/// ext4) and under newest-first order (tmpfs).
+#[test]
+fn a_cut_re_read_keeps_unreached_children_reachable_for_pruning() {
+    const FILES: u64 = 20_000;
+    const SUBDIRS: usize = 8;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let d = tmp.path();
+    for i in 0..SUBDIRS {
+        write_file(&d.join(format!("s{i}/inner/f")), 1);
+    }
+    for i in 0..FILES {
+        fs::write(d.join(format!("f{i}")), b"x").expect("write file");
+    }
+
+    // Node backstop at zero, so the second walk re-reads `d` instead of
+    // revalidating it.
+    let mut index = DirSizeIndex::with_policy(test_policy(Duration::ZERO, Duration::ZERO));
+    let full = index.measure(d).expect("full measure");
+    assert_eq!(full.bytes, FILES + SUBDIRS as u64);
+    assert!(index.nodes.contains_key(&d.join("s0/inner")));
+
+    let partial = index
+        .measure_within(d, Some(Duration::from_millis(1)))
+        .expect("budgeted measure");
+    assert!(partial.truncated, "{partial:?}");
+    assert!(
+        index.nodes[d].mtime.is_none(),
+        "the re-read of `d` itself must be the one the deadline cut"
+    );
+
+    for i in 0..SUBDIRS {
+        fs::remove_dir_all(d.join(format!("s{i}"))).expect("remove subdir");
+    }
+    let after = index.measure(d).expect("measure after delete");
+    assert_eq!(after.bytes, FILES, "{after:?}");
+    assert!(!after.truncated, "{after:?}");
+    let orphans: Vec<&PathBuf> = index
+        .nodes
+        .keys()
+        .filter(|p| p.as_path() != d && p.starts_with(d))
+        .collect();
+    assert!(orphans.is_empty(), "orphan nodes under `d`: {orphans:?}");
+}
