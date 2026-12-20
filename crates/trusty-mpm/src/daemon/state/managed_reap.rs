@@ -121,6 +121,9 @@ impl DaemonState {
     /// before the last host boot is Unexpected ([`LiveSet::server_lost`]).
     /// #10700: so is a default-server record whose stored server identity
     /// differs from the live default server's, because a resume restarted it.
+    /// #13883: each of those server losses stops a record only when its
+    /// recorded server process is proven dead; otherwise it waits a pass
+    /// ([`gone_cause`]).
     ///
     /// #8233 — a session whose resume is IN FLIGHT is skipped entirely. See the
     /// guard's own comment in the body for why a missing `tmux_name` proves
@@ -135,6 +138,7 @@ impl DaemonState {
     /// `reap_leaves_a_whole_server_loss_auto_resumable`,
     /// `reap_managed_against_skips_a_session_whose_resume_is_in_flight` in
     /// `super::tests`; `the_reaper_never_stops_a_live_pm_on_a_workspace_server`,
+    /// `the_reaper_holds_a_record_whose_server_process_lives_on_an_empty_listing_13883`,
     /// `the_reaper_holds_a_pm_whose_server_the_follow_could_not_probe`.
     pub(crate) async fn reap_managed_against<L: LiveSet + Sync>(&self, live: &L) {
         let mgr = self.session_manager().await;

@@ -424,16 +424,58 @@ pub(crate) fn observe_for_reap(
 /// its session is live (#13708: shared by the reaper and the settle).
 ///
 /// Why (#6194): a lost tmux SERVER is not N killed sessions.
+/// What: `None` when `live` holds the record; `Deliberate` when its server is
+/// up; `Unexpected` when its server is lost and the record's server process
+/// is proven dead ([`server_process_is_dead`], or a record with no identity
+/// created before the last host boot); otherwise `None` (#13883).
 /// Test: `reap_marks_a_targeted_kill_deliberate`,
-/// `reap_leaves_a_whole_server_loss_auto_resumable`.
+/// `reap_leaves_a_whole_server_loss_auto_resumable`,
+/// `the_reaper_holds_a_record_whose_server_process_lives_on_an_empty_listing_13883`,
+/// `the_reaper_holds_a_record_whose_server_process_lives_on_another_identity_13883`,
+/// `the_reaper_holds_a_record_with_no_proof_its_server_died_13883`,
+/// `the_reaper_stops_an_identityless_record_from_before_the_boot_13883`.
 pub(crate) fn gone_cause(live: &impl LiveSet, record: &SessionRecord) -> Option<StopCause> {
     if live.holds(record) {
         None
-    } else if live.server_lost(record) {
+    } else if !live.server_lost(record) {
+        Some(StopCause::Deliberate)
+    } else if server_process_is_dead(record.tmux_server.as_deref())
+        // #13883: a record with no identity names no process to test, but no
+        // server outlives a reboot; without this it would never be reaped.
+        || (record.tmux_server.is_none()
+            && crate::core::tmux_server::last_host_boot()
+                .is_some_and(|boot| started_at(record) < boot))
+    {
         Some(StopCause::Unexpected)
     } else {
-        Some(StopCause::Deliberate)
+        // #13883: a live server that refuses a connection lists nothing, and a
+        // new server on the socket lists another identity; neither proves the
+        // record's own server died.
+        None
     }
+}
+
+/// Whether the server process a record's `<pid>:<start>` identity names is
+/// proven dead (#13708, #13883). No identity, an unreadable one, and a live
+/// process (the server, or a later process with its pid) are not proof,
+/// unless the process started before the last host boot: no process outlives
+/// a reboot, and its pid may now be another process's.
+/// Test: `an_empty_listing_settles_only_with_a_dead_server_process_13708`,
+/// `only_a_well_formed_identity_of_a_dead_process_is_proof_13708`.
+pub(crate) fn server_process_is_dead(identity: Option<&str>) -> bool {
+    let Some((pid, start)) = identity.and_then(|id| id.split_once(':')) else {
+        return false;
+    };
+    // `is_process_alive` reads a pid outside positive `pid_t` as dead.
+    let Some(pid) = pid.parse::<i32>().ok().filter(|pid| *pid > 0) else {
+        return false;
+    };
+    let before_boot = start
+        .parse::<u64>()
+        .ok()
+        .zip(crate::core::tmux_server::last_host_boot())
+        .is_some_and(|(start, boot)| start < boot);
+    before_boot || !crate::core::process::is_process_alive(pid.unsigned_abs())
 }
 
 /// The live default server's `<pid>:<start>` identity, read from the first
