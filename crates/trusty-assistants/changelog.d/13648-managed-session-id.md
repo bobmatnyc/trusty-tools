@@ -35,8 +35,7 @@ Fixed
 - `ta handoff <instance> --status --session <id>` exits 4 when the target's
   state cannot be read, for example when tcode answers `-32007` after a
   restart. It still prints its JSON line, with `state_unavailable` and no
-  state, and says `state unavailable` on stderr. `--status <key>` still
-  exits 0.
+  state, and says `state unavailable` on stderr.
 - Note on trusty-code's released changelog: its `managed_session_id`
   durability entry says "Goals, todos and approvals are not yet restored
   (#12518)". That line is out of date; the S2b restore brings them back. The

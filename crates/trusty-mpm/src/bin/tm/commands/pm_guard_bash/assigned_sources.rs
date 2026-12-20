@@ -28,6 +28,8 @@
 //! A destination with a literal directory before the expansion keeps the
 //! #12419 judgment. #13016: a bare `$NAME` resolves only when its whole name
 //! does and every assigned shorter name does; `$C_` is not lifted by `C`.
+//! A name whose first assignment appends (`S+=x`) starts with an inherited
+//! value and is refused (`assigned_append.rs`).
 //! #13020: a second reading records a source only for an assignment in
 //! command position, outside quotes and comments (`assigned_words.rs`), and
 //! refuses a name the command expands before its first assignment as
@@ -49,9 +51,10 @@
 //! `pm_guard_home_rebind_13068_tests.rs`,
 //! `pm_guard_differential_13068_tests.rs`.
 
-use super::{AnchorWrite, Assigned, MAX_DEPTH, home, is_shell_name, literal_value, words};
+use super::{AnchorWrite, Assigned, MAX_DEPTH, append, home, is_shell_name, literal_value, words};
 use crate::commands::pm_guard_bash::shell_lex::{QuoteScan, has_live_ansi_c_quoting};
 use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
+use crate::commands::pm_guard_work_budget::spend;
 
 // #13020 fix round: refusal-only readings beside the lexed sources.
 #[path = "assigned_backstop.rs"]
@@ -70,6 +73,8 @@ pub(super) struct Kinds {
     input: bool,
     /// #13020: expanded before the command first assigns it.
     late: bool,
+    /// Its first assignment appends, so it starts with an inherited value.
+    pub(super) append_first: bool,
 }
 
 /// Why a destination cannot be resolved; the text completes "`<token>` …".
@@ -87,6 +92,8 @@ enum Unresolved {
     Unbraced,
     /// #13020: expanded before the command assigns it.
     Late,
+    /// First assigned with `+=`, so it starts with an inherited value.
+    Appended,
     /// #13068: `~` after the command binds `HOME`.
     HomeBound,
 }
@@ -110,6 +117,7 @@ impl Unresolved {
                 "expands `HOME`, which this command binds (an assignment, `read`, `printf -v`, \
                  `unset` or `${HOME:=…}`), so the guard models no value for it"
             }
+            Self::Appended => "is first assigned with `+=` in this command",
             Self::Unbraced => {
                 "is not assigned in this command; to end a shorter name before more letters, \
                  brace it (`\"${S}_bak\"`, not `\"$S\"_bak`)"
@@ -221,15 +229,19 @@ impl Assigned {
         } else {
             Vec::new()
         };
-        let mut seen: Vec<&str> = Vec::new();
+        self.mark_first_appends(text, &found);
+        let used = words::first_references(text, &found);
+        let mut seen = std::collections::BTreeSet::new();
         for assignment in &found {
             self.add_source(assignment.name, assignment.value, assignment.append);
-            if seen.contains(&assignment.name) {
+            if !seen.insert(assignment.name) {
                 continue;
             }
-            seen.push(assignment.name);
             // #13020: `found` is in text order, so this is the first assignment.
-            if words::first_reference(text, assignment.name).is_some_and(|r| r < assignment.at) {
+            if used
+                .get(assignment.name)
+                .is_some_and(|r| *r < assignment.at)
+            {
                 self.kind(assignment.name).late = true;
             }
         }
@@ -288,6 +300,30 @@ impl Assigned {
         for (name, file) in std::mem::take(&mut self.in_tmpdir) {
             self.push_value(&name, format!("$TMPDIR/{file}"));
         }
+    }
+
+    /// Why a destination cannot be resolved, or `None` when both readings
+    /// resolve it.
+    ///
+    /// What: #13020 ruling (b): refused when either reading cannot resolve it.
+    /// Fix round 2: text the command-position reading cannot frame is judged
+    /// by the base reading alone.
+    fn unresolved(&self, word: &str) -> Option<(String, Unresolved)> {
+        let base = self.base.as_deref();
+        match base {
+            Some(base) if self.unframed => base.unresolved_root(word, 0),
+            _ => self
+                .unresolved_root(word, 0)
+                .or_else(|| base.and_then(|base| base.unresolved_root(word, 0))),
+        }
+    }
+
+    /// Whether `word` starts with a variable whose every value the guard reads,
+    /// so that the readings of `word` say where it lands.
+    /// Test: `a_resolved_variable_after_a_read_cd_is_judged_by_its_values_followup`.
+    pub(crate) fn resolves(&self, word: &str) -> bool {
+        let word = dequote(word);
+        word.starts_with('$') && self.unresolved(&word).is_none()
     }
 
     /// Why `word` cannot be resolved, with the token, or `None` when it can
@@ -359,32 +395,56 @@ impl Assigned {
         if depth >= MAX_DEPTH {
             return fail(Unresolved::TooDeep);
         }
+        if let Some(why) = self.unread_source(*kinds) {
+            return fail(why);
+        }
+        self.source_values(name)
+            .iter()
+            .find_map(|value| self.unresolved_root(value, depth + 1))
+    }
+
+    /// Why a name with these sources has a value the guard does not read.
+    fn unread_source(&self, kinds: Kinds) -> Option<Unresolved> {
         if kinds.input {
-            return fail(Unresolved::Input);
+            Some(Unresolved::Input)
+        } else if kinds.late {
+            // #13020: before its first assignment the name is inherited.
+            Some(Unresolved::Late)
+        } else if kinds.append_first {
+            Some(Unresolved::Appended)
+        } else if kinds.opaque {
+            Some(Unresolved::Opaque)
+        } else if kinds.mktemp && kinds.literal {
+            Some(Unresolved::MixedTemp)
+        } else if kinds.mktemp && self.mktemp_shadowed {
+            Some(Unresolved::Shadowed)
+        } else {
+            None
         }
-        // #13020: before its first assignment the name is inherited.
-        if kinds.late {
-            return fail(Unresolved::Late);
+    }
+
+    /// Whether `name` has a value that [`Self::source_values`] leaves out: an
+    /// unread source, a `mktemp` in the system temp directory, or none at all.
+    /// The placement rule reads an unassigned `HOME` and `PWD`.
+    pub(super) fn source_is_unread(&self, name: &str) -> bool {
+        match self.kinds.get(name) {
+            Some(kinds) => {
+                self.unread_source(*kinds).is_some()
+                    || self.in_tmpdir.iter().any(|(temp, _)| temp == name)
+            }
+            None => !matches!(name, "HOME" | "PWD"),
         }
-        if kinds.opaque {
-            return fail(Unresolved::Opaque);
-        }
-        if kinds.mktemp && kinds.literal {
-            return fail(Unresolved::MixedTemp);
-        }
-        if kinds.mktemp && self.mktemp_shadowed {
-            return fail(Unresolved::Shadowed);
-        }
-        // #13020 ruling (b): the base reading resolves through every value.
+    }
+
+    /// The values the sources of `name` give it. #13020 ruling (b): the base
+    /// reading resolves through every value.
+    pub(super) fn source_values(&self, name: &str) -> &[String] {
         let map = if self.base_mode {
             &self.values
         } else {
             &self.sourced
         };
-        let values = map.get(name).map(Vec::as_slice).unwrap_or_default();
-        values
-            .iter()
-            .find_map(|value| self.unresolved_root(value, depth + 1))
+        map.get(name).map(Vec::as_slice).unwrap_or_default()
     }
 }
 
@@ -423,12 +483,15 @@ fn substitution_body(value: &str) -> Option<(&str, &str)> {
                 _ => depth,
             };
             if depth == 0 {
+                spend(i);
                 return Some((&rest[..i], &rest[i + 1..]));
             }
         }
+        spend(rest.len());
         return Some((rest, "x"));
     }
     let rest = value.strip_prefix('`')?;
+    spend(rest.len());
     Some(match rest.find('`') {
         Some(end) => (&rest[..end], &rest[end + 1..]),
         None => (rest, "x"),
@@ -582,18 +645,12 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
             continue;
         }
         let assigned = assigned.get_or_insert_with(|| Assigned::of(command));
-        // #13020 ruling (b): refused when either reading cannot resolve it.
-        // Fix round 2: text the command-position reading cannot frame is
-        // judged by the base reading alone.
-        let base = assigned.base.as_deref();
-        let unresolved = match base {
-            Some(base) if assigned.unframed => base.unresolved_root(&word, 0),
-            _ => assigned
-                .unresolved_root(&word, 0)
-                .or_else(|| base.and_then(|base| base.unresolved_root(&word, 0))),
-        };
-        if let Some((token, why)) = unresolved {
-            return Some(reason(&format!("`{token}` in `{word}`"), why.why()));
+        if let Some((token, why)) = assigned.unresolved(&word) {
+            let what = format!("`{token}` in `{word}`");
+            return Some(match why {
+                Unresolved::Appended => reason(&what, &append::why(&token)),
+                why => reason(&what, why.why()),
+            });
         }
     }
     // #13068: a `~` destination in a shell text that binds `HOME`.

@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::own_hits::Held;
 use crate::assistants::{AssistantHome, memory_policy, own_palace_for, read_memory_config};
 use crate::memory::MemoryScope;
 
@@ -76,6 +77,16 @@ pub(crate) fn plain_error(tool: &str, lead: &str, detail: &str) -> ToolResult {
     ToolResult::err(lead)
 }
 
+/// An own palace the sharing check accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OwnPalace {
+    /// The name the reads request.
+    pub name: String,
+    /// The id that name reached when it was checked, the only palace whose
+    /// recall hits are the assistant's own (#13550).
+    pub reached: String,
+}
+
 /// The instance's own palace, or why it cannot be resolved.
 ///
 /// What: [`own_palace_for`] — the palace the memory tools use too (#12453
@@ -88,12 +99,27 @@ pub fn own_palace_of(home: &AssistantHome) -> Result<String, String> {
     own_palace_in(&crate::agents::agents_dir_candidates(), home)
 }
 
-/// [`own_palace_of`] against explicit agent dirs; an `agent.toml` that exists
+/// [`own_palace_of`] with the palace its name reached (#13550), for [`wrap`].
+/// Test: `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
+pub(crate) fn checked_palace_of(home: &AssistantHome) -> Result<OwnPalace, String> {
+    checked_palace_in(&crate::agents::agents_dir_candidates(), home)
+}
+
+/// The name [`checked_palace_in`] accepts.
+/// Test: `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_read`.
+pub(crate) fn own_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<String, String> {
+    checked_palace_in(dirs, home).map(|own| own.name)
+}
+
+/// [`checked_palace_of`] against explicit agent dirs; an `agent.toml` that exists
 /// but does not parse is an error, never "no bindings" (#12453 M47); a palace
 /// another instance claims is refused, as the write path does.
 /// Test: `super::tests::memory_write_tests::a_malformed_agent_toml_refuses_the_own_palace`,
 /// `super::tests::memory_write_tests::two_homes_sharing_a_palace_get_no_memory_read`.
-pub(crate) fn own_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<String, String> {
+pub(crate) fn checked_palace_in(
+    dirs: &[PathBuf],
+    home: &AssistantHome,
+) -> Result<OwnPalace, String> {
     let stores = crate::stores::binding::load_stores_strict(dirs, home.id().as_str())?;
     let config = read_memory_config(home);
     // #12453 M47: one rule with the tools; no `bind_automatic` precondition.
@@ -109,7 +135,7 @@ pub(crate) fn own_palace_in(dirs: &[PathBuf], home: &AssistantHome) -> Result<St
         .ok_or("the assistant home has no root directory")?;
     let instances = crate::assistants::discover_instances(dirs);
     memory_policy::ensure_unshared(dirs, &instances, root, home.id().as_str(), &own)
-        .map(|()| own)
+        .map(|reached| OwnPalace { name: own, reached })
         .map_err(|e| e.to_string())
 }
 
@@ -169,7 +195,7 @@ pub struct MemoryReadTool {
     name: String,
     schema: Value,
     /// The own palace, or why it could not be resolved.
-    own: Arc<Result<String, String>>,
+    own: Arc<Result<OwnPalace, String>>,
     /// The real trusty-memory read tools.
     inner: Arc<ToolRegistry>,
 }
@@ -178,17 +204,24 @@ impl MemoryReadTool {
     /// `result` of a successful read, held to `own` when it is a hit list.
     ///
     /// Why: #13523 — a recall folds in rulings from other palaces.
+    /// #13550: a recall the daemon resolved to another palace than the one the
+    /// sharing check approved keeps no hit.
     /// What: a read named in [`super::own_hits::NOT_HIT_LISTS`] passes
     /// unchanged; any other keeps only own hits, logging the dropped counts
     /// (never hit content) at warn. A result it cannot read is
     /// [`READ_FAILED`], its text not logged.
     /// Test: `super::tests::memory_read_tests::a_folded_ruling_from_another_palace_never_reaches_the_assistant`,
-    /// `super::tests::memory_read_tests::reads_that_return_no_recall_hits_pass_through_unfiltered`.
-    fn own_hits_only(&self, own: &str, result: ToolResult) -> ToolResult {
+    /// `super::tests::memory_read_tests::reads_that_return_no_recall_hits_pass_through_unfiltered`,
+    /// `crate::assistants::memory_policy::alias_tests::an_alias_repointed_after_the_check_returns_none_of_that_palaces_hits`.
+    fn own_hits_only(&self, own: &OwnPalace, result: ToolResult) -> ToolResult {
         if !super::own_hits::is_hit_list(&self.name) {
             return result;
         }
-        match super::own_hits::keep_own(own, result.content()) {
+        let held = Held {
+            palace: &own.name,
+            reaches: Some(&own.reached),
+        };
+        match super::own_hits::keep_own(held, result.content()) {
             Ok((page, dropped)) => {
                 if dropped.foreign + dropped.unattributed > 0 {
                     tracing::warn!(
@@ -232,7 +265,7 @@ impl ToolExecutor for MemoryReadTool {
                 return plain_error(&self.name, MEMORY_UNAVAILABLE, &detail);
             }
         };
-        match scoped_args(own, args) {
+        match scoped_args(&own.name, args) {
             Ok(args) => {
                 let result = self.inner.dispatch(&self.name, args).await;
                 if !result.is_error() {
@@ -240,7 +273,7 @@ impl ToolExecutor for MemoryReadTool {
                     return self.own_hits_only(own, result);
                 }
                 // #13470: no palace until the first save; a read finds nothing.
-                if is_own_palace_missing(result.content(), own) {
+                if is_own_palace_missing(result.content(), &own.name) {
                     return ToolResult::ok(NO_MEMORIES_YET);
                 }
                 // #13439: a plain lead the model can repeat; the raw error is logged.
@@ -260,7 +293,7 @@ impl ToolExecutor for MemoryReadTool {
 pub(crate) fn wrap(
     scratch: &ToolRegistry,
     kept: Vec<String>,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
 ) -> (Vec<String>, Vec<Arc<dyn ToolExecutor>>) {
     let memory: Vec<String> = MEMORY_READ_TOOLS
         .iter()

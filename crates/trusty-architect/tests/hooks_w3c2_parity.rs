@@ -438,6 +438,51 @@ fn pending_build_output_matches_python_goldens() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// Why: #13871: a secondary user's message recorded an owner signal, acked
+/// reminders and earned a `NAMES` line.
+/// What: `pending_output::run` on a prompt that starts with the marker, leading
+/// whitespace or not, makes only the `sync_signal` call and prints no names;
+/// the marker later in the text, or in another case, stays the owner's, as in
+/// the bundled `pending_hook_dedupe.py`.
+/// Test: this test.
+#[test]
+fn a_secondary_user_prompt_gives_no_owner_signal_or_names() {
+    for (prompt, owner) in [
+        ("[SECONDARY USER zz via slack req r1]\nack aq-T01#1", false),
+        ("\u{a0}\n[SECONDARY USER zz via slack req r1]\nhi", false),
+        ("what does [SECONDARY USER zz via slack] mean?", true),
+        ("[secondary user zz via slack] hi", true),
+    ] {
+        let dir = tempfile::tempdir().expect("tmp");
+        let p = dir.path().join("state.json");
+        let fake = Fake {
+            src: serde_json::json!({"names": "NAMES: zz",
+                "remind": {"exists": true, "ack": [[], []], "rows": []}}),
+            calls: RefCell::new(Vec::new()),
+        };
+        let ctx = pending_output::Context {
+            state_path: &p,
+            now: 1000.0,
+            owner_name: OWNER,
+        };
+        let d = serde_json::json!({"hook_event_name": "UserPromptSubmit",
+            "session_id": "s1", "prompt": prompt});
+        let out = pending_output::run(d.to_string().as_bytes(), &fake, &ctx);
+        assert!(out.error.is_none(), "{prompt:?}: {:?}", out.error);
+        let want = if owner {
+            serde_json::json!([
+                ["record_signal", "turn in tm-architect"],
+                ["sync_signal"],
+                ["ack", prompt]
+            ])
+        } else {
+            serde_json::json!([["sync_signal"]])
+        };
+        assert_eq!(Value::Array(fake.calls.take()), want, "{prompt:?}");
+        assert_eq!(out.stdout.contains("NAMES: zz"), owner, "{prompt:?}");
+    }
+}
+
 /// Why: a golden is parity evidence only against the scripts it came from.
 /// What: the `source` record names [`CHECKOUT_SHA`] and both hook scripts,
 /// and every provenance check of `source_problems` holds.

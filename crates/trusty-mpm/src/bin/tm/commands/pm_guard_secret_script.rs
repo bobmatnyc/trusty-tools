@@ -97,7 +97,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::commands::pm_guard_bash::build_lease_cwd::{BuildDir, build_dir};
+use crate::commands::pm_guard_bash::build_lease_cwd::{BuildDir, DirChanges};
 use crate::commands::pm_guard_bash::evaluate_credential_print_command;
 use crate::commands::pm_guard_secret_env_files::evaluate_env_plist_read;
 use crate::commands::pm_guard_secret_nested::evaluate_nested_secret_read_rules;
@@ -656,16 +656,17 @@ fn existing_paths(word: &str, bases: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// The hook's base directories plus every directory a `cd` before this
-/// segment resolves to (`build_dir`); an unresolvable `cd` adds none.
+/// segment resolves to (`DirChanges::dir_at`); an unresolvable `cd` adds none.
 fn segment_bases(command: &str, segment: &str, bases: &[PathBuf]) -> Vec<PathBuf> {
     let home = dirs::home_dir();
     let mut out = bases.to_vec();
     let mut offsets: Vec<usize> = command.match_indices(segment).map(|(i, _)| i).collect();
     offsets.push(command.len());
+    let changes = DirChanges::of(command);
     for base in bases {
         for &at in &offsets {
             if let BuildDir::Pinned(dir) | BuildDir::Expected(dir) =
-                build_dir(command, at, Some(base), home.as_deref())
+                changes.dir_at(at, Some(base), home.as_deref())
                 && !out.contains(&dir)
             {
                 out.push(dir);

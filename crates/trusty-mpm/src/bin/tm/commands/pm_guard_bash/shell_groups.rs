@@ -551,6 +551,7 @@ pub(super) fn has_brace_expanded_program(segment: &str) -> bool {
 /// Whether `word` holds a `{…}` with a `,` or `..` in it that is not `${…}`.
 pub(super) fn is_brace_expansion(word: &str) -> bool {
     word.match_indices('{').any(|(at, _)| {
+        crate::commands::pm_guard_work_budget::spend(word.len() - at);
         !word[..at].ends_with('$')
             && word[at + 1..].find('}').is_some_and(|end| {
                 let inner = &word[at + 1..at + 1 + end];
