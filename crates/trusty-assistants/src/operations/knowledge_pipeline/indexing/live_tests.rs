@@ -16,6 +16,7 @@ use super::repair::check_at_start;
 use crate::knowledge::ProtectedStore;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -233,22 +234,30 @@ impl Sandbox {
     /// Give the first note, which the index holds, the text [`CHANGED`], and
     /// keep search's watcher from taking it before a reindex does.
     ///
-    /// What: writes through a hard link outside the document folder, so the
-    /// event names a path search does not watch. The new text has more lines,
-    /// so its chunk gets another id and cannot just overwrite the old one.
-    async fn change_unseen(&self, store: &ProtectedStore) {
+    /// What: writes through a hard link outside the document folder, so that
+    /// inotify names a path search does not watch. FSEvents names the watched
+    /// one, but not before the file is closed or cut: keep the returned handle
+    /// until the last check. The new text has more lines, so its chunk gets
+    /// another id and cannot just overwrite the old one.
+    async fn change_unseen(&self, store: &ProtectedStore) -> std::fs::File {
         let (path, old) = document("notes", 0);
         let link = self.root().join(format!("{}.md", store.index_id));
         std::fs::hard_link(store.root.join(&path), &link).unwrap();
         // The new link may itself raise an event for the old path.
         tokio::time::sleep(WATCHER).await;
-        std::fs::write(link, format!("# Item 0\n\n{CHANGED}\n\nOne more line.\n")).unwrap();
+        let text = format!("# Item 0\n\n{CHANGED}\n\nOne more line.\n");
+        let mut note = std::fs::File::options().write(true).open(link).unwrap();
+        // Over the old text, so none of it may stick out.
+        assert!(text.len() as u64 >= note.metadata().unwrap().len());
+        note.write_all(text.as_bytes()).unwrap();
         tokio::time::sleep(WATCHER).await;
         let held = self.held(store).await;
         assert!(
             holds(&held, &path, &old) && !holds(&held, &path, CHANGED),
-            "set-up: the watcher took the changed note before the reindex"
+            "set-up: the index does not hold just the old text of the note: {held:?}\n{}",
+            self.log(&store.index_id)
         );
+        note
     }
 
     /// One more start, as `ta` makes it, and whether the mark was gone while
@@ -515,6 +524,7 @@ async fn live_a_reindex_stopped_at_the_memory_limit_is_still_owed() {
     let every = Duration::from_millis(200);
     let (mut lost, mut unstopped) = (Vec::new(), Vec::new());
     let (mut stopped, mut unmarked, mut discarded) = (Vec::new(), Vec::new(), Vec::new());
+    let mut open_notes = Vec::new();
     for (name, files, notes) in [
         ("held", 300, 3),
         ("held-small", 40, 3),
@@ -532,7 +542,7 @@ async fn live_a_reindex_stopped_at_the_memory_limit_is_still_owed() {
         println!("before: {}", ending(&sandbox.settled(&store).await));
         assert_eq!(sandbox.held(&store).await.len(), notes, "set-up: {name}");
         if notes > 0 {
-            sandbox.change_unseen(&store).await;
+            open_notes.push(sandbox.change_unseen(&store).await);
         }
         let limit = |mb: Value| json!({"index_memory_limit_mb":mb});
         let set = sandbox.call("search.config.set", limit(json!(1))).await;
@@ -629,6 +639,7 @@ async fn live_a_reindex_stopped_at_the_memory_limit_is_still_owed() {
             missing.push(format!("{name}: {count} documents, first {first:?}"));
         }
     }
+    drop(open_notes);
     sandbox.down();
     println!("refused: {refused:?}; cleared early: {early:?}; still owed: {unfinished:?}");
     println!("without chunks: {missing:?}; old text left: {outdated:?}");
