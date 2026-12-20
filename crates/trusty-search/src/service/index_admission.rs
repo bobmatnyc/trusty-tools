@@ -548,6 +548,29 @@ pub(crate) fn settle_read_failure(
     }
 }
 
+/// Settle a watched save that did not land.
+///
+/// Why (#13905): a write redb refused kept no hash, so a rescan resends the
+/// file; without one the file stays out of redb until the next edit.
+/// What: a read failure goes to [`settle_read_failure`]; a refused write
+/// defers to a rescan through the same gate.
+/// Test: `a_watched_save_redb_refused_is_retried_by_a_rescan`,
+/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`.
+pub(crate) fn settle_modified_failure(
+    index_id: &crate::core::registry::IndexId,
+    path: &Path,
+    failure: crate::service::watch_loop::ModifiedFailure,
+    rescan: Option<&RescanGate>,
+) {
+    use crate::service::watch_loop::ModifiedFailure;
+    match failure {
+        ModifiedFailure::Read(err) => settle_read_failure(index_id, path, err, rescan),
+        ModifiedFailure::WriteRefused => {
+            defer_to_rescan(index_id, path, "the redb corpus write was refused", rescan);
+        }
+    }
+}
+
 /// Read live policy for each delivered modification, including updates after watcher startup.
 ///
 /// Why (#7396): an undecidable admission must not reach `handle_removed`.
@@ -585,7 +608,7 @@ pub(crate) async fn apply_modified(
             )
             .await
             {
-                settle_read_failure(index_id, path, err, rescan);
+                settle_modified_failure(index_id, path, err, rescan);
             }
         }
         Admission::Excluded => {

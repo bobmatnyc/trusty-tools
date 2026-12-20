@@ -610,12 +610,13 @@ impl CodeIndexer {
         // was not the write the caller asked for.
         // #13905: `Ok` let `POST /index-file` answer `indexed: true` and the
         // reconcile delta stamp HEAD over chunks only memory holds.
+        // Typed, so the watcher tells it from a cap refusal and retries it.
         if redb_refused {
-            anyhow::bail!(
-                "index '{}': the redb corpus write of '{file_path}' failed; the file is \
-                 not durable and must be sent again",
-                self.index_id
-            );
+            return Err(outcome::CorpusWriteRefused {
+                index_id: self.index_id.clone(),
+                file_path: file_path.to_string(),
+            }
+            .into());
         }
         if dropped_by_cap > 0 {
             anyhow::bail!(
