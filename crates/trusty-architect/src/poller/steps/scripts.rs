@@ -284,6 +284,11 @@ impl<'a> ScriptSteps<'a> {
         self.clocks().fault().map(str::to_owned)
     }
 
+    /// The timed scripts whose last three or more starts failed (#13834).
+    pub(in crate::poller) fn not_starting(&self) -> Vec<String> {
+        self.clocks().not_starting()
+    }
+
     /// True when step `name` never ran or last ran `every` seconds or more
     /// before `now`; then records `now` as its last run. The same clocks as
     /// the detached scripts (#9779 review: the ledger shim). False too when
@@ -298,9 +303,11 @@ impl<'a> ScriptSteps<'a> {
         self.clocks().shim_failing()
     }
 
-    /// Records the ledger shim's failures from this run.
-    pub(super) fn set_shim_failing(&self, failing: &[Alert]) {
-        self.clocks().set_shim_failing(failing);
+    /// Records the ledger shim's failures from this run; false when they
+    /// could not be saved (#13834).
+    #[must_use]
+    pub(super) fn set_shim_failing(&self, failing: &[Alert]) -> bool {
+        self.clocks().set_shim_failing(failing)
     }
 
     fn is_off(&self, name: &str) -> bool {
@@ -352,6 +359,8 @@ impl<'a> ScriptSteps<'a> {
         let rc = self.argv(false, "questions_rc.py", &[]);
         self.bounded("questions rc", &rc, 300, true, 4, &mut log);
         let mut clocks = self.clocks();
+        // #13834: a script switched off is no longer failing to start.
+        clocks.keep_failing(|n| DETACHED.iter().any(|d| d.name == n && !self.is_off(d.off)));
         let due: Vec<&Detached> = DETACHED
             .iter()
             .filter(|d| !self.is_off(d.off) && clocks.is_due(d.name, d.every, now))
@@ -372,7 +381,9 @@ impl<'a> ScriptSteps<'a> {
         }
         drop(clocks);
         let mut failed: Vec<&str> = Vec::new();
-        for d in due {
+        // #13834: the sweep is a flag of a failed script, not a second failure.
+        let mut failed_flags: Vec<&str> = Vec::new();
+        for d in &due {
             let mut args = d.args.to_vec();
             let sweeps = sweep && d.script == "il_dashboard_sync.py";
             if sweeps {
@@ -383,12 +394,15 @@ impl<'a> ScriptSteps<'a> {
                 log.push(format!("{} ERROR {e}", d.name));
                 failed.push(d.name);
                 if sweeps {
-                    failed.push(IL_PM_SWEEP);
+                    failed_flags.push(IL_PM_SWEEP);
                 }
             }
         }
         // #12301: a script that did not start must not wait out its period.
-        self.clocks().release(&failed);
+        let mut clocks = self.clocks();
+        clocks.release(&failed, &failed_flags);
+        // #13834: a start ends the script's run of failures.
+        clocks.keep_failing(|n| failed.contains(&n) || !due.iter().any(|d| d.name == n));
         log
     }
 }

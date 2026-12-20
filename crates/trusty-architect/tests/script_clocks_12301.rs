@@ -1,10 +1,11 @@
 //! #12301: the script steps' cadence across separate `--once` processes. Each
 //! run here builds its own `ScriptSteps`, as `verbs/poll.rs` does per process,
 //! over one temp root. A fake runner stands in for every child.
+//! #13834: the `script_clocks:start:<script>` alert and an unsaved shim state.
 
 mod cycle_support;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,8 +14,8 @@ use std::time::Duration;
 use cycle_support::{Env, QuietHost, TestResult, fleet, screen};
 use serde_json::{Value, json};
 use trusty_architect::poller::steps::scripts::{ChildOutput, ScriptSteps, Subprocess};
-use trusty_architect::poller::{Config, Runner, load_state};
-use trusty_architect::{Clock, FakeClock};
+use trusty_architect::poller::{Config, NoMessages, Runner, WakeAll, load_state};
+use trusty_architect::{Clock, FakeClock, Permit, ScriptedTmux, Tmux, TmuxError};
 
 const T0: f64 = 1_763_294_400.0;
 /// What a cycle with only the 60 s scripts due starts.
@@ -33,12 +34,28 @@ const ALL: [&str; 5] = [
 ];
 
 /// Records every child; each exits 0. The spawn of the script named `fail` is refused; with `block`, a directory
-/// then takes the place of that file, which moves to `<stem>.kept`.
+/// then takes the place of that file, which moves to `<stem>.kept`. Once
+/// `healed`, the script starts (and still blocks). `mute` refuses each
+/// bounded run.
 #[derive(Default)]
 struct Fake {
     spawned: RefCell<Vec<String>>,
     fail: Option<&'static str>,
     block: Option<PathBuf>,
+    healed: Cell<bool>,
+    mute: bool,
+}
+
+/// Puts a directory in the place of `file`, which moves to `<stem>.kept`.
+fn block(file: &Path) -> io::Result<()> {
+    fs::rename(file, file.with_extension("kept"))?;
+    fs::create_dir(file)
+}
+
+/// Undoes [`block`].
+fn unblock(file: &Path) -> io::Result<()> {
+    fs::remove_dir(file)?;
+    fs::rename(file.with_extension("kept"), file)
 }
 
 /// `<script>.py <args>` of one argv.
@@ -61,12 +78,17 @@ impl Subprocess for Fake {
             return Ok(1);
         }
         if let Some(file) = &self.block {
-            fs::rename(file, file.with_extension("kept"))?;
-            fs::create_dir(file)?;
+            block(file)?;
+        }
+        if self.healed.get() {
+            return Ok(1);
         }
         Err(io::Error::other("spawn refused"))
     }
     fn output(&self, _: &[String], _: Duration) -> io::Result<ChildOutput> {
+        if self.mute {
+            return Err(io::Error::other("run refused"));
+        }
         Ok(ChildOutput {
             code: Some(0),
             ..ChildOutput::default()
@@ -335,5 +357,251 @@ fn only_a_live_single_run_touches_the_clock_file() -> TestResult {
     hands_off()?;
     assert_eq!(fs::read(clock_file(&env))?, before);
     assert_eq!(clock_files(env.root())?, [clock_file(&env)]);
+    Ok(())
+}
+
+/// Every open `script_clocks:start:` key in the saved `push` book.
+fn start_keys(env: &Env) -> Vec<String> {
+    let (state, _) = load_state(&env.state_path());
+    let push = state.other.get("push").and_then(Value::as_object);
+    push.into_iter()
+        .flat_map(|p| p.keys())
+        .filter(|k| k.starts_with("script_clocks:start:"))
+        .cloned()
+        .collect()
+}
+
+/// A fake that refuses the script named `name`.
+fn refusing(name: &'static str) -> Fake {
+    Fake {
+        fail: Some(name),
+        ..Fake::default()
+    }
+}
+
+/// #13834 B, F: three failed starts in a row, each in its own process, raise
+/// one alert, not before the third; it is held while the script fails and
+/// clears once it starts. `il_dashboard_sync.py` with its sweep is one failure.
+#[test]
+fn a_third_failed_start_alerts_until_the_script_starts() -> TestResult {
+    for (script, name) in [
+        ("track_gh.py", "track_gh"),
+        ("task_progress.py", "task progress"),
+        ("il_dashboard_sync.py", "il dashboard sync"),
+    ] {
+        let env = env()?;
+        let key = vec![format!("script_clocks:start:{name}")];
+        let fake = refusing(script);
+        for at in [0.0, 60.0, 120.0, 180.0, 240.0] {
+            run_with(&env, &env.config, &fake, at, false)?;
+            let want = if at < 120.0 { vec![] } else { key.clone() };
+            assert_eq!(start_keys(&env), want, "{script} at {at}");
+        }
+        let since = push_entry(&env, &key[0]).map(|e| e["since"].clone());
+        assert_eq!(since, Some(json!(T0 + 120.0)), "{script}");
+        let raised = env.alerts_raw().matches("\"script_clocks\"").count();
+        assert_eq!(raised, 1, "{}", env.alerts_raw());
+        once(&env, 300.0)?;
+        assert!(start_keys(&env).is_empty(), "{script} started");
+        // The count starts again at zero.
+        run_with(&env, &env.config, &fake, 600.0, false)?;
+        run_with(&env, &env.config, &fake, 660.0, false)?;
+        assert!(start_keys(&env).is_empty(), "{script} failed twice");
+    }
+    Ok(())
+}
+
+/// #13834 C: a failed start followed by a good one never alerts, however often
+/// the pair repeats, and the retry comes in the next process.
+#[test]
+fn a_failed_start_that_recovers_never_alerts() -> TestResult {
+    let env = env()?;
+    let fake = refusing("task_progress.py");
+    for n in 0..4 {
+        let at = f64::from(n) * 120.0;
+        run_with(&env, &env.config, &fake, at, false)?;
+        let retry = once(&env, at + 20.0)?.0;
+        assert_eq!(retry, ["task_progress.py"], "round {n}");
+    }
+    assert!(!env.alerts_raw().contains("\"script_clocks\""));
+    Ok(())
+}
+
+/// #13834 D: the loop counts in memory. It tries a script again on its own
+/// cadence, so a 60 s script alerts on the third cycle and a 300 s one on the
+/// eleventh, its third attempt.
+#[test]
+fn the_loop_alerts_on_the_third_failed_start() -> TestResult {
+    for (script, name, third) in [
+        ("task_progress.py", "task progress", 3),
+        ("track_gh.py", "track_gh", 11),
+    ] {
+        let env = env()?;
+        let fake = refusing(script);
+        let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
+        let clock = FakeClock::new(T0);
+        let steps = ScriptSteps::new(&fake, &env.config);
+        let runner = Runner {
+            steps: Some(&steps),
+            ..env.runner(&tmux, &clock, &QuietHost)
+        };
+        runner.run_loop("60", Some(third - 1))?;
+        assert!(start_keys(&env).is_empty(), "{script} too early");
+        runner.run_loop("60", Some(2))?;
+        let key = format!("script_clocks:start:{name}");
+        assert_eq!(start_keys(&env), [key], "{script}");
+        fake.healed.set(true);
+        runner.run_loop("60", Some(5))?;
+        assert!(start_keys(&env).is_empty(), "{script} started");
+        assert!(clock_files(env.root())?.is_empty());
+    }
+    Ok(())
+}
+
+/// #13834 E: a clock file written before the count existed loads, keeps its
+/// clocks, and the count starts from it.
+#[test]
+fn an_old_clock_file_loads_and_counts_from_zero() -> TestResult {
+    let env = env()?;
+    let old = json!({"last": {"track_gh": T0 - 60.0, "il pm sweep": T0 - 60.0},
+        "shim_failing": []});
+    fs::write(clock_file(&env), old.to_string())?;
+    let fake = refusing("task_progress.py");
+    let first = run_with(&env, &env.config, &fake, 0.0, false)?.0;
+    assert!(!first.contains(&"track_gh.py".to_owned()), "{first:?}");
+    assert!(!env.log().contains("script clocks ERROR"), "{}", env.log());
+    run_with(&env, &env.config, &fake, 60.0, false)?;
+    assert!(start_keys(&env).is_empty());
+    run_with(&env, &env.config, &fake, 120.0, false)?;
+    assert_eq!(start_keys(&env), ["script_clocks:start:task progress"]);
+    Ok(())
+}
+
+/// #13834 G: the bounded scripts (`board_feed.py`, `share_sync.py`,
+/// `questions_rc.py`) stay log lines, however often they fail.
+#[test]
+fn a_bounded_script_that_never_runs_stays_a_log_line() -> TestResult {
+    let env = env()?;
+    let fake = Fake {
+        mute: true,
+        ..Fake::default()
+    };
+    for at in [0.0, 60.0, 120.0, 180.0] {
+        run_with(&env, &env.config, &fake, at, false)?;
+    }
+    for name in ["board feed", "share sync", "questions rc"] {
+        let line = format!("{name} ERROR run refused");
+        assert_eq!(env.log().matches(&line).count(), 4, "{}", env.log());
+    }
+    assert!(!env.alerts_raw().contains("\"script_clocks\""));
+    Ok(())
+}
+
+/// #13834: a script switched off while its alert is open clears the alert.
+#[test]
+fn a_script_switched_off_clears_its_start_alert() -> TestResult {
+    let env = env()?;
+    let fake = refusing("task_progress.py");
+    for at in [0.0, 60.0, 120.0] {
+        run_with(&env, &env.config, &fake, at, false)?;
+    }
+    assert_eq!(start_keys(&env).len(), 1);
+    let mut off = env.config.clone();
+    off.scripts_off.push("TASK_PROGRESS".to_owned());
+    run_with(&env, &off, &fake, 130.0, false)?;
+    assert!(start_keys(&env).is_empty());
+    Ok(())
+}
+
+/// #13834 H, error arms: an unsaved third failure is not counted, and an
+/// unsaved recovery does not clear the alert; `script_clocks:write` is raised
+/// each time, beside the start alert when that is open.
+#[test]
+fn an_unsaved_count_is_not_taken_as_saved() -> TestResult {
+    let env = env()?;
+    let file = clock_file(&env);
+    let key = "script_clocks:start:task progress";
+    let plain = refusing("task_progress.py");
+    let blocking = Fake {
+        block: Some(file.clone()),
+        ..refusing("task_progress.py")
+    };
+    for at in [0.0, 60.0] {
+        run_with(&env, &env.config, &plain, at, false)?;
+    }
+    run_with(&env, &env.config, &blocking, 120.0, false)?;
+    assert!(push_entry(&env, "script_clocks:write").is_some());
+    assert!(start_keys(&env).is_empty(), "the third was not saved");
+
+    unblock(&file)?;
+    run_with(&env, &env.config, &plain, 180.0, false)?;
+    assert!(push_entry(&env, "script_clocks:write").is_none());
+    assert_eq!(start_keys(&env), [key]);
+
+    blocking.healed.set(true);
+    run_with(&env, &env.config, &blocking, 240.0, false)?;
+    assert!(push_entry(&env, "script_clocks:write").is_some());
+    assert_eq!(start_keys(&env), [key], "the recovery was not saved");
+
+    unblock(&file)?;
+    once(&env, 300.0)?;
+    assert!(push_entry(&env, "script_clocks:write").is_none());
+    assert!(start_keys(&env).is_empty());
+    Ok(())
+}
+
+/// A fleet tmux that blocks the clock file once the ledger step's start is
+/// saved there, so the save of that step's failures is the one that fails.
+struct BlockInLedger {
+    tmux: ScriptedTmux,
+    file: PathBuf,
+}
+
+impl Tmux for BlockInLedger {
+    fn run(&self, args: &[&str]) -> Result<String, TmuxError> {
+        let claimed = fs::read_to_string(&self.file).is_ok_and(|t| t.contains("ledger shim"));
+        if claimed {
+            block(&self.file).expect("block the clock file");
+        }
+        self.tmux.run(args)
+    }
+    fn execute(&self, args: &[&str], permit: Permit) -> Result<String, TmuxError> {
+        self.tmux.execute(args, permit)
+    }
+}
+
+/// #13834 A: an unsaved ledger failure set is a `poll.log` line even when the
+/// cycle then fails (the event log is a directory) and raises no alert.
+#[test]
+fn an_unsaved_shim_state_is_logged_without_the_alert() -> TestResult {
+    let env = env()?;
+    fs::remove_file(env.config.events())?;
+    fs::create_dir(env.config.events())?;
+    let tmux = BlockInLedger {
+        tmux: fleet(&[("tm-a", "%2", "claude")], &screen(10)),
+        file: clock_file(&env),
+    };
+    let clock = FakeClock::new(T0);
+    let fake = Fake::default();
+    let steps = ScriptSteps::new(&fake, &env.config);
+    let runner = Runner {
+        tmux: &tmux,
+        clock: &clock,
+        probe: &QuietHost,
+        triage: &WakeAll,
+        config: &env.config,
+        usage_probe: &env.probe,
+        notifier: &env.notifier,
+        relauncher: None,
+        steps: Some(&steps),
+        pusher: None,
+        dry_run: false,
+        messages: &NoMessages,
+    };
+    assert!(runner.run_single("60").is_err(), "the cycle fails");
+    assert!(clock_file(&env).is_dir(), "the save was blocked");
+    assert!(!env.alerts_raw().contains("\"script_clocks\""));
+    let line = "ledger shim ERROR its failures were not saved";
+    assert!(env.log().contains(line), "{}", env.log());
     Ok(())
 }

@@ -8,7 +8,9 @@
 //! [`ScriptClocks::open`] ties them to a file: a start is then saved before
 //! the script runs, and a start that cannot be saved does not happen and
 //! leaves a [`ScriptClocks::fault`]. A script whose spawn then failed is due
-//! again in the next process ([`ScriptClocks::release`]). A missing or broken
+//! again in the next process ([`ScriptClocks::release`]); its failed starts in
+//! a row are counted, and [`START_ALERT_AFTER`] of them are the cycle's
+//! `script_clocks:start:<script>` alert (#13834). A missing or broken
 //! file reads as "never ran"; a start later than now is dropped (the clock
 //! moved back). Only `Runner::run_single` opens the file, live and under
 //! `poll.lock`.
@@ -29,6 +31,9 @@ use crate::ledger::store::write_atomic;
 /// this a 60 s step would miss every cycle that starts a little early.
 const CLOCK_SLACK: f64 = 10.0;
 
+/// #13834: failed starts in a row that raise a timed script's alert.
+const START_ALERT_AFTER: u32 = 3;
+
 /// What the clock file holds.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Book {
@@ -37,6 +42,11 @@ struct Book {
     /// The ledger shim's last failures, carried over the cycles it skips.
     #[serde(default)]
     shim_failing: Vec<Alert>,
+    /// #13834: script name to its failed starts in a row. `last` cannot tell
+    /// them: a script that never started has none, and an old one may only
+    /// mean that no poll ran. A file without this field has none.
+    #[serde(default)]
+    failed_starts: BTreeMap<String, u32>,
 }
 
 /// The clocks; see the module docs.
@@ -94,25 +104,57 @@ impl ScriptClocks {
         self.store(next, "the timed steps did not start")
     }
 
-    /// Takes back the claims of `names`, whose spawn failed, so the next
-    /// process starts them again; the other claims stay. Clocks in memory keep
-    /// the claims, as the prototype's loop does. A save that fails leaves a
-    /// [`Self::fault`].
+    /// Counts one more failed start of each of `failed` (#13834), and takes
+    /// back their claims and those of `with` (flags of the same scripts, not
+    /// counted) so the next process starts them again; the other claims stay.
+    /// Clocks in memory keep the claims, as the prototype's loop does. A save
+    /// that fails changes nothing and leaves a [`Self::fault`].
     /// Test: `a_failed_start_is_due_again_in_the_next_process`,
-    /// `an_unsaved_release_raises_the_write_alert`.
-    pub(super) fn release(&mut self, names: &[&str]) {
-        if names.is_empty() || self.file.is_none() {
+    /// `an_unsaved_release_raises_the_write_alert`,
+    /// `a_third_failed_start_alerts_until_the_script_starts`.
+    pub(super) fn release(&mut self, failed: &[&str], with: &[&str]) {
+        if failed.is_empty() {
             return;
         }
+        let names = [failed, with].concat();
         let mut next = self.book.clone();
-        for name in names {
-            next.last.remove(*name);
+        if self.file.is_some() {
+            for name in &names {
+                next.last.remove(*name);
+            }
+        }
+        for name in failed {
+            let count = next.failed_starts.entry((*name).to_owned()).or_default();
+            *count = count.saturating_add(1);
         }
         let effect = format!(
-            "the failed start of {} is not tried again before its next period",
+            "the failed start of {} is not tried again before its next period and not counted",
             names.join(", ")
         );
         self.store(next, &effect);
+    }
+
+    /// Drops the failed-start count of each script `failing` is false for
+    /// (#13834); a file is written only on a change. A save that fails keeps
+    /// the counts and leaves a [`Self::fault`].
+    /// Test: `a_script_switched_off_clears_its_start_alert`,
+    /// `an_unsaved_count_is_not_taken_as_saved`.
+    pub(super) fn keep_failing(&mut self, failing: impl Fn(&str) -> bool) {
+        if self.book.failed_starts.keys().all(|name| failing(name)) {
+            return;
+        }
+        let mut next = self.book.clone();
+        next.failed_starts.retain(|name, _| failing(name));
+        self.store(next, "an ended start failure stays on record");
+    }
+
+    /// The scripts whose last [`START_ALERT_AFTER`] starts or more failed.
+    pub(super) fn not_starting(&self) -> Vec<String> {
+        let counts = self.book.failed_starts.iter();
+        counts
+            .filter(|(_, n)| **n >= START_ALERT_AFTER)
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// The ledger shim's failures from its last run.
@@ -121,12 +163,15 @@ impl ScriptClocks {
     }
 
     /// Records the ledger shim's failures; a file is written only on a change.
-    pub(super) fn set_shim_failing(&mut self, failing: &[Alert]) {
-        if self.book.shim_failing != failing {
-            let mut next = self.book.clone();
-            next.shim_failing = failing.to_vec();
-            self.store(next, "the ledger step's failures were not kept");
+    /// False when they could not be saved: the old ones then stay (#13834).
+    #[must_use]
+    pub(super) fn set_shim_failing(&mut self, failing: &[Alert]) -> bool {
+        if self.book.shim_failing == failing {
+            return true;
         }
+        let mut next = self.book.clone();
+        next.shim_failing = failing.to_vec();
+        self.store(next, "the ledger step's failures were not kept")
     }
 
     /// The first save that failed and its effect, when one did.
