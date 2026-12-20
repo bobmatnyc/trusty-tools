@@ -50,6 +50,7 @@ fn mode(path: &Path, bits: u32) {
 }
 
 /// An index over its root with `primary.rs` and `nested/locked.rs`, seeded.
+#[cfg(unix)]
 async fn seeded_with_subdirectory(id: &str) -> Index {
     let index = Index::new(id);
     write(&index.root, "primary.rs", "primaryalpha");
