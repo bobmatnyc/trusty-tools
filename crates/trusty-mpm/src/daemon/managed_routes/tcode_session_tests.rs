@@ -3,10 +3,10 @@
 //!
 //! Why: the post-launch check looks for a `claude` process, so it must give no
 //! verdict on a `tcode-micro` run, and keep the one it gives plain `tcode`; and
-//! a `tcode-micro` request could be answered with a live session on another
-//! runtime, as success.
-//! What: drives the real `spawn_managed`, `resume_managed` and `resume_sweep`
-//! over a driver whose panes are live and never run `claude`, with a fake
+//! a `tcode-micro` request is one-shot, so no live session may answer it.
+//! What: drives the real `spawn_managed`, `resume_managed` and `resume_sweep`,
+//! and the MCP and HTTP spawn entry points, over a driver whose panes are live
+//! and never run `claude`, with a fake
 //! `tcode` first on `PATH`. Every test is `#[serial]` and holds a
 //! [`CredentialSandbox`], which restores the environment.
 //! Test: this file.
@@ -121,10 +121,15 @@ impl Fixture {
         let mut creds = CredentialSandbox::enter();
         creds.remove(crate::session_manager::launch_server::WORKSPACE_TMUX_ENV);
         // #7497: a worktree spawn must not depend on how full the host disk is.
+        // MCP spawning is on, for the MCP-path test; the project still must be
+        // registered before that path spawns.
         let config = creds.home().join(TOOLS_DIR_NAME).join("trusty-mpm");
         std::fs::create_dir_all(&config).expect("config dir");
-        std::fs::write(config.join("config.yaml"), "disk:\n  max_usage_pct: 100\n")
-            .expect("config");
+        std::fs::write(
+            config.join("config.yaml"),
+            "daemon:\n  allow_mcp_spawn: true\ndisk:\n  max_usage_pct: 100\n",
+        )
+        .expect("config");
 
         let bin = crate::test_support::hermetic_temp_dir();
         trusty_common::exec_stub::write_executable(
@@ -401,71 +406,180 @@ async fn an_auto_resumed_tcode_is_errored_and_not_run_again() {
     }
 }
 
-/// A micro request at `site` is refused while a session on another runtime is
-/// live there, naming that session, and nothing is started or written.
-async fn micro_is_refused_at(site: Site) {
-    for other in [RuntimeKind::ClaudeCode, RuntimeKind::Tcode] {
-        let fx = Fixture::new(site).await;
-        let live = fx.live_session(other).await;
-
-        let err = fx
-            .spawn(Some("tcode-micro"), false, matches!(site, Site::Worktree))
-            .await
-            .expect_err("a micro request must not be answered by another runtime");
-
-        assert!(err.contains(&live.tmux_name), "{site:?}: {err}");
-        assert!(
-            err.contains(&format!("'{}'", other.as_str())),
-            "{site:?}: the live session's runtime is not named: {err}"
-        );
-        assert_eq!(fx.records().await.len(), 1, "a session was created");
-        assert!(fx.driver.sent().is_empty(), "{:?}", fx.driver.sent());
-        assert!(!fx.checkout.join("TASK.md").exists());
-        assert!(!fx.checkout.join(".worktrees").exists());
-        fx.assert_running(&live.id, OLD_TASK).await;
-    }
+/// Assert `got` is a new `tcode-micro` session beside `live`, with one launch
+/// line sent, and that `live` still runs its own task.
+async fn assert_new_micro_beside(fx: &Fixture, got: &SessionRecord, live: &SessionRecord) {
+    assert_ne!(got.id, live.id, "the micro request reconnected");
+    assert_eq!(got.runtime, RuntimeKind::TcodeMicro);
+    assert_eq!(got.task, NEW_TASK);
+    assert_eq!(fx.records().await.len(), 2, "one new session");
+    fx.assert_running(&got.id, NEW_TASK).await;
+    fx.assert_running(&live.id, OLD_TASK).await;
+    let sent = fx.driver.sent();
+    let launches: Vec<_> = sent.iter().filter(|l| l.contains(" run-task ")).collect();
+    assert_eq!(launches.len(), 1, "one launch line: {sent:?}");
+    assert!(launches[0].contains("--mode micro"), "{sent:?}");
+    assert!(launches[0].contains(NEW_TASK), "{sent:?}");
 }
 
+/// #13775: a micro request without `force_new` is one-shot at every reconnect
+/// site. Beside a live session of any runtime, micro included, it starts a new
+/// micro session and leaves the live one untouched.
 /// Test: itself.
 #[tokio::test]
 #[serial_test::serial]
-async fn a_micro_request_on_main_never_gets_another_runtimes_session() {
-    micro_is_refused_at(Site::OnMain).await;
-}
-
-/// Test: itself.
-#[tokio::test]
-#[serial_test::serial]
-async fn a_micro_worktree_request_never_gets_another_runtimes_session() {
-    micro_is_refused_at(Site::Worktree).await;
-}
-
-/// Test: itself.
-#[tokio::test]
-#[serial_test::serial]
-async fn a_micro_local_only_request_never_gets_another_runtimes_session() {
-    micro_is_refused_at(Site::LocalOnly).await;
-}
-
-/// A micro request reconnects to a live micro session at every site, also when
-/// a Claude Code session is live beside it.
-/// Test: itself.
-#[tokio::test]
-#[serial_test::serial]
-async fn a_micro_request_reconnects_to_the_live_micro_session() {
+async fn a_micro_request_starts_a_new_session_beside_any_live_session() {
     for site in [Site::OnMain, Site::Worktree, Site::LocalOnly] {
-        let fx = Fixture::new(site).await;
-        fx.live_session(RuntimeKind::ClaudeCode).await;
-        let micro = fx.live_session(RuntimeKind::TcodeMicro).await;
+        for other in [
+            RuntimeKind::ClaudeCode,
+            RuntimeKind::Tcode,
+            RuntimeKind::TcodeMicro,
+        ] {
+            let fx = Fixture::new(site).await;
+            let live = fx.live_session(other).await;
 
-        let got = fx
-            .spawn(Some("tcode-micro"), false, matches!(site, Site::Worktree))
-            .await
-            .expect("a live micro session answers a micro request");
+            let got = fx
+                .spawn(Some("tcode-micro"), false, matches!(site, Site::Worktree))
+                .await
+                .unwrap_or_else(|e| panic!("{site:?} beside {other:?}: {e}"));
 
-        assert_eq!(got.id, micro.id, "{site:?}");
-        assert_eq!(fx.records().await.len(), 2, "{site:?}: a session was made");
+            assert_new_micro_beside(&fx, &got, &live).await;
+        }
     }
+}
+
+/// #13775: MCP `session_new` always sends `force_new: false`. A micro request
+/// through it, from a project with a live Claude Code PM session, starts a new
+/// micro session.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_mcp_micro_request_beside_a_live_pm_session_starts_a_new_one() {
+    let fx = Fixture::new(Site::OnMain).await;
+    let pm = fx.live_session(RuntimeKind::ClaudeCode).await;
+    let repo_url = fx.checkout.to_string_lossy().into_owned();
+    fx.state
+        .project_registry()
+        .await
+        .register(crate::project::Project {
+            name: "widget".into(),
+            repo_url: repo_url.clone(),
+            default_branch: "main".into(),
+            stack_hint: None,
+            tags: vec![],
+            description: None,
+            gh_user: None,
+            gh_account: None,
+            github: None,
+            commit_name: None,
+            commit_email: None,
+            worktree: None,
+            project_key: None,
+            decommissioned_at: None,
+            archived_at: None,
+            registered_via: None,
+        })
+        .await
+        .expect("register the project");
+
+    let json = crate::daemon::mcp_session::session_new(
+        &fx.state,
+        &repo_url,
+        "main",
+        NEW_TASK,
+        None,
+        Some("tcode-micro"),
+        Some(true),
+        None,
+    )
+    .await
+    .expect("MCP session_new");
+
+    let id = json["id"].as_str().expect("id").to_owned();
+    let got = fx
+        .records()
+        .await
+        .into_iter()
+        .find(|r| r.id.to_string() == id)
+        .expect("the returned session is stored");
+    assert_new_micro_beside(&fx, &got, &pm).await;
+}
+
+/// #13775: an HTTP spawn body that omits `force_new` gets `false`. A micro
+/// request with it, beside a live Claude Code PM session, starts a new micro
+/// session.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_http_micro_request_beside_a_live_pm_session_starts_a_new_one() {
+    let fx = Fixture::new(Site::OnMain).await;
+    let pm = fx.live_session(RuntimeKind::ClaudeCode).await;
+    let req: super::SpawnRequest = serde_json::from_value(serde_json::json!({
+        "repo_url": fx.checkout.to_string_lossy(),
+        "ref": "main",
+        "task": NEW_TASK,
+        "runtime": "tcode-micro",
+        "ephemeral": true,
+    }))
+    .expect("spawn body");
+    assert!(!req.force_new, "the body must leave force_new false");
+
+    let outcome = super::cores::spawn_core(&fx.state, req).await;
+
+    assert_eq!(outcome.status, 201, "{:?}", outcome.body);
+    let crate::daemon::rpc::managed::outcome::RouteBody::Json(body) = outcome.body else {
+        panic!("a spawn success is JSON: {:?}", outcome.body);
+    };
+    assert_eq!(body["runtime"], "tcode-micro");
+    let id = body["id"].as_str().expect("id").to_owned();
+    let got = fx
+        .records()
+        .await
+        .into_iter()
+        .find(|r| r.id.to_string() == id)
+        .expect("the returned session is stored");
+    assert_new_micro_beside(&fx, &got, &pm).await;
+}
+
+/// A pane whose shell has no child: the runtime in it has exited.
+struct NoChild;
+
+impl crate::daemon::orphan_gc::ChildLivenessProbe for NoChild {
+    fn has_live_child(&self, _pane_pid: Option<u32>) -> bool {
+        false
+    }
+}
+
+/// #13775: always-new micro sessions do not pile up as live ones. A finished
+/// micro run leaves its pane at a shell; the runtime reaper marks the record
+/// `Stopped`, as for any runtime, and a later micro request starts a new one.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_finished_micro_session_is_reaped() {
+    let fx = Fixture::new(Site::OnMain).await;
+    let run = fx
+        .spawn(Some("tcode-micro"), false, false)
+        .await
+        .expect("spawn");
+    let pane = crate::daemon::orphan_gc::PaneInfo {
+        session_name: run.tmux_name.clone(),
+        pane_current_command: "zsh".into(),
+        pane_pid: Some(4242),
+        pane_id: None,
+        pane_current_path: None,
+    };
+
+    let mgr = fx.state.session_manager().await;
+    let reaped = crate::daemon::runtime_reap::stop_runtime_exited(&mgr, &[pane], &NoChild).await;
+
+    assert_eq!(reaped, 1);
+    let after = mgr.get(&run.id).await.expect("record");
+    assert_eq!(after.state, ManagedSessionState::Stopped);
+    assert!(
+        !after.is_auto_resumable(),
+        "a stopped micro run stays stopped"
+    );
 }
 
 /// Control: a request for any other runtime still reconnects to whatever

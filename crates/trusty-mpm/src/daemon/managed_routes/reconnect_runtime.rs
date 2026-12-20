@@ -1,8 +1,9 @@
 //! Which live session a spawn request may reconnect to, by runtime (#13775).
 //!
-//! Why: the reconnect checks match on the project only. A caller that asks for
-//! `tcode-micro` relies on its sandbox and single tool, so a session on another
-//! runtime is the wrong answer, not a reusable one.
+//! Why: a `tcode-micro` request is one-shot. It names a task the caller expects
+//! to run, in micro mode, now; a live session of any runtime, micro included,
+//! cannot answer it. The MCP `session_new` tool and the SM-STDIO launch always
+//! send `force_new: false`, so the skip must come from the runtime itself.
 //! Test: `tcode_session_tests.rs`, and this file's `tests` module.
 
 use crate::runtime::RuntimeKind;
@@ -11,40 +12,21 @@ use crate::session_manager::SessionRecord;
 /// Apply the reconnect lookup `find` to `records` for a request for `runtime`.
 ///
 /// Why: see the module docs. All three reconnect checks call this.
-/// What: for any runtime but `tcode-micro`, `find(records)` unchanged. For
-/// `tcode-micro`, a live micro session; else `Err` naming the live session
-/// `find` accepts on another runtime; else `None`.
-/// Test: `a_micro_request_prefers_micro_and_refuses_any_other_runtime`,
+/// What: `None` for `tcode-micro`, without calling `find`, as `force_new` does;
+/// for any other runtime, `find(records)` unchanged.
+/// Test: `a_micro_request_never_reconnects`,
+/// `a_micro_request_starts_a_new_session_beside_any_live_session`,
 /// `other_runtimes_still_reconnect_to_any_live_session`.
 pub(super) fn reconnect_for_runtime(
     runtime: RuntimeKind,
     records: &[SessionRecord],
     find: impl Fn(&[SessionRecord]) -> Option<SessionRecord>,
-) -> Result<Option<SessionRecord>, String> {
-    if runtime != RuntimeKind::TcodeMicro {
-        return Ok(find(records));
+) -> Option<SessionRecord> {
+    // #13775: a micro request always starts a new session, on every path.
+    if runtime == RuntimeKind::TcodeMicro {
+        return None;
     }
-    let live = |micro: bool| {
-        records
-            .iter()
-            .filter(|r| (r.runtime == RuntimeKind::TcodeMicro) == micro)
-            .find_map(|r| find(std::slice::from_ref(r)))
-    };
-    if let Some(session) = live(true) {
-        return Ok(Some(session));
-    }
-    match live(false) {
-        None => Ok(None),
-        Some(other) => Err(format!(
-            "'tcode-micro' was requested, but session {} ({}) is live on this project with \
-             runtime '{}'; a micro request never reconnects to another runtime. Nothing was \
-             started. Stop that session, or start a separate one with \
-             `tm session new --runtime tcode-micro` (`force_new` over HTTP) (#13775)",
-            other.tmux_name,
-            other.id,
-            other.runtime.as_str()
-        )),
-    }
+    find(records)
 }
 
 #[cfg(test)]
@@ -61,28 +43,20 @@ mod tests {
         record
     }
 
-    /// Record order never decides the answer to a micro request, and a session
-    /// `find` rejects (a dead one) neither answers nor refuses it.
+    /// A micro request gets no session whichever runtimes are live; every other
+    /// runtime gets what `find` returns.
     #[test]
-    fn a_micro_request_prefers_micro_and_refuses_any_other_runtime() {
-        let claude = record("tm-claude", RuntimeKind::ClaudeCode);
-        let micro = record("tm-micro", RuntimeKind::TcodeMicro);
-        let dead = record("tm-dead", RuntimeKind::TcodeMicro);
-        let first_live =
-            |rs: &[SessionRecord]| rs.iter().find(|r| r.tmux_name != "tm-dead").cloned();
-        let ask = |rs: &[SessionRecord]| {
-            reconnect_for_runtime(RuntimeKind::TcodeMicro, rs, first_live)
-                .map(|found| found.map(|r| r.tmux_name))
-        };
+    fn a_micro_request_never_reconnects() {
+        let live = [
+            record("tm-claude", RuntimeKind::ClaudeCode),
+            record("tm-micro", RuntimeKind::TcodeMicro),
+        ];
+        let first = |rs: &[SessionRecord]| rs.first().cloned();
 
-        let name = Ok(Some("tm-micro".to_owned()));
-        assert_eq!(ask(&[claude.clone(), micro.clone()]), name);
-        assert_eq!(ask(&[micro, claude.clone()]), name);
-        assert_eq!(ask(std::slice::from_ref(&dead)), Ok(None));
-        let err = ask(&[dead, claude]).expect_err("another runtime is refused");
-        assert!(
-            err.contains("tm-claude") && err.contains("'claude-code'"),
-            "{err}"
-        );
+        assert!(reconnect_for_runtime(RuntimeKind::TcodeMicro, &live, first).is_none());
+        for runtime in [RuntimeKind::ClaudeCode, RuntimeKind::Tcode] {
+            let got = reconnect_for_runtime(runtime, &live, first).map(|r| r.tmux_name);
+            assert_eq!(got.as_deref(), Some("tm-claude"), "{runtime:?}");
+        }
     }
 }

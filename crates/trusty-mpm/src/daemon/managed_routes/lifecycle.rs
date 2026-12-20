@@ -483,7 +483,7 @@ async fn spawn_managed_routed(
                     let source_id = format!("{}/{}", gh.owner, gh.repo);
                     if let Some(live) = reconnect_for_runtime(runtime, &existing, |r| {
                         reconnect_candidate(params.force_new, r, &source_id, &*mgr.tmux_driver())
-                    })? {
+                    }) {
                         info!(
                             id = %live.id,
                             source_id = %source_id,
@@ -543,7 +543,7 @@ async fn spawn_managed_routed(
                     let source_id = format!("{owner}/{repo}");
                     if let Some(live) = reconnect_for_runtime(runtime, &existing, |r| {
                         reconnect_candidate(params.force_new, r, &source_id, &*mgr.tmux_driver())
-                    })? {
+                    }) {
                         info!(
                             id = %live.id,
                             source_id = %source_id,
