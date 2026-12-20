@@ -147,6 +147,23 @@ fn is_tombstone(record: &SessionRecord) -> bool {
     )
 }
 
+/// Whether a record is a `tcode-micro` run that may still be working (#13927).
+///
+/// Why: every micro record is ephemeral, and the ephemeral sweep passes
+/// `include_active`, which skips the liveness probe; without this an in-flight
+/// micro run was decommissioned mid-task.
+/// What: `runtime == TcodeMicro` and `state` is `Active` or `Provisioning`.
+/// The sweep probes such a record's tmux session and skips it while it lives;
+/// a stale one with no session, or a `Stopped` one, is still swept.
+/// Test: `the_ephemeral_sweep_spares_an_in_flight_micro_run`.
+fn is_in_flight_micro(record: &SessionRecord) -> bool {
+    record.runtime == crate::runtime::RuntimeKind::TcodeMicro
+        && matches!(
+            record.state,
+            ManagedSessionState::Active | ManagedSessionState::Provisioning
+        )
+}
+
 /// Whether a record matches a prune `filter` (ignoring the running-state guard).
 ///
 /// Why: keeping the match logic separate from the running-state safety gate keeps
@@ -203,9 +220,11 @@ impl SessionManager {
     /// What: delegates to [`prune_managed`](Self::prune_managed) with
     /// `PruneFilter::Ephemeral` and `include_active = true` — a running
     /// ephemeral session is throwaway by definition, so a panicking test that
-    /// left one Active is still cleaned up. `caller`/`invoker` are `None`: this
-    /// is an operator/daemon-internal bulk sweep occupying no pane.
-    /// Test: `ephemeral_dry_run_selects_exactly_what_the_real_run_does`.
+    /// left one Active is still cleaned up. #13927: an `Active`/`Provisioning`
+    /// micro run whose tmux session lives is skipped. `caller`/`invoker` are
+    /// `None`: this is an operator/daemon-internal bulk sweep occupying no pane.
+    /// Test: `ephemeral_dry_run_selects_exactly_what_the_real_run_does`,
+    /// `the_ephemeral_sweep_spares_an_in_flight_micro_run`.
     pub async fn sweep_all_ephemeral(&self, dry_run: bool) -> Result<PruneOutcome, ManagedError> {
         self.prune_managed(PruneFilter::Ephemeral, dry_run, true, None, None)
             .await
@@ -334,7 +353,10 @@ impl SessionManager {
             if super::architect::skip_protected(&record, "prune") {
                 continue;
             }
-            if ignore_liveness || !is_running(&record, tmux)? {
+            // #13927: an in-flight micro run keeps the probe on the ephemeral sweep.
+            let probe = !ignore_liveness
+                || (matches!(filter, PruneFilter::Ephemeral) && is_in_flight_micro(&record));
+            if !probe || !is_running(&record, tmux)? {
                 targets.push(record);
             }
         }
