@@ -8,7 +8,8 @@
 //! `probe::spawn_member_json`), collects the per-member envelopes (or the error
 //! when a member is absent / non-conformant), and renders a human summary or a
 //! `--json` aggregate object keyed by member. A member whose CLI has no
-//! `config --json` is skipped, not failed (#13764).
+//! `config --json` is skipped, not failed (#13764). A bare run leaves out an
+//! internal member that is absent (#13859).
 //!
 //! Test: `tests` covers the aggregate shaping (`ConfigAggregate`) and the
 //! unknown-member guard; `tests/config_skip_13764.rs` runs the real binary
@@ -16,7 +17,7 @@
 
 use serde::Serialize;
 
-use super::probe::{spawn_member_json, VerbUnsupported};
+use super::probe::{is_confirmed_absent, spawn_member_json, VerbUnsupported};
 use super::stable_set::{default_scope_with, is_on_host, select_members, StableMember};
 use crate::output::render_json;
 
@@ -138,9 +139,9 @@ fn resolve(
 /// Handle `tctl config [<members>…]`.
 ///
 /// Why: Phase-2 entry point — show each selected member's effective config.
-/// What: resolves members through [`resolve`] (empty = the bare scope, #13770;
-/// unknown → exit 3), drops the control plane from the spawn list
-/// ([`partition_forwardable`], #5805), fetches each
+/// What: resolves members through [`resolve`] (empty = the bare scope, #13770,
+/// less an absent internal member, #13859; unknown → exit 3), drops the control
+/// plane from the spawn list ([`partition_forwardable`], #5805), fetches each
 /// remaining member's `config --json`, builds + renders the aggregate, returns
 /// the exit code. A member that refuses the verb ([`VerbUnsupported`]) is
 /// skipped; every other error is a failure (#13764). A selection that NAMES
@@ -151,9 +152,11 @@ fn resolve(
 /// Test: `tests::run_naming_only_the_installer_is_a_usage_error`, and
 /// `bare_config_skips_members_without_the_verb_and_exits_0`,
 /// `a_member_that_fails_is_never_reported_as_skipped`,
+/// `bare_config_ignores_an_absent_internal_member_13859`,
+/// `naming_an_absent_internal_member_still_fails_13859`,
 /// `naming_only_a_member_without_the_verb_is_a_usage_error`.
 pub fn run(members: &[String], json: bool) -> i32 {
-    let (selected, unknown) = resolve(members, is_on_host);
+    let (mut selected, unknown) = resolve(members, is_on_host);
     if !unknown.is_empty() {
         let msg = format!("unknown member(s): {}", unknown.join(", "));
         if json {
@@ -164,6 +167,13 @@ pub fn run(members: &[String], json: bool) -> i32 {
         return 3;
     }
 
+    if members.is_empty() {
+        // #13859: `tctl install` never installs an internal member.
+        selected.retain(|m| {
+            let StableMember { internal, .. } = m;
+            !(*internal && is_confirmed_absent(&m.binary))
+        });
+    }
     let (forward, mut skipped) = partition_forwardable(&selected);
     let mut records = Vec::new();
     for m in &forward {

@@ -91,6 +91,27 @@ pub(crate) fn installed_executable(dir: &Path, binary: &str) -> Option<PathBuf> 
     is_executable(&candidate).then_some(candidate)
 }
 
+/// Whether `binary` is confirmed to be nowhere on this host.
+///
+/// Why (#13859): `tctl config` ignores an absent internal member. A lookup that
+/// answers "not found" for a broken file or an unreadable directory would hide
+/// a real failure, so only a "no such entry" answer counts.
+/// What: `true` when every `PATH` directory and the default install directory
+/// answer "not found" for `binary`. Any entry, executable or not, and any other
+/// read error give `false`.
+/// Test: `bare_config_ignores_an_absent_internal_member_13859`,
+/// `an_internal_member_not_confirmed_absent_still_fails_13859`.
+pub(super) fn is_confirmed_absent(binary: &str) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(crate::download::default_install_dir())
+        .all(|dir| match std::fs::symlink_metadata(dir.join(binary)) {
+            Ok(_) => false,
+            Err(e) => matches!(e.kind(), NotFound | NotADirectory),
+        })
+}
+
 /// Coarse health verdict string vocabulary used across the rollup commands.
 ///
 /// Why: `status` and `stack` render a one-word health per member; a flat set of
