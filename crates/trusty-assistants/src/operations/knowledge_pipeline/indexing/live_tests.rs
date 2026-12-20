@@ -147,6 +147,13 @@ impl Sandbox {
     }
 
     async fn status(&self, store: &ProtectedStore) -> Value {
+        // As `super::repair` does, outlast a read a busy daemon answers late.
+        for _ in 0..11 {
+            match super::index_status(&self.socket(), store).await {
+                Ok(status) => return status,
+                Err(e) => println!("status read failed: {e:#}"),
+            }
+        }
         super::index_status(&self.socket(), store).await.unwrap()
     }
 
