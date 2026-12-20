@@ -243,7 +243,7 @@ async fn live_a_parked_empty_index_is_corrected_in_one_go() {
         .call(search_rpc::METHOD_INDEXES_LIST, json!({"details":true}))
         .await;
     println!("listing after the restart: {listed:#}");
-    let (mut wrong, mut lost) = (Vec::new(), Vec::new());
+    let (mut wrong, mut lost, mut aborted) = (Vec::new(), Vec::new(), Vec::new());
     for (way, files, store) in &stores {
         // Search runs one background walk at a time: let the last one end.
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -264,13 +264,21 @@ async fn live_a_parked_empty_index_is_corrected_in_one_go() {
         let include = sandbox.include_paths(store).await;
         println!("include_paths={include} owed={}", owed(store));
         println!("after: {}", ending(&status));
-        println!("{}", sandbox.log(&store.index_id));
+        let log = sandbox.log(&store.index_id);
+        println!("{log}");
+        if log.contains("ABORTING incremental reindex") {
+            aborted.push(case.clone());
+        }
         if result.is_err() || include != json!([]) {
             wrong.push(case);
         } else if unfilled(&status, *files) && (*way == "start" || !owed(store)) {
             lost.push(case);
         }
         if unfilled(&status, *files) {
+            // What search's watcher adds with nobody asking.
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            let alone = &sandbox.status(store).await["chunk_count"];
+            println!("after 10 s more: {alone} chunks, owed={}", owed(store));
             let next = check_at_start(&socket, store, EVERY).await;
             println!("next start: {:?}", next.map(|v| v["connected"].clone()));
             let status = sandbox.settled(store).await;
@@ -282,6 +290,7 @@ async fn live_a_parked_empty_index_is_corrected_in_one_go() {
         println!("at the end: {way}, {files} files, {chunks} chunks");
     }
     sandbox.down();
+    println!("reindex aborted: {aborted:?}");
     println!("not corrected: {wrong:?}; unfilled: {lost:?}");
     assert!(wrong.is_empty() && lost.is_empty());
 }

@@ -317,6 +317,7 @@ fn a_start_logs_every_result_but_a_healthy_one() {
 }
 
 const QUERY: &str = "search.query";
+const MARK: &str = "_state/search-reindex-pending.json";
 
 /// [`narrowed`] to the legacy list, and not in the daemon's memory.
 fn parked(root: &Path) -> Daemon {
@@ -372,15 +373,23 @@ async fn a_bind_loads_and_corrects_a_parked_legacy_index() {
 }
 
 /// Why: search starts a walk of its own when it loads an index with 0 chunks,
-/// its status does not show that walk, and it refuses a second reindex.
+/// its status does not show that walk, and it refuses a settings write and a
+/// reindex until the walk ended.
+/// What: the write is the first to be refused, or the reindex when only that
+/// is still owed.
 #[tokio::test]
 async fn a_walk_search_started_at_the_load_is_waited_out() {
-    for bind in [false, true] {
+    let cases = [(false, true), (true, true), (false, false), (true, false)];
+    for (bind, stale) in cases {
         let tmp = folder();
-        let index = Daemon {
+        let mut index = Daemon {
             running: 2,
             ..parked(tmp.path())
         };
+        if !stale {
+            index.config["include_paths"] = json!([]);
+            write(tmp.path(), MARK, "{}");
+        }
         let (mock, daemon) = fake(tmp.path(), index).await;
         if bind {
             let bound = super::status(Some(mock.socket()), &store(tmp.path()), true).await;
@@ -388,8 +397,55 @@ async fn a_walk_search_started_at_the_load_is_waited_out() {
         } else {
             start(mock.socket(), tmp.path()).await;
         }
-        assert_eq!(daemon.lock().unwrap().chunks, Some(7), "bind: {bind}");
-        assert_eq!(sent(&daemon, SET).len(), 1, "bind: {bind}");
+        let calls = |method| sent(&daemon, method).len();
+        let seen = (calls(SET), calls(search_rpc::METHOD_INDEX_REINDEX));
+        let expected = if stale { (3, 1) } else { (0, 3) };
+        assert_eq!(seen, expected, "bind: {bind}, stale: {stale}");
+        let d = daemon.lock().unwrap();
+        assert_eq!(d.chunks, Some(7), "bind: {bind}, stale: {stale}");
+        assert_eq!(d.config["include_paths"], json!([]));
+    }
+}
+
+/// What: search never stops refusing, so the bind's five writes run out.
+#[tokio::test]
+async fn a_settings_write_refused_to_the_end_keeps_the_correction_owed() {
+    let tmp = folder();
+    let index = Daemon {
+        running: usize::MAX,
+        ..parked(tmp.path())
+    };
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    let store = store(tmp.path());
+    let bound = super::status(Some(mock.socket()), &store, true).await;
+    assert_eq!(bound["connected"], json!(false), "{bound}");
+    assert_eq!(sent(&daemon, SET).len(), 5);
+    assert!(sent(&daemon, search_rpc::METHOD_INDEX_REINDEX).is_empty());
+    assert!(tmp.path().join(MARK).exists());
+    daemon.lock().unwrap().running = 0;
+    start(mock.socket(), tmp.path()).await;
+    let d = daemon.lock().unwrap();
+    assert_eq!(d.config["include_paths"], json!([]));
+    assert_eq!(d.chunks, Some(7));
+}
+
+#[tokio::test]
+async fn a_start_adds_the_missing_exclusions_in_the_same_write() {
+    let tmp = folder();
+    let mut index = narrowed(tmp.path(), json!(["notes"]));
+    index.config["exclude_globs"] = json!(["drafts/**", "_state/**"]);
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    for _ in 0..2 {
+        start(mock.socket(), tmp.path()).await;
+        let sets = sent(&daemon, SET);
+        assert_eq!(sets.len(), 1, "{sets:?}");
+        assert_eq!(
+            sets[0]["body"],
+            json!({
+                "include_paths": [],
+                "exclude_globs": ["drafts/**", "_state/**", "_sources/**"],
+            })
+        );
     }
 }
 
@@ -486,7 +542,7 @@ async fn a_parked_index_that_needs_nothing_is_not_loaded() {
         let registry = mock.socket().with_file_name("indexes.toml");
         save_index_registry_at(&registry, &[row]).unwrap();
         if owed {
-            write(tmp.path(), "_state/search-reindex-pending.json", "{}");
+            write(tmp.path(), MARK, "{}");
         }
         start(mock.socket(), tmp.path()).await;
         let queries = sent(&daemon, QUERY).len();
@@ -543,6 +599,134 @@ async fn an_interrupted_first_fill_is_completed_by_a_later_start() {
     }
 }
 
+/// When the fake's first walk ended, and a time before it began.
+const ENDED: &str = "2026-01-01T00:01:01Z";
+const EARLIER: &str = "2026-01-01T00:00:59.5Z";
+
+/// The status's `stages` after a walk.
+fn lexical(completed_at: Value, files: Value, chunks: Value) -> Value {
+    json!({"lexical": {"status": "ready", "completed_at": completed_at,
+        "files": files, "chunks": chunks}})
+}
+
+/// Why: search reports all of these as `ready` with no error.
+/// What: a reindex stopped at the memory limit, one aborted since the watcher
+/// wrote meanwhile, and replies that lack a field or hold an odd one. The mark
+/// stays, the same start asks for nothing more, and the next one fills.
+#[tokio::test]
+async fn a_reindex_that_did_not_complete_is_still_owed() {
+    for held in [0, 3] {
+        let ended = || json!(ENDED);
+        for (name, seen, stages) in [
+            (
+                "stopped part way",
+                json!(305),
+                lexical(ended(), json!(128), json!(127)),
+            ),
+            (
+                "stopped after the last file",
+                json!(45),
+                lexical(ended(), json!(45), json!(44)),
+            ),
+            (
+                "stopped before the first file",
+                json!(305),
+                lexical(ended(), json!(0), json!(held)),
+            ),
+            (
+                "aborted",
+                json!(3),
+                lexical(json!(EARLIER), json!(3), json!(held)),
+            ),
+            (
+                "no end",
+                json!(1),
+                lexical(Value::Null, json!(1), json!(held)),
+            ),
+            (
+                "odd end",
+                json!(1),
+                lexical(json!("soon"), json!(1), json!(held)),
+            ),
+            (
+                "no seen",
+                Value::Null,
+                lexical(ended(), json!(1), json!(held)),
+            ),
+            (
+                "no files",
+                json!(1),
+                lexical(ended(), Value::Null, json!(held)),
+            ),
+            (
+                "odd chunks",
+                json!(1),
+                lexical(ended(), json!(1), json!("3")),
+            ),
+            ("no stages", json!(1), Value::Null),
+        ] {
+            let case = format!("{name}, {held} chunks");
+            let tmp = folder();
+            let mut index = narrowed(tmp.path(), json!(["notes"]));
+            index.chunks = Some(held);
+            index.barren = Some(json!({"last_walk_files_seen": seen, "stages": stages}));
+            let (mock, daemon) = fake(tmp.path(), index).await;
+            let asked = || sent(&daemon, search_rpc::METHOD_INDEX_REINDEX).len();
+            start(mock.socket(), tmp.path()).await;
+            assert!(tmp.path().join(MARK).exists(), "{case}");
+            assert_eq!(asked(), 1, "{case}");
+            daemon.lock().unwrap().barren = None;
+            for _ in 0..2 {
+                start(mock.socket(), tmp.path()).await;
+                assert_eq!(daemon.lock().unwrap().chunks, Some(7), "{case}");
+                assert!(!tmp.path().join(MARK).exists(), "{case}");
+                assert_eq!(asked(), 2, "{case}");
+            }
+        }
+    }
+}
+
+/// Why: the watcher changes the chunk count after the walk counted it.
+/// What: a bind asked for the fill and left the mark; fewer chunks at the next
+/// start cost one more reindex, more chunks none, and no later start asks.
+#[tokio::test]
+async fn an_index_the_watcher_changed_is_not_reindexed_at_every_start() {
+    for (chunks, reindexes) in [(4, 2), (9, 1)] {
+        let tmp = folder();
+        let (mock, daemon) = fake(tmp.path(), narrowed(tmp.path(), json!(["notes"]))).await;
+        let bound = super::at(mock.socket(), &store(tmp.path()), true).await;
+        assert!(bound.is_ok(), "{bound:?}");
+        assert!(tmp.path().join(MARK).exists());
+        for _ in 0..3 {
+            daemon.lock().unwrap().chunks = Some(chunks);
+            start(mock.socket(), tmp.path()).await;
+            let asked = sent(&daemon, search_rpc::METHOD_INDEX_REINDEX).len();
+            assert_eq!(asked, reindexes, "{chunks} chunks");
+            assert!(!tmp.path().join(MARK).exists(), "{chunks} chunks");
+        }
+    }
+}
+
+/// Why: search counts a file it cannot read as seen and never as done, so a
+/// completed reindex stays short by it for ever.
+#[tokio::test]
+async fn a_file_search_cannot_read_does_not_keep_the_reindex_owed() {
+    let tmp = folder();
+    std::fs::write(tmp.path().join("sources/latin.md"), b"caf\xe9\n").unwrap();
+    let mut index = narrowed(tmp.path(), json!(["notes"]));
+    index.chunks = Some(7);
+    index.barren = Some(json!({
+        "last_walk_files_seen": 2,
+        "stages": lexical(json!(ENDED), json!(1), json!(7)),
+    }));
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    for _ in 0..2 {
+        start(mock.socket(), tmp.path()).await;
+        assert_corrected_once(&daemon);
+        assert!(!tmp.path().join(MARK).exists());
+    }
+}
+
 /// What: the one document is blank, so the walk reads it and gives no chunk.
 #[tokio::test]
 async fn a_clean_walk_with_no_chunks_ends_the_job_and_is_still_reported() {
@@ -551,7 +735,7 @@ async fn a_clean_walk_with_no_chunks_ends_the_job_and_is_still_reported() {
     let mut index = narrowed(tmp.path(), json!(["notes"]));
     index.barren = Some(json!({
         "last_walk_files_seen": 1,
-        "stages": {"lexical": {"status": "ready", "files": 1}},
+        "stages": lexical(json!(ENDED), json!(1), json!(0)),
     }));
     let (mock, daemon) = fake(tmp.path(), index).await;
     for _ in 0..2 {
@@ -568,7 +752,7 @@ async fn a_clean_walk_with_no_chunks_ends_the_job_and_is_still_reported() {
 /// Guards what must stay: none of these walks filled the index.
 #[tokio::test]
 async fn a_walk_that_did_not_end_cleanly_does_not_end_the_job() {
-    let lexical = |files: u64| json!({"lexical": {"status": "ready", "files": files}});
+    let lexical = |files: u64| lexical(json!(ENDED), json!(files), json!(0));
     for (name, left) in [
         (
             "failed",
@@ -586,7 +770,10 @@ async fn a_walk_that_did_not_end_cleanly_does_not_end_the_job() {
             "stopped part way",
             json!({"last_walk_files_seen": 1, "stages": lexical(0)}),
         ),
-        ("says nothing", json!({})),
+        (
+            "says nothing",
+            json!({"last_walk_files_seen": null, "stages": null}),
+        ),
     ] {
         let tmp = folder();
         let mut index = narrowed(tmp.path(), json!(["notes"]));
@@ -686,7 +873,14 @@ async fn many(
                         "root_path": index.root,
                         "status": state,
                         "chunk_count": index.chunks,
-                        "last_walk_started_at": format!("walk-{}", index.walks),
+                        "last_walk_started_at": format!("2026-01-01T00:{:02}:00Z", index.walks),
+                        "last_walk_files_seen": 1,
+                        "stages": {"lexical": {
+                            "status": "ready",
+                            "completed_at": format!("2026-01-01T00:{:02}:01Z", index.walks),
+                            "files": 1,
+                            "chunks": index.chunks,
+                        }},
                     }))
                 }
             }

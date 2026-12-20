@@ -389,8 +389,12 @@ mod tests {
         pub(super) chunks: Option<u64>,
         /// The status reply's `status`; `None` is `ready`.
         pub(super) state: Option<&'static str>,
-        /// Walks run; the status reply names the last one.
+        /// Walks run; the status reply shows the last one as completed.
         pub(super) walks: usize,
+        /// The chunks the last walk counted at its end.
+        pub(super) counted: Option<u64>,
+        /// What `barren` was during the last walk.
+        pub(super) left: Option<Value>,
         /// Calls of a method still to refuse, with no effect.
         pub(super) refuse: Option<(&'static str, usize)>,
         /// `config.set` calls to apply and then answer with an error, as a
@@ -404,9 +408,10 @@ mod tests {
         pub(super) loading: usize,
         /// How long the query that loads the index takes.
         pub(super) load_takes: std::time::Duration,
-        /// Walks give no chunk, and this is what the status then adds.
+        /// Walks change no chunk, and the status then carries these fields.
         pub(super) barren: Option<Value>,
-        /// Reindexes still to refuse: search runs one of its own.
+        /// Settings writes and reindexes still to refuse: search walks the
+        /// index on its own account.
         pub(super) running: usize,
         /// Walks run before the last load; a loaded index forgets them.
         pub(super) forgotten: usize,
@@ -480,6 +485,16 @@ mod tests {
                     json!({"created": true})
                 }
                 "search.index.config.get" => d.config.clone(),
+                "search.index.config.set" if d.running > 0 => {
+                    d.running -= 1;
+                    return Box::pin(async {
+                        Err(crate::uds_mock::RpcError::new(
+                            -32009,
+                            "a reindex or component catch-up is already in progress for \
+                             index 'assistant-okg-twin' — retry once it completes",
+                        ))
+                    });
+                }
                 "search.index.config.set" => {
                     for (key, value) in params["body"].as_object().unwrap() {
                         d.config[key] = value.clone();
@@ -532,6 +547,7 @@ mod tests {
                     if !narrowed && d.barren.is_none() {
                         d.chunks = Some(7);
                     }
+                    (d.counted, d.left) = (d.chunks, d.barren.clone());
                     json!({"queued": true})
                 }
                 search_rpc::METHOD_INDEX_STATUS => {
@@ -541,9 +557,13 @@ mod tests {
                         status["chunk_count"] = json!(chunks);
                     }
                     if d.walks > d.forgotten {
-                        status["last_walk_started_at"] = json!(format!("walk-{}", d.walks));
-                        let barren = d.barren.iter().filter_map(Value::as_object).flatten();
-                        for (key, value) in barren {
+                        let at = |second| format!("2026-01-01T00:{:02}:{second}Z", d.walks);
+                        status["last_walk_started_at"] = json!(at("00.25"));
+                        status["last_walk_files_seen"] = json!(1);
+                        status["stages"] = json!({"lexical": {"status": "ready",
+                            "completed_at": at("01"), "files": 1, "chunks": d.counted}});
+                        let left = d.left.iter().filter_map(Value::as_object).flatten();
+                        for (key, value) in left {
                             status[key] = value.clone();
                         }
                     }
