@@ -33,6 +33,13 @@ use super::bound_account::{AccountError, forced_account};
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
 
+// #13784: which create answers prove that nothing was stored.
+#[path = "gw_backend/create_answer.rs"]
+mod create_answer;
+
+use create_answer::create_on;
+pub(crate) use create_answer::send_create;
+
 /// The accounts-table provider id of a Google Workspace account.
 pub const GWORKSPACE_PROVIDER: &str = "gworkspace";
 
@@ -217,6 +224,7 @@ pub trait CalendarBackend: Send + Sync {
     ) -> Result<Value, BackendError>;
 
     /// Create an event from `fields` (the `manage_events` create shape).
+    /// #13784: `Rejected` only when the status proves nothing was stored.
     async fn create_event(
         &self,
         account: &str,
@@ -424,11 +432,7 @@ impl CalendarBackend for LiveCalendar {
     ) -> Result<Value, BackendError> {
         let account = require_account(account)?;
         let client = user_client()?;
-        let args = event_args("create", account, calendar_id, fields);
-        let body = manage_events(&client, args)
-            .await
-            .map_err(|_| BackendError::Request)?;
-        accepted(body)
+        create_on(&client, account, calendar_id, fields).await
     }
 
     async fn update_event(

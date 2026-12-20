@@ -8,8 +8,12 @@
 //! Test: this module IS the test.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use trusty_gworkspace::api::auth::{OAuthToken, StoredToken, TokenMetadata};
+
+use super::create_answer::created;
 use super::*;
 use crate::channels::accounts::{SignInCheck, SignInProbe};
 
@@ -243,6 +247,114 @@ impl CalendarBackend for StoringCalendar {
 
     async fn delete_event(&self, _: &str, _: &str, _: &str) -> Result<(), BackendError> {
         Err(BackendError::Unexpected)
+    }
+}
+
+/// A calendar whose creates go through the real Google client to a loopback
+/// stub (#13784); one the stub accepts is stored, and reads go to the store.
+pub(crate) struct LoopbackCalendar {
+    store: Arc<StoringCalendar>,
+    client: BaseClient,
+    /// Creates the stub received.
+    pub hits: Arc<AtomicUsize>,
+    _tokens: tempfile::TempDir,
+}
+
+impl LoopbackCalendar {
+    /// The `n`th create is answered with the `n`th status and body; the last
+    /// answer repeats.
+    pub(crate) async fn answering(
+        store: Arc<StoringCalendar>,
+        answers: Vec<(u16, &'static str)>,
+    ) -> Self {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        let app = axum::Router::new().fallback(move || {
+            let n = seen.fetch_add(1, Ordering::SeqCst).min(answers.len() - 1);
+            let (status, body) = answers[n];
+            let status = axum::http::StatusCode::from_u16(status).expect("status");
+            async move { (status, body) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+
+        let now = chrono::Utc::now();
+        let token = StoredToken {
+            version: 1,
+            metadata: TokenMetadata {
+                service_name: ALPHA_ACCOUNT.into(),
+                provider: "google".into(),
+                created_at: now,
+                last_refreshed: None,
+                email: None,
+                is_default: false,
+            },
+            token: OAuthToken {
+                access_token: "synthetic".into(),
+                refresh_token: None,
+                expires_at: now + chrono::Duration::hours(1),
+                scopes: Vec::new(),
+                token_type: "Bearer".into(),
+            },
+        };
+        let tokens = tempfile::tempdir().expect("tempdir");
+        let storage = TokenStorage::with_path(tokens.path().join("tokens.json"));
+        storage
+            .save(&HashMap::from([(ALPHA_ACCOUNT.to_string(), token)]))
+            .expect("token");
+        let client = BaseClient::with_storage(storage)
+            .and_then(|client| client.with_loopback_root(&format!("http://{addr}")))
+            .expect("client");
+        Self {
+            store,
+            client,
+            hits,
+            _tokens: tokens,
+        }
+    }
+}
+
+#[async_trait]
+impl CalendarBackend for LoopbackCalendar {
+    async fn list_events(
+        &self,
+        account: &str,
+        cal: &str,
+        min: &str,
+        max: &str,
+    ) -> Result<Value, BackendError> {
+        self.store.list_events(account, cal, min, max).await
+    }
+
+    async fn get_event(&self, account: &str, cal: &str, id: &str) -> Result<Value, BackendError> {
+        self.store.get_event(account, cal, id).await
+    }
+
+    async fn create_event(
+        &self,
+        account: &str,
+        cal: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        create_on(&self.client, account, cal, f.clone()).await?;
+        self.store.create_event(account, cal, f).await
+    }
+
+    async fn update_event(
+        &self,
+        account: &str,
+        cal: &str,
+        id: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        self.store.update_event(account, cal, id, f).await
+    }
+
+    async fn delete_event(&self, account: &str, cal: &str, id: &str) -> Result<(), BackendError> {
+        self.store.delete_event(account, cal, id).await
     }
 }
 
@@ -489,6 +601,34 @@ fn a_rejected_response_is_an_error_never_a_result() {
     assert_eq!(rejected_status(&json!({"id": "evt001"})), None);
     let text = BackendError::Rejected(403).to_string();
     assert!(!text.contains("synthetic body"), "{text}");
+}
+
+/// #13784: a create is refused only by a status read from the start of the
+/// client's own error text, or given as data; a status quoted in a body, a
+/// refusal without a status and any other error are not.
+#[test]
+fn only_a_listed_status_is_a_refused_create() {
+    let failed = |text: &str| created(Err(anyhow::anyhow!("{text}")));
+    for status in [400, 401, 429] {
+        let text = format!("google api error {status} Synthetic: body");
+        assert_eq!(failed(&text), Err(BackendError::Rejected(status)));
+    }
+    for text in [
+        "google api error 409 Conflict: google api error 400 Bad Request: x",
+        "google api error 503 Service Unavailable: 400",
+        "google api error : 400",
+        "parse response JSON: google api error 400 Bad Request: x",
+        "error sending request",
+    ] {
+        assert_eq!(failed(text), Err(BackendError::Request), "{text}");
+    }
+    let refused = |status: u16| created(Ok(json!({"error": "x", "status": status})));
+    assert_eq!(refused(403), Err(BackendError::Rejected(403)));
+    assert_eq!(refused(409), Err(BackendError::Unexpected));
+    let bare = created(Ok(json!({"error": "x"})));
+    assert_eq!(bare, Err(BackendError::Unexpected));
+    let event = json!({"id": "evt001"});
+    assert_eq!(created(Ok(event.clone())), Ok(event));
 }
 
 /// #12453 B: the three keys the backend sets win over anything in `fields`.

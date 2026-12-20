@@ -20,9 +20,10 @@ use super::create_book::{
     fold, kept,
 };
 use crate::ask::gw_backend::tests::{
-    ALPHA_ACCOUNT, Faults, FixedProbe, StoringCalendar, alpha_home, alpha_row, stored_event,
+    ALPHA_ACCOUNT, Faults, FixedProbe, LoopbackCalendar, StoringCalendar, alpha_home, alpha_row,
+    stored_event,
 };
-use crate::ask::gw_backend::{AccountSource, BackendError};
+use crate::ask::gw_backend::{AccountSource, BackendError, CalendarBackend};
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
 
@@ -67,11 +68,16 @@ impl Rig {
 
     /// A new tool instance, as a restarted daemon or a `ta approve` makes.
     fn tool(&self) -> CalendarTool {
+        self.tool_on(self.calendar.clone())
+    }
+
+    /// [`Self::tool`] over another backend.
+    fn tool_on(&self, backend: Arc<dyn CalendarBackend>) -> CalendarTool {
         let probe = Arc::new(FixedProbe(Ok(true)));
         let binding = ConfigAccountBinding::with_probe(&self.home, probe);
         CalendarTool::new(
             AccountSource::new(binding),
-            self.calendar.clone(),
+            backend,
             CreateGate::with_clock(&self.home, self.clock.clone()),
         )
     }
@@ -249,6 +255,46 @@ async fn each_outcome_is_distinct_in_the_tool_result() {
         let text = refused(&out, "outcome_unknown", json!("unknown"));
         assert_eq!(text["event_id"], rig.sent_id(0).as_str(), "{faults:?}");
         assert!(is_unknown(&out));
+    }
+}
+
+/// Point 2, through the real Google client: a status that proves nothing was
+/// stored is "not written" and the next create is sent; any other status, and
+/// an answer that is no event, stays unknown and holds the calendar.
+#[tokio::test]
+async fn a_refused_create_does_not_hold_the_calendar() {
+    const BODY: &str = "Synthetic refusal naming google api error 400";
+    for (first, proven) in [
+        ((400, BODY), true),
+        ((403, BODY), true),
+        ((404, BODY), true),
+        ((429, BODY), true),
+        ((408, BODY), false),
+        ((409, BODY), false),
+        ((500, BODY), false),
+        ((503, BODY), false),
+        ((200, "Synthetic text"), false),
+        ((200, "{\"error\": \"Synthetic\"}"), false),
+    ] {
+        let rig = Rig::new();
+        let answers = vec![first, (200, "{}")];
+        let google = LoopbackCalendar::answering(rig.calendar.clone(), answers).await;
+        let google = Arc::new(google);
+        let out = rig.tool_on(google.clone()).execute(args(TITLE)).await;
+        let other = args("Synthetic other");
+        let next = rig.tool_on(google.clone()).execute(other).await;
+        let hits = google.hits.load(Ordering::SeqCst);
+        if proven {
+            let text = refused(&out, "not_written", json!(false));
+            let cause = text["cause"].as_str().expect("cause");
+            assert!(cause.contains(&format!("HTTP {}", first.0)), "{cause}");
+            done(&next, "created_verified");
+            assert_eq!(hits, 2, "{first:?}");
+        } else {
+            refused(&out, "outcome_unknown", json!("unknown"));
+            refused(&next, "blocked_by_unknown_create", json!(false));
+            assert_eq!(hits, 1, "{first:?}");
+        }
     }
 }
 

@@ -187,6 +187,10 @@ trusty-common = { path = "../trusty-common", version = "0.71.0", features = ["cr
 # #12453: the ask Slack tests run slack-mcp's real handlers against a loopback
 # stub. Dev-only: the unrouted sender must never reach a normal build.
 trusty-channels = { path = "../trusty-channels", version = "0.4.0", features = ["unrouted-slack-mcp"] }
+# #13784: the calendar create tests read a refusal status through the real
+# Google client against a loopback stub. Dev-only: a normal build must never
+# send a bearer token over cleartext HTTP.
+trusty-gworkspace = { path = "../trusty-gworkspace", version = "0.3.1", features = ["loopback-seam"] }
 
 [lints.clippy]
 doc_lazy_continuation = "allow"
