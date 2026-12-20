@@ -73,7 +73,8 @@ fn locations(paths: &[PathBuf]) -> String {
 /// `an_incremental_reindex_over_an_absent_root_prunes_nothing`,
 /// `an_incremental_reindex_over_an_unreadable_subdirectory_prunes_nothing`,
 /// `an_incremental_reindex_still_prunes_when_every_file_was_deleted`,
-/// `an_incremental_zero_file_walk_ignores_an_unreadable_excluded_subdirectory`.
+/// `an_incremental_zero_file_walk_ignores_an_unreadable_excluded_subdirectory`;
+/// the named locations by `an_incremental_reindex_with_a_locked_include_parent_prunes_nothing`.
 pub(super) async fn check_zero_walk(
     handle: &IndexHandle,
     force: bool,
@@ -89,10 +90,12 @@ pub(super) async fn check_zero_walk(
             "the index root {} cannot be read ({e})",
             handle.root_path.display()
         ),
+        // #13873: name each location, as the forced-run refusal does.
         None if unread => format!(
-            "the walk found zero files under {} and could not read {} of its entries",
+            "the walk found zero files under {} and could not read {} (exclude a folder with \
+             `exclude_globs` to skip it)",
             handle.root_path.display(),
-            walk.unreadable
+            locations(&walk.unread_paths)
         ),
         None => zero_files_reason(&handle.root_path, 0, walk.cloud_only.len(), false)
             .unwrap_or_default(),
