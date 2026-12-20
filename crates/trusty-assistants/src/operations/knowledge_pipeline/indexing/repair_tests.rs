@@ -316,6 +316,268 @@ fn a_start_logs_every_result_but_a_healthy_one() {
     assert!(absent.contains("no daemon") && absent.contains("next start"));
 }
 
+const QUERY: &str = "search.query";
+
+/// [`narrowed`] to the legacy list, and not in the daemon's memory.
+fn parked(root: &Path) -> Daemon {
+    Daemon {
+        parked: true,
+        ..narrowed(root, json!(["notes"]))
+    }
+}
+
+/// One daemon start over the one index at `root`.
+async fn start(socket: &Path, root: &Path) {
+    let own = Own {
+        store: store(root),
+        log: Arc::new(InstanceLog::stderr()),
+    };
+    super::at_start::run(socket, vec![own], TICK).await;
+}
+
+#[tokio::test]
+async fn a_start_loads_and_corrects_a_parked_legacy_index() {
+    let tmp = folder();
+    let index = Daemon {
+        loading: 2,
+        ..parked(tmp.path())
+    };
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    start(mock.socket(), tmp.path()).await;
+    assert_corrected_once(&daemon);
+    assert_eq!(sent(&daemon, QUERY).len(), 3);
+    assert_eq!(daemon.lock().unwrap().chunks, Some(7));
+    // Parked again: the next start corrects nothing a second time.
+    daemon.lock().unwrap().parked = true;
+    start(mock.socket(), tmp.path()).await;
+    assert_corrected_once(&daemon);
+}
+
+/// What: the load takes longer than the 3 s every other call gets.
+#[tokio::test]
+async fn a_bind_loads_and_corrects_a_parked_legacy_index() {
+    let tmp = folder();
+    let index = Daemon {
+        load_takes: Duration::from_millis(3_300),
+        ..parked(tmp.path())
+    };
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    let bound = super::at(mock.socket(), &store(tmp.path()), true).await;
+    assert!(
+        sent(&daemon, search_rpc::METHOD_INDEX_CREATE).is_empty(),
+        "a parked index is registered"
+    );
+    assert_eq!(bound.unwrap()["connected"], json!(true));
+    assert_corrected_once(&daemon);
+}
+
+#[tokio::test]
+async fn a_parked_index_with_a_foreign_root_is_never_loaded() {
+    let (tmp, foreign) = (folder(), folder());
+    let (mock, daemon) = fake(tmp.path(), parked(foreign.path())).await;
+    let store = store(tmp.path());
+    let started = super::check_at_start(mock.socket(), &store, TICK).await;
+    assert!(started.is_err(), "{started:?}");
+    assert!(super::at(mock.socket(), &store, true).await.is_err());
+    start(mock.socket(), tmp.path()).await;
+    let calls = daemon.lock().unwrap().calls.clone();
+    assert!(
+        calls
+            .iter()
+            .all(|(method, _)| method == search_rpc::METHOD_INDEXES_LIST),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_load_that_fails_or_is_too_slow_is_retried_at_the_next_start() {
+    for (name, refuse, loading) in [
+        ("fails", Some((QUERY, 1)), 0),
+        ("too slow", None, usize::MAX),
+    ] {
+        let tmp = folder();
+        let index = Daemon {
+            refuse,
+            loading,
+            ..parked(tmp.path())
+        };
+        let (mock, daemon) = fake(tmp.path(), index).await;
+        let first = super::check_at_start(mock.socket(), &store(tmp.path()), TICK).await;
+        assert!(first.is_err(), "{name}: {first:?}");
+        let logged = super::at_start::problem(&first).unwrap();
+        assert!(logged.contains("next start"), "{name}: {logged}");
+        assert!(sent(&daemon, SET).is_empty(), "{name}");
+        daemon.lock().unwrap().loading = 0;
+        start(mock.socket(), tmp.path()).await;
+        assert_corrected_once(&daemon);
+    }
+}
+
+/// A status read (`create` off) never loads, and never says unregistered.
+#[tokio::test]
+async fn a_status_read_of_a_parked_index_does_not_load_it() {
+    let tmp = folder();
+    let (mock, daemon) = fake(tmp.path(), parked(tmp.path())).await;
+    let seen = super::at(mock.socket(), &store(tmp.path()), false)
+        .await
+        .unwrap();
+    assert_eq!(seen["connected"], json!(false), "{seen}");
+    let reason = seen["reason"].as_str().unwrap();
+    assert!(!reason.contains("not been registered"), "{reason}");
+    assert!(sent(&daemon, QUERY).is_empty());
+}
+
+/// An index whose load failed for good is in neither list of the catalogue.
+#[tokio::test]
+async fn an_index_search_could_not_restore_is_not_called_unregistered() {
+    let tmp = folder();
+    let index = Daemon {
+        refuse: Some((search_rpc::METHOD_INDEX_STATUS, 1)),
+        ..Daemon::default()
+    };
+    let (mock, _daemon) = fake(tmp.path(), index).await;
+    let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK).await;
+    let logged = super::at_start::problem(&started).unwrap();
+    assert!(logged.contains("refused"), "{logged}");
+    assert!(!logged.contains("not been registered"), "{logged}");
+}
+
+/// What: trusty-search's registry file shows the parked index's list, so a
+/// start loads it only for the legacy list or for a reindex still owed.
+#[tokio::test]
+async fn a_parked_index_that_needs_nothing_is_not_loaded() {
+    use trusty_search::service::persistence::{PersistedIndex, save_index_registry_at};
+    for (include, owed, loads) in [
+        (vec![], false, 0),
+        (vec!["private".to_owned()], false, 0),
+        (vec!["notes".to_owned()], false, 1),
+        (vec![], true, 1),
+    ] {
+        let tmp = folder();
+        let index = Daemon {
+            parked: true,
+            ..narrowed(tmp.path(), json!(include))
+        };
+        let (mock, daemon) = fake(tmp.path(), index).await;
+        let mut row = PersistedIndex::new("assistant-okg-twin", tmp.path());
+        row.include_paths = include.clone();
+        let registry = mock.socket().with_file_name("indexes.toml");
+        save_index_registry_at(&registry, &[row]).unwrap();
+        if owed {
+            write(tmp.path(), "_state/search-reindex-pending.json", "{}");
+        }
+        start(mock.socket(), tmp.path()).await;
+        let queries = sent(&daemon, QUERY).len();
+        assert_eq!(queries, loads, "{include:?}, owed {owed}");
+        let filled = daemon.lock().unwrap().chunks;
+        assert_eq!(filled, Some(7 * loads as u64), "{include:?}, owed {owed}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_index_over_documents_is_filled_by_one_reindex() {
+    let tmp = folder();
+    let (mock, daemon) = fake(tmp.path(), Daemon::default()).await;
+    let store = store(tmp.path());
+    super::at(mock.socket(), &store, true).await.unwrap();
+    for _ in 0..2 {
+        let reindexes = sent(&daemon, search_rpc::METHOD_INDEX_REINDEX);
+        assert_eq!(reindexes.len(), 1, "{reindexes:?}");
+        assert_ne!(reindexes[0]["body"]["force"], json!(true));
+        let started = super::check_at_start(mock.socket(), &store, TICK)
+            .await
+            .unwrap();
+        assert_eq!(started["connected"], json!(true), "{started}");
+    }
+}
+
+/// Guards what must stay: there is nothing to fill it with.
+#[tokio::test]
+async fn a_new_index_over_an_empty_folder_asks_for_no_reindex() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mock, daemon) = fake(tmp.path(), Daemon::default()).await;
+    let bound = super::at(mock.socket(), &store(tmp.path()), true).await;
+    assert_eq!(bound.unwrap()["connected"], json!(true));
+    assert!(sent(&daemon, search_rpc::METHOD_INDEX_REINDEX).is_empty());
+}
+
+#[tokio::test]
+async fn an_interrupted_first_fill_is_completed_by_a_later_start() {
+    let reindex = search_rpc::METHOD_INDEX_REINDEX;
+    for (name, refuse, drop_reindexes) in
+        [("refused", Some((reindex, 1)), 0), ("never ran", None, 1)]
+    {
+        let tmp = folder();
+        let index = Daemon {
+            refuse,
+            drop_reindexes,
+            ..Daemon::default()
+        };
+        let (mock, daemon) = fake(tmp.path(), index).await;
+        let _ = super::at(mock.socket(), &store(tmp.path()), true).await;
+        assert_eq!(daemon.lock().unwrap().chunks, Some(0), "{name}");
+        start(mock.socket(), tmp.path()).await;
+        assert_eq!(daemon.lock().unwrap().chunks, Some(7), "{name}");
+    }
+}
+
+/// What: the one document is blank, so the walk reads it and gives no chunk.
+#[tokio::test]
+async fn a_clean_walk_with_no_chunks_ends_the_job_and_is_still_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "sources/blank.md", "  \n");
+    let mut index = narrowed(tmp.path(), json!(["notes"]));
+    index.barren = Some(json!({
+        "last_walk_files_seen": 1,
+        "stages": {"lexical": {"status": "ready", "files": 1}},
+    }));
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    for _ in 0..2 {
+        let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK)
+            .await
+            .unwrap();
+        assert_eq!(started["connected"], json!(false), "{started}");
+        let reason = started["reason"].as_str().unwrap();
+        assert!(reason.contains("holds no documents"), "{reason}");
+        assert_corrected_once(&daemon);
+    }
+}
+
+/// Guards what must stay: none of these walks filled the index.
+#[tokio::test]
+async fn a_walk_that_did_not_end_cleanly_does_not_end_the_job() {
+    let lexical = |files: u64| json!({"lexical": {"status": "ready", "files": files}});
+    for (name, left) in [
+        (
+            "failed",
+            json!({"last_walk_files_seen": 1, "stages": lexical(1), "last_walk_error": "x"}),
+        ),
+        (
+            "refused",
+            json!({"last_walk_files_seen": 1, "stages": lexical(1), "status": "degraded"}),
+        ),
+        (
+            "saw no files",
+            json!({"last_walk_files_seen": 0, "stages": lexical(0)}),
+        ),
+        (
+            "stopped part way",
+            json!({"last_walk_files_seen": 1, "stages": lexical(0)}),
+        ),
+        ("says nothing", json!({})),
+    ] {
+        let tmp = folder();
+        let mut index = narrowed(tmp.path(), json!(["notes"]));
+        index.barren = Some(left);
+        let (mock, daemon) = fake(tmp.path(), index).await;
+        start(mock.socket(), tmp.path()).await;
+        assert_eq!(daemon.lock().unwrap().chunks, Some(0), "{name}");
+        daemon.lock().unwrap().barren = None;
+        start(mock.socket(), tmp.path()).await;
+        assert_eq!(daemon.lock().unwrap().chunks, Some(7), "{name}");
+    }
+}
+
 /// What [`many`] holds about one index.
 #[derive(Default)]
 struct Held {
@@ -327,10 +589,13 @@ struct Held {
     busy: usize,
     /// Status reads fail once its reindex was accepted.
     dies: bool,
+    /// Listed under `parked`, and every query answers `index_loading`.
+    stuck: bool,
 }
 
 /// A daemon over several indexes, and the ids in the order it accepted their
-/// reindex. A request while another index is being built is recorded as such.
+/// reindex. A request while another index is being built is recorded as such,
+/// and so is each query.
 async fn many(
     held: Vec<(&str, Held)>,
 ) -> (
@@ -360,11 +625,19 @@ async fn many(
         let overlaps = held.iter().any(|(other, h)| *other != id && h.busy > 0);
         let reply = match method {
             search_rpc::METHOD_INDEXES_LIST => {
-                let list: Vec<Value> = held
-                    .iter()
-                    .map(|(id, h)| json!({"id": id, "root_path": h.root}))
-                    .collect();
-                Ok(json!({"indexes": list}))
+                let list = |stuck: bool| -> Vec<Value> {
+                    let rows = held.iter().filter(|(_, h)| h.stuck == stuck);
+                    rows.map(|(id, h)| json!({"id": id, "root_path": h.root}))
+                        .collect()
+                };
+                Ok(json!({"indexes": list(false), "parked": list(true)}))
+            }
+            QUERY => {
+                seen.lock().unwrap().push(format!("load {id}"));
+                Err(RpcError::new(-32002, "index_loading"))
+            }
+            search_rpc::METHOD_INDEX_STATUS if held[&id].stuck => {
+                Err(RpcError::new(-32002, "index_not_resident"))
             }
             "search.index.config.get" => {
                 Ok(json!({"extensions": ["md"], "include_paths": held[&id].include}))
@@ -464,4 +737,24 @@ async fn an_unseen_end_stops_the_remaining_corrections() {
     .await;
     super::at_start::run(mock.socket(), owns, TICK).await;
     assert_eq!(*order.lock().unwrap(), ["assistant-okg-first"]);
+}
+
+/// What: a load given up on may still run, so no second one is started.
+#[tokio::test]
+async fn a_load_with_no_end_leaves_the_rest_to_the_next_start() {
+    let (first, second) = (folder(), folder());
+    write(second.path(), "sources/b.md", "more");
+    let stuck = |root: &Path| Held {
+        stuck: true,
+        ..legacy(root)
+    };
+    let (mock, order, owns) = many(vec![
+        ("assistant-okg-a-second", stuck(second.path())),
+        ("assistant-okg-b-first", stuck(first.path())),
+    ])
+    .await;
+    super::at_start::run(mock.socket(), owns, TICK).await;
+    let mut order = order.lock().unwrap().clone();
+    order.dedup();
+    assert_eq!(order, ["load assistant-okg-b-first"]);
 }

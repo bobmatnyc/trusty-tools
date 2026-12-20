@@ -372,6 +372,30 @@ mod tests {
         pub(super) lose_set_replies: usize,
         /// Reindexes to accept and never run, as a daemon that stopped does.
         pub(super) drop_reindexes: usize,
+        /// The index is listed under `parked`; only a query loads it.
+        pub(super) parked: bool,
+        /// Queries still to answer `index_loading`.
+        pub(super) loading: usize,
+        /// How long the query that loads the index takes.
+        pub(super) load_takes: std::time::Duration,
+        /// Walks give no chunk, and this is what the status then adds.
+        pub(super) barren: Option<Value>,
+        /// Walks run before the last load; a loaded index forgets them.
+        pub(super) forgotten: usize,
+    }
+
+    /// What a parked index answers everything but a query with.
+    fn cold(d: &Daemon, method: &str) -> Option<crate::uds_mock::RpcError> {
+        let code = match method {
+            search_rpc::METHOD_INDEX_STATUS if d.listed.is_none() => -32004,
+            search_rpc::METHOD_INDEX_CREATE => return None,
+            _ if !d.parked => return None,
+            search_rpc::METHOD_INDEX_STATUS => -32002,
+            "search.chunks.list" => -32004,
+            _ if method.starts_with("search.index.") => -32004,
+            _ => return None,
+        };
+        Some(crate::uds_mock::RpcError::new(code, "index_not_resident"))
     }
 
     /// A fake trusty-search that keeps `config.set` and `files.remove` effects.
@@ -398,10 +422,33 @@ mod tests {
                 *left -= 1;
                 return Box::pin(async { Err(crate::uds_mock::RpcError::new(-32050, "refused")) });
             }
+            if let Some(error) = cold(&d, method) {
+                return Box::pin(async { Err(error) });
+            }
             let reply = match method {
+                search_rpc::METHOD_INDEXES_LIST if d.parked => {
+                    json!({"indexes": [], "parked": d.listed.iter().collect::<Vec<_>>()})
+                }
                 search_rpc::METHOD_INDEXES_LIST => json!({"indexes": d.listed.iter().collect::<Vec<_>>()}),
+                "search.query" if d.parked && d.loading > 0 => {
+                    d.loading -= 1;
+                    return Box::pin(async {
+                        Err(crate::uds_mock::RpcError::new(-32002, "index_loading"))
+                    });
+                }
+                "search.query" => {
+                    let (shared, takes) = (shared.clone(), d.load_takes);
+                    return Box::pin(async move {
+                        tokio::time::sleep(takes).await;
+                        let mut d = shared.lock().unwrap();
+                        (d.parked, d.forgotten) = (false, d.walks);
+                        Ok(json!({"results": []}))
+                    });
+                }
                 search_rpc::METHOD_INDEX_CREATE => {
                     d.config = json!({"extensions": params["extensions"], "exclude_globs": params["exclude_globs"]});
+                    d.listed = Some(json!({"id": params["id"], "root_path": params["root_path"]}));
+                    d.chunks = Some(0);
                     json!({"created": true})
                 }
                 "search.index.config.get" => d.config.clone(),
@@ -445,7 +492,7 @@ mod tests {
                     let narrowed = d.config["include_paths"]
                         .as_array()
                         .is_some_and(|paths| !paths.is_empty());
-                    if !narrowed {
+                    if !narrowed && d.barren.is_none() {
                         d.chunks = Some(7);
                     }
                     json!({"queued": true})
@@ -456,8 +503,12 @@ mod tests {
                     if let Some(chunks) = d.chunks {
                         status["chunk_count"] = json!(chunks);
                     }
-                    if d.walks > 0 {
+                    if d.walks > d.forgotten {
                         status["last_walk_started_at"] = json!(format!("walk-{}", d.walks));
+                        let barren = d.barren.iter().filter_map(Value::as_object).flatten();
+                        for (key, value) in barren {
+                            status[key] = value.clone();
+                        }
                     }
                     status
                 }
