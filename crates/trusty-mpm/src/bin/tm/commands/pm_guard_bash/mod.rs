@@ -872,7 +872,6 @@ const WORKTREE_TMP_DENYLIST_ROOTS: &[&str] = &[
     "/private/var/folders",
 ];
 
-
 /// Detect a `git worktree add` call whose target resolves under a denylisted
 /// temp root, regardless of who dispatches the `Bash` call.
 ///
