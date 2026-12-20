@@ -5,7 +5,8 @@
 //! command assigns. A `cd` resets `PWD`; `unset`, `local` and `env -u` empty a
 //! name; arrays, element assignments and name references hold values the
 //! reader does not model; a value with a blank or an `IFS` character splits
-//! into several words; an append in a loop runs more than once; `printf
+//! into several words; an append in a loop, a zsh `repeat` or a function
+//! body runs more than once; `printf
 //! -vNAME` assigns from input. A write through such a name was judged by a
 //! value the shell does not use.
 //! What: [`Unmodeled::note`] reads each line's words as the scan passes, and
@@ -17,7 +18,8 @@
 //! (`a_variable_the_shell_resets_or_removes_is_unread_13887`,
 //! `a_variable_word_splitting_can_split_is_unread_13887`,
 //! `an_array_or_nameref_variable_is_unread_13887`,
-//! `a_repeated_append_or_attached_printf_is_unread_13887`);
+//! `a_repeated_append_or_attached_printf_is_unread_13887`,
+//! `an_append_in_a_function_or_zsh_repeat_is_unread_13887`);
 //! `pm_guard_assigned_dest_tests.rs`
 //! (`an_array_split_or_removed_destination_is_refused_13887`).
 
@@ -36,7 +38,8 @@ pub(super) struct Unmodeled {
     input: BTreeSet<String>,
     /// A `cd`, `pushd` or `popd` runs, which sets `PWD` and `OLDPWD`.
     dir_changed: bool,
-    /// A loop body has begun, so an assignment after it may run again.
+    /// A loop, `repeat` or function body may have begun, so an assignment
+    /// after it may run again.
     in_loop: bool,
     /// The names `for` loops take, which each pass sets afresh.
     loop_names: BTreeSet<String>,
@@ -56,10 +59,21 @@ impl Unmodeled {
         for (at, raw) in words.iter().enumerate() {
             let word = bare(raw);
             let rest = &words[at + 1..];
+            // #13887: a function body runs once per call, with no `do`.
+            if raw.contains("()")
+                || (raw == "(" && rest.first().is_some_and(|w| w.starts_with(')')))
+            {
+                self.in_loop = true;
+            }
             match word {
                 "cd" | "pushd" | "popd" => self.dir_changed = true,
-                "do" => self.in_loop = true,
+                // #13887: zsh `repeat`, short `for`/`while` and `function`
+                // repeat a body that has no `do`.
+                "do" | "function" | "repeat" | "while" | "until" | "select" | "foreach" => {
+                    self.in_loop = true;
+                }
                 "for" => {
+                    self.in_loop = true;
                     let name = rest.first().map(|w| bare(w));
                     if let Some(name) = name.filter(|name| is_shell_name(name)) {
                         self.loop_names.insert(name.to_owned());

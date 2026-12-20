@@ -593,6 +593,30 @@ fn a_repeated_append_or_attached_printf_is_unread_13887() {
     );
 }
 
+/// #13887: an append in a function body, a zsh `repeat` or a zsh short
+/// `for` runs more than once without a `do`.
+#[test]
+fn an_append_in_a_function_or_zsh_repeat_is_unread_13887() {
+    let fx = fixture();
+    let holder = fx.anchor.parent().expect("parent");
+    std::fs::create_dir_all(holder.join("a/b")).expect("mkdir a/b");
+    all_refused(
+        &fx,
+        &[
+            "D=@H/a/b; f() { D+=/..; }; f; f; env -C $D tee config.toml",
+            "D=@H/a/b; function f { D+=/..; }; f; f; env -C $D tee config.toml",
+            "D=@H/a/b; f() D+=/..; f; f; env -C $D tee config.toml",
+            "D=@H/a/b; repeat 2 D+=/..; env -C $D tee config.toml",
+            "D=@H/a/b; for i (1 2) D+=/..; env -C $D tee config.toml",
+            "D=@H/a/b; for i in 1 2; { D+=/..; }; env -C $D tee config.toml",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &["D=@P; f() { echo x; }; f; f; env -C $D tee config.toml"],
+    );
+}
+
 /// #13887: a `HOME` or `PWD` fallback is unread even where the command
 /// assigns the name, as a child's or a skipped assignment leaves the
 /// inherited value in place.

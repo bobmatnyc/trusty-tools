@@ -243,17 +243,17 @@ pub(in crate::commands::pm_guard_bash) fn cd_destination(segment: &str) -> Optio
     None
 }
 
+/// Whether `dir` is a directory; #13887: a disk read, off the text clock.
+fn is_dir(dir: &Path) -> bool {
+    crate::commands::pm_guard_text_clock::outside(|| dir.is_dir())
+}
+
 /// `paths` in order, each once, and no more than [`MAX_CANDIDATES`].
 ///
 /// Why: every uncertain `cd` doubles the set, so a run of `cd a; cd b; …` over
 /// directories that do not exist made it 2^n and the hook could hang (#9146).
 /// What: past the bound the set is the single [`OVERFLOW_DIR`], which no verb
 /// is allowed to run against (fail closed). Linear in `paths`.
-/// Whether `dir` is a directory; #13887: a disk read, off the text clock.
-fn is_dir(dir: &Path) -> bool {
-    crate::commands::pm_guard_text_clock::outside(|| dir.is_dir())
-}
-
 fn merge(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut out: Vec<PathBuf> = Vec::new();
