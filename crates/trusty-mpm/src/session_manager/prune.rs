@@ -45,6 +45,9 @@ pub use types::{PruneAction, PruneFilter, PruneOutcome, PrunedSession};
 // #8782: the orphan-scan half, split out so this file stays under the cap.
 #[path = "prune_orphan_scan.rs"]
 mod orphan_scan;
+// #13927: the ephemeral sweep's in-flight `tcode-micro` exception.
+#[path = "prune_micro.rs"]
+mod micro;
 use super::prune_progress::{PruneCancel, log_cancelled};
 use super::worktree_open_pr_budget::log_pr_lookup_counts;
 use super::worktree_open_pr_gate::{log_open_pr_summary, open_pr_skip_blocking};
@@ -145,23 +148,6 @@ fn is_tombstone(record: &SessionRecord) -> bool {
         record.state,
         ManagedSessionState::Decommissioned | ManagedSessionState::Deleted
     )
-}
-
-/// Whether a record is a `tcode-micro` run that may still be working (#13927).
-///
-/// Why: every micro record is ephemeral, and the ephemeral sweep passes
-/// `include_active`, which skips the liveness probe; without this an in-flight
-/// micro run was decommissioned mid-task.
-/// What: `runtime == TcodeMicro` and `state` is `Active` or `Provisioning`.
-/// The sweep probes such a record's tmux session and skips it while it lives;
-/// a stale one with no session, or a `Stopped` one, is still swept.
-/// Test: `the_ephemeral_sweep_spares_an_in_flight_micro_run`.
-fn is_in_flight_micro(record: &SessionRecord) -> bool {
-    record.runtime == crate::runtime::RuntimeKind::TcodeMicro
-        && matches!(
-            record.state,
-            ManagedSessionState::Active | ManagedSessionState::Provisioning
-        )
 }
 
 /// Whether a record matches a prune `filter` (ignoring the running-state guard).
@@ -353,10 +339,8 @@ impl SessionManager {
             if super::architect::skip_protected(&record, "prune") {
                 continue;
             }
-            // #13927: an in-flight micro run keeps the probe on the ephemeral sweep.
-            let probe = !ignore_liveness
-                || (matches!(filter, PruneFilter::Ephemeral) && is_in_flight_micro(&record));
-            if !probe || !is_running(&record, tmux)? {
+            // #13927: the probe decision, with the in-flight micro exception.
+            if !micro::held_back(&record, filter, ignore_liveness, tmux)? {
                 targets.push(record);
             }
         }
