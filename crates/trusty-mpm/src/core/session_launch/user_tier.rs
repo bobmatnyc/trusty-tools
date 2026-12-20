@@ -235,7 +235,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let base = std::fs::canonicalize(tmp.path()).expect("canonical");
         let (sbx, real_home) = (base.join("sbx"), base.join("real-home"));
-        let live = real_home.join(".trusty-tools/trusty-mpm/claude-config");
+        let live = real_home.join(".trusty-tools/trusty-mpm/claude-config"); // path-literal: allow (#13351 test fixture mimics the live dir)
         let sbx_home = sbx.join("home");
         for dir in [&live, &sbx_home] {
             std::fs::create_dir_all(dir).expect("mkdir");
