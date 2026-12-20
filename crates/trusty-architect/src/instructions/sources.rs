@@ -21,14 +21,13 @@ use crate::pystr::py_repr;
 use crate::pyval::{get, py_str, truthy};
 use crate::secondary::sender::Guarded;
 
+/// A transcript line and the guarded lines of its file (#13875).
+type CitedLine = (Map<String, Value>, Guarded);
+
 /// The transcript line with `uuid` (or a queued command's `source_uuid`) in
 /// `<transcripts>/*/<session>.jsonl` with its file's guarded lines (#13875), and
 /// whether any such file exists.
-fn claude(
-    transcripts: &str,
-    session: &str,
-    uuid: &str,
-) -> (Option<(Map<String, Value>, Guarded)>, bool) {
+fn claude(transcripts: &str, session: &str, uuid: &str) -> (Option<CitedLine>, bool) {
     let mut dirs: Vec<_> = std::fs::read_dir(transcripts)
         .into_iter()
         .flatten()
