@@ -324,12 +324,5 @@ trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_to
 #
 # Both notes start from 162, so together: 162 - 1 + 1 -> 162.
 #
-# #13766 adds three: the trusty-assistants `live_a_` tests of
-# src/operations/knowledge_pipeline/indexing/live_tests.rs. Each needs a built
-# trusty-search with trusty-embedderd beside it and a model cache in
-# TA_13766_MODEL_CACHE, and runs for minutes; this job builds neither binary.
-# They start from 160, the count Gate 4 last printed (run 50505921417 at
-# 6d895b61a1), not from the recorded 162. 160 + 3 -> 163.
-#
 # LOWERING THIS NUMBER IS ALWAYS WELCOME. Raising it is a review decision.
-# UNSELECTED-BASELINE: 163
+# UNSELECTED-BASELINE: 162
