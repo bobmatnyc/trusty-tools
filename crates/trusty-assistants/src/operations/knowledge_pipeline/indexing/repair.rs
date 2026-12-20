@@ -7,7 +7,7 @@
 //! pending mark ([`mark`]) BEFORE it clears the value, because afterwards the
 //! config no longer shows that the index was never filled. [`resume`] asks
 //! for one reindex, never a forced one (#13768), and [`finish`] removes the
-//! mark only once a walk begun after the correction has ended cleanly. A new
+//! mark only once a walk begun after the correction has completed. A new
 //! index owes its first reindex the same way ([`mark_new`]). [`correct_all`]
 //! runs all of it for a daemon start (`super::at_start`).
 //! [`empty_reason`] says why a ready index with 0 chunks is not healthy.
@@ -28,8 +28,8 @@ use trusty_common::search_rpc;
 /// absent until then.
 const MARK: &str = "_state/search-reindex-pending.json";
 
-/// Reindex requests a bind sends, one second apart, while search runs a walk
-/// of its own; a start waits for the end of that walk.
+/// Times a bind sends a settings write, and then a reindex request, one second
+/// apart, while search runs a walk of its own; a start waits for that walk's end.
 pub(super) const BIND_TRIES: u32 = 5;
 
 /// Status reads in a row that may fail while a reindex is waited for.
@@ -135,11 +135,51 @@ fn chunks(status: &Value) -> Option<u64> {
     status.get("chunk_count").and_then(Value::as_u64)
 }
 
-/// [`resume`], again while search refuses since a reindex already runs.
+/// Send `ask`, again while search refuses it since a reindex already runs.
 ///
 /// Why: a load makes search walk an index with 0 chunks by itself, with the
 /// old list, and its status does not show that walk (#4680 there).
-/// Test: `a_walk_search_started_at_the_load_is_waited_out`.
+/// What: at most `tries` times, `every` apart; any other answer is returned
+/// as it is.
+/// Test: `a_walk_search_started_at_the_load_is_waited_out`,
+/// `a_settings_write_refused_to_the_end_keeps_the_correction_owed`.
+async fn waited<T, F: Future<Output = anyhow::Result<T>>>(
+    store: &ProtectedStore,
+    tries: u32,
+    every: Duration,
+    ask: impl Fn() -> F,
+) -> anyhow::Result<T> {
+    let mut tried = 1;
+    loop {
+        match ask().await {
+            Err(e) if already_running(&e) => {
+                if tried >= tries {
+                    tracing::warn!(index_id = %store.index_id,
+                        "document index: search still runs another reindex after {tried} tries, \
+                         next try at the next bind or start");
+                    return Err(e);
+                }
+            }
+            other => return other,
+        }
+        tried += 1;
+        tokio::time::sleep(every).await;
+    }
+}
+
+/// `super::set_config`, [`waited`] for.
+pub(super) async fn write_config(
+    socket: &Path,
+    store: &ProtectedStore,
+    body: &Value,
+    tries: u32,
+    every: Duration,
+) -> anyhow::Result<()> {
+    let write = || super::set_config(socket, store, body.clone());
+    waited(store, tries, every, write).await
+}
+
+/// [`resume`], [`waited`] for.
 pub(super) async fn request(
     socket: &Path,
     store: &ProtectedStore,
@@ -147,21 +187,19 @@ pub(super) async fn request(
     tries: u32,
     every: Duration,
 ) -> anyhow::Result<bool> {
-    let mut tried = 1;
-    loop {
-        match resume(socket, store, owed).await {
-            Err(e) if tried < tries && already_running(&e) => tried += 1,
-            other => return other,
-        }
-        tokio::time::sleep(every).await;
-    }
+    waited(store, tries, every, || resume(socket, store, owed)).await
 }
 
-/// Whether search refused a reindex because one runs; the refusal has no data.
+/// Whether search refused since a reindex runs; the refusal has no data, and a
+/// settings write words it differently from a reindex request.
 fn already_running(failure: &anyhow::Error) -> bool {
+    let words = [
+        "reindex_already_running",
+        "a reindex or component catch-up is already in progress",
+    ];
     failure
         .downcast_ref::<search_rpc::SearchRpcError>()
-        .is_some_and(|e| e.is_conflict() && e.message.starts_with("reindex_already_running"))
+        .is_some_and(|e| e.is_conflict() && words.iter().any(|w| e.message.starts_with(w)))
 }
 
 /// Ask for the reindex a pending mark owes; `true` when one was accepted.
@@ -169,8 +207,8 @@ fn already_running(failure: &anyhow::Error) -> bool {
 /// Why: the request can fail, or the process can stop, after the config was
 /// corrected; the mark then brings a later start or bind back here.
 /// What: nothing without a mark. Unless `corrected` or created just now,
-/// nothing while the index is building, and an index whose walk already ended
-/// cleanly only loses its mark.
+/// nothing while the index is building, and an index whose walk already
+/// completed only loses its mark.
 /// The mark gains `walk_before` after the daemon accepted the request: it
 /// accepts one reindex per index, so every later walk is a corrected one.
 /// Test: `an_interrupted_correction_is_filled_by_a_later_start`.
@@ -209,13 +247,14 @@ async fn resume(socket: &Path, store: &ProtectedStore, corrected: bool) -> anyho
 
 /// Remove the mark when `status` shows the job done; whether it did.
 ///
-/// What: it is done once a walk other than `walk_before` ended with no error.
-/// With 0 chunks that walk must also have read every file it saw, and at
-/// least one, or the folder must have no file to admit.
+/// What: it is done once a walk other than `walk_before` ended with no error
+/// and [`completed`], or the index has 0 chunks and the folder no file to
+/// admit.
 /// Test: `start_clears_the_legacy_include_paths_and_a_second_start_is_quiet`,
 /// `an_empty_folder_is_corrected_once_and_not_reported`,
 /// `a_clean_walk_with_no_chunks_ends_the_job_and_is_still_reported`,
-/// `a_walk_that_did_not_end_cleanly_does_not_end_the_job`.
+/// `a_walk_that_did_not_end_cleanly_does_not_end_the_job`,
+/// `a_reindex_that_did_not_complete_is_still_owed`.
 async fn finish(socket: &Path, store: &ProtectedStore, status: &Value) -> anyhow::Result<bool> {
     let Some(mark) = pending(store).await? else {
         return Ok(true);
@@ -223,30 +262,51 @@ async fn finish(socket: &Path, store: &ProtectedStore, status: &Value) -> anyhow
     let absent = |key: &str| status.get(key).is_none_or(Value::is_null);
     let walk = status.get("last_walk_started_at").filter(|w| w.is_string());
     let ended = state(status) == Some("ready")
-        && status.pointer("/stages/lexical/status") != Some(&json!("in_progress"))
         && absent("last_walk_error")
         && absent("promotion_deferred")
         && mark
             .get("walk_before")
             .is_some_and(|before| walk.is_some_and(|walk| walk != before));
-    let done = match chunks(status) {
-        Some(0) => ended && read_every_file(status) || !admits_a_file(socket, store).await?,
-        Some(_) => ended,
-        None => false,
-    };
+    let done = ended && completed(socket, store, status).await?
+        || chunks(status) == Some(0) && !admits_a_file(socket, store).await?;
     if done {
         clear(store).await?;
     }
     Ok(done)
 }
 
-/// Whether the last walk saw a file and read every one it saw.
-// #13766: a reindex stopped at the memory limit reads `ready` with no error;
-// only its count of files read stays short.
-fn read_every_file(status: &Value) -> bool {
-    let count = |at: &str| status.pointer(at).and_then(Value::as_u64).unwrap_or(0);
-    let seen = count("/last_walk_files_seen");
-    seen > 0 && count("/stages/lexical/files") >= seen
+/// Whether the last reindex took every file it saw and kept the result.
+///
+/// Why: one stopped at the memory limit, or aborted since the watcher wrote
+/// meanwhile, reads `ready` with no error too.
+/// What: an aborted one puts the previous `stages` back, so its `completed_at`
+/// is older than the walk. A stopped one is short of files, or its discarded
+/// result had more `chunks` than the index holds. Search never counts a file
+/// it cannot read as done, so those are not missing. A field that is absent or
+/// odd means no. Chunks deleted later also read as no; the one reindex that
+/// costs counts them again.
+/// Test: `a_reindex_that_did_not_complete_is_still_owed`,
+/// `an_index_the_watcher_changed_is_not_reindexed_at_every_start`,
+/// `a_file_search_cannot_read_does_not_keep_the_reindex_owed`.
+async fn completed(socket: &Path, store: &ProtectedStore, status: &Value) -> anyhow::Result<bool> {
+    let time = |at: &str| {
+        let text = status.pointer(at).and_then(Value::as_str)?;
+        chrono::DateTime::parse_from_rfc3339(text).ok()
+    };
+    let count = |at: &str| status.pointer(at).and_then(Value::as_u64);
+    let begun = time("/last_walk_started_at");
+    let ended = time("/stages/lexical/completed_at");
+    let kept = chunks(status).zip(count("/stages/lexical/chunks"));
+    let files = count("/last_walk_files_seen").zip(count("/stages/lexical/files"));
+    let Some((seen, done)) = files.filter(|(seen, _)| *seen > 0) else {
+        return Ok(false);
+    };
+    if !begun.zip(ended).is_some_and(|(begun, ended)| ended > begun)
+        || !kept.is_some_and(|(held, counted)| held >= counted)
+    {
+        return Ok(false);
+    }
+    Ok(done >= seen || unreadable(socket, store, seen - done).await?)
 }
 
 /// The index's status once no reindex is running or queued for it.
@@ -384,15 +444,23 @@ pub(super) async fn check_at_start(
         Registration::Loaded => {}
     }
     settled(socket, store, every).await?;
-    let corrected = stale_include(store, &super::config(socket, store).await?);
+    let config = super::config(socket, store).await?;
+    let corrected = stale_include(store, &config);
     if corrected {
         mark(store).await?;
-        super::set_config(socket, store, json!({"include_paths": []})).await?;
+        let mut body = json!({"include_paths": []});
+        if let Some(globs) = super::completed_globs(&config) {
+            body["exclude_globs"] = globs;
+        }
+        write_config(socket, store, &body, u32::MAX, every).await?;
         tracing::info!(index_id = %store.index_id, "cleared the legacy include_paths");
     }
     if request(socket, store, corrected, u32::MAX, every).await? {
         let status = settled(socket, store, every).await.map_err(Unseen)?;
-        finish(socket, store, &status).await?;
+        if !finish(socket, store, &status).await? {
+            tracing::warn!(index_id = %store.index_id,
+                "document index: the reindex did not complete, next try at the next start");
+        }
     }
     super::verdict(socket, store).await
 }
@@ -432,13 +500,41 @@ async fn admits_a_file(socket: &Path, store: &ProtectedStore) -> anyhow::Result<
     tokio::task::spawn_blocking(move || first_admitted(&root, &config)).await?
 }
 
-/// Walk `root` as trusty-search would, up to the first file it would index.
+/// Whether `missing` of the files the index would admit cannot be read as
+/// text, as search reads them; no when the folder cannot be walked. Opens
+/// every file up to the last missing one.
+async fn unreadable(
+    socket: &Path,
+    store: &ProtectedStore,
+    mut missing: u64,
+) -> anyhow::Result<bool> {
+    let config = super::config(socket, store).await?;
+    let root = store.root.clone();
+    let count = move |path: &Path| {
+        missing -= u64::from(std::fs::read_to_string(path).is_err());
+        missing == 0
+    };
+    let walk = move || admitted(&root, &config, count).unwrap_or(false);
+    Ok(tokio::task::spawn_blocking(walk).await?)
+}
+
+/// Whether `root` holds one file trusty-search would index.
+fn first_admitted(root: &Path, config: &Value) -> anyhow::Result<bool> {
+    admitted(root, config, |_| true)
+}
+
+/// Walk `root` as trusty-search would, up to the first file it would index
+/// and `wanted` accepts.
 ///
 /// Why: trusty-search's walk is public only as a whole-tree listing.
 /// What: its ignore files, pruned directories and file checks, then the
 /// index's own lists from `config`. The legacy allowlist counts as none: it
 /// is about to be cleared. An error is returned only when no file was found.
-fn first_admitted(root: &Path, config: &Value) -> anyhow::Result<bool> {
+fn admitted(
+    root: &Path,
+    config: &Value,
+    mut wanted: impl FnMut(&Path) -> bool,
+) -> anyhow::Result<bool> {
     use trusty_search::{core::repo_config, service::walker};
     let flag = |key: &str| config.get(key).and_then(Value::as_bool).unwrap_or(true);
     let extensions = strings(config, "extensions");
@@ -482,6 +578,7 @@ fn first_admitted(root: &Path, config: &Value) -> anyhow::Result<bool> {
             && !repo_config::path_matches_any_glob(rel, &globs)
             && !walker::should_skip_path(path)
             && entry.metadata().is_ok_and(|m| m.len() > 0)
+            && wanted(path)
         {
             return Ok(true);
         }

@@ -85,6 +85,22 @@ async fn set_config(socket: &Path, store: &ProtectedStore, body: Value) -> anyho
     Ok(())
 }
 
+/// The index's `exclude_globs` with the [`OKG_EXCLUDE_GLOBS`] it lacks added
+/// after its own entries; `None` when it lacks none.
+/// Test: `existing_okg_binding_gains_exclusions_and_drops_indexed_bookkeeping`,
+/// `a_start_adds_the_missing_exclusions_in_the_same_write`.
+fn completed_globs(config: &Value) -> Option<Value> {
+    let globs = config.get("exclude_globs").and_then(Value::as_array);
+    let mut globs = globs.cloned().unwrap_or_default();
+    let before = globs.len();
+    for glob in OKG_EXCLUDE_GLOBS {
+        if !globs.iter().any(|v| v.as_str() == Some(glob)) {
+            globs.push(json!(glob));
+        }
+    }
+    (globs.len() > before).then_some(Value::Array(globs))
+}
+
 /// Observe or provision only the fixed Assistant-owned index; never relabel a foreign root.
 /// Test: `index_collision_never_reindexes_a_foreign_root`.
 pub(super) async fn status(socket: Option<&Path>, store: &ProtectedStore, create: bool) -> Value {
@@ -169,18 +185,8 @@ pub(super) async fn at(
         }
         // #10740: an existing binding gains the literal exclusions, keeping any
         // other entries it already carries.
-        let mut globs = config
-            .get("exclude_globs")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let missing: Vec<&str> = OKG_EXCLUDE_GLOBS
-            .into_iter()
-            .filter(|glob| !globs.iter().any(|v| v.as_str() == Some(glob)))
-            .collect();
-        globs.extend(missing.iter().map(|glob| json!(glob)));
-        if !missing.is_empty() {
-            body.insert("exclude_globs".into(), Value::Array(globs));
+        if let Some(globs) = completed_globs(&config) {
+            body.insert("exclude_globs".into(), globs);
         }
         // #13766: an older `ta` wrote `include_paths: ["notes"]`; the pending
         // mark goes first, so a stop before the reindex is made good later.
@@ -189,11 +195,12 @@ pub(super) async fn at(
             repair::mark(store).await?;
             body.insert("include_paths".into(), json!([]));
         }
+        let (tries, every) = (repair::BIND_TRIES, Duration::from_secs(1));
         if !body.is_empty() {
-            set_config(socket, store, Value::Object(body)).await?;
+            let body = Value::Object(body);
+            repair::write_config(socket, store, &body, tries, every).await?;
         }
         let owed = corrected || unfilled;
-        let (tries, every) = (repair::BIND_TRIES, Duration::from_secs(1));
         let requested = repair::request(socket, store, owed, tries, every).await?;
         if wrong_extensions && !requested {
             // Reconcile old generated indexes to remove formerly indexed bookkeeping documents.
