@@ -142,12 +142,26 @@ pub(crate) fn checked_palace_in(
         .map_err(|e| e.to_string())
 }
 
+/// The reads sent the approved palace id rather than the name (#13892): those
+/// the hit filter ([`MemoryReadTool::own_hits_only`]) cannot hold.
+///
+/// Why: the daemon resolves a name through its alias file at each call, so a
+/// name re-pointed mid-turn reaches another palace.
+const HELD_BY_ID: &[&str] = super::own_hits::NOT_HIT_LISTS;
+
 /// `args` of read `tool` (its bare name) with the palace forced to `own`, or
 /// why the call is refused. #13432: a list always hides retired drawers and a
 /// recall never asks for superseded ones, whatever the model sent.
+/// #13892: a [`HELD_BY_ID`] read also accepts the approved id and is sent it.
 /// Test: `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`,
-/// `super::tests::memory_read_tests::a_wrapped_list_hides_retired_and_a_recall_cannot_opt_back_in`.
-fn scoped_args(own: &str, tool: &str, mut args: Value) -> Result<Value, String> {
+/// `super::tests::memory_read_tests::a_wrapped_list_hides_retired_and_a_recall_cannot_opt_back_in`,
+/// `super::tests::memory_read_tests::a_list_or_kg_read_naming_another_palace_is_refused`,
+/// `super::tests::memory_read_tests::a_list_or_kg_read_naming_no_palace_reaches_the_approved_id`,
+/// `super::tests::memory_read_tests::a_list_or_kg_read_naming_the_approved_palace_reaches_the_approved_id`.
+fn scoped_args(palace: &OwnPalace, tool: &str, mut args: Value) -> Result<Value, String> {
+    let own = palace.name.as_str();
+    // #13892: the approved id, never the re-pointable name, for these reads.
+    let by_id = HELD_BY_ID.contains(&tool);
     if args.is_null() {
         args = json!({});
     }
@@ -167,13 +181,19 @@ fn scoped_args(own: &str, tool: &str, mut args: Value) -> Result<Value, String> 
         None | Some(Value::Null) => {
             map.insert("palace".into(), json!(own));
         }
-        Some(Value::String(palace)) if palace == own => {}
+        Some(Value::String(named)) if named == own => {}
+        // #13892: the approved id names the approved palace too.
+        Some(Value::String(named)) if by_id && *named == palace.reached => {}
         Some(other) => {
             return Err(format!(
                 "refused: palace {other} is not this assistant's; it reads only its own \
                  palace `{own}`"
             ));
         }
+    }
+    if by_id {
+        // #13892: send the approved id, as the issue suggests.
+        map.insert("palace".into(), json!(palace.reached));
     }
     match tool {
         // #13432: the model cannot turn the hide off.
@@ -283,7 +303,7 @@ impl ToolExecutor for MemoryReadTool {
             }
         };
         let tool = self.name.rsplit("__").next().unwrap_or(&self.name);
-        match scoped_args(&own.name, tool, args) {
+        match scoped_args(own, tool, args) {
             Ok(args) => {
                 let result = self.inner.dispatch(&self.name, args).await;
                 if !result.is_error() && tool == "memory_list" {
@@ -298,7 +318,10 @@ impl ToolExecutor for MemoryReadTool {
                     return self.own_hits_only(own, result);
                 }
                 // #13470: no palace until the first save; a read finds nothing.
-                if is_own_palace_missing(result.content(), &own.name) {
+                // #13892: a held-by-id read names the approved id instead.
+                if is_own_palace_missing(result.content(), &own.name)
+                    || is_own_palace_missing(result.content(), &own.reached)
+                {
                     return ToolResult::ok(NO_MEMORIES_YET);
                 }
                 // #13439: a plain lead the model can repeat; the raw error is logged.
