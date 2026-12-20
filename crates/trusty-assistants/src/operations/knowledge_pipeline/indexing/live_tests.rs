@@ -161,11 +161,12 @@ impl Sandbox {
         }
     }
 
-    /// Wait until the watcher's first pass over a new index is over.
-    async fn watched(&self, store: &ProtectedStore) {
-        for _ in 0..100 {
+    /// Wait until the watcher ended `passes` first passes over the index, one
+    /// per load.
+    async fn watched(&self, store: &ProtectedStore, passes: usize) {
+        for _ in 0..1200 {
             let log = self.log(&store.index_id);
-            if log.contains("a dropped-event rescan") {
+            if log.matches("a dropped-event rescan").count() >= passes {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -295,6 +296,93 @@ async fn live_a_parked_empty_index_is_corrected_in_one_go() {
     assert!(wrong.is_empty() && lost.is_empty());
 }
 
+/// Why: an index with some chunks gets no walk at its load, so the correction's
+/// reindex meets the watcher's first pass, and search aborts a reindex when the
+/// watcher writes meanwhile.
+/// What: twelve parked legacy indexes that hold three chunks of `notes/`. How
+/// many one start or bind fills is printed, not asserted. An index left
+/// unfilled must still be owed. After the watcher's pass, a second start must
+/// fill it and end the job, and a third must ask for nothing.
+#[tokio::test]
+#[ignore = "needs trusty-search on PATH and TA_13766_MODEL_CACHE; see the file's head"]
+async fn live_a_parked_index_with_chunks_is_filled_by_the_second_start() {
+    let mut sandbox = Sandbox::start().await;
+    let mut stores = Vec::new();
+    for (n, files) in [40, 300, 1000, 40, 300, 1000].into_iter().enumerate() {
+        for way in ["start", "bind"] {
+            let store = sandbox.legacy(&format!("{way}-{n}"), files, 3).await;
+            sandbox.watched(&store, 1).await;
+            let params = json!({"index_id":store.index_id,"body":{"force":false}});
+            sandbox.call(search_rpc::METHOD_INDEX_REINDEX, params).await;
+            let status = sandbox.settled(&store).await;
+            assert_eq!(status["chunk_count"], json!(3));
+            stores.push((way, files, store));
+        }
+    }
+    sandbox.down();
+    sandbox.up().await;
+    let socket = sandbox.socket();
+    let (mut wrong, mut filled, mut aborted) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, (way, files, store)) in stores.iter().enumerate() {
+        let case = format!("{n}: {way}, {files} files");
+        println!("\n== {case}");
+        let held = super::registered(&socket, store).await.unwrap();
+        assert_eq!(held, Registration::Parked);
+        let result = match *way {
+            "start" => check_at_start(&socket, store, EVERY).await,
+            _ => super::at(&socket, store, true).await,
+        };
+        println!("first: {:?}", result.map(|v| v["connected"].clone()));
+        let status = sandbox.settled(store).await;
+        println!("owed={} {}", owed(store), ending(&status));
+        let runs = || {
+            let log = sandbox.log(&store.index_id);
+            let count = |what| log.matches(what).count();
+            (
+                count("ABORTING incremental reindex"),
+                count("reindex complete: index="),
+            )
+        };
+        if runs().0 > 0 {
+            aborted.push(case.clone());
+        }
+        if !unfilled(&status, files + 3) {
+            filled.push(case.clone());
+        } else if !owed(store) {
+            wrong.push(format!("{case}: unfilled and no longer owed"));
+        }
+        // What search's watcher adds with nobody asking.
+        let waited = Instant::now();
+        sandbox.watched(store, 2).await;
+        let alone = &sandbox.status(store).await["chunk_count"];
+        println!(
+            "watcher done {:?} later: {alone} chunks, owed={}",
+            waited.elapsed(),
+            owed(store)
+        );
+        for later in ["second", "third"] {
+            let before = runs();
+            let next = check_at_start(&socket, store, EVERY).await;
+            println!("{later}: {:?}", next.map(|v| v["connected"].clone()));
+            println!("runs (aborted, complete): {before:?} then {:?}", runs());
+            let status = sandbox.settled(store).await;
+            println!("owed={} {}", owed(store), ending(&status));
+            if owed(store) || unfilled(&status, files + 3) {
+                wrong.push(format!("{case}: not filled by the {later} start"));
+            }
+            if later == "third" && before != runs() {
+                wrong.push(format!("{case}: reindexed again"));
+            }
+        }
+        println!("{}", sandbox.log(&store.index_id));
+    }
+    sandbox.down();
+    println!("filled at once: {filled:?}");
+    println!("reindex aborted: {aborted:?}");
+    println!("wrong: {wrong:?}");
+    assert!(wrong.is_empty());
+}
+
 /// Why: search reports an index whose reindex it stopped at its memory limit
 /// as ready; the reindex is then still owed.
 /// What: the limit is set to 1 MB over the sandbox's socket, so every run
@@ -313,7 +401,7 @@ async fn live_a_reindex_stopped_at_the_memory_limit_is_still_owed() {
         ("empty-small", 40, 0),
     ] {
         let store = sandbox.legacy(name, files, notes).await;
-        sandbox.watched(&store).await;
+        sandbox.watched(&store, 1).await;
         if notes > 0 {
             // The few chunks an older `ta` got from `notes/`.
             let params = json!({"index_id":store.index_id,"body":{"force":false}});
