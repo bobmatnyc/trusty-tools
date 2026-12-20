@@ -371,6 +371,28 @@ async fn a_bind_loads_and_corrects_a_parked_legacy_index() {
     assert_corrected_once(&daemon);
 }
 
+/// Why: search starts a walk of its own when it loads an index with 0 chunks,
+/// its status does not show that walk, and it refuses a second reindex.
+#[tokio::test]
+async fn a_walk_search_started_at_the_load_is_waited_out() {
+    for bind in [false, true] {
+        let tmp = folder();
+        let index = Daemon {
+            running: 2,
+            ..parked(tmp.path())
+        };
+        let (mock, daemon) = fake(tmp.path(), index).await;
+        if bind {
+            let bound = super::status(Some(mock.socket()), &store(tmp.path()), true).await;
+            assert_eq!(bound["connected"], json!(true), "{bound}");
+        } else {
+            start(mock.socket(), tmp.path()).await;
+        }
+        assert_eq!(daemon.lock().unwrap().chunks, Some(7), "bind: {bind}");
+        assert_eq!(sent(&daemon, SET).len(), 1, "bind: {bind}");
+    }
+}
+
 #[tokio::test]
 async fn a_parked_index_with_a_foreign_root_is_never_loaded() {
     let (tmp, foreign) = (folder(), folder());

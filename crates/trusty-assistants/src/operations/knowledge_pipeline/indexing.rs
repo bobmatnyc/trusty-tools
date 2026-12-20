@@ -402,6 +402,8 @@ mod tests {
         pub(super) load_takes: std::time::Duration,
         /// Walks give no chunk, and this is what the status then adds.
         pub(super) barren: Option<Value>,
+        /// Reindexes still to refuse: search runs one of its own.
+        pub(super) running: usize,
         /// Walks run before the last load; a loaded index forgets them.
         pub(super) forgotten: usize,
     }
@@ -504,6 +506,15 @@ mod tests {
                         !paths.contains(p) && !prefix.as_ref().is_some_and(|x| Path::new(p).starts_with(x))
                     });
                     json!({})
+                }
+                search_rpc::METHOD_INDEX_REINDEX if d.running > 0 => {
+                    d.running -= 1;
+                    return Box::pin(async {
+                        Err(crate::uds_mock::RpcError::new(
+                            -32009,
+                            "reindex_already_running: a reindex is already running",
+                        ))
+                    });
                 }
                 search_rpc::METHOD_INDEX_REINDEX if d.drop_reindexes > 0 => {
                     d.drop_reindexes -= 1;
