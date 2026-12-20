@@ -2,8 +2,8 @@
 //!
 //! Why: a forced run stages an empty corpus and promotes it over the live one,
 //! so a walk that found nothing erased the index. An incremental run over an
-//! absent or unreadable primary root pruned every file, because each stored
-//! path then looks deleted.
+//! absent or unreadable primary root, or over unreadable directories below it,
+//! pruned every file, because each stored path then looks deleted.
 //! What: [`check_zero_walk`] answers the refusal reason, and the runner fails
 //! the run through its budget-refusal arm, before any store is touched. The old
 //! index stays searchable. To empty an index on purpose, delete it with
@@ -13,23 +13,27 @@
 use super::walk_bound::{walk_deadline_from, zero_files_reason, WALK_DEADLINE_ENV};
 use crate::core::bounded_io::run_bounded;
 use crate::core::registry::IndexHandle;
+use crate::service::walker::WalkResult;
 
 /// `Err(reason)` when a walk that found zero files must not replace the index.
 ///
 /// What: refuses a populated index (see [`may_hold_chunks`]) when the run is
-/// forced, or when the primary root cannot be listed. An incremental run over
-/// a readable root passes: its files were deleted or excluded, and the prune
-/// removes them as before. The caller checks that the walk found zero files.
+/// forced, when the primary root cannot be listed, or when the walk met entries
+/// it could not read. An incremental run over a fully readable tree passes: its
+/// files were deleted or excluded, and the prune removes them as before. The
+/// caller checks that `walk` found zero files.
 /// Test: `a_forced_reindex_over_zero_files_keeps_every_store`,
 /// `an_incremental_reindex_over_an_absent_root_prunes_nothing`,
+/// `an_incremental_reindex_over_an_unreadable_subdirectory_prunes_nothing`,
 /// `an_incremental_reindex_still_prunes_when_every_file_was_deleted`.
 pub(super) async fn check_zero_walk(
     handle: &IndexHandle,
     force: bool,
-    cloud_only: usize,
+    walk: &WalkResult,
 ) -> Result<(), String> {
     let root_error = primary_root_error(handle).await;
-    if (!force && root_error.is_none()) || !may_hold_chunks(handle).await {
+    let unread = root_error.is_some() || walk.unreadable > 0;
+    if !(force || unread) || !may_hold_chunks(handle).await {
         return Ok(());
     }
     let cause = match root_error {
@@ -37,7 +41,13 @@ pub(super) async fn check_zero_walk(
             "the index root {} cannot be read ({e})",
             handle.root_path.display()
         ),
-        None => zero_files_reason(&handle.root_path, 0, cloud_only, false).unwrap_or_default(),
+        None if unread => format!(
+            "the walk found zero files under {} and could not read {} of its entries",
+            handle.root_path.display(),
+            walk.unreadable
+        ),
+        None => zero_files_reason(&handle.root_path, 0, walk.cloud_only.len(), false)
+            .unwrap_or_default(),
     };
     Err(format!(
         "{cause}; nothing was replaced, the index keeps its stored chunks (#13768). To empty \
@@ -47,12 +57,14 @@ pub(super) async fn check_zero_walk(
 
 /// Why the primary root cannot be listed, or `None` when it can.
 ///
-/// What: lists it on the blocking pool under the walk deadline; a stalled or
+/// What: reads every entry on the blocking pool under the walk deadline, since
+/// a failing mount can open the directory and then fail the read. A stalled or
 /// failed probe counts as unreadable.
 async fn primary_root_error(handle: &IndexHandle) -> Option<String> {
     let root = handle.root_path.clone();
     let limit = walk_deadline_from(std::env::var(WALK_DEADLINE_ENV).ok().as_deref());
-    match run_bounded(move || std::fs::read_dir(root).map(drop), limit).await {
+    let probe = move || std::fs::read_dir(root)?.try_for_each(|entry| entry.map(drop));
+    match run_bounded(probe, limit).await {
         Ok(Ok(())) => None,
         Ok(Err(e)) => Some(e.to_string()),
         Err(_) => Some("the directory listing did not finish".to_owned()),

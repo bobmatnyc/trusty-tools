@@ -212,9 +212,7 @@ pub(super) async fn run_reindex(
     let total = walk.files.len();
     // #13768: zero files must not empty a populated index; refuse like a budget.
     let budget = match budget {
-        Ok(()) if total == 0 => {
-            super::zero_walk::check_zero_walk(&handle, force, walk.cloud_only.len()).await
-        }
+        Ok(()) if total == 0 => super::zero_walk::check_zero_walk(&handle, force, &walk).await,
         verdict => verdict,
     };
     {
