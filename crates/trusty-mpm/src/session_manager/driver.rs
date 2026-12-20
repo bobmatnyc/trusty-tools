@@ -686,6 +686,18 @@ pub trait ManagedTmuxDriver: Send + Sync {
         self.session_exists(name)
     }
 
+    /// [`Self::runtime_ready`] for the runtime process `harness` (#13833).
+    ///
+    /// Why: the launch probe of a `tcode` session looked for `claude`, which
+    /// never runs there, and marked every live `tcode` pane errored.
+    /// What: the default is [`Self::runtime_ready`], so every test double
+    /// answers as it did. [`super::real_tmux::RealTmuxDriver`] looks for a
+    /// process named `harness` in the pane's process tree.
+    /// Test: `a_live_plain_tcode_pane_is_not_failed_for_a_missing_claude_process`.
+    fn harness_ready(&self, name: &str, _harness: &str) -> bool {
+        self.runtime_ready(name)
+    }
+
     /// Whether a `claude` runs in session `name`'s pane (#8942).
     ///
     /// What: the default is `Unknown`, so a driver that cannot inspect the
