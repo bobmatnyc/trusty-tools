@@ -312,6 +312,26 @@ fn refuses_a_command_substitution_feeding_a_reader_13599() {
     assert_allowed(&["cat $(find src -name '*.rs')", "wc -l $(git ls-files)"]);
 }
 
+/// #13599 delta review 2: a substitution with no path argument reads the
+/// directory an earlier `cd` moved to.
+#[test]
+fn refuses_a_command_substitution_after_a_cd_to_a_store_13599() {
+    assert_refused(&[
+        "cd ~/.trusty-tools && grep openrouter $(ls)", // path-literal: allow
+        "cd ~/.aws && cat $(ls)",
+        "cd ~ && cat $(find -type f)",
+    ]);
+    assert_allowed(&["cd src && cat $(ls)"]);
+}
+
+/// #13599 delta review 2: a double-quoted substitution is one word; its
+/// inner words are checked.
+#[test]
+fn refuses_a_quoted_command_substitution_feeding_a_reader_13599() {
+    assert_refused(&["cat \"$(find ~/.aws -type f -print -quit)\""]);
+    assert_allowed(&["cat \"$(git ls-files src)\""]);
+}
+
 /// #13599 review item 8: BSD `grep --context` takes an optional value, so the
 /// word after it is not consumed.
 #[test]
