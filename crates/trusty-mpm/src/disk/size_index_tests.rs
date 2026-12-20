@@ -185,13 +185,13 @@ fn a_deleted_subtree_drops_out_of_the_total() {
 
     let mut index = DirSizeIndex::with_policy(test_policy(Duration::ZERO, Duration::ZERO));
     assert_eq!(index.measure(root).expect("first measure").bytes, 30);
-    assert!(index.nodes.contains_key(&root.join("b")));
+    assert!(index.nodes.contains_key(root.join("b").as_path()));
 
     fs::remove_dir_all(root.join("b")).expect("remove b");
 
     assert_eq!(index.measure(root).expect("second measure").bytes, 10);
     assert!(
-        !index.nodes.contains_key(&root.join("b")),
+        !index.nodes.contains_key(root.join("b").as_path()),
         "the sweep must drop nodes the refresh no longer reaches"
     );
 }
@@ -271,7 +271,7 @@ fn an_unreadable_subtree_is_recorded_not_fatal() {
     assert_eq!(size.bytes, 100, "the readable half is still measured");
     assert_eq!(size.unreadable, vec![denied.clone()]);
     assert!(
-        !index.nodes.contains_key(&denied),
+        !index.nodes.contains_key(denied.as_path()),
         "a refused directory is never cached, so the next refresh retries it"
     );
     assert!(cached.from_cache);
@@ -466,7 +466,7 @@ fn the_node_backstop_bound_is_exact() {
         DirSizeIndex::with_policy(test_policy(Duration::ZERO, Duration::from_secs(600)));
     inside
         .nodes
-        .insert(root.to_path_buf(), planted(Instant::now()));
+        .insert(Arc::from(root), planted(Instant::now()));
     let reused = inside.measure(root).expect("measure inside the bound");
 
     assert_eq!(reused.bytes, 999, "a node inside the bound is reused as-is");
@@ -478,7 +478,7 @@ fn the_node_backstop_bound_is_exact() {
     let expired = Instant::now()
         .checked_sub(Duration::from_millis(60))
         .expect("the process started more than 60ms ago");
-    outside.nodes.insert(root.to_path_buf(), planted(expired));
+    outside.nodes.insert(Arc::from(root), planted(expired));
     let reread = outside.measure(root).expect("measure outside the bound");
 
     assert_eq!(reread.bytes, 10, "an expired node is re-read from disk");
@@ -667,7 +667,7 @@ fn sealing_keeps_the_total_and_shrinks_the_index() {
     assert_eq!(sealed.measure(root).expect("sealed").bytes, exact);
     assert_eq!(open.nodes.len(), 10, "root, a, a/x, a/y, b, b/0..4");
     assert_eq!(sealed.nodes.len(), 8, "a/x and a/y fold into a");
-    assert_eq!(sealed.nodes[&root.join("a")].sealed_dirs, 3);
+    assert_eq!(sealed.nodes[root.join("a").as_path()].sealed_dirs, 3);
 
     let before = sealed.stats();
     assert_eq!(sealed.measure(root).expect("again").bytes, exact);
@@ -747,13 +747,21 @@ fn a_deleted_subtree_is_pruned_even_when_the_walk_is_truncated() {
         ..test_policy(Duration::ZERO, Duration::ZERO)
     });
     assert!(index.measure(root).expect("first").truncated);
-    assert!(index.nodes.contains_key(&root.join("a/deep/inner")));
+    assert!(
+        index
+            .nodes
+            .contains_key(root.join("a/deep/inner").as_path())
+    );
 
     fs::remove_dir_all(root.join("a/deep")).expect("remove a/deep");
     let size = index.measure(root).expect("second");
     assert!(size.truncated, "the walk is still truncated");
-    assert!(!index.nodes.contains_key(&root.join("a/deep")));
-    assert!(!index.nodes.contains_key(&root.join("a/deep/inner")));
+    assert!(!index.nodes.contains_key(root.join("a/deep").as_path()));
+    assert!(
+        !index
+            .nodes
+            .contains_key(root.join("a/deep/inner").as_path())
+    );
 }
 
 /// Regression: measuring a root that has been deleted refused it but kept its
@@ -803,7 +811,7 @@ fn a_cut_re_read_keeps_unreached_children_reachable_for_pruning() {
     let mut index = DirSizeIndex::with_policy(test_policy(Duration::ZERO, Duration::ZERO));
     let full = index.measure(d).expect("full measure");
     assert_eq!(full.bytes, FILES + SUBDIRS as u64);
-    assert!(index.nodes.contains_key(&d.join("s0/inner")));
+    assert!(index.nodes.contains_key(d.join("s0/inner").as_path()));
 
     let partial = index
         .measure_within(d, Some(Duration::from_millis(1)))
@@ -820,10 +828,10 @@ fn a_cut_re_read_keeps_unreached_children_reachable_for_pruning() {
     let after = index.measure(d).expect("measure after delete");
     assert_eq!(after.bytes, FILES, "{after:?}");
     assert!(!after.truncated, "{after:?}");
-    let orphans: Vec<&PathBuf> = index
+    let orphans: Vec<&Arc<Path>> = index
         .nodes
         .keys()
-        .filter(|p| p.as_path() != d && p.starts_with(d))
+        .filter(|p| ***p != *d && p.starts_with(d))
         .collect();
     assert!(orphans.is_empty(), "orphan nodes under `d`: {orphans:?}");
 }
