@@ -36,12 +36,22 @@ use crate::{
 /// Returns a fixed JSON response on every call.
 struct FixedLlm {
     response: String,
+    /// Cost each call reports; `None` models an unpriced call (#13849).
+    cost_usd: Option<f64>,
 }
 
 impl FixedLlm {
     fn new(json: &str) -> Self {
         Self {
             response: json.to_string(),
+            cost_usd: Some(0.0),
+        }
+    }
+
+    fn unpriced(json: &str) -> Self {
+        Self {
+            cost_usd: None,
+            ..Self::new(json)
         }
     }
 }
@@ -58,8 +68,9 @@ impl LlmProvider for FixedLlm {
             input_tokens: 50,
             output_tokens: 20,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: self.cost_usd,
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -125,7 +136,9 @@ fn speculative_finding(kind: &str, desc: &str, effort: Effort, conf: f32) -> Fin
 const BASE_MAP_TOKENS: TokenUsage = TokenUsage {
     input_tokens: 500,
     output_tokens: 100,
-    cost_usd: 0.0,
+    cache_read_input_tokens: 0,
+    cache_write_input_tokens: 0,
+    cost_usd: Some(0.0),
 };
 
 fn reduced_with_findings(verdict: Verdict, findings: Vec<Finding>) -> ReducedReview {
@@ -516,6 +529,37 @@ async fn synthesis_parse_error_falls_back() {
     assert!(
         result.grade.is_none(),
         "parse error must not populate grade"
+    );
+}
+
+/// #13849: an unparseable synthesis reply still spent tokens. Its usage joins
+/// the map-stage total, and an unpriced call leaves the total unpriced.
+#[tokio::test]
+async fn synthesis_parse_error_keeps_unpriced_call_usage() {
+    let reduced = reduced_with_findings(Verdict::Approve, vec![]);
+    let llm: Arc<dyn LlmProvider> = Arc::new(FixedLlm::unpriced("not a json object at all"));
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let c = ctx(&pm, &context, &voice);
+
+    let result = synthesize_review(reduced, &llm, &c, &cfg()).await;
+
+    assert!(
+        result.grade.is_none(),
+        "parse error must not populate grade"
+    );
+    assert_eq!(
+        result.tokens.cost_usd, None,
+        "an unpriced synthesis call must leave the total unpriced"
+    );
+    assert_eq!(
+        result.tokens.input_tokens,
+        BASE_MAP_TOKENS.input_tokens + 50
+    );
+    assert_eq!(
+        result.tokens.output_tokens,
+        BASE_MAP_TOKENS.output_tokens + 20
     );
 }
 

@@ -35,7 +35,8 @@ fn new_succeeds_with_valid_key_and_name_is_fireworks() {
 
 #[test]
 fn cost_estimate_kimi() {
-    let cost = estimate_cost_usd("accounts/fireworks/models/kimi-k2p5", 1_000_000, 1_000_000);
+    let cost = estimate_cost_usd("accounts/fireworks/models/kimi-k2p5", 1_000_000, 1_000_000)
+        .expect("priced model");
     assert!((cost - 3.10_f64).abs() < 1e-9, "expected $3.10, got {cost}");
 }
 
@@ -45,7 +46,8 @@ fn cost_estimate_llama_70b() {
         "accounts/fireworks/models/llama-v3p1-70b-instruct",
         1_000_000,
         1_000_000,
-    );
+    )
+    .expect("priced model");
     assert!((cost - 1.80_f64).abs() < 1e-9, "expected $1.80, got {cost}");
 }
 
@@ -55,7 +57,8 @@ fn cost_estimate_llama_8b_cheapest() {
         "accounts/fireworks/models/llama-v3p1-8b-instruct",
         1_000_000,
         1_000_000,
-    );
+    )
+    .expect("priced model");
     assert!((cost - 0.40_f64).abs() < 1e-9, "expected $0.40, got {cost}");
 }
 
@@ -66,21 +69,26 @@ fn cost_estimate_deepseek_r1_before_v3() {
         "accounts/fireworks/models/deepseek-r1",
         1_000_000,
         1_000_000,
-    );
+    )
+    .expect("priced model");
     assert!(
         (cost - 11.00_f64).abs() < 1e-9,
         "expected $11.00, got {cost}"
     );
 }
 
+/// #13849: an unknown Fireworks model is unpriced (JSON `null`), not `0.0`.
+///
+/// Reads the serialised value so the test also compiles, and fails, on v0.42.5.
+/// Test: this test itself.
 #[test]
-fn cost_estimate_unknown_model_is_zero() {
-    let cost = estimate_cost_usd(
+fn cost_estimate_unknown_model_is_unpriced() {
+    let cost = serde_json::json!(estimate_cost_usd(
         "accounts/fireworks/models/some-future-model",
         100_000,
         50_000,
-    );
-    assert_eq!(cost, 0.0);
+    ));
+    assert!(cost.is_null(), "unknown model must be unpriced, got {cost}");
 }
 
 // ── Wire-format shape ───────────────────────────────────────────────────────
@@ -407,6 +415,40 @@ async fn complete_sends_the_request_model_not_the_constructor_model() {
     );
 }
 
+/// #13849: a reply with no `usage` block has unknown spend. On a priced model
+/// it must read unpriced (`None`), never a measured `$0`.
+#[tokio::test]
+async fn complete_without_usage_block_is_unpriced() {
+    let (addr, mock) = spawn_mock_replying(serde_json::json!({
+        "choices": [{"message": {"content": "LGTM"}, "finish_reason": "stop"}]
+    }))
+    .await;
+    let provider = FireworksProvider::with_base_url(
+        "fw-mock-key", // pragma: allowlist secret
+        "accounts/fireworks/models/llama-v3p1-70b-instruct",
+        format!("http://{addr}"),
+    )
+    .expect("provider construction");
+
+    let resp = provider
+        .complete(request_naming(
+            "accounts/fireworks/models/llama-v3p1-70b-instruct",
+        ))
+        .await
+        .expect("mock round-trip");
+    mock.await.expect("mock server task");
+
+    assert!(
+        estimate_cost_usd("accounts/fireworks/models/llama-v3p1-70b-instruct", 0, 0).is_some(),
+        "the test model must be priced, or the assertion below proves nothing"
+    );
+    assert_eq!(
+        resp.cost_usd, None,
+        "a reply with no usage block is unpriced"
+    );
+    assert_eq!((resp.input_tokens, resp.output_tokens), (0, 0));
+}
+
 /// An `LlmRequest` that names `model` and nothing else of interest.
 fn request_naming(model: &str) -> LlmRequest {
     LlmRequest {
@@ -433,6 +475,20 @@ fn request_naming(model: &str) -> LlmRequest {
 /// `model` (so `LlmResponse.model` falls through to the id the provider chose),
 /// and returns the parsed request body.
 async fn spawn_capturing_mock() -> (
+    std::net::SocketAddr,
+    tokio::task::JoinHandle<serde_json::Value>,
+) {
+    spawn_mock_replying(serde_json::json!({
+        "choices": [{"message": {"content": "LGTM"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 2}
+    }))
+    .await
+}
+
+/// [`spawn_capturing_mock`] with a caller-chosen reply body.
+async fn spawn_mock_replying(
+    reply: serde_json::Value,
+) -> (
     std::net::SocketAddr,
     tokio::task::JoinHandle<serde_json::Value>,
 ) {
@@ -467,11 +523,7 @@ async fn spawn_capturing_mock() -> (
         }
         let raw = String::from_utf8(raw).expect("utf-8 request");
 
-        let resp_body = serde_json::json!({
-            "choices": [{"message": {"content": "LGTM"}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 2}
-        })
-        .to_string();
+        let resp_body = reply.to_string();
         let http_resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             resp_body.len(),

@@ -90,8 +90,9 @@ impl LlmProvider for PerCallLlm {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -111,8 +112,9 @@ impl LlmProvider for RecordingLlm {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }

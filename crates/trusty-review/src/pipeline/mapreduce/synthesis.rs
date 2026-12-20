@@ -126,7 +126,9 @@ struct SynthesisResponse {
 ///   2. Captures `mechanical_verdict = reduced.verdict` BEFORE any modification.
 ///   3. Builds a synthesis prompt from PR metadata + deduped finding list.
 ///   4. Calls the LLM; on any error, logs a warning and returns `reduced` unchanged.
-///   5. Parses the JSON response (verdict, grade, summary).
+///   5. Adds the call's usage to `reduced.tokens`, then parses the JSON
+///      response (verdict, grade, summary); on a parse failure returns
+///      `reduced` with only that usage added (#13849).
 ///   6. Applies `apply_synthesis_floor` with the two-tier policy (#1665).
 ///      Tier 1: any unrefuted `Effort::High` finding → floor to BLOCK.
 ///      Tier 2: else if `mechanical_verdict == Block` → floor to REQUEST_CHANGES
@@ -144,7 +146,8 @@ struct SynthesisResponse {
 /// `synthesis_block_without_high_finding_floors_to_request_changes`,
 /// `synthesis_mechanical_rc_allows_full_softening`,
 /// `synthesis_floor_telemetry_differs_when_floored`,
-/// `synthesis_floor_telemetry_equal_when_no_floor`.
+/// `synthesis_floor_telemetry_equal_when_no_floor`,
+/// `synthesis_parse_error_keeps_unpriced_call_usage`.
 pub async fn synthesize_review(
     reduced: ReducedReview,
     llm: &Arc<dyn LlmProvider>,
@@ -208,16 +211,11 @@ pub(crate) async fn synthesize_review_graded(
         }
     };
 
-    // Capture the synthesis call's token/cost usage so it is folded into the
-    // aggregate the shallow-review heuristic reads (#1885). Done unconditionally
-    // here: even if the response fails to parse below we return `reduced`
-    // unchanged (its map-stage total already stands), so we only add this on the
-    // success path where the new `ReducedReview` is built.
-    let synth_tokens = TokenUsage {
-        input_tokens: resp.input_tokens,
-        output_tokens: resp.output_tokens,
-        cost_usd: resp.cost_usd,
-    };
+    // Fold the synthesis call's token/cost usage into the map-stage total before
+    // parsing (#1885), so the parse-failure fall-back below still counts it.
+    // #13849: an unpriced synthesis call must leave the review's cost unpriced.
+    let mut reduced = reduced;
+    reduced.tokens = reduced.tokens.merged(TokenUsage::of_response(&resp));
 
     // Parse the synthesis response.
     let synthesis = match parse_synthesis_response(&resp.text) {
@@ -282,8 +280,7 @@ pub(crate) async fn synthesize_review_graded(
         "synthesis pass complete"
     );
 
-    // Fold the synthesis call's usage into the map-stage total (#1885).
-    let tokens = reduced.tokens.merged(synth_tokens);
+    let tokens = reduced.tokens;
 
     let reviewed = ReducedReview {
         verdict: floored_verdict,

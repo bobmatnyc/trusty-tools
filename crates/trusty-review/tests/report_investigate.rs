@@ -67,8 +67,9 @@ impl LlmProvider for MockLlm {
             input_tokens: 100,
             output_tokens: 80,
             latency_ms: 5,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -248,8 +249,9 @@ impl LlmProvider for BatchTruncatingLlm {
                 input_tokens: 100,
                 output_tokens: 80,
                 latency_ms: 5,
-                cost_usd: 0.0,
+                cost_usd: Some(0.0),
                 finish_reason: Some("stop".to_string()),
+                ..Default::default()
             })
         } else {
             // Every subsequent batch (and its retry) is truncated.
@@ -259,8 +261,9 @@ impl LlmProvider for BatchTruncatingLlm {
                 input_tokens: 100,
                 output_tokens: 8192,
                 latency_ms: 5,
-                cost_usd: 0.0,
+                cost_usd: Some(0.0),
                 finish_reason: Some("length".to_string()),
+                ..Default::default()
             })
         }
     }

@@ -638,7 +638,7 @@ async fn run_pipeline(
         model = %crate::llm::bedrock::arn::mask_account_ids(&llm_resp.model),
         input_tokens = llm_resp.input_tokens,
         output_tokens = llm_resp.output_tokens,
-        cost_usd = llm_resp.cost_usd,
+        cost_usd = ?llm_resp.cost_usd,
         latency_ms = llm_resp.latency_ms,
         "LLM reviewer call complete"
     );
@@ -842,7 +842,7 @@ async fn run_pipeline(
             verdict = %result.verdict,
             diff_len = diff.len(),
             output_tokens = result.output_tokens,
-            cost_usd = result.cost_estimate_usd,
+            cost_usd = ?result.cost_estimate_usd,
             latency_ms = result.latency_ms,
             "flagged shallow clean review — zero findings with implausibly low \
              token spend for this diff size (#1877); grade capped at B-"

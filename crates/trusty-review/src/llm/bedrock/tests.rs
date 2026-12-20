@@ -122,8 +122,8 @@ fn bedrock_empty_model_id_is_validation_error() {
 /// Per-million `(input, output)` rate the estimator applies to `model`.
 fn priced(model: &str) -> (f64, f64) {
     (
-        estimate_bedrock_cost_usd(model, 1_000_000, 0),
-        estimate_bedrock_cost_usd(model, 0, 1_000_000),
+        estimate_bedrock_cost_usd(model, 1_000_000, 0).expect("priced model"),
+        estimate_bedrock_cost_usd(model, 0, 1_000_000).expect("priced model"),
     )
 }
 
@@ -137,7 +137,10 @@ fn priced(model: &str) -> (f64, f64) {
 /// Test: this test itself; no network calls.
 #[test]
 fn bedrock_cost_estimate_matches_price_list_per_profile() {
-    let cases: [(&str, (f64, f64)); 11] = [
+    let cases: [(&str, (f64, f64)); 13] = [
+        // #13849: Amazon Ergo 1.0, AWS offer file effective 2026-12-01.
+        ("us.amazon.ergo-1.0", (1.10, 3.30)),
+        ("global.amazon.ergo-1.0", (1.00, 3.00)),
         // #10757: Haiku 5.5, Price List retrieved 2026-11-22.
         ("us.anthropic.claude-haiku-5-5", (0.11, 0.55)),
         ("global.anthropic.claude-haiku-5-5", (0.10, 0.50)),
@@ -166,7 +169,8 @@ fn bedrock_cost_estimate_matches_price_list_per_profile() {
 #[test]
 fn bedrock_cost_estimate_sonnet() {
     // 1M input + 1M output on the us. profile: $3.30 + $16.50 = $19.80.
-    let cost = estimate_bedrock_cost_usd("us.anthropic.claude-sonnet-4-6", 1_000_000, 1_000_000);
+    let cost = estimate_bedrock_cost_usd("us.anthropic.claude-sonnet-4-6", 1_000_000, 1_000_000)
+        .expect("priced model");
     assert!(
         (cost - 19.8_f64).abs() < 1e-9,
         "expected $19.80 for 1M+1M Sonnet 4.6 us. tokens, got {cost}"
@@ -176,8 +180,10 @@ fn bedrock_cost_estimate_sonnet() {
 #[test]
 fn bedrock_cost_estimate_eu_prefix_normalized() {
     // eu. is a geographic profile, so it prices at the same geo rate as us.
-    let eu_cost = estimate_bedrock_cost_usd("eu.anthropic.claude-sonnet-4-6", 1_000_000, 1_000_000);
-    let us_cost = estimate_bedrock_cost_usd("us.anthropic.claude-sonnet-4-6", 1_000_000, 1_000_000);
+    let eu_cost = estimate_bedrock_cost_usd("eu.anthropic.claude-sonnet-4-6", 1_000_000, 1_000_000)
+        .expect("priced model");
+    let us_cost = estimate_bedrock_cost_usd("us.anthropic.claude-sonnet-4-6", 1_000_000, 1_000_000)
+        .expect("priced model");
     assert!(
         (eu_cost - us_cost).abs() < 1e-9,
         "eu. and us. prefixes should give identical cost: eu={eu_cost} us={us_cost}"
@@ -187,7 +193,8 @@ fn bedrock_cost_estimate_eu_prefix_normalized() {
 #[test]
 fn bedrock_cost_estimate_haiku() {
     // Short-form id (no date suffix) must price like the date-versioned one.
-    let cost = estimate_bedrock_cost_usd("us.anthropic.claude-haiku-4-5", 1_000_000, 1_000_000);
+    let cost = estimate_bedrock_cost_usd("us.anthropic.claude-haiku-4-5", 1_000_000, 1_000_000)
+        .expect("priced model");
     assert!(
         (cost - 6.6_f64).abs() < 1e-9,
         "expected $6.60 for 1M+1M Haiku us. tokens (short id), got {cost}"
@@ -207,7 +214,8 @@ fn bedrock_cost_estimate_haiku_date_versioned() {
         "us.anthropic.claude-haiku-4-5-20251001-v1:0",
         1_000_000,
         1_000_000,
-    );
+    )
+    .expect("priced model");
     assert!(
         (cost - 6.6_f64).abs() < 1e-9,
         "expected $6.60 for 1M+1M Haiku us. tokens (date-versioned id), got {cost}. \
@@ -263,18 +271,23 @@ fn bedrock_cost_estimate_sonnet_4_5_date_versioned() {
         "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
         1_000_000,
         1_000_000,
-    );
+    )
+    .expect("priced model");
     assert!(
         (cost - 19.8_f64).abs() < 1e-9,
         "expected $19.80 for 1M+1M Sonnet 4.5 us. tokens (date-versioned id), got {cost}"
     );
 }
 
+/// #13849: an unknown model is unpriced (`None`), never a `0.0` that reads
+/// as a measured cost.
+/// Test: this test itself.
 #[test]
-fn bedrock_cost_estimate_unknown_model() {
-    // Unknown model should return 0.0, not panic.
+fn bedrock_cost_estimate_unknown_model_is_unpriced() {
     let cost = estimate_bedrock_cost_usd("us.unknown/model-xyz", 500_000, 100_000);
-    assert_eq!(cost, 0.0, "unknown model cost must be 0.0");
+    assert_eq!(cost, None, "unknown model cost must be unpriced");
+    let cost = estimate_bedrock_cost_usd("us.example.unknown-1:0", 0, 0);
+    assert_eq!(cost, None, "unpriced even with zero tokens");
 }
 
 // ── Provider construction (no AWS calls) ──────────────────────────────────
@@ -785,7 +798,8 @@ fn inference_config_omits_temperature_only_for_claude_5_5() {
 #[test]
 fn haiku_5_5_id_has_a_price() {
     use crate::llm::models::HAIKU_5_5_MODEL;
-    let cost = super::estimate_bedrock_cost_usd(HAIKU_5_5_MODEL, 1_000_000, 1_000_000);
+    let cost = super::estimate_bedrock_cost_usd(HAIKU_5_5_MODEL, 1_000_000, 1_000_000)
+        .expect("Haiku 5.5 is priced");
     assert!((cost - 0.66).abs() < 1e-9, "Haiku 5.5 us. rate: {cost}");
     let req = structured_request("reviewer");
     assert_eq!(

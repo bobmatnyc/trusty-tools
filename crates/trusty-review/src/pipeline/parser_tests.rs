@@ -1078,8 +1078,9 @@ fn reply(text: &str, finish_reason: Option<&str>) -> crate::llm::LlmResponse {
         input_tokens: 1,
         output_tokens: 1,
         latency_ms: 1,
-        cost_usd: 0.0,
+        cost_usd: Some(0.0),
         finish_reason: finish_reason.map(str::to_string),
+        ..Default::default()
     }
 }
 

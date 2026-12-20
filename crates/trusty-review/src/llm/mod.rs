@@ -173,11 +173,14 @@ impl LlmRequest {
 /// What: `text` is the full response; `model` echoes the actual model id
 /// used (providers may normalise or alias the requested id); `input_tokens` /
 /// `output_tokens` come from the API usage field; `latency_ms` is wall-clock
-/// end-to-end; `cost_usd` is an estimate from a pricing table; `finish_reason`
+/// end-to-end; `cost_usd` is an estimate from a pricing table, `None` when the
+/// table cannot price the call (#13849); `finish_reason`
 /// is the provider's normalised completion reason (`"stop"` / `"length"` / …)
 /// when surfaced, used as the PRIMARY truncation signal (#1357).
+/// `Default` exists so test fakes can fill new usage fields with
+/// `..Default::default()`; its `cost_usd` is `None`, never a priced zero.
 /// Test: `llm_response_serde_roundtrip` in this module.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LlmResponse {
     /// Full response text.
     pub text: String,
@@ -187,10 +190,20 @@ pub struct LlmResponse {
     pub input_tokens: u32,
     /// Number of output (completion) tokens generated.
     pub output_tokens: u32,
+    /// #13849: prompt tokens read from the provider's prompt cache (Bedrock
+    /// Converse `usage.cacheReadInputTokens`); 0 when the provider reports none.
+    #[serde(default)]
+    pub cache_read_input_tokens: u32,
+    /// #13849: prompt tokens written to the provider's prompt cache (Bedrock
+    /// Converse `usage.cacheWriteInputTokens`); 0 when the provider reports none.
+    #[serde(default)]
+    pub cache_write_input_tokens: u32,
     /// Wall-clock latency in milliseconds from request send to last byte received.
     pub latency_ms: u64,
     /// Estimated USD cost for this call based on the model pricing table.
-    pub cost_usd: f64,
+    /// #13849: `None` when the call is unpriced (no price entry for the model,
+    /// or cache tokens the table has no rate for) — never a fake `0.0`.
+    pub cost_usd: Option<f64>,
     /// Provider completion / stop reason, normalised to a lowercase token
     /// (#1357).  `Some("stop")` / `Some("end_turn")` means the model finished
     /// naturally; `Some("length")` / `Some("max_tokens")` means it was cut off
@@ -617,8 +630,10 @@ mod tests {
             input_tokens: 512,
             output_tokens: 64,
             latency_ms: 1234,
-            cost_usd: 0.000123,
+            cost_usd: Some(0.000123),
             finish_reason: None,
+            cache_read_input_tokens: 7,
+            cache_write_input_tokens: 9,
         };
         let json = serde_json::to_string(&resp).expect("serialise");
         let back: LlmResponse = serde_json::from_str(&json).expect("deserialise");
@@ -626,8 +641,31 @@ mod tests {
         assert_eq!(back.model, "openai/gpt-5.4-mini-20260317");
         assert_eq!(back.input_tokens, 512);
         assert_eq!(back.output_tokens, 64);
+        assert_eq!(back.cache_read_input_tokens, 7);
+        assert_eq!(back.cache_write_input_tokens, 9);
         assert_eq!(back.latency_ms, 1234);
-        assert!((back.cost_usd - 0.000123_f64).abs() < 1e-15);
+        let cost = back.cost_usd.expect("priced cost survives the round trip");
+        assert!((cost - 0.000123_f64).abs() < 1e-15);
+    }
+
+    /// #13849: an unpriced call serialises its cost as `null`, and a log
+    /// written before the cache fields existed still deserialises.
+    #[test]
+    fn llm_response_unpriced_cost_is_null_and_old_logs_still_load() {
+        let resp = LlmResponse {
+            model: "us.example.unknown-1:0".to_string(),
+            cost_usd: None,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&resp).expect("serialise");
+        assert!(json["cost_usd"].is_null(), "unpriced must be null: {json}");
+
+        let old = r#"{"text":"","model":"m","input_tokens":1,"output_tokens":2,
+            "latency_ms":3,"cost_usd":0.5}"#;
+        let back: LlmResponse = serde_json::from_str(old).expect("old log loads");
+        assert_eq!(back.cost_usd, Some(0.5));
+        assert_eq!(back.cache_read_input_tokens, 0);
+        assert_eq!(back.cache_write_input_tokens, 0);
     }
 
     #[test]

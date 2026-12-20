@@ -177,8 +177,9 @@ impl LlmProvider for FakeLlm {
             input_tokens: 100,
             output_tokens: self.output_tokens.unwrap_or(50),
             latency_ms: 42,
-            cost_usd: 0.000042,
+            cost_usd: Some(0.000042),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -206,8 +207,9 @@ impl LlmProvider for FakeVerifier {
             input_tokens: 5,
             output_tokens: 3,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }

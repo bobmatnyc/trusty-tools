@@ -119,8 +119,9 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
     }
 }
 
-/// The cost of one call to `model`, with the log lines it emitted.
-fn cost_and_log(model: &str) -> (f64, String) {
+/// The cost of one call to `model` (`None` when unpriced), with the log lines
+/// it emitted.
+fn cost_and_log(model: &str) -> (Option<f64>, String) {
     let capture = Capture::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())
@@ -149,9 +150,11 @@ fn arn_pricing_resolves_the_embedded_model_or_reports_unpriced() {
             "anthropic.claude-haiku-4-5-20251001-v1:0",
         ),
     ] {
-        let expected = estimate_bedrock_cost_usd(embedded, 1_000_000, 1_000_000);
+        let expected = estimate_bedrock_cost_usd(embedded, 1_000_000, 1_000_000)
+            .expect("the embedded model is in the price table");
         assert!(expected > 0.0, "{embedded} is in the price table");
         let (cost, log) = cost_and_log(arn);
+        let cost = cost.expect("an ARN naming its model is priced");
         assert!(
             (cost - expected).abs() < 1e-9,
             "{arn}: priced {cost}, want {expected} (the rate of {embedded})"
@@ -162,7 +165,8 @@ fn arn_pricing_resolves_the_embedded_model_or_reports_unpriced() {
     let parsed = parse(APP_PROFILE_ARN).expect("a valid ARN");
     assert_eq!(parsed.priced_model(), None, "the profile id names no model");
     let (cost, log) = cost_and_log(APP_PROFILE_ARN);
-    assert_eq!(cost, 0.0);
+    // #13849: unpriced is `None`, not a `0.0` that reads as measured.
+    assert_eq!(cost, None);
     assert!(
         log.contains("WARN") && log.contains("unpriced") && log.contains(MASKED_APP_PROFILE_ARN),
         "an unpriced ARN must say so at warn level: {log:?}"
@@ -292,7 +296,7 @@ fn footer_masks_the_account_and_says_unpriced_for_an_application_profile() {
         APP_PROFILE_ARN.to_string(),
         format!("bedrock/{APP_PROFILE_ARN}"),
     ] {
-        let footer = format_review_footer(None, &model, 1_000, 200, 0.0);
+        let footer = format_review_footer(None, &model, 1_000, 200, None);
         assert!(footer.contains(MASKED_APP_PROFILE_ARN), "{footer}");
         assert!(footer.contains("est. unpriced"), "{footer}");
         assert!(!footer.contains(ACCOUNT), "{footer}");
@@ -306,7 +310,7 @@ fn footer_masks_the_account_and_says_unpriced_for_an_application_profile() {
         FOUNDATION_MODEL_ARN,
         "us.anthropic.claude-sonnet-4-6",
     ] {
-        let footer = format_review_footer(None, model, 1_000, 200, 0.066);
+        let footer = format_review_footer(None, model, 1_000, 200, Some(0.066));
         assert!(footer.contains("est. $0.066"), "{footer}");
         assert!(!footer.contains("unpriced"), "{footer}");
     }
