@@ -324,7 +324,7 @@ pub(crate) fn spawn_watch_loop_for_root(
                         )
                         .await
                         {
-                            crate::service::index_admission::settle_read_failure(
+                            crate::service::index_admission::settle_modified_failure(
                                 &index_id,
                                 &path,
                                 err,
@@ -474,18 +474,34 @@ pub async fn handle_modified(
     .await;
 }
 
+/// Why a watched save did not land, for the caller to settle.
+///
+/// Why: a read that timed out (#13137) and a write redb refused (#13905) can
+/// both succeed later, so each needs a rescan rather than a dropped edit.
+/// What: settled by `index_admission::settle_modified_failure`.
+/// Test: `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
+/// `a_watched_save_redb_refused_is_retried_by_a_rescan`.
+#[derive(Debug)]
+pub enum ModifiedFailure {
+    /// The file could not be read (#13137).
+    Read(crate::core::extract::ReadFailure),
+    /// redb refused the file's chunk rows, so no hash was kept (#13905).
+    WriteRefused,
+}
+
 /// [`handle_modified`] for one root of a multi-root index (#7434).
 ///
 /// Why: the corpus key is the one thing that differs between a save under
 /// the primary root and one under an additional root, and it decides which
 /// chunks are replaced.
 /// What: the pre-#7434 body keyed by `watched.corpus_path(path)`; for the
-/// primary root that is byte-identical to `watcher_relative_path`. #13137:
-/// returns the typed read failure when the file could not be read, so the
-/// caller settles it with `index_admission::settle_read_failure` (a
-/// transient one is deferred to a rescan); `None` otherwise.
+/// primary root that is byte-identical to `watcher_relative_path`. Returns a
+/// [`ModifiedFailure`] when the file could not be read (#13137) or redb
+/// refused its write (#13905), so the caller settles it with
+/// `index_admission::settle_modified_failure`; `None` otherwise.
 /// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
-/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`.
+/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
+/// `a_watched_save_redb_refused_is_retried_by_a_rescan`.
 #[doc(hidden)]
 pub async fn handle_modified_in_root(
     path: &Path,
@@ -495,7 +511,7 @@ pub async fn handle_modified_in_root(
     indexed_files: &IndexedFiles,
     // #11655: the index's own size caps, so a raised cap is honoured here.
     caps: crate::service::size_caps::FileSizeCaps,
-) -> Option<crate::core::extract::ReadFailure> {
+) -> Option<ModifiedFailure> {
     // Skip directories — the watcher fires on parent mtime updates too.
     if path.is_dir() {
         return None;
@@ -567,7 +583,7 @@ pub async fn handle_modified_in_root(
     let content = match crate::core::extract::read_content_classified(path, caps.office).await {
         Ok(s) => s,
         // #13137: the caller settles it by kind (rescan or warn-and-skip).
-        Err(err) => return Some(err),
+        Err(err) => return Some(ModifiedFailure::Read(err)),
     };
 
     // Issue #402 — normalize to repo-root-relative path before indexing.
@@ -638,6 +654,10 @@ pub async fn handle_modified_in_root(
     }
     if let Err(err) = outcome {
         tracing::warn!(?err, ?path, "index_file failed");
+        // #13905: no hash was kept for a refused write, so a rescan resends it.
+        let refused = err
+            .downcast_ref::<crate::core::indexer::CorpusWriteRefused>()
+            .is_some();
         // #100: `index_file` refuses a write the `TRUSTY_MAX_CHUNKS` cap
         // discarded, and raises that refusal AFTER committing the chunks that
         // did fit. Returning without recording anything would leave those
@@ -668,7 +688,7 @@ pub async fn handle_modified_in_root(
                 .record(std::path::PathBuf::from(&path_str), landed)
                 .await;
         }
-        return None;
+        return refused.then_some(ModifiedFailure::WriteRefused);
     }
     drop(idx);
 

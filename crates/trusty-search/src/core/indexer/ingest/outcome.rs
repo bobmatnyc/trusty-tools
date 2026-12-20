@@ -128,6 +128,25 @@ impl IndexFileOutcome {
     }
 }
 
+/// The `index_file_outcome` error for a write whose chunk rows redb refused.
+///
+/// Why (#13905): the watcher retries this failure through a rescan and no
+/// other `index_file` error, so it needs a type it can downcast to.
+/// What: carries the index and file; the message names redb.
+/// Test: `a_single_file_write_redb_refused_is_an_error_to_its_caller`,
+/// `a_watched_save_redb_refused_is_retried_by_a_rescan`.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "index '{index_id}': the redb corpus write of '{file_path}' failed; the file is not \
+     durable and must be sent again"
+)]
+pub struct CorpusWriteRefused {
+    /// The index whose corpus refused the write.
+    pub index_id: String,
+    /// The corpus key of the file.
+    pub file_path: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::IndexFileOutcome;

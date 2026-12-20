@@ -294,7 +294,10 @@ pub(crate) use batch::inprocess_embedder_ever_ready_for_tests;
 pub(crate) use batch::reset_inprocess_embedder_flag_for_tests;
 // #13888: the watcher's rescan parks through the same hook.
 #[cfg(test)]
-pub(in crate::service) use corpus_swap::{detach_hook, set_batch_writes_fail};
+pub(in crate::service) use corpus_swap::detach_hook;
+// #13905: the migration tests force the same failing batch.
+#[cfg(test)]
+pub(crate) use corpus_swap::set_batch_writes_fail;
 #[cfg(test)]
 pub(crate) use guard::ReindexTerminationGuard;
 // Issue #2730: deterministic-rendezvous spawn seam for tests — await the task

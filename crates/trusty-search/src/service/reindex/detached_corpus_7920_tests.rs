@@ -287,7 +287,7 @@ async fn quarantine_is_refused_when_a_corpus_was_re_attached_first() {
 ///
 /// The decoy replaces the (empty) entities table with another value type, so
 /// the batch transaction aborts and the chunk rows stay as they are.
-pub(in crate::service) fn set_batch_writes_fail(corpus: &CorpusStore, fail: bool) {
+pub(crate) fn set_batch_writes_fail(corpus: &CorpusStore, fail: bool) {
     const ENTITIES: redb::TableDefinition<'static, &str, &[u8]> =
         redb::TableDefinition::new("entities");
     const DECOY: redb::TableDefinition<'static, &str, u64> = redb::TableDefinition::new("entities");
@@ -343,7 +343,7 @@ async fn owning_daemon_reattaches_and_shutdown_flush_persists() {
         .await
         .index_file("src/d.rs", "fn d() {}\n")
         .await
-        .expect("a failed redb batch is only logged; the write answers Ok");
+        .expect_err("#13905: a write redb refused is an error, its chunk kept in memory");
     set_batch_writes_fail(&corpus, false);
     assert_eq!(
         files_in(&corpus),

@@ -1120,7 +1120,7 @@ async fn rechunk_all_stops_at_a_batch_boundary_when_a_delete_signals_cancel() {
 // M005 re-read every file with `read_to_string`, which fails on the zip and
 // binary containers `core::extract` exists to handle. The empty re-chunk then
 // left every chunk those files had looking like an orphan and the sweep dropped
-// their vectors: matsuoka-com fell from 64,517 chunks to 3,526 on its first
+// their vectors: one index fell from 64,517 chunks to 3,526 on its first
 // query after the 0.54.0 upgrade.
 
 /// Ids the corpus currently holds for `file`.
@@ -1326,3 +1326,96 @@ mod vector_gap_8726_tests;
 // #9447: duplicate-text chunks each keep a vector, and the gap is logged exactly.
 #[path = "dup_text_9447_tests.rs"]
 mod dup_text_9447_tests;
+
+/// Refuses every redb batch write on `corpus` once M005 logs its clear (#13905).
+///
+/// Why: the decoy table behind `set_batch_writes_fail` refuses the clear too,
+/// so the refusal is armed between the clear and the first batch. The clear's
+/// debug line is the one point between them, and it runs on the test thread.
+struct RefuseAfterClear {
+    corpus: Arc<CorpusStore>,
+    armed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RefuseAfterClear {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        struct Cleared(bool);
+        impl tracing::field::Visit for Cleared {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message"
+                    && format!("{value:?}").contains("M005: corpus cleared")
+                {
+                    self.0 = true;
+                }
+            }
+        }
+        let mut seen = Cleared(false);
+        event.record(&mut seen);
+        if seen.0 && !self.armed.swap(true, Ordering::SeqCst) {
+            crate::service::reindex::set_batch_writes_fail(&self.corpus, true);
+        }
+    }
+}
+
+/// #13905: a batch redb refuses fails the pass and keeps the durable plan.
+///
+/// Why: the pass counted a refused batch as committed, retired its plan and
+/// let the schema reach 5 over a corpus the clear had emptied.
+/// What: redb refuses the first batch after the clear; the pass must answer
+/// `Err` with the plan kept. With redb writing again, the resumed pass lands
+/// every chunk and retires the plan.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn m005_a_refused_batch_write_fails_the_pass_and_keeps_the_plan() {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    let fx = fixture_named("m005-13905").await;
+    let corpus = {
+        let indexer = fx.handle.indexer.read().await;
+        indexer.corpus_store().expect("fixture wires a corpus")
+    };
+    let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let failed = {
+        let layer = RefuseAfterClear {
+            corpus: Arc::clone(&corpus),
+            armed: Arc::clone(&armed),
+        };
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+        M005ChunkIdEndLine.apply(&fx.handle).await
+    };
+    // #13905: without the log line the seam never arms and the pass succeeds,
+    // so this must fail by name rather than pass on an unrefused write.
+    assert!(
+        armed.load(Ordering::SeqCst),
+        "M005 never logged \"M005: corpus cleared\", so redb was never told to \
+         refuse a batch; update `RefuseAfterClear` to the renamed log line"
+    );
+    crate::service::reindex::set_batch_writes_fail(&corpus, false);
+    assert!(
+        failed.is_err(),
+        "a batch redb refused must fail the pass: {failed:?}"
+    );
+    assert!(
+        plan::M005Plan::load(&corpus).await.expect("load").is_some(),
+        "a failed pass must keep its plan, so the next start resumes it"
+    );
+
+    M005ChunkIdEndLine
+        .apply(&fx.handle)
+        .await
+        .expect("the resumed pass");
+    assert_eq!(
+        corpus.load_all_chunks().expect("reload").len(),
+        fresh_chunk_count(&fx.root),
+        "the resumed pass must land every chunk"
+    );
+    assert!(
+        plan::M005Plan::load(&corpus).await.expect("load").is_none(),
+        "a completed pass retires its plan"
+    );
+}

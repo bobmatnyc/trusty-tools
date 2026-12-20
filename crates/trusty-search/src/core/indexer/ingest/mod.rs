@@ -424,10 +424,12 @@ impl CodeIndexer {
     /// and the stored hash names content whose chunks were replaced.
     /// What: forgets the path's hash before any mutation, and records the
     /// SHA-256 of `content` only when the write left chunks in redb. A failed
-    /// forget or record fails the write; a failed chunk write is only logged.
+    /// forget or record fails the write, and so does a chunk write redb
+    /// refused (#13905).
     /// Test: `concurrent_puts_to_one_path_store_the_hash_of_the_committed_chunks`,
     /// `a_watcher_rewrite_after_a_put_never_reports_the_put_hash`,
-    /// `a_single_file_write_redb_refused_keeps_no_hash_and_the_next_rescan_indexes_it`.
+    /// `a_single_file_write_redb_refused_keeps_no_hash_and_the_next_rescan_indexes_it`,
+    /// `a_single_file_write_redb_refused_is_an_error_to_its_caller`.
     pub(crate) async fn index_file_outcome_path_locked(
         &self,
         file_path: &str,
@@ -606,6 +608,16 @@ impl CodeIndexer {
         // symbol graph still match whatever DID land — a file that partly fit
         // is committed as completely as the cap allows, and the error says it
         // was not the write the caller asked for.
+        // #13905: `Ok` let `POST /index-file` answer `indexed: true` and the
+        // reconcile delta stamp HEAD over chunks only memory holds.
+        // Typed, so the watcher tells it from a cap refusal and retries it.
+        if redb_refused {
+            return Err(outcome::CorpusWriteRefused {
+                index_id: self.index_id.clone(),
+                file_path: file_path.to_string(),
+            }
+            .into());
+        }
         if dropped_by_cap > 0 {
             anyhow::bail!(
                 "index '{}' is at its chunk cap ({}): {} of '{file_path}'s chunks were \
@@ -618,8 +630,7 @@ impl CodeIndexer {
             );
         }
         // #10738: the hash of the bytes these chunks came from, for every writer.
-        // #13896: none when redb refused them, so the next rescan sends the file again.
-        if !redb_refused && matches!(outcome, IndexFileOutcome::Indexed { chunks } if chunks > 0) {
+        if matches!(outcome, IndexFileOutcome::Indexed { chunks } if chunks > 0) {
             let hash = crate::service::reindex::hash::hash_content(content);
             crate::service::reindex::hash::record_file_hash(&hash_id, self, file_path, &hash)
                 .await?;

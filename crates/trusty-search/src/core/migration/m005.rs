@@ -44,7 +44,7 @@
 //! ordinary ingest and watch paths read through (#6910). Reading raw UTF-8 here
 //! instead failed on every `.docx`, `.pdf` and spreadsheet in the corpus, and
 //! the resulting empty re-chunk made all of their chunks look like orphans:
-//! matsuoka-com fell from 64,517 chunks to 3,526 on its first query after the
+//! one index fell from 64,517 chunks to 3,526 on its first query after the
 //! 0.54.0 upgrade. A file that still cannot be extracted keeps its vectors.
 //!
 //! Test: `m005::tests`.
@@ -456,8 +456,9 @@ struct Rechunked {
 /// [`M005Cancelled`] when it is set — see that type for why a pass with no
 /// checkpoint makes a `delete_data=true` DELETE unservable for its duration.
 /// `apply` takes the same check once more before it calls in, where stopping
-/// still costs the corpus nothing.
+/// still costs the corpus nothing. A batch redb refuses is an `Err` (#13905).
 /// Test: `m005_rechunks_the_whole_corpus`, `m005_honours_the_chunk_cap`,
+/// `m005_a_refused_batch_write_fails_the_pass_and_keeps_the_plan`,
 /// `rechunk_all_stops_at_a_batch_boundary_when_a_delete_signals_cancel`,
 /// `m005_rechunks_office_documents_through_the_extractor`,
 /// `m005_keeps_the_vectors_of_a_file_it_cannot_extract`.
@@ -580,6 +581,14 @@ async fn rechunk_all(
             .commit_parsed_batch(parsed, /* defer_graph_rebuild */ true)
             .await
             .context("M005: commit_parsed_batch failed")?;
+        // #13905: the batch is in memory only. Counting it retired the plan
+        // and advanced the schema over a corpus the clear had emptied.
+        if timings.corpus_write_failed {
+            anyhow::bail!(
+                "M005: redb refused a batch write after {committed} committed chunk(s); \
+                 the plan is kept and the next start resumes the pass"
+            );
+        }
         committed += timings.chunks;
         dropped_by_cap += timings.chunks_dropped_by_cap;
     }
@@ -680,7 +689,7 @@ async fn file_is_gone(abs: &std::path::Path) -> bool {
 /// Why (#6910): before this split every id no new chunk claimed was dropped,
 /// which made "M005 could not read this file" indistinguishable from "this file
 /// no longer exists" — and every `.docx`/`.pdf`/`.xlsx` in the corpus took the
-/// first branch, because M005 read them as raw UTF-8. matsuoka-com fell from
+/// first branch, because M005 read them as raw UTF-8. One index fell from
 /// 64,517 chunks to 3,526 on its first post-upgrade query.
 /// What: an id is retained when [`chunk_id::parse`] resolves its file to one of
 /// `unreadable`. An id that will not parse is treated as claimable — the sweep's
