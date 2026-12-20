@@ -827,3 +827,37 @@ fn a_cut_re_read_keeps_unreached_children_reachable_for_pruning() {
         .collect();
     assert!(orphans.is_empty(), "orphan nodes under `d`: {orphans:?}");
 }
+
+/// Each directory's full path is held once, as its node key: a child is stored
+/// as its bare name and found again by joining it onto the parent's key. A
+/// child stored as an absolute path would hold every path twice — the
+/// 2026-12-20 heap profile measured that at about 2.1 GB on 4.2M directories.
+#[test]
+fn a_child_is_held_as_its_name_not_a_second_full_path() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    known_tree(tmp.path());
+
+    let mut index = DirSizeIndex::with_policy(always_refresh());
+    assert_eq!(index.measure(tmp.path()).expect("measure").bytes, 100);
+
+    let mut children = 0;
+    for (dir, node) in &index.nodes {
+        for child in &node.children {
+            let name: &std::ffi::OsStr = child.as_ref();
+            assert_eq!(
+                Path::new(name).components().count(),
+                1,
+                "a child of {dir:?} is stored as more than its name: {name:?}"
+            );
+            assert!(
+                index.nodes.contains_key(dir.join(name).as_path()),
+                "the child {name:?} of {dir:?} must resolve to its own node"
+            );
+            children += 1;
+        }
+    }
+    assert_eq!(
+        children, 3,
+        "a, a/deep and b are the tree's child directories"
+    );
+}
