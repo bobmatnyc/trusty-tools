@@ -290,9 +290,9 @@ pub(crate) use orchestrator::spawn_claimed_reindex;
 // builds. The test glob `use super::*` picks them up when running `cargo test`.
 #[cfg(test)]
 pub(crate) use batch::inprocess_embedder_ever_ready_for_tests;
-// #13888: the watcher's rescan parks through the same hook.
 #[cfg(test)]
 pub(crate) use batch::reset_inprocess_embedder_flag_for_tests;
+// #13888: the watcher's rescan parks through the same hook.
 #[cfg(test)]
 pub(in crate::service) use corpus_swap::detach_hook;
 #[cfg(test)]

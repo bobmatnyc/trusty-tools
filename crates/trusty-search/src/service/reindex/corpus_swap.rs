@@ -725,7 +725,7 @@ pub(super) async fn abort_staged_corpus_swap(
         let _ = indexer.take_corpus_store();
         // #13888: the cached hashes may name chunks only staging held. Cleared
         // with the detach, before any step that can fail. A put and a rescan
-        // record a hash under the read guard of its commit (or corpus load),
+        // record a hash under the read guard of the commit (or corpus load),
         // so either it is in the cache by now, or that commit comes after this
         // and is refused until a corpus is attached. The insert itself is never
         // refused. The run's own batches record before the run rolls back.
