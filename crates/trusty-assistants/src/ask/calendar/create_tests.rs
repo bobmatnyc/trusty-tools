@@ -379,6 +379,106 @@ async fn time_passing_without_a_read_never_releases() {
     assert_eq!(rig.sends(), 1);
 }
 
+/// Point 4: a 404 from a calendar the account cannot see is no proof that the
+/// event is absent. Nothing is sent until access is back and the event is
+/// found; the same account or a rebound one.
+#[tokio::test]
+async fn an_unreachable_calendar_is_never_read_as_absent() {
+    let config = alpha_row("calendar = \"one@example.com\"\n");
+    for (account, free_busy) in [
+        (ALPHA_ACCOUNT, false),
+        ("beta-cal", false),
+        ("beta-cal", true),
+    ] {
+        let rig = Rig::new();
+        rig.configure(&config);
+        rig.lose_answer_and_reads();
+        rig.create(TITLE).await;
+        assert_eq!(rig.calendar.stored().len(), 1);
+
+        rig.configure(&config.replace(ALPHA_ACCOUNT, account));
+        rig.calendar.fail(Faults {
+            no_access: (!free_busy).then_some(account),
+            free_busy,
+            ..Faults::default()
+        });
+        rig.at(WINDOW);
+        refused(
+            &rig.create("Synthetic renamed").await,
+            "blocked_by_unknown_create",
+            json!(false),
+        );
+        refused(
+            &rig.create(TITLE).await,
+            "outcome_unknown",
+            json!("unknown"),
+        );
+
+        rig.heal();
+        let found = rig.create("Synthetic renamed").await;
+        refused(&found, "earlier_create_found", json!(false));
+        assert_eq!(rig.sends(), 1, "{account}");
+        assert_eq!(rig.calendar.stored().len(), 1, "{account}");
+    }
+}
+
+/// Point 4: access that comes back right after the first 404. The event is
+/// found though a listing over its requested times leaves it out (moved,
+/// cancelled); one the listing does hold is not absent either.
+#[tokio::test]
+async fn an_event_a_listing_leaves_out_is_still_found() {
+    let moved = json!({"dateTime": "2026-12-07T15:00:00+01:00"});
+    for (tamper, status) in [
+        (Some(("start", moved)), "earlier_create_found"),
+        (Some(("status", json!("cancelled"))), "earlier_create_found"),
+        (None, "blocked_by_unknown_create"),
+    ] {
+        let rig = Rig::new();
+        rig.calendar.fail(Faults {
+            lose_answer: true,
+            fail_reads: Some(BackendError::Request),
+            tamper: tamper.clone(),
+            ..Faults::default()
+        });
+        rig.create(TITLE).await;
+        rig.calendar.fail(Faults {
+            blind_reads: 1,
+            ..Faults::default()
+        });
+        rig.at(WINDOW);
+        let out = rig.create("Synthetic other").await;
+        refused(&out, status, json!(false));
+        assert_eq!(rig.sends(), 1, "{tamper:?}");
+    }
+}
+
+/// Point 4: a resend refused because access was just lost proves nothing
+/// about the first send, so the calendar stays held.
+#[tokio::test]
+async fn a_refused_resend_without_access_stays_unknown() {
+    let rig = Rig::new();
+    rig.lose_request();
+    rig.create(TITLE).await;
+    rig.at(WINDOW);
+    rig.calendar.fail(Faults {
+        revoke_on_create: true,
+        ..Faults::default()
+    });
+    refused(
+        &rig.create(TITLE).await,
+        "outcome_unknown",
+        json!("unknown"),
+    );
+    assert_eq!(rig.sends(), 2);
+    rig.heal();
+    refused(
+        &rig.create("Synthetic other").await,
+        "blocked_by_unknown_create",
+        json!(false),
+    );
+    assert_eq!(rig.sends(), 2);
+}
+
 /// Point 4: the first send lands only after its id was released and another
 /// event was created; a retry still finds it, and after a resend Google
 /// refuses the id it already holds. One event for the request either way.

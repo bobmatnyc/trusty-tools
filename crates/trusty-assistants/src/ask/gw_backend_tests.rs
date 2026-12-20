@@ -69,6 +69,14 @@ pub(crate) struct Faults {
     pub fail_reads: Option<BackendError>,
     /// A field overwritten on an event as it is stored.
     pub tamper: Option<(&'static str, Value)>,
+    /// Every call of this account answers 404: it cannot see the calendar.
+    pub no_access: Option<&'static str>,
+    /// Event reads answer 404 and a listing is empty: free/busy access only.
+    pub free_busy: bool,
+    /// A create answers 404 and its account has no access from then on.
+    pub revoke_on_create: bool,
+    /// This many event reads answer 404 before the event shows.
+    pub blind_reads: usize,
 }
 
 /// A calendar that keeps what it is sent, so a lost answer can be told from a
@@ -129,17 +137,60 @@ impl StoringCalendar {
         let held = events.iter().find(|(c, e)| c == calendar && e["id"] == id);
         held.map(|(_, event)| event.clone())
     }
+
+    /// What Google lists: cancelled events and those outside the range not.
+    fn listed(&self, calendar: &str, min: &str, max: &str) -> Vec<Value> {
+        let at = |raw: Option<&str>| raw.and_then(|r| chrono::DateTime::parse_from_rfc3339(r).ok());
+        let events = self.events.lock().expect("events");
+        let held = events.iter().filter(|(c, e)| {
+            c == calendar
+                && e["status"] != "cancelled"
+                && at(e["start"]["dateTime"].as_str()) < at(Some(max))
+                && at(e["end"]["dateTime"].as_str()) > at(Some(min))
+        });
+        held.map(|(_, event)| event.clone()).collect()
+    }
+
+    /// Whether this event read is one of the first `blind_reads`.
+    fn blind(&self) -> bool {
+        let mut faults = self.faults.lock().expect("faults");
+        let blind = faults.blind_reads > 0;
+        faults.blind_reads = faults.blind_reads.saturating_sub(1);
+        blind
+    }
 }
 
 #[async_trait]
 impl CalendarBackend for StoringCalendar {
-    async fn list_events(&self, _: &str, _: &str, _: &str, _: &str) -> Result<Value, BackendError> {
-        Err(BackendError::Unexpected)
+    async fn list_events(
+        &self,
+        account: &str,
+        cal: &str,
+        min: &str,
+        max: &str,
+    ) -> Result<Value, BackendError> {
+        self.record("list", account, cal, None, json!({}));
+        let faults = self.faults();
+        if faults.no_access == Some(account) {
+            return Err(BackendError::Rejected(404));
+        }
+        if let Some(e) = faults.fail_reads {
+            return Err(e);
+        }
+        if faults.free_busy {
+            return Ok(json!({"timeZone": "UTC", "accessRole": "freeBusyReader", "items": []}));
+        }
+        let items = self.listed(cal, min, max);
+        Ok(json!({"timeZone": "UTC", "accessRole": "writer", "items": items}))
     }
 
     async fn get_event(&self, account: &str, cal: &str, id: &str) -> Result<Value, BackendError> {
         self.record("get", account, cal, Some(id), json!({}));
-        match self.faults().fail_reads {
+        let faults = self.faults();
+        if faults.no_access == Some(account) || faults.free_busy || self.blind() {
+            return Err(BackendError::Rejected(404));
+        }
+        match faults.fail_reads {
             Some(e) => Err(e),
             None => self.find(cal, id).ok_or(BackendError::Rejected(404)),
         }
@@ -155,6 +206,12 @@ impl CalendarBackend for StoringCalendar {
         let faults = self.faults();
         if faults.hang_create {
             std::future::pending::<()>().await;
+        }
+        if faults.revoke_on_create {
+            self.faults.lock().expect("faults").no_access = Some(ALPHA_ACCOUNT);
+        }
+        if faults.revoke_on_create || faults.no_access == Some(account) {
+            return Err(BackendError::Rejected(404));
         }
         if let Some(e) = faults.refuse_create {
             return Err(e);

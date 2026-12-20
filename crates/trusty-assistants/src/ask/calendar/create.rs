@@ -35,6 +35,10 @@ const MIN_SETTLE_SECS: u64 = 900;
 /// The settle window is at least this many ask timeouts.
 const SETTLE_TIMEOUTS: u64 = 4;
 
+/// The calendar access roles that read events; `freeBusyReader` and `none` do
+/// not, and an unknown role proves nothing.
+const EVENT_READING_ROLES: &[&str] = &["reader", "writer", "owner"];
+
 /// How long after a create is recorded an absent read does not settle it.
 ///
 /// Why: the send is cut off after `timeout_secs`, the ask's own timeout, but
@@ -156,11 +160,12 @@ impl CreateGate {
         fields["event"]["id"] = json!(attempt.event_id);
 
         let sent = bounded(bound, backend.create_event(account, calendar, fields)).await;
-        let back = bounded(
-            bound,
-            backend.get_event(account, calendar, &attempt.event_id),
-        )
-        .await;
+        // #13784: a reused id may be recorded as absent, which needs the proof.
+        let back = if reused {
+            find(backend, account, &attempt, bound).await
+        } else {
+            read(backend, account, &attempt, bound).await.map(Some)
+        };
         let (outcome, end) = judge(&attempt, reused, sent, back);
         if let Some(end) = end {
             self.settle(&attempt, end).await;
@@ -174,11 +179,12 @@ impl CreateGate {
     /// second event.
     /// What: `Ok` is the event id to reuse, when an absent earlier attempt was
     /// this same request. `Err` is the answer that ends the call with nothing
-    /// sent: the event is there, the read failed, or it is absent and the
-    /// settle window had not ended when the read began. Time alone never
-    /// settles an attempt; only a read does.
+    /// sent: the event is there, its absence is not proven ([`find`]), or it is
+    /// absent and the settle window had not ended when the read began. Time
+    /// alone never settles an attempt; only a read does.
     /// Test: `super::create_tests::an_absent_read_inside_the_window_refuses_and_one_after_it_releases`,
     /// `super::create_tests::time_passing_without_a_read_never_releases`,
+    /// `super::create_tests::an_unreachable_calendar_is_never_read_as_absent`,
     /// `super::create_tests::a_failed_read_then_a_changed_title_sends_nothing`.
     async fn reconcile(
         &self,
@@ -195,13 +201,8 @@ impl CreateGate {
             // Taken before the read: only a read made after the window counts.
             let now = self.clock.now();
             let window_over = now >= attempt.settle_after;
-            let read = bounded(
-                bound,
-                backend.get_event(account, &attempt.calendar, &attempt.event_id),
-            )
-            .await;
-            let why = match read {
-                Ok(event) => {
+            let why = match find(backend, account, &attempt, bound).await {
+                Ok(Some(event)) => {
                     let differences = attempt.differences(&event);
                     if differences.is_empty() || window_over {
                         noted(book.settle(&attempt, End::Found, now));
@@ -216,7 +217,7 @@ impl CreateGate {
                     }
                     differs(&differences)
                 }
-                Err(BackendError::Rejected(404)) if window_over => {
+                Ok(None) if window_over => {
                     book.settle(&attempt, End::Absent, now)
                         .map_err(|e| Box::new(unusable(&e)))?;
                     if same {
@@ -224,7 +225,7 @@ impl CreateGate {
                     }
                     continue;
                 }
-                Err(BackendError::Rejected(404)) => {
+                Ok(None) => {
                     "a read does not show the event yet, and it may still arrive".to_string()
                 }
                 Err(e) => format!("the calendar could not be read ({e})"),
@@ -287,6 +288,60 @@ async fn bounded(
         .unwrap_or(Err(BackendError::Request))
 }
 
+/// One read of `attempt`'s event by its id, as `account`.
+async fn read(
+    backend: &dyn CalendarBackend,
+    account: &str,
+    attempt: &Attempt,
+    bound: Duration,
+) -> Result<Value, BackendError> {
+    let call = backend.get_event(account, &attempt.calendar, &attempt.event_id);
+    bounded(bound, call).await
+}
+
+/// `attempt`'s event read as `account`; `Ok(None)` proves it is not there.
+///
+/// Why: #13784 — Google answers 404 for a missing event and also for a
+/// calendar the account cannot see, so a 404 alone proves nothing.
+/// What: after a 404, a listing over the attempt's times must succeed with a
+/// role that reads events and must not hold the id; then the id is read once
+/// more. That second read covers what a listing leaves out (a cancelled or a
+/// moved event) and access that came back after the first read. Anything else
+/// is an error: not proven.
+/// Test: `super::create_tests::an_unreachable_calendar_is_never_read_as_absent`,
+/// `super::create_tests::an_event_a_listing_leaves_out_is_still_found`,
+/// `super::create_tests::an_absent_read_inside_the_window_refuses_and_one_after_it_releases`.
+async fn find(
+    backend: &dyn CalendarBackend,
+    account: &str,
+    attempt: &Attempt,
+    bound: Duration,
+) -> Result<Option<Value>, BackendError> {
+    match read(backend, account, attempt, bound).await {
+        Err(BackendError::Rejected(404)) => {}
+        other => return other.map(Some),
+    }
+    let listing = backend.list_events(account, &attempt.calendar, &attempt.start, &attempt.end);
+    if !lists_without(&bounded(bound, listing).await?, &attempt.event_id) {
+        return Err(BackendError::Unexpected);
+    }
+    match read(backend, account, attempt, bound).await {
+        Err(BackendError::Rejected(404)) => Ok(None),
+        other => other.map(Some),
+    }
+}
+
+/// Whether `listed` is a listing by an account that reads events, without `id`.
+fn lists_without(listed: &Value, id: &str) -> bool {
+    let role = listed.get("accessRole").and_then(Value::as_str);
+    let items = listed.get("items").and_then(Value::as_array);
+    role.is_some_and(|role| EVENT_READING_ROLES.contains(&role))
+        && items.is_some_and(|items| {
+            let mut ids = items.iter().map(|e| e.get("id").and_then(Value::as_str));
+            ids.all(|listed| listed != Some(id))
+        })
+}
+
 fn differs(differences: &[&str]) -> String {
     format!(
         "the event read back differs from the request in: {}",
@@ -298,23 +353,24 @@ fn differs(differences: &[&str]) -> String {
 ///
 /// What: only a read-back that matches is a success, whatever the create
 /// answered. Only an error that proves nothing was applied
-/// ([`write_not_applied`]) is "not written"; for a reused id the read must
-/// also show no event, since an earlier send may have landed. All else is
-/// unknown and stays unresolved.
+/// ([`write_not_applied`]) is "not written"; for a reused id the event must
+/// also be proven absent ([`find`]), since an earlier send may have landed.
+/// All else is unknown and stays unresolved.
 /// Test: `super::create_tests::each_outcome_is_distinct_in_the_tool_result`,
-/// `super::create_tests::a_read_back_that_differs_is_not_success`.
+/// `super::create_tests::a_read_back_that_differs_is_not_success`,
+/// `super::create_tests::a_refused_resend_without_access_stays_unknown`.
 fn judge(
     attempt: &Attempt,
     reused: bool,
     sent: Result<Value, BackendError>,
-    back: Result<Value, BackendError>,
+    back: Result<Option<Value>, BackendError>,
 ) -> (Outcome, Option<End>) {
     let unknown = |why: String| {
         let attempt = attempt.clone();
         (Outcome::Unknown { attempt, why }, None)
     };
     match (sent, back) {
-        (_, Ok(event)) => {
+        (_, Ok(Some(event))) => {
             let differences = attempt.differences(&event);
             if !differences.is_empty() {
                 return unknown(differs(&differences));
@@ -325,21 +381,30 @@ fn judge(
             };
             (verified, Some(End::Found))
         }
-        (Err(cause), Err(read))
-            if write_not_applied(&cause) && (!reused || read == BackendError::Rejected(404)) =>
-        {
+        // #13784: a 404 alone does not prove a reused id absent.
+        (Err(cause), back) if write_not_applied(&cause) && (!reused || back == Ok(None)) => {
             // A reused id keeps its record, so the next retry reads it first.
             let end = if reused { End::Absent } else { End::NotWritten };
             let cause = cause.to_string();
             (Outcome::NotWritten { cause }, Some(end))
         }
-        (Ok(_), Err(read)) => unknown(format!(
-            "Google accepted the request, but the event could not be read back ({read})"
+        (Ok(_), back) => unknown(format!(
+            "Google accepted the request, but the event could not be read back ({})",
+            unread(back)
         )),
-        (Err(cause), Err(read)) => unknown(format!(
+        (Err(cause), back) => unknown(format!(
             "the request got no usable answer ({cause}), and the event could not be read back \
-             ({read})"
+             ({})",
+            unread(back)
         )),
+    }
+}
+
+/// Why a read-back showed no event.
+fn unread(back: Result<Option<Value>, BackendError>) -> String {
+    match back {
+        Err(e) => e.to_string(),
+        Ok(_) => "the calendar holds no event with its id".to_string(),
     }
 }
 

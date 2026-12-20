@@ -84,8 +84,8 @@ pub(super) struct Attempt {
 pub(super) enum End {
     /// The event was read back by its id, so that id is spent.
     Found,
-    /// Read as absent after the settle window. A retry of the same request
-    /// reuses the id, so a late landing cannot make two events.
+    /// Proven absent (`super::create::find`) after the settle window. A retry
+    /// of the same request reuses the id, so a late landing cannot make two events.
     Absent,
     /// The send's own error proves Google applied nothing.
     NotWritten,
