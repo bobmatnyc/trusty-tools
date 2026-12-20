@@ -287,4 +287,6 @@ async fn a_rescan_keeps_the_chunks_of_an_absent_additional_root() {
         stats.files_removed, 1,
         "only the primary's gone file: {stats:?}"
     );
+    // #13873: the kept files leave the pass incomplete, so it is retried.
+    assert!(!stats.is_complete(), "{stats:?}");
 }

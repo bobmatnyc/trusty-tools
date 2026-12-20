@@ -86,6 +86,7 @@ async fn a_forced_reindex_with_an_unreadable_subdirectory_keeps_every_store() {
     index.assert_refused(id, status).await;
     let reason = report(&index).await;
     assert!(reason.contains("nested"), "names the folder: {reason}");
+    assert!(reason.contains("exclude_globs"), "how to skip it: {reason}");
 }
 
 /// Why: case a on the incremental path. Files under a locked directory are not
@@ -255,4 +256,107 @@ async fn an_incremental_reindex_with_a_locked_include_parent_prunes_nothing() {
         "#13873: the include path's files were pruned"
     );
     index.assert_refused(id, status).await;
+    // #13873 item 3: the zero-file refusal names the unread location.
+    let reason = report(&index).await;
+    assert!(
+        reason.contains(&pkg.join("src").display().to_string()),
+        "names the include path: {reason}"
+    );
+}
+
+/// Why: ruling 1 on the zero-file path. A locked folder the index excludes
+/// counted as unreadable, so an incremental run over a tree whose indexed
+/// files were all deleted was refused instead of pruning them.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_zero_file_walk_ignores_an_unreadable_excluded_subdirectory() {
+    if is_root() {
+        return;
+    }
+    let index = Index::configured("ts-13873-excluded-zero", |handle, _| {
+        handle.exclude_globs = vec!["nested/**".to_owned()];
+    });
+    write(&index.root, "primary.rs", "primaryalpha");
+    write(&index.root, "nested/locked.rs", "lockedbeta");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert!(holds(&index, "primary.rs").await, "setup");
+    std::fs::remove_file(index.root.join("primary.rs")).expect("delete");
+    let nested = index.root.join("nested");
+    mode(&nested, 0o000);
+
+    let status = index.reindex(false).await;
+    mode(&nested, 0o755);
+    assert_eq!(status, ReindexStatus::Complete, "{}", report(&index).await);
+    assert!(
+        !holds(&index, "primary.rs").await,
+        "criterion 3: a real deletion is pruned"
+    );
+}
+
+/// Why: a file-name glob matched the probe child `excluded_dir` tested, so a
+/// locked folder read as excluded and the prune dropped its files.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_file_name_glob_does_not_exclude_a_locked_folder() {
+    if is_root() {
+        return;
+    }
+    // Matches any path holding a digit; no indexed path here holds one.
+    let index = Index::configured("ts-13873-name-glob", |handle, _| {
+        handle.exclude_globs = vec!["*[0-9]*".to_owned()];
+    });
+    write(&index.root, "primary.rs", "primaryalpha");
+    write(&index.root, "nested/locked.rs", "lockedbeta");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert!(holds(&index, "nested/locked.rs").await, "setup");
+    let nested = index.root.join("nested");
+    mode(&nested, 0o000);
+
+    let status = index.reindex(false).await;
+    mode(&nested, 0o755);
+    assert_eq!(status, ReindexStatus::Complete);
+    assert!(
+        holds(&index, "nested/locked.rs").await,
+        "#13873: a file under the locked folder was pruned"
+    );
+    let reason = report(&index).await;
+    assert!(reason.contains("nested"), "the run reports it: {reason}");
+}
+
+/// Why: an include path symlinked inside the root (`pkg -> vendor/pkg`) is
+/// stored under `vendor/pkg/`. When the link no longer resolves, the unread
+/// location was `<root>/pkg`, which no stored key starts with, so the prune
+/// dropped them.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_unresolved_symlinked_include_path_keeps_its_files() {
+    if is_root() {
+        return;
+    }
+    let index = Index::configured("ts-13873-linked-include", |handle, root| {
+        handle.include_paths = vec![root.join("pkg"), root.join("app")];
+    });
+    write(&index.root, "vendor/pkg/lib.rs", "linkedalpha");
+    write(&index.root, "app/main.rs", "appbeta");
+    std::os::unix::fs::symlink("vendor/pkg", index.root.join("pkg")).expect("symlink");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert!(holds(&index, "vendor/pkg/lib.rs").await, "setup");
+    assert!(holds(&index, "app/main.rs").await, "setup");
+    let vendor = index.root.join("vendor");
+    mode(&vendor, 0o000);
+
+    let status = index.reindex(false).await;
+    mode(&vendor, 0o755);
+    assert_eq!(status, ReindexStatus::Complete, "{}", report(&index).await);
+    assert!(
+        holds(&index, "vendor/pkg/lib.rs").await,
+        "#13873: the symlinked include path's files were pruned"
+    );
+    assert!(holds(&index, "app/main.rs").await);
 }

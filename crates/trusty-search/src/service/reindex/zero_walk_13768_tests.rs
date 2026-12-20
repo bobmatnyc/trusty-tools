@@ -316,6 +316,13 @@ async fn an_incremental_reindex_over_an_unreadable_subdirectory_prunes_nothing()
     mode(0o755).expect("unlock the subdirectory");
     assert_eq!(index.stored().await, before, "#13768: chunks were pruned");
     index.assert_refused(id, status).await;
+    // #13873 item 3: the refusal names the folder it could not read.
+    let diag = index.handle.walk_diagnostics.read().await.clone();
+    let reason = diag.last_walk_error.unwrap_or_default();
+    assert!(
+        reason.contains(&sub.display().to_string()),
+        "names the folder: {reason}"
+    );
 }
 
 /// Why: a dangling symlink is a walk error too, but nothing is unreadable: the
