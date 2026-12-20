@@ -188,9 +188,15 @@ echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
 `pre-tool` allows at once when `current.json` is absent, and otherwise denies
 on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
 from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
-`begin` stages one request in `pending.json`. It waits, with no age limit, for a
-prompt whose text is the staged text, so a sender must submit that text as it is;
-any other prompt is handled as its own. A second `begin` exits 1 until then.
+`begin` stages one request in `pending.json`; it refuses a blank text, and a
+second `begin` exits 1 while one is staged. The request waits, with no age limit,
+for the prompt that starts with its marker or whose whole text is the staged text.
+
+A sender must submit `[SECONDARY USER <name> via <channel> req <id>]`, with the
+staged request's id, on one line at the start of the prompt. A wrapped or
+shortened message is then still recognised. A changed message without the marker
+counts as the owner's. A prompt whose marker has another id, or none, leaves the
+request staged and is not the owner's.
 `tests/secondary_parity.rs` replays the Python goldens;
 `tests/secondary_fail_closed.rs` covers each write failing.
 

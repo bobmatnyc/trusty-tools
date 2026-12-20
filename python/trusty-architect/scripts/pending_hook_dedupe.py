@@ -127,11 +127,20 @@ GUARDED_LINE = ("GUARDED TURN: a secondary user's request is staged for this pro
 RECEIVED = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 
 
+def marker_id(prompt):
+    """#13879: the id in a prompt's `[SECONDARY USER <name> via <channel> req <id>]` marker on one line, else None."""
+    head, closed, _ = prompt.lstrip().partition("]")
+    if not head.startswith("[SECONDARY USER ") or not closed or "\n" in head:
+        return None
+    _, req, rid = head[len("[SECONDARY USER "):].rpartition(" req ")
+    return rid if req and rid else None
+
+
 def request_staged(d):
     """#13875: True when the secondary guard has a request staged for this prompt (`pending.json`), or that cannot be
     ruled out. The guard names the sender only in the context it adds, so the prompt alone reads as the owner's.
     #13879: False also when the request is for another prompt: a complete record as the guard's `begin` writes it, and
-    a prompt `d` that is neither its text (whitespace runs read as one space) nor marked as a secondary user's.
+    a prompt `d` that is neither its text (whitespace runs read as one space) nor marked with its id.
     Same rule as `secondary::sender::staged_for` in the trusty-architect crate."""
     users = os.environ.get("SECONDARY_USERS_DIR") or os.path.join(ROOT, "local", "users")
     pending = os.path.join(users, "pending.json")
@@ -151,7 +160,7 @@ def request_staged(d):
     if not all(isinstance(v, str) for v in [prompt, *fields]) or not RECEIVED.fullmatch(fields[4]):
         return True
     text = " ".join(fields[5].split())
-    return not text or prompt.lstrip().startswith("[SECONDARY USER ") or " ".join(prompt.split()) == text
+    return not text or marker_id(prompt) == fields[0] or " ".join(prompt.split()) == text
 
 
 def owner_prompt(d):

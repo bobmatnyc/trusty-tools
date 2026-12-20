@@ -108,30 +108,46 @@ pub(crate) fn staged_here(
 /// Both prompt hooks ask here, so they agree on whose prompt it is.
 /// What: `false` only when the request in `pending` is for another prompt: a
 /// complete record as `begin` writes it, and a prompt that is neither its
-/// text (whitespace runs read as one space) nor marked as a secondary
-/// user's. Anything unreadable, malformed or missing is `true`. A request has
-/// no age limit: it holds back nothing but a prompt with its own text.
+/// text (whitespace runs read as one space) nor marked with its id. Anything
+/// unreadable, malformed or missing is `true`. A request has no age limit: it
+/// holds back nothing but its own prompt. A prompt with another marker is
+/// `false` here; its readers see the marker ([`marked`]).
 /// Test: `an_owner_prompt_before_the_staged_one_is_the_owners`,
 /// `the_staged_prompt_is_guarded_whatever_came_first`,
+/// `a_marker_takes_only_its_own_request`,
 /// `an_undeterminable_match_is_never_the_owners`.
 pub(crate) fn staged_for(pending: &Path, prompt: Option<&str>) -> bool {
     let Some(prompt) = prompt else {
         return true;
     };
-    let text = read_text(pending)
+    let request = read_text(pending)
         .ok()
         .and_then(|t| loads(&t).ok())
-        .and_then(|doc| request_text(&doc));
-    text.is_none_or(|t| marked(prompt) || t == collapse_space(prompt))
+        .and_then(|doc| request_of(&doc));
+    // #13879: another secondary user's marker takes no request but its own.
+    request.is_none_or(|(id, text)| {
+        marker_id(prompt) == Some(id.as_str()) || text == collapse_space(prompt)
+    })
 }
 
-/// The collapsed text of a record as `begin` writes it; `None` for any other.
-fn request_text(doc: &PyValue) -> Option<String> {
+/// The id in a prompt's marker, `[SECONDARY USER <name> via <channel> req <id>]`
+/// on one line; `None` without one.
+fn marker_id(prompt: &str) -> Option<&str> {
+    let (marker, _) = lstrip(prompt)
+        .strip_prefix(SECONDARY_USER)?
+        .split_once(']')?;
+    let (_, id) = marker.rsplit_once(" req ")?;
+    (!id.is_empty() && !marker.contains('\n')).then_some(id)
+}
+
+/// The id and collapsed text of a record as `begin` writes it; `None` for any other.
+fn request_of(doc: &PyValue) -> Option<(String, String)> {
     let field = |k: &str| match get(doc, k) {
         Some(PyValue::Str(v)) => Some(v.as_str()),
         _ => None,
     };
-    for k in ["request_id", "user", "channel", "space"] {
+    let id = field("request_id")?.to_owned();
+    for k in ["user", "channel", "space"] {
         field(k)?;
     }
     let received = field("received")?;
@@ -141,7 +157,8 @@ fn request_text(doc: &PyValue) -> Option<String> {
             b'd' => b.is_ascii_digit(),
             _ => b == s,
         });
-    Some(collapse_space(field("text")?)).filter(|t| stamp && !t.is_empty())
+    let text = collapse_space(field("text")?);
+    (stamp && !text.is_empty()).then_some((id, text))
 }
 
 /// Whether `text` starts, after whitespace, with the secondary user's marker.

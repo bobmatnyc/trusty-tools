@@ -5,8 +5,8 @@
 //! as success.
 //! What: [`read_text`] (`Path.read_text()`), [`write_text`], [`unlink`],
 //! [`append_row`] (`_append`: `flock`, one `json.dumps(row, sort_keys=True)`
-//! line, `fsync`) and [`rewrite`] (`_prune`'s locked read, truncate and
-//! write). Errors are [`PyErr`]s naming the path.
+//! line, `fsync`), [`with_dir_lock`] and [`rewrite`] (`_prune`'s locked read,
+//! truncate and write). Errors are [`PyErr`]s naming the path.
 //! Departure (#12286, rule 2): [`append_row`] ends a torn last line with a
 //! newline before it appends, so the new row stays parseable; the script
 //! glued the row onto the torn line and `_read_rows` then skipped both.
@@ -56,6 +56,20 @@ pub(crate) fn unlink(path: &Path, missing_ok: bool) -> Result<(), PyErr> {
 /// `path.exists()` (any error reads as absent).
 pub(crate) fn exists(path: &Path) -> bool {
     path.exists()
+}
+
+/// `f()` while this call holds the exclusive `flock` of the directory `dir`,
+/// which needs no lock file and ends with the process.
+///
+/// # Errors
+/// The `OSError` of the open or the lock; else whatever `f` returns.
+pub(crate) fn with_dir_lock<T>(
+    dir: &Path,
+    f: impl FnOnce() -> Result<T, PyErr>,
+) -> Result<T, PyErr> {
+    let file = File::open(dir).map_err(os(dir))?;
+    let _lock = Locked::new(&file, dir)?;
+    f()
 }
 
 /// An exclusive `flock` on an open file's fd, held until the guard drops.
