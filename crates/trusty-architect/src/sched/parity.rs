@@ -692,7 +692,7 @@ impl Report {
     /// PASS: at least `th.min_cycles` joined cycles, both the alert and the
     /// wake match (identity plus fallback) at least `th.min_match_pct`, and
     /// every per-step row passes `parity_step::StepReport::passes`, and the
-    /// repeating-reminder rows left out agree per side (#13716).
+    /// repeating-reminder alert rows left out agree per side (#13716).
     /// Test: `parity_verdict_fails_on_a_differed_step_cycle`,
     /// `parity_verdict_fails_with_fewer_than_min_cycles`,
     /// `parity_verdict_fails_on_a_one_sided_repeating_reminder`.

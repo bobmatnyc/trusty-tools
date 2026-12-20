@@ -11,18 +11,23 @@
 //! ways, 31 vs 46) stays open on the issue.
 //! What: [`apply`] reads the ledger state and `log.jsonl` once. Every `at`
 //! on a repeating reminder's `every` grid, back to [`LOOKBACK_S`] before
-//! `since`, gives a fingerprint whose rows leave both sides, counted per
-//! side; a per-side difference fails the verdict ([`Stripped::passes`]).
-//! A one-time reminder `done` with no `fired_at` gives a fingerprint whose
-//! shadow rows leave only when the ledger event that marked it done comes
-//! before the first live cycle start after `max(at, slot)` (the
-//! [`Timeline`]); each such row gets a proof line, every other one stays
-//! counted and listed. Live rows of it stay counted. An unreadable ledger
-//! excludes nothing and prints why. [`summary`] prints all of it.
+//! `since`, gives a fingerprint whose alert rows leave both sides, counted
+//! per side; a per-side difference fails the verdict ([`Stripped::passes`]).
+//! Its wake rows stay in the wake join, a live one without its fingerprint
+//! so the fallback pairs it by session and kind; their per-side counts are
+//! printed only. A one-time reminder `done` with no `fired_at` gives a
+//! fingerprint whose shadow rows leave only when the ledger event that
+//! marked it done comes after the shadow raise and before the first live
+//! cycle start after `max(at, slot)` (the [`Timeline`]); each such row gets
+//! a proof line, every other one stays counted and listed. Live rows of it
+//! stay counted. An unreadable ledger excludes nothing and prints why.
+//! [`summary`] prints all of it.
 //! Test: `parity_excludes_repeating_reminder_rows_with_a_printed_count`,
 //! `parity_drops_a_shadow_only_reminder_acked_before_the_next_live_cycle`,
 //! `parity_keeps_an_acked_unfired_reminder_when_a_live_cycle_ran_before_the_ack`,
-//! `parity_verdict_fails_on_a_one_sided_repeating_reminder`.
+//! `parity_keeps_an_acked_unfired_reminder_acked_before_the_shadow_raise`,
+//! `parity_verdict_fails_on_a_one_sided_repeating_reminder`,
+//! `parity_verdict_passes_with_a_keyless_live_repeating_reminder_wake`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -48,10 +53,13 @@ const MAX_STEPS: usize = 10_000;
 /// The reminder rows left out of the comparison (#13716).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stripped {
-    /// Repeating-reminder shadow alert and rule-wake rows left out.
+    /// Repeating-reminder shadow alert rows left out.
     pub repeating_scheduler: u64,
-    /// Repeating-reminder live alert and wake rows left out.
+    /// Repeating-reminder live alert rows left out.
     pub repeating_poller: u64,
+    /// Repeating-reminder rule wakes kept in the wake join, (shadow, live);
+    /// printed only: a live wake row can carry no fingerprint (#13716).
+    pub repeating_wakes: (u64, u64),
     /// One proof line per shadow row of a one-time reminder acked unfired.
     pub races: Vec<String>,
     /// Acked-unfired shadow rows the times do not prove; still counted.
@@ -61,8 +69,10 @@ pub struct Stripped {
 }
 
 impl Stripped {
-    /// #13716 Architect condition 1: per-side repeating counts must agree.
-    /// Test: `parity_verdict_fails_on_a_one_sided_repeating_reminder`.
+    /// #13716 Architect condition 1: per-side repeating alert counts must
+    /// agree. #13716: alert rows only; every one carries a fingerprint.
+    /// Test: `parity_verdict_fails_on_a_one_sided_repeating_reminder`,
+    /// `parity_verdict_passes_with_a_keyless_live_repeating_reminder_wake`.
     pub fn passes(&self) -> bool {
         self.repeating_scheduler == self.repeating_poller
     }
@@ -119,8 +129,9 @@ fn index(st: &Json, since: i64) -> Index {
     out
 }
 
-/// (logged `t`, latest the ack can have been in Unix ms) per (task, n).
-type Acks = HashMap<(String, i64), (String, i64)>;
+/// (logged `t`, earliest and latest the ack can have been in Unix ms) per
+/// (task, n).
+type Acks = HashMap<(String, i64), (String, i64, i64)>;
 
 /// The earliest `reminder #<n> done` event per (task, n) in `log.jsonl` and
 /// its rotations. A minute `t` can be up to 59.999 s before the ack.
@@ -145,12 +156,12 @@ fn acks(paths: &Paths) -> Acks {
             } else {
                 1000
             };
-            let hi = t * 1000 + width - 1;
+            let (lo, hi) = (t * 1000, t * 1000 + width - 1);
             let e = out
                 .entry((r.rec.s("id").to_owned(), n))
-                .or_insert((raw.clone(), hi));
-            if hi < e.1 {
-                *e = (raw, hi);
+                .or_insert((raw.clone(), lo, hi));
+            if hi < e.2 {
+                *e = (raw, lo, hi);
             }
         }
     }
@@ -165,7 +176,8 @@ struct Rules<'a> {
 }
 
 /// The proof that `u`'s shadow row at `slot` is an ack race: the ack comes
-/// before the first live cycle start after `max(at, slot)`; else why not.
+/// after the shadow raise and before the first live cycle start after
+/// `max(at, slot)`; else why not.
 fn prove(u: &Unfired, slot: i64, rules: &Rules) -> Result<String, String> {
     let t = rules.t;
     if t.dropped_phases > 0 {
@@ -174,7 +186,7 @@ fn prove(u: &Unfired, slot: i64, rules: &Rules) -> Result<String, String> {
             t.dropped_phases
         ));
     }
-    let Some((ack, ack_hi)) = rules.acks.get(&u.id) else {
+    let Some((ack, ack_lo, ack_hi)) = rules.acks.get(&u.id) else {
         return Err("no ledger log event marked it done".into());
     };
     let from = u.at.max(slot);
@@ -190,7 +202,11 @@ fn prove(u: &Unfired, slot: i64, rules: &Rules) -> Result<String, String> {
         iso(slot as f64),
         iso_ms(next)
     );
-    if *ack_hi < next {
+    // #13716: the ack's earliest time must not precede the raise, as the
+    // start test below takes its latest; a done reminder is never raised.
+    if *ack_lo < slot * 1000 {
+        Err(format!("{times}: the ack can be before the shadow raise"))
+    } else if *ack_hi < next {
         Ok(format!(
             "{times}: acked before the next live cycle start (state done, no fired_at)"
         ))
@@ -200,14 +216,20 @@ fn prove(u: &Unfired, slot: i64, rules: &Rules) -> Result<String, String> {
 }
 
 /// Keeps a shadow row `k` unless a rule matches it; a matched row is counted
-/// or proved, an unproved one listed. `row` is the line's prefix.
-fn keep(rules: &Rules, k: &EventKey, slot: i64, row: &str, out: &mut Stripped) -> bool {
+/// or proved, an unproved one listed. `row` is the line's prefix; `wake`
+/// says it is a rule wake, which a repeating match counts and keeps.
+fn keep(rules: &Rules, k: &EventKey, slot: i64, row: &str, wake: bool, out: &mut Stripped) -> bool {
     if k.kind != REMINDER {
         return true;
     }
     if rules.idx.repeating.contains(&k.fingerprint) {
-        out.repeating_scheduler += 1;
-        return false;
+        // #13716: a repeating wake stays in the wake join, counted only.
+        if wake {
+            out.repeating_wakes.0 += 1;
+        } else {
+            out.repeating_scheduler += 1;
+        }
+        return wake;
     }
     let Some(u) = rules.idx.unfired.get(&k.fingerprint) else {
         return true;
@@ -234,7 +256,7 @@ pub fn apply(
     t: &Timeline,
     records: &mut [ShadowRecord],
     live: &mut Vec<LiveAlert>,
-    wakes: &mut Vec<LiveWake>,
+    wakes: &mut [LiveWake],
 ) -> Stripped {
     let mut out = Stripped::default();
     let w = Where {
@@ -256,28 +278,40 @@ pub fn apply(
         let (slot, at) = (r.slot, iso(r.slot as f64));
         if let Some(keys) = r.alert_keys.as_mut() {
             let row = format!("alerts scheduler {at}");
-            keys.retain(|k| keep(&rules, k, slot, &row, &mut out));
+            keys.retain(|k| keep(&rules, k, slot, &row, false, &mut out));
         }
         if let Some(keys) = r.woken_keys.as_mut() {
             let row = format!("wakes scheduler {at}");
             // #13716 critic LOW: a Haiku-decided key stays with the Haiku exclusion.
-            keys.retain(|k| k.haiku || keep(&rules, &k.key, slot, &row, &mut out));
+            keys.retain(|k| k.haiku || keep(&rules, &k.key, slot, &row, true, &mut out));
         }
     }
     // Live side: only the repeating rule; a live row proves the reminder fired.
-    let repeating = |k: Option<EventKey>| {
+    let repeating = |k: Option<&EventKey>| {
         k.is_some_and(|k| k.kind == REMINDER && rules.idx.repeating.contains(&k.fingerprint))
     };
-    let before = live.len() + wakes.len();
+    let before = live.len();
     live.retain(|a| {
-        !repeating(a.fingerprint.clone().map(|fingerprint| EventKey {
-            session: a.key.session.clone(),
-            kind: a.key.kind.clone(),
-            fingerprint,
-        }))
+        !repeating(
+            a.fingerprint
+                .clone()
+                .map(|fingerprint| EventKey {
+                    session: a.key.session.clone(),
+                    kind: a.key.kind.clone(),
+                    fingerprint,
+                })
+                .as_ref(),
+        )
     });
-    wakes.retain(|w| !repeating(w.key.clone()));
-    out.repeating_poller = (before - live.len() - wakes.len()) as u64;
+    out.repeating_poller = (before - live.len()) as u64;
+    // #13716: a live repeating wake loses its fingerprint, which an ack moved,
+    // so the fallback pairs it by session and kind like a keyless one.
+    for w in wakes.iter_mut().filter(|w| repeating(w.key.as_ref())) {
+        out.repeating_wakes.1 += 1;
+        if let Some(k) = w.key.take() {
+            w.sk.get_or_insert((k.session, k.kind));
+        }
+    }
     out
 }
 
@@ -286,14 +320,17 @@ pub fn apply(
 pub fn summary(r: &Report) -> String {
     let m = &r.reminders;
     let mut out = format!(
-        "repeating reminders excluded: scheduler {}, poller {} (an ack moves `at` forward and keeps the fired `at` nowhere, so the shadow cannot see the fire; #13716)\n\
-         reminders acked unfired excluded: {} (shadow-only: raised while pending, acked before the next live cycle start; #13716)\n",
+        "repeating reminders excluded: scheduler {}, poller {} alert rows (an ack moves `at` forward and keeps the fired `at` nowhere, so the shadow cannot see the fire; #13716)\n\
+         repeating reminder wakes kept in the wake join: scheduler {}, poller {} (not in the per-side verdict: a live wake can carry no fingerprint; #13716)\n\
+         reminders acked unfired excluded: {} (shadow-only: raised while pending, acked after the raise and before the next live cycle start; #13716)\n",
         m.repeating_scheduler,
         m.repeating_poller,
+        m.repeating_wakes.0,
+        m.repeating_wakes.1,
         m.races.len()
     );
     if !m.passes() {
-        out += "  repeating reminder counts differ between the sides: verdict FAIL\n";
+        out += "  repeating reminder alert counts differ between the sides: verdict FAIL\n";
     }
     if let Some(e) = &m.ledger_error {
         out += &format!("  reminder ledger unreadable, no reminder row excluded: {e}\n");

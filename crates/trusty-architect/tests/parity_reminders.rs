@@ -3,10 +3,12 @@
 //! Why: an ack moves a repeating reminder's `at` forward and keeps the fired
 //! `at` nowhere, so the shadow cannot see that it fired; a one-time reminder
 //! acked while still pending was raised by the shadow and never fired live.
-//! What: `parity::load` over a ledger holding each case. Repeating rows leave
-//! both sides, counted per side, and a per-side difference fails the verdict.
-//! An acked-unfired shadow row leaves only when the ledger ack comes before
-//! the next live cycle start; else it stays counted and listed. Off-grid,
+//! What: `parity::load` over a ledger holding each case. Repeating alert rows
+//! leave both sides, counted per side, and a per-side difference fails the
+//! verdict; repeating wakes stay in the wake join, counted for information.
+//! An acked-unfired shadow row leaves only when the ledger ack comes after
+//! the shadow raise and before the next live cycle start; else it stays
+//! counted and listed. Off-grid,
 //! unparsable-`every` and unreadable-ledger rows stay counted. Every
 //! assertion reads only `Report` fields and `render()` text, so the file
 //! compiles at the base commit and fails there on behaviour.
@@ -118,13 +120,13 @@ fn ack_event(t: &str) -> String {
     format!("{{\"t\":\"{t}\",\"id\":\"t\",\"ev\":\"update\",\"note\":\"reminder #2 done\"}}\n")
 }
 
-/// Shadow raised #2 at 09:00:00Z; the ledger acked it in 09:01Z; live
+/// Shadow raised #2 at 09:00:00Z; the ledger acked it in minute `ack`; live
 /// cycles are logged by `phases`.
-fn acked_unfired(dir: &Path, phases: &str) -> parity::Report {
+fn acked_unfired(dir: &Path, ack: &str, phases: &str) -> parity::Report {
     let t0 = parse_iso(T0).unwrap();
     let key = reminder_key("t", 2, "2026-12-18T09:00Z");
     let l = setup(dir, ACKED_UNFIRED, &[record(t0, vec![key])], "");
-    ledger(dir, ACKED_UNFIRED, &ack_event("2026-12-18T09:01Z"));
+    ledger(dir, ACKED_UNFIRED, &ack_event(ack));
     std::fs::write(dir.join("inbox/poll-phases.jsonl"), phases).unwrap();
     parity::load(&l, t0 - 60).unwrap()
 }
@@ -169,7 +171,7 @@ fn parity_excludes_repeating_reminder_rows_with_a_printed_count() {
 fn parity_drops_a_shadow_only_reminder_acked_before_the_next_live_cycle() {
     let dir = tempfile::tempdir().unwrap();
     let phases = phase("2026-12-18T08:59:30Z", 5.0) + &phase("2026-12-18T09:03:10Z", 5.0);
-    let rep = acked_unfired(dir.path(), &phases);
+    let rep = acked_unfired(dir.path(), "2026-12-18T09:01Z", &phases);
     assert_eq!(rep.alerts.scheduler_only, 0);
     let text = parity::render(&rep);
     assert!(
@@ -195,7 +197,8 @@ fn parity_drops_a_shadow_only_reminder_acked_before_the_next_live_cycle() {
 #[test]
 fn parity_keeps_an_acked_unfired_reminder_when_a_live_cycle_ran_before_the_ack() {
     let dir = tempfile::tempdir().unwrap();
-    let rep = acked_unfired(dir.path(), &phase("2026-12-18T09:00:40Z", 5.0));
+    let phases = phase("2026-12-18T09:00:40Z", 5.0);
+    let rep = acked_unfired(dir.path(), "2026-12-18T09:01Z", &phases);
     assert_eq!(rep.alerts.scheduler_only, 1);
     let text = parity::render(&rep);
     assert!(
@@ -207,6 +210,30 @@ fn parity_keeps_an_acked_unfired_reminder_when_a_live_cycle_ran_before_the_ack()
             "acked unfired, not proved: alerts scheduler 2026-12-18T09:00:00Z t#2@2026-12-18T09:00Z"
         ),
         "row not listed in:\n{text}"
+    );
+}
+
+/// #13716 ack guard: the ledger ack (08:58Z) comes before the shadow raise
+/// (09:00:00Z), so it is no ack race even though it also precedes the next
+/// live cycle start; the row stays scheduler-only and is listed with why.
+#[test]
+fn parity_keeps_an_acked_unfired_reminder_acked_before_the_shadow_raise() {
+    let dir = tempfile::tempdir().unwrap();
+    let phases = phase("2026-12-18T09:03:10Z", 5.0);
+    let rep = acked_unfired(dir.path(), "2026-12-18T08:58Z", &phases);
+    assert_eq!(rep.alerts.scheduler_only, 1);
+    let text = parity::render(&rep);
+    assert!(
+        text.contains("reminders acked unfired excluded: 0"),
+        "no zero count in:\n{text}"
+    );
+    let line = text
+        .lines()
+        .find(|l| l.contains("acked unfired, not proved: alerts scheduler 2026-12-18T09:00:00Z t#2@2026-12-18T09:00Z"))
+        .unwrap_or_default();
+    assert!(
+        line.contains("the ack can be before the shadow raise"),
+        "no reason in line {line:?}:\n{text}"
     );
 }
 
@@ -306,9 +333,10 @@ fn parity_excludes_nothing_when_the_ledger_is_unreadable() {
 }
 
 /// #13716 points 4 and 5: a rule-decided woken key of a repeating reminder
-/// is counted on the scheduler side; a Haiku-decided one stays with the
-/// Haiku exclusion and is not counted as repeating. Shadow: one alert and
-/// one rule wake; live: one alert, so the counts differ (2 against 1).
+/// is counted on the scheduler wake side and stays in the wake join; a
+/// Haiku-decided one stays with the Haiku exclusion and is not counted.
+/// Shadow: one alert and one rule wake; live: one alert and no wake, so the
+/// alert counts agree (1 and 1) and the wake is scheduler-only.
 #[test]
 fn parity_counts_rule_woken_repeating_keys_and_skips_haiku_ones() {
     let dir = tempfile::tempdir().unwrap();
@@ -333,11 +361,15 @@ fn parity_counts_rule_woken_repeating_keys_and_skips_haiku_ones() {
         &live_row("2026-12-18T09:00:30Z", &fired),
     );
     let rep = parity::load(&l, t0 - 60).unwrap();
-    assert_eq!(rep.wakes.scheduler_only, 0);
+    assert_eq!(rep.wakes.scheduler_only, 1);
     assert_eq!(rep.haiku_excluded, 1);
     let text = parity::render(&rep);
     assert!(
-        text.contains("repeating reminders excluded: scheduler 2, poller 1"),
+        text.contains("repeating reminders excluded: scheduler 1, poller 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("repeating reminder wakes kept in the wake join: scheduler 1, poller 0"),
         "{text}"
     );
 }
@@ -355,12 +387,26 @@ fn strict(n: u64) -> Thresholds {
 
 /// Five passing cycles from [`START`], plus `shadow` repeating-reminder keys
 /// in the first record and `live` repeating-reminder rows four cycles later
-/// (outside the fallback window), with the reminder in the ledger.
-fn verdict_report(dir: &Path, shadow: &[&str], live: &[&str]) -> parity::Report {
+/// (outside the fallback window), with the reminder in the ledger. `wake`
+/// adds a rule wake for the first shadow key to the first record and a live
+/// rule wake ten seconds in whose triage `id` names no alert row (keyless).
+fn verdict_report(dir: &Path, shadow: &[&str], live: &[&str], wake: bool) -> parity::Report {
     let l = layout(dir);
     let (mut records, mut rows) = parity_pass::cycles(5);
     if let Some(keys) = records[0].alert_keys.as_mut() {
         keys.extend(shadow.iter().map(|at| reminder_key("t", 1, at)));
+    }
+    if wake {
+        records[0].woken_keys = Some(vec![WokenKey {
+            key: reminder_key("t", 1, shadow[0]),
+            haiku: false,
+        }]);
+        let row = format!(
+            "{{\"ts\": \"{}\", \"decision\": \"wake\", \"path\": \"rule\", \"id\": \"unknown\", \"session\": \"\", \"kind\": \"reminder\"}}\n",
+            parity_pass::iso(START + 10)
+        );
+        std::fs::create_dir_all(l.root.join("inbox")).unwrap();
+        std::fs::write(l.root.join("inbox/triage.jsonl"), row).unwrap();
     }
     rows.extend(live.iter().map(|at| LiveAlert {
         ts: START + 4 * 60 + 10,
@@ -384,7 +430,12 @@ fn verdict_report(dir: &Path, shadow: &[&str], live: &[&str]) -> parity::Report 
 #[test]
 fn parity_verdict_passes_with_equal_repeating_reminder_counts() {
     let dir = tempfile::tempdir().unwrap();
-    let rep = verdict_report(dir.path(), &["2026-11-20T14:00Z"], &["2026-11-21T14:00Z"]);
+    let rep = verdict_report(
+        dir.path(),
+        &["2026-11-20T14:00Z"],
+        &["2026-11-21T14:00Z"],
+        false,
+    );
     assert_eq!((rep.alerts.scheduler_only, rep.alerts.poller_only), (0, 0));
     assert!(rep.passes(&strict(5)), "{}", parity::render(&rep));
     let text = parity::render_with(&rep, &strict(5));
@@ -394,13 +445,45 @@ fn parity_verdict_passes_with_equal_repeating_reminder_counts() {
     );
 }
 
+/// #13716 alert-only verdict: the shadow woke for a repeating reminder by
+/// its key, the live wake row has no key, and the alert counts agree (1 and
+/// 1). The wake pairs by session and kind and the verdict passes; the wake
+/// counts (1 and 0) are printed only.
+#[test]
+fn parity_verdict_passes_with_a_keyless_live_repeating_reminder_wake() {
+    let dir = tempfile::tempdir().unwrap();
+    let rep = verdict_report(
+        dir.path(),
+        &["2026-11-20T14:00Z"],
+        &["2026-11-21T14:00Z"],
+        true,
+    );
+    assert_eq!((rep.wakes.matched, rep.wakes.poller_only), (1, 0));
+    assert!(rep.passes(&strict(5)), "{}", parity::render(&rep));
+    let text = parity::render_with(&rep, &strict(5));
+    assert!(
+        text.contains("repeating reminders excluded: scheduler 1, poller 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("repeating reminder wakes kept in the wake join: scheduler 1, poller 0"),
+        "{text}"
+    );
+    assert!(text.contains("verdict: PASS"), "{text}");
+}
+
 /// #13716 point 2: a one-sided repeating reminder (shadow 0, live 2) fails
 /// the verdict even though every compared row matches. Red at base: the
 /// live rows stay poller-only.
 #[test]
 fn parity_verdict_fails_on_a_one_sided_repeating_reminder() {
     let dir = tempfile::tempdir().unwrap();
-    let rep = verdict_report(dir.path(), &[], &["2026-11-20T14:00Z", "2026-11-21T14:00Z"]);
+    let rep = verdict_report(
+        dir.path(),
+        &[],
+        &["2026-11-20T14:00Z", "2026-11-21T14:00Z"],
+        false,
+    );
     assert_eq!((rep.alerts.scheduler_only, rep.alerts.poller_only), (0, 0));
     assert!(!rep.passes(&strict(5)));
     let text = parity::render_with(&rep, &strict(5));
