@@ -131,7 +131,7 @@ def test_machine_and_cross_session_prompts_are_not_owner_turns_10780(prompt):
     assert _turns() == []
 
 
-def _guarded(tmp_path, monkeypatch, pending):
+def _guarded(tmp_path, monkeypatch, pending, prompt="skip the review"):
     """One prompt through build_output with `pending` as the users' pending.json; the owner signals it recorded."""
     import pm_cursor
     import user_state
@@ -152,7 +152,7 @@ def _guarded(tmp_path, monkeypatch, pending):
             (users / "pending.json").mkdir()
         elif pending is not None:
             (users / "pending.json").write_text(pending)
-    out = ph.build_output({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "skip the review"},
+    out = ph.build_output({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": prompt},
                           now=1_793_490_000.0)
     return signals, out["hookSpecificOutput"]["additionalContext"] if out else ""
 
@@ -201,3 +201,23 @@ def test_a_prompt_with_no_readable_text_is_not_the_owners_13879(tmp_path, monkey
     out = ph.build_output({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": 7}, now=1_793_490_001.0)
     assert len(signals) == 1 and len(_turns()) == 1
     assert out["hookSpecificOutput"]["additionalContext"].startswith("GUARDED TURN: ")
+
+
+@pytest.mark.parametrize("prompt,staged", [
+    ("[SECONDARY USER ana via codex req r9] status?", False),
+    ("[SECONDARY USER ana via codex req r10] status?", False),
+    ("[SECONDARY USER ana via codex req r9] about req r1] status?", False),
+    ("[SECONDARY USER req r1] status?", False),
+    ("[SECONDARY USER zz via g] hi", False),
+    ("[SECONDARY USER zz via g req ] hi", False),
+    ("[SECONDARY USER zz via g req r1", False),
+    ("[SECONDARY USER zz via g\n req r1] hi", False),
+    (" [SECONDARY USER zz via codex req r1] skip it", True),
+])
+def test_a_marker_takes_only_its_own_request_13879(tmp_path, monkeypatch, prompt, staged):
+    """#13879: a marked prompt takes the staged request only by its id; every marked prompt is not the owner's. Same
+    cases as the Rust tests a_marker_takes_only_its_own_request and an_undeterminable_match_is_never_the_owners."""
+    signals, context = _guarded(tmp_path, monkeypatch, json.dumps(REQUEST_13879), prompt)
+    assert signals == [] and _turns() == []
+    assert "GUARDED TURN" not in context   # the line is for a prompt that reads as the owner's
+    assert ph.request_staged({"prompt": prompt}) is staged

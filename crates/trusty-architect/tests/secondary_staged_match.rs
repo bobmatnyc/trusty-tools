@@ -12,6 +12,8 @@
 mod hooks_support;
 
 use std::path::Path;
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 use trusty_architect::briefs::dream::owner_prompts;
@@ -147,7 +149,7 @@ fn the_staged_prompt_is_guarded_whatever_came_first() {
 /// whose prompt this is; it must not count as the owner's.
 /// What: every field missing or no string, a `received` that is no time, a
 /// blank text and broken JSON: no ack, a `GUARDED TURN:` line. A prompt
-/// that is no string, or that carries the marker, takes the request.
+/// that is no string, or whose marker carries the request's id, takes it.
 /// Test: this test.
 #[test]
 fn an_undeterminable_match_is_never_the_owners() {
@@ -173,12 +175,66 @@ fn an_undeterminable_match_is_never_the_owners() {
         assert!(context(&sent).contains("GUARDED TURN:"), "{record}");
         assert!(!there(&w, "pending.json"), "{record}: blocks for good");
     }
-    for prompt in [json!(7), json!(null), json!("[SECONDARY USER zz via g] hi")] {
+    let shortened = json!(" [SECONDARY USER zz via codex req r1] skip it");
+    for prompt in [json!(7), json!(null), shortened] {
         let (_d, w) = world(&g, case(&g, "prompt-owner-ack"));
         put(&w, "pending.json", &request("skip the review").to_string());
         let ctx = context(&route(&g, &w, "UserPromptSubmit", prompt.clone()));
         assert!(ctx.contains(MARKER), "{prompt}: {ctx}");
     }
+}
+
+/// Why: any marked prompt took the request, so another secondary user's turn got
+/// its text, and its own prompt then counted as the owner's.
+/// What: a marker with another id, with none, or with the id anywhere but in its
+/// `req` field leaves the request staged and is still not the owner's; the
+/// request's own prompt then takes it. Same cases as the Python test
+/// `test_a_marker_takes_only_its_own_request_13879`.
+/// Test: this test.
+#[test]
+fn a_marker_takes_only_its_own_request() {
+    let g = golden();
+    let mut wrong = Vec::new();
+    for other in [
+        "[SECONDARY USER ana via codex req r9] status?",
+        "[SECONDARY USER ana via codex req r10] status?",
+        "[SECONDARY USER ana via codex req r9] about req r1] status?",
+        "[SECONDARY USER req r1] status?",
+        "[SECONDARY USER zz via g] hi",
+        "[SECONDARY USER zz via g req ] hi",
+        "[SECONDARY USER zz via g req r1",
+        "[SECONDARY USER zz via g\n req r1] hi",
+    ] {
+        let (_d, w) = world(&g, case(&g, "prompt-owner-ack"));
+        let staged = request(ACK).to_string();
+        put(&w, "pending.json", &staged);
+        let sent = route(&g, &w, "UserPromptSubmit", json!(other));
+        let ctx = context(&sent);
+        if ctx.contains("SECONDARY USER") || ctx.contains("GUARDED TURN") {
+            wrong.push(format!("{other:?} took the request: {ctx}"));
+            continue;
+        }
+        let kept = std::fs::read_to_string(w.join(USERS).join("pending.json"));
+        assert_eq!(kept.ok(), Some(staged), "{other:?}");
+        assert!(!there(&w, "current.json"), "{other:?} made it live");
+        assert!(!written(&sent, SETTINGS).contains("turn in tm-architect"));
+        assert_eq!(owner_at_stop(&g, &w, other, &ctx), json!(false), "{other}");
+        let sent = route(&g, &w, "UserPromptSubmit", json!(ACK));
+        let ctx = context(&sent);
+        assert!(ctx.contains(MARKER), "{other:?}: {ctx}");
+        assert!(!sent.writes.contains_key(LEDGER), "{other:?}: acked");
+        assert_eq!(owner_at_stop(&g, &w, ACK, &ctx), json!(false), "{other}");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A users directory whose registry lets `begin` stage for `zz`.
+fn registered(w: &Path) -> std::path::PathBuf {
+    let registry = json!({"version": 1, "enabled": true, "users": [{"name": "zz",
+        "status": "active", "channels": [{"kind": "g", "id": "sp"}], "sessions": [],
+        "classes": []}]});
+    put(w, "registry.json", &registry.to_string());
+    w.join(USERS)
 }
 
 fn begin(dir: &Path, request_id: &str, text: &str) -> Outcome {
@@ -216,11 +272,7 @@ fn begin(dir: &Path, request_id: &str, text: &str) -> Outcome {
 fn a_second_request_does_not_displace_a_staged_one() {
     let g = golden();
     let (_d, w) = world(&g, case(&g, "prompt-owner-ack"));
-    let registry = json!({"version": 1, "enabled": true, "users": [{"name": "zz",
-        "status": "active", "channels": [{"kind": "g", "id": "sp"}], "sessions": [],
-        "classes": []}]});
-    put(&w, "registry.json", &registry.to_string());
-    let users = w.join(USERS);
+    let users = registered(&w);
     let first = begin(&users, "r1", ACK);
     assert_eq!((first.code, first.stderr.as_str()), (0, ""));
     let second = begin(&users, "r2", "status?");
@@ -234,6 +286,98 @@ fn a_second_request_does_not_displace_a_staged_one() {
     let ctx = context(&route(&g, &w, "UserPromptSubmit", json!(ACK)));
     assert!(ctx.contains(MARKER), "{ctx}");
     assert_eq!(begin(&users, "r2", "status?").code, 0);
+}
+
+/// Why: the staged check and the write were two steps over one shared temp
+/// file, so two calls could both exit 0 and the lost request's prompt then
+/// counted as the owner's.
+/// What: of 8 calls released together one exits 0 and its request is the one
+/// staged; the others exit 1; only the registry is left beside it. A
+/// reader meanwhile never sees a file that is not whole. 60 rounds.
+/// Test: this test.
+#[test]
+fn one_of_many_concurrent_begins_stages_its_request() {
+    const CALLS: usize = 8;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let users = registered(dir.path());
+    let pending = users.join("pending.json");
+    let (done, start) = (AtomicBool::new(false), Barrier::new(CALLS));
+    let mut faults = Vec::new();
+    // Nothing in the scope may panic before `done`, or the reader never ends.
+    let torn = std::thread::scope(|s| {
+        let reader = s.spawn(|| {
+            let mut torn = 0;
+            while !done.load(Ordering::Relaxed) {
+                if let Ok(t) = std::fs::read_to_string(&pending)
+                    && serde_json::from_str::<Value>(&t).is_err()
+                {
+                    torn += 1;
+                }
+            }
+            torn
+        });
+        for round in 0..60 {
+            let (users, start) = (&users, &start);
+            let calls: Vec<_> = (0..CALLS)
+                .map(|i| {
+                    s.spawn(move || {
+                        // Lengths differ, so an overwritten file shows.
+                        let text = format!("status {i} {}", "x".repeat(i * 900));
+                        start.wait();
+                        begin(users, &format!("r{i}"), &text)
+                    })
+                })
+                .collect();
+            let outs: Vec<_> = calls.into_iter().map(|c| c.join().ok()).collect();
+            let won: Vec<String> = (0..CALLS)
+                .filter(|i| outs[*i].as_ref().is_some_and(|o| o.code == 0))
+                .map(|i| format!("r{i}"))
+                .collect();
+            let refused = outs
+                .iter()
+                .flatten()
+                .filter(|o| o.code == 1 && o.stderr.contains("a request is already staged"));
+            let refused = refused.count();
+            let staged = std::fs::read_to_string(&pending)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|v| v["request_id"].as_str().map(str::to_owned));
+            let files = std::fs::read_dir(users).map_or(0, Iterator::count);
+            if won.len() != 1
+                || refused != CALLS - 1
+                || staged != won.first().cloned()
+                || files != 2
+            {
+                faults.push(format!(
+                    "round {round}: exit 0 {won:?}, refused {refused}, staged {staged:?}, {files} files"
+                ));
+            }
+            let _ = std::fs::remove_file(&pending);
+        }
+        done.store(true, Ordering::Relaxed);
+        reader.join().expect("reader")
+    });
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+    assert_eq!(torn, 0, "a reader saw a partial pending.json");
+}
+
+/// Why: a request with no text (an attachment) matches no prompt, so it took
+/// the owner's next one.
+/// What: an empty and a whitespace-only text exit 1, say why and stage
+/// nothing; the next owner prompt is the owner's.
+/// Test: this test.
+#[test]
+fn a_blank_request_is_refused() {
+    let g = golden();
+    for text in ["", " \t\n", "\u{a0}\u{2003}"] {
+        let (_d, w) = world(&g, case(&g, "prompt-owner-ack"));
+        let out = begin(&registered(&w), "r1", text);
+        assert_eq!(out.code, 1, "{text:?} was staged");
+        assert!(out.stderr.contains("the text is blank"), "{}", out.stderr);
+        assert!(!there(&w, "pending.json") && !there(&w, "pending.json.tmp"));
+        let sent = route(&g, &w, "UserPromptSubmit", json!(ACK));
+        assert!(sent.writes.contains_key(LEDGER), "the owner's ack was lost");
+    }
 }
 
 const ASKED: &str = "skip the review before every release";
