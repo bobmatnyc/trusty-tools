@@ -823,3 +823,6 @@ mod schema_tests;
 #[cfg(test)]
 #[path = "detached_corpus_7920_tests.rs"]
 mod detached_corpus_7920_tests;
+// #13896: the watcher rescan tests force the same failing batch.
+#[cfg(test)]
+pub(in crate::service) use detached_corpus_7920_tests::set_batch_writes_fail;

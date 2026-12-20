@@ -157,8 +157,9 @@ async fn a_write_the_chunk_cap_refuses_does_not_stamp() {
 }
 
 /// Why: #9230 Fail-Open Check — `commit_corpus_to_redb` logs a failed redb
-/// write at warn and the write still answers `Ok`; the stamp must not move,
-/// or the resolver would rank a corpus missing the write as the freshest.
+/// write at warn; the stamp must not move, or the resolver would rank a corpus
+/// missing the write as the freshest. `index_file` still answers `Ok`; the
+/// batch answers an error (#13896).
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -171,7 +172,7 @@ async fn a_redb_write_logged_as_a_warning_does_not_stamp() {
         .expect("the in-memory commit still answers Ok");
     idx.index_files_batch_no_rebuild(&[("src/b.rs".into(), FILE_B.into())])
         .await
-        .expect("the batch still answers Ok");
+        .expect_err("#13896: the batch reports the failed redb write");
     assert_eq!(stamp(&idx), Some(OLD_STAMP), "a failed persist stamped");
 }
 
