@@ -1,0 +1,2 @@
+Performance
+- The daemon's disk-size index no longer keeps one entry per directory: a complete subtree of up to 512 directories is held as one sealed entry, so the index behind `disk_survey` grows with the number of such subtrees rather than with every directory under the workspace. A change inside a sealed subtree that does not touch its top directory shows up within the existing 15-minute node re-read bound. A deleted directory, and a measured root that no longer exists, now drop their cached subtree at once instead of staying in memory when a walk is cut short.

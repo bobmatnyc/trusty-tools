@@ -24,7 +24,23 @@ fn test_policy(max_age: Duration, node_max_age: Duration) -> IndexPolicy {
         max_depth: DEFAULT_MAX_DEPTH,
         walk_budget: DEFAULT_WALK_BUDGET,
         forbidden_roots: Vec::new(),
+        // Sealing off: these tests pin per-directory incremental behaviour.
+        // The sealing tests below opt in through `sealing`.
+        seal_max_dirs: 0,
     }
+}
+
+/// [`always_refresh`] with sealing at `seal_max_dirs`.
+fn sealing(seal_max_dirs: usize, node_max_age: Duration) -> IndexPolicy {
+    IndexPolicy {
+        seal_max_dirs,
+        ..test_policy(Duration::ZERO, node_max_age)
+    }
+}
+
+/// How many cached nodes are sealed.
+fn sealed_count(index: &DirSizeIndex) -> usize {
+    index.nodes.values().filter(|n| n.sealed_dirs > 0).count()
 }
 
 /// `max_age` of zero forces a refresh on every `measure`, which is how the
@@ -629,4 +645,134 @@ fn no_caller_budget_leaves_the_policy_ceiling_standing() {
 
     assert_eq!(size.bytes, 100);
     assert!(!size.truncated, "{size:?}");
+}
+
+/// Sealing must not move the total, must shrink the map, and must leave a
+/// re-survey of an unchanged tree free of `read_dir` calls.
+#[test]
+fn sealing_keeps_the_total_and_shrinks_the_index() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    write_file(&root.join("a/x/f"), 1);
+    write_file(&root.join("a/y/f"), 2);
+    for i in 0..5 {
+        write_file(&root.join(format!("b/{i}/f")), 10);
+    }
+
+    let mut open = DirSizeIndex::with_policy(always_refresh());
+    let mut sealed = DirSizeIndex::with_policy(sealing(3, DEFAULT_NODE_MAX_AGE));
+    let exact = open.measure(root).expect("open").bytes;
+    assert_eq!(exact, 53);
+    assert_eq!(sealed.measure(root).expect("sealed").bytes, exact);
+    assert_eq!(open.nodes.len(), 10, "root, a, a/x, a/y, b, b/0..4");
+    assert_eq!(sealed.nodes.len(), 8, "a/x and a/y fold into a");
+    assert_eq!(sealed.nodes[&root.join("a")].sealed_dirs, 3);
+
+    let before = sealed.stats();
+    assert_eq!(sealed.measure(root).expect("again").bytes, exact);
+    let after = sealed.stats();
+    assert_eq!(
+        after.directories_read, before.directories_read,
+        "no re-read"
+    );
+    assert_eq!(
+        after.directories_revalidated - before.directories_revalidated,
+        8
+    );
+}
+
+/// A subtree the walk did not see whole — here cut by the depth cap — is never
+/// sealed, so a partial figure cannot be frozen as a subtree total.
+#[test]
+fn an_incomplete_subtree_is_never_sealed() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    write_file(&root.join("a/b/f"), 7);
+
+    let mut index = DirSizeIndex::with_policy(IndexPolicy {
+        max_depth: 1,
+        ..sealing(DEFAULT_SEAL_MAX_DIRS, DEFAULT_NODE_MAX_AGE)
+    });
+    assert!(index.measure(root).expect("measure").truncated);
+    assert_eq!(sealed_count(&index), 0);
+}
+
+/// A sealed node re-reads its whole subtree once its own mtime moves; a change
+/// deeper inside waits for the node backstop. That wait is the stated
+/// tolerance of sealing, and with the backstop at zero it is gone.
+#[test]
+fn a_sealed_subtree_tracks_changes_within_the_node_backstop() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    write_file(&root.join("a/deep/f"), 10);
+
+    let mut lazy = DirSizeIndex::with_policy(sealing(DEFAULT_SEAL_MAX_DIRS, DEFAULT_NODE_MAX_AGE));
+    let mut eager = DirSizeIndex::with_policy(sealing(DEFAULT_SEAL_MAX_DIRS, Duration::ZERO));
+    assert_eq!(lazy.measure(root).expect("lazy").bytes, 10);
+    assert_eq!(eager.measure(root).expect("eager").bytes, 10);
+    assert_eq!(lazy.nodes.len(), 1, "the whole tree is one sealed node");
+
+    // Past one-second mtime resolution, as in the incremental test above.
+    std::thread::sleep(Duration::from_millis(1100));
+    write_file(&root.join("a/deep/g"), 5);
+    assert_eq!(
+        lazy.measure(root).expect("lazy deep").bytes,
+        10,
+        "inside the backstop"
+    );
+    assert_eq!(eager.measure(root).expect("eager deep").bytes, 15);
+
+    write_file(&root.join("top"), 1);
+    assert_eq!(
+        lazy.measure(root).expect("lazy top").bytes,
+        16,
+        "top mtime moved"
+    );
+}
+
+/// Regression: a deleted subtree's nodes outlived it whenever the walk was
+/// truncated, because only a complete walk swept the map — and on a large
+/// fleet the budget truncates every walk.
+#[test]
+fn a_deleted_subtree_is_pruned_even_when_the_walk_is_truncated() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    write_file(&root.join("a/deep/inner/f"), 10);
+    // Always deeper than the cap, so every walk of `root` is truncated.
+    write_file(&root.join("z/1/2/3/f"), 1);
+
+    let mut index = DirSizeIndex::with_policy(IndexPolicy {
+        max_depth: 3,
+        ..test_policy(Duration::ZERO, Duration::ZERO)
+    });
+    assert!(index.measure(root).expect("first").truncated);
+    assert!(index.nodes.contains_key(&root.join("a/deep/inner")));
+
+    fs::remove_dir_all(root.join("a/deep")).expect("remove a/deep");
+    let size = index.measure(root).expect("second");
+    assert!(size.truncated, "the walk is still truncated");
+    assert!(!index.nodes.contains_key(&root.join("a/deep")));
+    assert!(!index.nodes.contains_key(&root.join("a/deep/inner")));
+}
+
+/// Regression: measuring a root that has been deleted refused it but kept its
+/// cached subtree for the daemon's lifetime.
+#[test]
+fn a_vanished_root_drops_its_cached_subtree() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let wt = tmp.path().join("wt");
+    write_file(&wt.join("src/f"), 3);
+
+    let mut index = DirSizeIndex::with_policy(always_refresh());
+    assert_eq!(index.measure(&wt).expect("measure").bytes, 3);
+    fs::remove_dir_all(&wt).expect("remove wt");
+
+    assert!(matches!(
+        index.measure(&wt),
+        Err(SizeIndexError::NotADirectory { .. })
+    ));
+    assert!(
+        index.nodes.keys().all(|p| !p.starts_with(&wt)),
+        "no orphan nodes"
+    );
 }
