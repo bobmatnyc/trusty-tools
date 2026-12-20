@@ -349,7 +349,11 @@ async fn a_retry_after_a_memory_stop_drops_old_chunks() {
     let rss = current_rss_mb().expect("RSS is readable");
     set_index_memory_limit_mb(Some(rss + 256));
     let (run, stopped, release) = parked_run(&fx).await;
-    let ballast = std::hint::black_box(vec![1u8; 768 << 20]);
+    // Other tests free memory meanwhile, so grow until the RSS is past the limit.
+    let mut ballast = Vec::new();
+    while current_rss_mb().expect("RSS is readable") < rss + 512 && ballast.len() < 32 {
+        ballast.push(std::hint::black_box(vec![1u8; 256 << 20]));
+    }
     release.send(()).expect("the run is still parked");
     run.await.expect("reindex task");
     drop(ballast);

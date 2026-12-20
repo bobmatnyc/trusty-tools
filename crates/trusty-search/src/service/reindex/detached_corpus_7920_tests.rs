@@ -283,13 +283,18 @@ async fn quarantine_is_refused_when_a_corpus_was_re_attached_first() {
     );
 }
 
-/// Owning arm: the re-attach succeeds and the flush lands in redb as before.
+/// Owning arm: the re-attach succeeds and the flush runs. #13894: live holds
+/// `a` and `b`, the run's chunk map also holds `c`; the discarded `c` must not
+/// be flushed into live.
 #[tokio::test]
 #[serial_test::serial]
 async fn owning_daemon_reattaches_and_shutdown_flush_persists() {
     let fx = fixture("owned-7920").await;
     let _env = RestoreDataDir::set(fx.data_dir.path());
     let before = std::fs::read(&fx.chunks_json).unwrap();
+    let live = CorpusStore::open(&fx.live).unwrap();
+    live.upsert_batch(&[chunk("a"), chunk("b")], &[]).unwrap();
+    drop(live);
 
     abort_staged_corpus_swap(&fx.handle(), &fx.id, &fx.staging).await;
     fx.shutdown_flush().await;
@@ -300,8 +305,8 @@ async fn owning_daemon_reattaches_and_shutdown_flush_persists() {
         .expect("the live corpus must be re-attached");
     assert_eq!(
         corpus.chunk_count().unwrap(),
-        3,
-        "all in-memory chunks flushed"
+        2,
+        "live keeps its own chunks and no chunk of the discarded run"
     );
     assert!(!idx.corpus_open_failed);
     assert_eq!(idx.refused_incremental_writes(), 0);
