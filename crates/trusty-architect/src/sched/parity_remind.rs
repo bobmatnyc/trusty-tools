@@ -7,25 +7,34 @@
 //! the shadow's next look, the shadow cannot see that it fired. A one-time
 //! reminder acked while still pending was raised by the shadow's dry step
 //! (`poller::steps::ledger_fleet` `fire_reminders`) and never fired live.
-//! What: [`apply`] reads the ledger state once. Every `at` on a repeating
-//! reminder's `every` grid, back to [`LOOKBACK_S`] before `since`, gives a
-//! fingerprint whose rows leave both sides, counted. A one-time reminder
-//! `done` with no `fired_at` gives one whose shadow rows leave as an ack
-//! race, each with a proof line; its live rows stay counted. An unreadable
-//! ledger excludes nothing and prints why. [`summary`] prints both.
+//! It covers the issue's items 1 and 3 only; item 2 (misses counted two
+//! ways, 31 vs 46) stays open on the issue.
+//! What: [`apply`] reads the ledger state and `log.jsonl` once. Every `at`
+//! on a repeating reminder's `every` grid, back to [`LOOKBACK_S`] before
+//! `since`, gives a fingerprint whose rows leave both sides, counted per
+//! side; a per-side difference fails the verdict ([`Stripped::passes`]).
+//! A one-time reminder `done` with no `fired_at` gives a fingerprint whose
+//! shadow rows leave only when the ledger event that marked it done comes
+//! before the first live cycle start after `max(at, slot)` (the
+//! [`Timeline`]); each such row gets a proof line, every other one stays
+//! counted and listed. Live rows of it stay counted. An unreadable ledger
+//! excludes nothing and prints why. [`summary`] prints all of it.
 //! Test: `parity_excludes_repeating_reminder_rows_with_a_printed_count`,
-//! `parity_drops_a_shadow_only_reminder_acked_unfired_with_a_proof_line`,
-//! `parity_keeps_a_shadow_only_reminder_that_fired`.
+//! `parity_drops_a_shadow_only_reminder_acked_before_the_next_live_cycle`,
+//! `parity_keeps_an_acked_unfired_reminder_when_a_live_cycle_ran_before_the_ack`,
+//! `parity_verdict_fails_on_a_one_sided_repeating_reminder`.
 
 use std::collections::{HashMap, HashSet};
 
 use super::Layout;
 use super::parity::{LiveAlert, LiveWake, Report};
+use super::parity_race::{Timeline, iso_ms};
 use super::shadow::{EventKey, ShadowRecord};
 use crate::classify::alerts::{fingerprint, iso};
 use crate::il::json::Json;
+use crate::il::log::{log_files_newest_first, log_rec, read_tail};
 use crate::il::remind::parse_every;
-use crate::il::store::{Where, load_state, resolve};
+use crate::il::store::{Paths, Where, load_state, resolve};
 use crate::il::time::{Shape, fmt_min, strptime};
 
 /// The alert kind the rules apply to.
@@ -39,20 +48,42 @@ const MAX_STEPS: usize = 10_000;
 /// The reminder rows left out of the comparison (#13716).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stripped {
-    /// Repeating-reminder alert and wake rows, both sides.
-    pub repeating: u64,
+    /// Repeating-reminder shadow alert and rule-wake rows left out.
+    pub repeating_scheduler: u64,
+    /// Repeating-reminder live alert and wake rows left out.
+    pub repeating_poller: u64,
     /// One proof line per shadow row of a one-time reminder acked unfired.
     pub races: Vec<String>,
+    /// Acked-unfired shadow rows the times do not prove; still counted.
+    pub unproved: Vec<String>,
     /// Why the ledger state could not be read; nothing was left out.
     pub ledger_error: Option<String>,
+}
+
+impl Stripped {
+    /// #13716 Architect condition 1: per-side repeating counts must agree.
+    /// Test: `parity_verdict_fails_on_a_one_sided_repeating_reminder`.
+    pub fn passes(&self) -> bool {
+        self.repeating_scheduler == self.repeating_poller
+    }
+}
+
+/// A one-time reminder acked unfired, as the ledger state names it.
+#[derive(Debug)]
+struct Unfired {
+    /// `<task>#<n>@<at>`.
+    label: String,
+    /// (task id, reminder number): the ack event's key.
+    id: (String, i64),
+    /// `at`, Unix seconds.
+    at: i64,
 }
 
 /// The fingerprints the rules match, from one ledger state.
 #[derive(Debug, Default)]
 struct Index {
     repeating: HashSet<String>,
-    /// Fingerprint to `<task>#<n>@<at>`.
-    unfired: HashMap<String, String>,
+    unfired: HashMap<String, Unfired>,
 }
 
 fn index(st: &Json, since: i64) -> Index {
@@ -74,10 +105,12 @@ fn index(st: &Json, since: i64) -> Index {
                         out.repeating.insert(fingerprint(&label(&fmt_min(a))));
                     }
                 }
-                // #13716: acked while pending; the live poller never fired it.
+                // #13716: acked while pending; the ack time decides below.
                 Ok(None) if r.s("state") == "done" && r.s("fired_at").is_empty() => {
-                    let l = label(r.s("at"));
-                    out.unfired.insert(fingerprint(&l), l);
+                    let label = label(r.s("at"));
+                    let id = (task.to_owned(), n);
+                    out.unfired
+                        .insert(fingerprint(&label), Unfired { label, id, at });
                 }
                 _ => {}
             }
@@ -86,23 +119,111 @@ fn index(st: &Json, since: i64) -> Index {
     out
 }
 
-/// Keeps `k` unless a rule matches it; a matched row is counted or proved.
-/// `row` is the proof line's prefix: section, side and slot.
-fn keep(idx: &Index, k: &EventKey, row: &str, out: &mut Stripped) -> bool {
+/// (logged `t`, latest the ack can have been in Unix ms) per (task, n).
+type Acks = HashMap<(String, i64), (String, i64)>;
+
+/// The earliest `reminder #<n> done` event per (task, n) in `log.jsonl` and
+/// its rotations. A minute `t` can be up to 59.999 s before the ack.
+fn acks(paths: &Paths) -> Acks {
+    let mut out = Acks::new();
+    for (path, _) in log_files_newest_first(paths) {
+        let text = read_tail(&path, None);
+        for rec in text.lines().filter(|l| l.contains("reminder #")) {
+            let Some(r) = log_rec(rec).filter(|r| r.kind == "update") else {
+                continue;
+            };
+            let note = r.rec.s("note");
+            let n = note
+                .strip_prefix("reminder #")
+                .and_then(|s| s.strip_suffix(" done"));
+            let (Some(n), Some(t)) = (n.and_then(|n| n.parse::<i64>().ok()), r.t) else {
+                continue;
+            };
+            let raw = r.rec.s("t").to_owned();
+            let width = if strptime(&raw, Shape::Minute).is_some() {
+                60_000
+            } else {
+                1000
+            };
+            let hi = t * 1000 + width - 1;
+            let e = out
+                .entry((r.rec.s("id").to_owned(), n))
+                .or_insert((raw.clone(), hi));
+            if hi < e.1 {
+                *e = (raw, hi);
+            }
+        }
+    }
+    out
+}
+
+/// What [`keep`] reads besides the row.
+struct Rules<'a> {
+    idx: Index,
+    acks: Acks,
+    t: &'a Timeline,
+}
+
+/// The proof that `u`'s shadow row at `slot` is an ack race: the ack comes
+/// before the first live cycle start after `max(at, slot)`; else why not.
+fn prove(u: &Unfired, slot: i64, rules: &Rules) -> Result<String, String> {
+    let t = rules.t;
+    if t.dropped_phases > 0 {
+        return Err(format!(
+            "{} poll-phases.jsonl lines unreadable",
+            t.dropped_phases
+        ));
+    }
+    let Some((ack, ack_hi)) = rules.acks.get(&u.id) else {
+        return Err("no ledger log event marked it done".into());
+    };
+    let from = u.at.max(slot);
+    let next = t.live_reads.iter().filter(|r| r.start_hi_ms >= from * 1000);
+    let Some(next) = next.map(|r| r.start_lo_ms).min() else {
+        return Err(format!(
+            "no live cycle start logged after {}",
+            iso(from as f64)
+        ));
+    };
+    let times = format!(
+        "shadow raise {}, ack {ack}, next live cycle start {}",
+        iso(slot as f64),
+        iso_ms(next)
+    );
+    if *ack_hi < next {
+        Ok(format!(
+            "{times}: acked before the next live cycle start (state done, no fired_at)"
+        ))
+    } else {
+        Err(format!("{times}: the ack is not before that start"))
+    }
+}
+
+/// Keeps a shadow row `k` unless a rule matches it; a matched row is counted
+/// or proved, an unproved one listed. `row` is the line's prefix.
+fn keep(rules: &Rules, k: &EventKey, slot: i64, row: &str, out: &mut Stripped) -> bool {
     if k.kind != REMINDER {
         return true;
     }
-    if idx.repeating.contains(&k.fingerprint) {
-        out.repeating += 1;
+    if rules.idx.repeating.contains(&k.fingerprint) {
+        out.repeating_scheduler += 1;
         return false;
     }
-    let Some(l) = idx.unfired.get(&k.fingerprint) else {
+    let Some(u) = rules.idx.unfired.get(&k.fingerprint) else {
         return true;
     };
-    out.races.push(format!(
-        "{row} {l}: acked while pending, never fired live (state done, no fired_at)"
-    ));
-    false
+    match prove(u, slot, rules) {
+        Ok(p) => {
+            out.races.push(format!("{row} {}: {p}", u.label));
+            false
+        }
+        // #13716 critic HIGH: no proof, the row stays in the join.
+        Err(why) => {
+            out.unproved
+                .push(format!("{row} {}: {why}; counted", u.label));
+            true
+        }
+    }
 }
 
 /// Removes the matched reminder rows from the shadow records and the live
@@ -110,6 +231,7 @@ fn keep(idx: &Index, k: &EventKey, row: &str, out: &mut Stripped) -> bool {
 pub fn apply(
     layout: &Layout,
     since: i64,
+    t: &Timeline,
     records: &mut [ShadowRecord],
     live: &mut Vec<LiveAlert>,
     wakes: &mut Vec<LiveWake>,
@@ -119,61 +241,68 @@ pub fn apply(
         project: layout.root.join("local").join("il"),
         ..Where::default()
     };
-    let idx = match resolve(&w).and_then(|p| load_state(&p)) {
-        Ok(st) => index(&st, since),
+    let rules = match resolve(&w).and_then(|p| load_state(&p).map(|st| (st, p))) {
+        Ok((st, p)) => Rules {
+            idx: index(&st, since),
+            acks: acks(&p),
+            t,
+        },
         Err(e) => {
             out.ledger_error = Some(e.to_string());
             return out;
         }
     };
     for r in records.iter_mut() {
-        let at = iso(r.slot as f64);
+        let (slot, at) = (r.slot, iso(r.slot as f64));
         if let Some(keys) = r.alert_keys.as_mut() {
-            keys.retain(|k| keep(&idx, k, &format!("alerts scheduler {at}"), &mut out));
+            let row = format!("alerts scheduler {at}");
+            keys.retain(|k| keep(&rules, k, slot, &row, &mut out));
         }
         if let Some(keys) = r.woken_keys.as_mut() {
-            keys.retain(|k| keep(&idx, &k.key, &format!("wakes scheduler {at}"), &mut out));
+            let row = format!("wakes scheduler {at}");
+            // #13716 critic LOW: a Haiku-decided key stays with the Haiku exclusion.
+            keys.retain(|k| k.haiku || keep(&rules, &k.key, slot, &row, &mut out));
         }
     }
     // Live side: only the repeating rule; a live row proves the reminder fired.
-    let mut repeating = |k: Option<EventKey>| {
-        let hit = k.is_some_and(|k| k.kind == REMINDER && idx.repeating.contains(&k.fingerprint));
-        out.repeating += u64::from(hit);
-        !hit
+    let repeating = |k: Option<EventKey>| {
+        k.is_some_and(|k| k.kind == REMINDER && rules.idx.repeating.contains(&k.fingerprint))
     };
+    let before = live.len() + wakes.len();
     live.retain(|a| {
-        repeating(a.fingerprint.clone().map(|fingerprint| EventKey {
+        !repeating(a.fingerprint.clone().map(|fingerprint| EventKey {
             session: a.key.session.clone(),
             kind: a.key.kind.clone(),
             fingerprint,
         }))
     });
-    wakes.retain(|w| repeating(w.key.clone()));
+    wakes.retain(|w| !repeating(w.key.clone()));
+    out.repeating_poller = (before - live.len() - wakes.len()) as u64;
     out
 }
 
-impl Stripped {
-    /// Moves the counts and proof lines into the report.
-    pub fn fill(self, rep: &mut Report) {
-        rep.reminder_repeating_excluded = self.repeating;
-        rep.reminder_races = self.races;
-        rep.reminder_ledger_error = self.ledger_error;
-    }
-}
-
-/// The always-printed count lines, then one line per proved race.
+/// The always-printed count lines, then one line per proved race, per
+/// unproved row, and the per-side difference that fails the verdict.
 pub fn summary(r: &Report) -> String {
+    let m = &r.reminders;
     let mut out = format!(
-        "repeating reminders excluded: {} (an ack moves `at` forward and keeps the fired `at` nowhere, so the shadow cannot see the fire; #13716)\n\
-         reminders acked unfired excluded: {} (shadow-only: raised while pending, acked before the live poller fired it; #13716)\n",
-        r.reminder_repeating_excluded,
-        r.reminder_races.len()
+        "repeating reminders excluded: scheduler {}, poller {} (an ack moves `at` forward and keeps the fired `at` nowhere, so the shadow cannot see the fire; #13716)\n\
+         reminders acked unfired excluded: {} (shadow-only: raised while pending, acked before the next live cycle start; #13716)\n",
+        m.repeating_scheduler,
+        m.repeating_poller,
+        m.races.len()
     );
-    if let Some(e) = &r.reminder_ledger_error {
+    if !m.passes() {
+        out += "  repeating reminder counts differ between the sides: verdict FAIL\n";
+    }
+    if let Some(e) = &m.ledger_error {
         out += &format!("  reminder ledger unreadable, no reminder row excluded: {e}\n");
     }
-    for l in &r.reminder_races {
+    for l in &m.races {
         out += &format!("  acked unfired: {l}\n");
+    }
+    for l in &m.unproved {
+        out += &format!("  acked unfired, not proved: {l}\n");
     }
     out
 }
