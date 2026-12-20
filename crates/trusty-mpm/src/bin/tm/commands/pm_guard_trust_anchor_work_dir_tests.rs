@@ -415,8 +415,8 @@ fn a_program_directory_with_a_fallback_is_judged_by_all_its_values_followup() {
     all_refused(
         &fx,
         &[
-            "env -C \"${HOME:-/tmp}/.trusty-mpm\" tee config.toml",
-            "sudo -D \"${HOME:-/tmp}/.trusty-mpm\" tee config.toml",
+            "env -C \"${HOME:-/tmp}/.trusty-mpm\" tee config.toml", // path-literal: allow (guard input)
+            "sudo -D \"${HOME:-/tmp}/.trusty-mpm\" tee config.toml", // path-literal: allow (guard input)
             "env -C \"${HOME:-@P}/x\" tee config.toml",
             "env -C \"${HOME-@P}/x\" tee config.toml",
             "env --chdir=\"${HOME:-@P}/x\" tee config.toml",
@@ -437,8 +437,8 @@ fn the_neighbours_of_a_fallback_directory_keep_their_verdict_followup() {
     all_refused(
         &fx,
         &[
-            "env -C \"$HOME/.trusty-mpm\" tee config.toml",
-            "env -C \"${HOME}/.trusty-mpm\" tee config.toml",
+            "env -C \"$HOME/.trusty-mpm\" tee config.toml", // path-literal: allow (guard input)
+            "env -C \"${HOME}/.trusty-mpm\" tee config.toml", // path-literal: allow (guard input)
             "env -C \"${HOME:=@P}/x\" tee config.toml",
             "env -C \"${X:-@P}\" tee config.toml",
         ],

@@ -252,7 +252,7 @@ fn a_protected_write_paused_in_its_text_is_refused() {
     use crate::commands::pm_guard_bash::{evaluate_architect_pane, split_heredoc_bodies};
     use crate::commands::pm_guard_text_clock::tests::NoPanes;
 
-    let write = "echo x > ~/.trusty-mpm/config.toml\n";
+    let write = "echo x > ~/.trusty-mpm/config.toml\n"; // path-literal: allow (guard input)
     let newlines = "\n".repeat(200);
     let heredocs = "a <<E\nx\nE\n".repeat(20);
     let tmux: fn(&str) = |command| drop(evaluate_architect_pane(command, &NoPanes));
