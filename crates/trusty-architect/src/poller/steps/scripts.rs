@@ -15,9 +15,11 @@
 //! (`TASK_SWEEP`, `TASK_PROGRESS`, `IL_DASH_SYNC`, `TRACK_GH`,
 //! `RUNTIME_SELFTEST`). GitHub is read only by `track_gh.py`, on that fixed
 //! timer: no webhook, no listener. A failure is one `ERROR` log line and
-//! never stops the cycle. A dry or shadow run starts nothing (the caller
-//! does not call [`ScriptSteps::run`]). `dashboard_updates.ingest` is an
-//! in-process call to the dashboard store and is not started here.
+//! never stops the cycle. #13847: a detached script's exit status and stderr
+//! are kept by its wrapper and read by a later cycle (see `script_exits`). A
+//! dry or shadow run starts nothing (the caller does not call
+//! [`ScriptSteps::run`]). `dashboard_updates.ingest` is an in-process call to
+//! the dashboard store and is not started here.
 //! Test: `script_steps_follow_the_prototype_cadence`,
 //! `script_steps_honour_off_switches`, `a_failing_script_is_a_log_line`.
 
@@ -29,6 +31,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::script_clocks::ScriptClocks;
+pub use super::script_exits::RunFiles;
+use super::script_exits::{SELFTEST, prepare, read_status, recorded, selftest_stamp};
 use crate::classify::Alert;
 use crate::poller::Config;
 use crate::poller::host_steps::HostSteps;
@@ -53,6 +57,17 @@ pub trait Subprocess {
     /// # Errors
     /// The child could not be started.
     fn spawn_detached(&self, argv: &[String], log: Option<&Path>) -> io::Result<u32>;
+
+    /// [`Subprocess::spawn_detached`] that leaves the exit status and stderr
+    /// of `argv` in `files` when it ends, whether or not the caller is still
+    /// alive. The default records nothing, which the caller sees as a run
+    /// with no result, never as a good one (#13847).
+    ///
+    /// # Errors
+    /// `argv` could not be started.
+    fn spawn_recorded(&self, argv: &[String], _files: &RunFiles) -> io::Result<u32> {
+        self.spawn_detached(argv, None)
+    }
 
     /// Runs `argv` to completion within `timeout`.
     ///
@@ -120,13 +135,25 @@ impl Subprocess for SystemSubprocess {
             None => (Stdio::null(), Stdio::null()),
         };
         // The prototype's start_new_session=True: no terminal signal reaches it.
-        let child = cmd
+        let mut child = cmd
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err)
             .process_group(0)
             .spawn()?;
-        Ok(child.id())
+        let pid = child.id();
+        // #13847: the loop lives on, so a child nobody waits for stays a
+        // zombie. The thread ends with the child, or with this process, and
+        // launchd or init then reaps the child.
+        let reaper = std::thread::Builder::new().name("reap-script".to_owned());
+        if let Err(e) = reaper.spawn(move || child.wait()) {
+            tracing::warn!(error = %e, pid, "no thread to reap a detached child");
+        }
+        Ok(pid)
+    }
+
+    fn spawn_recorded(&self, argv: &[String], files: &RunFiles) -> io::Result<u32> {
+        self.spawn_detached(&recorded(argv, files)?, None)
     }
 
     fn output(&self, argv: &[String], timeout: Duration) -> io::Result<ChildOutput> {
@@ -147,6 +174,15 @@ struct Detached {
     args: &'static [&'static str],
     every: f64,
     off: &'static str,
+    /// An exit code that reports findings rather than a failed run (#13847).
+    findings: Option<i32>,
+}
+
+impl Detached {
+    /// The script's file name without `.py`: the stem of its run files.
+    fn stem(&self) -> &'static str {
+        self.script.trim_end_matches(".py")
+    }
 }
 
 static DETACHED: [Detached; 5] = [
@@ -156,6 +192,7 @@ static DETACHED: [Detached; 5] = [
         args: &["--sweep"],
         every: 60.0,
         off: "TASK_SWEEP",
+        findings: None,
     },
     Detached {
         name: "task progress",
@@ -163,6 +200,7 @@ static DETACHED: [Detached; 5] = [
         args: &[],
         every: 60.0,
         off: "TASK_PROGRESS",
+        findings: None,
     },
     Detached {
         name: "il dashboard sync",
@@ -170,6 +208,7 @@ static DETACHED: [Detached; 5] = [
         args: &[],
         every: 60.0,
         off: "IL_DASH_SYNC",
+        findings: None,
     },
     Detached {
         name: "track_gh",
@@ -177,13 +216,17 @@ static DETACHED: [Detached; 5] = [
         args: &[],
         every: 300.0,
         off: "TRACK_GH",
+        findings: None,
     },
     Detached {
-        name: "runtime selftest",
+        name: SELFTEST,
         script: "runtime_selftest.py",
         args: &[],
         every: 300.0,
         off: "RUNTIME_SELFTEST",
+        // #13847: 1 is "a check failed", which its state file says and
+        // `selftest_fail` raises. A crash is 1 too: the state then gets old.
+        findings: Some(1),
     },
 ];
 /// `il_dashboard_sync.py --pm-sweep` cadence (the heavier PM-ledger sweep).
@@ -211,6 +254,10 @@ pub struct ScriptSteps<'a> {
     host: Option<HostSteps<'a>>,
     /// #12301: why the live poller could not turn the host steps on.
     host_off: Option<String>,
+    /// #13847: where the timed scripts' results are left.
+    runs: PathBuf,
+    /// #13847: the selftest's state file.
+    selftest_state: PathBuf,
 }
 
 /// The variables that turn a script step off when set to `off`.
@@ -235,6 +282,8 @@ impl<'a> ScriptSteps<'a> {
             clocks: Mutex::new(ScriptClocks::default()),
             host: None,
             host_off: None,
+            runs: cfg.script_runs(),
+            selftest_state: cfg.selftest_state.clone(),
         }
     }
 
@@ -287,6 +336,42 @@ impl<'a> ScriptSteps<'a> {
     /// The timed scripts whose last three or more starts failed (#13834).
     pub(in crate::poller) fn not_starting(&self) -> Vec<String> {
         self.clocks().not_starting()
+    }
+
+    /// The open faults of runs that did start: fingerprint and detail (#13847).
+    pub(in crate::poller) fn run_faults(&self) -> Vec<(String, String)> {
+        self.clocks().runs().faults(|name| {
+            let script = DETACHED.iter().find(|d| d.name == name);
+            script.map_or_else(|| name.to_owned(), |d| d.stem().to_owned())
+        })
+    }
+
+    /// Counts the results the timed scripts left since the last cycle
+    /// (#13847); reads a few small files and waits for nothing.
+    /// Test: `a_missing_script_alerts_once_and_a_good_run_clears_it`,
+    /// `an_unreadable_status_is_never_a_good_run`.
+    fn count_results(&self, clocks: &mut ScriptClocks, log: &mut Vec<String>) {
+        let mut ended = Vec::new();
+        for d in DETACHED.iter().filter(|d| !self.is_off(d.off)) {
+            match read_status(&self.runs.join(d.stem())) {
+                Ok(Some((id, code))) => ended.push((d, id, code)),
+                Ok(None) => {}
+                Err(e) => log.push(format!("{} ERROR exit status unreadable: {e}", d.name)),
+            }
+        }
+        let stamp = selftest_stamp(&self.selftest_state);
+        clocks.update_runs(|runs| {
+            for d in DETACHED.iter().filter(|d| self.is_off(d.off)) {
+                runs.forget(d.name);
+            }
+            for (d, id, code) in ended {
+                let good = code == 0 || d.findings == Some(code);
+                if runs.ended(d.name, &id, code, good) && !good {
+                    log.push(format!("{} ERROR exit {code}", d.name));
+                }
+            }
+            runs.selftest_wrote(stamp);
+        });
     }
 
     /// True when step `name` never ran or last ran `every` seconds or more
@@ -361,6 +446,7 @@ impl<'a> ScriptSteps<'a> {
         let mut clocks = self.clocks();
         // #13834: a script switched off is no longer failing to start.
         clocks.keep_failing(|n| DETACHED.iter().any(|d| d.name == n && !self.is_off(d.off)));
+        self.count_results(&mut clocks, &mut log);
         let due: Vec<&Detached> = DETACHED
             .iter()
             .filter(|d| !self.is_off(d.off) && clocks.is_due(d.name, d.every, now))
@@ -380,6 +466,12 @@ impl<'a> ScriptSteps<'a> {
             return log;
         }
         drop(clocks);
+        if let Err(e) = prepare(&self.runs) {
+            let dir = self.runs.display();
+            log.push(format!(
+                "script runs ERROR {dir}: {e}; no exit status is kept"
+            ));
+        }
         let mut failed: Vec<&str> = Vec::new();
         // #13834: the sweep is a flag of a failed script, not a second failure.
         let mut failed_flags: Vec<&str> = Vec::new();
@@ -390,7 +482,11 @@ impl<'a> ScriptSteps<'a> {
                 args.push("--pm-sweep");
             }
             let argv = self.argv(true, d.script, &args);
-            if let Err(e) = self.runner.spawn_detached(&argv, None) {
+            let files = RunFiles {
+                id: now.to_string(),
+                base: self.runs.join(d.stem()),
+            };
+            if let Err(e) = self.runner.spawn_recorded(&argv, &files) {
                 log.push(format!("{} ERROR {e}", d.name));
                 failed.push(d.name);
                 if sweeps {
@@ -403,6 +499,12 @@ impl<'a> ScriptSteps<'a> {
         clocks.release(&failed, &failed_flags);
         // #13834: a start ends the script's run of failures.
         clocks.keep_failing(|n| failed.contains(&n) || !due.iter().any(|d| d.name == n));
+        // #13847: each start owes a result.
+        clocks.update_runs(|runs| {
+            for d in due.iter().filter(|d| !failed.contains(&d.name)) {
+                runs.started(d.name);
+            }
+        });
         log
     }
 }
