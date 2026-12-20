@@ -502,3 +502,45 @@ fn a_server_listing_only_unmanaged_sessions_is_not_lost() {
     assert!(!live.holds(&rec));
     assert!(!live.server_lost(&rec));
 }
+
+/// #13883 critic HIGH: a record on a lost server whose process is not proven
+/// dead is reported as `Unproven` with its reason, never as `Live`, so the
+/// reaper can say why it holds it. A record created this boot with no
+/// identity is held too; a dead server process is still `Gone`.
+#[test]
+fn a_lost_record_with_no_proof_its_server_died_is_unproven_13883() {
+    let lost = LiveSessions::default();
+    let cases = [
+        (None, "the record has no tmux server identity"),
+        (
+            Some("unreadable".to_owned()),
+            "the record's tmux server identity is unreadable",
+        ),
+        (
+            Some("0:1".to_owned()),
+            "the record's tmux server identity names no process",
+        ),
+        (
+            Some(crate::test_support::live_tmux_server()),
+            "the record's tmux server process is still running",
+        ),
+    ];
+    for (identity, reason) in cases {
+        let mut rec = record("tm-a", None);
+        rec.created_at = chrono::Utc::now();
+        rec.tmux_server = identity.clone();
+        assert!(lost.server_lost(&rec), "{identity:?}");
+        assert_eq!(
+            gone_verdict(&lost, &rec),
+            GoneVerdict::Unproven(reason),
+            "{identity:?}"
+        );
+        assert_eq!(gone_cause(&lost, &rec), None, "{identity:?}");
+    }
+    let mut dead = record("tm-a", None);
+    dead.tmux_server = Some(crate::test_support::dead_tmux_server());
+    assert_eq!(
+        gone_verdict(&lost, &dead),
+        GoneVerdict::Gone(StopCause::Unexpected)
+    );
+}
