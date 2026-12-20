@@ -76,12 +76,22 @@ which runs, with only the environment below plus the passed names:
 
 ```
 <BIN>/tm prompt <STUDY_ROOT>/ti13697-s0/proj 'Reply with only the word OK.' --json --timeout-secs 300
-HOME=<R>/home PATH=<BIN>:/usr/bin:/bin TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=<R>/sb/data
+HOME=<R>/home PATH=<R>/out/claude-shim:<BIN>:/usr/bin:/bin TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=<R>/sb/data
 TRUSTY_MPM_SOCKET=<R>/sb/data/trusty-mpm/trusty-mpm.sock OTEL_LOG_RAW_API_BODIES=file:<R>/capture
 CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_LOGS_EXPORTER=none OTEL_METRICS_EXPORTER=none
 ```
 
-Start the sandbox daemons first with `scripts/sandbox_daemon.sh --dir <R>/sb` and `scripts/sandbox_search_daemon.sh --dir <R>/sb`, and stop them by recorded pid. The facts 1 to 7 and the stop rule of the run plan are checked by the staging session from `out/s0.json`, `out/s0.err`, the capture and `metrics/tool-proxy-s0.jsonl`.
+Start the sandbox daemons first with `scripts/sandbox_daemon.sh --dir <R>/sb` and `scripts/sandbox_search_daemon.sh --dir <R>/sb`, and stop them by recorded pid. The facts 1 to 7 and the stop rule of the run plan are checked by the staging session from `out/s0.json`, `out/s0.err`, the capture and `metrics/tool-proxy-s0.jsonl`; fact 6, the config directory tm gives `claude`, from `cfgdir` below.
+
+### Fact 6: the claude config directory
+
+`exec` puts a recording `claude` (`out/claude-shim/claude`, `claude_launch.py`) first on a `tm` cell's `PATH`, step 0 included. Each start appends the cell id, whether it is a print-mode run (`-p`) and its `CLAUDE_CONFIG_DIR` to `out/claude-launch.jsonl`, then runs `<BIN>/claude` with the same arguments. No argument or other environment value is written.
+
+```
+<PY> <REPO>/scripts/tool_study/launch_cell.py cfgdir <cell directory>
+```
+
+Exit 0 prints `F6 CLAUDE_CONFIG_DIR=<dir> launches=<n>`: every print-mode launch of this cell had `<home tm resolves>/.trusty-tools/trusty-mpm/claude-config`. Exit 5: no record, no print-mode launch, a line of another cell, or another value. A value from another cell never counts for this one.
 
 ### One row of cells
 
@@ -133,12 +143,12 @@ Exit 0: only tool loading differs. Exit 1: another difference, or a gap, listed 
 | Writer | Files (relative to the cell directory `<C>` = `<run-root>/<cell id>`) |
 |---|---|
 | `launch_cell.py cell` | `out/task.txt`, `out/launch.json` (argv, fixed environment, passed names, file list, base commit, the model the runner was told to use), `out/base.sha`, `proj/` (git, fixed date: one base commit for all cells); `c2`: `cfg/mcp.json`, `cfg/settings.json`; `tc`: `home/.trusty-tools/mcp/servers.toml`; `tm`: `home/.trusty-tools/trusty-mpm/claude-config/settings.json` and `.claude.json`; Arm B: `cfg/servers.json`, `cfg/policy.toml` |
-| `launch_cell.py exec` | `tm`: a copy of the cell's two tm config files under the home tm resolves for the launch environment (with `TRUSTY_SANDBOX=1`, `<sandbox>/home`, replaced by each `tm` cell of the row); `out/start.stamp`, `out/runner.json` and `out/runner.err` (step 0: `out/s0.json`, `out/s0.err`), `out/run.json` (exit code, start, end, wall seconds, `sk-or-` counts and entries not read, before and after, `after_scan`) |
+| `launch_cell.py exec` | `tm`: a copy of the cell's two tm config files under the home tm resolves for the launch environment (with `TRUSTY_SANDBOX=1`, `<sandbox>/home`, replaced by each `tm` cell of the row); `out/claude-shim/claude` and `out/claude-launch.jsonl` (fact 6); `out/start.stamp`, `out/runner.json` and `out/runner.err` (step 0: `out/s0.json`, `out/s0.err`), `out/run.json` (exit code, start, end, wall seconds, `sk-or-` counts and entries not read, before and after, `after_scan`) |
 | the runner | `capture/` (Claude Code body capture or the Trusty Code transcript), `metrics/tool-proxy-<cell id>.jsonl` (Arm B) |
 | `diff_proof.py` | `--out` file |
 | `collect.py` | TSV, one row per cell; close cells and invalid rows on stderr |
 
-Exit codes: 0 done; 1 an I/O failure, or `collect.py` with an invalid row; 2 a bad argument (nothing written) or a re-run of a cell; 3 `exec` on a gap cell; 4 the `sk-or-` count rose (`exec` or `final-scan`). A runner exit code is passed through.
+Exit codes: 0 done; 1 an I/O failure, or `collect.py` with an invalid row; 2 a bad argument (nothing written) or a re-run of a cell; 3 `exec` on a gap cell; 4 the `sk-or-` count rose (`exec` or `final-scan`); 5 fact 6 not measured or wrong (`cfgdir`). A runner exit code is passed through.
 
 The `sk-or-` scan reads every regular file under the cell directory (step 0: the run root) and, for a `tm` cell, under the home tm resolves (`<sandbox>/home`; in step 0 it lies under the run root and is counted once). `exec` creates that home before its first scan, so a missing or unreadable one fails every scan with code 1. The `tm` cells of a row share the home: a key left there by a later cell also fails the final scan of an earlier one. A finding prints the count and which of the two directories holds it, never the value. `<sandbox>/data` is read in step 0 only. It skips only sockets, FIFOs and devices. The before and after scans run beside live daemons, so an entry that is gone at the read (ENOENT, a dangling symlink included) counts as `vanished`. Each skipped or vanished entry is counted and printed with its kind and path, never its content. Any other read error fails with code 1, an unreadable directory included. A symlink to a file is read; a symlink to a directory is not followed.
 

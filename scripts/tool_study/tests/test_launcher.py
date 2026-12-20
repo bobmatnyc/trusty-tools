@@ -672,6 +672,77 @@ class CaptureEnvTests(Base):
         self.assertEqual(list(self.root.iterdir()), [])
 
 
+class ClaudeLaunchTests(Base):
+    """#13697: F6 (the config dir tm gives claude) is read from the cell's own launch record, never another cell's."""
+
+    # Like tm prompt: a non-print probe, then one print-mode run, each a `claude` found on PATH.
+    TM = (
+        "import subprocess\nfrom pathlib import Path\n"
+        "home = Path(os.environ['TRUSTY_DATA_DIR_OVERRIDE']).parent / 'home'\n"
+        "env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(home / '.trusty-tools/trusty-mpm/claude-config')}\n"
+        "if LAUNCH:\n"
+        "    subprocess.run(['claude', '--version'], env=env, check=True)\n"
+        "    subprocess.run(['claude', '-p', '--output-format', 'stream-json'], env=env, check=True)\n"
+        "print('{}')\n"
+    )
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.stub_tm(True)
+        claude = self.bin / "claude"
+        claude.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        claude.chmod(0o755)
+        self.other = self.tmp / "r2"  # a row run root: its tm cell shares nothing with step 0's root
+        self.other.mkdir()
+
+    def stub_tm(self, launch: bool) -> None:
+        tm = self.bin / "tm"
+        tm.write_text(f"#!{sys.executable}\nimport json, os\nLAUNCH = {launch}\n{self.TM}")
+        tm.chmod(0o755)
+
+    def run_step0(self) -> None:
+        self.assertEqual(run_main(["step0", *self.common()])[0], 0)
+        rc, _o, err = run_main(["exec", str(self.root)])
+        self.assertEqual(rc, 0, err)
+
+    def run_tm_cell(self) -> Path:
+        args = self.common()
+        args[args.index(str(self.root))] = str(self.other)
+        self.assertEqual(run_main(["cell", "--runner", "tm", "--arm", "b", "--workflow", "w1", *args])[0], 0)
+        rc, _o, err = run_main(["exec", str(self.other / "tmw1b")])
+        self.assertEqual(rc, 0, err)
+        return self.other / "tmw1b"
+
+    def test_step0_f6_is_read_from_its_own_launch(self) -> None:
+        self.run_step0()
+        rc, out, err = run_main(["cfgdir", str(self.root)])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out.strip(), f"F6 CLAUDE_CONFIG_DIR={self.root}/sb/home/{sc.TM_CONFIG_UNDER_HOME} launches=1")
+        recs = [json.loads(x) for x in (self.root / "out/claude-launch.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["cell"], r["print_mode"]) for r in recs], [("s0", False), ("s0", True)])
+        ran = [json.loads(x) for x in (self.root / "out/s0.json").read_text().splitlines()]
+        self.assertEqual(ran[:2], [["--version"], ["-p", "--output-format", "stream-json"]])  # bin claude still ran
+
+    def test_step0_f6_fails_without_its_own_launch(self) -> None:
+        tm_cell = self.run_tm_cell()
+        self.assertEqual(run_main(["cfgdir", str(tm_cell)])[0], 0)
+        self.stub_tm(False)  # step 0's tm starts no claude, as in rehearsal 2
+        self.run_step0()
+        own = self.root / "out/claude-launch.jsonl"
+        rc, _o, err = run_main(["cfgdir", str(self.root)])
+        self.assertEqual((rc, "no claude launch recorded" in err), (5, True), err)
+        borrowed = (tm_cell / "out/claude-launch.jsonl").read_text()
+        for what, text in (
+            ("tm cell record copied", borrowed),
+            ("tm cell value under the s0 id", borrowed.replace('"tmw1b"', '"s0"')),
+            ("only a non-print probe", json.dumps({"cell": "s0", "print_mode": False, "config_dir": None}) + "\n"),
+        ):
+            with self.subTest(what):
+                own.write_text(text)
+                rc, _o, err = run_main(["cfgdir", str(self.root)])
+                self.assertEqual((rc, "FAIL F6 s0" in err), (5, True), err)
+
+
 class RunRecordTests(Base):
     """#13697: a cell whose runner may have started keeps its record and never launches again."""
 

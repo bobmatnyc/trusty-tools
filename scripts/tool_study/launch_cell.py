@@ -18,6 +18,7 @@ What:
             written to a file. A tm cell's two config files are first copied to
             the home tm resolves for that environment (`stage_tm_config`).
   `final-scan` repeats the count on a run cell once the daemons have stopped; it writes nothing.
+  `cfgdir`  reads fact F6 from the tm cell's own claude launch record (`claude_launch.py`); exit 5 when not measured.
   Every failure exits non-zero with a message on stderr; a bad argument writes nothing.
 Test: scripts/tool_study/tests/test_launcher.py (`LauncherTests`, `ExecTests`, `StageTests`, `KeyScanTests`).
 """
@@ -39,6 +40,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import claude_launch as cl  # noqa: E402
 import study_config as sc  # noqa: E402
 
 FIXTURE = HERE / "fixture"
@@ -361,6 +363,7 @@ def run_exec(cell_dir: Path) -> int:
     env.update({n: os.environ[n] for n in launch["pass_env"]})
     if launch["runner"] == "tm":
         stage_tm_config(cell_dir, env)
+        cl.install_shim(cell_dir, launch, env)  # #13697: F6 is read from this cell's own claude launch record
     before, not_read_before = _report_scan("before", cell_dir, launch)
     (cell_dir / "out/start.stamp").write_text("", encoding="utf-8")
     start = time.time()
@@ -414,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
     fx = sub.add_parser("fixture")
     fx.add_argument("--run-root", required=True)
     fx.add_argument("--sandbox")
-    for name in ("exec", "final-scan"):
+    for name in ("exec", "final-scan", "cfgdir"):
         sub.add_parser(name).add_argument("cell_dir")
     args = ap.parse_args(argv)
     try:
@@ -422,6 +425,13 @@ def main(argv: list[str] | None = None) -> int:
             return run_exec(_abs(args.cell_dir, "cell_dir"))
         if args.cmd == "final-scan":
             return run_final_scan(_abs(args.cell_dir, "cell_dir"))
+        if args.cmd == "cfgdir":  # #13697: F6, from this cell's own launch record only; no record fails
+            try:
+                cfg, runs = cl.cfgdir_fact(_abs(args.cell_dir, "cell_dir"))
+            except cl.FactError as exc:
+                return fail(f"FAIL {exc}", 5)
+            print(f"F6 CLAUDE_CONFIG_DIR={cfg} launches={runs}")
+            return 0
         if args.cmd == "fixture":
             root = _abs(args.run_root, "--run-root")
             sb = _abs(args.sandbox, "--sandbox") if args.sandbox else root / "sb"
