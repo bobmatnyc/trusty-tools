@@ -301,6 +301,19 @@ fn approve_owned_root(store: &ProtectedStore, config: Option<&Path>) -> anyhow::
 }
 
 #[cfg(test)]
+mod repair_tests;
+
+/// #13766: the start check does not exist yet; its tests fail on this stub.
+#[cfg(test)]
+async fn check_at_start(
+    _socket: &Path,
+    _store: &ProtectedStore,
+    _every: Duration,
+) -> anyhow::Result<Value> {
+    Ok(json!({}))
+}
+
+#[cfg(test)]
 mod tests {
     use crate::knowledge::ProtectedStore;
     use serde_json::{Value, json};
@@ -311,19 +324,32 @@ mod tests {
 
     /// The daemon side of the fake: its config, its indexed paths, every call.
     #[derive(Default)]
-    struct Daemon {
-        listed: Option<Value>,
-        config: Value,
+    pub(super) struct Daemon {
+        pub(super) listed: Option<Value>,
+        pub(super) config: Value,
         indexed: BTreeSet<String>,
-        calls: Vec<(String, Value)>,
+        pub(super) calls: Vec<(String, Value)>,
         /// `files.remove` calls still to refuse, as a busy daemon does.
         refuse_removes: usize,
         /// A `profile_purge.error` for the `config.set` reply to carry.
         purge_error: Option<String>,
+        /// #13766: the status reply's `chunk_count`; `None` leaves it out.
+        pub(super) chunks: Option<u64>,
+        /// The status reply's `status`; `None` is `ready`.
+        pub(super) state: Option<&'static str>,
+        /// Walks run; the status reply names the last one.
+        pub(super) walks: usize,
+        /// Calls of a method still to refuse, with no effect.
+        pub(super) refuse: Option<(&'static str, usize)>,
+        /// `config.set` calls to apply and then answer with an error, as a
+        /// caller that stopped before the reply sees them.
+        pub(super) lose_set_replies: usize,
+        /// Reindexes to accept and never run, as a daemon that stopped does.
+        pub(super) drop_reindexes: usize,
     }
 
     /// A fake trusty-search that keeps `config.set` and `files.remove` effects.
-    async fn fake(
+    pub(super) async fn fake(
         root: &Path,
         daemon: Daemon,
     ) -> (crate::uds_mock::MockMemoryDaemon, Arc<Mutex<Daemon>>) {
@@ -339,6 +365,13 @@ mod tests {
                     Err(crate::uds_mock::RpcError::new(-32050, "remove_files_busy"))
                 });
             }
+            if let Some((refused, left)) = d.refuse.as_mut()
+                && *refused == method
+                && *left > 0
+            {
+                *left -= 1;
+                return Box::pin(async { Err(crate::uds_mock::RpcError::new(-32050, "refused")) });
+            }
             let reply = match method {
                 search_rpc::METHOD_INDEXES_LIST => json!({"indexes": d.listed.iter().collect::<Vec<_>>()}),
                 search_rpc::METHOD_INDEX_CREATE => {
@@ -349,6 +382,12 @@ mod tests {
                 "search.index.config.set" => {
                     for (key, value) in params["body"].as_object().unwrap() {
                         d.config[key] = value.clone();
+                    }
+                    if d.lose_set_replies > 0 {
+                        d.lose_set_replies -= 1;
+                        return Box::pin(async {
+                            Err(crate::uds_mock::RpcError::new(-32050, "reply lost"))
+                        });
                     }
                     match &d.purge_error {
                         Some(error) => json!({"persisted": true, "profile_purge": {"error": error}}),
@@ -371,7 +410,31 @@ mod tests {
                     });
                     json!({})
                 }
-                search_rpc::METHOD_INDEX_STATUS => json!({"root_path": root, "status": "ready"}),
+                search_rpc::METHOD_INDEX_REINDEX if d.drop_reindexes > 0 => {
+                    d.drop_reindexes -= 1;
+                    json!({"queued": true})
+                }
+                search_rpc::METHOD_INDEX_REINDEX => {
+                    d.walks += 1;
+                    let narrowed = d.config["include_paths"]
+                        .as_array()
+                        .is_some_and(|paths| !paths.is_empty());
+                    if !narrowed {
+                        d.chunks = Some(7);
+                    }
+                    json!({"queued": true})
+                }
+                search_rpc::METHOD_INDEX_STATUS => {
+                    let mut status =
+                        json!({"root_path": root, "status": d.state.unwrap_or("ready")});
+                    if let Some(chunks) = d.chunks {
+                        status["chunk_count"] = json!(chunks);
+                    }
+                    if d.walks > 0 {
+                        status["last_walk_started_at"] = json!(format!("walk-{}", d.walks));
+                    }
+                    status
+                }
                 _ => json!({}),
             };
             Box::pin(async move { Ok(reply) })
@@ -380,7 +443,7 @@ mod tests {
         (mock, state)
     }
 
-    fn store(root: &Path) -> ProtectedStore {
+    pub(super) fn store(root: &Path) -> ProtectedStore {
         ProtectedStore {
             root: root.to_path_buf(),
             index_id: "assistant-okg-twin".into(),

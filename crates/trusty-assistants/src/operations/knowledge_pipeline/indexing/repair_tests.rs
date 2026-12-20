@@ -1,0 +1,300 @@
+//! #13766: a stale `include_paths` is cleared, its index is filled, and an
+//! empty index over a folder with documents is reported. Every call goes to
+//! the fake daemon in `super::tests`; folders are temporary.
+
+use super::tests::{Daemon, fake, store};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use trusty_common::search_rpc;
+
+const SET: &str = "search.index.config.set";
+const TICK: Duration = Duration::from_millis(5);
+
+/// An index an older `ta` registered at `root`, narrowed to `include`.
+fn narrowed(root: &Path, include: Value) -> Daemon {
+    Daemon {
+        listed: Some(json!({"id": "assistant-okg-twin", "root_path": root})),
+        config: json!({
+            "extensions": ["md"],
+            "exclude_globs": ["_sources/**", "_state/**"],
+            "include_paths": include,
+        }),
+        chunks: Some(0),
+        ..Daemon::default()
+    }
+}
+
+/// A folder whose one document sits outside `notes/`.
+fn folder() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    write(tmp.path(), "sources/a.md", "# A\n");
+    tmp
+}
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// The params of every `method` call so far.
+fn sent(daemon: &Arc<Mutex<Daemon>>, method: &str) -> Vec<Value> {
+    let d = daemon.lock().unwrap();
+    d.calls
+        .iter()
+        .filter(|(m, _)| m == method)
+        .map(|(_, params)| params.clone())
+        .collect()
+}
+
+/// One config write clearing the list, then one reindex, and it is not forced.
+fn assert_corrected_once(daemon: &Arc<Mutex<Daemon>>) {
+    let sets = sent(daemon, SET);
+    assert_eq!(sets.len(), 1, "{sets:?}");
+    assert_eq!(sets[0]["body"], json!({"include_paths": []}));
+    let reindexes = sent(daemon, search_rpc::METHOD_INDEX_REINDEX);
+    assert_eq!(reindexes.len(), 1, "{reindexes:?}");
+    assert_ne!(reindexes[0]["body"]["force"], json!(true));
+    let d = daemon.lock().unwrap();
+    assert_eq!(d.config["include_paths"], json!([]));
+}
+
+#[tokio::test]
+async fn bind_clears_the_legacy_include_paths_and_reindexes_once() {
+    let tmp = folder();
+    let (mock, daemon) = fake(tmp.path(), narrowed(tmp.path(), json!(["notes"]))).await;
+    let store = store(tmp.path());
+    super::at(mock.socket(), &store, true).await.unwrap();
+    assert_corrected_once(&daemon);
+    // The fill the bind asked for is done, so the next start asks for nothing.
+    let started = super::check_at_start(mock.socket(), &store, TICK)
+        .await
+        .unwrap();
+    assert_eq!(started["connected"], json!(true), "{started}");
+    assert_corrected_once(&daemon);
+}
+
+#[tokio::test]
+async fn bind_with_wrong_extensions_too_never_forces_the_reindex() {
+    let tmp = folder();
+    let mut old = narrowed(tmp.path(), json!(["notes"]));
+    old.config["extensions"] = json!([]);
+    let (mock, daemon) = fake(tmp.path(), old).await;
+    super::at(mock.socket(), &store(tmp.path()), true)
+        .await
+        .unwrap();
+    let reindexes = sent(&daemon, search_rpc::METHOD_INDEX_REINDEX);
+    assert_eq!(reindexes.len(), 1, "{reindexes:?}");
+    assert_ne!(reindexes[0]["body"]["force"], json!(true));
+    let d = daemon.lock().unwrap();
+    assert_eq!(d.config["include_paths"], json!([]));
+    assert_eq!(d.config["extensions"], json!(["md"]));
+}
+
+#[tokio::test]
+async fn start_clears_the_legacy_include_paths_and_a_second_start_is_quiet() {
+    let tmp = folder();
+    let (mock, daemon) = fake(tmp.path(), narrowed(tmp.path(), json!(["notes"]))).await;
+    for _ in 0..2 {
+        let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK)
+            .await
+            .unwrap();
+        assert_eq!(started["connected"], json!(true), "{started}");
+        assert_corrected_once(&daemon);
+    }
+}
+
+#[tokio::test]
+async fn an_empty_folder_is_corrected_once_and_not_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mock, daemon) = fake(tmp.path(), narrowed(tmp.path(), json!(["notes"]))).await;
+    for _ in 0..2 {
+        daemon.lock().unwrap().chunks = Some(0);
+        let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK)
+            .await
+            .unwrap();
+        assert_eq!(started["connected"], json!(true), "{started}");
+        assert_corrected_once(&daemon);
+    }
+}
+
+/// Guards behaviour that must stay: `ta` never wrote these values.
+#[tokio::test]
+async fn any_other_include_paths_value_is_kept() {
+    for kept in [json!(["private"]), json!(["notes", "plans"]), json!([])] {
+        let tmp = folder();
+        let mut index = narrowed(tmp.path(), kept.clone());
+        index.chunks = Some(4);
+        let (mock, daemon) = fake(tmp.path(), index).await;
+        let store = store(tmp.path());
+        super::at(mock.socket(), &store, true).await.unwrap();
+        super::check_at_start(mock.socket(), &store, TICK)
+            .await
+            .unwrap();
+        assert_eq!(daemon.lock().unwrap().config["include_paths"], kept);
+        assert!(sent(&daemon, SET).is_empty());
+        assert!(sent(&daemon, search_rpc::METHOD_INDEX_REINDEX).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn start_changes_nothing_on_a_foreign_root() {
+    let (tmp, foreign) = (folder(), folder());
+    let (mock, daemon) = fake(tmp.path(), narrowed(foreign.path(), json!(["notes"]))).await;
+    let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK).await;
+    assert!(started.is_err(), "{started:?}");
+    let calls = daemon.lock().unwrap().calls.clone();
+    assert!(
+        calls
+            .iter()
+            .all(|(method, _)| method == search_rpc::METHOD_INDEXES_LIST),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn start_never_creates_an_unregistered_index() {
+    let tmp = folder();
+    let (mock, daemon) = fake(tmp.path(), Daemon::default()).await;
+    let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK)
+        .await
+        .unwrap();
+    assert_eq!(started["connected"], json!(false), "{started}");
+    assert!(sent(&daemon, search_rpc::METHOD_INDEX_CREATE).is_empty());
+}
+
+/// Why: `include_paths` already reads cleared after the first start, so only
+/// the pending mark can say that the index was never filled.
+/// What: the first start ends after the write in three ways, with an empty
+/// index and with one holding three chunks of `notes/`; the second start asks
+/// for the reindex without a second write, and the third asks for nothing.
+#[tokio::test]
+async fn an_interrupted_correction_is_filled_by_a_later_start() {
+    type Break = fn(&mut Daemon);
+    let breaks: [(&str, Break); 3] = [
+        ("stopped after the write", |d| d.lose_set_replies = 1),
+        ("reindex refused", |d| {
+            d.refuse = Some((search_rpc::METHOD_INDEX_REINDEX, 1));
+        }),
+        ("reindex never ran", |d| d.drop_reindexes = 1),
+    ];
+    for (name, interrupt) in breaks {
+        for held in [0, 3] {
+            let tmp = folder();
+            let mut index = narrowed(tmp.path(), json!(["notes"]));
+            index.chunks = Some(held);
+            interrupt(&mut index);
+            let (mock, daemon) = fake(tmp.path(), index).await;
+            let store = store(tmp.path());
+            let _ = super::check_at_start(mock.socket(), &store, TICK).await;
+            assert_eq!(daemon.lock().unwrap().chunks, Some(held), "{name}");
+            super::check_at_start(mock.socket(), &store, TICK)
+                .await
+                .unwrap();
+            assert_eq!(daemon.lock().unwrap().chunks, Some(7), "{name}, {held}");
+            assert_eq!(sent(&daemon, SET).len(), 1, "{name}");
+            let asked = sent(&daemon, search_rpc::METHOD_INDEX_REINDEX).len();
+            super::check_at_start(mock.socket(), &store, TICK)
+                .await
+                .unwrap();
+            let after = sent(&daemon, search_rpc::METHOD_INDEX_REINDEX).len();
+            assert_eq!(after, asked, "{name}: a filled index is left alone");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_config_write_asks_for_no_reindex_and_is_retried() {
+    let tmp = folder();
+    let mut index = narrowed(tmp.path(), json!(["notes"]));
+    index.refuse = Some((SET, 1));
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    let store = store(tmp.path());
+    let first = super::check_at_start(mock.socket(), &store, TICK).await;
+    assert!(first.is_err(), "{first:?}");
+    assert!(sent(&daemon, search_rpc::METHOD_INDEX_REINDEX).is_empty());
+    super::check_at_start(mock.socket(), &store, TICK)
+        .await
+        .unwrap();
+    let d = daemon.lock().unwrap();
+    assert_eq!(d.config["include_paths"], json!([]));
+    assert_eq!(d.chunks, Some(7));
+}
+
+#[tokio::test]
+async fn start_with_no_search_daemon_is_an_error_not_a_hang() {
+    let tmp = folder();
+    let socket = tmp.path().join("absent.sock");
+    let started = super::check_at_start(&socket, &store(tmp.path()), TICK).await;
+    assert!(started.is_err(), "{started:?}");
+}
+
+/// A status read (`create` off) of an index in `state` with `chunks`.
+async fn observed(root: &Path, include: Value, state: &'static str, chunks: u64) -> Value {
+    let mut index = narrowed(root, include);
+    (index.state, index.chunks) = (Some(state), Some(chunks));
+    let (mock, _daemon) = fake(root, index).await;
+    super::at(mock.socket(), &store(root), false).await.unwrap()
+}
+
+#[tokio::test]
+async fn an_empty_index_over_documents_is_not_connected_and_says_why() {
+    let tmp = folder();
+    for include in [json!([]), json!(["notes"])] {
+        let seen = observed(tmp.path(), include, "ready", 0).await;
+        assert_eq!(seen["connected"], json!(false), "{seen}");
+        let reason = seen["reason"].as_str().unwrap();
+        assert!(reason.contains("holds no documents"), "{reason}");
+    }
+}
+
+/// Guards what must not be reported as an empty index.
+#[tokio::test]
+async fn an_index_with_nothing_missing_is_not_reported_empty() {
+    let tmp = folder();
+    let seen = observed(tmp.path(), json!([]), "ready", 3).await;
+    assert_eq!(seen["connected"], json!(true), "{seen}");
+    let seen = observed(tmp.path(), json!([]), "indexing", 0).await;
+    assert!(
+        !seen["reason"].as_str().unwrap().contains("no documents"),
+        "{seen}"
+    );
+    // The allowlist a user set admits none of the folder's files.
+    let seen = observed(tmp.path(), json!(["private"]), "ready", 0).await;
+    assert_eq!(seen["connected"], json!(true), "{seen}");
+
+    // Files the index never admits: bookkeeping, pruned, ignored, blank, not Markdown.
+    let tmp = tempfile::tempdir().unwrap();
+    let seen = observed(tmp.path(), json!([]), "ready", 0).await;
+    assert_eq!(seen["connected"], json!(true), "{seen}");
+    for (rel, text) in [
+        ("_sources/ledger.md", "x"),
+        ("nested/_state/log.md", "x"),
+        ("node_modules/a/readme.md", "x"),
+        (".gitignore", "drafts/\n"),
+        ("drafts/a.md", "x"),
+        ("blank.md", ""),
+        ("a.txt", "x"),
+    ] {
+        write(tmp.path(), rel, text);
+    }
+    let seen = observed(tmp.path(), json!([]), "ready", 0).await;
+    assert_eq!(seen["connected"], json!(true), "{seen}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_folder_is_not_taken_for_an_empty_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = folder();
+    let locked = tmp.path().join("sources");
+    let mode = |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    let seen = observed(tmp.path(), json!([]), "ready", 0).await;
+    mode(0o755);
+    assert_eq!(seen["connected"], json!(false), "{seen}");
+    let reason = seen["reason"].as_str().unwrap();
+    assert!(reason.contains("could not be read"), "{reason}");
+}
