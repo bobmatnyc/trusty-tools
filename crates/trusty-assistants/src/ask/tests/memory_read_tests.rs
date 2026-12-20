@@ -998,3 +998,92 @@ async fn a_wrapped_list_without_the_daemon_echo_shows_no_memory() {
         assert_logged(&log, &needed);
     }
 }
+
+/// The three reads #13892 holds to the approved palace id.
+const HELD_BY_ID: &[&str] = &["memory_list", "kg_query", "kg_list_subjects"];
+
+/// A trusty-memory read that records the arguments of every call.
+struct Recorder {
+    name: String,
+    calls: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+#[async_trait::async_trait]
+impl trusty_code::tools::ToolExecutor for Recorder {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": { "name": self.name, "parameters": { "type": "object" } },
+        })
+    }
+
+    async fn execute(&self, args: Value) -> trusty_code::tools::ToolResult {
+        self.calls.lock().expect("calls").push(args);
+        trusty_code::tools::ToolResult::ok(r#"{"drawers":[],"hide_retired":true}"#)
+    }
+}
+
+/// Call `tool` once with `args` through [`crate::ask::memory_read::wrap`],
+/// with the sharing check having approved name `a-notes` as reaching id
+/// `a-real` (an alias); whether the call failed, and the args forwarded.
+async fn held_read(tool: &str, args: Value) -> (bool, Vec<Value>) {
+    let name = composed_name(MEMORY, tool);
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut scratch = trusty_code::tools::ToolRegistry::new();
+    scratch.register(Arc::new(Recorder {
+        name: name.clone(),
+        calls: Arc::clone(&calls),
+    }));
+    let own = crate::ask::memory_read::OwnPalace {
+        name: "a-notes".into(),
+        reached: "a-real".into(),
+    };
+    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, vec![name], Ok(own));
+    assert_eq!(wrapped.len(), 1, "{tool}");
+    let result = wrapped[0].execute(args).await;
+    let forwarded = calls.lock().expect("calls").clone();
+    (result.is_error(), forwarded)
+}
+
+/// Why: #13892 — a read naming another palace, here the one the alias was
+/// re-pointed at, is refused before the call; nothing reaches the server.
+#[tokio::test]
+async fn a_list_or_kg_read_naming_another_palace_is_refused() {
+    for tool in HELD_BY_ID {
+        for other in ["b-notes", "home-b"] {
+            let (failed, forwarded) = held_read(tool, json!({ "palace": other })).await;
+            assert!(failed, "{tool} {other}");
+            assert!(forwarded.is_empty(), "{tool} {other}: {forwarded:?}");
+        }
+    }
+}
+
+/// Why: #13892 — a read naming no palace reaches the approved id, never the
+/// name, which an operator can re-point at another palace mid-turn.
+#[tokio::test]
+async fn a_list_or_kg_read_naming_no_palace_reaches_the_approved_id() {
+    for tool in HELD_BY_ID {
+        let (failed, forwarded) = held_read(tool, json!({})).await;
+        assert!(!failed, "{tool}");
+        assert_eq!(forwarded.len(), 1, "{tool}");
+        assert_eq!(forwarded[0]["palace"], json!("a-real"), "{tool}");
+    }
+}
+
+/// Why: #13892 — a read naming the approved palace, by its name or by the id
+/// it reached, still works, and is sent as the approved id.
+#[tokio::test]
+async fn a_list_or_kg_read_naming_the_approved_palace_reaches_the_approved_id() {
+    for tool in HELD_BY_ID {
+        for own in ["a-notes", "a-real"] {
+            let (failed, forwarded) = held_read(tool, json!({ "palace": own })).await;
+            assert!(!failed, "{tool} {own}");
+            assert_eq!(forwarded.len(), 1, "{tool} {own}");
+            assert_eq!(forwarded[0]["palace"], json!("a-real"), "{tool} {own}");
+        }
+    }
+}
