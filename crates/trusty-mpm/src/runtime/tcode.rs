@@ -65,6 +65,8 @@ pub struct TcodeAdapter {
     tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>,
     /// #13775: the `tcode` to launch in micro mode; `None` is the normal launch.
     micro: Option<PathBuf>,
+    /// #13775: the micro-mode probe's verdict, when it ran before `spawn`.
+    probed: Option<Result<(), String>>,
 }
 
 impl TcodeAdapter {
@@ -75,7 +77,11 @@ impl TcodeAdapter {
     /// What: stores the driver reference.
     /// Test: used in every `TcodeAdapter` test.
     pub fn new(tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>) -> Self {
-        Self { tmux, micro: None }
+        Self {
+            tmux,
+            micro: None,
+            probed: None,
+        }
     }
 
     /// The `tcode-micro` runtime: the same launch with `--mode micro` (#13775).
@@ -84,8 +90,45 @@ impl TcodeAdapter {
     /// one that runs, whatever PATH the pane has.
     /// Test: `only_the_micro_runtime_appends_the_mode_flag`.
     pub fn new_micro(tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>) -> Self {
-        let micro = Some(which::which(TCODE_BINARY).unwrap_or_else(|_| TCODE_BINARY.into()));
-        Self { tmux, micro }
+        Self {
+            tmux,
+            micro: Some(micro_binary()),
+            probed: None,
+        }
+    }
+
+    /// [`Self::new_micro`] with the micro-mode probe already run (#13775).
+    ///
+    /// Why: the probe waits up to [`HELP_BUDGET`] on a child process, and the
+    /// daemon launches from async routes through the sync `spawn`.
+    /// What: see [`Self::micro_probed_at`].
+    /// Test: `the_micro_probe_runs_off_the_async_worker`.
+    pub async fn new_micro_probed(tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>) -> Self {
+        Self::micro_probed_at(tmux, micro_binary()).await
+    }
+
+    /// A micro adapter for `binary` whose probe ran on tokio's blocking pool.
+    ///
+    /// What: stores the verdict, so `spawn` sends or refuses without probing.
+    /// A probe task that panics or is cancelled is a refusal.
+    /// Test: `the_micro_probe_runs_off_the_async_worker`.
+    async fn micro_probed_at(
+        tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>,
+        binary: PathBuf,
+    ) -> Self {
+        let probe = binary.clone();
+        let verdict = tokio::task::spawn_blocking(move || micro_mode_verdict(&probe, HELP_BUDGET))
+            .await
+            .unwrap_or_else(|e| {
+                Err(format!(
+                    "tcode-micro refused: the micro-mode probe did not finish: {e}"
+                ))
+            });
+        Self {
+            tmux,
+            micro: Some(binary),
+            probed: Some(verdict),
+        }
     }
 
     /// Return `true` if the `tcode` binary can be found on `PATH`.
@@ -137,7 +180,11 @@ impl TcodeAdapter {
         let command = match &self.micro {
             None => build_spawn_command(cwd, task, session_id),
             Some(binary) => {
-                require_micro_mode(binary, HELP_BUDGET)?;
+                // #13775: a verdict from `micro_probed_at` replaces the probe.
+                match &self.probed {
+                    Some(verdict) => verdict.clone().map_err(RuntimeError::Spawn)?,
+                    None => require_micro_mode(binary, HELP_BUDGET)?,
+                }
                 let binary = shell_single_quote(&binary.to_string_lossy());
                 launch_line(&binary, cwd, task, session_id) + MICRO_MODE_FLAG
             }
@@ -190,14 +237,28 @@ fn build_spawn_command(cwd: &Path, task: &str, session_id: &str) -> String {
     launch_line(TCODE_BINARY, cwd, task, session_id)
 }
 
+/// The `tcode` a micro launch names: the one on PATH, else the bare name.
+fn micro_binary() -> PathBuf {
+    which::which(TCODE_BINARY).unwrap_or_else(|_| TCODE_BINARY.into())
+}
+
 /// Refuse a `tcode` whose `run-task --help` does not list `micro` (#13775).
 ///
 /// Why: a `tcode` without micro mode runs its normal mode on `--mode micro`
 /// and reports no error.
-/// What: `--help` ends before any daemon or model call. A probe that cannot
-/// run, fails or outlives `budget` is a refusal too.
+/// What: [`micro_mode_verdict`] as a [`RuntimeError::Spawn`].
 /// Test: `a_tcode_without_micro_mode_is_never_launched`.
 fn require_micro_mode(binary: &Path, budget: Duration) -> Result<(), RuntimeError> {
+    micro_mode_verdict(binary, budget).map_err(RuntimeError::Spawn)
+}
+
+/// `Ok` when `binary run-task --help` lists `micro`, else the refusal text.
+///
+/// What: `--help` ends before any daemon or model call. A probe that cannot
+/// run, fails or outlives `budget` is a refusal too. It blocks for up to
+/// `budget`.
+/// Test: `a_tcode_without_micro_mode_is_never_launched`.
+fn micro_mode_verdict(binary: &Path, budget: Duration) -> Result<(), String> {
     let mut help = Command::new(binary);
     help.args(["run-task", "--help"]).stdin(Stdio::null());
     let why = match run_bounded(help, budget) {
@@ -211,10 +272,10 @@ fn require_micro_mode(binary: &Path, budget: Duration) -> Result<(), RuntimeErro
         }
         Err(e) => e.to_string(),
     };
-    Err(RuntimeError::Spawn(format!(
+    Err(format!(
         "tcode-micro refused: `{} run-task --help` {why}; install a tcode with micro mode",
         binary.display()
-    )))
+    ))
 }
 
 /// The launch line of [`build_spawn_command`], with `binary` as a shell word.
@@ -308,7 +369,11 @@ mod tests {
 
     fn micro_adapter(tmux: &Arc<FakeTmux>, binary: PathBuf) -> TcodeAdapter {
         let (tmux, micro) = (tmux.clone(), Some(binary));
-        TcodeAdapter { tmux, micro }
+        TcodeAdapter {
+            tmux,
+            micro,
+            probed: None,
+        }
     }
 
     /// #13775: literal launch lines, so neither runtime's can drift.
@@ -362,6 +427,52 @@ mod tests {
         let hung = fake_tcode(&dir, "echo micro; exec sleep 30");
         assert!(require_micro_mode(&hung, Duration::from_millis(200)).is_err());
         assert!(fake.sends.lock().expect("send log mutex").is_empty());
+    }
+
+    /// #13775: the probe runs on the blocking pool, so this single-threaded
+    /// runtime keeps ticking through a slow `--help`; the send that follows does
+    /// not probe again, and a refusal found there still sends nothing.
+    #[tokio::test]
+    async fn the_micro_probe_runs_off_the_async_worker() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fake = FakeTmux::new();
+        let binary = fake_tcode(&dir, "sleep 1; echo micro");
+        let ticks = std::sync::atomic::AtomicUsize::new(0);
+        let ticker = async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        };
+        let adapter = tokio::select! {
+            adapter = TcodeAdapter::micro_probed_at(fake.clone(), binary) => adapter,
+            _ = ticker => unreachable!("the ticker never ends"),
+        };
+        let ticked = ticks.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(ticked >= 10, "the worker was blocked: {ticked} ticks");
+
+        let started = std::time::Instant::now();
+        adapter
+            .send_spawn_command("t", dir.path(), "task", TEST_SESSION_ID)
+            .expect("launch");
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "probed again"
+        );
+        assert!(
+            fake.sends.lock().expect("send log")[0]
+                .1
+                .ends_with(" --mode micro")
+        );
+
+        let old = fake_tcode(&dir, "echo '`daily-driver` or `parity`'");
+        let err = TcodeAdapter::micro_probed_at(fake.clone(), old)
+            .await
+            .send_spawn_command("t", dir.path(), "task", TEST_SESSION_ID)
+            .expect_err("must refuse")
+            .to_string();
+        assert!(err.contains("does not list micro"), "{err}");
+        assert_eq!(fake.sends.lock().expect("send log").len(), 1);
     }
 
     #[test]

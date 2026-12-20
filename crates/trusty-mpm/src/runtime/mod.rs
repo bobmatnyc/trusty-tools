@@ -329,6 +329,26 @@ pub fn build_record_adapter(
     }
 }
 
+/// [`build_record_adapter`] for a daemon launch from an async route (#13775).
+///
+/// Why: a `tcode-micro` launch first probes `tcode run-task --help`, which can
+/// take up to ten seconds, and `RuntimeAdapter::spawn` is sync.
+/// What: for `tcode-micro`, [`TcodeAdapter::new_micro_probed`], whose probe
+/// runs on tokio's blocking pool; every other runtime is
+/// [`build_record_adapter`] unchanged.
+/// Test: `the_micro_probe_runs_off_the_async_worker`,
+/// `a_micro_request_starts_a_new_session_beside_any_live_session`.
+pub async fn build_launch_adapter(
+    record: &crate::session_manager::SessionRecord,
+    tmux: Arc<dyn ManagedTmuxDriver + Send + Sync>,
+    framework_root: &std::path::Path,
+) -> Box<dyn RuntimeAdapter> {
+    match record.runtime {
+        RuntimeKind::TcodeMicro => Box::new(TcodeAdapter::new_micro_probed(tmux).await),
+        _ => build_record_adapter(record, tmux, framework_root),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::test_helpers::FakeTmux;
