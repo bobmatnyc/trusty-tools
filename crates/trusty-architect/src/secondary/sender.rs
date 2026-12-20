@@ -5,19 +5,23 @@
 //! owner's.
 //! What: three traces of a guarded turn. [`recorded`]: the guard's
 //! `pending.json` (staged, read when the prompt arrives) or `current.json`
-//! (live, read at Stop) is there, or cannot be ruled out. [`marks`]: a
+//! (live, read at Stop) is there, or cannot be ruled out; [`staged_for`] says
+//! whether a staged request is for this prompt (#13879). [`marks`]: a
 //! transcript line is a prompt hook's context that says so. [`Guarded`]: the
 //! prompt lines of a transcript such a context belongs to. A trace that is
 //! malformed or unreadable counts: the sender is then not the owner.
-//! Test: `tests/secondary_not_owner.rs`.
+//! Test: `tests/secondary_not_owner.rs`, `tests/secondary_staged_match.rs`.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use super::fsio::{decode, read_text};
 use crate::hooks::pending_dedupe::SECONDARY_USER;
-use crate::pystr::lstrip;
+use crate::pyjson_load::{PyValue, loads};
+use crate::pystr::{collapse_space, lstrip};
+use crate::pyval::get;
 use crate::self_ctx::truthy;
 
 /// The guard's file for a request staged for the next prompt.
@@ -70,10 +74,74 @@ pub(crate) fn users_dir(var: Option<&str>, checkout: Option<&Path>) -> Option<Pa
 /// Test: `a_guarded_prompt_gives_no_owner_signal_and_acks_nothing`,
 /// `either_trace_of_a_guarded_request_is_enough_at_stop`.
 pub(crate) fn recorded(file: &str, checkout: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
-    let var = env("SECONDARY_USERS_DIR").filter(|v| !v.is_empty());
-    users_dir(var.as_deref(), Some(checkout)).is_none_or(|d| {
+    dir_of(checkout, env).is_none_or(|d| {
         !matches!(std::fs::symlink_metadata(d.join(file)), Err(e) if e.kind() == ErrorKind::NotFound)
     })
+}
+
+fn dir_of(checkout: &Path, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let var = env("SECONDARY_USERS_DIR").filter(|v| !v.is_empty());
+    users_dir(var.as_deref(), Some(checkout))
+}
+
+/// The prompt text of a hook's stdin; `None` when it holds none.
+pub(crate) fn prompt_of(stdin: &[u8]) -> Option<String> {
+    match get(&loads(&decode(stdin).ok()?).ok()?, "prompt") {
+        Some(PyValue::Str(p)) => Some(p.clone()),
+        _ => None,
+    }
+}
+
+/// Whether the hook's prompt is the staged request's, or that cannot be ruled
+/// out: [`recorded`] for [`STAGED`], then [`staged_for`].
+pub(crate) fn staged_here(
+    stdin: &[u8],
+    checkout: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    recorded(STAGED, checkout, env)
+        && dir_of(checkout, env)
+            .is_none_or(|d| staged_for(&d.join(STAGED), prompt_of(stdin).as_deref()))
+}
+
+/// Why: #13879: the prompt that came first took the request, whoever sent it.
+/// Both prompt hooks ask here, so they agree on whose prompt it is.
+/// What: `false` only when the request in `pending` is for another prompt: a
+/// complete record as `begin` writes it, and a prompt that is neither its
+/// text (whitespace runs read as one space) nor marked as a secondary
+/// user's. Anything unreadable, malformed or missing is `true`. A request has
+/// no age limit: it holds back nothing but a prompt with its own text.
+/// Test: `an_owner_prompt_before_the_staged_one_is_the_owners`,
+/// `the_staged_prompt_is_guarded_whatever_came_first`,
+/// `an_undeterminable_match_is_never_the_owners`.
+pub(crate) fn staged_for(pending: &Path, prompt: Option<&str>) -> bool {
+    let Some(prompt) = prompt else {
+        return true;
+    };
+    let text = read_text(pending)
+        .ok()
+        .and_then(|t| loads(&t).ok())
+        .and_then(|doc| request_text(&doc));
+    text.is_none_or(|t| marked(prompt) || t == collapse_space(prompt))
+}
+
+/// The collapsed text of a record as `begin` writes it; `None` for any other.
+fn request_text(doc: &PyValue) -> Option<String> {
+    let field = |k: &str| match get(doc, k) {
+        Some(PyValue::Str(v)) => Some(v.as_str()),
+        _ => None,
+    };
+    for k in ["request_id", "user", "channel", "space"] {
+        field(k)?;
+    }
+    let received = field("received")?;
+    let shape = "dddd-dd-ddTdd:dd:ddZ";
+    let stamp = received.len() == shape.len()
+        && received.bytes().zip(shape.bytes()).all(|(b, s)| match s {
+            b'd' => b.is_ascii_digit(),
+            _ => b == s,
+        });
+    Some(collapse_space(field("text")?)).filter(|t| stamp && !t.is_empty())
 }
 
 /// Whether `text` starts, after whitespace, with the secondary user's marker.

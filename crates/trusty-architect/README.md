@@ -188,6 +188,9 @@ echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
 `pre-tool` allows at once when `current.json` is absent, and otherwise denies
 on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
 from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
+`begin` stages one request in `pending.json`. It waits, with no age limit, for a
+prompt whose text is the staged text, so a sender must submit that text as it is;
+any other prompt is handled as its own. A second `begin` exits 1 until then.
 `tests/secondary_parity.rs` replays the Python goldens;
 `tests/secondary_fail_closed.rs` covers each write failing.
 

@@ -282,7 +282,7 @@ pub fn run_within(
         Cmd::None => return outcome(String::new(), String::new(), 0),
     };
     if index == 1 {
-        return prompt(opts);
+        return prompt(stdin, opts);
     }
     let Some(d) = users_dir(opts) else {
         if index == 2 {
@@ -348,8 +348,9 @@ fn reply(d: &Path, user: &str, stdin: ReadStdin<'_>, opts: &Options) -> Outcome 
     }
 }
 
-fn prompt(opts: &Options) -> Outcome {
-    // The prompt text is read but unused by `on_prompt`; a prompt hook never blocks.
+fn prompt(stdin: ReadStdin<'_>, opts: &Options) -> Outcome {
+    // #13879: unreadable stdin is no prompt text; a prompt hook never blocks.
+    let text = stdin().ok().and_then(|b| sender::prompt_of(&b));
     let Some(d) = users_dir(opts) else {
         return outcome(
             String::new(),
@@ -357,7 +358,7 @@ fn prompt(opts: &Options) -> Outcome {
             0,
         );
     };
-    match now(opts).and_then(|t| on_prompt(&d, t)) {
+    match now(opts).and_then(|t| on_prompt(&d, text.as_deref(), t)) {
         Ok(ctx) if ctx.is_empty() => outcome(String::new(), String::new(), 0),
         Ok(ctx) => outcome(
             hook_json("UserPromptSubmit", "additionalContext", &ctx),
