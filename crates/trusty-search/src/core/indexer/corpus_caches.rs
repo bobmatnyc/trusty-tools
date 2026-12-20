@@ -42,9 +42,10 @@ impl CodeIndexer {
     /// Why: attach and cache change are one step under the caller's write
     /// guard, so no put sees the live corpus beside the staged run's chunk map.
     /// What: attaches through [`Self::set_corpus_store`], replaces the caches
-    /// with empty ones marked evicted, and starts the reload from `corpus`.
-    /// Until it commits, `file_chunk_ids` reads redb and a query answers as
-    /// after an idle eviction. Must run inside a tokio runtime.
+    /// with empty ones marked evicted. The next reader starts the reload; until
+    /// it commits, `file_chunk_ids` reads redb and a query answers as after an
+    /// idle eviction. Nothing reloads here: a reload holds the corpus file
+    /// open, and a batch removal answers busy while one runs.
     /// Test: `a_retry_after_a_rollback_drops_old_chunks_of_changed_and_deleted_files`,
     /// `a_put_at_the_end_of_a_rollback_is_kept_and_replaces_the_old_chunks`.
     pub(crate) fn reattach_after_rollback(
@@ -52,9 +53,7 @@ impl CodeIndexer {
         corpus: Arc<CorpusStore>,
     ) -> RetiredCorpusCaches {
         self.set_corpus_store(corpus);
-        let retired = self.replace_corpus_caches(true);
-        let _ = self.begin_corpus_rehydrate();
-        retired
+        self.replace_corpus_caches(true)
     }
 
     /// Replace every cache built from the corpus, and the reload state, with
