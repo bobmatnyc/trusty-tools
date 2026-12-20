@@ -327,12 +327,12 @@ mod tests {
     pub(super) struct Daemon {
         pub(super) listed: Option<Value>,
         pub(super) config: Value,
-        indexed: BTreeSet<String>,
+        pub(super) indexed: BTreeSet<String>,
         pub(super) calls: Vec<(String, Value)>,
         /// `files.remove` calls still to refuse, as a busy daemon does.
-        refuse_removes: usize,
+        pub(super) refuse_removes: usize,
         /// A `profile_purge.error` for the `config.set` reply to carry.
-        purge_error: Option<String>,
+        pub(super) purge_error: Option<String>,
         /// #13766: the status reply's `chunk_count`; `None` leaves it out.
         pub(super) chunks: Option<u64>,
         /// The status reply's `status`; `None` is `ready`.
