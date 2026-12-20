@@ -1456,6 +1456,13 @@ async fn one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one() 
     const RETIRED: &str = "Favourite colour is teal";
     const FOREIGN: &str = "FOREIGN-FACT the gate code is 4471";
     let (one, two) = (policy("one"), policy("two"));
+    // #13892: the ask's list is sent only to an own palace with a store.
+    if !crate::assistants::memory_policy::alias_tests::in_isolated_child(
+        "tools::assistant_memory::m47_tests::one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one",
+        &[one.namespace.as_str()],
+    ) {
+        return;
+    }
     let rows = [
         (one.namespace.clone(), false, CURRENT),
         (one.namespace.clone(), true, RETIRED),

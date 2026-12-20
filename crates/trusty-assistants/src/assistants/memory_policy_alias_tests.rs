@@ -20,8 +20,8 @@ use trusty_common::palace_alias::{
 
 use super::{MemoryPolicy, resolve_at, state_path};
 use crate::ask::memory_read::{
-    MEMORY_SERVER, MEMORY_UNAVAILABLE, READ_FAILED, READ_REFUSED, checked_palace_in, own_palace_in,
-    wrap,
+    MEMORY_SERVER, MEMORY_UNAVAILABLE, NO_MEMORIES_YET, READ_FAILED, checked_palace_in,
+    own_palace_in, wrap,
 };
 use crate::ask::memory_write::write_palace_in;
 use crate::assistants::{
@@ -46,13 +46,38 @@ fn in_child(test: &str, env: &[(&str, &str)]) -> bool {
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
+    run_child(
+        &format!("assistants::memory_policy::alias_tests::{test}"),
+        env,
+    );
+    false
+}
+
+/// [`in_child`] for the test at crate path `path`, in any module; in the
+/// child, `palaces` exist on disk before the body runs (#13892).
+///
+/// Why: a list or knowledge-graph read is sent only to an own palace with a
+/// store on disk, so a test of what such a read sends needs one, and only an
+/// isolated data directory may hold it.
+pub(crate) fn in_isolated_child(path: &str, palaces: &[&str]) -> bool {
+    if std::env::var_os(CHILD).is_some() {
+        let registry = default_palace_registry_dir().expect("registry dir");
+        for palace in palaces {
+            create_palace(&registry, palace);
+        }
+        return true;
+    }
+    run_child(path, &[]);
+    false
+}
+
+/// Run the test at crate path `path` alone in a child process with a temp
+/// data directory and `env` on top; fail unless exactly that test passed.
+fn run_child(path: &str, env: &[(&str, &str)]) {
     let root = tempfile::tempdir().expect("tempdir");
     let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"));
     child
-        .args([
-            "--exact",
-            &format!("assistants::memory_policy::alias_tests::{test}"),
-        ])
+        .args(["--exact", path])
         .env(CHILD, root.path())
         .env("HOME", root.path())
         .env(DATA_DIR, root.path().join("data"))
@@ -67,7 +92,6 @@ fn in_child(test: &str, env: &[(&str, &str)]) -> bool {
         "{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    false
 }
 
 /// Two assistants, `home-a` and `home-b`, with no palace configured.
@@ -705,59 +729,144 @@ async fn an_answer_from_another_data_directory_returns_none_of_its_hits() {
     }
 }
 
-/// `tool`, checked while `home-a`'s palace `a-notes` has no dir and no alias,
-/// is refused before the call once `a-notes` is aliased to `b-notes`.
-async fn assert_repointed_read_refused(tool: &str) {
+/// A trusty-memory list or knowledge-graph read that, like the daemon,
+/// resolves `palace` only when called: the alias `a-notes -> b-notes` is
+/// created first, between any check before the call and the resolution.
+/// Each call records the `palace` sent; the answer holds the facts of the
+/// palace that name then reaches.
+struct RacingRead {
+    name: String,
+    registry: PathBuf,
+    /// The facts of the palace `a-notes`, when it has a store of its own.
+    own: Vec<&'static str>,
+    sent: Arc<Mutex<Vec<Value>>>,
+}
+
+#[async_trait]
+impl ToolExecutor for RacingRead {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn schema(&self) -> Value {
+        json!({ "type": "function", "function": { "name": self.name, "parameters": {} } })
+    }
+
+    async fn execute(&self, args: Value) -> ToolResult {
+        self.sent
+            .lock()
+            .expect("sent lock")
+            .push(args["palace"].clone());
+        alias(&self.registry, "a-notes", "b-notes");
+        let palace = args["palace"].as_str().unwrap_or_default();
+        let facts = match canonical_palace_id(&self.registry, palace).as_str() {
+            "b-notes" => vec![FOREIGN],
+            "a-notes" => self.own.clone(),
+            _ => Vec::new(),
+        };
+        let drawers: Vec<Value> = facts.iter().map(|f| json!({ "content": f })).collect();
+        ToolResult::ok(json!({ "drawers": drawers, "hide_retired": true }).to_string())
+    }
+}
+
+/// `tool` for `home-a`, own palace `a-notes`, checked now, over a
+/// [`RacingRead`]: its result and every `palace` the daemon was sent.
+async fn racing_read(tool: &str, own: Vec<&'static str>) -> (ToolResult, Vec<Value>) {
     let registry = default_palace_registry_dir().expect("registry dir");
     create_palace(&registry, "b-notes");
     let two = Two::new();
     configure(&two.a, "a-notes");
     configure(&two.b, "b-notes");
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let page = json!({ "drawers": [{ "content": FOREIGN }], "hide_retired": true });
-    let read = ask_reads(&two, &[tool], &page, &calls).remove(0);
-
-    alias(&registry, "a-notes", "b-notes");
-
-    assert_eq!(canonical_palace_id(&registry, "a-notes"), "b-notes");
+    let name = composed_name(MEMORY_SERVER, tool);
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let mut server = ToolRegistry::new();
+    server.register(Arc::new(RacingRead {
+        name: name.clone(),
+        registry,
+        own,
+        sent: Arc::clone(&sent),
+    }));
+    let read = wrap(&server, vec![name], checked_palace_in(&two.dirs, &two.a))
+        .1
+        .remove(0);
     let result = read.execute(json!({})).await;
-    let text = result.content();
-    assert!(result.is_error(), "{tool}: {text}");
-    assert_eq!(text, READ_REFUSED, "{tool}");
-    let calls = calls.lock().expect("calls lock");
-    assert!(calls.is_empty(), "{tool}: calls made: {calls:?}");
+    let sent = sent.lock().expect("sent lock").clone();
+    (result, sent)
 }
 
-/// Why: #13892 — before the first save the own palace has no dir, so the
-/// daemon follows an alias created after the check; a list has no hit filter.
+/// With no store for `a-notes`, `tool` never sends that name, so the alias
+/// made between the check and the resolution reaches nothing; it reads as
+/// "nothing saved yet", as a read of a palace not yet created did before.
+async fn assert_no_own_store_sends_nothing(tool: &str) {
+    let (result, sent) = racing_read(tool, Vec::new()).await;
+    let text = result.content();
+    assert!(sent.is_empty(), "{tool}: the daemon was sent {sent:?}");
+    assert!(!text.contains(FOREIGN), "{tool}: {text}");
+    assert!(!result.is_error(), "{tool}: {text}");
+    assert_eq!(text, NO_MEMORIES_YET, "{tool}");
+}
+
+/// Controls: an own palace with a store, holding a fact or empty, is still
+/// read, by its own id, and the alias made mid-call redirects nothing.
+async fn assert_own_store_is_read(tool: &str) {
+    let registry = default_palace_registry_dir().expect("registry dir");
+    for (case, own) in [("a fact", vec![OWN_FACT]), ("empty", Vec::new())] {
+        let (result, sent) = racing_read(tool, own.clone()).await;
+        let text = result.content();
+        assert_eq!(sent, [json!("a-notes")], "{tool} {case}");
+        assert!(!result.is_error(), "{tool} {case}: {text}");
+        assert!(!text.contains(FOREIGN), "{tool} {case}: {text}");
+        for fact in own {
+            assert!(text.contains(fact), "{tool} {case}: {text}");
+        }
+        std::fs::remove_file(registry.join("palace_aliases.json")).expect("drop the alias");
+    }
+}
+
+/// Why: #13892 — before the first save the own palace has no store, so the
+/// daemon resolves its name through an alias made at any time before the
+/// resolution, and a list has no hit filter.
 #[tokio::test]
-async fn a_list_after_the_own_name_is_aliased_away_is_refused() {
-    if !in_child("a_list_after_the_own_name_is_aliased_away_is_refused", &[]) {
+async fn a_list_with_no_own_store_never_sends_the_name() {
+    if !in_child("a_list_with_no_own_store_never_sends_the_name", &[]) {
         return;
     }
-    assert_repointed_read_refused("memory_list").await;
+    assert_no_own_store_sends_nothing("memory_list").await;
 }
 
 /// Why: #13892 — as for the list, for `kg_query`.
 #[tokio::test]
-async fn a_kg_query_after_the_own_name_is_aliased_away_is_refused() {
-    if !in_child(
-        "a_kg_query_after_the_own_name_is_aliased_away_is_refused",
-        &[],
-    ) {
+async fn a_kg_query_with_no_own_store_never_sends_the_name() {
+    if !in_child("a_kg_query_with_no_own_store_never_sends_the_name", &[]) {
         return;
     }
-    assert_repointed_read_refused("kg_query").await;
+    assert_no_own_store_sends_nothing("kg_query").await;
 }
 
 /// Why: #13892 — as for the list, for `kg_list_subjects`.
 #[tokio::test]
-async fn a_kg_subject_list_after_the_own_name_is_aliased_away_is_refused() {
+async fn a_kg_subject_list_with_no_own_store_never_sends_the_name() {
     if !in_child(
-        "a_kg_subject_list_after_the_own_name_is_aliased_away_is_refused",
+        "a_kg_subject_list_with_no_own_store_never_sends_the_name",
         &[],
     ) {
         return;
     }
-    assert_repointed_read_refused("kg_list_subjects").await;
+    assert_no_own_store_sends_nothing("kg_list_subjects").await;
+}
+
+/// Control for #13892: each of the three reads still reads an own palace
+/// that has a store, empty or not.
+#[tokio::test]
+async fn list_and_kg_reads_of_an_own_store_are_unchanged() {
+    if !in_child("list_and_kg_reads_of_an_own_store_are_unchanged", &[]) {
+        return;
+    }
+    create_palace(
+        &default_palace_registry_dir().expect("registry dir"),
+        "a-notes",
+    );
+    for tool in ["memory_list", "kg_query", "kg_list_subjects"] {
+        assert_own_store_is_read(tool).await;
+    }
 }
