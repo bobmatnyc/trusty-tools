@@ -4,7 +4,9 @@ Added
   - The launch is refused unless `tcode run-task --help` lists `micro`; install a `tcode` with micro mode.
   - An older `tm` (v2.0.0-rc.2) still loads the session store, and reads a `tcode-micro` session as a normal `tcode` one. With auto-resume on, it relaunches a finished micro session once, in normal mode, with the full tool set and no sandbox. Before a downgrade, turn auto-resume off or decommission the micro sessions.
   - A `tcode-micro` request is one-shot. It never reconnects to a live session, micro or not, and always starts a new one, also over MCP `session_new` and SM-STDIO, which always send `force_new: false`. A finished micro session is marked `Stopped` by the runtime reaper.
-  - A `tcode-micro` session is always ephemeral, even when the request sends `ephemeral: false`. The 24 h ephemeral reap tears a finished micro session down: its tmux session and, on a worktree launch, its worktree. A worktree that holds unsaved work is kept for an operator. `tm session decommission-ephemeral` also selects micro sessions.
+  - A `tcode-micro` session is always ephemeral, even when the request sends `ephemeral: false`. The 24 h ephemeral reap tears a finished micro session down on both launch sites. On the main checkout it ends the tmux session and leaves the checkout, also when the checkout is dirty or an active session works in it. On a worktree launch it also removes the worktree.
+  - The reap keeps a worktree micro session whose worktree holds unsaved work, for an operator.
+  - `tm session decommission-ephemeral` also selects micro sessions, and stops a micro run that is still in progress. Workspace data is still protected: it never deletes a main checkout or a worktree with unsaved work.
   - The `tcode run-task --help` probe of a micro launch runs off the daemon's async workers.
   - A `tcode-micro` session is not marked `errored` because no `claude` process is in the pane. `tm` does not observe whether it started.
   - A stopped `tcode-micro` session is never resumed automatically, because a finished run also reads as stopped. `tm session resume` still starts it.

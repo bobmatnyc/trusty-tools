@@ -67,7 +67,7 @@ impl SessionManager {
     /// `manager_create_persists_runtime` in session_manager/tests.rs;
     /// `manager_create_persists_ephemeral_flag` in session_manager/tests.rs;
     /// `a_micro_record_is_ephemeral_by_default`,
-    /// `a_finished_micro_session_is_torn_down_by_the_ephemeral_reap` (#13775).
+    /// `an_on_main_micro_record_is_reaped_beside_an_active_pm_on_a_dirty_checkout` (#13775).
     #[allow(clippy::too_many_arguments)]
     pub async fn create_with_id(
         &self,

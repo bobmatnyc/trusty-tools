@@ -363,15 +363,18 @@ pub struct SessionRecord {
     /// old sessions resume on Claude Code exactly as before.
     #[serde(flatten, with = "crate::runtime::stored")]
     pub runtime: crate::runtime::RuntimeKind,
-    /// Whether this session is EPHEMERAL — a test / throwaway session that the
-    /// bulk-teardown and age-based auto-reap paths may decommission automatically.
+    // #13775: a `tcode-micro` run is ephemeral too.
+    /// Whether this session is EPHEMERAL — a test / throwaway session, or a
+    /// one-shot `tcode-micro` run, that the bulk-teardown and age-based
+    /// auto-reap paths may decommission automatically.
     ///
     /// Why (#1508): the store was monotonically append-only and accumulated 239
     /// stale TEST sessions because there was no way to mark a session as
     /// throwaway and no bulk teardown. Tagging a session at creation lets
     /// [`SessionManager::decommission_all_ephemeral`](crate::session_manager::SessionManager::decommission_all_ephemeral) and the age-based reaper
-    /// target ONLY test sessions — REAL sessions default `false` and so are
-    /// unreachable by either automatic path (the core safety invariant).
+    /// target ONLY test sessions and `tcode-micro` runs, whose record is
+    /// always ephemeral (#13775). Other real sessions default `false` and so
+    /// are unreachable by either automatic path (the core safety invariant).
     ///
     /// `#[serde(default)]` (→ `false`) keeps the 239 legacy records — and every
     /// other pre-#1508 record — deserializable: they load as non-ephemeral, so an
