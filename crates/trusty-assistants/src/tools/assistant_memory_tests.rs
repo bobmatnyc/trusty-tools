@@ -1443,6 +1443,81 @@ fn graph_reads(
     (find("kg_query"), find("kg_list_subjects"))
 }
 
+/// Why: #13432 with #13549 — one list call must both hide the own retired
+/// drawer and return nothing of another palace, on each list path, even when
+/// the model asks to see retired drawers.
+/// What: the mock applies `palace` and `hide_retired` only as sent, and lists
+/// every palace when none is sent, so losing either scope shows a wrong row.
+/// A list naming the other palace is refused before any daemon call.
+/// Test: itself.
+#[tokio::test]
+async fn one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one() {
+    const CURRENT: &str = "Favourite colour is amber";
+    const RETIRED: &str = "Favourite colour is teal";
+    const FOREIGN: &str = "FOREIGN-FACT the gate code is 4471";
+    let (one, two) = (policy("one"), policy("two"));
+    let rows = [
+        (one.namespace.clone(), false, CURRENT),
+        (one.namespace.clone(), true, RETIRED),
+        (two.namespace.clone(), false, FOREIGN),
+    ];
+    let calls = Arc::new(Mutex::new(0_usize));
+    let seen = calls.clone();
+    let daemon = uds_mock::spawn(move |method: &str, params: Value| {
+        let (method, rows) = (method.to_string(), rows.clone());
+        *seen.lock().expect("lock") += 1;
+        Box::pin(async move {
+            if method != "memory_list" {
+                return Err(RpcError::method_not_found(&method, &[]));
+            }
+            let hide = params["hide_retired"] == json!(true);
+            let palace = params["palace"].as_str();
+            let drawers: Vec<Value> = rows
+                .iter()
+                .filter(|(own, retired, _)| {
+                    palace.is_none_or(|p| p == own.as_str()) && !(hide && *retired)
+                })
+                .map(|(_, _, text)| json!({ "content": text }))
+                .collect();
+            Ok(json!({ "drawers": drawers, "hide_retired": hide }))
+        })
+    })
+    .await;
+    let name =
+        trusty_code::mcp::composed_name(crate::ask::memory_read::MEMORY_SERVER, "memory_list");
+    let mut scratch = trusty_code::tools::ToolRegistry::new();
+    scratch.register(Arc::new(DaemonRead {
+        name: name.clone(),
+        socket: daemon.socket().to_path_buf(),
+    }));
+    let own = Ok(one.namespace.as_str().into());
+    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, vec![name], own);
+    assert_eq!(wrapped.len(), 1, "the list is wrapped");
+
+    let opt_out = json!({ "hide_retired": false });
+    let asked = wrapped[0].execute(opt_out.clone()).await;
+    let bound = run_bound(daemon.socket(), &one, "memory_list", opt_out).await;
+
+    for (path, error, text) in [
+        ("ask", asked.is_error(), asked.content()),
+        ("bound", bound.is_error(), bound.content()),
+    ] {
+        assert!(!error, "{path}: {text}");
+        assert!(text.contains(CURRENT), "{path}: {text}");
+        assert!(!text.contains(RETIRED), "{path}: {text}");
+        assert!(!text.contains(FOREIGN), "{path}: {text}");
+    }
+    assert_eq!(*calls.lock().expect("lock"), 2, "one call per list");
+
+    let foreign = json!({ "palace": two.namespace, "hide_retired": false });
+    let asked = wrapped[0].execute(foreign.clone()).await;
+    let bound = run_bound(daemon.socket(), &one, "memory_list", foreign).await;
+
+    assert!(asked.is_error(), "ask: {}", asked.content());
+    assert!(bound.is_error(), "bound: {}", bound.content());
+    assert_eq!(*calls.lock().expect("lock"), 2, "a refused list was sent");
+}
+
 /// Why: See #12453 R2 item 4 — the ask still offers `kg_query` and
 /// `kg_list_subjects`; assistant B naming A's palace or namespace on them must
 /// be refused or read only B's graph, and B's forget of A's drawer must leave
