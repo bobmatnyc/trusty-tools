@@ -220,6 +220,74 @@ async fn a_reindex_after_a_failed_run_indexes_every_file() {
     );
 }
 
+/// The files whose chunks in the attached corpus contain `text`.
+async fn files_with_text(handle: &Arc<IndexHandle>, text: &str) -> Vec<String> {
+    let corpus = handle.indexer.read().await.corpus_store().expect("corpus");
+    let chunks = corpus.load_all_chunks().expect("load chunks");
+    let mut files: Vec<String> = chunks
+        .into_iter()
+        .filter(|c| c.content.contains(text))
+        .map(|c| c.file)
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// Why: a changed file has a persisted hash that resets its cache entry, and a
+/// new file has none, so only the new file was lost.
+/// What: index `a.rs`, then change it and add 129 files; the run fails after
+/// its first batch commits. A non-forced retry must put the changed text and
+/// the new files' text in the live corpus, and drop the old text.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::parallel]
+async fn a_retry_after_a_rollback_indexes_a_new_file_and_a_changed_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let a = dir.path().join("a.rs");
+    std::fs::write(&a, "pub fn old_text_13888() {}\n").expect("a.rs");
+    let embedder = Arc::new(FaultyEmbedder {
+        inner: MockEmbedder::new(8),
+        armed: AtomicBool::new(true),
+    });
+    let handle = Arc::new(walkable_handle_with(
+        "rollback-new-and-changed-13888",
+        dir.path(),
+        embedder.clone(),
+    ));
+    reindex(&handle, false).await;
+
+    std::fs::write(&a, "pub fn changed_text_13888() {}\n").expect("a.rs");
+    write_files(dir.path(), 129);
+    let failed = Arc::new(ReindexProgress::new());
+    spawn_reindex_awaitable(handle.clone(), failed.clone(), false)
+        .await
+        .expect("reindex task");
+    assert_eq!(failed.status.load(), ReindexStatus::Failed, "test setup");
+    assert_eq!(
+        files_with_text(&handle, "old_text_13888").await,
+        vec!["a.rs"],
+        "test setup: the rollback keeps the old corpus"
+    );
+
+    embedder.armed.store(false, Ordering::Release);
+    reindex(&handle, false).await;
+    assert_eq!(
+        files_with_text(&handle, "changed_text_13888").await,
+        vec!["a.rs"],
+        "the changed file's new text is in the live corpus"
+    );
+    assert!(
+        files_with_text(&handle, "old_text_13888").await.is_empty(),
+        "the changed file's old text is gone"
+    );
+    assert_eq!(
+        files_with_text(&handle, "f000_13888").await,
+        vec!["f000.rs"],
+        "the new file's text is in the live corpus"
+    );
+}
+
 /// Why: a run whose task is dropped rolls back through its termination guard,
 /// and a put taken during that run recorded a hash for discarded chunks.
 /// What: drop a staged run that took a put, wait for the rollback, then
