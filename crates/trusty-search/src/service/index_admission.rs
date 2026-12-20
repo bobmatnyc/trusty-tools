@@ -270,19 +270,22 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
 
 /// #13873: whether `exclude_globs` drop the directory `dir`.
 ///
-/// What: tests `dir/` against the directory globs only, those ending in `/**`
-/// or `/`. A file glob (`*[0-9]*`, `**/*.db`) never counts: it can match the
-/// folder's name while its files are kept, and the prune would drop them. A
-/// folder only a file glob names stays unread, which fails closed.
+/// What: tests `dir/` against the globs ending in `/**` only. Any other glob
+/// never counts: a file glob (`*[0-9]*`, `**/*.db`) or a bare-`/` glob
+/// (`**/x.db/`) can match the folder's name while its files are kept, and the
+/// prune would drop them. A folder only such a glob names stays unread, which
+/// fails closed.
 /// Test: `a_forced_reindex_ignores_an_unreadable_excluded_subdirectory`,
 /// `a_file_name_glob_does_not_exclude_a_locked_folder`,
-/// `a_file_glob_does_not_exclude_a_locked_folder_of_the_same_name`.
+/// `a_file_glob_does_not_exclude_a_locked_folder_of_the_same_name`,
+/// `a_trailing_slash_glob_does_not_exclude_a_locked_folder`.
 fn excluded_dir(handle: &IndexHandle, dir: &Path) -> bool {
-    // #13873: no file-form match; `x.db/` is not excluded by `**/*.db`.
+    // #13873: only `/**` globs count; `x.db/` is not excluded by `**/*.db`
+    // or by `**/x.db/`, whose files the glob does not match.
     let dir_globs: Vec<String> = handle
         .exclude_globs
         .iter()
-        .filter(|g| g.ends_with("/**") || g.ends_with('/'))
+        .filter(|g| g.ends_with("/**"))
         .cloned()
         .collect();
     globs_match(
