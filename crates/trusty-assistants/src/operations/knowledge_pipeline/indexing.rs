@@ -192,7 +192,9 @@ pub(super) async fn at(
         if !body.is_empty() {
             set_config(socket, store, Value::Object(body)).await?;
         }
-        let requested = repair::resume(socket, store, corrected || unfilled).await?;
+        let owed = corrected || unfilled;
+        let (tries, every) = (repair::BIND_TRIES, Duration::from_secs(1));
+        let requested = repair::request(socket, store, owed, tries, every).await?;
         if wrong_extensions && !requested {
             // Reconcile old generated indexes to remove formerly indexed bookkeeping documents.
             call(

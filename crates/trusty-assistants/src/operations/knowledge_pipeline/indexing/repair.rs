@@ -8,7 +8,8 @@
 //! config no longer shows that the index was never filled. [`resume`] asks
 //! for one reindex, never a forced one (#13768), and [`finish`] removes the
 //! mark only once a walk begun after the correction has ended cleanly. A new
-//! index owes its first reindex the same way ([`mark_new`]). [`correct_all`] runs all of it for a daemon start (`super::at_start`).
+//! index owes its first reindex the same way ([`mark_new`]). [`correct_all`]
+//! runs all of it for a daemon start (`super::at_start`).
 //! [`empty_reason`] says why a ready index with 0 chunks is not healthy.
 //! Test: `super::repair_tests`.
 
@@ -26,6 +27,10 @@ use trusty_common::search_rpc;
 /// `walk_before` is the index's last walk when the reindex was accepted; it is
 /// absent until then.
 const MARK: &str = "_state/search-reindex-pending.json";
+
+/// Reindex requests a bind sends, one second apart, while search runs a walk
+/// of its own; a start waits for the end of that walk.
+pub(super) const BIND_TRIES: u32 = 5;
 
 /// Status reads in a row that may fail while a reindex is waited for.
 const MISSES: u32 = 12;
@@ -130,6 +135,35 @@ fn chunks(status: &Value) -> Option<u64> {
     status.get("chunk_count").and_then(Value::as_u64)
 }
 
+/// [`resume`], again while search refuses since a reindex already runs.
+///
+/// Why: a load makes search walk an index with 0 chunks by itself, with the
+/// old list, and its status does not show that walk (#4680 there).
+/// Test: `a_walk_search_started_at_the_load_is_waited_out`.
+pub(super) async fn request(
+    socket: &Path,
+    store: &ProtectedStore,
+    owed: bool,
+    tries: u32,
+    every: Duration,
+) -> anyhow::Result<bool> {
+    let mut tried = 1;
+    loop {
+        match resume(socket, store, owed).await {
+            Err(e) if tried < tries && already_running(&e) => tried += 1,
+            other => return other,
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
+/// Whether search refused a reindex because one runs; the refusal has no data.
+fn already_running(failure: &anyhow::Error) -> bool {
+    failure
+        .downcast_ref::<search_rpc::SearchRpcError>()
+        .is_some_and(|e| e.is_conflict() && e.message.starts_with("reindex_already_running"))
+}
+
 /// Ask for the reindex a pending mark owes; `true` when one was accepted.
 ///
 /// Why: the request can fail, or the process can stop, after the config was
@@ -140,11 +174,7 @@ fn chunks(status: &Value) -> Option<u64> {
 /// The mark gains `walk_before` after the daemon accepted the request: it
 /// accepts one reindex per index, so every later walk is a corrected one.
 /// Test: `an_interrupted_correction_is_filled_by_a_later_start`.
-pub(super) async fn resume(
-    socket: &Path,
-    store: &ProtectedStore,
-    corrected: bool,
-) -> anyhow::Result<bool> {
+async fn resume(socket: &Path, store: &ProtectedStore, corrected: bool) -> anyhow::Result<bool> {
     if pending(store).await?.is_none() {
         return Ok(false);
     }
@@ -193,6 +223,7 @@ async fn finish(socket: &Path, store: &ProtectedStore, status: &Value) -> anyhow
     let absent = |key: &str| status.get(key).is_none_or(Value::is_null);
     let walk = status.get("last_walk_started_at").filter(|w| w.is_string());
     let ended = state(status) == Some("ready")
+        && status.pointer("/stages/lexical/status") != Some(&json!("in_progress"))
         && absent("last_walk_error")
         && absent("promotion_deferred")
         && mark
@@ -334,8 +365,9 @@ fn bookkeeping(name: &std::ffi::OsStr) -> bool {
 /// Why: the confirmed bind was the only place that corrected an index, and an
 /// instance set up long ago never binds again.
 /// What: an unregistered index is reported and left alone, a foreign root is
-/// an error before any load or write. A parked index is loaded first. A running reindex is waited out first, since it
-/// may walk with the old list. Returns the same status value as `super::at`.
+/// an error before any load or write. A parked index is loaded, and a running
+/// reindex is waited out, since it may walk with the old list. Returns the same
+/// status value as `super::at`.
 /// Test: `start_clears_the_legacy_include_paths_and_a_second_start_is_quiet`,
 /// `start_changes_nothing_on_a_foreign_root`,
 /// `start_never_creates_an_unregistered_index`,
@@ -358,7 +390,7 @@ pub(super) async fn check_at_start(
         super::set_config(socket, store, json!({"include_paths": []})).await?;
         tracing::info!(index_id = %store.index_id, "cleared the legacy include_paths");
     }
-    if resume(socket, store, corrected).await? {
+    if request(socket, store, corrected, u32::MAX, every).await? {
         let status = settled(socket, store, every).await.map_err(Unseen)?;
         finish(socket, store, &status).await?;
     }
