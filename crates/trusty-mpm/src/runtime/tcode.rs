@@ -195,6 +195,8 @@ impl TcodeAdapter {
             task = %task,
             "spawning tcode in tmux pane"
         );
+        // #13833: the line also reports a clean finish back to the store.
+        let command = with_finish_report(&command)?;
         self.tmux
             .send_command_line(tmux_name, None, &command)
             .map_err(|e| RuntimeError::TmuxUnavailable(e.to_string()))?;
@@ -300,6 +302,32 @@ fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// Append the finish report to a `tcode` launch line (#13833).
+///
+/// Why: a finished one-shot run reads as a stopped session, and only the pane
+/// shell sees how `tcode` exited, so the line itself must tell the store.
+/// What: returns `<line>; '<tm>' __run-finished $?`, where `<tm>` is this
+/// `tm` binary's own path, so the verb runs whatever PATH the pane has. The
+/// tail costs `22 + len(<tm>)` bytes of the line's
+/// [`crate::core::tmux::MAX_PANE_COMMAND_BYTES`] budget. A binary path that
+/// cannot be read refuses the launch, as the Claude Code launch does (#8233).
+/// Test: `tcode_adapter_spawn_sends_run_task`,
+/// `the_launch_line_reports_the_finish_within_the_line_limit`.
+fn with_finish_report(line: &str) -> Result<String, RuntimeError> {
+    let tm = crate::core::spawn_disclaim::launch_wrapper_bin().ok_or_else(|| {
+        RuntimeError::Spawn(
+            "could not resolve this `tm` binary's own path, so a finished tcode run could \
+             not be recorded (#13833)"
+                .to_owned(),
+        )
+    })?;
+    Ok(format!(
+        "{line}; {} {} $?",
+        shell_single_quote(&tm),
+        crate::session_manager::run_finished::RUN_FINISHED_VERB
+    ))
+}
+
 impl RuntimeAdapter for TcodeAdapter {
     /// Launch `tcode` in the named tmux session.
     ///
@@ -397,9 +425,11 @@ mod tests {
             )
         };
         let sends = fake.sends.lock().expect("send log mutex");
-        assert_eq!(sends[0].1, line("tcode"));
+        // #13833: both lines end with the finish report.
+        let finish = |line: String| with_finish_report(&line).expect("tm path");
+        assert_eq!(sends[0].1, finish(line("tcode")));
         let micro = line(&format!("'{}'", binary.display())) + " --mode micro";
-        assert_eq!(sends[1].1, micro);
+        assert_eq!(sends[1].1, finish(micro));
         // The managed identity is published the same way for both.
         let env_sets = fake.env_sets.lock().expect("env-set log mutex");
         assert_eq!(env_sets.len(), 2);
@@ -552,6 +582,32 @@ mod tests {
         let _ = TcodeAdapter::tcode_available();
     }
 
+    /// #13833: the finish report is a fixed 22 bytes plus the `tm` path, and a
+    /// task that fits with it is sent while one that does not is refused.
+    #[test]
+    fn the_launch_line_reports_the_finish_within_the_line_limit() {
+        let tm = crate::core::spawn_disclaim::launch_wrapper_bin().expect("tm path");
+        let line = with_finish_report("x").expect("tm path");
+        assert_eq!(line, format!("x; '{tm}' __run-finished $?"));
+        assert_eq!(line.len(), 1 + 22 + tm.len());
+
+        let limit = crate::core::tmux::MAX_PANE_COMMAND_BYTES;
+        let base = build_spawn_command(Path::new("/tmp"), "", TEST_SESSION_ID).len();
+        let fits = "x".repeat(limit - base - 22 - tm.len());
+        for (task, sent) in [(fits.clone(), true), (fits + "x", false)] {
+            let fake = FakeTmux::new();
+            let result = TcodeAdapter::new(fake.clone()).send_spawn_command(
+                "tmpm-test",
+                Path::new("/tmp"),
+                &task,
+                TEST_SESSION_ID,
+            );
+            assert_eq!(result.is_ok(), sent, "task of {} bytes", task.len());
+            let sends = fake.sends.lock().expect("send log mutex");
+            assert_eq!(sends.len(), usize::from(sent));
+        }
+    }
+
     #[test]
     fn tcode_adapter_spawn_sends_run_task() {
         // The send/command-construction path must be exercised in EVERY CI run,
@@ -567,10 +623,9 @@ mod tests {
         let sends = fake.sends.lock().expect("send log mutex");
         assert_eq!(sends.len(), 1);
         assert_eq!(sends[0].0, "tmpm-test");
-        assert_eq!(
-            sends[0].1,
-            build_spawn_command(Path::new("/tmp"), "some task", TEST_SESSION_ID)
-        );
+        // #13833: the launch line ends with the finish report.
+        let line = build_spawn_command(Path::new("/tmp"), "some task", TEST_SESSION_ID);
+        assert_eq!(sends[0].1, with_finish_report(&line).expect("tm path"));
         // #2157 item 1: durable publish alongside the pane-shell export.
         let env_sets = fake.env_sets.lock().expect("env-set log mutex");
         assert!(

@@ -2231,3 +2231,53 @@ async fn session_claims_match_a_workspace_spelled_through_a_symlink() {
         "an unresolvable path keeps its holder"
     );
 }
+
+/// A sweep never runs a finished `tcode` run again, and still resumes the
+/// `tcode` run beside it that stopped with nothing reported (#13833).
+///
+/// Why: once the launch probe stops marking a live `tcode` pane errored, a
+/// finished run reads as a stopped session, and each sweep would pay for the
+/// task again.
+/// What: `tm __run-finished 0` writes the store from outside the manager, as
+/// the pane does; two sweeps leave that record down.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_sweep_never_reruns_a_finished_tcode_run() {
+    let dir = TempDir::new().unwrap();
+    let ws = TempDir::new().unwrap();
+    let tmux = FakeTmux::new();
+    let mgr = make_manager(&dir, tmux.clone()).await;
+    let ids = seed_sessions(&mgr, 2, ManagedSessionState::Stopped, &ws).await;
+    for id in &ids {
+        set_stop_cause(&mgr, id, Some(StopCause::Unexpected)).await;
+        let mut store = mgr.store.write().await;
+        let mut record = store.cached_get(id).expect("seeded record");
+        record.runtime = crate::runtime::RuntimeKind::Tcode;
+        store.upsert(record).await.expect("stamp runtime");
+    }
+    let (finished, crashed) = (ids[0], ids[1]);
+    let outcome = crate::session_manager::run_finished::record_run_finished(
+        dir.path(),
+        &finished.to_string(),
+        0,
+    )
+    .await;
+    assert_eq!(
+        outcome.expect("recorded"),
+        crate::session_manager::run_finished::RunFinished::Recorded
+    );
+
+    for sweep in 0..2 {
+        let report = resume_sweep(&mgr, &resume_cfg()).await;
+        let expected = if sweep == 0 {
+            vec![crashed.to_string()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(report.resumed, expected, "sweep {sweep}");
+    }
+    assert_eq!(*tmux.create_calls.lock().unwrap(), 1);
+    let after = mgr.get(&finished).await.expect("record");
+    assert_eq!(after.state, ManagedSessionState::Stopped);
+    assert_eq!(after.stop_cause, Some(StopCause::Completed));
+}

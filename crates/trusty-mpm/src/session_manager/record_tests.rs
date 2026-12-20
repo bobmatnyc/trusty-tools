@@ -907,3 +907,36 @@ fn claude_sandbox_round_trips_and_old_records_read_false_12077() {
     let back: SessionRecord = serde_json::from_str(&json).expect("reloads");
     assert!(back.claude_sandbox);
 }
+
+/// #13833: a record written before `Completed` existed still loads, with the
+/// cause it had, and the new cause round-trips as `"completed"`.
+#[test]
+fn a_record_from_before_completed_still_loads() {
+    let legacy = serde_json::json!({
+        "id": ManagedSessionId::new(),
+        "tmux_name": "tmpm-legacy",
+        "cwd": "/tmp",
+        "task": "legacy task",
+        "state": "stopped",
+        "created_at": Utc::now().to_rfc3339(),
+        "stop_cause": "unexpected"
+    });
+    let mut record: SessionRecord = serde_json::from_value(legacy.clone()).expect("legacy loads");
+    assert_eq!(record.stop_cause, Some(StopCause::Unexpected));
+    assert!(record.is_auto_resumable());
+
+    let mut no_cause = legacy;
+    no_cause
+        .as_object_mut()
+        .expect("object")
+        .remove("stop_cause");
+    let back: SessionRecord = serde_json::from_value(no_cause).expect("no cause loads");
+    assert_eq!(back.stop_cause, None);
+
+    record.stop_cause = Some(StopCause::Completed);
+    let json = serde_json::to_value(&record).expect("serialize");
+    assert_eq!(json["stop_cause"], "completed");
+    let back: SessionRecord = serde_json::from_value(json).expect("completed loads");
+    assert_eq!(back.stop_cause, Some(StopCause::Completed));
+    assert!(!back.is_auto_resumable(), "a finished run is never resumed");
+}

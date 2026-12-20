@@ -291,6 +291,23 @@ pub enum StopCause {
     /// [`SessionRecord::auto_resume_park_reason`] (the operator-facing string).
     /// An operator's own `tm session resume` clears it like any other cause.
     ResumeFlapping,
+    /// A one-shot run ended on its own with exit status 0 (#13833).
+    ///
+    /// Why: a finished `tcode` run reads as a stopped session, and relaunching
+    /// it pays for the same task again. Before #13833 only the false `errored`
+    /// mark of the launch probe kept the sweep away from it.
+    /// What: written by `tm __run-finished` from the pane, after `tcode`
+    /// returns ([`super::run_finished::record_run_finished`]). The runtime-exit
+    /// reaper and both arms of boot reconcile keep it, a stale whole-record
+    /// upsert cannot erase it (`keep_completed` in `store.rs`), and
+    /// [`SessionRecord::is_auto_resumable`] reads it as false. An operator's
+    /// own `tm session resume` clears it like any other cause. Records written
+    /// before this variant never carry it, so they load unchanged.
+    /// Test: `a_sweep_never_reruns_a_finished_tcode_run` in `supervisor::tests`,
+    /// `boot_reconcile_never_reruns_a_finished_tcode_run` and
+    /// `a_run_cut_off_by_a_crash_is_still_resumed` in `stop_cause_tests.rs`,
+    /// `a_record_from_before_completed_still_loads` in `record_tests.rs`.
+    Completed,
 }
 
 /// Full record for a managed session, persisted to disk.
@@ -741,9 +758,12 @@ impl SessionRecord {
             // runtime died within the flap window of its own auto-resume K
             // times in a row is parked, and an automatic path must leave it
             // down until an operator resumes it by hand.
+            // #13833: a run that finished is never started again by itself.
             && !matches!(
                 self.stop_cause,
-                Some(StopCause::Deliberate) | Some(StopCause::ResumeFlapping)
+                Some(StopCause::Deliberate)
+                    | Some(StopCause::ResumeFlapping)
+                    | Some(StopCause::Completed)
             )
             // #6116: never relaunch a test's session. The reaper stamps a
             // gone-tmux record `Unexpected` when other sessions are live, which
