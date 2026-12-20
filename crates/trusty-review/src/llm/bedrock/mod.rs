@@ -46,6 +46,7 @@ pub(crate) use trusty_common::inference::bedrock::arn;
 // #9310: opt-in raw capture of reviewer replies.
 mod capture;
 pub mod pricing;
+pub(crate) mod reasoning; // #13849: per-model thinking fields
 mod request_metadata;
 pub mod tool_use;
 // #10759: the vendor a model id names (non-Anthropic Converse reviewers).
@@ -279,12 +280,11 @@ impl BedrockProvider {
             ));
         }
 
-        let inference = inference_config(req, model);
-
         let mut sdk_req = client
             .converse()
             .model_id(model)
-            .inference_config(inference)
+            .inference_config(inference_config(req, model))
+            .set_additional_model_request_fields(reasoning::additional_fields(req, model)?)
             .set_messages(Some(converse_messages));
 
         if !system_blocks.is_empty() {
@@ -298,12 +298,10 @@ impl BedrockProvider {
             sdk_req = sdk_req.request_metadata(key, value);
         }
 
-        // When a response_schema is set, inject tool-use forcing — or `auto`
-        // for a model that rejects forcing (#9292).
+        // A response_schema forces its tool, or sends `auto` for a model that
+        // rejects forcing (#9292) or while thinking is on (#13849).
         if let Some(ref schema) = req.response_schema {
-            let tool_config =
-                tool_use::build_tool_config_for_model(model, &schema.name, &schema.schema)?;
-            sdk_req = sdk_req.tool_config(tool_config);
+            sdk_req = sdk_req.tool_config(tool_use::tool_config_for(req, model, schema)?);
         }
 
         let resp = sdk_req
@@ -481,7 +479,7 @@ where
 /// `auto` alone no longer requires a tool call, so the request asks for it in
 /// the system prompt (#9292).
 /// What: `req.system` as one block when non-empty; then, only for a
-/// structured request to a model that rejects forcing, one more block holding
+/// structured request that cannot force its tool (#13849), one more block holding
 /// [`tool_use::auto_tool_instruction`]. Any other request gets exactly the
 /// blocks it had before #9292.
 /// Test: `system_blocks_add_the_tool_line_only_for_auto_models`.
@@ -491,7 +489,7 @@ fn system_blocks(req: &LlmRequest, model: &str) -> Vec<SystemContentBlock> {
         blocks.push(SystemContentBlock::Text(req.system.clone()));
     }
     if let Some(schema) = &req.response_schema
-        && !tool_use::supports_forced_tool_choice(model)
+        && !tool_use::forces_tool_choice(req, model)
     {
         blocks.push(SystemContentBlock::Text(tool_use::auto_tool_instruction(
             &schema.name,
@@ -533,12 +531,13 @@ fn accepts_temperature(model: &str) -> bool {
 /// The Converse inference configuration for `req` sent to `model`.
 ///
 /// What: `max_tokens` always; `temperature` only when
-/// [`accepts_temperature`] holds.
+/// [`accepts_temperature`] holds and no reasoning setting is on (#13849).
 /// Test: `inference_config_omits_temperature_only_for_claude_5_5`,
 /// `inference_config_temperature_covers_every_compare_candidate`.
 fn inference_config(req: &LlmRequest, model: &str) -> InferenceConfiguration {
-    // #9304: the 5.5 families reject `temperature`; omit the field for them.
-    let temperature = accepts_temperature(model).then_some(req.temperature);
+    // #9304: the 5.5 families reject `temperature`; #13849: so does thinking.
+    let sends = accepts_temperature(model) && req.reasoning.is_none();
+    let temperature = sends.then_some(req.temperature);
     InferenceConfiguration::builder()
         .max_tokens(req.max_tokens as i32)
         .set_temperature(temperature)

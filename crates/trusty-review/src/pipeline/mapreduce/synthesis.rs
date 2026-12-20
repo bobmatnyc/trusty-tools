@@ -39,6 +39,7 @@ use crate::{
     pipeline::{
         letter_grade::{Grade, grade_floor},
         mapreduce::map::MapContext,
+        prompt::reviewer_max_tokens, // #13849
     },
 };
 
@@ -70,13 +71,23 @@ const SYNTHESIS_MAX_TOKENS: u32 = 512;
 /// before its JSON; at 512 the reply truncates and synthesis falls back to the
 /// mechanical reduce.
 /// What: `max(512, per-model cap)` when `[models.reviewer.max_tokens_by_model]`
-/// names `ctx.reviewer_model`; otherwise 512, as before.
+/// names `ctx.reviewer_model`; otherwise 512, as before. With a reasoning
+/// setting on, at least the per-file reviewer cap, which the setting was
+/// checked against: thinking spends output tokens, and a budget must sit
+/// below the request's `max_tokens`.
 /// Test: `synthesis_max_tokens_is_512_without_a_per_model_entry`,
-/// `synthesis_max_tokens_rises_with_a_per_model_entry`.
+/// `synthesis_max_tokens_rises_with_a_per_model_entry`,
+/// `budget_reaches_every_mapreduce_call`.
 pub(crate) fn synthesis_max_tokens(ctx: &MapContext<'_>) -> u32 {
-    ctx.reviewer_caps
+    let base = ctx
+        .reviewer_caps
         .per_model(ctx.reviewer_model)
-        .map_or(SYNTHESIS_MAX_TOKENS, |cap| cap.max(SYNTHESIS_MAX_TOKENS))
+        .map_or(SYNTHESIS_MAX_TOKENS, |cap| cap.max(SYNTHESIS_MAX_TOKENS));
+    match ctx.reasoning {
+        None => base,
+        // #13849: never below the cap the setting was checked against.
+        Some(_) => base.max(reviewer_max_tokens(ctx.reviewer_caps, ctx.reviewer_model)),
+    }
 }
 
 // ─── Wire type for synthesis response ─────────────────────────────────────────
@@ -182,6 +193,7 @@ pub(crate) async fn synthesize_review_graded(
         temperature: SYNTHESIS_TEMPERATURE,
         max_tokens: synthesis_max_tokens(ctx), // #13849
         response_schema: None,
+        reasoning: ctx.reasoning, // #13849
     };
 
     // Call the LLM; on any error fall back gracefully to the mechanical result.

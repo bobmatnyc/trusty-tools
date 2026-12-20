@@ -109,6 +109,16 @@ pub(super) async fn run_mapreduce_branch(
         );
     }
 
+    // #13849: an invalid reasoning setting fails the review before any call.
+    let reasoning = match super::reasoning::map_reduce_reasoning(config, &input.reviewer_model) {
+        Ok(setting) => setting,
+        Err(e) => {
+            warn!("map-reduce branch: {e} — failing CLOSED to UNKNOWN (#13849)");
+            result.verdict = crate::models::Verdict::Unknown;
+            result.error = Some(e.to_string());
+            return abort_dry(result, config, input, deps, DedupClaim::Held).await;
+        }
+    };
     let ctx = MapContext {
         prompts: &run.prompts, // #9015
         owner: &result.owner,
@@ -120,6 +130,7 @@ pub(super) async fn run_mapreduce_branch(
         voice_config: &run.voice_config,
         coverage_enabled: config.coverage.enabled,
         reviewer_caps: &config.role_models.reviewer_output_caps, // #13226, #13849
+        reasoning,
     };
 
     info!(
