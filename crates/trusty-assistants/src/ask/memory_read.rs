@@ -29,6 +29,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
+use trusty_common::palace_alias::try_alias_target_if_absent;
 
 use super::own_hits::Held;
 use crate::assistants::{AssistantHome, memory_policy, own_palace_for, read_memory_config};
@@ -148,6 +149,30 @@ pub(crate) fn checked_palace_in(
 /// Why: the daemon resolves a name through its alias file at each call, so a
 /// name re-pointed mid-turn reaches another palace.
 const HELD_BY_ID: &[&str] = super::own_hits::NOT_HIT_LISTS;
+
+/// `Ok` when a request for `reached` still reaches `reached`: it has a palace
+/// dir, or no live alias redirects it (#13892).
+///
+/// Why: before the first save the own palace has no dir, so the daemon
+/// follows an alias created or re-pointed after the sharing check, and the
+/// [`HELD_BY_ID`] reads have no hit filter. An alias file that cannot be read
+/// is refused too.
+/// Test: `crate::assistants::memory_policy::alias_tests::a_list_after_the_own_name_is_aliased_away_is_refused`,
+/// `crate::assistants::memory_policy::alias_tests::a_kg_query_after_the_own_name_is_aliased_away_is_refused`,
+/// `crate::assistants::memory_policy::alias_tests::a_kg_subject_list_after_the_own_name_is_aliased_away_is_refused`.
+fn still_unaliased(reached: &str) -> Result<(), String> {
+    let registry = crate::assistants::memory_policy::palace_registry()
+        .map_err(|e| format!("refused: the palace registry cannot be found ({e:#})"))?;
+    match try_alias_target_if_absent(&registry, reached) {
+        Ok(None) => Ok(()),
+        Ok(Some(target)) => Err(format!(
+            "refused: palace `{reached}` now redirects to `{target}` after the check"
+        )),
+        Err(e) => Err(format!(
+            "refused: the alias of palace `{reached}` cannot be read ({e:#})"
+        )),
+    }
+}
 
 /// `args` of read `tool` (its bare name) with the palace forced to `own`, or
 /// why the call is refused. #13432: a list always hides retired drawers and a
@@ -303,6 +328,12 @@ impl ToolExecutor for MemoryReadTool {
             }
         };
         let tool = self.name.rsplit("__").next().unwrap_or(&self.name);
+        // #13892: just before the call, the approved id must still reach itself.
+        if HELD_BY_ID.contains(&tool)
+            && let Err(detail) = still_unaliased(&own.reached)
+        {
+            return plain_error(&self.name, READ_REFUSED, &detail);
+        }
         match scoped_args(own, tool, args) {
             Ok(args) => {
                 let result = self.inner.dispatch(&self.name, args).await;
