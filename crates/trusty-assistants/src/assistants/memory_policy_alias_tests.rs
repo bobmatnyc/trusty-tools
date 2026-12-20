@@ -20,7 +20,7 @@ use trusty_common::palace_alias::{
 
 use super::{MemoryPolicy, resolve_at, state_path};
 use crate::ask::memory_read::{
-    MEMORY_SERVER, MEMORY_UNAVAILABLE, checked_palace_in, own_palace_in, wrap,
+    MEMORY_SERVER, MEMORY_UNAVAILABLE, READ_FAILED, checked_palace_in, own_palace_in, wrap,
 };
 use crate::ask::memory_write::write_palace_in;
 use crate::assistants::{
@@ -280,11 +280,26 @@ impl Recalls {
         }
     }
 
-    /// Every recall answers, with nothing of the page's hit.
-    async fn assert_dropped(&self, case: &str) {
+    /// Every recall fails as "memory could not be checked" (#13891): no page
+    /// that reads as "nothing is saved", no narrower query, and nothing of the
+    /// page's hit or of the palace it came from.
+    async fn assert_unchecked(&self, case: &str) {
+        let content = self.page["results"][0]["content"].as_str();
+        let resolved = self.page["resolved_palace"].as_str();
         for (caller, error, text) in self.run().await {
-            assert!(!error, "{case}: {caller}: {text}");
-            assert!(!text.contains(FOREIGN), "{case}: {caller}: {text}");
+            assert!(error, "{case}: {caller}: {text}");
+            if caller == "ask" {
+                assert_eq!(text, READ_FAILED, "{case}");
+            } else {
+                assert!(
+                    text.contains("memory could not be checked"),
+                    "{case}: {caller}: {text}"
+                );
+            }
+            assert!(!text.contains("narrower"), "{case}: {caller}: {text}");
+            for hidden in [content, resolved].into_iter().flatten() {
+                assert!(!text.contains(hidden), "{case}: {caller}: {text}");
+            }
         }
     }
 }
@@ -618,6 +633,24 @@ async fn a_stable_alias_keeps_its_own_hits_after_the_check() {
     recalls.assert_kept("stable alias").await;
 }
 
+/// Why: #13891 — a trusty-memory too old to send `palace_id` had every hit
+/// dropped, and the page told the model to narrow the query.
+#[tokio::test]
+async fn a_recall_whose_hits_name_no_palace_is_unchecked_for_every_caller() {
+    if !in_child(
+        "a_recall_whose_hits_name_no_palace_is_unchecked_for_every_caller",
+        &[],
+    ) {
+        return;
+    }
+    let two = Two::new();
+    configure(&two.a, "a-notes");
+    let mut old = page("a-notes", "a-notes", OWN_FACT);
+    old["results"] = json!([{ "content": OWN_FACT }]);
+    let recalls = Recalls::checked(&two, old);
+    recalls.assert_unchecked("no palace id").await;
+}
+
 /// Why: #13550 — an alias re-pointed at the other assistant's palace after the
 /// check made the daemon name that palace as resolved, and the filter then
 /// kept its hits.
@@ -641,7 +674,7 @@ async fn an_alias_repointed_after_the_check_returns_none_of_that_palaces_hits() 
     alias(&registry, "a-notes", "b-notes");
 
     assert_eq!(canonical_palace_id(&registry, "a-notes"), "b-notes");
-    recalls.assert_dropped("re-pointed alias").await;
+    recalls.assert_unchecked("re-pointed alias").await;
 }
 
 /// Why: #13550 — a daemon with another data directory has other aliases and
@@ -667,6 +700,6 @@ async fn an_answer_from_another_data_directory_returns_none_of_its_hits() {
         configure(&two.a, own);
         configure(&two.b, "b-notes");
         let recalls = Recalls::checked(&two, page(own, resolved, FOREIGN));
-        recalls.assert_dropped(case).await;
+        recalls.assert_unchecked(case).await;
     }
 }

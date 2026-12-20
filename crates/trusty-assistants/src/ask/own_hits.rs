@@ -34,6 +34,12 @@ const HITS: &str = "results";
 /// Said on a page the filter shortened and the server had not folded.
 const SHORTENED: &str = "Some hits were left out of this page; a narrower query may find others.";
 
+/// The error for a recall whose hits cannot be told to be the own palace's
+/// (#13891). It reaches the model on the bound tools; the ask shows its own
+/// read-failed lead and logs this. It says nothing of the dropped hits.
+const UNCHECKED: &str =
+    "memory could not be checked, so it is not known whether anything is saved about this";
+
 /// Whether the composed tool `name` returns recall hits to filter.
 /// Test: `super::tests::memory_read_tests::only_reads_named_as_not_hit_lists_skip_the_filter`.
 pub(crate) fn is_hit_list(name: &str) -> bool {
@@ -71,7 +77,8 @@ pub(crate) struct Held<'a> {
 /// memory. The check fails closed: a hit with no string `palace_id` is
 /// dropped, and a result that cannot be read is an error, never passed on.
 /// What: `Err` (a reason with no result text) when `text` is not a JSON
-/// object holding a `results` array. Otherwise the object re-serialized with
+/// object holding a `results` array, or when [`filter_page`] finds that the
+/// own palace was not checked (#13891). Otherwise the object re-serialized with
 /// the own hits in order and every other field kept; when a hit was dropped,
 /// `truncated` is `true`, `returned` is the kept count, and a page with no
 /// `truncation_notice` gets one. A `palace_id` is compared byte for byte with
@@ -82,6 +89,7 @@ pub(crate) struct Held<'a> {
 /// `super::tests::memory_read_tests::a_hit_without_a_string_palace_id_is_dropped_and_counted_without_its_content`,
 /// `super::tests::memory_read_tests::a_recall_whose_every_hit_is_foreign_is_an_empty_page_not_an_error`,
 /// `super::tests::memory_read_tests::a_recall_result_with_no_hits_array_fails_and_never_passes_through`,
+/// `tests::a_shortened_page_keeps_its_text_and_discloses_no_dropped_hit`,
 /// `tests::an_aliased_own_palace_keeps_its_own_hits_and_drops_a_foreign_one`.
 pub(crate) fn keep_own(held: Held<'_>, text: &str) -> Result<(String, Dropped), &'static str> {
     let mut page: Value =
@@ -163,6 +171,18 @@ fn resolution(held: Held<'_>, page: &Map<String, Value>) -> Resolution {
 }
 
 /// Drop every hit of `page` that is not from `held`; see [`keep_own`].
+///
+/// Why: #13891 — an empty page reads as "nothing is saved", and a narrower
+/// query cannot help when the service names no palace or searched another one.
+/// What: [`UNCHECKED`] when the daemon resolved another palace than the
+/// approved one, with or without hits, or when no hit was kept and at least one
+/// named no palace, so it may have been an own one. The counts go to the log
+/// only. When every dropped hit names another palace the page stays a page.
+/// Test: `tests::a_recall_whose_every_hit_names_no_palace_says_memory_could_not_be_checked`,
+/// `tests::a_recall_of_only_foreign_and_unnamed_hits_says_memory_could_not_be_checked`,
+/// `tests::a_resolved_palace_the_check_did_not_approve_keeps_no_hit`,
+/// `tests::a_recall_that_finds_nothing_is_unchanged`,
+/// `crate::assistants::memory_policy::alias_tests::a_recall_whose_hits_name_no_palace_is_unchecked_for_every_caller`.
 fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str> {
     let map = page
         .as_object_mut()
@@ -194,6 +214,17 @@ fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str
             }
         })
         .collect();
+    // #13891: the own palace was not checked; never an empty page.
+    let refused = resolution == Resolution::Refused;
+    if refused || (kept.is_empty() && dropped.unattributed > 0) {
+        tracing::warn!(
+            refused,
+            foreign = dropped.foreign,
+            unattributed = dropped.unattributed,
+            "#13891: memory recall could not be checked against the own palace"
+        );
+        return Err(UNCHECKED);
+    }
     let returned = kept.len();
     map.insert(HITS.into(), Value::Array(kept));
     if dropped != Dropped::default() {
