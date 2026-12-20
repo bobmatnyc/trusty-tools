@@ -1,0 +1,2 @@
+Changed
+- In a PM or agent session, `tm hook --pm-guard` now lets a tool call run when it cannot read its stdin payload (empty, unreadable, truncated or not a JSON object, GP-001) and writes one stderr line naming the reason, instead of denying the call; it still refuses that input in the Architect's session, in a session with no profile stamp, and when the line cannot be written ([#13758](https://github.com/bobmatnyc/trusty-tools/issues/13758))

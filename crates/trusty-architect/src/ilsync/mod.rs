@@ -260,14 +260,21 @@ pub fn acquire(
                 crate::writers::errno_text(&e, &path.to_string_lossy()),
             )
         })?;
+    Ok(lock_within(f, wait))
+}
+
+/// An exclusive `flock` on `f`, retried every 200 ms; `None` when another
+/// process held it for `wait`. The returned file holds the lock.
+// #12087: the runtime selftest takes the lock of a file it must not make.
+pub(crate) fn lock_within(f: File, wait: Duration) -> Option<File> {
     let end = Instant::now() + wait;
     loop {
         // SAFETY: the descriptor is open for the life of `f`; flock touches nothing else.
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Some(f));
+            return Some(f);
         }
         if Instant::now() >= end {
-            return Ok(None);
+            return None;
         }
         std::thread::sleep(Duration::from_millis(200));
     }

@@ -30,7 +30,8 @@ mod archive_unavailable;
 // #12262: the typed fault behind a fallback that must not read as "no release".
 mod prebuilt_failure;
 // #9974: a prebuilt that places the launcher takes cargo's record of it over.
-mod cargo_record;
+// #13842: crate-visible for `tctl uninstall`'s cargo-metadata read.
+pub(crate) mod cargo_record;
 // #12470: a CLI that needs its companion binary beside it.
 mod companions;
 // Tools released outside this workspace (tga, trusty-audit) — ruling 2026-09-28.

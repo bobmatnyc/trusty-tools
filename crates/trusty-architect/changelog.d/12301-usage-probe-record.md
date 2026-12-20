@@ -1,0 +1,2 @@
+Fixed
+- A live `tm architect poll --once` now saves the `/usage` probe's record to `poll-state.json` before the probe types into a pane. A cycle that then fails or is killed no longer makes the next process probe again, so the hourly debounce and the three-try cap hold across processes. Only the `usage` key is kept from such a cycle. When the record cannot be saved, no probe starts and `poll.log` says why. The loop, `serve`, dry and shadow runs are unchanged (#12301).

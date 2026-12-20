@@ -649,3 +649,8 @@ async fn install_all(
 #[cfg(test)]
 #[path = "install_tests.rs"]
 mod tests;
+
+// #13727: install runs outside a project folder.
+#[cfg(test)]
+#[path = "install_no_project_tests.rs"]
+mod no_project_tests;

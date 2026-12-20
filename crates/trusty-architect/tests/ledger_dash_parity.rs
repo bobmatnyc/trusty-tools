@@ -157,8 +157,8 @@ fn dashboard_steps_golden_records_its_source() -> R {
 }
 
 /// The Rust steps with no golden case.
-// #12301: no golden replay yet; covered by tests/ledger_wire3c.rs.
-const NO_GOLDEN: [&str; 3] = ["morning_brief", "dream", "exited_step"];
+// #12301: covered by tests/ledger_factory_live.rs and tests/ledger_wire3c.rs.
+const NO_GOLDEN: [&str; 4] = ["factory_overdue", "morning_brief", "dream", "exited_step"];
 
 /// Each Rust step has a golden case, in the wire-3 golden or this one, or
 /// is named in [`NO_GOLDEN`]; a new step with neither fails here.

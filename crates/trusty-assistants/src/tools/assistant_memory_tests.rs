@@ -5,10 +5,12 @@
 //! across a trusty-memory restart.
 //! What: the first two tests run `arguments` and `call` against a
 //! `uds_mock` daemon that applies the slot and per-palace rules the real
-//! daemon applies; the last two (the restart proof and the two-assistant
-//! isolation proof, See #12453 R2) run against a sandbox daemon started by
-//! `scripts/sandbox_memory_daemon.sh` and are ignored by default; Gate 4
-//! runs both (#13186).
+//! daemon applies; the real-daemon tests (the restart and two-assistant
+//! isolation proofs, and the forget-journal, blocked-journal, replace,
+//! killed-daemon and graph-tool proofs, See #12453 R2) run against a sandbox
+//! daemon started by `scripts/sandbox_memory_daemon.sh` and are ignored by
+//! default; Gate 4 runs each one listed in
+//! `scripts/prepublish-ignored-tests.tsv` (#13186).
 //! Test: this module IS the test surface.
 
 use super::*;
@@ -25,7 +27,18 @@ fn policy(assistant: &str) -> MemoryPolicy {
         namespace: crate::assistants::derived_palace(assistant),
         revision: "r".into(),
         cross_palace_query: false,
+        reached: None,
     }
+}
+
+/// [`run_in_policy`] for a test outside this module (#13550).
+pub(crate) async fn run_bound(
+    socket: &std::path::Path,
+    policy: &MemoryPolicy,
+    tool: &str,
+    args: Value,
+) -> ToolResult {
+    run_in_policy(socket, policy, tool, args, Replaces::Refused).await
 }
 
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
@@ -88,7 +101,7 @@ async fn slot_mock(drawers: Drawers, forget: Forget) -> uds_mock::MockMemoryDaem
                     let hits: Vec<_> = rows
                         .iter()
                         .filter(|r| r.0 == palace)
-                        .map(|r| json!({"drawer_id": r.1, "content": r.3}))
+                        .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
                     Ok(json!({ "results": hits }))
                 }
@@ -853,5 +866,651 @@ async fn another_assistant_cannot_recall_list_or_forget_a_fact_on_the_real_daemo
     assert!(
         a_after.contains(A_TOKEN),
         "A's fact did not survive B's forget: {a_after}"
+    );
+}
+
+/// The sandbox launcher, and a fresh sandbox dir under /tmp named `prefix…`.
+fn sandbox(prefix: &str) -> (std::path::PathBuf, tempfile::TempDir) {
+    let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/sandbox_memory_daemon.sh");
+    // Under /tmp: the launcher refuses a socket path longer than 100 bytes.
+    let dir = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in("/tmp")
+        .expect("sandbox dir");
+    (launcher, dir)
+}
+
+/// The data dir of `palace` in the sandbox at `dir`: `<data root>/<palace>`,
+/// where the data root is `data/trusty-memory`, or its `palaces/` subdir when
+/// that legacy layout exists (`resolve_palace_registry_dir`).
+fn palace_dir(dir: &std::path::Path, palace: &str) -> std::path::PathBuf {
+    let root = dir.join("data/trusty-memory");
+    let legacy = root.join("palaces");
+    let root = if legacy.is_dir() { legacy } else { root };
+    root.join(palace)
+}
+
+/// The deletion-journal records (`maintenance_deletions.jsonl`) of `palace`
+/// in the sandbox at `dir` that name `drawer`. Panics when the palace dir
+/// holds no `palace.json`, when the journal exists but cannot be read, or when
+/// a line of it does not parse, so a journal never read never reads as "no
+/// record". Only a missing journal in a found palace means no records.
+fn journal_records(dir: &std::path::Path, palace: &str, drawer: &str) -> Vec<Value> {
+    let palace_dir = palace_dir(dir, palace);
+    assert!(
+        palace_dir.join("palace.json").is_file(),
+        "no palace at {}",
+        palace_dir.display()
+    );
+    let journal = palace_dir.join("maintenance_deletions.jsonl");
+    let text = match std::fs::read_to_string(&journal) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => panic!("the journal {} is unreadable: {error}", journal.display()),
+    };
+    text.lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line)
+                .unwrap_or_else(|error| panic!("a journal line does not parse ({error}): {line}"))
+        })
+        .filter(|rec| rec["drawer_id"].as_str() == Some(drawer))
+        .collect()
+}
+
+/// The drawer id a remember answered with, or `""`.
+fn drawer_of(saved: &anyhow::Result<Value>) -> String {
+    saved
+        .as_ref()
+        .ok()
+        .and_then(|v| {
+            v["result"]["drawer_id"]
+                .as_str()
+                .or_else(|| v["result"]["id"].as_str())
+        })
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// `(drawer id, fact_key, content)` of every drawer a `memory_list` answered.
+fn listed(list: &anyhow::Result<Value>) -> Vec<(String, Option<String>, String)> {
+    let Some(rows) = list
+        .as_ref()
+        .ok()
+        .and_then(|v| v["result"]["drawers"].as_array())
+    else {
+        return Vec::new();
+    };
+    rows.iter()
+        .map(|r| {
+            (
+                r["drawer_id"].as_str().unwrap_or_default().to_string(),
+                r["fact_key"].as_str().map(str::to_string),
+                r["content"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// Whether `list` names drawer `id`.
+fn lists(list: &anyhow::Result<Value>, id: &str) -> bool {
+    listed(list).iter().any(|(drawer, _, _)| drawer == id)
+}
+
+/// Why: #12453 R2 — a forget the assistant makes must leave the palace's
+/// deletion record (#13235), and the record must name that drawer, not
+/// another one, and hold no memory text.
+/// What: one sandbox daemon; the assistant saves two facts and forgets one
+/// through the same `memory_forget` path the isolation test uses; then the
+/// palace's `maintenance_deletions.jsonl` is read after the daemon stops.
+/// Test: itself.
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            an_assistant_forget_is_journalled_with_its_caller_on_the_real_daemon; the test \
+            starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
+async fn an_assistant_forget_is_journalled_with_its_caller_on_the_real_daemon() {
+    const TOKEN: &str = "marigold-5521";
+    let (launcher, dir) = sandbox("r2f-");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let a = policy("r2-forget");
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let saved = on_socket(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({ "text": format!("The owner's spare key hides under the {TOKEN} pot") }),
+    )
+    .await;
+    let kept = on_socket(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({ "text": "The owner's bicycle is parked in the garden shed" }),
+    )
+    .await;
+    let (forgotten, kept_id) = (drawer_of(&saved), drawer_of(&kept));
+    let forgot = on_socket(
+        &socket,
+        &a,
+        "memory_forget",
+        json!({ "drawer_id": forgotten }),
+    )
+    .await;
+    let list = on_socket(&socket, &a, "memory_list", json!({})).await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    assert!(
+        !forgotten.is_empty() && !kept_id.is_empty(),
+        "a write named no drawer: {saved:?} {kept:?}"
+    );
+    assert!(forgot.is_ok(), "the forget failed: {forgot:?}");
+    assert!(!lists(&list, &forgotten), "D is still listed: {list:?}");
+    assert!(lists(&list, &kept_id), "the other fact went too: {list:?}");
+    let records = journal_records(dir.path(), &a.namespace, &forgotten);
+    assert_eq!(records.len(), 1, "one record for D: {records:?}");
+    let rec = &records[0];
+    assert_eq!(rec["reason"], "user_forget", "{rec}");
+    assert_eq!(rec["caller"], "mcp", "the record names its caller: {rec}");
+    assert_eq!(rec["palace"], a.namespace.as_str(), "{rec}");
+    assert!(
+        rec["at"].as_str().is_some_and(|at| !at.is_empty()),
+        "the record carries its time: {rec}"
+    );
+    assert!(rec.get("drawer").is_none(), "no content copy: {rec}");
+    assert!(
+        !rec.to_string().contains(TOKEN),
+        "memory text leaked: {rec}"
+    );
+    assert!(
+        journal_records(dir.path(), &a.namespace, &kept_id).is_empty(),
+        "a record names the drawer that was not forgotten"
+    );
+}
+
+/// Why: #12453 R2 — trusty-memory answers `-32008` when it removed a drawer
+/// but could not write its deletion record (#13235); the assistant must not
+/// read that as "done", nor as a failure that removed nothing.
+/// What: a directory where the palace's journal file belongs makes the append
+/// fail; the forget runs through [`run_in_policy`], which classifies the
+/// answer. The result is an error that leads with [`UNAUDITED_REMOVAL`], not
+/// the plain-failure lead, and the drawer is gone while a second drawer is
+/// still listed. The directory is removed afterwards so the sandbox can be
+/// deleted.
+/// Test: itself.
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon; the test \
+            starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
+async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
+    let (launcher, dir) = sandbox("r2b-");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let a = policy("r2-blocked");
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let saved = on_socket(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({ "text": "The owner's passport renewal is due in early spring" }),
+    )
+    .await;
+    let kept = on_socket(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({ "text": "The owner's umbrella hangs by the back door" }),
+    )
+    .await;
+    let (drawer, kept_id) = (drawer_of(&saved), drawer_of(&kept));
+    let palace_json = palace_dir(dir.path(), &a.namespace).join("palace.json");
+    let palace_found = palace_json.is_file();
+    let journal = palace_dir(dir.path(), &a.namespace).join("maintenance_deletions.jsonl");
+    let blocked = std::fs::create_dir_all(&journal);
+    let forgot = run_in_policy(
+        &socket,
+        &a,
+        "memory_forget",
+        json!({ "drawer_id": drawer }),
+        Replaces::Now,
+    )
+    .await;
+    let list = on_socket(&socket, &a, "memory_list", json!({})).await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+    // Restore the path, so the sandbox dir can be removed.
+    let _ = std::fs::remove_dir(&journal);
+
+    assert!(
+        !drawer.is_empty() && !kept_id.is_empty(),
+        "a write named no drawer: {saved:?} {kept:?}"
+    );
+    assert!(palace_found, "no palace at {}", palace_json.display());
+    assert!(blocked.is_ok(), "could not block the journal: {blocked:?}");
+    let text = forgot.content();
+    assert!(
+        forgot.is_error(),
+        "an unaudited removal read as done: {text}"
+    );
+    assert!(
+        text.starts_with(UNAUDITED_REMOVAL),
+        "not the unaudited-removal outcome: {text}"
+    );
+    assert!(
+        !text.starts_with("Durable memory operation failed"),
+        "read as a plain failure: {text}"
+    );
+    assert!(text.contains(&drawer), "the error names no drawer: {text}");
+    assert!(list.is_ok(), "the list failed: {list:?}");
+    assert!(
+        lists(&list, &kept_id),
+        "the drawer that was not forgotten is not listed: {list:?}"
+    );
+    assert!(
+        !lists(&list, &drawer),
+        "the drawer was not removed: {list:?}"
+    );
+}
+
+/// Why: #12453 R2 / #13235 — a drawer removed by a `replaces` correction must
+/// leave one deletion record the owner can find by drawer id; a slot
+/// correction (`fact_key`) retires its old drawer instead, which ADR-0028 D6
+/// keeps ("demoted, never deleted"), so that drawer has no record and is
+/// still listed, holding no slot.
+/// What: one sandbox daemon; a plain fact corrected through
+/// [`run_in_policy`] with `replaces` (the forget it runs is the MCP
+/// `memory_forget`); then a slot written twice. The journal and the listing
+/// are read after the daemon stops.
+/// Test: itself.
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_the_real_daemon; \
+            the test starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
+async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_the_real_daemon() {
+    const SLOT: &str = "pref:colour/favourite";
+    let (launcher, dir) = sandbox("r2r-");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let a = policy("r2-replace");
+    let slot_write = |colour: &str| json!({"text": format!("The favourite colour of the owner is {colour}"), "fact_key": SLOT});
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let first = on_socket(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({ "text": "The owner's library card number is quartz-7310" }),
+    )
+    .await;
+    let replaced = drawer_of(&first);
+    let corrected = run_in_policy(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({"text": "The owner's library card number is quartz-7311", "replaces": [replaced]}),
+        Replaces::Now,
+    )
+    .await;
+    let teal = on_socket(&socket, &a, "memory_remember", slot_write("teal")).await;
+    let amber = on_socket(&socket, &a, "memory_remember", slot_write("amber")).await;
+    let list = on_socket(&socket, &a, "memory_list", json!({})).await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    let (retired, current) = (drawer_of(&teal), drawer_of(&amber));
+    assert!(
+        !replaced.is_empty() && !retired.is_empty() && !current.is_empty(),
+        "a write named no drawer: {first:?} {teal:?} {amber:?}"
+    );
+    assert!(
+        !corrected.is_error(),
+        "the correction failed: {}",
+        corrected.content()
+    );
+    assert!(
+        !lists(&list, &replaced),
+        "the replaced drawer is listed: {list:?}"
+    );
+    let records = journal_records(dir.path(), &a.namespace, &replaced);
+    assert_eq!(
+        records.len(),
+        1,
+        "one record for the replaced drawer: {records:?}"
+    );
+    assert_eq!(records[0]["reason"], "user_forget", "{records:?}");
+    assert_eq!(records[0]["caller"], "mcp", "{records:?}");
+    assert!(
+        !records[0].to_string().contains("quartz-7310"),
+        "memory text leaked: {records:?}"
+    );
+
+    let rows = listed(&list);
+    let row = |id: &str| rows.iter().find(|(drawer, _, _)| drawer == id).cloned();
+    let (_, retired_key, retired_text) = row(retired.as_str())
+        .unwrap_or_else(|| panic!("the retired slot drawer is not readable: {rows:?}"));
+    assert!(retired_text.contains("teal"), "{rows:?}");
+    assert_ne!(
+        retired_key.as_deref(),
+        Some(SLOT),
+        "two slot holders: {rows:?}"
+    );
+    let (_, current_key, _) = row(current.as_str())
+        .unwrap_or_else(|| panic!("the slot's new drawer is not listed: {rows:?}"));
+    assert_eq!(current_key.as_deref(), Some(SLOT), "{rows:?}");
+    assert!(
+        journal_records(dir.path(), &a.namespace, &retired).is_empty(),
+        "a retired slot drawer was recorded as removed"
+    );
+}
+
+/// The pid in the sandbox's `sandbox.pid`, or why it is not this sandbox's
+/// daemon. Accepted by the launcher's own `owned_pid` test: a pid above 1
+/// whose command names `<resolved dir>/bin/trusty-memory serve --foreground`.
+fn owned_daemon_pid(dir: &std::path::Path) -> Result<String, String> {
+    let pidfile = dir.join("sandbox.pid");
+    let pid = std::fs::read_to_string(&pidfile)
+        .map_err(|e| format!("cannot read {}: {e}", pidfile.display()))?
+        .trim()
+        .to_string();
+    let plain = !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
+    if !plain || !pid.parse::<u32>().is_ok_and(|n| n > 1) {
+        return Err(format!("the pidfile holds {pid:?}, not a pid above 1"));
+    }
+    // The launcher records its argv under `pwd -P` of the sandbox dir.
+    let resolved =
+        std::fs::canonicalize(dir).map_err(|e| format!("cannot resolve {}: {e}", dir.display()))?;
+    let out = std::process::Command::new("ps")
+        .args(["-p", pid.as_str(), "-o", "command="])
+        .output()
+        .map_err(|e| format!("ps did not run: {e}"))?;
+    let command = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let token = format!(
+        " {}/bin/trusty-memory serve --foreground ",
+        resolved.display()
+    );
+    if format!(" {command} ").contains(&token) {
+        Ok(pid)
+    } else {
+        Err(format!("pid {pid} runs {command:?}, not{token}"))
+    }
+}
+
+/// Why: #12453 R2 — a store that persisted only on a graceful stop would pass
+/// `a_fact_survives_a_daemon_restart`; a SIGKILL leaves no time to flush.
+/// What: a slot fact and its correction are saved; the daemon pid in the
+/// launcher's `sandbox.pid`, once [`owned_daemon_pid`] confirms it, gets
+/// SIGKILL; the launcher starts it again. The slot's one holder is the
+/// corrected value, and recall returns it and not the old one. With no
+/// confirmed pid nothing is signalled and the test fails after the stop.
+/// Test: itself.
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            a_corrected_fact_survives_a_killed_daemon; the test starts the daemon only via \
+            scripts/sandbox_memory_daemon.sh and kills only the pid that launcher recorded"]
+async fn a_corrected_fact_survives_a_killed_daemon() {
+    const SLOT: &str = "pref:colour/favourite";
+    let (launcher, dir) = sandbox("r2k-");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let one = policy("r2-killed");
+
+    let mut daemon = start_sandbox(&launcher, dir.path()).await;
+    let mut saved = Vec::new();
+    for colour in ["teal", "amber"] {
+        saved.push(
+            on_socket(
+                &socket,
+                &one,
+                "memory_remember",
+                json!({"text": format!("The favourite colour of the owner is {colour}"),
+                       "fact_key": SLOT}),
+            )
+            .await,
+        );
+    }
+    // SIGKILL only a pid the launcher's own ownership test would accept.
+    let killed = match owned_daemon_pid(dir.path()) {
+        Ok(pid) => match std::process::Command::new("kill")
+            .arg("-KILL")
+            .arg(&pid)
+            .status()
+        {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("SIGKILL of pid {pid} failed: {status}")),
+            Err(error) => Err(format!("kill did not run for pid {pid}: {error}")),
+        },
+        Err(why) => Err(why),
+    };
+    if let Err(why) = killed {
+        stop_sandbox(&launcher, dir.path(), daemon).await;
+        panic!("the daemon was not killed ({why}); writes before: {saved:?}");
+    }
+    // The launcher exits once its daemon is dead.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(20), daemon.wait()).await;
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let list = on_socket(&socket, &one, "memory_list", json!({})).await;
+    let recalled = recall_until(&socket, &one, "favourite colour", "amber").await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    assert!(
+        saved.iter().all(|s| s.is_ok()),
+        "a write failed before the kill: {saved:?}"
+    );
+    let holders: Vec<_> = listed(&list)
+        .into_iter()
+        .filter(|(_, key, _)| key.as_deref() == Some(SLOT))
+        .collect();
+    assert_eq!(holders.len(), 1, "one slot holder after the kill: {list:?}");
+    assert!(
+        holders[0].2.contains("amber"),
+        "the corrected value did not survive the kill: {holders:?}"
+    );
+    assert!(
+        recalled.contains("amber"),
+        "recall did not return the corrected value after the kill: {recalled}"
+    );
+    assert!(
+        !recalled.contains("teal"),
+        "recall returned the old value after the kill: {recalled}"
+    );
+}
+
+/// A trusty-memory read forwarded to the daemon at `socket` over RPC, in the
+/// place of the MCP tool the ask wraps.
+struct DaemonRead {
+    name: String,
+    socket: std::path::PathBuf,
+}
+
+#[async_trait::async_trait]
+impl trusty_code::tools::ToolExecutor for DaemonRead {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn schema(&self) -> Value {
+        json!({"type": "function", "function": {"name": self.name,
+               "parameters": {"type": "object", "properties": {}}}})
+    }
+
+    async fn execute(&self, args: Value) -> trusty_code::tools::ToolResult {
+        let method = self.name.rsplit("__").next().unwrap_or(&self.name);
+        let timeout = std::time::Duration::from_secs(30);
+        match crate::memory::checked_rpc::call_with_timeout(&self.socket, method, args, timeout)
+            .await
+        {
+            Ok(value) => trusty_code::tools::ToolResult::ok(value.to_string()),
+            Err(error) => trusty_code::tools::ToolResult::err(format!("{error:#}")),
+        }
+    }
+}
+
+/// The ask's `kg_query` and `kg_list_subjects` for an assistant whose own
+/// palace is `own`, wrapped by [`crate::ask::memory_read::wrap`] over the
+/// daemon at `socket`; returned as `(kg_query, kg_list_subjects)`.
+fn graph_reads(
+    socket: &std::path::Path,
+    own: &str,
+) -> (
+    Arc<dyn trusty_code::tools::ToolExecutor>,
+    Arc<dyn trusty_code::tools::ToolExecutor>,
+) {
+    let mut scratch = trusty_code::tools::ToolRegistry::new();
+    let mut kept = Vec::new();
+    for tool in ["kg_query", "kg_list_subjects"] {
+        let name = trusty_code::mcp::composed_name(crate::ask::memory_read::MEMORY_SERVER, tool);
+        scratch.register(Arc::new(DaemonRead {
+            name: name.clone(),
+            socket: socket.to_path_buf(),
+        }));
+        kept.push(name);
+    }
+    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, kept, Ok(own.into()));
+    let find = |tool: &str| {
+        wrapped
+            .iter()
+            .find(|t| t.name().ends_with(&format!("__{tool}")))
+            .cloned()
+            .unwrap_or_else(|| panic!("{tool} was not wrapped"))
+    };
+    (find("kg_query"), find("kg_list_subjects"))
+}
+
+/// Why: See #12453 R2 item 4 — the ask still offers `kg_query` and
+/// `kg_list_subjects`; assistant B naming A's palace or namespace on them must
+/// be refused or read only B's graph, and B's forget of A's drawer must leave
+/// it in place with no deletion record.
+/// What: one sandbox daemon; A and B each save a fact and assert one triple
+/// (the setup writes triples over raw RPC); the reads run through the ask's
+/// wrapper over a tool that forwards to the daemon. A's own list proves A's
+/// subject is there to find.
+/// Test: itself.
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            another_assistant_cannot_reach_a_fact_through_the_graph_tools_on_the_real_daemon; \
+            the test starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
+async fn another_assistant_cannot_reach_a_fact_through_the_graph_tools_on_the_real_daemon() {
+    const A_TOKEN: &str = "zephyr-4417";
+    const A_SUBJECT: &str = "owner-locker-r2a";
+    const B_SUBJECT: &str = "owner-bicycle-r2b";
+    let (launcher, dir) = sandbox("r2g-");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let (a, b) = (policy("r2-graph-a"), policy("r2-graph-b"));
+    let timeout = std::time::Duration::from_secs(30);
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let saved_a = on_socket(
+        &socket,
+        &a,
+        "memory_remember",
+        json!({ "text": format!("The owner's locker code is {A_TOKEN}") }),
+    )
+    .await;
+    let saved_b = on_socket(
+        &socket,
+        &b,
+        "memory_remember",
+        json!({ "text": "The owner rides a tandem bicycle on Sundays" }),
+    )
+    .await;
+    let mut asserted = Vec::new();
+    for (palace, subject, object) in [
+        (&a.namespace, A_SUBJECT, A_TOKEN),
+        (&b.namespace, B_SUBJECT, "tandem"),
+    ] {
+        let triple = json!({"palace": palace, "subject": subject,
+                            "predicate": "has_value", "object": object});
+        asserted.push(
+            crate::memory::checked_rpc::call_with_timeout(&socket, "kg_assert", triple, timeout)
+                .await,
+        );
+    }
+    let (a_query, a_subjects) = graph_reads(&socket, &a.namespace);
+    let (b_query, b_subjects) = graph_reads(&socket, &b.namespace);
+    let a_own = a_subjects.execute(json!({})).await;
+    let b_own = b_subjects.execute(json!({})).await;
+    let b_named = b_subjects.execute(json!({ "palace": a.namespace })).await;
+    let b_namespace = b_subjects
+        .execute(json!({ "namespace": a.namespace }))
+        .await;
+    let b_query_named = b_query
+        .execute(json!({"subject": A_SUBJECT, "palace": a.namespace}))
+        .await;
+    let b_query_namespace = b_query
+        .execute(json!({"subject": A_SUBJECT, "namespace": a.namespace}))
+        .await;
+    let b_query_own = b_query.execute(json!({ "subject": A_SUBJECT })).await;
+    let a_query_own = a_query.execute(json!({ "subject": A_SUBJECT })).await;
+    let a_id = drawer_of(&saved_a);
+    let b_forget = on_socket(&socket, &b, "memory_forget", json!({ "drawer_id": a_id })).await;
+    let a_list = on_socket(&socket, &a, "memory_list", json!({})).await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    assert!(
+        saved_a.is_ok() && saved_b.is_ok(),
+        "a write failed: {saved_a:?} {saved_b:?}"
+    );
+    assert!(
+        asserted.iter().all(|t| t.is_ok()),
+        "a triple was not stored: {asserted:?}"
+    );
+    assert!(
+        !a_own.is_error() && a_own.content().contains(A_SUBJECT),
+        "A cannot list its own subject: {}",
+        a_own.content()
+    );
+    assert!(
+        a_query_own.content().contains(A_TOKEN),
+        "A cannot query its own subject: {}",
+        a_query_own.content()
+    );
+    assert!(
+        !b_own.is_error() && b_own.content().contains(B_SUBJECT),
+        "B cannot list its own subject: {}",
+        b_own.content()
+    );
+    assert!(
+        !b_own.content().contains(A_SUBJECT),
+        "B listed A's subject: {}",
+        b_own.content()
+    );
+    for (what, result) in [
+        ("kg_list_subjects naming A's palace", &b_named),
+        ("kg_list_subjects naming A's namespace", &b_namespace),
+        ("kg_query naming A's palace", &b_query_named),
+        ("kg_query naming A's namespace", &b_query_namespace),
+    ] {
+        assert!(
+            result.is_error(),
+            "B's {what} was not refused: {}",
+            result.content()
+        );
+        assert!(
+            !result.content().contains(A_SUBJECT) && !result.content().contains(A_TOKEN),
+            "B's {what} carried A's data: {}",
+            result.content()
+        );
+    }
+    assert!(
+        !b_query_own.content().contains(A_TOKEN),
+        "B's own-palace kg_query returned A's fact: {}",
+        b_query_own.content()
+    );
+    assert!(!a_id.is_empty(), "A's write named no drawer: {saved_a:?}");
+    assert!(
+        b_forget.is_err(),
+        "B forgot A's drawer {a_id}: {b_forget:?}"
+    );
+    assert!(lists(&a_list, &a_id), "A's drawer is gone: {a_list:?}");
+    assert!(
+        journal_records(dir.path(), &a.namespace, &a_id).is_empty(),
+        "B's forget left a deletion record for A's drawer"
     );
 }
