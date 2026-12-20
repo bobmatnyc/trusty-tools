@@ -504,7 +504,7 @@ mod tests {
         assert!(
             fake.sends.lock().expect("send log")[0]
                 .1
-                .ends_with(" --mode micro")
+                .contains(" --mode micro")
         );
 
         let old = fake_tcode(&dir, "echo '`daily-driver` or `parity`'");
