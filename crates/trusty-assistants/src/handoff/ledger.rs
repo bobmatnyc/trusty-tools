@@ -137,6 +137,9 @@ pub struct LedgerEntry {
     pub notified: Option<String>,
     /// #13648: the managed session id the key's first intent carried.
     pub managed_session_id: Option<String>,
+    /// #13619: the stamp of the `done` row that recorded the latest
+    /// dispatch; `None` unless the outcome is dispatched.
+    pub dispatched_at: Option<String>,
 }
 
 impl LedgerEntry {
@@ -612,7 +615,8 @@ fn parse_line<R: JsonlRecord>(path: &Path, line: usize, bytes: &[u8]) -> Result<
 /// #12797: `CancelIntent` sets `cancel_requested` (the first one wins) and
 /// `Cancelled` sets `cancelled`; neither is cleared. `NotifyIntent` sets
 /// `notify_text` (the first one wins) and `Notified` sets `notified`;
-/// neither is cleared. A completion,
+/// neither is cleared. #13619: a completion sets `dispatched_at` to its
+/// stamp when it is dispatched, else clears it. A completion,
 /// resolution or cancel record with no intent before it is ignored.
 /// Test: `super::tests::ledger_tests::an_intent_without_completion_reads_outcome_unknown`,
 /// `super::tests::ledger_tests::a_resolution_folds_into_the_entry`,
@@ -647,11 +651,17 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
                         notify_text: None,
                         notified: None,
                         managed_session_id: managed_session_id.clone(),
+                        dispatched_at: None,
                     });
             }
-            LedgerRecord::Done { key, result, .. } => {
+            LedgerRecord::Done {
+                key, result, at, ..
+            } => {
                 if let Some(entry) = out.get_mut(key) {
                     entry.outcome = result.clone();
+                    // #13619: the finished notice's age counts from here.
+                    entry.dispatched_at =
+                        matches!(result, Outcome::Dispatched { .. }).then(|| at.clone());
                 }
             }
             LedgerRecord::Resolved { key, at, .. } => {
