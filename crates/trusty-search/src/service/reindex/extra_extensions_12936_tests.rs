@@ -127,6 +127,7 @@ async fn reindex_walk_collects_and_keeps_an_extra_extension_file() {
     super::prune::prune_deleted_files_from_staging(
         &handle,
         &walked.files,
+        &walked.unread_paths,
         &root,
         &hashes,
         &handle.id,

@@ -105,6 +105,7 @@ pub(super) struct PruneOutcome {
 pub(super) async fn prune_deleted_files_from_staging(
     handle: &IndexHandle,
     walked_files: &[PathBuf],
+    unread: &[PathBuf],
     canonical_root: &Path,
     hashes: &Arc<DashMap<PathBuf, String>>,
     index_id: &IndexId,
@@ -187,13 +188,14 @@ pub(super) async fn prune_deleted_files_from_staging(
     // primary root gives, and that one fails closed; so does this — its chunks
     // are kept until the root is back.
     // #13873: so is every other location the walk could not read: an absent
-    // primary root, an unresolved include path, a locked directory.
+    // primary root, an unresolved include path, a locked directory; the walk
+    // passes them in `unread`.
     let missing_roots: Vec<PathBuf> = {
         let diag = handle.walk_diagnostics.read().await;
         diag.missing_index_roots
             .iter()
-            .chain(&diag.unread_locations)
             .map(PathBuf::from)
+            .chain(unread.iter().cloned())
             .collect()
     };
     let mut kept_unread = 0usize;

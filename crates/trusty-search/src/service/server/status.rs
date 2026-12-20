@@ -454,8 +454,6 @@ pub(crate) async fn index_status_report(
         "roots": handle.roots().all(),
         // #7434: additional roots absent at the last walk, so not covered.
         "missing_index_roots": walk_diag.missing_index_roots,
-        // #13873: locations the last walk could not read; their chunks are kept.
-        "unread_locations": walk_diag.unread_locations,
         "chunk_count": chunk_count,
         "corpus_open_failure": corpus_open_failure,
         // #7979: every outstanding migration fault, or null.

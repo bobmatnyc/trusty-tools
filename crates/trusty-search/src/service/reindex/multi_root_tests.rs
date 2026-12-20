@@ -224,6 +224,7 @@ async fn a_missing_additional_root_keeps_its_chunks() {
     super::prune::prune_deleted_files_from_staging(
         &handle,
         &walked.files,
+        &walked.unread_paths,
         &primary_path,
         &hashes,
         &handle.id,

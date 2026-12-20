@@ -110,6 +110,8 @@ pub(super) struct FinishCtx {
     pub(super) index_id: IndexId,
     pub(super) canonical_root: PathBuf,
     pub(super) walked_files: Vec<PathBuf>,
+    /// #13873: locations the walk could not read; the prune keeps their files.
+    pub(super) unread_paths: Vec<PathBuf>,
     pub(super) hashes: FileHashes,
     pub(super) total: usize,
     pub(super) started: Instant,
@@ -183,6 +185,7 @@ pub(super) async fn finish_reindex(
         index_id,
         canonical_root,
         walked_files,
+        unread_paths,
         hashes,
         total,
         started,
@@ -230,6 +233,7 @@ pub(super) async fn finish_reindex(
         prune = super::prune::prune_deleted_files_from_staging(
             &handle,
             &walked_files,
+            &unread_paths,
             &canonical_root,
             &hashes,
             &index_id,

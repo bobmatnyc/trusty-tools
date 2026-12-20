@@ -16,6 +16,7 @@ use super::walk_bound::{walk_deadline_from, zero_files_reason, WALK_DEADLINE_ENV
 use crate::core::bounded_io::run_bounded;
 use crate::core::registry::IndexHandle;
 use crate::service::walker::WalkResult;
+use std::path::PathBuf;
 
 /// `Err(reason)` when `walk` must not replace or prune the index.
 ///
@@ -39,25 +40,26 @@ pub(super) async fn check_walk(
     if !force || walk.unread_paths.is_empty() || !may_hold_chunks(handle).await {
         return Ok(());
     }
-    let unread: Vec<String> = walk
-        .unread_paths
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect();
     Err(format!(
         "the walk could not read {}; nothing was replaced, the index keeps its stored chunks \
          (#13873). Make it readable, or exclude it with `exclude_globs`, and run the forced \
          reindex again",
-        unread.join(", ")
+        locations(&walk.unread_paths)
     ))
 }
 
 /// #13873: the report of an incremental run that kept unread locations.
-pub(super) fn unread_report(unread: &[String]) -> String {
+pub(super) fn unread_report(unread: &[PathBuf]) -> String {
     format!(
         "the walk could not read {}; their stored chunks were kept, not pruned (#13873)",
-        unread.join(", ")
+        locations(unread)
     )
+}
+
+/// #13873: every location, comma-separated, for `last_walk_error`.
+fn locations(paths: &[PathBuf]) -> String {
+    let named: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+    named.join(", ")
 }
 
 /// `Err(reason)` when a walk that found zero files must not replace the index.

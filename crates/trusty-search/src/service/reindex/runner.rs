@@ -700,6 +700,7 @@ pub(super) async fn run_reindex(
         index_id,
         canonical_root,
         walked_files: walk.files,
+        unread_paths: walk.unread_paths,
         hashes,
         total,
         started,

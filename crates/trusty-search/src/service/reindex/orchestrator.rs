@@ -90,8 +90,7 @@ pub(crate) fn spawn_reindex_awaitable(
 /// #7434: walks every index root, and records the additional roots that were
 /// absent on `walk_diagnostics.missing_index_roots` with one `warn!`. Runs on
 /// the blocking pool (`runner.rs`), so the diagnostics write blocks.
-/// #13873: records the unread locations on `unread_locations` and names them
-/// in `last_walk_error`.
+/// #13873: names the locations the walk could not read in `last_walk_error`.
 /// Test: covered by `reindex_honours_include_paths_filter` below;
 /// `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`,
 /// `an_incremental_reindex_with_an_unreadable_subdirectory_keeps_its_files`.
@@ -108,14 +107,9 @@ pub(super) fn collect_files_to_index(handle: &IndexHandle) -> crate::service::wa
     }
     let mut diag = handle.walk_diagnostics.blocking_write();
     diag.missing_index_roots = missing;
-    // #13873: the run reports what it could not read; the prune keeps it.
-    diag.unread_locations = walk
-        .unread_paths
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect();
-    if !diag.unread_locations.is_empty() {
-        let reason = super::zero_walk::unread_report(&diag.unread_locations);
+    // #13873: the run names what it could not read; the prune keeps it.
+    if !walk.unread_paths.is_empty() {
+        let reason = super::zero_walk::unread_report(&walk.unread_paths);
         tracing::warn!("reindex[{}]: {reason}", handle.id);
         diag.last_walk_error = Some(reason);
     }
