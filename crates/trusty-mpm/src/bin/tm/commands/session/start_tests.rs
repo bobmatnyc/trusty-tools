@@ -1398,7 +1398,13 @@ async fn a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025()
     .expect("a sandbox with a data override resolves")
     .expect("a sandbox home");
     let ambient = Some(real_config.path().to_path_buf());
-    let config_dir = super::start_config_dir(Some(&home), Some(process_home.path()), ambient);
+    // #13351: the scope the same env gives.
+    let scope = trusty_mpm::core::launch_home::sandbox_scope_in(
+        Some(OsStr::new("1")),
+        Some(data.as_os_str()),
+    );
+    let config_dir =
+        super::start_config_dir(Some(&home), Some(process_home.path()), ambient, &scope);
 
     let (bin, _log) = scripted_fake_tmux(target.path(), "has-session");
     let (_seen, url) = spawn_inplace_daemon(Vec::new()).await;
@@ -1419,6 +1425,64 @@ async fn a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025()
     let sandboxed =
         std::fs::read_to_string(home.join(".claude").join("settings.json")).unwrap_or_default();
     assert!(!sandboxed.contains("statusLine"), "{sandboxed}");
+}
+
+/// #13351: a sandboxed `tm session start` run with `HOME=<sandbox>/home` and
+/// the caller's live `CLAUDE_CONFIG_DIR` leaves the live `settings.json`, which
+/// holds tm's `statusLine`, byte-identical.
+///
+/// What: the incident's env — `TRUSTY_SANDBOX=1`, the data override, the
+/// process home equal to the sandbox home, and a temp "live" claude-config as
+/// `CLAUDE_CONFIG_DIR` — through [`super::start_config_dir`] and the in-place
+/// start, which runs the #12077 `statusLine` migration. Red before #13351: the
+/// equal homes returned the live dir, and the migration stripped its
+/// `statusLine`. No env is written.
+/// Test: itself.
+#[serial_test::serial]
+#[tokio::test]
+async fn a_sandboxed_session_start_with_the_sandbox_home_leaves_the_live_config_byte_identical_13351()
+ {
+    use std::ffi::OsStr;
+    let sandbox = tempfile::TempDir::new().expect("sandbox");
+    let live = tempfile::TempDir::new().expect("live claude-config");
+    let target = tempfile::TempDir::new().expect("tmp target dir");
+    let seeded = "{\n  \"model\": \"opus\",\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"/Users/user/.cargo/bin/tm statusline\"\n  }\n}\n";
+    let live_settings = live.path().join("settings.json");
+    std::fs::write(&live_settings, seeded).expect("seed the live settings.json");
+    let data = sandbox.path().join("data");
+    let sandbox_home = sandbox.path().join("home");
+    std::fs::create_dir_all(&sandbox_home).expect("mkdir home");
+    // The client ran with HOME=<sandbox>/home, so the process home is the sandbox home.
+    let home = crate::commands::launch_home::resolve_launch_home(
+        Some(OsStr::new("1")),
+        Some(data.as_os_str()),
+        Some(sandbox_home.clone()),
+    )
+    .expect("a sandbox with a data override resolves")
+    .expect("a sandbox home");
+    let scope = trusty_mpm::core::launch_home::sandbox_scope_in(
+        Some(OsStr::new("1")),
+        Some(data.as_os_str()),
+    );
+    let ambient = Some(live.path().to_path_buf());
+    let config_dir = super::start_config_dir(Some(&home), Some(&home), ambient, &scope);
+    assert_ne!(
+        config_dir.as_deref(),
+        Some(live.path()),
+        "never the live dir"
+    );
+
+    let (bin, _log) = scripted_fake_tmux(target.path(), "has-session");
+    let (_seen, url) = spawn_inplace_daemon(Vec::new()).await;
+    run_inplace_in(&url, target.path(), &home, config_dir.as_deref(), bin)
+        .await
+        .expect("the fake tmux accepts the launch");
+
+    assert_eq!(
+        std::fs::read(&live_settings).expect("live settings.json"),
+        seeded.as_bytes(),
+        "the sandboxed start must leave the live settings.json byte-identical"
+    );
 }
 
 /// #12048: with `install.toml` moving `config_dir`, `tm session start` deploys

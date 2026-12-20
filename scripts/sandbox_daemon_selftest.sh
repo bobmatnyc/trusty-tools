@@ -223,6 +223,12 @@ if printf '%s' "$OUT1" | grep -qxF "sandbox_daemon: daemon socket: $DIR1/data/tr
 else
   fail daemon-socket "the launcher did not print <dir>/data/trusty-mpm/trusty-mpm.sock"
 fi
+# #13351: the client line pins CLAUDE_CONFIG_DIR to the sandbox's own dir.
+if printf '%s' "$OUT1" | grep -qF "CLAUDE_CONFIG_DIR=$DIR1/home/.trusty-tools/trusty-mpm/claude-config tm <command>"; then
+  pass claude-config-dir
+else
+  fail claude-config-dir "the client line did not pin CLAUDE_CONFIG_DIR inside <dir>"
+fi
 
 # 1b. daemon-socket-too-long (#6288): a --dir whose daemon socket path is over
 # sun_path refuses before anything starts, even where the tmux path still fits.

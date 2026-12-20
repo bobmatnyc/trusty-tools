@@ -101,7 +101,15 @@ pub(crate) async fn start_session(
         .map_err(|err| anyhow::anyhow!("refusing to deploy the framework: {err}"))?;
     // #9999: the user tier `CLAUDE_CONFIG_DIR` names, as `tm validate --repair` uses.
     let ambient = trusty_mpm::core::session_record::claude_config_dir_override();
-    let config_dir = start_config_dir(home.as_deref(), dirs::home_dir().as_deref(), ambient);
+    // #13351: the sandbox bounds the config dir; `launch_home` above already
+    // refused a sandbox whose dir cannot be determined.
+    let scope = trusty_mpm::core::launch_home::sandbox_scope();
+    let config_dir = start_config_dir(
+        home.as_deref(),
+        dirs::home_dir().as_deref(),
+        ambient,
+        &scope,
+    );
     start_session_in_place(daemon, &path, &fw, home.as_deref(), config_dir.as_deref()).await
 }
 
@@ -111,15 +119,19 @@ pub(crate) async fn start_session(
 /// inherits the caller's `CLAUDE_CONFIG_DIR`. Passing that on sent the trust
 /// seed, statusLine seed and legacy-hook strip into the real config dir.
 /// What: `ambient` only when `home` is `process_home`; a sandbox home keeps
-/// the user tier under `<sandbox>/home/.claude`.
-/// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`.
+/// the user tier under `<sandbox>/home/.claude`. #13351: in a sandbox, never a
+/// dir outside it, even with `HOME=<sandbox>/home`
+/// (`config_dir_for_home_in`).
+/// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`,
+/// `a_sandboxed_session_start_with_the_sandbox_home_leaves_the_live_config_byte_identical_13351`.
 pub(crate) fn start_config_dir(
     home: Option<&std::path::Path>,
     process_home: Option<&std::path::Path>,
     ambient: Option<std::path::PathBuf>,
+    scope: &trusty_mpm::core::launch_home::SandboxScope,
 ) -> Option<std::path::PathBuf> {
     // #10025: a sandbox home never takes the caller's raw `CLAUDE_CONFIG_DIR`.
-    trusty_mpm::core::session_launch::config_dir_for_home_in(home, process_home, ambient)
+    trusty_mpm::core::session_launch::config_dir_for_home_in(home, process_home, ambient, scope)
 }
 
 /// The framework layout `tm session start` writes under, for a resolved home.

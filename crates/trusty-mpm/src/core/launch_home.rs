@@ -44,8 +44,25 @@ pub fn resolve_launch_home(
     home: Option<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
     // #11077: the sandbox flag routes every launch-time write into the sandbox.
+    // #13351: the root computation is shared with [`sandbox_scope_in`].
+    match sandbox_root_in(sandbox, data_override)? {
+        Some(root) => Ok(Some(root.join("home"))),
+        None => Ok(home),
+    }
+}
+
+/// The sandbox dir `scripts/sandbox_daemon.sh` laid out, from the env passed in.
+///
+/// What: `Ok(None)` unless `sandbox` is exactly `1`; then the parent of an
+/// absolute `data_override`, or an error naming the variable (Fail-Open Check,
+/// #11077, #13351).
+/// Test: `sandboxed_launch_home_refuses_without_a_data_override`.
+fn sandbox_root_in(
+    sandbox: Option<&std::ffi::OsStr>,
+    data_override: Option<&std::ffi::OsStr>,
+) -> Result<Option<PathBuf>, String> {
     if sandbox != Some(std::ffi::OsStr::new("1")) {
-        return Ok(home);
+        return Ok(None);
     }
     let data = data_override
         .filter(|raw| !raw.is_empty())
@@ -66,5 +83,150 @@ pub fn resolve_launch_home(
                 data.display()
             )
         })?;
-    Ok(Some(root.join("home")))
+    Ok(Some(root.to_path_buf()))
+}
+
+/// Which paths a launch-time user-tier write may touch (#13351).
+///
+/// Why: #13351 — a sandboxed `tm session start` ran the #12077 `statusLine`
+/// migration against the operator's live `claude-config/settings.json`. The
+/// client inherits the caller's `CLAUDE_CONFIG_DIR` (and may run with
+/// `HOME=<sandbox>/home`), so no home comparison alone keeps the live dir out.
+/// What: [`SandboxScope::Off`] outside a sandbox (every path admitted);
+/// [`SandboxScope::Root`] under `TRUSTY_SANDBOX=1`, admitting only paths whose
+/// physical location is inside the sandbox dir; [`SandboxScope::Unresolved`]
+/// when the flag is set but the dir cannot be determined, which admits nothing
+/// (Fail-Open Check).
+/// Test: `a_sandbox_scope_admits_only_paths_inside_the_sandbox_13351`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SandboxScope {
+    /// No sandbox flag: every path is admitted, as before #13351.
+    #[default]
+    Off,
+    /// The sandbox dir (`<dir>` of `scripts/sandbox_daemon.sh`).
+    Root(PathBuf),
+    /// The flag is set and the dir cannot be determined; the reason.
+    Unresolved(String),
+}
+
+impl SandboxScope {
+    /// Whether a write to `path` stays inside the sandbox (#13351).
+    ///
+    /// What: `Off` → `true`; `Unresolved` → `false`; `Root` → `true` only when
+    /// `path` is absolute, has no `..` component, and its physical location
+    /// (the deepest existing ancestor canonicalized, the rest appended) starts
+    /// with the canonical root, so a symlink inside the sandbox that leads out
+    /// is not admitted.
+    /// Test: `a_sandbox_scope_admits_only_paths_inside_the_sandbox_13351`.
+    pub fn admits(&self, path: &Path) -> bool {
+        match self {
+            Self::Off => true,
+            Self::Unresolved(_) => false,
+            Self::Root(root) => {
+                if !path.is_absolute()
+                    || path
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return false;
+                }
+                let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+                physical(path).starts_with(root)
+            }
+        }
+    }
+
+    /// The sandbox-owned Claude config dir: `<root>/home/.trusty-tools/trusty-mpm/claude-config`,
+    /// the dir `scripts/sandbox_daemon.sh` prints as the client's
+    /// `CLAUDE_CONFIG_DIR`; `None` unless [`SandboxScope::Root`] (#13351).
+    pub fn claude_config_dir(&self) -> Option<PathBuf> {
+        match self {
+            Self::Root(root) => Some(
+                crate::core::trusty_tools_config::managed_claude_config_dir_at(&root.join("home")),
+            ),
+            _ => None,
+        }
+    }
+}
+
+/// `path` with its deepest existing ancestor canonicalized (#13351).
+fn physical(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Ok(real) = std::fs::canonicalize(cur) {
+            return rest.iter().rev().fold(real, |acc, part| acc.join(part));
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_owned());
+                cur = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// [`SandboxScope`] from the env passed in (#13351).
+///
+/// What: [`SandboxScope::Off`] without `TRUSTY_SANDBOX=1`; the sandbox dir
+/// [`resolve_launch_home`] uses; [`SandboxScope::Unresolved`] when that refuses.
+/// Test: `a_sandbox_scope_admits_only_paths_inside_the_sandbox_13351`.
+pub fn sandbox_scope_in(
+    sandbox: Option<&std::ffi::OsStr>,
+    data_override: Option<&std::ffi::OsStr>,
+) -> SandboxScope {
+    match sandbox_root_in(sandbox, data_override) {
+        Ok(None) => SandboxScope::Off,
+        Ok(Some(root)) => SandboxScope::Root(root),
+        Err(why) => SandboxScope::Unresolved(why),
+    }
+}
+
+/// [`sandbox_scope_in`] over this process's env (#13351).
+pub fn sandbox_scope() -> SandboxScope {
+    sandbox_scope_in(
+        std::env::var_os("TRUSTY_SANDBOX").as_deref(),
+        std::env::var_os(trusty_common::DATA_DIR_OVERRIDE_ENV).as_deref(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    /// #13351: under the flag only paths inside the sandbox dir are admitted;
+    /// an unresolved sandbox admits nothing; no flag admits everything.
+    #[test]
+    fn a_sandbox_scope_admits_only_paths_inside_the_sandbox_13351() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let sbx = base.join("sbx");
+        let live = base.join("live").join("claude-config");
+        std::fs::create_dir_all(sbx.join("home")).expect("mkdir");
+        std::fs::create_dir_all(&live).expect("mkdir");
+        let data = sbx.join("data");
+        let scope = sandbox_scope_in(Some(OsStr::new("1")), Some(data.as_os_str()));
+        assert_eq!(scope, SandboxScope::Root(sbx.clone()));
+        assert!(scope.admits(&sbx.join("home/.claude/settings.json")));
+        assert!(!scope.admits(&live.join("settings.json")));
+        assert!(!scope.admits(&sbx.join("home/../../live/claude-config")));
+        #[cfg(unix)]
+        {
+            let link = sbx.join("home").join("cfg");
+            std::os::unix::fs::symlink(&live, &link).expect("symlink");
+            assert!(!scope.admits(&link.join("settings.json")));
+        }
+        assert_eq!(
+            scope.claude_config_dir(),
+            Some(sbx.join("home/.trusty-tools/trusty-mpm/claude-config"))
+        );
+        let unresolved = sandbox_scope_in(Some(OsStr::new("1")), None);
+        assert!(matches!(unresolved, SandboxScope::Unresolved(_)));
+        assert!(!unresolved.admits(&sbx.join("home")));
+        let off = sandbox_scope_in(None, Some(data.as_os_str()));
+        assert_eq!(off, SandboxScope::Off);
+        assert!(off.admits(&live));
+    }
 }
