@@ -20,13 +20,13 @@ const WORKTREE_ADD_FLAGS_WITH_ARG: &[&str] = &["-b", "-B", "--reason"];
 /// Why: `git -C /tmp worktree add wt-foo` changes git's effective working
 /// directory for the whole invocation exactly as a preceding `cd /tmp &&`
 /// would, so it must feed the same resolution base as
-/// [`evaluate_worktree_add_command`]'s `cd`-tracking. Scoped to `argv[..worktree_idx]`
+/// [`evaluate_worktree_add_command`](super::evaluate_worktree_add_command)'s `cd`-tracking. Scoped to `argv[..worktree_idx]`
 /// so a `-C` appearing after `worktree` (not valid git syntax, but shlex would
 /// still tokenize it) is never mistaken for the global option.
 /// What: the last `-C <value>` pair found before `worktree_idx` (real git
 /// applies multiple `-C` flags cumulatively/relative to each other — this
 /// collapses to "last wins", a documented simplification; see the residual
-/// bypass list on [`evaluate_worktree_add_command`]).
+/// bypass list on [`evaluate_worktree_add_command`](super::evaluate_worktree_add_command)).
 pub(super) fn git_dash_c_override(argv: &[String], worktree_idx: usize) -> Option<&str> {
     let mut i = 0;
     let mut last = None;
