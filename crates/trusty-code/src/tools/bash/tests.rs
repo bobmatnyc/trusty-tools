@@ -2,8 +2,8 @@
 //!
 //! Why: Collects all bash tool tests in a dedicated file so `bash/mod.rs`
 //! stays under the 500-line cap while preserving full coverage.
-//! What: Fast-path, error-path, timeout, cwd, truncation, registry, and
-//! RBAC tier tests.
+//! What: Fast-path, error-path, timeout, cwd, truncation, signal, full-pipe,
+//! registry, and RBAC tier tests.
 //! Test: Each `#[tokio::test]` / `#[test]` function is its own test case.
 
 use std::sync::Arc;
@@ -245,12 +245,12 @@ async fn cwd_is_honored() {
     );
 }
 
-/// stdout output exceeding MAX_OUTPUT_BYTES is truncated with a notice.
+/// stdout output exceeding MAX_OUTPUT_BYTES is truncated with a marker.
 ///
 /// Why: Unbounded output would exhaust memory and produce an unusably large
 /// LLM context window entry.
-/// What: Generates > 100 KB of stdout; asserts the content contains the
-/// truncation notice.
+/// What: Generates > 100 KB of stdout; asserts the omission marker and the
+/// `truncated: stdout` line (#13820).
 /// Test: This test.
 #[tokio::test]
 async fn stdout_truncation() {
@@ -267,9 +267,134 @@ async fn stdout_truncation() {
     );
     let content = result.content();
     assert!(
-        content.contains("truncated"),
-        "output must include truncation notice, got length={}",
+        content.contains("bytes omitted: output truncated"),
+        "output must include the truncation marker, got length={}",
         content.len()
+    );
+    assert!(
+        content.contains("\ntruncated: stdout\n"),
+        "the result must state the truncation"
+    );
+    assert!(
+        content.ends_with("exit_code: 0"),
+        "exit code must stay last"
+    );
+}
+
+/// #13820: output over the cap keeps its first and its last lines.
+///
+/// Why: the end of a build or test log carries the verdict; the old capture
+/// kept only the head.
+/// What: prints a first line, 300 KB of filler and a last line; asserts both
+/// lines survive, the marker sits between them and the result says
+/// `truncated: stdout`.
+/// Test: This test.
+#[tokio::test]
+async fn output_over_the_cap_keeps_head_and_tail_with_a_marker() {
+    let tool = BashTool::new(None, Duration::from_secs(30));
+    let command = "echo FIRST-LINE; yes filler | head -c 300000; echo LAST-LINE";
+    let result = tool.execute(json!({ "command": command })).await;
+    let content = result.content();
+    assert!(!result.is_error(), "{content}");
+    let first = content.find("FIRST-LINE").expect("head kept");
+    let marker = content
+        .find("bytes omitted: output truncated")
+        .expect("marker present");
+    let last = content.find("LAST-LINE").expect("tail kept");
+    assert!(
+        first < marker && marker < last,
+        "marker must sit between them"
+    );
+    assert!(content.contains("\ntruncated: stdout\n"), "{content}");
+    assert!(
+        content.len() < 2 * super::MAX_OUTPUT_BYTES,
+        "capture must stay bounded, got {} bytes",
+        content.len()
+    );
+}
+
+/// #13820: a process killed by a signal reports the signal, not exit -1.
+///
+/// Why: `-1` is a status no process returned; a hook reading it is misled.
+/// What: the shell sends itself SIGKILL; asserts `signal: 9` and
+/// `exit_code: none`, and no `exit_code: -1`.
+/// Test: This test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_signal_is_not_reported_as_exit_minus_one() {
+    let tool = BashTool::new(None, Duration::from_secs(30));
+    let result = tool
+        .execute(json!({"command": "echo before-signal; kill -9 $$"}))
+        .await;
+    let content = result.content();
+    assert!(!result.is_error(), "{content}");
+    assert!(!content.contains("exit_code: -1"), "{content}");
+    assert!(content.contains("before-signal"), "{content}");
+    assert!(content.contains("\nsignal: 9\n"), "{content}");
+    assert!(content.ends_with("exit_code: none"), "{content}");
+}
+
+/// #13820: a timeout keeps the output written before it.
+///
+/// Why: the lines before a hang say where it hung; the old timeout arm
+/// returned only an error message.
+/// What: prints a line to each stream, then sleeps past a 1 s timeout;
+/// asserts an error result that holds both lines, the killing signal and
+/// a final `timed_out: true`.
+/// Test: This test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_timeout_returns_the_output_captured_so_far() {
+    let tool = BashTool::new(None, Duration::from_secs(120));
+    let command = "echo out-before-timeout; echo err-before-timeout >&2; sleep 30";
+    let result = tool
+        .execute(json!({ "command": command, "timeout_secs": 1 }))
+        .await;
+    let content = result.content();
+    assert!(result.is_error(), "a timeout stays an error: {content}");
+    assert!(content.contains("timed out after 1s"), "{content}");
+    assert!(content.contains("out-before-timeout"), "{content}");
+    assert!(content.contains("err-before-timeout"), "{content}");
+    assert!(content.contains("\nsignal: 9\n"), "{content}");
+    assert!(
+        content.ends_with("exit_code: none\ntimed_out: true"),
+        "{content}"
+    );
+}
+
+/// #13820: a command writing more than 1 MiB to each stream is not blocked.
+///
+/// Why: the old reader stopped reading at the cap, so the child blocked on a
+/// full pipe until the timeout killed it.
+/// What: writes 2 MiB to stdout and 2 MiB to stderr under a 20 s timeout;
+/// asserts a completed `exit_code: 0` result, both streams truncated, and a
+/// return well inside the timeout.
+/// Test: This test.
+#[tokio::test]
+async fn a_command_writing_over_1_mib_finishes_without_blocking() {
+    let tool = BashTool::new(None, Duration::from_secs(120));
+    let command = "yes out | head -c 2097152; yes err | head -c 2097152 >&2; echo done-writing";
+    let start = Instant::now();
+    let result = tool
+        .execute(json!({ "command": command, "timeout_secs": 20 }))
+        .await;
+    let elapsed = start.elapsed();
+    let content = result.content();
+    assert!(
+        !result.is_error(),
+        "must not time out: {}",
+        content.chars().take(200).collect::<String>()
+    );
+    assert!(content.contains("done-writing"), "tail of stdout kept");
+    assert!(
+        content.contains("\ntruncated: stdout, stderr\n"),
+        "both streams capped"
+    );
+    assert!(content.ends_with("exit_code: 0"), "exit code must be 0");
+    assert!(
+        elapsed < Duration::from_secs(15),
+        "took {}ms",
+        elapsed.as_millis()
     );
 }
 
