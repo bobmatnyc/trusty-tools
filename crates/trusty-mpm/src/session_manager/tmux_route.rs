@@ -483,6 +483,79 @@ pub(crate) fn gone_cause(live: &impl LiveSet, record: &SessionRecord) -> Option<
     }
 }
 
+/// One `Active` record [`gone_verdict`] holds as `Unproven` (#13883).
+///
+/// Why: the reaper holds such a record forever unless its server is proven
+/// dead, so the operator must be told which record it is and how to clear it.
+/// What: the record's id and tmux name, the verdict's reason, and
+/// [`clearing_command`]; the reaper's warning and the `tm doctor` row both
+/// print [`Self::describe`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldLost {
+    /// The managed record's id.
+    pub(crate) id: String,
+    /// Its tmux session name.
+    pub(crate) tmux_name: String,
+    /// Why its server is not proven dead.
+    pub(crate) reason: &'static str,
+    /// The command that clears it.
+    pub(crate) clear: String,
+}
+
+impl HeldLost {
+    /// `record`, held for `reason`.
+    pub(crate) fn of(record: &SessionRecord, reason: &'static str) -> Self {
+        Self {
+            id: record.id.to_string(),
+            tmux_name: record.tmux_name.clone(),
+            reason,
+            clear: clearing_command(record),
+        }
+    }
+
+    /// One line naming the record, the reason and the clearing command.
+    /// Test: `a_held_record_names_itself_and_its_clearing_command_13883`.
+    pub(crate) fn describe(&self) -> String {
+        format!(
+            "session {} (tmux '{}') is held Active: its tmux server is lost but not proven \
+             dead ({}); if it is gone, clear it with `{}`",
+            self.id, self.tmux_name, self.reason, self.clear
+        )
+    }
+}
+
+/// The existing command that clears `record` when [`gone_verdict`] holds it
+/// (#13883).
+///
+/// What: `tm session stop <id>` for an ordinary record: a stop does not ask
+/// whether the server died, and a session it cannot find or prove its own
+/// moves the record to `Stopped` without signalling anything. A protected
+/// record (the Architect's) refuses every verb, so it is `tm fleet init`,
+/// whose relaunch rewrites the record under the same id.
+/// Test: `tm_session_stop_clears_a_held_record_and_the_doctor_row_13883`,
+/// `tm_fleet_init_replaces_a_held_architect_record_13883`.
+pub(crate) fn clearing_command(record: &SessionRecord) -> String {
+    if record.kind.is_protected() {
+        "tm fleet init".to_owned()
+    } else {
+        format!("tm session stop {}", record.id)
+    }
+}
+
+/// Every `Active` record of `records` that [`gone_verdict`] holds against
+/// `live` (#13883: the `tm doctor` row reads the reaper's own verdict).
+/// Test: `tm_session_stop_clears_a_held_record_and_the_doctor_row_13883`.
+pub(crate) fn held_lost_of(live: &impl LiveSet, records: &[SessionRecord]) -> Vec<HeldLost> {
+    records
+        .iter()
+        .filter(|r| matches!(r.state, super::record::ManagedSessionState::Active))
+        .filter_map(|r| match gone_verdict(live, r) {
+            GoneVerdict::Unproven(reason) => Some(HeldLost::of(r, reason)),
+            GoneVerdict::Live | GoneVerdict::Gone(_) => None,
+        })
+        .collect()
+}
+
 /// Whether the server process a record's `<pid>:<start>` identity names is
 /// proven dead (#13708, #13883); see [`server_death`].
 /// Test: `an_empty_listing_settles_only_with_a_dead_server_process_13708`,

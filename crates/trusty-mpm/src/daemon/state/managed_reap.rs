@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use super::core::DaemonState;
 use crate::core::session::{SessionHost, SessionId};
 use crate::daemon::tmux::TmuxDriver;
-use crate::session_manager::tmux_route::{GoneVerdict, LiveSet, gone_verdict};
+use crate::session_manager::tmux_route::{GoneVerdict, HeldLost, LiveSet, gone_verdict};
 use crate::session_manager::{ManagedError, ManagedSessionId, SessionRecord};
 
 impl DaemonState {
@@ -166,13 +166,16 @@ impl DaemonState {
             // #10101: live and lost are judged on the record's own server.
             let cause = match gone_verdict(live, &r) {
                 GoneVerdict::Live => continue,
-                // #13883: a held record says why, so a dead server's record
-                // left Active is visible; no stop path is added here.
+                // #13883: a held record says why and names the command that
+                // clears it; no stop path is added here.
                 GoneVerdict::Unproven(reason) => {
+                    let held = HeldLost::of(&r, reason);
                     tracing::warn!(
                         id = %r.id,
                         name = %r.tmux_name,
-                        "reaper: tmux server lost but not proven dead ({reason}); leaving the session Active (#13883)"
+                        clear = %held.clear,
+                        "reaper: {} (#13883)",
+                        held.describe()
                     );
                     continue;
                 }
