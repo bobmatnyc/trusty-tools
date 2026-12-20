@@ -1370,7 +1370,7 @@ fn graph_reads(
         }));
         kept.push(name);
     }
-    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, kept, Ok(own.to_string()));
+    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, kept, Ok(own.into()));
     let find = |tool: &str| {
         wrapped
             .iter()
