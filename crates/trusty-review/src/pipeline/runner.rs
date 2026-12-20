@@ -59,6 +59,7 @@ use crate::{
         parser::parse_review_reply, // #9310: tool-call replies parse their input only
         post::{FinalizeAction, decide_action},
         prompt::{ReviewPrMeta, build_review_prompt_with_sections}, // #9197
+        reasoning::reviewer_call,                                  // #13849
         runner_context::{gather_context, gather_external_context_md},
         runner_mapreduce::{MapReduceRun, run_mapreduce_branch},
         trigger::TriggerDecision,
@@ -619,7 +620,7 @@ async fn run_pipeline(
     // `output_tokens` against this ceiling.
     let requested_max_tokens = llm_req.max_tokens;
 
-    let llm_resp = match deps.llm.complete(llm_req).await {
+    let llm_resp = match reviewer_call(&deps.llm, llm_req, config, &input.reviewer_model).await {
         Ok(resp) => resp,
         Err(e) => {
             // Fail-CLOSED (#1241 supersedes spec REV-130): an LLM/transport error

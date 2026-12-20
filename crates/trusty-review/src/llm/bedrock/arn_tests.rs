@@ -272,6 +272,7 @@ async fn converse_receives_the_unmasked_arn() {
         temperature: 0.0,
         max_tokens: 16,
         response_schema: None,
+        reasoning: None,
     };
 
     let err = provider

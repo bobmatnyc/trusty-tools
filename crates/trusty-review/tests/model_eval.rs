@@ -484,6 +484,7 @@ fn request() -> LlmRequest {
         temperature: 0.0,
         max_tokens: 1,
         response_schema: None,
+        reasoning: None,
     }
 }
 

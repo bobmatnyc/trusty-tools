@@ -329,6 +329,7 @@ async fn bedrock_no_credentials_returns_error() {
         temperature: 0.3,
         max_tokens: 512,
         response_schema: None,
+        reasoning: None,
     };
 
     let result = provider.complete(req).await;
@@ -365,6 +366,7 @@ fn bedrock_converse_request_construction() {
         temperature: 0.3,
         max_tokens: 1024,
         response_schema: None,
+        reasoning: None,
     };
 
     assert!(!req.system.is_empty(), "system message must be forwarded");
@@ -415,6 +417,7 @@ fn bedrock_request_includes_tool_config_when_schema_set() {
             name: "review_output".to_string(),
             schema: schema.clone(),
         }),
+        reasoning: None,
     };
 
     assert!(
@@ -467,6 +470,7 @@ async fn bedrock_structured_no_credentials_returns_error() {
             name: "review_output".to_string(),
             schema,
         }),
+        reasoning: None,
     };
 
     let result = provider.complete(req).await;
@@ -502,6 +506,7 @@ fn structured_request(system: &str) -> LlmRequest {
             name: "review_output".to_string(),
             schema: review_schema(),
         }),
+        reasoning: None,
     }
 }
 
@@ -540,9 +545,12 @@ const FORCED_MODEL_IDS: &[&str] = &[
 fn build_tool_config_for_model_picks_choice_per_model() {
     use aws_sdk_bedrockruntime::types::ToolChoice;
     for model in AUTO_MODEL_IDS {
-        let config =
-            tool_use::build_tool_config_for_model(model, "review_output", &review_schema())
-                .expect("config builds");
+        let config = tool_use::build_tool_config_choosing(
+            tool_use::supports_forced_tool_choice(model),
+            "review_output",
+            &review_schema(),
+        )
+        .expect("config builds");
         assert!(
             matches!(config.tool_choice(), Some(ToolChoice::Auto(_))),
             "{model} must get toolChoice auto, got {:?}",
@@ -552,9 +560,12 @@ fn build_tool_config_for_model_picks_choice_per_model() {
     }
     let forced = build_tool_config("review_output", &review_schema()).expect("config builds");
     for model in FORCED_MODEL_IDS {
-        let config =
-            tool_use::build_tool_config_for_model(model, "review_output", &review_schema())
-                .expect("config builds");
+        let config = tool_use::build_tool_config_choosing(
+            tool_use::supports_forced_tool_choice(model),
+            "review_output",
+            &review_schema(),
+        )
+        .expect("config builds");
         assert!(
             matches!(config.tool_choice(), Some(ToolChoice::Tool(_))),
             "{model} must keep the forced tool choice"
@@ -1261,6 +1272,41 @@ fn tool_use_reply_with_untitled_findings_parses() {
     assert_eq!(parsed.findings[0].kind, "The retry loop never backs off");
 }
 
+/// A thinking reply — a reasoning block, then the tool call — parses (#13849).
+///
+/// Why: with a reasoning setting on, Bedrock answers with a
+/// `reasoningContent` block ahead of the `toolUse` block; the reasoning text
+/// must not reach the parser, and the tool input must.
+/// What: a structured reply of both blocks goes through `response_text` and
+/// `parse_review_response`; an unstructured reply of reasoning plus text
+/// yields the text alone.
+/// Test: this test.
+#[test]
+fn reasoning_block_before_tool_use_still_parses() {
+    use aws_sdk_bedrockruntime::types::{ContentBlock, ReasoningContentBlock, ReasoningTextBlock};
+
+    use crate::models::Verdict;
+    use crate::pipeline::parser::parse_review_response;
+    let reasoning = || {
+        let text = ReasoningTextBlock::builder()
+            .text("I should check the retry loop first.")
+            .signature("sig")
+            .build()
+            .expect("reasoning text builds");
+        ContentBlock::ReasoningContent(ReasoningContentBlock::ReasoningText(text))
+    };
+    let input = serde_json::json!({"verdict": "APPROVE", "summary": "Fine.", "findings": []});
+    let reply = reply_with_blocks(vec![reasoning(), tool_use_block(input)]);
+    let text = super::response_text(&reply, true);
+    let parsed = parse_review_response(&text);
+    assert!(!parsed.is_fail_safe, "{:?}", parsed.fail_safe_reason);
+    assert_eq!(parsed.verdict, Verdict::Approve);
+    assert!(!text.contains("retry loop"), "reasoning stays out: {text}");
+
+    let reply = reply_with_blocks(vec![reasoning(), ContentBlock::Text("answer".into())]);
+    assert_eq!(super::response_text(&reply, false), "answer");
+}
+
 // ── Non-Anthropic reviewer via Converse (#10759) ──────────────────────────
 
 /// Example non-Anthropic Bedrock reviewer id (Qwen3-Coder 480B, on demand).
@@ -1310,9 +1356,12 @@ fn non_anthropic_bedrock_reviewer_routes_through_converse_and_parses() {
         "a bare Anthropic id still needs a profile"
     );
 
-    let config =
-        tool_use::build_tool_config_for_model(QWEN_CODER, "review_output", &review_schema())
-            .expect("config builds");
+    let config = tool_use::build_tool_config_choosing(
+        tool_use::supports_forced_tool_choice(QWEN_CODER),
+        "review_output",
+        &review_schema(),
+    )
+    .expect("config builds");
     assert!(matches!(config.tool_choice(), Some(ToolChoice::Auto(_))));
     let req = structured_request("You review code.");
     assert_eq!(super::system_blocks(&req, QWEN_CODER).len(), 2);

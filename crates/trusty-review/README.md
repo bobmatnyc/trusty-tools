@@ -737,6 +737,48 @@ and the `report` synthesis ladder starts at the cap and may escalate to
 `max(16384, cap)` instead of 16384. A model with no entry sends the same
 requests as before; an empty or absent table changes nothing.
 
+### Reviewer reasoning setting
+
+A Bedrock Converse reviewer model can be given a reasoning budget, so its
+thinking does not use up the output the review's tool call needs. Set it per
+model id in `[models.reviewer.reasoning_by_model]`, matched exactly as
+configured, like `max_tokens_by_model`. An entry holds exactly one key:
+
+| Key | Families | Sent to Bedrock |
+|---|---|---|
+| `budget_tokens = N` | Claude Sonnet 4.5, Haiku 4.5, Sonnet 4.6 | `thinking = {type = "enabled", budget_tokens = N}` |
+| `effort = "low" \| "medium" \| "high"` | Claude Sonnet 5.5, Opus 5.5, Haiku 5.5, Opus 4.8, Sonnet 4.6 | `thinking = {type = "adaptive"}`, `output_config.effort` |
+
+```toml
+[models.reviewer.max_tokens_by_model]
+"bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0" = 16000
+
+[models.reviewer.reasoning_by_model."bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0"]
+budget_tokens = 4096
+
+[models.reviewer.reasoning_by_model."bedrock/us.anthropic.claude-opus-4-8"]
+effort = "medium"
+```
+
+Thinking tokens count against the output cap and bill as output. A budget
+must be at least 1024 and below the call's output cap, so raise the cap
+above with `max_tokens_by_model` first. While a setting is on, the request
+omits `temperature` and sends `toolChoice = auto` (with one system line asking
+for the tool call). The setting reaches the single-pass review, each
+map-reduce per-file call, and the map-reduce synthesis call, which is then
+sent with at least the per-file cap. The `report` synthesis call does not
+carry it.
+
+A setting the model cannot take fails the review with an error that names
+the model and the kinds it allows: a model outside both families, a model on
+OpenRouter or Fireworks, an application inference profile ARN (which hides its
+model), an entry with both keys or neither, an unknown key, or an effort that
+is not `low`, `medium` or `high`. Amazon Ergo reasons at a fixed effort and
+takes no setting; to give its reasoning room, raise its entry in
+`max_tokens_by_model` instead. A bad entry never sends the rest of the config
+file back to its defaults, and a model with no entry sends the same request as
+before.
+
 ### `report --manifest`: the manifest decides
 
 A report manifest may declare the run's inference identity:

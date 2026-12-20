@@ -3032,3 +3032,7 @@ mod hosted_repo_skills;
 // #13456: `--skills-repo`/`--skills-base-sha` skills for a diff file, end to end.
 #[path = "runner_skills_pin_tests.rs"]
 mod skills_pin;
+
+// #13849: the reviewer's reasoning setting on both review paths, end to end.
+#[path = "runner_reasoning_tests.rs"]
+mod reasoning_setting;

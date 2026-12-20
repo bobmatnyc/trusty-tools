@@ -250,6 +250,7 @@ fn request_naming(model: &str) -> LlmRequest {
         temperature: 0.3,
         max_tokens: 128,
         response_schema: None,
+        reasoning: None,
     }
 }
 
@@ -367,6 +368,7 @@ async fn complete_builds_correct_request() {
         temperature: 0.3,
         max_tokens: 1024,
         response_schema: None,
+        reasoning: None,
     };
     assert_eq!(req.model, "openai/gpt-5.4-mini-20260317");
     assert_eq!(req.messages.len(), 1);

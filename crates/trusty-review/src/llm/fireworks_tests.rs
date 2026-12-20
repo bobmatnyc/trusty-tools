@@ -297,6 +297,7 @@ async fn complete_round_trips_through_mock_server() {
             name: "verification_judgment".to_string(),
             schema: serde_json::json!({"type": "object", "properties": {"judgment": {"type": "string"}}}),
         }),
+        reasoning: None,
     };
 
     let resp = provider.complete(req).await.expect("mock round-trip");
@@ -418,6 +419,7 @@ fn request_naming(model: &str) -> LlmRequest {
         temperature: 0.0,
         max_tokens: 128,
         response_schema: None,
+        reasoning: None,
     }
 }
 
@@ -537,6 +539,7 @@ async fn live_fireworks_structured_output_enforces_enum() {
         // verifier-class budget.
         max_tokens: 256,
         response_schema: Some(schema),
+        reasoning: None,
     };
 
     let resp = provider.complete(req).await.expect("live fireworks call");

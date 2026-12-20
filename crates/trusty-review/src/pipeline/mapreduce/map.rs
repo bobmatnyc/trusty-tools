@@ -25,7 +25,7 @@ use tracing::{debug, warn};
 
 use crate::{
     config::ReviewerOutputCaps,
-    llm::{LlmProvider, LlmRequest},
+    llm::{LlmProvider, LlmRequest, reasoning::ReasoningSetting},
     models::Verdict,
     pipeline::{
         letter_grade::grade_floor,  // #9310 ruling 50: a chunk's grade floor
@@ -71,6 +71,9 @@ pub struct MapContext<'a> {
     pub coverage_enabled: bool,
     /// Configured reviewer output caps (#13226, #13849).
     pub reviewer_caps: &'a ReviewerOutputCaps,
+    /// The reviewer's checked reasoning setting (#13849), sent on every
+    /// per-file call and on synthesis; `None` sends none.
+    pub reasoning: Option<ReasoningSetting>,
 }
 
 /// Review every `MapUnit` and return one `MapOutcome` per unit.
@@ -241,7 +244,7 @@ fn plan_unit(unit: &MapUnit, ctx: &MapContext<'_>, extra_sections: &str) -> MapT
                     hunk_oversized: true,
                 });
             }
-            let req = build_review_prompt_with_sections(
+            let mut req = build_review_prompt_with_sections(
                 ctx.prompts,
                 ctx.owner,
                 ctx.repo,
@@ -255,6 +258,7 @@ fn plan_unit(unit: &MapUnit, ctx: &MapContext<'_>, extra_sections: &str) -> MapT
                 extra_sections,    // #9197
                 ctx.reviewer_caps, // #13226, #13849
             );
+            req.reasoning = ctx.reasoning; // #13849
             MapTask::Call {
                 file: unit.file.clone(),
                 req: Box::new(req),

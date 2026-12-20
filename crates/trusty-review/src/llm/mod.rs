@@ -17,6 +17,7 @@ pub mod error;
 pub mod fireworks;
 pub mod models;
 pub mod openrouter;
+pub mod reasoning; // #13849
 pub mod schema;
 
 // #5675: strict-mode compliance for the whole set of sent schemas, kept here
@@ -136,6 +137,11 @@ pub struct LlmRequest {
     /// will contain only the clean JSON object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_schema: Option<ResponseSchema>,
+    /// Per-model reasoning setting (#13849). `None`, the default, sends no
+    /// thinking field; only the Bedrock provider sends one, and the pipeline
+    /// sets it only after checking the model takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<reasoning::ReasoningSetting>,
 }
 
 impl LlmRequest {
@@ -577,6 +583,7 @@ mod tests {
             temperature: 0.0,
             max_tokens: 16,
             response_schema: None,
+            reasoning: None,
         }
     }
 
@@ -635,6 +642,7 @@ mod tests {
             temperature: 0.3,
             max_tokens: 2048,
             response_schema: None,
+            reasoning: None,
         };
         let json = serde_json::to_string(&req).expect("serialise");
         let back: LlmRequest = serde_json::from_str(&json).expect("deserialise");
@@ -691,6 +699,7 @@ mod tests {
                 name: "review_output".to_string(),
                 schema: serde_json::json!({"type": "object"}),
             }),
+            reasoning: None,
         };
         let json = serde_json::to_string(&req).expect("serialise");
         let back: LlmRequest = serde_json::from_str(&json).expect("deserialise");

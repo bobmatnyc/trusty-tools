@@ -164,6 +164,7 @@ fn ctx<'a>(
         voice_config: voice,
         coverage_enabled: false,
         reviewer_caps: &NO_CAPS,
+        reasoning: None,
     }
 }
 
@@ -898,6 +899,7 @@ fn synthesis_max_tokens_is_512_without_a_per_model_entry() {
     for caps in [&NO_CAPS, &other] {
         let c = MapContext {
             reviewer_caps: caps,
+            reasoning: None,
             ..ctx(&pm, &context, &voice)
         };
         assert_eq!(synthesis_max_tokens(&c), 512, "caps {caps:?}");
@@ -919,6 +921,7 @@ fn synthesis_max_tokens_rises_with_a_per_model_entry() {
         };
         let c = MapContext {
             reviewer_caps: &caps,
+            reasoning: None,
             ..ctx(&pm, &context, &voice)
         };
         assert_eq!(synthesis_max_tokens(&c), expected, "cap {cap}");
