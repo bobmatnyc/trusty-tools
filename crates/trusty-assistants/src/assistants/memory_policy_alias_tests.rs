@@ -20,7 +20,8 @@ use trusty_common::palace_alias::{
 
 use super::{MemoryPolicy, resolve_at, state_path};
 use crate::ask::memory_read::{
-    MEMORY_SERVER, MEMORY_UNAVAILABLE, READ_FAILED, checked_palace_in, own_palace_in, wrap,
+    MEMORY_SERVER, MEMORY_UNAVAILABLE, READ_FAILED, READ_REFUSED, checked_palace_in, own_palace_in,
+    wrap,
 };
 use crate::ask::memory_write::write_palace_in;
 use crate::assistants::{
@@ -702,4 +703,61 @@ async fn an_answer_from_another_data_directory_returns_none_of_its_hits() {
         let recalls = Recalls::checked(&two, page(own, resolved, FOREIGN));
         recalls.assert_unchecked(case).await;
     }
+}
+
+/// `tool`, checked while `home-a`'s palace `a-notes` has no dir and no alias,
+/// is refused before the call once `a-notes` is aliased to `b-notes`.
+async fn assert_repointed_read_refused(tool: &str) {
+    let registry = default_palace_registry_dir().expect("registry dir");
+    create_palace(&registry, "b-notes");
+    let two = Two::new();
+    configure(&two.a, "a-notes");
+    configure(&two.b, "b-notes");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let page = json!({ "drawers": [{ "content": FOREIGN }], "hide_retired": true });
+    let read = ask_reads(&two, &[tool], &page, &calls).remove(0);
+
+    alias(&registry, "a-notes", "b-notes");
+
+    assert_eq!(canonical_palace_id(&registry, "a-notes"), "b-notes");
+    let result = read.execute(json!({})).await;
+    let text = result.content();
+    assert!(result.is_error(), "{tool}: {text}");
+    assert_eq!(text, READ_REFUSED, "{tool}");
+    let calls = calls.lock().expect("calls lock");
+    assert!(calls.is_empty(), "{tool}: calls made: {calls:?}");
+}
+
+/// Why: #13892 — before the first save the own palace has no dir, so the
+/// daemon follows an alias created after the check; a list has no hit filter.
+#[tokio::test]
+async fn a_list_after_the_own_name_is_aliased_away_is_refused() {
+    if !in_child("a_list_after_the_own_name_is_aliased_away_is_refused", &[]) {
+        return;
+    }
+    assert_repointed_read_refused("memory_list").await;
+}
+
+/// Why: #13892 — as for the list, for `kg_query`.
+#[tokio::test]
+async fn a_kg_query_after_the_own_name_is_aliased_away_is_refused() {
+    if !in_child(
+        "a_kg_query_after_the_own_name_is_aliased_away_is_refused",
+        &[],
+    ) {
+        return;
+    }
+    assert_repointed_read_refused("kg_query").await;
+}
+
+/// Why: #13892 — as for the list, for `kg_list_subjects`.
+#[tokio::test]
+async fn a_kg_subject_list_after_the_own_name_is_aliased_away_is_refused() {
+    if !in_child(
+        "a_kg_subject_list_after_the_own_name_is_aliased_away_is_refused",
+        &[],
+    ) {
+        return;
+    }
+    assert_repointed_read_refused("kg_list_subjects").await;
 }

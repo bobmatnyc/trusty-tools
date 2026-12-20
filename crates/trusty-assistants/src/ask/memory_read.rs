@@ -57,7 +57,7 @@ pub const MEMORY_READ_TOOLS: &[&str] =
 pub const NO_MEMORIES_YET: &str = r#"{"results":[],"note":"Nothing is saved in memory yet."}"#;
 
 /// The lead of a read the ask refused before the call (#13439).
-const READ_REFUSED: &str = "That memory read was not allowed, so nothing was read.";
+pub(crate) const READ_REFUSED: &str = "That memory read was not allowed, so nothing was read.";
 /// The lead of a read, or a write, without a resolvable own memory (#13439).
 pub(crate) const MEMORY_UNAVAILABLE: &str =
     "I couldn't reach my memory just now, so I can't use it for this.";
