@@ -13,7 +13,13 @@
 //!   no per-task end, so a tm key never reads as finished; the Architect
 //!   reports no state. A proposed or declined key is only in the approvals
 //!   ledger, which this pass does not read.
-//! - A candidate with no `notify_intent`: its target state is read through a
+//! - #13619: a candidate with no `notify_intent` whose dispatch is more than
+//!   [`NOTICE_MAX_AGE_HOURS`] old, or whose dispatch stamp does not parse,
+//!   gets no target read and no turn. Under the ledger lock it gets a
+//!   `notify_intent` whose text is [`SKIPPED_PREFIX`] and the reason, then a
+//!   `notified` row, so no later tick reads it. The record shapes are
+//!   unchanged, so older builds and the console read the ledger as before.
+//! - Any other candidate with no `notify_intent`: its target state is read through a
 //!   [`TargetReader`]. An unreadable or unfinished target is left alone (the
 //!   next tick reads it again). A finished one gets a `notify_intent` row
 //!   carrying the turn text, under the ledger lock; then one post through a
@@ -21,7 +27,8 @@
 //! - A candidate with a `notify_intent` and no `notified` row (a crash, or a
 //!   failed post): the instance's thread file is read. A done turn with the
 //!   recorded text gets `notified` with no post; otherwise the recorded text
-//!   is posted again under the same thread key. The thread store answers a
+//!   is posted again under the same thread key; #13619: a [`SKIPPED_PREFIX`]
+//!   text is never posted, only recorded. The thread store answers a
 //!   repeated key from its stored reply, so a key never gets a second turn.
 //! - [`TcFinishReader`] — the runner's reader: tc `session.status` on the
 //!   shared socket path. It holds a path only.
@@ -33,6 +40,7 @@
 use std::path::PathBuf;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 
 use super::Target;
 use super::ledger::{self, Ledger, LedgerEntry, LedgerRecord, Outcome};
@@ -45,6 +53,19 @@ pub const THREAD_KEY_PREFIX: &str = "handoff_finished:";
 
 /// The result text of a finished turn whose target recorded no output.
 pub const NO_OUTPUT: &str = "(the target recorded no output)";
+
+/// The oldest dispatch, in hours before the tick, that still gets a finished
+/// turn.
+///
+/// Why: #13619 — with no limit the first tick after an install posted a
+/// model turn for every handoff that had finished, days old included. 24 h
+/// is the issue's proposed value, pending the owner's ruling; tcode's
+/// default run deadline is 30 minutes, so a run ends well inside it.
+pub const NOTICE_MAX_AGE_HOURS: i64 = 24;
+
+/// #13619: the start of a `notify_intent` text that records a skipped turn
+/// and its reason. A real turn text starts with `Handoff `, never this.
+pub const SKIPPED_PREFIX: &str = "skipped: ";
 
 /// Posts one finished-handoff turn to an instance.
 ///
@@ -113,6 +134,28 @@ fn candidate(entry: &LedgerEntry) -> Option<&str> {
     }
 }
 
+/// Why `entry` is too old for a finished turn at `now`, else `None`.
+///
+/// What: the age is `now` minus the entry's `dispatched_at` stamp; over
+/// [`NOTICE_MAX_AGE_HOURS`] is too old, exactly at it is not. A missing or
+/// non-RFC 3339 stamp is too old as well, so it never causes a post
+/// (#13619).
+/// Test: `super::tests::notify_tests::a_key_dispatched_before_the_age_limit_gets_no_turn`,
+/// `super::tests::notify_tests::a_key_dispatched_inside_the_age_limit_gets_exactly_one_turn`,
+/// `super::tests::notify_tests::an_unreadable_dispatch_time_gets_no_turn`.
+fn too_old(entry: &LedgerEntry, now: DateTime<Utc>) -> Option<String> {
+    let Some(raw) = entry.dispatched_at.as_deref() else {
+        return Some("the ledger records no dispatch time".to_string());
+    };
+    let Ok(at) = DateTime::parse_from_rfc3339(raw) else {
+        return Some(format!("the dispatch time `{raw}` is not RFC 3339"));
+    };
+    let age = now - at.with_timezone(&Utc);
+    (age > chrono::Duration::hours(NOTICE_MAX_AGE_HOURS)).then(|| {
+        format!("dispatched at {raw}, more than {NOTICE_MAX_AGE_HOURS} h before this tick")
+    })
+}
+
 /// Post one turn for each newly finished keyed handoff of `home`.
 ///
 /// What: see the module doc. A stopped instance, or one with no handoff
@@ -123,7 +166,9 @@ fn candidate(entry: &LedgerEntry) -> Option<&str> {
 /// `super::tests::notify_tests::a_crash_after_the_post_never_posts_a_second_turn`,
 /// `super::tests::notify_tests::a_crash_before_the_post_posts_once_on_the_next_tick`,
 /// `super::tests::notify_tests::an_unreadable_target_posts_nothing_and_writes_nothing`,
-/// `super::tests::notify_tests::a_failed_post_leaves_the_intent_without_notified`.
+/// `super::tests::notify_tests::a_failed_post_leaves_the_intent_without_notified`,
+/// `super::tests::notify_tests::a_key_dispatched_before_the_age_limit_gets_no_turn`,
+/// `super::tests::notify_tests::a_skip_interrupted_before_notified_never_posts`.
 pub async fn notify_home(
     home: &AssistantHome,
     reader: &dyn TargetReader,
@@ -150,9 +195,12 @@ pub async fn notify_home(
         let Some(handle) = candidate(entry) else {
             continue;
         };
-        let result = match &entry.notify_text {
-            Some(text) => reconcile(home, key, text, poster).await,
-            None => first_post(home, key, entry.target, handle, reader, poster).await,
+        // #13619: an intent already recorded still reconciles, whatever its
+        // age, so a crash after the post never posts a second turn.
+        let result = match (&entry.notify_text, too_old(entry, Utc::now())) {
+            (Some(text), _) => reconcile(home, key, text, poster).await,
+            (None, Some(reason)) => skip_old(home, key, &reason).await,
+            (None, None) => first_post(home, key, entry.target, handle, reader, poster).await,
         };
         match result {
             Ok(Some(line)) => pass.posted.push(line),
@@ -215,6 +263,37 @@ async fn first_post(
     post_and_record(home, key, &text, poster).await
 }
 
+/// Under the ledger lock, write a `notify_intent` holding [`SKIPPED_PREFIX`]
+/// and `reason`, then `notified`, unless a racing tick recorded the key
+/// first; posts nothing, reads no target (#13619).
+async fn skip_old(home: &AssistantHome, key: &str, reason: &str) -> Result<Option<String>, String> {
+    let mut ledger = Ledger::open(&Ledger::path_for(home))
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(entry) = ledger.entries().remove(key) else {
+        return Ok(None);
+    };
+    if candidate(&entry).is_none() || entry.notify_text.is_some() {
+        return Ok(None);
+    }
+    let skip = LedgerRecord::NotifyIntent {
+        v: ledger::LEDGER_RECORD_VERSION,
+        key: key.to_string(),
+        at: ledger::now(),
+        text: format!("{SKIPPED_PREFIX}{reason}"),
+    };
+    ledger.append(skip).map_err(|e| e.to_string())?;
+    ledger
+        .append(LedgerRecord::Notified {
+            v: ledger::LEDGER_RECORD_VERSION,
+            key: key.to_string(),
+            at: ledger::now(),
+        })
+        .map_err(|e| e.to_string())?;
+    tracing::info!(instance = %home.id(), key, "handoff notify: no finished turn: {reason}");
+    Ok(None)
+}
+
 /// A `notify_intent` with no `notified`: record a turn the thread already
 /// holds, else post the recorded text again.
 async fn reconcile(
@@ -223,6 +302,11 @@ async fn reconcile(
     text: &str,
     poster: &dyn FinishPoster,
 ) -> Result<Option<String>, String> {
+    // #13619: a skip interrupted before `notified`; record it, never post it.
+    if text.starts_with(SKIPPED_PREFIX) {
+        record_notified(home, key).await?;
+        return Ok(None);
+    }
     let thread = ThreadStore::for_home(home)
         .load(&thread_for(key))
         .map_err(|e| e.to_string())?;
