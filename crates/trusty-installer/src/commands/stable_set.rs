@@ -272,13 +272,21 @@ const OPT_IN_MEMBERS: &[&str] = &["trusty-review"];
 
 /// Whether `m`'s binary is on this host: on `PATH` or in the install directory.
 ///
-/// Why (#13770): the one presence test every bare-scope site shares. It
-/// resolves the binary instead of running `--version`, so a present but broken
-/// binary counts as present and a bare `tctl upgrade` still repairs it.
-/// What: [`super::probe::resolve_binary_path`] on `m.binary`.
-/// Test: `review_opt_in_13770.rs` (a broken stub binary still reads as present).
+/// Why (#13770): the one presence test every bare-scope site shares. It looks
+/// for the file instead of running `--version`, and it does not require the
+/// exec bit, so a present but broken binary (one that fails to run, or lost
+/// its mode in an interrupted write) counts as present and a bare `tctl
+/// upgrade` still repairs it. Launch sites keep
+/// [`super::probe::resolve_binary_path`], which does require the exec bit.
+/// What: `true` when `m.binary` resolves on `PATH`, or when any file, or a
+/// symlink, sits at `<default_install_dir>/<binary>`, executable or not.
+/// Test: `bare_runs_still_reach_a_non_executable_review_13770`,
+/// `bare_upgrade_and_updates_skip_an_absent_review_and_reach_a_broken_one_13770`
+/// (both in `review_opt_in_13770.rs`).
 pub(crate) fn is_on_host(m: &StableMember) -> bool {
-    super::probe::resolve_binary_path(&m.binary).is_some()
+    which::which(&m.binary).is_ok()
+        || crate::download::default_install_dir()
+            .is_some_and(|dir| std::fs::symlink_metadata(dir.join(&m.binary)).is_ok())
 }
 
 /// The members a bare (unnamed) run covers on this host (#13770).

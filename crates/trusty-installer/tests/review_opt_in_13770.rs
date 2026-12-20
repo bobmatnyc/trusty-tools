@@ -9,6 +9,7 @@
 //! broken stub (`exit 1`) in `$CARGO_HOME/bin`, which still counts as present.
 //! Test: `bare_install_previews_skip_an_absent_review_13770`,
 //! `bare_upgrade_and_updates_skip_an_absent_review_and_reach_a_broken_one_13770`,
+//! `bare_runs_still_reach_a_non_executable_review_13770`,
 //! `status_and_stack_sweeps_list_no_absent_review_13770`,
 //! `bare_config_does_not_fail_on_an_absent_review_13770`,
 //! `ensure_adds_no_review_entry_without_the_binary_13770`.
@@ -38,6 +39,8 @@ enum Review {
     Absent,
     /// Present in `$CARGO_HOME/bin` but every invocation exits 1.
     Broken,
+    /// Present in `$CARGO_HOME/bin` with mode 0644: it lost its exec bit.
+    NotExecutable,
 }
 
 /// The run's exit code, stdout, stderr, and the sandbox kept for inspection.
@@ -58,8 +61,16 @@ fn tctl(review: Review, stubs: &[(&str, &str)], args: &[&str]) -> Run {
     for (name, body) in stubs {
         stub(&root.join("bin"), name, body);
     }
-    if let Review::Broken = review {
-        stub(&root.join("cargo/bin"), "trusty-review", "exit 1");
+    match review {
+        Review::Absent => {}
+        Review::Broken => stub(&root.join("cargo/bin"), "trusty-review", "exit 1"),
+        Review::NotExecutable => {
+            let path = root.join("cargo/bin/trusty-review");
+            std::fs::write(&path, "#!/bin/sh\nexit 1\n").expect("write stub");
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+                .expect("chmod stub");
+        }
     }
     let path = format!("{}:/usr/bin:/bin", root.join("bin").display());
     let proxy = format!("http://127.0.0.1:{}", closed_port());
@@ -145,7 +156,10 @@ fn bare_install_previews_skip_an_absent_review_13770() {
 /// up and offered it as an install on a host without it. A present but broken
 /// review must still be looked up, so it is repaired.
 /// What: with crates.io unreachable every looked-up member is named as a
-/// failed lookup. Absent, no output names trusty-review; broken, it is named.
+/// failed lookup. Each run must have stopped at that lookup (non-zero exit,
+/// "could not check") before anything else is asserted, so a lookup that
+/// succeeds fails the test instead of installing releases into the sandbox.
+/// Absent, no output names trusty-review; broken, it is named.
 /// Test: This is the test.
 #[test]
 fn bare_upgrade_and_updates_skip_an_absent_review_and_reach_a_broken_one_13770() {
@@ -155,6 +169,7 @@ fn bare_upgrade_and_updates_skip_an_absent_review_and_reach_a_broken_one_13770()
         &["--yes", "upgrade"][..],
     ] {
         let absent = tctl(Review::Absent, &[], args);
+        assert_failed_at_lookup(&absent, args);
         assert!(
             absent.stdout.contains("trusty-search"),
             "{args:?}: lookups must be listed\n{}\n{}",
@@ -165,12 +180,50 @@ fn bare_upgrade_and_updates_skip_an_absent_review_and_reach_a_broken_one_13770()
         assert!(!all.contains("trusty-review"), "{args:?}:\n{all}");
 
         let broken = tctl(Review::Broken, &[], args);
+        assert_failed_at_lookup(&broken, args);
         assert!(
             broken.stdout.contains("trusty-review"),
             "{args:?}: a broken review must still be looked up\n{}",
             broken.stdout
         );
     }
+}
+
+/// Asserts `run` stopped at the crates.io lookup: a non-zero exit and the
+/// lookup-failure text. A lookup that got through would go on to install.
+fn assert_failed_at_lookup(run: &Run, args: &[&str]) {
+    assert!(
+        run.code.is_some_and(|c| c != 0) && run.stdout.contains("could not check"),
+        "{args:?}: the crates.io lookup must fail (exit {:?})\n{}\n{}",
+        run.code,
+        run.stdout,
+        run.stderr
+    );
+}
+
+/// Why (#13770 review): presence required the exec bit, so a trusty-review
+/// left at mode 0644 by an interrupted write read as absent. Bare upgrade then
+/// stopped repairing it and `tctl status` dropped its row.
+/// What: with a 0644 trusty-review in `$CARGO_HOME/bin`, `tctl updates` and
+/// `tctl --yes upgrade` (lookups failing at the dead proxy) still look it up,
+/// and `tctl --json status` still lists it.
+/// Test: This is the test.
+#[test]
+fn bare_runs_still_reach_a_non_executable_review_13770() {
+    for args in [&["updates"][..], &["--yes", "upgrade"][..]] {
+        let run = tctl(Review::NotExecutable, &[], args);
+        assert_failed_at_lookup(&run, args);
+        assert!(
+            run.stdout.contains("trusty-review"),
+            "{args:?}: a non-executable review must still be looked up\n{}",
+            run.stdout
+        );
+    }
+    let status = members(&tctl(Review::NotExecutable, &[], &["--json", "status"]));
+    assert!(
+        status.contains(&"trusty-review".to_owned()),
+        "status must keep the row: {status:?}"
+    );
 }
 
 /// Why (#13770): with trusty-review absent, `tctl status` read `incomplete`,
