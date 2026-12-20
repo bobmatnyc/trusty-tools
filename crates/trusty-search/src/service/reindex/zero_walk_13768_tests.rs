@@ -6,7 +6,7 @@
 //! redb corpus, a BM25 lane and a vector store, so the corpus outlives its root.
 //! Test: this file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::core::corpus::CorpusStore;
@@ -19,20 +19,21 @@ use crate::service::storage_layout::storage_layout_8438_tests::Fixture;
 use crate::service::storage_layout::StorageLayout;
 
 /// No shared BM25 sub-token (a common digit suffix is one), so each finds one file.
-const WORDS: [&str; 2] = ["alphazero", "betazulu"];
+pub(super) const WORDS: [&str; 2] = ["alphazero", "betazulu"];
 
-struct Index {
+/// #13873: shared with `unread_walk_13873_tests`.
+pub(super) struct Index {
     /// Declared first: the corpus closes before the fixture's dirs go.
-    handle: Arc<IndexHandle>,
-    root: PathBuf,
+    pub(super) handle: Arc<IndexHandle>,
+    pub(super) root: PathBuf,
     fx: Fixture,
 }
 
 /// Every store's content: chunk ids, file hashes, warm chunks, BM25 hits, vectors.
 #[derive(Debug, PartialEq)]
-struct Stored {
-    chunk_ids: Vec<String>,
-    hashes: Vec<(String, String)>,
+pub(super) struct Stored {
+    pub(super) chunk_ids: Vec<String>,
+    pub(super) hashes: Vec<(String, String)>,
     warm_chunks: usize,
     bm25_hits: Vec<usize>,
     vectors: Option<usize>,
@@ -40,7 +41,14 @@ struct Stored {
 
 impl Index {
     /// An empty index; callers are `#[serial]` because [`Fixture`] sets the env.
-    fn new(id: &str) -> Self {
+    pub(super) fn new(id: &str) -> Self {
+        Self::configured(id, |_| {})
+    }
+
+    /// #13873: [`Index::new`] with `configure` applied to the handle (roots,
+    /// include paths, globs) before it is shared; the indexer gets the handle's
+    /// additional roots.
+    pub(super) fn configured(id: &str, configure: impl FnOnce(&mut IndexHandle, &Path)) -> Self {
         let fx = Fixture::new(false);
         // Canonical, so an absent root does not read as a moved one.
         let root = fx.root.path().canonicalize().expect("canonical root");
@@ -52,12 +60,14 @@ impl Index {
             );
         let live = crate::service::persistence::corpus_redb_path(id).expect("live path");
         indexer.set_corpus_store(Arc::new(CorpusStore::open(&live).expect("open corpus")));
-        let mut handle = IndexHandle::bare(
-            IndexId::new(id),
-            Arc::new(tokio::sync::RwLock::new(indexer)),
-            root.clone(),
-        );
+        let indexer = Arc::new(tokio::sync::RwLock::new(indexer));
+        let mut handle = IndexHandle::bare(IndexId::new(id), indexer.clone(), root.clone());
         handle.defer_embed = false;
+        configure(&mut handle, &root);
+        indexer
+            .try_write()
+            .expect("the indexer is not shared yet")
+            .set_additional_roots(handle.additional_roots.clone());
         Self {
             handle: Arc::new(handle),
             root,
@@ -93,7 +103,7 @@ impl Index {
         }
     }
 
-    async fn reindex(&self, force: bool) -> ReindexStatus {
+    pub(super) async fn reindex(&self, force: bool) -> ReindexStatus {
         let progress = Arc::new(ReindexProgress::new());
         spawn_reindex_awaitable(self.handle.clone(), progress.clone(), force)
             .await
@@ -101,7 +111,7 @@ impl Index {
         progress.status.load()
     }
 
-    async fn stored(&self) -> Stored {
+    pub(super) async fn stored(&self) -> Stored {
         let indexer = self.handle.indexer.read().await;
         let corpus = indexer.corpus_store().expect("a corpus is attached");
         let mut chunk_ids: Vec<String> = corpus
@@ -132,7 +142,7 @@ impl Index {
     }
 
     /// The run was refused: the reason is recorded and no staging file is left.
-    async fn assert_refused(&self, id: &str, status: ReindexStatus) {
+    pub(super) async fn assert_refused(&self, id: &str, status: ReindexStatus) {
         assert_eq!(status, ReindexStatus::Failed);
         let diag = self.handle.walk_diagnostics.read().await.clone();
         let reason = diag.last_walk_error.clone().unwrap_or_default();

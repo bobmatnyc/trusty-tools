@@ -131,6 +131,9 @@ mod delete_stamp_9230_tests;
 // #7434: the same fail-closed delete and stamp, under an additional root.
 #[cfg(test)]
 mod delete_stamp_7434_tests;
+// #13873: a rescan with an absent primary root keeps its tracked files.
+#[cfg(test)]
+mod rescan_unread_13873_tests;
 
 pub use mcp_descriptor::SearchMcpService;
 
