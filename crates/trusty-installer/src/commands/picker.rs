@@ -102,6 +102,39 @@ pub fn parse_selection(input: &str, n: usize) -> Result<Vec<usize>, String> {
     Ok(indices)
 }
 
+/// [`parse_selection`] over the menu's own rows, where `all` skips an
+/// on-request member (#13770).
+///
+/// Why: `all` installed trusty-review, which `tctl` now installs only when it
+/// is asked for by name or by its own number.
+/// What: `all` returns the index of every member that is not
+/// [`StableMember::is_opt_in`]; every other input is [`parse_selection`] over
+/// `components.len()`, so a picked number still selects an opt-in member.
+/// Test: `tests::all_leaves_out_an_on_request_member_13770`.
+pub fn parse_menu_selection(
+    input: &str,
+    components: &[StableMember],
+) -> Result<Vec<usize>, String> {
+    if input.trim().eq_ignore_ascii_case("all") {
+        return Ok((0..components.len())
+            .filter(|&i| !components[i].is_opt_in())
+            .collect());
+    }
+    parse_selection(input, components.len())
+}
+
+/// One menu row: `  [N]  <crate_name>  —  <desc>`, with `(on request)` after
+/// the description of an opt-in member (#13770).
+///
+/// Why: the operator must see why `all` leaves that row out.
+/// What: the row [`print_menu`] prints for `m` at zero-based index `i`.
+/// Test: `tests::menu_labels_review_on_request_13770`.
+pub fn menu_row(i: usize, m: &StableMember) -> String {
+    let desc = member_description(&m.crate_name);
+    let label = if m.is_opt_in() { " (on request)" } else { "" };
+    format!("  [{:>2}]  {:<20}  —  {desc}{label}", i + 1, m.crate_name)
+}
+
 /// Display the picker menu and return the chosen components.
 ///
 /// Why: The interactive entry point: renders the numbered table to stderr (so
@@ -127,7 +160,7 @@ pub fn prompt_picker(components: &[StableMember]) -> anyhow::Result<Vec<StableMe
     print_menu(components);
 
     let first = read_line()?;
-    let chosen = match parse_selection(&first, components.len()) {
+    let chosen = match parse_menu_selection(&first, components) {
         Ok(indices) => indices.into_iter().map(|i| components[i].clone()).collect(),
         Err(e) => {
             // Re-prompt once with the error note.
@@ -135,7 +168,7 @@ pub fn prompt_picker(components: &[StableMember]) -> anyhow::Result<Vec<StableMe
             eprint!("  Selection: ");
             let _ = std::io::stderr().flush();
             let second = read_line()?;
-            let indices = parse_selection(&second, components.len()).map_err(|e2| {
+            let indices = parse_menu_selection(&second, components).map_err(|e2| {
                 anyhow::anyhow!("invalid selection: {e2} (aborting — re-run tctl install)")
             })?;
             indices.into_iter().map(|i| components[i].clone()).collect()
@@ -210,20 +243,22 @@ pub fn override_names(chosen: &[StableMember]) -> Vec<String> {
 /// Why: Separated from the readline loop so the table format can be reviewed and
 /// adjusted without touching the I/O control flow.
 ///
-/// What: Emits a header, one row per component (`  [N]  <crate_name>  —  <desc>`),
-/// and a prompt line to stderr.
+/// What: Emits a header, one [`menu_row`] per component, and a prompt line to
+/// stderr.
 ///
-/// Test: Side-effect-only; visually inspected manually.
+/// Test: Side-effect-only; the row text is `tests::menu_labels_review_on_request_13770`.
 fn print_menu(components: &[StableMember]) {
     eprintln!();
     eprintln!("  Select components to install:");
     eprintln!("  ─────────────────────────────────────────────────────────────────────");
     for (i, m) in components.iter().enumerate() {
-        let desc = member_description(&m.crate_name);
-        eprintln!("  [{:>2}]  {:<20}  —  {}", i + 1, m.crate_name, desc);
+        eprintln!("{}", menu_row(i, m));
     }
     eprintln!("  ─────────────────────────────────────────────────────────────────────");
-    eprintln!("  Enter numbers (e.g. 1,3), 'all', or 'none'/empty to skip.");
+    // #13770: `all` skips the rows marked "(on request)".
+    eprintln!(
+        "  Enter numbers (e.g. 1,3), 'all' (skips on-request rows), or 'none'/empty to skip."
+    );
     eprint!("  Selection: ");
     let _ = std::io::Write::flush(&mut std::io::stderr());
 }
@@ -420,6 +455,59 @@ mod tests {
             .filter(|c| c != "trusty-events")
             .collect();
         assert_eq!(offered, expected);
+    }
+
+    /// Why (#13770): the picker must offer trusty-review, mark it on request,
+    /// and mark nothing else.
+    /// What: the offered rows hold trusty-review; its row ends in
+    /// `(on request)` and no other row carries the label.
+    /// Test: This is the test.
+    #[test]
+    fn menu_labels_review_on_request_13770() {
+        let offered = pickable_members();
+        let rows: Vec<(String, String)> = offered
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.crate_name.clone(), menu_row(i, m)))
+            .collect();
+        let review = rows
+            .iter()
+            .find(|(name, _)| name == "trusty-review")
+            .expect("the picker offers trusty-review");
+        assert!(review.1.ends_with("(on request)"), "{}", review.1);
+        for (name, row) in rows.iter().filter(|(n, _)| n != "trusty-review") {
+            assert!(!row.contains("on request"), "{name}: {row}");
+        }
+    }
+
+    /// Why (#13770): `all` installed trusty-review with everything else.
+    /// What: `all` over the offered rows selects every row but trusty-review;
+    /// review's own number still selects it.
+    /// Test: This is the test.
+    #[test]
+    fn all_leaves_out_an_on_request_member_13770() {
+        let offered = pickable_members();
+        let names = |idx: Vec<usize>| -> Vec<String> {
+            idx.into_iter()
+                .map(|i| offered[i].crate_name.clone())
+                .collect()
+        };
+        let all = names(parse_menu_selection("all", &offered).expect("all parses"));
+        let expected: Vec<String> = offered
+            .iter()
+            .map(|m| m.crate_name.clone())
+            .filter(|c| c != "trusty-review")
+            .collect();
+        assert_eq!(all, expected);
+        let pos = offered
+            .iter()
+            .position(|m| m.crate_name == "trusty-review")
+            .expect("offered");
+        let by_number = parse_menu_selection(&(pos + 1).to_string(), &offered).expect("parses");
+        assert_eq!(names(by_number), vec!["trusty-review".to_owned()]);
+        assert!(parse_menu_selection("none", &offered)
+            .expect("parses")
+            .is_empty());
     }
 
     /// Why: An empty picker choice ("none"/empty input) means "install

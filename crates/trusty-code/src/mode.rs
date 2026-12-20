@@ -25,7 +25,11 @@
 //! highest, so this module follows the spec verbatim — flagged explicitly
 //! for the reader rather than silently reconciled.)
 //!
-//! What: [`HarnessMode`] (`DailyDriver` | `Parity`, `Default` =
+//! #13775 adds `micro`: one sandboxed `bash` tool and a short prompt, for a
+//! solo run (`crate::task`). A run that asks for it never runs another mode;
+//! [`resolve_run_mode`] refuses instead.
+//!
+//! What: [`HarnessMode`] (`DailyDriver` | `Parity` | `Micro`, `Default` =
 //! `DailyDriver`), [`HarnessMode::parse_lenient`] (case/separator-tolerant
 //! string parsing), and [`resolve_mode`] (the three-tier precedence chain,
 //! reading the env var and `.claude/settings.json` directly — no injected
@@ -36,6 +40,7 @@
 //! degrade-to-next-tier, settings.json presence/absence/malformed-JSON).
 //!
 //! [`resolve_mode`]: crate::mode::resolve_mode
+//! [`resolve_run_mode`]: crate::mode::resolve_run_mode
 //! [`HarnessMode`]: crate::mode::HarnessMode
 //! [`HarnessMode::parse_lenient`]: crate::mode::HarnessMode::parse_lenient
 
@@ -44,24 +49,26 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// Escape-hatch environment variable (§5.9): `TRUSTY_CODE_MODE=parity` or
-/// `daily-driver`. Highest precedence — overrides everything else.
+/// `daily-driver` or `micro`. Highest precedence — overrides everything else.
 pub const MODE_ENV_VAR: &str = "TRUSTY_CODE_MODE";
 
-/// The two harness modes §5.9 resolves between.
+/// The harness modes: §5.9's two, and micro (#13775).
 ///
-/// Why: see module docs. A closed, two-variant enum (not a raw `String`)
+/// Why: see module docs. A closed enum (not a raw `String`)
 /// so every downstream `match` is exhaustive and a typo can never silently
 /// select an unintended mode.
 /// What: `DailyDriver` (default; where P1B's token-efficiency layers will
-/// apply) and `Parity` (full schemas, parity-spec benchmark mode). Wire
-/// representation is `"daily-driver"` / `"parity"` (kebab-case), matching
-/// §5.9's example JSON verbatim.
+/// apply), `Parity` (full schemas, parity-spec benchmark mode) and `Micro`
+/// (one sandboxed `bash` tool, #13775). Wire representation is
+/// `"daily-driver"` / `"parity"` / `"micro"` (kebab-case), matching §5.9's
+/// example JSON.
 /// Test: `mode::tests::wire_representation_is_kebab_case`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HarnessMode {
     DailyDriver,
     Parity,
+    Micro,
 }
 
 impl Default for HarnessMode {
@@ -83,6 +90,7 @@ impl HarnessMode {
         match self {
             HarnessMode::DailyDriver => "daily-driver",
             HarnessMode::Parity => "parity",
+            HarnessMode::Micro => "micro",
         }
     }
 
@@ -92,8 +100,8 @@ impl HarnessMode {
     /// Why: every precedence tier's raw value (an env var, a JSON string
     /// field, a CLI flag) is human-typed and should not require
     /// byte-perfect casing to work.
-    /// What: `None` for anything that isn't recognisably `"daily-driver"`
-    /// or `"parity"` — callers treat `None` as "this source does not
+    /// What: `None` for anything that isn't recognisably `"daily-driver"`,
+    /// `"parity"` or `"micro"` — callers treat `None` as "this source does not
     /// contribute a value", falling through to the next-lower-precedence
     /// tier (see [`resolve_mode`]'s docs for why this, rather than a hard
     /// error, was chosen).
@@ -103,6 +111,7 @@ impl HarnessMode {
         match s.trim().to_ascii_lowercase().replace('_', "-").as_str() {
             "daily-driver" | "dailydriver" => Some(HarnessMode::DailyDriver),
             "parity" => Some(HarnessMode::Parity),
+            "micro" => Some(HarnessMode::Micro),
             _ => None,
         }
     }
@@ -146,6 +155,52 @@ pub fn resolve_mode(task_param: Option<&str>, project_root: Option<&Path>) -> Ha
         return mode;
     }
     HarnessMode::default()
+}
+
+/// Why a run may not start in the mode that was resolved for it (#13775).
+#[derive(Debug, thiserror::Error)]
+pub enum ModeError {
+    /// The request says micro, but [`MODE_ENV_VAR`] selects another mode.
+    #[error("micro mode was requested, but TRUSTY_CODE_MODE selects {}", .actual.as_str())]
+    Overridden { actual: HarnessMode },
+    /// The session has run in another mode, and one of the two is micro.
+    #[error(
+        "this session runs in {} mode and cannot change to {}; start a new session",
+        .session.as_str(),
+        .actual.as_str()
+    )]
+    SessionMode {
+        session: HarnessMode,
+        actual: HarnessMode,
+    },
+}
+
+/// [`resolve_mode`] for a run that must not silently leave or enter micro mode.
+///
+/// Why: micro mode's sandbox and single tool are what the caller relies on, and
+/// a session keeps the prompt of its first run.
+/// What: an error when `requested` is micro and another mode wins, or when
+/// `session_mode`, the mode the session last ran in, differs and either of the
+/// two is micro. Every other combination resolves as [`resolve_mode`] does.
+/// Test: `task::micro_tests::a_micro_request_that_would_run_another_mode_is_refused`,
+/// `task::micro_tests::a_session_cannot_enter_or_leave_micro_mode`,
+/// `task::micro_tests::a_session_may_still_change_between_the_other_modes`.
+pub fn resolve_run_mode(
+    requested: Option<&str>,
+    project_root: Option<&Path>,
+    session_mode: Option<HarnessMode>,
+) -> Result<HarnessMode, ModeError> {
+    let micro = HarnessMode::Micro;
+    let actual = resolve_mode(requested, project_root);
+    if actual != micro && requested.and_then(HarnessMode::parse_lenient) == Some(micro) {
+        return Err(ModeError::Overridden { actual });
+    }
+    match session_mode {
+        Some(session) if session != actual && (session == micro || actual == micro) => {
+            Err(ModeError::SessionMode { session, actual })
+        }
+        _ => Ok(actual),
+    }
 }
 
 /// Read the project's `settings.json` `code_harness.mode` key.

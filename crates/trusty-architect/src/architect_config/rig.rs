@@ -20,6 +20,7 @@
 //! | `gh_config_dir_default` | gh config dir | the main account's dir, the fallback (dashboard_build.py, dashboard_cancel.py) |
 //! | `production_sessions` | list of session names | `CRITICAL` (chat_decommission.py), `PROD_CRITICAL` (secondary_users.py), `PRODUCTION` (work_driver.py) |
 //! | `factory_sessions` | list of session names | `FACTORY_EXTRA` (factory_tasks.py) |
+//! | `factory_sender_aliases` | session name to list of sender names | `SENDER_ALIASES` (factory_tasks.py) |
 //! | `work_driver_skip` | list of session globs | the rig names in `SKIP_GLOBS` (work_driver.py); the program keeps its own `tm-architect*` |
 //! | `parked_projects` | list of project paths | `PARKED_PROJECTS` (il_dashboard_sync.py) |
 //! | `default_orgs` | repo name to GitHub org | `DEFAULT_ORGS` (chat_thread.py) |
@@ -38,6 +39,8 @@
 //! model_compare.py's model ids go with that one-off script.
 //! gh-session-track.py's `DEFAULT_REPO` is the first `repos` entry of
 //! `local/architect.json` already.
+//! factory_tasks.py's `ACTIONS` has none: each factory item carries its own
+//! `actions`, which the cue reads (#12301).
 //! Test: `rig_missing_file_is_empty_defaults`, `rig_reads_every_key`,
 //! `rig_refuses_bad_type_without_the_value`, `rig_gh_config_dir_for_folds_case`.
 
@@ -67,6 +70,8 @@ pub struct Rig {
     pub production_sessions: Vec<String>,
     /// `factory_sessions`.
     pub factory_sessions: Vec<String>,
+    /// `factory_sender_aliases`: the other names a session reports under.
+    pub factory_sender_aliases: BTreeMap<String, Vec<String>>,
     /// `work_driver_skip`.
     pub work_driver_skip: Vec<String>,
     /// `parked_projects`.
@@ -173,6 +178,21 @@ fn mapping(
     Ok(out)
 }
 
+/// `factory_sender_aliases`: an object of name to a list of strings.
+fn lists(
+    path: &str,
+    key: &str,
+    value: &PyValue,
+) -> Result<BTreeMap<String, Vec<String>>, ConfigError> {
+    let PyValue::Dict(pairs) = value else {
+        return Err(fail(path, key, "an object of name -> list of strings"));
+    };
+    pairs
+        .iter()
+        .map(|(k, v)| Ok((k.clone(), strings(path, &format!("{key}.{k}"), v)?)))
+        .collect()
+}
+
 /// `<root>/local/rig.json`, or the file [`RIG_ENV`] names.
 pub fn rig_path(root: &Path, env: Env<'_>) -> String {
     if let Some(p) = set(env, RIG_ENV) {
@@ -222,6 +242,9 @@ pub fn load_rig(root: &Path, env: Env<'_>) -> Result<Rig, ConfigError> {
             if let Some(slot) = rig.string_mut(key) {
                 slot.clone_from(s);
             }
+        } else if key == "factory_sender_aliases" {
+            // #12301 gap 1: factory_tasks.py's SENDER_ALIASES.
+            rig.factory_sender_aliases = lists(&path, key, value)?;
         } else if key == "boards" {
             // #12299: board_feed.py's BOARDS table.
             rig.boards = super::rig_boards::parse_boards(&path, value)?;

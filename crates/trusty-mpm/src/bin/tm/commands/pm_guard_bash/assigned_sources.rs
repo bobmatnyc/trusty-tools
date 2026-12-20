@@ -182,7 +182,13 @@ impl Assigned {
                     self.mark_literal(name);
                     self.push_value(name, value);
                 }
-                None => self.kind(name).opaque = true,
+                None => {
+                    self.kind(name).opaque = true;
+                    // #13033: kept for the presence rule's reading.
+                    if let Some(value) = literal_value(word) {
+                        self.arguments.push(((*name).to_owned(), value));
+                    }
+                }
             }
         }
     }

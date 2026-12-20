@@ -15,10 +15,13 @@
 //! renders human or `--json`, and returns the report's exit code. The phases
 //! themselves live in focused submodules:
 //! [`mcp_patch`] (`.mcp.json`), [`project_setup`] (index/palace),
+//! [`project_folder`] (is there a project to set up),
 //! [`readiness`] (`--wait` polling), [`identity`] (pure name derivation),
 //! [`daemon`] (socket resolution + probes), [`report`] (types + exit codes).
 //!
-//! Exit codes (#1341): `0` = fully provisioned (and, if `--wait`, ready);
+//! Exit codes (#1341): `0` = fully provisioned (and, if `--wait`, ready), or
+//! run outside a project folder, where the index and palace stages are reported
+//! as skipped ([`project_folder`], #13727);
 //! `2` = a `.mcp.json` patch or a reachable-daemon project-setup stage failed;
 //! `4` = `--wait` was requested but readiness was not reached before the timeout;
 //! `1` = refused to run as root, before any write or socket dial ([`root_guard`]).
@@ -29,6 +32,7 @@
 pub mod daemon;
 pub mod identity;
 pub mod mcp_patch;
+pub mod project_folder;
 pub mod project_setup;
 pub mod readiness;
 pub mod report;
@@ -88,8 +92,7 @@ fn render(report: &EnsureReport, json: bool) -> bool {
     }
     println!("tctl ensure — project setup");
     for s in &report.stages {
-        let mark = if s.ok { "ok" } else { "FAILED" };
-        println!("  {:<18} {:<8} {}", s.stage, mark, s.detail);
+        println!("  {}", s.human_line(18));
     }
     if report.wait {
         if report.ready {
@@ -125,6 +128,7 @@ pub fn run(wait: bool, json: bool) -> i32 {
 /// Run the three ensure phases and return the report's exit code.
 fn provision(wait: bool, json: bool) -> i32 {
     let root = project_root();
+    let home = dirs::home_dir();
 
     // Phase 1 — synchronous, always-on `.mcp.json` patch.
     let members = mcp_patch::patch_all();
@@ -132,7 +136,7 @@ fn provision(wait: bool, json: bool) -> i32 {
     // Phases 2 & 3 — async project-setup stages and optional readiness wait,
     // driven on one runtime.
     let (stages, ready) = block_on(async {
-        let stages = project_setup::run_stages(&root).await;
+        let stages = project_setup::run_stages(&root, home.as_deref()).await;
         let ready = if wait {
             // #9214: both arms of the probe dial Unix sockets; no HTTP client.
             let cfg = readiness::PollConfig::from_env();
