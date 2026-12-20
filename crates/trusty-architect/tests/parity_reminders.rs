@@ -493,3 +493,52 @@ fn parity_verdict_fails_on_a_one_sided_repeating_reminder() {
     );
     assert!(text.contains("verdict: FAIL"), "{text}");
 }
+
+/// #13716: a live repeating wake keeps its key. The shadow woke for a
+/// one-time reminder B that live never woke for; live woke, by key, for the
+/// repeating reminder A, whose fire the shadow cannot see. B stays
+/// scheduler-only and the wake match is not 100%, so the verdict fails.
+#[test]
+fn parity_verdict_fails_when_a_keyed_live_repeating_wake_has_no_shadow_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let (mut records, mut rows) = parity_pass::cycles(5);
+    if let Some(keys) = records[0].alert_keys.as_mut() {
+        keys.push(reminder_key("t", 1, "2026-11-20T14:00Z"));
+    }
+    records[0].woken_keys = Some(vec![WokenKey {
+        key: reminder_key("u", 1, "2026-11-25T09:00Z"),
+        haiku: false,
+    }]);
+    let alert_ts = START + 4 * 60 + 10;
+    let a = reminder_key("t", 1, "2026-11-21T14:00Z");
+    rows.push(LiveAlert {
+        ts: alert_ts,
+        key: ShadowAlert {
+            session: String::new(),
+            kind: "reminder".into(),
+        },
+        fingerprint: Some(a.fingerprint.clone()),
+    });
+    let id = parity::alert_id("", "reminder", &a.fingerprint, &parity_pass::iso(alert_ts));
+    let wake = format!(
+        "{{\"ts\": \"{}\", \"decision\": \"wake\", \"path\": \"rule\", \"id\": \"{id}\", \"session\": \"\", \"kind\": \"reminder\"}}\n",
+        parity_pass::iso(START + 10)
+    );
+    parity_pass::write(&l, &records, &rows).unwrap();
+    std::fs::write(l.root.join("inbox/triage.jsonl"), wake).unwrap();
+    ledger(
+        dir.path(),
+        r#"{"n": 1, "at": "2026-11-22T14:00Z", "every": "1d", "note": "n", "state": "pending"}"#,
+        "",
+    );
+    let rep = parity::load(&l, START - 60).unwrap();
+    assert!(rep.wakes.scheduler_only >= 1, "{}", parity::render(&rep));
+    assert!(!rep.passes(&strict(5)));
+    let text = parity::render_with(&rep, &strict(5));
+    assert!(
+        text.contains("repeating reminder wakes kept in the wake join: scheduler 0, poller 1"),
+        "{text}"
+    );
+    assert!(text.contains("verdict: FAIL"), "{text}");
+}

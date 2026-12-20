@@ -513,7 +513,7 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
     ];
     let mut t = parity_race::timeline(&records, &layout.runs(), &phases);
     // #13716: reminder rows leave before the join; the ack race reads `t`.
-    let reminders = parity_remind::apply(layout, since, &t, &mut records, &mut live, &mut wakes);
+    let reminders = parity_remind::apply(layout, since, &t, &mut records, &mut live, &wakes);
     let mut rep = compute_sids(&records, &live, &wakes, &haiku, &sids);
     rep.unread = unread;
     rep.reminders = reminders;

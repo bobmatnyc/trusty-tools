@@ -13,9 +13,8 @@
 //! on a repeating reminder's `every` grid, back to [`LOOKBACK_S`] before
 //! `since`, gives a fingerprint whose alert rows leave both sides, counted
 //! per side; a per-side difference fails the verdict ([`Stripped::passes`]).
-//! Its wake rows stay in the wake join, a live one without its fingerprint
-//! so the fallback pairs it by session and kind; their per-side counts are
-//! printed only. A one-time reminder `done` with no `fired_at` gives a
+//! Its wake rows stay in the wake join; their per-side counts are printed
+//! only. A one-time reminder `done` with no `fired_at` gives a
 //! fingerprint whose shadow rows leave only when the ledger event that
 //! marked it done comes after the shadow raise and before the first live
 //! cycle start after `max(at, slot)` (the [`Timeline`]); each such row gets
@@ -27,7 +26,8 @@
 //! `parity_keeps_an_acked_unfired_reminder_when_a_live_cycle_ran_before_the_ack`,
 //! `parity_keeps_an_acked_unfired_reminder_acked_before_the_shadow_raise`,
 //! `parity_verdict_fails_on_a_one_sided_repeating_reminder`,
-//! `parity_verdict_passes_with_a_keyless_live_repeating_reminder_wake`.
+//! `parity_verdict_passes_with_a_keyless_live_repeating_reminder_wake`,
+//! `parity_verdict_fails_when_a_keyed_live_repeating_wake_has_no_shadow_match`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -256,7 +256,7 @@ pub fn apply(
     t: &Timeline,
     records: &mut [ShadowRecord],
     live: &mut Vec<LiveAlert>,
-    wakes: &mut [LiveWake],
+    wakes: &[LiveWake],
 ) -> Stripped {
     let mut out = Stripped::default();
     let w = Where {
@@ -304,14 +304,8 @@ pub fn apply(
         )
     });
     out.repeating_poller = (before - live.len()) as u64;
-    // #13716: a live repeating wake loses its fingerprint, which an ack moved,
-    // so the fallback pairs it by session and kind like a keyless one.
-    for w in wakes.iter_mut().filter(|w| repeating(w.key.as_ref())) {
-        out.repeating_wakes.1 += 1;
-        if let Some(k) = w.key.take() {
-            w.sk.get_or_insert((k.session, k.kind));
-        }
-    }
+    // #13716: a live repeating wake keeps its key; it is only counted.
+    out.repeating_wakes.1 = wakes.iter().filter(|w| repeating(w.key.as_ref())).count() as u64;
     out
 }
 
