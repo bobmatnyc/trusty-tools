@@ -1388,9 +1388,12 @@ async fn m005_a_refused_batch_write_fails_the_pass_and_keeps_the_plan() {
         let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
         M005ChunkIdEndLine.apply(&fx.handle).await
     };
+    // #13905: without the log line the seam never arms and the pass succeeds,
+    // so this must fail by name rather than pass on an unrefused write.
     assert!(
         armed.load(Ordering::SeqCst),
-        "precondition: redb refused the batch, not the clear"
+        "M005 never logged \"M005: corpus cleared\", so redb was never told to \
+         refuse a batch; update `RefuseAfterClear` to the renamed log line"
     );
     crate::service::reindex::set_batch_writes_fail(&corpus, false);
     assert!(

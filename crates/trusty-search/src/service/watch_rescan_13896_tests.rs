@@ -180,3 +180,54 @@ async fn a_single_file_write_redb_refused_is_an_error_to_its_caller() {
     assert_eq!(fx.durable_text(), "", "redb took no row");
     fx.assert_no_hash();
 }
+
+/// #13905: a watched save redb refused arms a rescan, and that rescan indexes
+/// the file.
+///
+/// Why: the watcher logged the refusal and armed nothing, so after a crash or
+/// an eviction the file stayed out of redb until the next edit or reindex.
+/// What: a live save through `apply_modified` with redb refusing must leave
+/// the rescan gate armed. The rescan it stands for, run with redb writing
+/// again, must make the file durable.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_watched_save_redb_refused_is_retried_by_a_rescan() {
+    use crate::core::registry::{IndexHandle, IndexRegistry};
+    use crate::service::watch_roots::WatchedRoot;
+
+    let fx = Fx::new().await;
+    fx.write(OLD);
+    let registry = IndexRegistry::new();
+    registry.register(IndexHandle::bare(
+        fx.id.clone(),
+        fx.indexer.clone(),
+        fx.root.clone(),
+    ));
+    let watched = WatchedRoot::from_pair(&fx.root, &fx.root);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let gate = RescanGate::new(tx);
+
+    set_batch_writes_fail(&fx.corpus, true);
+    crate::service::index_admission::apply_modified(
+        &registry,
+        &fx.id,
+        &fx.root.join("a.rs"),
+        &watched,
+        &fx.indexer,
+        &fx.tracker,
+        Some(&gate),
+    )
+    .await;
+    set_batch_writes_fail(&fx.corpus, false);
+    assert_eq!(fx.durable_text(), "", "precondition: redb took no row");
+    fx.assert_no_hash();
+    assert!(
+        !gate.request(),
+        "a save redb refused armed no rescan, so nothing retries the file"
+    );
+
+    let retry = fx.rescan().await.expect("the retry rescan");
+    assert_eq!(retry.files_reindexed, 1, "{retry:?}");
+    assert!(fx.durable_text().contains("{ 1 }"), "the save is durable");
+}
