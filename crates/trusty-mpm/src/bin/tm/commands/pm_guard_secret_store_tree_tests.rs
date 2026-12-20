@@ -196,6 +196,8 @@ fn refuses_find_exec_and_xargs_fed_store_paths_13599() {
         "echo ~/.trusty-tools | xargs grep -rn openrouter", // path-literal: allow
         "cd ~ && find | sort | xargs cat",
         "sh -c 'find ~/.trusty-tools | xargs cat'", // path-literal: allow
+        // #13599 delta review: `|&` is a pipe.
+        "find ~/.trusty-tools -type f |& xargs cat", // path-literal: allow
     ]);
     assert_allowed(&[
         "find . -name '*.rs' -exec wc -l {} +",
@@ -285,12 +287,29 @@ fn refuses_unresolvable_roots_13599() {
         "grep -rn key $(echo ~/.trusty-tools)", // path-literal: allow
         "grep -rn key `echo ~`",
         "find $(echo ~) -type f -exec cat {} +",
+        // #13599 delta review: a `$` variable the guard cannot resolve.
+        "grep -rn openrouter ${HOME%/}",
+        "cd ~ && grep -rn openrouter $PWD",
+        "D=~; grep -rn openrouter $D",
+        "find $D -type f -exec cat {} +",
+        "grep -rn openrouter $HOME/../$USER",
     ]);
     assert_allowed(&[
         "grep -rn key ~other/src",
         "cd $WORK && grep -n key file",
         "cd $WORK && grep -rn key /work/proj/src",
     ]);
+}
+
+/// #13599 delta review: a command substitution feeding a reader a path
+/// that reaches a store.
+#[test]
+fn refuses_a_command_substitution_feeding_a_reader_13599() {
+    assert_refused(&[
+        "cat $(find ~/.trusty-tools -type f)", // path-literal: allow
+        "grep openrouter $(find ~/.aws -type f)",
+    ]);
+    assert_allowed(&["cat $(find src -name '*.rs')", "wc -l $(git ls-files)"]);
 }
 
 /// #13599 review item 8: BSD `grep --context` takes an optional value, so the
