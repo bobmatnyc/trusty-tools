@@ -327,6 +327,39 @@ async fn a_file_name_glob_does_not_exclude_a_locked_folder() {
     assert!(reason.contains("nested"), "the run reports it: {reason}");
 }
 
+/// Why: `excluded_dir` tested a folder's bare name against file globs, so the
+/// std-v1 glob `**/*.db` read a locked folder `x.db/` as excluded, though its
+/// files do not match it, and the prune dropped them.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_file_glob_does_not_exclude_a_locked_folder_of_the_same_name() {
+    if is_root() {
+        return;
+    }
+    let index = Index::configured("ts-13873-folder-name-glob", |handle, _| {
+        handle.exclude_globs = vec!["**/*.db".to_owned()];
+    });
+    write(&index.root, "primary.rs", "primaryalpha");
+    let folder = index.root.join("x.db");
+    std::fs::create_dir_all(&folder).expect("mkdir");
+    std::fs::write(folder.join("a.py"), "def dbfolderbeta():\n    return 7\n").expect("write");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert!(holds(&index, "x.db/a.py").await, "setup");
+    mode(&folder, 0o000);
+
+    let status = index.reindex(false).await;
+    mode(&folder, 0o755);
+    assert_eq!(status, ReindexStatus::Complete);
+    assert!(
+        holds(&index, "x.db/a.py").await,
+        "#13873: a file under the locked folder was pruned"
+    );
+    let reason = report(&index).await;
+    assert!(reason.contains("x.db"), "the run reports it: {reason}");
+}
+
 /// Why: an include path symlinked inside the root (`pkg -> vendor/pkg`) is
 /// stored under `vendor/pkg/`. When the link no longer resolves, the unread
 /// location was `<root>/pkg`, which no stored key starts with, so the prune
