@@ -450,3 +450,108 @@ impl crate::session_manager::relaunch::RuntimeRelauncher for CountingRelauncher 
         Ok(())
     }
 }
+
+// ── #13833: a finished one-shot run ──────────────────────────────────────────
+
+/// Boot reconcile never runs a finished `tcode` run again, on either arm.
+///
+/// Why: with a relauncher installed boot reconcile resumes inline, and before
+/// #13833 only the false `errored` launch mark kept a finished run out of it.
+/// What: a record carrying `Completed` whose tmux session is gone is stopped and
+/// left down; one whose session is live keeps `Completed` while it is
+/// re-adopted, so the reaper's later stop keeps it too.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn boot_reconcile_never_reruns_a_finished_tcode_run() {
+    for live in [false, true] {
+        let ws = hermetic_temp_dir();
+        let completed = Some(StopCause::Completed);
+        let mut record = record_at("tm-finished", &ws, ManagedSessionState::Active, completed);
+        record.runtime = crate::runtime::RuntimeKind::Tcode;
+        let id = record.id;
+        let data = hermetic_temp_dir();
+        let (mgr, fake) = manager_with(&data, record).await;
+        if live {
+            fake.seeded_names.lock().unwrap().push("tm-finished".into());
+        }
+        let relauncher = Arc::new(CountingRelauncher::default());
+        assert!(mgr.install_relauncher(relauncher.clone()));
+
+        mgr.reconcile_on_boot(true).await.expect("reconcile");
+
+        let calls = relauncher.calls.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(calls, 0, "live: {live}");
+        assert!(
+            fake.create_cwd_calls.lock().unwrap().is_empty(),
+            "live: {live}"
+        );
+        let after = mgr.get(&id).await.expect("reload");
+        assert_eq!(after.stop_cause, completed, "live: {live}");
+        let state = if live {
+            ManagedSessionState::Active
+        } else {
+            ManagedSessionState::Stopped
+        };
+        assert_eq!(after.state, state, "live: {live}");
+    }
+}
+
+/// A run cut off before it could report is still resumed, while the reaper's
+/// stop of a finished run keeps `Completed` and the run stays down.
+///
+/// Why: the finish fact must tell a clean finish apart from a crash, a kill or
+/// a reboot, never switch auto-resume off for `tcode`.
+/// What: two Active `tcode` records go through the runtime-exit reaper; only
+/// the one that reported `Completed` first keeps it, and the sweep relaunches
+/// the other one alone. The boot-reconcile half of a crash is
+/// `boot_reconcile_still_auto_resumes_a_session_lost_with_the_daemon`.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_run_cut_off_by_a_crash_is_still_resumed() {
+    let ws = hermetic_temp_dir();
+    let data = hermetic_temp_dir();
+    let fake = FakeTmuxDriver::new();
+    let mgr = Arc::new(
+        SessionManager::new(data.path(), fake.clone())
+            .await
+            .expect("manager"),
+    );
+    let mut ids = Vec::new();
+    for (name, cause) in [
+        ("tm-crashed", None),
+        ("tm-done", Some(StopCause::Completed)),
+    ] {
+        let mut record = record_at(name, &ws, ManagedSessionState::Active, cause);
+        record.runtime = crate::runtime::RuntimeKind::Tcode;
+        ids.push(record.id);
+        mgr.store.write().await.upsert(record).await.expect("seed");
+    }
+    let (crashed, done) = (ids[0], ids[1]);
+
+    let stopped = mgr
+        .mark_runtime_exited_stopped(&crashed)
+        .await
+        .expect("reap");
+    assert_eq!(stopped.stop_cause, Some(StopCause::Unexpected));
+    let stopped = mgr.mark_runtime_exited_stopped(&done).await.expect("reap");
+    assert_eq!(stopped.stop_cause, Some(StopCause::Completed));
+    assert_eq!(stopped.state, ManagedSessionState::Stopped);
+
+    let relauncher = Arc::new(CountingRelauncher::default());
+    assert!(mgr.install_relauncher(relauncher.clone()));
+    let cfg = crate::supervisor::SupervisorConfig {
+        auto_resume: true,
+        classify_idle: false,
+        ..Default::default()
+    };
+    let tick = crate::supervisor::resume_sweep(&mgr, &cfg).await;
+
+    assert_eq!(tick.resumed, vec![crashed.to_string()]);
+    assert_eq!(
+        relauncher.calls.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    let after = mgr.get(&done).await.expect("reload");
+    assert_eq!(after.state, ManagedSessionState::Stopped);
+    assert_eq!(after.stop_cause, Some(StopCause::Completed));
+}

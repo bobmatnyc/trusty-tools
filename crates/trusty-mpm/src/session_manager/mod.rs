@@ -87,6 +87,8 @@ mod runtime_exit_guard;
 /// #8935: whether a live tmux session is a record's own, by its `%N` pane.
 pub mod runtime_identity;
 mod settle_gone; // #13708
+// #13833: `tm __run-finished` records a finished one-shot run.
+pub mod run_finished;
 // #10101: route a record's tmux calls to the server it lives on.
 pub mod launch_server;
 pub mod search_gc;
@@ -389,6 +391,10 @@ mod send_input_gate_tests;
 // #6194: a stop somebody asked for must survive both automatic resume paths.
 #[cfg(test)]
 mod stop_cause_tests;
+
+// #13833: the finish fact, its writer and its keep guard.
+#[cfg(test)]
+mod run_finished_tests;
 
 // #10476: the bridge-recorded parent link loads, persists and re-saves cleanly.
 #[cfg(test)]

@@ -400,6 +400,8 @@ pub(crate) mod savings_record;
 // #5007: `tm repair session-store` — back up and truncate a corrupt
 // `sessions.json` so a wedged store no longer needs a human editing JSON.
 pub(crate) mod repair_session_store;
+// #13833: `tm __run-finished`, typed after `tcode` in a managed pane.
+pub(crate) mod run_finished;
 pub(crate) mod run_target;
 // #7521: `tm secrets` — a client of the trusty-secrets on-demand socket.
 pub(crate) mod secrets;

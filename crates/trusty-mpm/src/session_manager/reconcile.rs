@@ -309,8 +309,11 @@ impl SessionManager {
                 // Session is alive — re-adopt as Active.
                 record.state = ManagedSessionState::Active;
                 // #6194: it is running, so whatever stopped it last no longer
-                // describes it.
-                record.stop_cause = None;
+                // describes it. #13833: unless the run already reported its
+                // clean finish; the live pane is then an idle shell.
+                if record.stop_cause != Some(StopCause::Completed) {
+                    record.stop_cause = None;
+                }
                 report.adopted.push(record.tmux_name.clone());
                 info!(name = %record.tmux_name, "reconcile: re-adopted live session");
             } else {
@@ -321,7 +324,7 @@ impl SessionManager {
                 // `get_or_insert` keeps a Deliberate cause an earlier stop
                 // already recorded, and calls an otherwise-unattributed
                 // disappearance Unexpected, which is the post-reboot restore
-                // `auto_resume` was built for.
+                // `auto_resume` was built for. #13833: it keeps `Completed` too.
                 record.stop_cause.get_or_insert(StopCause::Unexpected);
                 report.stopped.push(record.id.to_string());
                 warn!(name = %record.tmux_name, "reconcile: tmux session gone, marked Stopped (workspace intact, resumable)");
