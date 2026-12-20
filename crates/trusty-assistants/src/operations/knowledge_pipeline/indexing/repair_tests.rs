@@ -800,11 +800,14 @@ struct Held {
     dies: bool,
     /// Listed under `parked`, and every query answers `index_loading`.
     stuck: bool,
+    /// Settings writes and reindexes are refused for ever: search walks it on
+    /// its own account.
+    walked: bool,
 }
 
 /// A daemon over several indexes, and the ids in the order it accepted their
 /// reindex. A request while another index is being built is recorded as such,
-/// and so is each query.
+/// and so are each query and each refusal of a `walked` index.
 async fn many(
     held: Vec<(&str, Held)>,
 ) -> (
@@ -850,6 +853,15 @@ async fn many(
             }
             "search.index.config.get" => {
                 Ok(json!({"extensions": ["md"], "include_paths": held[&id].include}))
+            }
+            SET | search_rpc::METHOD_INDEX_REINDEX if held[&id].walked => {
+                seen.lock().unwrap().push(format!("refused {id}"));
+                let words = if method == SET {
+                    "a reindex or component catch-up is already in progress for index"
+                } else {
+                    "reindex_already_running: a reindex is already running"
+                };
+                Err(RpcError::new(-32009, words))
             }
             SET => {
                 held.get_mut(&id).unwrap().include.clear();
@@ -973,4 +985,74 @@ async fn a_load_with_no_end_leaves_the_rest_to_the_next_start() {
     let mut order = order.lock().unwrap().clone();
     order.dedup();
     assert_eq!(order, ["load assistant-okg-b-first"]);
+}
+
+/// Why: the wait for a walk of search's own had no end at a start (#13766).
+/// What: search refuses the settings write, or the reindex when only that is
+/// owed, for ever. The start outlasts a walk of 30 minutes, then keeps the
+/// mark, logs one line and corrects the next index. The clock moves 1 s at a
+/// time, less than the 3 s a call may take; the loop never idles, so the
+/// paused clock never jumps while a call is under way.
+#[tokio::test(start_paused = true)]
+async fn a_start_stops_waiting_for_a_walk_that_does_not_end() {
+    use tokio::time::{Instant, advance};
+    let logs = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("warn")
+        .with_writer(logs.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+    for stale in [true, false] {
+        let (first, second) = (folder(), folder());
+        write(second.path(), "sources/b.md", "more");
+        let mut walked = Held {
+            walked: true,
+            ..legacy(first.path())
+        };
+        if !stale {
+            walked.include.clear();
+            write(first.path(), MARK, "{}");
+        }
+        let name = format!("assistant-okg-{stale}-walked");
+        let (mock, order, owns) = many(vec![
+            (&name, walked),
+            ("assistant-okg-second", legacy(second.path())),
+        ])
+        .await;
+        let mut refused = None;
+        let clock = async {
+            for _ in 0..12 * 60 * 60 {
+                for _ in 0..50 {
+                    tokio::task::yield_now().await;
+                }
+                if !order.lock().unwrap().is_empty() {
+                    refused.get_or_insert_with(Instant::now);
+                }
+                advance(Duration::from_secs(1)).await;
+            }
+        };
+        tokio::select! {
+            () = super::at_start::run(mock.socket(), owns, Duration::from_secs(5)) => {}
+            () = clock => panic!("stale: {stale}: still waiting after 12 h"),
+        }
+        let waited = refused.expect("a refusal").elapsed();
+        assert!(waited > Duration::from_secs(1800), "{waited:?}");
+        assert!(first.path().join(MARK).exists(), "stale: {stale}");
+        let mut order = order.lock().unwrap().clone();
+        order.dedup();
+        assert_eq!(
+            order,
+            [format!("refused {name}"), "assistant-okg-second".into()]
+        );
+        let logs = logs.contents();
+        let lines: Vec<&str> = logs
+            .lines()
+            .filter(|line| line.contains(&name) && line.contains("next start"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{logs}");
+        assert!(lines[0].contains("still runs another reindex"), "{logs}");
+    }
 }
