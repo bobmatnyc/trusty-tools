@@ -205,7 +205,7 @@ pub enum Begin {
 impl ThreadStore {
     /// The store of `home`. Touches no filesystem.
     pub fn for_home(home: &AssistantHome) -> Self {
-        Self::in_stores(&home.stores_dir(), home.id())
+        Self::in_stores(&home.stores_dir(), home.id().as_str())
     }
 
     // #13876: the plan tick knows its store's directory, not its home.
