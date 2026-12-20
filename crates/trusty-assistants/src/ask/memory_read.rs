@@ -18,6 +18,8 @@
 //! #13439: every other error reaches the model through [`plain_error`].
 //! #13523: a successful recall keeps only the hits whose `palace_id` is the
 //! own palace ([`super::own_hits`]).
+//! #13432: a list always asks to hide retired drawers and is refused unless
+//! the daemon echoes that it did; a recall never asks for superseded facts.
 //! Test: `super::tests::memory_read_tests` — the whole module.
 
 use std::path::PathBuf;
@@ -31,6 +33,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::own_hits::Held;
 use crate::assistants::{AssistantHome, memory_policy, own_palace_for, read_memory_config};
 use crate::memory::MemoryScope;
+use crate::tools::assistant_memory::args::hid_retired;
 
 /// The `servers.toml` name of the trusty-memory MCP server.
 pub const MEMORY_SERVER: &str = "trusty-memory";
@@ -139,9 +142,12 @@ pub(crate) fn checked_palace_in(
         .map_err(|e| e.to_string())
 }
 
-/// `args` with the palace forced to `own`, or why the call is refused.
-/// Test: `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`.
-fn scoped_args(own: &str, mut args: Value) -> Result<Value, String> {
+/// `args` of read `tool` (its bare name) with the palace forced to `own`, or
+/// why the call is refused. #13432: a list always hides retired drawers and a
+/// recall never asks for superseded ones, whatever the model sent.
+/// Test: `super::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace`,
+/// `super::tests::memory_read_tests::a_wrapped_list_hides_retired_and_a_recall_cannot_opt_back_in`.
+fn scoped_args(own: &str, tool: &str, mut args: Value) -> Result<Value, String> {
     if args.is_null() {
         args = json!({});
     }
@@ -168,6 +174,17 @@ fn scoped_args(own: &str, mut args: Value) -> Result<Value, String> {
                  palace `{own}`"
             ));
         }
+    }
+    match tool {
+        // #13432: the model cannot turn the hide off.
+        "memory_list" => {
+            map.insert("hide_retired".into(), json!(true));
+        }
+        // #13432: forced off, not stripped, so it holds whatever the daemon default is.
+        MEMORY_RECALL => {
+            map.insert("include_superseded".into(), json!(false));
+        }
+        _ => {}
     }
     Ok(args)
 }
@@ -265,9 +282,17 @@ impl ToolExecutor for MemoryReadTool {
                 return plain_error(&self.name, MEMORY_UNAVAILABLE, &detail);
             }
         };
-        match scoped_args(&own.name, args) {
+        let tool = self.name.rsplit("__").next().unwrap_or(&self.name);
+        match scoped_args(&own.name, tool, args) {
             Ok(args) => {
                 let result = self.inner.dispatch(&self.name, args).await;
+                if !result.is_error() && tool == "memory_list" {
+                    // #13432: fail closed on a daemon that did not hide retired drawers.
+                    let reply = serde_json::from_str(result.content()).unwrap_or(Value::Null);
+                    if let Err(detail) = hid_retired(&reply) {
+                        return plain_error(&self.name, READ_FAILED, &detail);
+                    }
+                }
                 if !result.is_error() {
                     // #13523: another palace's hits never reach the assistant.
                     return self.own_hits_only(own, result);

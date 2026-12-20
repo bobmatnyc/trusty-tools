@@ -44,20 +44,42 @@ pub(crate) async fn run_bound(
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
 /// replaces the slot's drawer, a forget deletes only within the named palace.
 pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
-    slot_mock(drawers, Forget::Audited).await
+    slot_mock(drawers, Forget::Audited, Lists::default()).await
+}
+
+/// How the slot mock answers a `memory_list`, and what it saw (#13432).
+#[derive(Clone, Default)]
+pub(crate) struct Lists {
+    /// The arguments of every `memory_list` call, in order.
+    pub(crate) received: Arc<Mutex<Vec<Value>>>,
+    /// Answer as a daemon older than `hide_retired`: no echo, ever.
+    pub(crate) no_echo: bool,
+}
+
+impl Lists {
+    /// The `hide_retired` value of every `memory_list` call received.
+    pub(crate) fn hide_retired(&self) -> Vec<Value> {
+        let received = self.received.lock().expect("lock");
+        received.iter().map(|a| a["hide_retired"].clone()).collect()
+    }
+}
+
+/// [`slot_daemon`] whose lists are recorded in, and answered as, `lists` says.
+pub(crate) async fn listing_daemon(drawers: Drawers, lists: Lists) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::Audited, lists).await
 }
 
 /// [`slot_daemon`], except that a forget which removes a drawer then answers
 /// `-32008`, as trusty-memory does when it cannot write the removal's audit
 /// record (#13235): the drawer is gone and the call is an error.
 pub(crate) async fn unaudited_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
-    slot_mock(drawers, Forget::Unaudited).await
+    slot_mock(drawers, Forget::Unaudited, Lists::default()).await
 }
 
 /// [`slot_daemon`], except that every forget fails with an internal error and
 /// removes nothing (#12453 R2).
 pub(crate) async fn failing_forget_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
-    slot_mock(drawers, Forget::Fails).await
+    slot_mock(drawers, Forget::Fails, Lists::default()).await
 }
 
 /// How the slot mock answers a forget.
@@ -71,10 +93,12 @@ enum Forget {
     Fails,
 }
 
-/// The slot mock; `forget` sets how it answers a forget.
-async fn slot_mock(drawers: Drawers, forget: Forget) -> uds_mock::MockMemoryDaemon {
+/// The slot mock; `forget` sets how it answers a forget, `lists` a list.
+/// #13432: a list asking `hide_retired: true` is echoed, as the daemon does.
+async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::MockMemoryDaemon {
     uds_mock::spawn(move |method: &str, params: Value| {
         let drawers = drawers.clone();
+        let lists = lists.clone();
         let method = method.to_string();
         Box::pin(async move {
             let palace = params["palace"].as_str().unwrap_or_default().to_string();
@@ -103,7 +127,18 @@ async fn slot_mock(drawers: Drawers, forget: Forget) -> uds_mock::MockMemoryDaem
                         .filter(|r| r.0 == palace)
                         .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
-                    Ok(json!({ "results": hits }))
+                    let mut out = json!({ "results": hits });
+                    if method == "memory_list" {
+                        let mut received = lists
+                            .received
+                            .lock()
+                            .map_err(|_| RpcError::internal("poisoned"))?;
+                        received.push(params.clone());
+                        if params["hide_retired"] == json!(true) && !lists.no_echo {
+                            out["hide_retired"] = json!(true);
+                        }
+                    }
+                    Ok(out)
                 }
                 "memory_forget" => {
                     let id = params["drawer_id"].as_str().unwrap_or_default();
@@ -1118,20 +1153,22 @@ async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
 /// Why: #12453 R2 / #13235 — a drawer removed by a `replaces` correction must
 /// leave one deletion record the owner can find by drawer id; a slot
 /// correction (`fact_key`) retires its old drawer instead, which ADR-0028 D6
-/// keeps ("demoted, never deleted"), so that drawer has no record and is
-/// still listed, holding no slot.
+/// keeps ("demoted, never deleted"), so that drawer has no record. #13432:
+/// the assistant's list hides it, while a direct daemon list (the audit read)
+/// still shows it, holding no slot.
 /// What: one sandbox daemon; a plain fact corrected through
 /// [`run_in_policy`] with `replaces` (the forget it runs is the MCP
-/// `memory_forget`); then a slot written twice. The journal and the listing
+/// `memory_forget`); then a slot written twice. The journal and both listings
 /// are read after the daemon stops.
 /// Test: itself.
 #[tokio::test]
 #[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
             $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
             outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
-            a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_the_real_daemon; \
+            a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_hidden_but_kept_on_the_real_daemon; \
             the test starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
-async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_the_real_daemon() {
+async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_hidden_but_kept_on_the_real_daemon()
+ {
     const SLOT: &str = "pref:colour/favourite";
     let (launcher, dir) = sandbox("r2r-");
     let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
@@ -1157,7 +1194,17 @@ async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_th
     .await;
     let teal = on_socket(&socket, &a, "memory_remember", slot_write("teal")).await;
     let amber = on_socket(&socket, &a, "memory_remember", slot_write("amber")).await;
-    let list = on_socket(&socket, &a, "memory_list", json!({})).await;
+    // #13432: the model asks to see retired drawers; the assistant path hides them anyway.
+    let list = on_socket(&socket, &a, "memory_list", json!({"hide_retired": false})).await;
+    // #13432: the audit read, straight to the daemon with no hide_retired.
+    let audit = crate::memory::checked_rpc::call_with_timeout(
+        &socket,
+        "memory_list",
+        json!({ "palace": a.namespace }),
+        std::time::Duration::from_secs(30),
+    )
+    .await
+    .map(|result| json!({ "result": result }));
     stop_sandbox(&launcher, dir.path(), daemon).await;
 
     let (retired, current) = (drawer_of(&teal), drawer_of(&amber));
@@ -1187,19 +1234,34 @@ async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_th
         "memory text leaked: {records:?}"
     );
 
+    // #13432: through the assistant the retired drawer and its old value are gone.
+    assert!(list.is_ok(), "the assistant's list failed: {list:?}");
     let rows = listed(&list);
     let row = |id: &str| rows.iter().find(|(drawer, _, _)| drawer == id).cloned();
-    let (_, retired_key, retired_text) = row(retired.as_str())
-        .unwrap_or_else(|| panic!("the retired slot drawer is not readable: {rows:?}"));
-    assert!(retired_text.contains("teal"), "{rows:?}");
-    assert_ne!(
-        retired_key.as_deref(),
-        Some(SLOT),
-        "two slot holders: {rows:?}"
+    assert!(
+        row(retired.as_str()).is_none(),
+        "the retired slot drawer reached the assistant: {rows:?}"
+    );
+    assert!(
+        rows.iter().all(|(_, _, text)| !text.contains("teal")),
+        "the old value reached the assistant: {rows:?}"
     );
     let (_, current_key, _) = row(current.as_str())
         .unwrap_or_else(|| panic!("the slot's new drawer is not listed: {rows:?}"));
     assert_eq!(current_key.as_deref(), Some(SLOT), "{rows:?}");
+    // #13432: a direct daemon list still holds the retired drawer, with no slot.
+    let audit_rows = listed(&audit);
+    let (_, retired_key, retired_text) = audit_rows
+        .iter()
+        .find(|(drawer, _, _)| *drawer == retired)
+        .cloned()
+        .unwrap_or_else(|| panic!("the retired slot drawer is not readable: {audit:?}"));
+    assert!(retired_text.contains("teal"), "{audit_rows:?}");
+    assert_ne!(
+        retired_key.as_deref(),
+        Some(SLOT),
+        "two slot holders: {audit_rows:?}"
+    );
     assert!(
         journal_records(dir.path(), &a.namespace, &retired).is_empty(),
         "a retired slot drawer was recorded as removed"
@@ -1379,6 +1441,81 @@ fn graph_reads(
             .unwrap_or_else(|| panic!("{tool} was not wrapped"))
     };
     (find("kg_query"), find("kg_list_subjects"))
+}
+
+/// Why: #13432 with #13549 — one list call must both hide the own retired
+/// drawer and return nothing of another palace, on each list path, even when
+/// the model asks to see retired drawers.
+/// What: the mock applies `palace` and `hide_retired` only as sent, and lists
+/// every palace when none is sent, so losing either scope shows a wrong row.
+/// A list naming the other palace is refused before any daemon call.
+/// Test: itself.
+#[tokio::test]
+async fn one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one() {
+    const CURRENT: &str = "Favourite colour is amber";
+    const RETIRED: &str = "Favourite colour is teal";
+    const FOREIGN: &str = "FOREIGN-FACT the gate code is 4471";
+    let (one, two) = (policy("one"), policy("two"));
+    let rows = [
+        (one.namespace.clone(), false, CURRENT),
+        (one.namespace.clone(), true, RETIRED),
+        (two.namespace.clone(), false, FOREIGN),
+    ];
+    let calls = Arc::new(Mutex::new(0_usize));
+    let seen = calls.clone();
+    let daemon = uds_mock::spawn(move |method: &str, params: Value| {
+        let (method, rows) = (method.to_string(), rows.clone());
+        *seen.lock().expect("lock") += 1;
+        Box::pin(async move {
+            if method != "memory_list" {
+                return Err(RpcError::method_not_found(&method, &[]));
+            }
+            let hide = params["hide_retired"] == json!(true);
+            let palace = params["palace"].as_str();
+            let drawers: Vec<Value> = rows
+                .iter()
+                .filter(|(own, retired, _)| {
+                    palace.is_none_or(|p| p == own.as_str()) && !(hide && *retired)
+                })
+                .map(|(_, _, text)| json!({ "content": text }))
+                .collect();
+            Ok(json!({ "drawers": drawers, "hide_retired": hide }))
+        })
+    })
+    .await;
+    let name =
+        trusty_code::mcp::composed_name(crate::ask::memory_read::MEMORY_SERVER, "memory_list");
+    let mut scratch = trusty_code::tools::ToolRegistry::new();
+    scratch.register(Arc::new(DaemonRead {
+        name: name.clone(),
+        socket: daemon.socket().to_path_buf(),
+    }));
+    let own = Ok(one.namespace.as_str().into());
+    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, vec![name], own);
+    assert_eq!(wrapped.len(), 1, "the list is wrapped");
+
+    let opt_out = json!({ "hide_retired": false });
+    let asked = wrapped[0].execute(opt_out.clone()).await;
+    let bound = run_bound(daemon.socket(), &one, "memory_list", opt_out).await;
+
+    for (path, error, text) in [
+        ("ask", asked.is_error(), asked.content()),
+        ("bound", bound.is_error(), bound.content()),
+    ] {
+        assert!(!error, "{path}: {text}");
+        assert!(text.contains(CURRENT), "{path}: {text}");
+        assert!(!text.contains(RETIRED), "{path}: {text}");
+        assert!(!text.contains(FOREIGN), "{path}: {text}");
+    }
+    assert_eq!(*calls.lock().expect("lock"), 2, "one call per list");
+
+    let foreign = json!({ "palace": two.namespace, "hide_retired": false });
+    let asked = wrapped[0].execute(foreign.clone()).await;
+    let bound = run_bound(daemon.socket(), &one, "memory_list", foreign).await;
+
+    assert!(asked.is_error(), "ask: {}", asked.content());
+    assert!(bound.is_error(), "bound: {}", bound.content());
+    assert_eq!(*calls.lock().expect("lock"), 2, "a refused list was sent");
 }
 
 /// Why: See #12453 R2 item 4 — the ask still offers `kg_query` and
