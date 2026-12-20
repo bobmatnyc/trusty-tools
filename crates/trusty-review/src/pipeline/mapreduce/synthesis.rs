@@ -64,6 +64,21 @@ const SYNTHESIS_TEMPERATURE: f32 = 0.2;
 /// Test: covered transitively.
 const SYNTHESIS_MAX_TOKENS: u32 = 512;
 
+/// The synthesis call's output ceiling (#13849).
+///
+/// Why: a model given a per-model reviewer cap may spend output on reasoning
+/// before its JSON; at 512 the reply truncates and synthesis falls back to the
+/// mechanical reduce.
+/// What: `max(512, per-model cap)` when `[models.reviewer.max_tokens_by_model]`
+/// names `ctx.reviewer_model`; otherwise 512, as before.
+/// Test: `synthesis_max_tokens_is_512_without_a_per_model_entry`,
+/// `synthesis_max_tokens_rises_with_a_per_model_entry`.
+pub(crate) fn synthesis_max_tokens(ctx: &MapContext<'_>) -> u32 {
+    ctx.reviewer_caps
+        .per_model(ctx.reviewer_model)
+        .map_or(SYNTHESIS_MAX_TOKENS, |cap| cap.max(SYNTHESIS_MAX_TOKENS))
+}
+
 // ─── Wire type for synthesis response ─────────────────────────────────────────
 
 /// Deserialized synthesis response from the LLM.
@@ -165,7 +180,7 @@ pub(crate) async fn synthesize_review_graded(
             content: prompt,
         }],
         temperature: SYNTHESIS_TEMPERATURE,
-        max_tokens: SYNTHESIS_MAX_TOKENS,
+        max_tokens: synthesis_max_tokens(ctx), // #13849
         response_schema: None,
     };
 

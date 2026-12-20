@@ -610,7 +610,7 @@ async fn run_pipeline(
             input.caller_context.author_intent.as_deref(),
             applied.prompt_sections(),
         ),
-        config.role_models.reviewer_max_tokens_configured, // #13226
+        &config.role_models.reviewer_output_caps, // #13226, #13849
     );
     debug!(model = %input.reviewer_model, "calling LLM reviewer");
 

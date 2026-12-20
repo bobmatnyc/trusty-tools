@@ -137,9 +137,49 @@ fn reviewer_max_tokens_configured_reads_the_config_file() {
         ..Default::default()
     };
     let roles = RoleModels::resolve(None, &env, Some(&file));
-    assert_eq!(roles.reviewer_max_tokens_configured, Some(16_000));
+    assert_eq!(roles.reviewer_output_caps.configured, Some(16_000));
     let roles = RoleModels::resolve(None, &env, None);
-    assert_eq!(roles.reviewer_max_tokens_configured, None);
+    assert_eq!(roles.reviewer_output_caps, ReviewerOutputCaps::default());
+}
+
+/// #13849: `[models.reviewer.max_tokens_by_model]` parses into the reviewer
+/// caps; an absent or empty table is valid and leaves the caps empty.
+#[test]
+fn reviewer_output_caps_read_the_config_file() {
+    let env = RoleEnv::default();
+    let parse = |text: &str| -> FileModels {
+        toml::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+    let file = parse(
+        "[reviewer]\nmax_tokens = 16000\n\n[reviewer.max_tokens_by_model]\n\
+         \"bedrock/us.anthropic.claude-opus-4-7\" = 32000\n",
+    );
+    let roles = RoleModels::resolve(None, &env, Some(&file));
+    let caps = &roles.reviewer_output_caps;
+    assert_eq!(caps.configured, Some(16_000));
+    assert_eq!(
+        caps.per_model("bedrock/us.anthropic.claude-opus-4-7"),
+        Some(32_000)
+    );
+    for text in ["[reviewer]\n", "[reviewer.max_tokens_by_model]\n", ""] {
+        let roles = RoleModels::resolve(None, &env, Some(&parse(text)));
+        assert!(roles.reviewer_output_caps.by_model.is_empty(), "{text:?}");
+    }
+}
+
+/// #13849: the lookup takes the exact id only, and a zero entry is unset.
+#[test]
+fn reviewer_output_caps_per_model_matches_the_exact_id() {
+    let caps = ReviewerOutputCaps {
+        configured: None,
+        by_model: [("bedrock/m".to_string(), 9000), ("z".to_string(), 0)]
+            .into_iter()
+            .collect(),
+    };
+    assert_eq!(caps.per_model("bedrock/m"), Some(9000));
+    assert_eq!(caps.per_model("m"), None);
+    assert_eq!(caps.per_model("BEDROCK/M"), None);
+    assert_eq!(caps.per_model("z"), None);
 }
 
 #[test]

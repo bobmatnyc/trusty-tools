@@ -24,6 +24,7 @@ use futures_util::stream::{self, StreamExt};
 use tracing::{debug, warn};
 
 use crate::{
+    config::ReviewerOutputCaps,
     llm::{LlmProvider, LlmRequest},
     models::Verdict,
     pipeline::{
@@ -68,8 +69,8 @@ pub struct MapContext<'a> {
     pub voice_config: &'a VoiceConfig,
     /// Whether coverage-gating prompt language is enabled.
     pub coverage_enabled: bool,
-    /// `[models.reviewer].max_tokens` when set (#13226).
-    pub reviewer_max_tokens: Option<u32>,
+    /// Configured reviewer output caps (#13226, #13849).
+    pub reviewer_caps: &'a ReviewerOutputCaps,
 }
 
 /// Review every `MapUnit` and return one `MapOutcome` per unit.
@@ -251,8 +252,8 @@ fn plan_unit(unit: &MapUnit, ctx: &MapContext<'_>, extra_sections: &str) -> MapT
                 ctx.reviewer_model,
                 ctx.voice_config,
                 ctx.coverage_enabled,
-                extra_sections,          // #9197
-                ctx.reviewer_max_tokens, // #13226
+                extra_sections,    // #9197
+                ctx.reviewer_caps, // #13226, #13849
             );
             MapTask::Call {
                 file: unit.file.clone(),

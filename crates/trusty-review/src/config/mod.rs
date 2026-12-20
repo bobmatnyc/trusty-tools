@@ -51,7 +51,8 @@ pub use context::{ContextConfig, ContextFileConfig, InvocationSurface};
 pub use repo_config::find_repo_config_path;
 pub use review_template::ReviewFileConfig;
 pub use role_models::{
-    FileModels, RoleCliOverrides, RoleConfig, RoleConfigOverride, RoleEnv, RoleManifest, RoleModels,
+    FileModels, ReviewerOutputCaps, RoleCliOverrides, RoleConfig, RoleConfigOverride, RoleEnv,
+    RoleManifest, RoleModels,
 };
 pub use verification::{VerificationConfig, VerificationFileConfig};
 
