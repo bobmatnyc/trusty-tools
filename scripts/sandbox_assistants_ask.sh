@@ -60,6 +60,13 @@
 #   `runner `<id>`: serving` and no `ask daemon` line (no on-demand daemon
 #   started). It then sends TERM to the runner's own pid and requires exit
 #   143. No launchd job is loaded. Not with --warm.
+#   --plan-tick (#12836): no ask. Runs `ta plan add`, `ta plan tick` and
+#   `ta plan list` on one new instance and checks five delivery cases: normal,
+#   repeated, late, failed (daemon unreachable, model failing) and timed out.
+#   Takes INSTANCE and no QUESTION; about four minutes. Always offline: it sets
+#   the mock model itself and forwards no provider key, base URL or usage log.
+#   Combines only with --bin, --dir, --role, --allow-stale and --dry-run.
+#   Exit 1 when any case fails. Cases and faults: scripts/lib/sandbox_plan_tick.sh.
 #   --aws-profile NAME --aws-region REGION (#12832, off by default): one
 #   Bedrock test turn. Adds AWS_PROFILE=NAME, AWS_REGION and
 #   AWS_DEFAULT_REGION=REGION, AWS_CONFIG_FILE=<real home>/.aws/config and
@@ -133,6 +140,8 @@
 #            [--provider-key REF] [--ingest PATH]
 #            [--memory-daemon [--memory-bin PATH]] [--dry-run]
 #            INSTANCE QUESTION
+#        scripts/sandbox_assistants_ask.sh --plan-tick [--bin PATH] [--dir DIR]
+#            [--role personal|cto] [--allow-stale] [--dry-run] INSTANCE
 #   --bin PATH     the ta binary (default: the build lease's slot binary,
 #                  $CARGO_TARGET_DIR/debug/ta; refuses when absent, no PATH
 #                  fallback)
@@ -142,6 +151,7 @@
 #   --mcp-stubs    seed the stub MCP servers described above
 #   --warm         keep one daemon for two asks, then stop it by pid
 #   --runner OTHER host INSTANCE and OTHER in one `ta runner run`, ask both
+#   --plan-tick    check scheduled plan delivery; see above
 #   --allow-stale  run a build artifact older than its sources, with a warning
 #   --aws-profile NAME  with --aws-region REGION (both or neither): pass them
 #                  plus AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE
@@ -176,6 +186,8 @@ case "${BASH_SOURCE[0]}" in */*) SIP_DIR="${BASH_SOURCE[0]%/*}" ;; *) SIP_DIR=. 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/bin_fresh.sh
 . "$SCRIPT_DIR/lib/bin_fresh.sh"
+# shellcheck source=scripts/lib/sandbox_plan_tick.sh
+. "$SCRIPT_DIR/lib/sandbox_plan_tick.sh"
 
 FORWARDED="RUST_LOG TCODE_MOCK_LLM LANG LC_ALL TMPDIR TA_ASK_USAGE_LOG"
 # Forwarded by name when exported non-empty; their values are never printed.
@@ -193,6 +205,7 @@ usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   echo "  --bin defaults to the build lease's \$CARGO_TARGET_DIR/debug/ta; OPENROUTER_API_KEY and TCODE_OPENROUTER_BASE_URL are forwarded by name when exported (values never printed)" >&2
   echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--runner OTHER] [--allow-stale] [--aws-profile NAME --aws-region REGION] [--provider-key REF] [--ingest PATH] [--memory-daemon [--memory-bin PATH]] [--dry-run] INSTANCE QUESTION" >&2
+  echo "       scripts/sandbox_assistants_ask.sh --plan-tick [--bin PATH] [--dir DIR] [--role personal|cto] [--allow-stale] [--dry-run] INSTANCE" >&2
   exit 2
 }
 
@@ -263,6 +276,7 @@ ROLE=""
 MCP_STUBS=0
 WARM=0
 RUNNER_OTHER=""
+PLAN_TICK=0
 DRY_RUN=0
 ALLOW_STALE=0
 AWS_PROFILE_OPT=""
@@ -292,12 +306,20 @@ while [ "$#" -gt 0 ]; do
     --mcp-stubs) MCP_STUBS=1; shift ;;
     --warm) WARM=1; shift ;;
     --runner) [ "$#" -ge 2 ] || usage; RUNNER_OTHER="$2"; shift 2 ;;
+    --plan-tick) PLAN_TICK=1; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     -h|--help) usage ;;
     -*) echo "sandbox_assistants_ask: unknown argument: $1" >&2; usage ;;
     *) POSITIONAL+=("$1"); shift ;;
   esac
 done
+# #12836: --plan-tick asks nothing, so it takes no QUESTION.
+if [ "$PLAN_TICK" -eq 1 ]; then
+  [ "${#POSITIONAL[@]}" -eq 1 ] || usage
+  [ "$WARM$MCP_STUBS$MEMORY_DAEMON" = 000 ] && [ -z "$RUNNER_OTHER$AWS_PROFILE_OPT$AWS_REGION_OPT$PROVIDER_KEY_REF$INGEST_PATH$MEMORY_BIN$SIP_PROJECTS$SIP_CONFIG" ] \
+    || die "--plan-tick combines only with --bin, --dir, --role, --allow-stale and --dry-run"
+  POSITIONAL+=("")
+fi
 [ "${#POSITIONAL[@]}" -eq 2 ] || usage
 INSTANCE="${POSITIONAL[0]}"
 QUESTION="${POSITIONAL[1]}"
@@ -457,6 +479,12 @@ if [ "${EXPORTED#* TCODE_MOCK_LLM }" != "$EXPORTED" ] && [ "${TCODE_MOCK_LLM:-}"
 fi
 ARGV=("$BIN" ask "$INSTANCE" "$QUESTION")
 SBX_HOME="$SANDBOX/home"
+if [ "$PLAN_TICK" -eq 1 ]; then
+  ARGV=("$BIN" plan tick --json)
+  PT_MODEL_LOG="$SANDBOX/mock-requests.log"
+  pt_env echo
+  ENV_WORDS=("${PT_ENV[@]}")
+fi
 INGEST_ROOT="$SBX_HOME/ingest-fixtures"
 INGEST_ARGV=("$BIN" okg ingest "$INSTANCE" --root "$INGEST_ROOT" --source-id fixture)
 
@@ -682,6 +710,12 @@ run_ingest() {
   (cd "$SANDBOX/home" && env -i "${INGEST_ENV_WORDS[@]}" "${INGEST_ARGV[@]}") || rc=$?
   [ "$rc" -eq 0 ] || die "ingest of $INGEST_PATH failed (exit $rc); the ask did not run"
 }
+
+# #12836: the plan-tick mode runs its own cases and never reaches the ask.
+if [ "$PLAN_TICK" -eq 1 ]; then
+  run_plan_tick || exit 1
+  exit 0
+fi
 
 [ "$MEMORY_DAEMON" -eq 0 ] || start_memory
 [ "$MCP_STUBS" -eq 0 ] || seed_mcp_stubs
