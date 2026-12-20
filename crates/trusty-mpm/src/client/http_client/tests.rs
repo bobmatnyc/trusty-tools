@@ -339,7 +339,7 @@ async fn a_sandboxed_launch_deploys_nothing_under_the_real_home_13351() {
         "the live claude-config dir changed"
     );
     assert!(
-        sandbox.join("home").join(".trusty-mpm").exists(),
+        sandbox.join("home").join(".trusty-mpm").exists(), // path-literal: allow (#13351 test asserts the sandbox home)
         "prep ran under the sandbox home"
     );
 }
