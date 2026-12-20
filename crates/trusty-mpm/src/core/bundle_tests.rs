@@ -3398,7 +3398,7 @@ fn base_agent_forbids_reading_a_credential_file_13599() {
     for part in [
         "Never read, grep or search a credential file",
         "`credentials.toml`",
-        "`~/.trusty-tools/`",
+        "`~/.trusty-tools/`", // path-literal: allow
         "key names included",
     ] {
         assert!(rule.contains(part), "`{id}` lacks `{part}`: {rule}");

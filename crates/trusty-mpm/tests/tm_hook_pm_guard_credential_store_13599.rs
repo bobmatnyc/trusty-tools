@@ -25,7 +25,7 @@ const FAKE_VALUE: &str = "obviously-fake-key-13599";
 /// names `credentials.toml` in a string.
 fn fixture() -> Fixture {
     let fx = Fixture::new();
-    let tools = fx.home.join(".trusty-tools");
+    let tools = fx.home.join(".trusty-tools"); // path-literal: allow (fixture: the store's fixed place in the scratch home)
     std::fs::create_dir_all(tools.join("trusty-mpm")).expect("mkdir tools");
     std::fs::write(
         tools.join("credentials.toml"),
@@ -108,7 +108,7 @@ fn assert_bash_refused(fx: &Fixture, commands: &[String]) {
 #[test]
 fn the_grep_tool_is_refused_on_a_credential_store_13599() {
     let fx = fixture();
-    let tools = fx.home.join(".trusty-tools");
+    let tools = fx.home.join(".trusty-tools"); // path-literal: allow (fixture: the store's fixed place in the scratch home)
     let store = tools.join("credentials.toml").display().to_string();
     let dir = tools.display().to_string();
     let home = fx.home.display().to_string();
@@ -118,7 +118,7 @@ fn the_grep_tool_is_refused_on_a_credential_store_13599() {
         serde_json::json!({ "pattern": "openrouter", "path": dir, "glob": "*.toml" }),
         serde_json::json!({ "pattern": "openrouter", "path": home }),
         serde_json::json!({ "pattern": "aws_secret", "path": fx.home.join(".aws").display().to_string() }),
-        serde_json::json!({ "pattern": "openrouter", "path": "~/.trusty-tools" }),
+        serde_json::json!({ "pattern": "openrouter", "path": "~/.trusty-tools" }), // path-literal: allow
     ];
     for input in inputs {
         assert_refused(&fx, &payload("Grep", input, &fx.project));
@@ -138,7 +138,7 @@ fn the_read_tool_is_refused_on_a_credential_store_13599() {
             .display()
             .to_string(),
         fx.home.join(".aws/credentials").display().to_string(),
-        "~/.trusty-tools/credentials.toml".to_string(),
+        "~/.trusty-tools/credentials.toml".to_string(), // path-literal: allow
     ] {
         let input = serde_json::json!({ "file_path": path, "offset": 1, "limit": 5 });
         assert_refused(&fx, &payload("Read", input, &fx.project));
@@ -153,11 +153,11 @@ fn bash_cat_is_refused_on_a_credential_store_13599() {
     assert_bash_refused(
         &fx,
         &[
-            "cat ~/.trusty-tools/credentials.toml".into(),
-            "cat \"$HOME/.trusty-tools/credentials.toml\"".into(),
-            "cat ~/.trusty-tools/*.toml".into(),
+            "cat ~/.trusty-tools/credentials.toml".into(), // path-literal: allow
+            "cat \"$HOME/.trusty-tools/credentials.toml\"".into(), // path-literal: allow
+            "cat ~/.trusty-tools/*.toml".into(),           // path-literal: allow
             "cat $HOME/.aws/*".into(),
-            "cd ~/.trusty-tools && cat ./*".into(),
+            "cd ~/.trusty-tools && cat ./*".into(), // path-literal: allow
         ],
     );
 }
@@ -170,14 +170,14 @@ fn bash_grep_is_refused_on_a_credential_store_13599() {
     assert_bash_refused(
         &fx,
         &[
-            "grep -o '^key_[a-z_]*' ~/.trusty-tools/credentials.toml".into(),
-            "grep -rn openrouter ~/.trusty-tools/".into(),
-            "grep -R openrouter \"$HOME\"/.trusty-tools".into(),
+            "grep -o '^key_[a-z_]*' ~/.trusty-tools/credentials.toml".into(), // path-literal: allow
+            "grep -rn openrouter ~/.trusty-tools/".into(),                    // path-literal: allow
+            "grep -R openrouter \"$HOME\"/.trusty-tools".into(),              // path-literal: allow
             "grep -rn openrouter ~".into(),
             "grep --recursive aws_secret ~/.aws".into(),
-            "rg openrouter ~/.trusty-tools".into(),
-            "cd ~/.trusty-tools && grep -rn openrouter .".into(),
-            "grep openrouter ~/.trusty-tools/*".into(),
+            "rg openrouter ~/.trusty-tools".into(), // path-literal: allow
+            "cd ~/.trusty-tools && grep -rn openrouter .".into(), // path-literal: allow
+            "grep openrouter ~/.trusty-tools/*".into(), // path-literal: allow
         ],
     );
 }
@@ -189,9 +189,9 @@ fn bash_head_is_refused_on_a_credential_store_13599() {
     assert_bash_refused(
         &fx,
         &[
-            "head -n 5 ~/.trusty-tools/credentials.toml".into(),
-            "head ~/.trusty-tools/*".into(),
-            format!("head {}/.trusty-tools/*.toml", fx.home.display()),
+            "head -n 5 ~/.trusty-tools/credentials.toml".into(), // path-literal: allow
+            "head ~/.trusty-tools/*".into(),                     // path-literal: allow
+            format!("head {}/.trusty-tools/*.toml", fx.home.display()), // path-literal: allow
         ],
     );
 }
@@ -203,8 +203,8 @@ fn bash_sed_is_refused_on_a_credential_store_13599() {
     assert_bash_refused(
         &fx,
         &[
-            "sed -n '1,5p' ~/.trusty-tools/credentials.toml".into(),
-            "sed -n p ~/.trusty-tools/*.toml".into(),
+            "sed -n '1,5p' ~/.trusty-tools/credentials.toml".into(), // path-literal: allow
+            "sed -n p ~/.trusty-tools/*.toml".into(),                // path-literal: allow
             "sed -n p $HOME/.aws/cred*".into(),
         ],
     );
@@ -224,16 +224,16 @@ fn ordinary_work_near_a_credential_store_is_allowed_13599() {
         .join(".trusty-tools/trusty-mpm")
         .display()
         .to_string();
-    let tools = fx.home.join(".trusty-tools").display().to_string();
+    let tools = fx.home.join(".trusty-tools").display().to_string(); // path-literal: allow (fixture: the store's fixed place in the scratch home)
     for command in [
         "grep -rn credentials.toml .",
         "grep -n '\"credentials.toml\"' store.rs",
         "git grep credentials",
         "rg -n credentials.toml",
-        "grep -rn routes ~/.trusty-tools/trusty-mpm/",
-        "ls ~/.trusty-tools/",
-        "ls -la ~/.trusty-tools/*",
-        "cat ~/.trusty-tools/trusty-mpm/notes.md",
+        "grep -rn routes ~/.trusty-tools/trusty-mpm/", // path-literal: allow
+        "ls ~/.trusty-tools/",                         // path-literal: allow
+        "ls -la ~/.trusty-tools/*",                    // path-literal: allow
+        "cat ~/.trusty-tools/trusty-mpm/notes.md",     // path-literal: allow
     ] {
         let stdin = payload(
             "Bash",

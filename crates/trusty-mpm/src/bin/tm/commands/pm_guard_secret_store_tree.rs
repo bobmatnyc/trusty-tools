@@ -144,20 +144,31 @@ fn bash_reaches_a_store(command: &str, home: &Path, cwd: Option<&Path>) -> Optio
             cwd = resolve(dir, home, cwd.as_deref());
             continue;
         }
-        let pattern = pattern_argument_index(&segment, &argv);
+        let nested = NESTED_COMMAND_MARKERS.iter().any(|m| segment.contains(m));
+        // #13599: a search's options are read with their values, so `-g <glob>`
+        // is neither its pattern nor its root.
+        let search = parse_search(&program, &argv, start);
+        let not_paths: Vec<usize> = match &search {
+            Some(_) if nested => Vec::new(),
+            Some(args) => args.not_paths.clone(),
+            None => pattern_argument_index(&segment, &argv)
+                .into_iter()
+                .collect(),
+        };
         let operands: Vec<&str> = argv
             .iter()
             .enumerate()
             .skip(start + 1)
-            .filter(|(i, _)| Some(*i) != pattern)
+            .filter(|(i, _)| !not_paths.contains(i))
             .map(|(_, a)| a.as_str())
             .collect();
-        let lists = LISTING_VERBS.contains(&program.as_str())
-            && !NESTED_COMMAND_MARKERS.iter().any(|m| segment.contains(m));
+        let lists = LISTING_VERBS.contains(&program.as_str()) && !nested;
         if !lists && let Some(reason) = glob_operand_reason(&operands, home, cwd.as_deref()) {
             return Some(reason);
         }
-        if let Some(reason) = search_reason(&program, &operands, home, cwd.as_deref()) {
+        if let Some(args) = &search
+            && let Some(reason) = search_reason(&program, args, home, cwd.as_deref())
+        {
             return Some(reason);
         }
     }
@@ -200,32 +211,248 @@ fn widen_braces(word: &str) -> String {
     }
 }
 
+/// One search command's arguments, read option by option (#13599).
+///
+/// Why: a first-non-flag reading took the value of `-g '!*.md'` for the
+/// pattern and the pattern for a filter glob, so the store root was ruled out
+/// by a "glob" that was really the search pattern.
+/// What: built by [`parse_search`].
+/// Test: `refuses_a_search_rooted_at_or_above_a_store_13599`,
+/// `allows_ordinary_work_near_a_store_13599`.
+struct SearchArgs<'a> {
+    /// The search recurses: `rg`/`ag`/`ack` always, `grep` under a flag.
+    recursive: bool,
+    /// The operands after the pattern; empty means the working directory.
+    roots: Vec<&'a str>,
+    /// `argv` indices that are a pattern or a filter value, never a path.
+    not_paths: Vec<usize>,
+    /// `--include`, `-g`/`--glob`/`--iglob` values.
+    globs: Vec<&'a str>,
+    /// `-t`/`--type` values.
+    types: Vec<&'a str>,
+}
+
+/// The short flags, then the long flags, that take a value, per search program.
+///
+/// What: only flags whose value is required are listed. A missing entry fails
+/// closed: its value reads as the pattern, which leaves the real root a root.
+/// An optional-value flag (`ag -C`, `ack -C`) is left out for that reason.
+fn value_flags(program: &str) -> Option<(&'static str, &'static [&'static str])> {
+    const GREP: &[&str] = &[
+        "regexp",
+        "file",
+        "max-count",
+        "after-context",
+        "before-context",
+        "context",
+        "include",
+        "exclude",
+        "exclude-dir",
+        "exclude-from",
+        "label",
+        "binary-files",
+        "group-separator",
+        "directories",
+        "devices",
+    ];
+    const RG: &[&str] = &[
+        "regexp",
+        "file",
+        "glob",
+        "iglob",
+        "type",
+        "type-not",
+        "type-add",
+        "type-clear",
+        "max-count",
+        "after-context",
+        "before-context",
+        "context",
+        "max-columns",
+        "max-depth",
+        "maxdepth",
+        "encoding",
+        "threads",
+        "replace",
+        "pre",
+        "pre-glob",
+        "ignore-file",
+        "sort",
+        "sortr",
+        "path-separator",
+        "context-separator",
+        "field-context-separator",
+        "field-match-separator",
+        "color",
+        "colors",
+        "max-filesize",
+        "dfa-size-limit",
+        "regex-size-limit",
+        "engine",
+        "hostname-bin",
+        "hyperlink-format",
+        "generate",
+    ];
+    const AG: &[&str] = &[
+        "max-count",
+        "file-search-regex",
+        "ignore",
+        "ignore-dir",
+        "depth",
+        "pager",
+        "path-to-ignore",
+        "workers",
+    ];
+    const ACK: &[&str] = &[
+        "after-context",
+        "before-context",
+        "max-count",
+        "type",
+        "ignore-dir",
+        "noignore-dir",
+        "ignore-file",
+        "match",
+        "output",
+        "pager",
+        "type-add",
+        "type-set",
+        "type-del",
+        "range-start",
+        "range-end",
+    ];
+    match program {
+        p if GREP_PROGRAMS.contains(&p) => Some(("efmABCdD", GREP)),
+        "rg" => Some(("efgtTmABCMdEjr", RG)),
+        "ag" => Some(("mGgp", AG)),
+        "ack" => Some(("ABmg", ACK)),
+        _ => None,
+    }
+}
+
+/// `argv` read as a `grep`/`rg`/`ag`/`ack` command starting at `start`, or
+/// `None` for any other program.
+///
+/// What: walks the words after the program. A short cluster (`-rn`, `-A3`)
+/// ends at its first value-taking letter, whose value is the cluster's rest or
+/// the next word; a long flag takes `--name=value` or, when listed in
+/// [`value_flags`], the next word. `--` ends the options. With no `-e`, `-f`,
+/// `--regexp`, `--file` (or `ag`/`ack` `-g`), the first operand is the pattern
+/// and the rest are roots.
+/// Test: `refuses_a_search_rooted_at_or_above_a_store_13599`.
+fn parse_search<'a>(program: &str, argv: &'a [String], start: usize) -> Option<SearchArgs<'a>> {
+    let (short_values, long_values) = value_flags(program)?;
+    let grep = GREP_PROGRAMS.contains(&program);
+    let mut args = SearchArgs {
+        recursive: !grep,
+        roots: Vec::new(),
+        not_paths: Vec::new(),
+        globs: Vec::new(),
+        types: Vec::new(),
+    };
+    let mut operands = Vec::new();
+    let mut own_pattern = false;
+    let mut options_ended = false;
+    let mut i = start + 1;
+    while let Some(word) = argv.get(i).map(String::as_str) {
+        if options_ended || word == "-" || !word.starts_with('-') {
+            operands.push(i);
+        } else if word == "--" {
+            options_ended = true;
+        } else {
+            let (flag, value) = if let Some(long) = word.strip_prefix("--") {
+                match long.split_once('=') {
+                    Some((name, v)) => (format!("--{name}"), Some((v, None))),
+                    None if long_values.contains(&long) => {
+                        i += 1;
+                        (word.to_string(), argv.get(i).map(|v| (v.as_str(), Some(i))))
+                    }
+                    None => (word.to_string(), None),
+                }
+            } else {
+                let cluster = &word[1..];
+                args.recursive |= grep
+                    && cluster
+                        .chars()
+                        .take_while(|c| !short_values.contains(*c))
+                        .any(|c| c == 'r' || c == 'R');
+                match cluster
+                    .char_indices()
+                    .find(|(_, c)| short_values.contains(*c))
+                {
+                    Some((at, c)) if at + c.len_utf8() < cluster.len() => {
+                        (format!("-{c}"), Some((&cluster[at + c.len_utf8()..], None)))
+                    }
+                    Some((_, c)) => {
+                        i += 1;
+                        (format!("-{c}"), argv.get(i).map(|v| (v.as_str(), Some(i))))
+                    }
+                    None => (word.to_string(), None),
+                }
+            };
+            args.recursive |=
+                grep && matches!(flag.as_str(), "--recursive" | "--dereference-recursive");
+            if let Some((value, at)) = value {
+                let not_path = match flag.as_str() {
+                    "-e" | "--regexp" => {
+                        own_pattern = true;
+                        true
+                    }
+                    "-f" | "--file" => {
+                        own_pattern = true;
+                        false
+                    }
+                    "-g" if !grep && program != "rg" => {
+                        own_pattern = true;
+                        true
+                    }
+                    "-g" | "--glob" | "--iglob" | "--include" => {
+                        args.globs.push(value);
+                        true
+                    }
+                    "-t" | "--type" => {
+                        args.types.push(value);
+                        true
+                    }
+                    "-d" | "--directories" => {
+                        args.recursive |= grep && value == "recurse";
+                        false
+                    }
+                    _ => false,
+                };
+                if not_path {
+                    args.not_paths.extend(at);
+                }
+            }
+        }
+        i += 1;
+    }
+    let mut operands = operands.into_iter();
+    if !own_pattern {
+        args.not_paths.extend(operands.next());
+    }
+    args.roots = operands.map(|at| argv[at].as_str()).collect();
+    Some(args)
+}
+
 /// A recursive search whose root is at or above a store, unless its
 /// `--include`, `-g` or `-t` filters rule the store's file out.
 ///
-/// What: the roots are the operands that are not flags, or the working
-/// directory when there are none. A flag's value is read as a root too; it
-/// resolves below the working directory, so it can refuse only when that
-/// directory is itself at or above a store.
+/// What: the roots are [`SearchArgs::roots`], or the working directory when
+/// there are none.
 fn search_reason(
     program: &str,
-    operands: &[&str],
+    args: &SearchArgs<'_>,
     home: &Path,
     cwd: Option<&Path>,
 ) -> Option<String> {
-    let recursive = TREE_SEARCH_PROGRAMS.contains(&program)
-        || (GREP_PROGRAMS.contains(&program) && operands.iter().any(|a| recursion_flag(a)));
-    if !recursive || filters_rule_out_a_store(operands) {
+    if !args.recursive || filters_rule_out_a_store(args) {
         return None;
     }
-    let mut roots: Vec<&str> = operands
-        .iter()
-        .copied()
-        .filter(|a| !a.starts_with('-'))
-        .collect();
-    if roots.is_empty() {
-        roots.push(".");
-    }
+    let roots = if args.roots.is_empty() {
+        vec!["."]
+    } else {
+        args.roots.clone()
+    };
     roots.into_iter().find_map(|word| {
         let store = store_under(&resolve(word, home, cwd)?, home)?;
         let how = format!("a recursive `{program}`");
@@ -233,50 +460,22 @@ fn search_reason(
     })
 }
 
-/// Whether `arg` turns on `grep`'s directory recursion.
-fn recursion_flag(arg: &str) -> bool {
-    match arg.strip_prefix("--") {
-        Some(long) => {
-            matches!(
-                long,
-                "recursive" | "dereference-recursive" | "directories=recurse"
-            )
-        }
-        None => arg.starts_with('-') && arg[1..].contains(['r', 'R']),
-    }
-}
-
 /// Whether the search's include filters can select no store's file.
 ///
-/// What: the `--include=`/`--include`, `-g`/`--glob`/`--iglob` values that are
-/// not `!` exclusions; with any present, every one must fail
-/// [`glob_can_name_a_store`]. With none, `-t`/`--type` values that are all
-/// something other than `toml` rule the stores out.
-fn filters_rule_out_a_store(args: &[&str]) -> bool {
-    let mut globs = Vec::new();
-    let mut types = Vec::new();
-    for (i, arg) in args.iter().enumerate() {
-        let next = args.get(i + 1).copied();
-        match *arg {
-            "--include" | "-g" | "--glob" | "--iglob" => globs.extend(next),
-            "-t" | "--type" => types.extend(next),
-            _ => {
-                if let Some(v) = ["--include=", "--glob=", "--iglob="]
-                    .iter()
-                    .find_map(|p| arg.strip_prefix(p))
-                {
-                    globs.push(v);
-                } else if let Some(v) = arg.strip_prefix("--type=") {
-                    types.push(v);
-                }
-            }
-        }
-    }
-    globs.retain(|g| !g.starts_with('!'));
+/// What: the include globs that are not `!` exclusions; with any present,
+/// every one must fail [`glob_can_name_a_store`]. With none, `-t`/`--type`
+/// values that are all something other than `toml` rule the stores out.
+fn filters_rule_out_a_store(args: &SearchArgs<'_>) -> bool {
+    let globs: Vec<&str> = args
+        .globs
+        .iter()
+        .copied()
+        .filter(|g| !g.starts_with('!'))
+        .collect();
     if !globs.is_empty() {
         return globs.iter().all(|g| !glob_can_name_a_store(g));
     }
-    !types.is_empty() && types.iter().all(|t| *t != "toml")
+    !args.types.is_empty() && args.types.iter().all(|t| *t != "toml")
 }
 
 /// Whether a search glob can select a store's file by its name.
@@ -410,7 +609,7 @@ fn deny_reason(word: &str, store: &Path, home: &Path, how: &str) -> String {
         "`{word}` in {how} reaches the credential store `{store}` (issue #13599): a credential \
          file is never read, by name, by a glob or by searching a directory that holds it. \
          Search a directory below it that holds no credential file (for example \
-         `~/.trusty-tools/trusty-mpm/`), or give a glob that cannot match the store's name."
+         `~/.trusty-tools/trusty-mpm/`), or give a glob that cannot match the store's name." // path-literal: allow
     )
 }
 
