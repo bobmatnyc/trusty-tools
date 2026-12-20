@@ -270,23 +270,28 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
 
 /// #13873: whether `exclude_globs` drop the directory `dir`.
 ///
-/// What: tests `dir`, then `dir` with a trailing separator, which a glob such
-/// as `vendor/**` matches while it does not match `vendor`. No child name is
-/// invented: a file-name glob (`*[0-9]*`) would match the child and mark a
-/// folder whose files are kept as excluded, and the prune would drop them.
+/// What: tests `dir/` against the directory globs only, those ending in `/**`
+/// or `/`. A file glob (`*[0-9]*`, `**/*.db`) never counts: it can match the
+/// folder's name while its files are kept, and the prune would drop them. A
+/// folder only a file glob names stays unread, which fails closed.
 /// Test: `a_forced_reindex_ignores_an_unreadable_excluded_subdirectory`,
-/// `a_file_name_glob_does_not_exclude_a_locked_folder`.
+/// `a_file_name_glob_does_not_exclude_a_locked_folder`,
+/// `a_file_glob_does_not_exclude_a_locked_folder_of_the_same_name`.
 fn excluded_dir(handle: &IndexHandle, dir: &Path) -> bool {
-    let globs_drop = |as_dir: bool| {
-        globs_match(
-            &handle.root_path,
-            &handle.additional_roots,
-            &handle.exclude_globs,
-            dir,
-            as_dir,
-        )
-    };
-    globs_drop(false) || globs_drop(true)
+    // #13873: no file-form match; `x.db/` is not excluded by `**/*.db`.
+    let dir_globs: Vec<String> = handle
+        .exclude_globs
+        .iter()
+        .filter(|g| g.ends_with("/**") || g.ends_with('/'))
+        .cloned()
+        .collect();
+    globs_match(
+        &handle.root_path,
+        &handle.additional_roots,
+        &dir_globs,
+        dir,
+        true,
+    )
 }
 
 /// Does the include path `path` really resolve under the index `root` (#10739)?
