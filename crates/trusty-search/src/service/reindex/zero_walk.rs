@@ -72,7 +72,8 @@ fn locations(paths: &[PathBuf]) -> String {
 /// Test: `a_forced_reindex_over_zero_files_keeps_every_store`,
 /// `an_incremental_reindex_over_an_absent_root_prunes_nothing`,
 /// `an_incremental_reindex_over_an_unreadable_subdirectory_prunes_nothing`,
-/// `an_incremental_reindex_still_prunes_when_every_file_was_deleted`.
+/// `an_incremental_reindex_still_prunes_when_every_file_was_deleted`,
+/// `an_incremental_zero_file_walk_ignores_an_unreadable_excluded_subdirectory`.
 pub(super) async fn check_zero_walk(
     handle: &IndexHandle,
     force: bool,

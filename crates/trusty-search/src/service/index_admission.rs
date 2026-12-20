@@ -177,11 +177,12 @@ pub(crate) fn walk(handle: &IndexHandle) -> walker::WalkResult {
 /// [`configured_roots`], plus each additional root that is not a directory.
 /// #13873: `unread_paths` lists every location whose stored chunks must stay:
 /// the missing additional roots, the primary root when it is not a directory,
-/// an include path that failed to resolve with an error other than not-found
-/// (also counted in `unreadable`), and each unreadable entry the walker met
-/// outside the index's `exclude_globs`.
+/// an include path that failed to resolve with an error other than not-found,
+/// and each unreadable entry the walker met outside the index's
+/// `exclude_globs`. `unreadable` counts those last two kinds only.
 /// Test: `walk_covers_every_index_root`, `walk_records_a_missing_additional_root`,
-/// `an_incremental_reindex_with_a_locked_include_parent_prunes_nothing`.
+/// `an_incremental_reindex_with_a_locked_include_parent_prunes_nothing`,
+/// `an_incremental_zero_file_walk_ignores_an_unreadable_excluded_subdirectory`.
 pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathBuf>) {
     let missing: Vec<PathBuf> = handle
         .additional_roots
@@ -225,13 +226,15 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         cloud_only.extend(w.cloud_only);
         unsupported_ext += w.unsupported_ext;
         total_skipped_dirs = total_skipped_dirs.saturating_add(w.skipped_dirs);
-        unreadable += w.unreadable;
-        // #13873: ruling 1, an excluded folder does not count.
-        unread.extend(
-            w.unread_paths
-                .into_iter()
-                .filter(|p| !excluded_dir(handle, p)),
-        );
+        // #13873: ruling 1, an excluded folder does not count, neither here nor
+        // in the `unreadable` count the zero-file check reads.
+        let kept: Vec<PathBuf> = w
+            .unread_paths
+            .into_iter()
+            .filter(|p| !excluded_dir(handle, p))
+            .collect();
+        unreadable += kept.len();
+        unread.extend(kept);
     }
     unread.sort();
     unread.dedup();
