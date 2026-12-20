@@ -135,6 +135,7 @@ Read `{{TM_SKILLS}}/condition-based-waiting/SKILL.md`.
 - **Scratch files go only in the directory your brief names (#7791):**
   `<scratchpad>/<issue>-<round>/` or `<scratchpad>/<agent-id>/`. Never at the
   scratchpad root or in another agent's directory.
+- **Temp files:** make one private directory with `d=$(mktemp -d)`, keep every temp file inside it, and delete only that path with `rm -rf "$d"`. Never delete by wildcard under `/tmp` or `/var/folders/*/*/T/`: other sessions keep their files there.
 - **Do not create your own worktree (#5649).** Isolation is the PM's to declare
   with `isolation: "worktree"`, which is the only mechanism `tm hook --pm-guard`
   can see — a worktree you make yourself leaves you counted against the shared
