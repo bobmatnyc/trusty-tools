@@ -9,7 +9,8 @@
 //! instance, thread and file session), `approved` (the sealed
 //! [`ApprovalProof`], written before the run) and `decided` (the outcome).
 //! An action with `approved` and no `decided` has an unknown outcome and is
-//! never run again. #13369: a declined action is a `decided` line marked
+//! never run again; #13784: a calendar create that could not be confirmed is
+//! left so, never recorded as failed. #13369: a declined action is a `decided` line marked
 //! [`Declined`] ([`super::decline`]); it never runs. The presence check is
 //! the existing [`PresenceGate`] with audience [`ACTION_AUDIENCE`]; the proof binds the
 //! tool as `kind` and the tool plus the argument hash as `text`.
@@ -28,6 +29,7 @@ use super::is_gated_write;
 use super::runner::ActionRunner;
 use crate::ask::approval::payload_hash;
 use crate::ask::bound_account::run_as_approved;
+use crate::ask::calendar::create::is_unknown;
 use crate::ask::owner_turns::AskTurn;
 use crate::assistants::AssistantHome;
 use crate::handoff::approval_gate::{GateError, PresenceGate, shown};
@@ -212,6 +214,14 @@ pub enum ActionError {
         id: String,
         tool: String,
         error: String,
+    },
+    /// #13784: the run could not tell whether the write happened; nothing is
+    /// recorded as decided, so the action stays [`ActionState::OutcomeUnknown`].
+    #[error("write action `{id}` ran `{tool}` and its outcome is unknown: {detail}")]
+    OutcomeUnknown {
+        id: String,
+        tool: String,
+        detail: String,
     },
     /// The run returned but its outcome could not be recorded; approving
     /// again refuses as outcome unknown.
@@ -520,7 +530,9 @@ fn check_binding(
 /// recorded account where each tool resolves it ([`run_as_approved`]).
 /// #13369: `check` refuses a declined action ([`ActionError::Declined`]),
 /// before the prompt and under the lock, so a decline recorded during the
-/// prompt writes no `approved` line and runs nothing.
+/// prompt writes no `approved` line and runs nothing. #13784: a run whose
+/// outcome is unknown ([`is_unknown`]) is [`ActionError::OutcomeUnknown`] and
+/// writes no `decided` line.
 /// Test: `crate::ask::tests::approved_write_tests::approve_runs_the_stored_arguments_once_after_presence`,
 /// `crate::ask::tests::approved_write_decline_tests::approving_a_declined_action_is_refused_and_runs_nothing`,
 /// `crate::ask::tests::approved_write_decline_tests::a_decline_during_the_approve_prompt_runs_nothing`,
@@ -621,6 +633,14 @@ pub async fn approve_action_step(
     // #13317: a rebind during the run's setup refuses where the tool
     // resolves its account; the write runs on the recorded account or not at all.
     let result = run_as_approved(approved.account.clone(), runner.run(home, &approved)).await;
+    // #13784: with no `decided` line it reads as outcome unknown, not failed.
+    if is_unknown(&result) {
+        return Err(ActionError::OutcomeUnknown {
+            id: id.to_string(),
+            tool: approved.tool,
+            detail: result.content().to_string(),
+        });
+    }
     let outcome = if result.is_error() {
         ActionOutcome::Failed {
             error: result.content().chars().take(MAX_RESULT_CHARS).collect(),
