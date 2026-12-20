@@ -254,6 +254,38 @@ async fn complete_sends_the_request_model_not_the_constructor_model() {
     );
 }
 
+/// #13849: a reply with no `usage` block has unknown spend. On a priced model
+/// it must read unpriced (`None`), never a measured `$0`.
+#[tokio::test]
+async fn complete_without_usage_block_is_unpriced() {
+    let (addr, mock) = spawn_mock_replying(serde_json::json!({
+        "choices": [{"message": {"content": "LGTM"}, "finish_reason": "stop"}]
+    }))
+    .await;
+    let provider = OpenRouterProvider::with_base_url(
+        "sk-mock-key", // pragma: allowlist secret
+        "openai/gpt-5.4-mini-20260317",
+        format!("http://{addr}"),
+    )
+    .expect("provider construction");
+
+    let resp = provider
+        .complete(request_naming("openai/gpt-5.4-mini-20260317"))
+        .await
+        .expect("mock round-trip");
+    mock.await.expect("mock server task");
+
+    assert!(
+        estimate_cost_usd("openai/gpt-5.4-mini-20260317", 0, 0).is_some(),
+        "the test model must be priced, or the assertion below proves nothing"
+    );
+    assert_eq!(
+        resp.cost_usd, None,
+        "a reply with no usage block is unpriced"
+    );
+    assert_eq!((resp.input_tokens, resp.output_tokens), (0, 0));
+}
+
 /// An `LlmRequest` that names `model` and nothing else of interest.
 fn request_naming(model: &str) -> LlmRequest {
     LlmRequest {
@@ -279,6 +311,20 @@ fn request_naming(model: &str) -> LlmRequest {
 /// `model` (so `LlmResponse.model` falls through to the id the provider chose),
 /// and returns the parsed request body.
 async fn spawn_capturing_mock() -> (
+    std::net::SocketAddr,
+    tokio::task::JoinHandle<serde_json::Value>,
+) {
+    spawn_mock_replying(serde_json::json!({
+        "choices": [{"message": {"content": "LGTM"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 2}
+    }))
+    .await
+}
+
+/// [`spawn_capturing_mock`] with a caller-chosen reply body.
+async fn spawn_mock_replying(
+    reply: serde_json::Value,
+) -> (
     std::net::SocketAddr,
     tokio::task::JoinHandle<serde_json::Value>,
 ) {
@@ -313,11 +359,7 @@ async fn spawn_capturing_mock() -> (
         }
         let raw = String::from_utf8(raw).expect("utf-8 request");
 
-        let resp_body = serde_json::json!({
-            "choices": [{"message": {"content": "LGTM"}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 2}
-        })
-        .to_string();
+        let resp_body = reply.to_string();
         let http_resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             resp_body.len(),

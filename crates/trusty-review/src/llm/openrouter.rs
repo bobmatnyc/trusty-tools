@@ -409,13 +409,19 @@ impl LlmProvider for OpenRouterProvider {
             .and_then(|c| c.message.content)
             .unwrap_or_default();
 
-        let (input_tokens, output_tokens) = orc
-            .usage
-            .map(|u| (u.prompt_tokens, u.completion_tokens))
-            .unwrap_or((0, 0));
-
         let model_used = orc.model.unwrap_or_else(|| model.to_string());
-        let cost_usd = estimate_cost_usd(&model_used, input_tokens, output_tokens);
+        // #13849: a reply with no usage block has unknown spend, so it is unpriced.
+        let (input_tokens, output_tokens, cost_usd) = match orc.usage {
+            Some(u) => (
+                u.prompt_tokens,
+                u.completion_tokens,
+                estimate_cost_usd(&model_used, u.prompt_tokens, u.completion_tokens),
+            ),
+            None => {
+                warn!(model = %model_used, "OpenRouter reply has no usage block; cost is unpriced");
+                (0, 0, None)
+            }
+        };
 
         Ok(LlmResponse {
             text,
