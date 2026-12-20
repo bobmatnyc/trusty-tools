@@ -25,6 +25,7 @@ use super::heredoc::HeredocBodies;
 use super::shell_lex::QuoteScan;
 use super::split_shell_segments_raw;
 use crate::commands::hook_rewrite::is_env_assignment;
+use crate::commands::pm_guard_work_budget::spend;
 
 /// Shell builtins that change the working directory.
 const DIR_CHANGERS: &[&str] = &["cd", "chdir", "pushd", "popd"];
@@ -87,67 +88,114 @@ pub(crate) fn build_dir(
     base: Option<&Path>,
     home: Option<&Path>,
 ) -> BuildDir {
-    let changes = dir_changes(command, at);
-    if changes.is_empty() {
-        return BuildDir::Unchanged;
-    }
-    let scan = QuoteScan::new(command);
-    if !scan.balanced {
-        return BuildDir::Unresolvable("its quotes do not balance".into());
-    }
-    let bodies = HeredocBodies::scan(command);
-    let mut cur = base.filter(|b| b.is_absolute()).map(Path::to_path_buf);
-    let mut stack: Vec<Option<PathBuf>> = Vec::new();
-    let mut all_absolute = true;
-    let mut applied = 0;
-    for (offset, verb, operands) in changes {
-        match subshell_still_open(command, &scan, &bodies, offset, at) {
-            Some(true) => {}
-            Some(false) => continue,
-            None => return BuildDir::Unresolvable("its parentheses do not balance".into()),
+    DirChanges::of(command).dir_at(at, base, home)
+}
+
+/// Every directory change of one command, read once for all its builds.
+pub(crate) struct DirChanges<'a> {
+    command: &'a str,
+    /// Each change, and the byte that closes the subshell it runs in.
+    changes: Vec<(Change, usize)>,
+    /// Whether every quote of the command closes.
+    quoted: bool,
+    nesting: Nesting,
+}
+
+/// One directory change: the offset of its verb, the verb, its operands.
+type Change = (usize, String, Vec<Operand>);
+
+impl<'a> DirChanges<'a> {
+    /// Read `command`.
+    pub(crate) fn of(command: &'a str) -> Self {
+        let scan = QuoteScan::new(command);
+        let nesting = Nesting::of(command, &scan, &HeredocBodies::scan(command));
+        let changes = dir_changes(command).into_iter().map(|change| {
+            let close = nesting.close_of(change.0);
+            (change, close)
+        });
+        Self {
+            command,
+            changes: changes.collect(),
+            quoted: scan.balanced,
+            nesting,
         }
-        applied += 1;
-        let target = match verb.as_str() {
-            "popd" if operands.is_empty() => match stack.pop() {
-                Some(prev) => {
-                    all_absolute = false;
-                    cur = prev;
-                    continue;
+    }
+
+    /// [`build_dir`] at `at`.
+    /// Test: `one_reading_answers_every_offset_as_build_dir_does`.
+    pub(crate) fn dir_at(&self, at: usize, base: Option<&Path>, home: Option<&Path>) -> BuildDir {
+        let Self {
+            command,
+            changes,
+            quoted,
+            nesting,
+        } = self;
+        let changes: Vec<_> = changes
+            .iter()
+            .filter(|((offset, ..), _)| *offset < at)
+            .collect();
+        if changes.is_empty() {
+            return BuildDir::Unchanged;
+        }
+        if !quoted {
+            return BuildDir::Unresolvable("its quotes do not balance".into());
+        }
+        spend(64 * changes.len());
+        let mut cur = base.filter(|b| b.is_absolute()).map(Path::to_path_buf);
+        let mut stack: Vec<Option<PathBuf>> = Vec::new();
+        let mut all_absolute = true;
+        let mut applied = 0;
+        for ((_, verb, operands), close) in changes {
+            match nesting.still_open(*close, at) {
+                Some(true) => {}
+                Some(false) => continue,
+                None => return BuildDir::Unresolvable("its parentheses do not balance".into()),
+            }
+            applied += 1;
+            let target = match verb.as_str() {
+                "popd" if operands.is_empty() => match stack.pop() {
+                    Some(prev) => {
+                        all_absolute = false;
+                        cur = prev;
+                        continue;
+                    }
+                    None => return BuildDir::Unresolvable("`popd` pops nothing it pushed".into()),
+                },
+                "popd" | "pushd" if operands.len() != 1 => {
+                    return BuildDir::Unresolvable(format!("`{verb}` names no literal directory"));
                 }
-                None => return BuildDir::Unresolvable("`popd` pops nothing it pushed".into()),
-            },
-            "popd" | "pushd" if operands.len() != 1 => {
-                return BuildDir::Unresolvable(format!("`{verb}` names no literal directory"));
+                _ => match target_of(operands, home) {
+                    Ok(target) => target,
+                    Err(why) => return BuildDir::Unresolvable(why),
+                },
+            };
+            if verb == "pushd" {
+                stack.push(cur.clone());
+                all_absolute = false;
             }
-            _ => match target_of(&operands, home) {
-                Ok(target) => target,
-                Err(why) => return BuildDir::Unresolvable(why),
-            },
-        };
-        if verb == "pushd" {
-            stack.push(cur.clone());
-            all_absolute = false;
+            all_absolute &= target.is_absolute();
+            cur = match (target.is_absolute(), &cur) {
+                (true, _) => Some(normalize(&target)),
+                (false, Some(dir)) => Some(normalize(&dir.join(&target))),
+                (false, None) => {
+                    return BuildDir::Unresolvable(
+                        "a relative `cd` with no known starting directory".into(),
+                    );
+                }
+            };
         }
-        all_absolute &= target.is_absolute();
-        cur = match (target.is_absolute(), &cur) {
-            (true, _) => Some(normalize(&target)),
-            (false, Some(dir)) => Some(normalize(&dir.join(&target))),
-            (false, None) => {
-                return BuildDir::Unresolvable(
-                    "a relative `cd` with no known starting directory".into(),
-                );
+        match cur {
+            _ if applied == 0 => BuildDir::Unchanged,
+            Some(dir)
+                if all_absolute
+                    && is_pure_cd_chain(command, at)
+                    && nothing_follows(command, at) =>
+            {
+                BuildDir::Pinned(dir)
             }
-        };
-    }
-    match cur {
-        _ if applied == 0 => BuildDir::Unchanged,
-        Some(dir)
-            if all_absolute && is_pure_cd_chain(command, at) && nothing_follows(command, at) =>
-        {
-            BuildDir::Pinned(dir)
+            Some(dir) => BuildDir::Expected(dir),
+            None => BuildDir::Unresolvable("its directory cannot be resolved".into()),
         }
-        Some(dir) => BuildDir::Expected(dir),
-        None => BuildDir::Unresolvable("its directory cannot be resolved".into()),
     }
 }
 
@@ -157,8 +205,8 @@ struct Operand {
     text: String,
 }
 
-/// Every directory change before `at`: (offset of the verb, verb, operands).
-fn dir_changes(command: &str, at: usize) -> Vec<(usize, String, Vec<Operand>)> {
+/// Every directory change: (offset of the verb, verb, operands).
+fn dir_changes(command: &str) -> Vec<Change> {
     let origin = command.as_ptr() as usize;
     let bodies = HeredocBodies::scan(command);
     let mut out = Vec::new();
@@ -172,8 +220,7 @@ fn dir_changes(command: &str, at: usize) -> Vec<(usize, String, Vec<Operand>)> {
             let opens = bare.len() < word.text.len()
                 || i.checked_sub(1).is_some_and(|p| ws[p].text.ends_with(')'));
             let offset = seg_start + word.start + (word.text.len() - bare.len());
-            if offset >= at
-                || bodies.contains(offset)
+            if bodies.contains(offset)
                 || !DIR_CHANGERS.contains(&bare)
                 || !(Some(i) == program || opens)
             {
@@ -262,29 +309,46 @@ fn target_of(operands: &[Operand], home: Option<&Path>) -> Result<PathBuf, Strin
     }
 }
 
-/// Whether the subshell around `from` is still open at `to`; `None` when a
-/// `)` closes more than was opened (a `case` label), so depth is unknowable.
-fn subshell_still_open(
-    command: &str,
-    scan: &QuoteScan,
-    bodies: &HeredocBodies,
-    from: usize,
-    to: usize,
-) -> Option<bool> {
-    let (mut depth, mut at_from, mut open) = (0i64, 0i64, true);
-    for (i, b) in command.bytes().enumerate().take(to) {
-        if i == from {
-            at_from = depth;
+/// The subshell nesting of one command.
+struct Nesting {
+    /// The depth before each byte, and after the last.
+    depths: Vec<i64>,
+    /// The first byte that closes more than was opened.
+    unbalanced: usize,
+}
+
+impl Nesting {
+    fn of(command: &str, scan: &QuoteScan, bodies: &HeredocBodies) -> Self {
+        let mut depths = Vec::with_capacity(command.len() + 1);
+        let (mut depth, mut unbalanced) = (0i64, usize::MAX);
+        depths.push(depth);
+        for (i, b) in command.bytes().enumerate() {
+            if matches!(b, b'(' | b')') && scan.is_unquoted(i) && !bodies.contains(i) {
+                depth += if b == b'(' { 1 } else { -1 };
+            }
+            if depth < 0 {
+                unbalanced = unbalanced.min(i);
+            }
+            depths.push(depth);
         }
-        if scan.is_unquoted(i) && !bodies.contains(i) {
-            depth += i64::from(b == b'(') - i64::from(b == b')');
-        }
-        if depth < 0 {
-            return None;
-        }
-        open &= i < from || depth >= at_from;
+        Self { depths, unbalanced }
     }
-    Some(open)
+
+    /// The byte that closes the subshell around `from`, `usize::MAX` if none.
+    fn close_of(&self, from: usize) -> usize {
+        spend(self.depths.len());
+        let around = self.depths[from];
+        let after = &self.depths[from + 1..];
+        let close = after.iter().position(|depth| *depth < around);
+        close.map_or(usize::MAX, |n| from + n)
+    }
+
+    /// Whether the subshell that `close` ends is still open at `to`; `None`
+    /// when a `)` before it closes more than was opened (a `case` label), so
+    /// the depth is unknowable.
+    fn still_open(&self, close: usize, to: usize) -> Option<bool> {
+        (self.unbalanced >= to).then_some(close >= to)
+    }
 }
 
 /// Whether everything before the build at `at` is `cd <word>` joined by `&&`.

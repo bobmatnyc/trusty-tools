@@ -6,6 +6,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.0.0-rc.3] — 2026-12-20
+
+### Fixed
+
+- The trust-anchor guard judges a relative write in every directory the command names for it: a `cd` or `pushd` target, and the directory option of `env` (`-C`) and `sudo` (`-D`). A directory option with a value the guard cannot read is an unknown directory, where a protected name is refused; so is a target with more values than the guard resolves, which no longer refuses the command by itself. `cp` to "." under a directory option with a HOME fallback is refused, as it is after a `cd`
+- The trust-anchor guard refuses a write through a variable whose first assignment in the command is `+=`; the refusal names the form that passes (assign with `=` first)
+- `tm hook --pm-guard` and `tm hook --egress-guard` bound the work they spend on one call and refuse a command that needs more, under GP-004, in every session
+- `tm hook --pm-guard` refuses a command, under GP-004 and in every session, when its 8 s deadline passes during a step it counts as reading the text of the command and those steps took at least half of that time; the refusal says to run the command again or split it. Every other deadline keeps its answer, so this is no promise for every input
+- `tm hook` no longer wraps a file read such as `cat /tmp/gate.txt` in `tm compress`; its output comes back raw. A chain with such a step runs unwrapped ([#13817](https://github.com/bobmatnyc/trusty-tools/issues/13817))
+
+### Changed
+
+- In a PM or agent session, `tm hook --pm-guard` now lets a tool call run when it cannot read its stdin payload (empty, unreadable, truncated or not a JSON object, GP-001) and writes one stderr line naming the reason, instead of denying the call; it still refuses that input in the Architect's session, in a session with no profile stamp, and when the line cannot be written ([#13758](https://github.com/bobmatnyc/trusty-tools/issues/13758))
+- `tm hook` no longer rewrites Bash commands to pipe their output through `tm compress` unless `TRUSTY_MPM_BASH_REWRITE` is set to `1`, `true`, `yes` or `on`. While the rewrite is on, the output gets no result check: the rewritten command's output is not checked against the raw output. The heavy-build lease is unchanged. The opportunity ledger records an unwrapped call as `rewrite_off`
+
 ## [2.0.0-rc.2] — 2026-12-17
 
 ### Added
