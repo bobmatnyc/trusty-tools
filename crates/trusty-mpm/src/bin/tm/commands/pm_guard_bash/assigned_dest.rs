@@ -19,7 +19,8 @@
 //! excepted, and a `for` loop over literal words adds each word as a value.
 //! A word with more than [`MAX_READINGS`] readings, or with one not finished
 //! after [`MAX_DEPTH`] rounds (#13033), is [`TOO_MANY_READINGS`], which the
-//! trust-anchor rule refuses.
+//! trust-anchor rule refuses; the target of a `cd` or of a wrapper's directory
+//! option is then a directory the guard does not know (`assigned_dirs.rs`).
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`a_variable_destination_resolving_to_an_anchor_is_refused_t8m`,
 //! `a_variable_destination_resolving_to_a_secret_name_is_refused_t8m`,
@@ -398,7 +399,7 @@ impl Assigned {
     /// destination is read, and each name it receives is read too, as the
     /// name it takes inside a directory ([`reading_name`], #13016). An edit
     /// tool's literal path takes no reading; a `cd` target's are kept in the
-    /// same write ([`read_writes`]). #13033: `Err` when
+    /// same write ([`Self::read_directory`]). #13033: `Err` when
     /// the copy's entries pass [`MAX_COPY_ENTRIES`], before they are built.
     /// Test: `a_copy_builds_a_bounded_number_of_entries_13033`.
     pub(crate) fn write_readings(
@@ -449,9 +450,9 @@ impl Assigned {
                     })
                     .collect()
             }
-            AnchorWrite::DirChange(_) | AnchorWrite::ProgramDir(_) | AnchorWrite::Literal(_) => {
-                Vec::new()
-            }
+            AnchorWrite::DirChange(_)
+            | AnchorWrite::ProgramDir { .. }
+            | AnchorWrite::Literal(_) => Vec::new(),
         })
     }
 }
@@ -488,7 +489,8 @@ fn read_writes(
     arguments: bool,
 ) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
     // A command that only moves writes nothing to read.
-    if !writes.iter().any(carries_a_variable) || writes.iter().all(AnchorWrite::moves_only) {
+    let read = |write: &AnchorWrite| carries_a_variable(write) || moves_a_program_home(write);
+    if !writes.iter().any(read) || writes.iter().all(AnchorWrite::moves_only) {
         return Ok(writes);
     }
     let mut assigned = Assigned::of(command);
@@ -500,16 +502,14 @@ fn read_writes(
         }
     }
     // #13033: a `${NAME:-word}` default is a reading with nothing assigned.
-    if assigned.is_empty() && !writes.iter().any(carries_a_braced_expansion) {
+    // A directory may expand a name that has no literal value at all.
+    let reads = |write: &AnchorWrite| write.moves_only() || carries_a_braced_expansion(write);
+    if assigned.is_empty() && !writes.iter().any(reads) {
         return Ok(writes);
     }
     let mut out = Vec::with_capacity(writes.len());
     for mut write in writes {
-        if let AnchorWrite::DirChange(dirs) | AnchorWrite::ProgramDir(dirs) = &mut write {
-            for dir in dirs.clone() {
-                dirs.extend(assigned.readings(&dir)?);
-            }
-        }
+        assigned.read_directory(&mut write);
         let extra = assigned.write_readings(&write)?;
         out.push(write);
         out.extend(extra);
@@ -558,6 +558,13 @@ fn carries_a_variable(write: &AnchorWrite) -> bool {
     carries(write, "$")
 }
 
+/// Whether `write` is a wrapper's directory option under `~`, which a command
+/// that binds `HOME` gives a value the guard does not model.
+fn moves_a_program_home(write: &AnchorWrite) -> bool {
+    matches!(write, AnchorWrite::ProgramDir { dirs, .. }
+        if dirs.iter().any(|dir| home::is_tilde_home(dir)))
+}
+
 /// Whether any word of `write` carries a `${` (#13033).
 fn carries_a_braced_expansion(write: &AnchorWrite) -> bool {
     carries(write, "${")
@@ -573,7 +580,7 @@ fn carries(write: &AnchorWrite, text: &str) -> bool {
         AnchorWrite::Into { dest, names, .. } => {
             dest.contains(text) || names.iter().any(|n| n.contains(text))
         }
-        AnchorWrite::DirChange(dirs) | AnchorWrite::ProgramDir(dirs) => {
+        AnchorWrite::DirChange(dirs) | AnchorWrite::ProgramDir { dirs, .. } => {
             dirs.iter().any(|w| w.contains(text))
         }
         AnchorWrite::Literal(_) => false,
@@ -677,6 +684,10 @@ mod sources;
 // #12322: a name whose first assignment appends to an inherited value.
 #[path = "assigned_append.rs"]
 mod append;
+
+// The readings of a `cd` target or a wrapper's directory option.
+#[path = "assigned_dirs.rs"]
+mod directory;
 
 // #13020: the assignments a command makes in command position.
 #[path = "assigned_words.rs"]

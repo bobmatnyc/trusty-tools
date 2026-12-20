@@ -76,7 +76,12 @@ pub(crate) enum AnchorWrite {
     /// The directory option of a wrapper (`env -C DIR`, `sudo -D DIR`), read as
     /// [`Self::DirChange`] is: its program's relative paths start there, the
     /// shell's own do not.
-    ProgramDir(Vec<String>),
+    ProgramDir {
+        /// The directory at each spelling the command gives it.
+        dirs: Vec<String>,
+        /// The directory has a value that `dirs` leaves out.
+        unread: bool,
+    },
     /// An `rm`, `rmdir` or `unlink` operand (#8454): a glob in it deletes
     /// entries of its literal parent.
     Delete(String),
@@ -128,7 +133,7 @@ pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, Unplaceab
 impl AnchorWrite {
     /// Whether this writes nothing and only names a directory.
     pub(crate) fn moves_only(&self) -> bool {
-        matches!(self, Self::DirChange(_) | Self::ProgramDir(_))
+        matches!(self, Self::DirChange(_) | Self::ProgramDir { .. })
     }
 
     /// [`anchor_writes`] as the presence, taint and question-table rules
@@ -153,7 +158,10 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
     // Read whatever the program is, so a wrapped shell string is placed too.
     if let Ok(argv) = tokenize(&split_heredoc_bodies(segment).0) {
         let dirs = program_dir::program_dirs(&argv).into_iter();
-        out.extend(dirs.map(|dir| AnchorWrite::ProgramDir(dir.into_iter().collect())));
+        out.extend(dirs.map(|dir| AnchorWrite::ProgramDir {
+            unread: dir.is_none(),
+            dirs: dir.into_iter().collect(),
+        }));
     }
     let Some((argv, at)) = program_argv(segment)? else {
         return Ok(out);

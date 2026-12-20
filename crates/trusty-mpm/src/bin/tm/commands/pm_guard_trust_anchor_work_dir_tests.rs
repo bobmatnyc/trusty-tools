@@ -332,3 +332,128 @@ fn a_variable_after_a_relative_cd_follows_the_cds_followup() {
         assert!(reason.contains("rust-anchor"), "{command}: {reason}");
     }
 }
+
+/// A directory option with one value the guard reads and one it does not is an
+/// unknown directory, so a protected name is refused there.
+#[test]
+fn a_program_directory_is_judged_by_all_its_values_followup() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; D=$(cat f); env -C $D tee config.toml",
+            "D=@P; read D; env -C $D tee config.toml",
+            "D=@P; D=$(cat f); sudo -D \"$D\" tee config.toml",
+            "D=@P; D=$(cat f); env -C $D/sub tee config.toml",
+            "S=sub; S=$(cat f); env -C @P/$S tee config.toml",
+            "S=sub; S=$(cat f); D=@P/$S; env -C $D tee config.toml",
+            "D=@P; D=$X; env -C $D tee config.toml",
+            "D=@P; D=~bob; env -C $D tee config.toml",
+            "env -C \"${D:-@P}\" tee config.toml",
+            "read HOME; env -C ~/x tee config.toml",
+        ],
+    );
+}
+
+/// One directory option the guard cannot read leaves the command in an unknown
+/// directory, whatever other directories it names.
+#[test]
+fn several_program_directories_are_judged_together_followup() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; D=$(cat f); env -C @P env -C $D tee config.toml",
+            "D=@P; D=$(cat f); env -C $D env -C sub tee config.toml",
+            "D=@P; D=$(cat f); env -C $D ls; env -C @P tee config.toml",
+            "D=@P; D=$(cat f); sudo -D $D env -C @P tee config.toml",
+        ],
+    );
+}
+
+/// The neighbours of a partly read directory option: a `cd`, an option with no
+/// value the guard reads, and a spelled fenced tree stay refused; a directory
+/// the guard reads in full, and an ordinary name, stay allowed.
+#[test]
+fn the_neighbours_of_a_program_directory_keep_their_verdict_followup() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; D=$(cat f); cd $D; tee config.toml",
+            "D=$(cat f); env -C $D tee config.toml",
+            "read D; env -C $D tee config.toml",
+            "D=@P; D=$(cat f); cd $D; env -C @P tee config.toml",
+            "D=@P; D=$(cat f); env -C $D sh -c 'cd sub; echo x > config.toml'",
+            "D=@F; D=$(cat f); env -C $D tee new.md",
+            "D=@P; D=$D/sub; env -C $D tee config.toml",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &[
+            "D=@P; env -C $D tee config.toml",
+            "D=@P; D=@P/sub; env -C $D tee config.toml",
+            "P=@P; D=$P/sub; env -C \"$D\" tee config.toml",
+            "D=@P; env -C \"${D:?}\" tee config.toml",
+            "D=@P; echo \"D=$D\"; env -C $D tee config.toml",
+            "for d in @P @P/sub; do env -C $d tee config.toml; done",
+            "env -C \"$PWD/sub\" tee config.toml",
+            "env -C \"$HOME/x\" tee config.toml",
+            "env -C ~/x tee config.toml",
+            "D=@P; D=$(cat f); env -C $D tee new.md",
+        ],
+    );
+}
+
+/// `run` in a loop whose `$d` takes 66 values, more than one word may take.
+fn looped(run: &str) -> String {
+    let dirs: String = (0..66).map(|n| format!(" @P/{n}")).collect();
+    format!("for d in{dirs}; do {run}; done")
+}
+
+/// A `cd` or a directory option with more readings than the limit is one the
+/// guard does not know, not a reason to refuse an ordinary write.
+#[test]
+fn an_ordinary_write_in_many_directories_stays_allowed_followup() {
+    let fx = fixture();
+    let nested = "for a in 1 2 3 4 5 6 7 8 9; do for b in 1 2 3 4 5 6 7 8; do \
+                  (cd @P/$a/$b && make > @P/log); done; done";
+    let loops = [
+        "(cd $d && make > @P/log)",
+        "(cd $d && echo x > new.md)",
+        "cd \"$d\"; sed -i s/a/b/ new.md",
+        "env -C $d tee new.md",
+        "sudo -D $d tee new.md",
+    ]
+    .map(looped);
+    let mut commands: Vec<&str> = loops.iter().map(String::as_str).collect();
+    commands.extend([nested, "D=@P; D=$D/sub; cd $D; echo x > new.md"]);
+    all_allowed(&fx, &commands);
+}
+
+/// Beside a directory with too many readings, a write the guard refuses in an
+/// unread directory, or through too many readings of its own, stays refused.
+#[test]
+fn a_protected_write_in_many_directories_stays_refused_followup() {
+    let fx = fixture();
+    let loops = [
+        "(cd $d && echo x > config.toml)",
+        "(cd $d && cp @P/a.md .)",
+        "(cd $d && echo x > *)",
+        "env -C $d tee config.toml",
+        "(cd $d && echo x > $d/new.md)",
+        "echo x > $d",
+        "(cd $d && ls); cd @F; echo x > new.md",
+        "(cd $d && ls); env -C @F tee new.md",
+    ]
+    .map(looped);
+    let commands: Vec<&str> = loops.iter().map(String::as_str).collect();
+    let unread = [
+        "cd \"$X\" && echo x > config.toml",
+        "cd \"$X\" && cp @P/a.md .",
+        "cd \"$X\" && echo x > *",
+    ];
+    all_refused(&fx, &commands);
+    all_refused(&fx, &unread);
+}

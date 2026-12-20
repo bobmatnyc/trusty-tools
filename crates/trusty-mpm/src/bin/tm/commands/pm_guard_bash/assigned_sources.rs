@@ -395,35 +395,56 @@ impl Assigned {
         if depth >= MAX_DEPTH {
             return fail(Unresolved::TooDeep);
         }
+        if let Some(why) = self.unread_source(*kinds) {
+            return fail(why);
+        }
+        self.source_values(name)
+            .iter()
+            .find_map(|value| self.unresolved_root(value, depth + 1))
+    }
+
+    /// Why a name with these sources has a value the guard does not read.
+    fn unread_source(&self, kinds: Kinds) -> Option<Unresolved> {
         if kinds.input {
-            return fail(Unresolved::Input);
+            Some(Unresolved::Input)
+        } else if kinds.late {
+            // #13020: before its first assignment the name is inherited.
+            Some(Unresolved::Late)
+        } else if kinds.append_first {
+            Some(Unresolved::Appended)
+        } else if kinds.opaque {
+            Some(Unresolved::Opaque)
+        } else if kinds.mktemp && kinds.literal {
+            Some(Unresolved::MixedTemp)
+        } else if kinds.mktemp && self.mktemp_shadowed {
+            Some(Unresolved::Shadowed)
+        } else {
+            None
         }
-        // #13020: before its first assignment the name is inherited.
-        if kinds.late {
-            return fail(Unresolved::Late);
+    }
+
+    /// Whether `name` has a value that [`Self::source_values`] leaves out: an
+    /// unread source, a `mktemp` in the system temp directory, or none at all.
+    /// The placement rule reads an unassigned `HOME` and `PWD`.
+    pub(super) fn source_is_unread(&self, name: &str) -> bool {
+        match self.kinds.get(name) {
+            Some(kinds) => {
+                self.unread_source(*kinds).is_some()
+                    || self.in_tmpdir.iter().any(|(temp, _)| temp == name)
+            }
+            None => !matches!(name, "HOME" | "PWD"),
         }
-        if kinds.append_first {
-            return fail(Unresolved::Appended);
-        }
-        if kinds.opaque {
-            return fail(Unresolved::Opaque);
-        }
-        if kinds.mktemp && kinds.literal {
-            return fail(Unresolved::MixedTemp);
-        }
-        if kinds.mktemp && self.mktemp_shadowed {
-            return fail(Unresolved::Shadowed);
-        }
-        // #13020 ruling (b): the base reading resolves through every value.
+    }
+
+    /// The values the sources of `name` give it. #13020 ruling (b): the base
+    /// reading resolves through every value.
+    pub(super) fn source_values(&self, name: &str) -> &[String] {
         let map = if self.base_mode {
             &self.values
         } else {
             &self.sourced
         };
-        let values = map.get(name).map(Vec::as_slice).unwrap_or_default();
-        values
-            .iter()
-            .find_map(|value| self.unresolved_root(value, depth + 1))
+        map.get(name).map(Vec::as_slice).unwrap_or_default()
     }
 }
 

@@ -13,10 +13,11 @@
 //! is asked of the directories one `cd` after another reaches: a `cd ..` placed
 //! against a directory the command has left would name one nothing runs in.
 //! A wrapper's directory holds for its program only, so the hook cwd stays a
-//! base beside no base; where every wrapper's directory is spelled, a literal
-//! path is placed in each of them and needs no judgement by name. Every spelled
-//! directory counts for the whole command, as the guard does not evaluate which
-//! branch runs. A target the command does not show (`cd "$(cmd)"`, `cd -`) adds
+//! base beside no base; where the guard reads every value of every wrapper's
+//! directory, a literal path is placed in each of them and needs no judgement
+//! by name. Every spelled directory counts for the whole command, as the guard
+//! does not evaluate which branch runs. A target the command does not show
+//! (`cd "$(cmd)"`, `cd -`), or one with more readings than the limit, adds
 //! nothing.
 //! Residual: a glob delete after a `cd` (`cd DIR && rm *`).
 //! Test: `pm_guard_trust_anchor_work_dir_tests.rs`,
@@ -51,8 +52,8 @@ pub(super) struct WorkDirs {
     spelled: Vec<PathBuf>,
     /// Those of `spelled` that are not [`Reach::Aside`].
     reached: Vec<(PathBuf, Reach)>,
-    /// No `cd`, and each wrapper's directory is spelled: a literal relative
-    /// path lands in the hook cwd or in one of `spelled`.
+    /// No `cd`, and each value of each wrapper's directory is spelled: a
+    /// literal relative path lands in the hook cwd or in one of `spelled`.
     shown: bool,
 }
 
@@ -85,10 +86,11 @@ impl WorkDirs {
                     at = targets_placed(targets, &at, &program, cwd, home, false);
                     record(&at);
                 }
-                AnchorWrite::ProgramDir(targets) => {
+                AnchorWrite::ProgramDir { dirs, unread } => {
                     wrapped = true;
-                    program = targets_placed(targets, &at, &program, cwd, home, true);
-                    unknown |= program.is_empty();
+                    program = targets_placed(dirs, &at, &program, cwd, home, true);
+                    // One value that is read does not stand for the others.
+                    unknown |= *unread || program.is_empty() || holds_unplaced(dirs, home);
                     record(&program);
                 }
                 _ => {}
@@ -122,6 +124,13 @@ impl WorkDirs {
             _ => self.spelled.iter().filter_map(|d| Spelled::of(d)).collect(),
         }
     }
+}
+
+/// Whether a reading of a wrapper's directory, which `dirs` holds after the
+/// word as written, names no one directory (a glob, `~user`).
+fn holds_unplaced(dirs: &[String], home: &Path) -> bool {
+    let placed = |dir: &String| matches!(place(dir, Some(home), home, true), Placed::At(_));
+    !dirs.iter().skip(1).all(placed)
 }
 
 /// The directories `targets` names after `at`: the first is the operand as
