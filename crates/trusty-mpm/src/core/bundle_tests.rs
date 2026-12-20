@@ -3384,6 +3384,30 @@ fn base_agent_kills_by_recorded_pid_never_by_name_12199() {
     }
 }
 
+/// #13599: an agent grepped `~/.trusty-tools/` and printed a key line from
+/// `credentials.toml`. The base rule forbids reading or searching a credential
+/// file or a tree holding one, and offers no key-name grep of the file: the
+/// guard refuses that read too.
+#[test]
+fn base_agent_forbids_reading_a_credential_file_13599() {
+    let id = "base-agent/no-credential-file-read";
+    let rule = rule_sentence(agent("BASE-AGENT.md"), id)
+        .unwrap_or_else(|| panic!("BASE-AGENT.md is missing the #13599 `{id}` rule"));
+    for part in [
+        "Never read, grep or search a credential file",
+        "`credentials.toml`",
+        "`~/.trusty-tools/`",
+        "key names included",
+    ] {
+        assert!(rule.contains(part), "`{id}` lacks `{part}`: {rule}");
+    }
+    let flat = agent("BASE-AGENT.md").replace('\n', " ");
+    assert!(
+        !flat.contains("grep -o '^key_"),
+        "BASE-AGENT.md must not suggest a key-name grep of a credential file (#13599)"
+    );
+}
+
 /// #8566: the rule named a `docs/research/` block that does not exist; the real
 /// Claude Code check refuses a subagent `Write` by file name, so a research
 /// agent asked for `findings.md` gave up and the PM saved the file itself.
