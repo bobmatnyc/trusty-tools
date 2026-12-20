@@ -934,7 +934,10 @@ impl SessionManager {
         // #6568: unless relaunching it has already been tried and has already
         // failed to change anything K times in a row — see
         // `SessionManager::runtime_exit_stop_cause` in `resume_breaker.rs`.
-        record.stop_cause = Some(self.runtime_exit_stop_cause(id, &record.tmux_name).await);
+        // #13833: a run that reported its own clean finish keeps `Completed`.
+        if record.stop_cause != Some(super::record::StopCause::Completed) {
+            record.stop_cause = Some(self.runtime_exit_stop_cause(id, &record.tmux_name).await);
+        }
         guard.upsert(record.clone()).await?;
         drop(guard);
         // #7087: Active -> Stopped leaves the active-project set, exactly as

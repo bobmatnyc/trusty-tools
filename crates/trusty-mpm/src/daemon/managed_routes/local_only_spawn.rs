@@ -150,7 +150,9 @@ pub(super) async fn spawn_managed_local_only(
 /// is wanted — the local-only stand-in for the `source_id` reconnect a GitHub
 /// checkout gets (#1707), since a local-only record has no `source_id`.
 /// #13775: never for a `tcode-micro` request, which always starts a new one.
-/// Test: `a_micro_request_starts_a_new_session_beside_any_live_session`.
+/// #13832: never a live micro session, for any request.
+/// Test: `a_micro_request_starts_a_new_session_beside_any_live_session`,
+/// `a_request_with_no_runtime_is_not_answered_by_a_live_micro_session`.
 async fn live_session_on(
     state: &Arc<DaemonState>,
     runtime: RuntimeKind,

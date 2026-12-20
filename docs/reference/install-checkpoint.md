@@ -460,7 +460,10 @@ attribute to the new build. The target is the old line in
    `old-health.json`; `pid` and `build_id` differ, because both are new.
 4. Resume stopped sessions (7.3).
 5. `sessions.json` needs no restore. The old build ignores the `tmux_server`
-   field (the record types set no `deny_unknown_fields`). The copy in
+   and `stop_completed` fields (the record types set no
+   `deny_unknown_fields`). A finished `tcode` run is stored as
+   `"stop_cause":"deliberate"` with `"stop_completed":true`, so an older build
+   reads it as deliberately stopped and does not run it again (#13833). The copy in
    `sessions-before.json` is for a corrupt store only; stop the daemon before
    you put it back.
 

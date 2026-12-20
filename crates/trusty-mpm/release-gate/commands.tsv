@@ -275,6 +275,7 @@ config keys unset	SKIP	-	-	-	-	-	may touch the OS keyring
 wait --for check	NETWORK	$H	wait --for check --pr N --repo O/R --timeout 20	-	0	-	excluded (rule 4: only content update runs). gh pr checks per poll; 1 to 3 calls; exit 75 means pending
 session <verb>	SANDBOX	$H	session list	-	0	-	HIDDEN top-level alias of `sessions`, prints a deprecation notice once; one parity smoke
 internal-spawn-disclaimed	SKIP	-	-	-	-	-	HIDDEN: posix_spawn of argv[0] with TCC disclaimed, runs any program
+__run-finished	SAFE	$H	__run-finished 1	-	0	-	HIDDEN (#13833): a non-zero status writes nothing; status 0 writes the record named by TM_MANAGED_SESSION_ID
 sessions managed-stop	SANDBOX	$H	sessions managed-stop nosuch	-	1	managed session nosuch not found	HIDDEN deprecated alias of stop; negative case
 sessions runtime-stop	SANDBOX	$H	sessions runtime-stop nosuch	-	1	managed session nosuch not found	HIDDEN deprecated alias of stop
 sessions managed-resume	SANDBOX	$H	sessions managed-resume nosuch	-	1	managed session nosuch not found	HIDDEN deprecated alias of resume

@@ -585,6 +585,38 @@ async fn a_stopped_record_already_on_its_live_pane_is_not_reactivated() {
     assert!(tmux.mutations().is_empty());
 }
 
+/// #13833: the automatic rebind reactivates a `Stopped` finished run whose
+/// pane lives on the replaced server, and keeps its `Completed` cause. Pre-fix
+/// it cleared the cause, so the reaper stamped `Unexpected` and the sweep ran
+/// the finished task again.
+///
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_rebind_keeps_a_finished_run_completed() {
+    let tmux = Arc::new(RebindTmux::new(&["tm-done"], &[("%1", NEW, "tm-done")]));
+    let (_dir, mgr) = manager(Arc::clone(&tmux)).await;
+    let id = seed(&mgr, "tm-done", ManagedSessionState::Stopped, "%12", OLD).await;
+    let mut record = mgr.get(&id).await.expect("record");
+    record.stop_cause = Some(StopCause::Completed);
+    mgr.store
+        .write()
+        .await
+        .upsert(record)
+        .await
+        .expect("completed");
+
+    let results = mgr.rebind_stale_panes().await;
+
+    assert!(
+        matches!(results.as_slice(), [(rid, RebindOutcome::Rebound { .. })] if *rid == id),
+        "{results:?}"
+    );
+    let after = mgr.get(&id).await.expect("record");
+    assert_eq!(after.state, ManagedSessionState::Active, "{results:?}");
+    assert_eq!(after.stop_cause, Some(StopCause::Completed), "{results:?}");
+    assert!(tmux.mutations().is_empty());
+}
+
 /// #9313 critic finding: `--all` takes the automatic pass's server gate. On
 /// a fleet whose records already name the live server, a different pane
 /// under the name is skipped, not rebound; only a single named id moves it.
