@@ -391,7 +391,7 @@ async fn a_sandboxed_connect_writes_nothing_under_the_real_home_13351() {
         before,
         "the real home changed"
     );
-    let ours = crate::core::paths::FrameworkPaths::try_under_home(&sandbox.join("home"))
+    let ours = crate::core::paths::FrameworkPaths::try_under_home(sandbox.join("home"))
         .expect("no install.toml in the sandbox home")
         .crate_config_root()
         .join(crate::core::launch_policy::carrier::SESSION_SETTINGS_DIR);
