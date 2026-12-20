@@ -202,3 +202,62 @@ async fn an_aged_clean_micro_worktree_is_torn_down() {
     );
     assert!(fake.session_exists(&pm.tmux_name));
 }
+
+/// #13927: `decommission-ephemeral` (`sweep_all_ephemeral`) leaves an
+/// in-flight micro run alone and still reaps finished or stale ones; a
+/// non-micro ephemeral session is swept as before, live or not.
+/// Each case is `(runtime, state, tmux live, swept)`. Before the fix the
+/// sweep's `include_active` skipped every liveness probe, so the two live
+/// in-flight micro cases were decommissioned.
+/// Test: itself.
+#[tokio::test]
+async fn the_ephemeral_sweep_spares_an_in_flight_micro_run() {
+    use ManagedSessionState::{Active, Provisioning, Stopped};
+    let cases = [
+        (RuntimeKind::TcodeMicro, Active, true, false),
+        (RuntimeKind::TcodeMicro, Provisioning, true, false),
+        (RuntimeKind::TcodeMicro, Active, false, true),
+        (RuntimeKind::TcodeMicro, Stopped, true, true),
+        (RuntimeKind::ClaudeCode, Active, true, true),
+    ];
+    for (runtime, state, live, swept) in cases {
+        let case = format!("{runtime:?} {state:?} live={live}");
+        let fx = GitWorktreeFixture::new();
+        let dir = crate::test_support::hermetic_temp_dir();
+        let (mgr, fake) = manager(&dir).await;
+        let record = mgr
+            .create_with_id(
+                ManagedSessionId::new(),
+                "a task".into(),
+                Some(fx.repo.clone()),
+                None,
+                Some(fx.repo.clone()),
+                None,
+                None,
+                runtime,
+                true,
+                false,
+            )
+            .await
+            .expect("create");
+        set_state(&mgr, &record.id, state.clone(), false).await;
+        if !live {
+            fake.kill_session(&record.tmux_name)
+                .expect("end the tmux session");
+        }
+
+        let outcome = mgr.sweep_all_ephemeral(false).await.expect("sweep");
+
+        assert_eq!(outcome.count(), usize::from(swept), "{case}");
+        let after = mgr.get(&record.id).await.expect("record").state;
+        let expected = if swept {
+            ManagedSessionState::Decommissioned
+        } else {
+            state
+        };
+        assert_eq!(after, expected, "{case}");
+        if live && !swept {
+            assert!(fake.session_exists(&record.tmux_name), "{case}: tmux kept");
+        }
+    }
+}
