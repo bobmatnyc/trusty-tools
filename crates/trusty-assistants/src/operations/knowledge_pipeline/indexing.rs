@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use trusty_common::search_rpc;
 
+pub(crate) mod at_start;
+mod repair;
+
 /// #10740: the OKG binding admits every concept path except these trees
 /// (SPEC-OKF-01 §5.3.1 rule 1, D3). Literal entries, so the §5.3.1 rule 4
 /// exclusion proof can read them back from `search.index.config.get`.
@@ -23,35 +26,8 @@ pub(crate) fn matches(root: &Path, value: &Value) -> bool {
         .is_some_and(|(a, b)| a == b)
 }
 
-/// Observe or provision only the fixed Assistant-owned index; never relabel a foreign root.
-/// Test: `index_collision_never_reindexes_a_foreign_root`.
-pub(super) async fn status(socket: Option<&Path>, store: &ProtectedStore, create: bool) -> Value {
-    let result = async {
-        let socket = socket.ok_or_else(|| anyhow::anyhow!("trusty-search is unavailable"))?;
-        at(socket, store, create).await
-    }
-    .await;
-    match result {
-        Ok(value) => value,
-        Err(error) => {
-            json!({"connected":false,"index_id":store.index_id,"reason":error.to_string()})
-        }
-    }
-}
-
-/// Bind the protected OKG at `socket`, creating it when `create` is set.
-/// Why: the binding decides which bundle paths trusty-search admits (#10740).
-/// What: creates the index with [`OKG_EXCLUDE_GLOBS`] and no allowlist, or
-/// reconciles an existing `assistant-okg-` binding to carry them.
-/// Test: `new_okg_binding_admits_every_concept_and_no_bookkeeping`,
-/// `existing_okg_binding_gains_exclusions_and_drops_indexed_bookkeeping`,
-/// `failed_bookkeeping_removal_is_retried_on_the_next_bind`,
-/// `config_set_purge_error_fails_the_bind`.
-pub(super) async fn at(
-    socket: &Path,
-    store: &ProtectedStore,
-    create: bool,
-) -> anyhow::Result<Value> {
+/// Whether the own index is registered; an error when its root is another's.
+async fn registered(socket: &Path, store: &ProtectedStore) -> anyhow::Result<bool> {
     let indexes = call(
         socket,
         search_rpc::METHOD_INDEXES_LIST,
@@ -74,6 +50,67 @@ pub(super) async fn at(
             matches(&store.root, existing),
             "Protected index is registered to another root; no changes were made"
         );
+    }
+    Ok(existing.is_some())
+}
+
+fn unregistered(store: &ProtectedStore) -> Value {
+    json!({"connected":false,"index_id":store.index_id,"reason":"Protected OKG has not been registered with trusty-search"})
+}
+
+async fn index_status(socket: &Path, store: &ProtectedStore) -> anyhow::Result<Value> {
+    let params = json!({"index_id":store.index_id});
+    call(socket, search_rpc::METHOD_INDEX_STATUS, params).await
+}
+
+async fn config(socket: &Path, store: &ProtectedStore) -> anyhow::Result<Value> {
+    let params = json!({"index_id":store.index_id});
+    call(socket, "search.index.config.get", params).await
+}
+
+async fn set_config(socket: &Path, store: &ProtectedStore, body: Value) -> anyhow::Result<()> {
+    let params = json!({"index_id":store.index_id,"body":body});
+    let reply = call(socket, "search.index.config.set", params).await?;
+    // #10740: a 200 reply can still report a failed purge of excluded files.
+    if let Some(error) = reply.pointer("/profile_purge/error") {
+        anyhow::bail!("Search could not purge excluded bookkeeping files: {error}");
+    }
+    Ok(())
+}
+
+/// Observe or provision only the fixed Assistant-owned index; never relabel a foreign root.
+/// Test: `index_collision_never_reindexes_a_foreign_root`.
+pub(super) async fn status(socket: Option<&Path>, store: &ProtectedStore, create: bool) -> Value {
+    let result = async {
+        let socket = socket.ok_or_else(|| anyhow::anyhow!("trusty-search is unavailable"))?;
+        at(socket, store, create).await
+    }
+    .await;
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            json!({"connected":false,"index_id":store.index_id,"reason":error.to_string()})
+        }
+    }
+}
+
+/// Bind the protected OKG at `socket`, creating it when `create` is set.
+/// Why: the binding decides which bundle paths trusty-search admits (#10740).
+/// What: creates the index with [`OKG_EXCLUDE_GLOBS`] and no allowlist, or
+/// reconciles an existing `assistant-okg-` binding to carry them and to drop
+/// the allowlist an older `ta` wrote (#13766).
+/// Test: `new_okg_binding_admits_every_concept_and_no_bookkeeping`,
+/// `existing_okg_binding_gains_exclusions_and_drops_indexed_bookkeeping`,
+/// `failed_bookkeeping_removal_is_retried_on_the_next_bind`,
+/// `config_set_purge_error_fails_the_bind`,
+/// `bind_clears_the_legacy_include_paths_and_reindexes_once`.
+pub(super) async fn at(
+    socket: &Path,
+    store: &ProtectedStore,
+    create: bool,
+) -> anyhow::Result<Value> {
+    if registered(socket, store).await? {
+        // Bound below.
     } else if create {
         // #10740: no `include_paths` allowlist — a concept can sit in any directory.
         let request = json!({"id":store.index_id,"root_path":store.root,"follow_links":false,"exclude_globs":OKG_EXCLUDE_GLOBS,"extensions":["md"]});
@@ -95,17 +132,10 @@ pub(super) async fn at(
             call(socket, search_rpc::METHOD_INDEX_CREATE, request).await?;
         }
     } else {
-        return Ok(
-            json!({"connected":false,"index_id":store.index_id,"reason":"Protected OKG has not been registered with trusty-search"}),
-        );
+        return Ok(unregistered(store));
     }
     if store.index_id.starts_with("assistant-okg-") && create {
-        let config = call(
-            socket,
-            "search.index.config.get",
-            json!({"index_id":store.index_id}),
-        )
-        .await?;
+        let config = config(socket, store).await?;
         let extensions = config
             .get("extensions")
             .and_then(Value::as_array)
@@ -117,7 +147,6 @@ pub(super) async fn at(
         }
         // #10740: an existing binding gains the literal exclusions, keeping any
         // other entries it already carries.
-        // #10740: residual — legacy include_paths; cleared via #10739
         let mut globs = config
             .get("exclude_globs")
             .and_then(Value::as_array)
@@ -131,19 +160,18 @@ pub(super) async fn at(
         if !missing.is_empty() {
             body.insert("exclude_globs".into(), Value::Array(globs));
         }
-        if !body.is_empty() {
-            let reply = call(
-                socket,
-                "search.index.config.set",
-                json!({"index_id":store.index_id,"body":body}),
-            )
-            .await?;
-            // #10740: a 200 reply can still report a failed purge of excluded files.
-            if let Some(error) = reply.pointer("/profile_purge/error") {
-                anyhow::bail!("Search could not purge excluded bookkeeping files: {error}");
-            }
+        // #13766: an older `ta` wrote `include_paths: ["notes"]`; the pending
+        // mark goes first, so a stop before the reindex is made good later.
+        let corrected = repair::stale_include(store, &config);
+        if corrected {
+            repair::mark(store).await?;
+            body.insert("include_paths".into(), json!([]));
         }
-        if wrong_extensions {
+        if !body.is_empty() {
+            set_config(socket, store, Value::Object(body)).await?;
+        }
+        let requested = repair::resume(socket, store, corrected).await?;
+        if wrong_extensions && !requested {
             // Reconcile old generated indexes to remove formerly indexed bookkeeping documents.
             call(
                 socket,
@@ -157,12 +185,13 @@ pub(super) async fn at(
         // #10740: every bind re-checks, so a removal that failed earlier is retried.
         scrub_bookkeeping(socket, store).await?;
     }
-    let status = call(
-        socket,
-        search_rpc::METHOD_INDEX_STATUS,
-        json!({"index_id":store.index_id}),
-    )
-    .await?;
+    verdict(socket, store).await
+}
+
+/// The index's status, and whether it is this OKG's and serves it.
+/// Test: `an_empty_index_over_documents_is_not_connected_and_says_why`.
+async fn verdict(socket: &Path, store: &ProtectedStore) -> anyhow::Result<Value> {
+    let status = index_status(socket, store).await?;
     anyhow::ensure!(
         matches(&store.root, &status),
         "Search did not confirm this Assistant's protected OKG root"
@@ -182,9 +211,14 @@ pub(super) async fn at(
         .get("status")
         .or_else(|| status.get("index_status"))
         .and_then(Value::as_str);
-    let connected = !failed && status_text == Some("ready");
+    // #13766: `ready` alone hid an index that held none of the documents.
+    let reason = if failed || status_text != Some("ready") {
+        Some("Search has not reported this protected index ready".to_owned())
+    } else {
+        repair::empty_reason(socket, store, &status).await
+    };
     Ok(
-        json!({"connected":connected,"index_id":store.index_id,"status":status,"reason":if connected {None} else {Some("Search has not reported this protected index ready")}}),
+        json!({"connected":reason.is_none(),"index_id":store.index_id,"status":status,"reason":reason}),
     )
 }
 
@@ -302,16 +336,8 @@ fn approve_owned_root(store: &ProtectedStore, config: Option<&Path>) -> anyhow::
 
 #[cfg(test)]
 mod repair_tests;
-
-/// #13766: the start check does not exist yet; its tests fail on this stub.
 #[cfg(test)]
-async fn check_at_start(
-    _socket: &Path,
-    _store: &ProtectedStore,
-    _every: Duration,
-) -> anyhow::Result<Value> {
-    Ok(json!({}))
-}
+use repair::check_at_start;
 
 #[cfg(test)]
 mod tests {

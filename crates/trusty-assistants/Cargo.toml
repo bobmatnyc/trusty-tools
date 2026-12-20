@@ -94,6 +94,8 @@ redb = { workspace = true }
 usearch = "2.25"
 fastembed = "5.13"
 walkdir = "2.5"
+# #13766: find one document as trusty-search's own walk would, stopping there.
+ignore = { workspace = true }
 fs4 = "1.0"
 regex = "1"
 dirs = "5"

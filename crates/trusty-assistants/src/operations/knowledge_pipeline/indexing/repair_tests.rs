@@ -2,7 +2,9 @@
 //! empty index over a folder with documents is reported. Every call goes to
 //! the fake daemon in `super::tests`; folders are temporary.
 
+use super::repair::Own;
 use super::tests::{Daemon, fake, store};
+use crate::runner::log::InstanceLog;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -297,4 +299,169 @@ async fn an_unreadable_folder_is_not_taken_for_an_empty_one() {
     assert_eq!(seen["connected"], json!(false), "{seen}");
     let reason = seen["reason"].as_str().unwrap();
     assert!(reason.contains("could not be read"), "{reason}");
+}
+
+#[test]
+fn a_start_logs_every_result_but_a_healthy_one() {
+    assert_eq!(
+        super::at_start::problem(&Ok(json!({"connected": true}))),
+        None
+    );
+    let empty = Ok(json!({"connected": false, "reason": "holds no documents"}));
+    assert_eq!(
+        super::at_start::problem(&empty).unwrap(),
+        "holds no documents"
+    );
+    let absent = super::at_start::problem(&Err(anyhow::anyhow!("no daemon"))).unwrap();
+    assert!(absent.contains("no daemon") && absent.contains("next start"));
+}
+
+/// What [`many`] holds about one index.
+#[derive(Default)]
+struct Held {
+    root: std::path::PathBuf,
+    include: Vec<String>,
+    chunks: u64,
+    walks: usize,
+    /// `indexing` status reads still to answer.
+    busy: usize,
+    /// Status reads fail once its reindex was accepted.
+    dies: bool,
+}
+
+/// A daemon over several indexes, and the ids in the order it accepted their
+/// reindex. A request while another index is being built is recorded as such.
+async fn many(
+    held: Vec<(&str, Held)>,
+) -> (
+    crate::uds_mock::MockMemoryDaemon,
+    Arc<Mutex<Vec<String>>>,
+    Vec<Own>,
+) {
+    use crate::uds_mock::RpcError;
+    use std::collections::BTreeMap;
+    let owns = held
+        .iter()
+        .map(|(id, index)| Own {
+            store: crate::knowledge::ProtectedStore {
+                index_id: (*id).into(),
+                ..store(&index.root)
+            },
+            log: Arc::new(InstanceLog::stderr()),
+        })
+        .collect();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let seen = order.clone();
+    let held: BTreeMap<String, Held> = held.into_iter().map(|(id, h)| (id.into(), h)).collect();
+    let held = Mutex::new(held);
+    let mock = crate::uds_mock::spawn(move |method, params| {
+        let mut held = held.lock().unwrap();
+        let id = params["index_id"].as_str().unwrap_or_default().to_owned();
+        let overlaps = held.iter().any(|(other, h)| *other != id && h.busy > 0);
+        let reply = match method {
+            search_rpc::METHOD_INDEXES_LIST => {
+                let list: Vec<Value> = held
+                    .iter()
+                    .map(|(id, h)| json!({"id": id, "root_path": h.root}))
+                    .collect();
+                Ok(json!({"indexes": list}))
+            }
+            "search.index.config.get" => {
+                Ok(json!({"extensions": ["md"], "include_paths": held[&id].include}))
+            }
+            SET => {
+                held.get_mut(&id).unwrap().include.clear();
+                Ok(json!({"persisted": true}))
+            }
+            search_rpc::METHOD_INDEX_REINDEX => {
+                let note = if overlaps { "overlaps " } else { "" };
+                seen.lock().unwrap().push(format!("{note}{id}"));
+                let index = held.get_mut(&id).unwrap();
+                (index.busy, index.walks, index.chunks) = (3, index.walks + 1, 7);
+                Ok(json!({"queued": true}))
+            }
+            search_rpc::METHOD_INDEX_STATUS => {
+                let index = held.get_mut(&id).unwrap();
+                if index.dies && index.walks > 0 {
+                    Err(RpcError::new(-32050, "no answer"))
+                } else {
+                    let state = if index.busy > 0 { "indexing" } else { "ready" };
+                    index.busy = index.busy.saturating_sub(1);
+                    Ok(json!({
+                        "root_path": index.root,
+                        "status": state,
+                        "chunk_count": index.chunks,
+                        "last_walk_started_at": format!("walk-{}", index.walks),
+                    }))
+                }
+            }
+            _ => Ok(json!({})),
+        };
+        Box::pin(async move { reply })
+    })
+    .await;
+    (mock, order, owns)
+}
+
+fn legacy(root: &Path) -> Held {
+    Held {
+        root: root.into(),
+        include: vec!["notes".into()],
+        ..Held::default()
+    }
+}
+
+/// What: the ids sort against the size order, so only the sizes can give it;
+/// the healthy index gets no reindex, and the unmeasurable one is last.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_start_corrects_the_smallest_folder_first_one_at_a_time() {
+    use std::os::unix::fs::PermissionsExt;
+    let [big, small, healthy, locked] = std::array::from_fn(|_| folder());
+    write(big.path(), "sources/long.md", &"word ".repeat(500));
+    // Neither counts towards the size of `small`.
+    write(small.path(), "_sources/raw.md", &"word ".repeat(5000));
+    write(small.path(), "sources/b.txt", &"word ".repeat(5000));
+    let sources = locked.path().join("sources");
+    let mode = |m| std::fs::set_permissions(&sources, std::fs::Permissions::from_mode(m)).unwrap();
+    let filled = Held {
+        root: healthy.path().into(),
+        chunks: 9,
+        ..Held::default()
+    };
+    let (mock, order, owns) = many(vec![
+        ("assistant-okg-a-locked", legacy(locked.path())),
+        ("assistant-okg-b-big", legacy(big.path())),
+        ("assistant-okg-c-healthy", filled),
+        ("assistant-okg-d-small", legacy(small.path())),
+    ])
+    .await;
+    mode(0o000);
+    super::at_start::run(mock.socket(), owns, TICK).await;
+    mode(0o755);
+    assert_eq!(
+        *order.lock().unwrap(),
+        [
+            "assistant-okg-d-small",
+            "assistant-okg-b-big",
+            "assistant-okg-a-locked"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_unseen_end_stops_the_remaining_corrections() {
+    let (first, second) = (folder(), folder());
+    write(second.path(), "sources/b.md", "more");
+    let dying = Held {
+        dies: true,
+        ..legacy(first.path())
+    };
+    let (mock, order, owns) = many(vec![
+        ("assistant-okg-first", dying),
+        ("assistant-okg-second", legacy(second.path())),
+    ])
+    .await;
+    super::at_start::run(mock.socket(), owns, TICK).await;
+    assert_eq!(*order.lock().unwrap(), ["assistant-okg-first"]);
 }

@@ -1,0 +1,3 @@
+Fixed
+- An assistant's document index that an older `ta` limited to `include_paths: ["notes"]` is corrected when the ask daemon or the Runner starts, and on a confirmed bind, and one non-forced reindex then fills it; the Runner takes the smallest document folder first, one at a time. A failed or interrupted correction is finished at a later start. Any other `include_paths` value is kept and logged ([#13766](https://github.com/bobmatnyc/trusty-tools/issues/13766)).
+- A `ready` document index with 0 chunks over a folder that holds Markdown files now reads as not connected, with the reason, and is logged at start ([#13766](https://github.com/bobmatnyc/trusty-tools/issues/13766)).
