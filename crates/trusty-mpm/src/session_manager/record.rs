@@ -302,11 +302,15 @@ pub enum StopCause {
     /// upsert cannot erase it (`keep_completed` in `store.rs`), and
     /// [`SessionRecord::is_auto_resumable`] reads it as false. An operator's
     /// own `tm session resume` clears it like any other cause. Records written
-    /// before this variant never carry it, so they load unchanged.
+    /// before this variant never carry it, so they load unchanged. On disk it
+    /// is `deliberate` plus `"stop_completed": true` (`stored_stop_cause.rs`),
+    /// so an older `tm` loads it as a deliberate stop.
     /// Test: `a_sweep_never_reruns_a_finished_tcode_run` in `supervisor::tests`,
     /// `boot_reconcile_never_reruns_a_finished_tcode_run` and
     /// `a_run_cut_off_by_a_crash_is_still_resumed` in `stop_cause_tests.rs`,
-    /// `a_record_from_before_completed_still_loads` in `record_tests.rs`.
+    /// `a_record_from_before_completed_still_loads` and
+    /// `a_completed_record_round_trips_and_loads_in_an_older_tm` in
+    /// `record_tests.rs`.
     Completed,
 }
 
@@ -645,7 +649,9 @@ pub struct SessionRecord {
     /// records already had. A record is not migrated on load: the next
     /// transition into `Stopped` writes the cause, and a record already sitting
     /// in `Stopped` from before the fix stays auto-resumable until then.
-    #[serde(default)]
+    /// #13833: `super::stored_stop_cause` stores `Completed` as `deliberate`
+    /// plus `"stop_completed": true`, so an older `tm` still loads the store.
+    #[serde(flatten, with = "super::stored_stop_cause")]
     pub stop_cause: Option<StopCause>,
 
     /// This session's role in the fleet (#8942).

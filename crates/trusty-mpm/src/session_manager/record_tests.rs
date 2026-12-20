@@ -909,7 +909,7 @@ fn claude_sandbox_round_trips_and_old_records_read_false_12077() {
 }
 
 /// #13833: a record written before `Completed` existed still loads, with the
-/// cause it had, and the new cause round-trips as `"completed"`.
+/// cause it had, and the new cause round-trips.
 #[test]
 fn a_record_from_before_completed_still_loads() {
     let legacy = serde_json::json!({
@@ -935,8 +935,80 @@ fn a_record_from_before_completed_still_loads() {
 
     record.stop_cause = Some(StopCause::Completed);
     let json = serde_json::to_value(&record).expect("serialize");
-    assert_eq!(json["stop_cause"], "completed");
     let back: SessionRecord = serde_json::from_value(json).expect("completed loads");
     assert_eq!(back.stop_cause, Some(StopCause::Completed));
     assert!(!back.is_auto_resumable(), "a finished run is never resumed");
+}
+
+/// The tm-2.0 `StopCause`, copied as it was before #13833.
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum OldStopCause {
+    Deliberate,
+    Unexpected,
+    ResumeFlapping,
+}
+
+/// The tm-2.0 record shape for the fields this test reads. Like the old
+/// `SessionRecord`, it ignores a field it does not know.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OldRecord {
+    id: ManagedSessionId,
+    tmux_name: String,
+    state: ManagedSessionState,
+    #[serde(default)]
+    stop_cause: Option<OldStopCause>,
+}
+
+/// The tm-2.0 `sessions.json` shape.
+#[derive(serde::Deserialize)]
+struct OldStore {
+    sessions: std::collections::HashMap<String, OldRecord>,
+}
+
+/// #13833: `Completed` is stored as `"stop_cause":"deliberate"` plus
+/// `"stop_completed":true`, every other cause as before. An older `tm` loads
+/// the store and reads the finished run as deliberately stopped, and its
+/// rewrite, which drops the key, reads back as `Deliberate`.
+#[test]
+fn a_completed_record_round_trips_and_loads_in_an_older_tm() {
+    let mut record =
+        crate::session_manager::tests::make_active_test_record("tmpm-done", "task", "/tmp");
+    record.state = ManagedSessionState::Stopped;
+    for cause in [
+        None,
+        Some(StopCause::Deliberate),
+        Some(StopCause::Unexpected),
+        Some(StopCause::ResumeFlapping),
+        Some(StopCause::Completed),
+    ] {
+        record.stop_cause = cause;
+        let json = serde_json::to_value(&record).expect("serialize");
+        let completed = cause == Some(StopCause::Completed);
+        assert_eq!(json.get("stop_completed").is_some(), completed, "{json}");
+        let back: SessionRecord = serde_json::from_value(json).expect("reloads");
+        assert_eq!(back.stop_cause, cause);
+    }
+
+    record.stop_cause = Some(StopCause::Completed);
+    let json = serde_json::to_value(&record).expect("serialize");
+    assert_eq!(json["stop_cause"], "deliberate", "{json}");
+    assert_eq!(json["stop_completed"], true, "{json}");
+    let mut sessions = serde_json::Map::new();
+    sessions.insert(record.id.to_string(), json);
+    let file = serde_json::json!({ "sessions": sessions }).to_string();
+    let old: OldStore = serde_json::from_str(&file).expect("an older tm loads the store");
+    let old_record = &old.sessions[&record.id.to_string()];
+    assert_eq!(old_record.stop_cause, Some(OldStopCause::Deliberate));
+    assert_eq!(old_record.tmux_name, "tmpm-done");
+    assert_eq!(old_record.state, ManagedSessionState::Stopped);
+    assert_eq!(old_record.id, record.id);
+
+    let rewritten = serde_json::to_value(old_record).expect("an older tm rewrites it");
+    let mut full = serde_json::to_value(&record).expect("serialize");
+    let map = full.as_object_mut().expect("object");
+    map.remove("stop_completed");
+    map.insert("stop_cause".into(), rewritten["stop_cause"].clone());
+    let back: SessionRecord = serde_json::from_value(full).expect("reloads");
+    assert_eq!(back.stop_cause, Some(StopCause::Deliberate));
 }

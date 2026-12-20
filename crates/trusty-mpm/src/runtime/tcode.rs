@@ -306,11 +306,9 @@ fn shell_single_quote(value: &str) -> String {
 ///
 /// Why: a finished one-shot run reads as a stopped session, and only the pane
 /// shell sees how `tcode` exited, so the line itself must tell the store.
-/// What: returns `<line>; '<tm>' __run-finished $?`, where `<tm>` is this
-/// `tm` binary's own path, so the verb runs whatever PATH the pane has. The
-/// tail costs `22 + len(<tm>)` bytes of the line's
-/// [`crate::core::tmux::MAX_PANE_COMMAND_BYTES`] budget. A binary path that
-/// cannot be read refuses the launch, as the Claude Code launch does (#8233).
+/// What: resolves this `tm` binary's own path, so the verb runs whatever PATH
+/// the pane has, and appends [`finish_tail`]. A binary path that cannot be
+/// read refuses the launch, as the Claude Code launch does (#8233).
 /// Test: `tcode_adapter_spawn_sends_run_task`,
 /// `the_launch_line_reports_the_finish_within_the_line_limit`.
 fn with_finish_report(line: &str) -> Result<String, RuntimeError> {
@@ -321,11 +319,25 @@ fn with_finish_report(line: &str) -> Result<String, RuntimeError> {
                 .to_owned(),
         )
     })?;
-    Ok(format!(
-        "{line}; {} {} $?",
-        shell_single_quote(&tm),
+    Ok(finish_tail(line, &tm))
+}
+
+/// `<line> && '<tm>' __run-finished 0` (#13833).
+///
+/// Why: tm sets no default shell, and fish rejects `$?` at parse time and
+/// drops the whole line, `tcode` with it. `&&` and a literal `0` parse the same
+/// in sh, bash, zsh and fish 3+, and the verb runs only when `tcode` exits 0.
+/// What: the tail costs `23 + len(<tm>)` bytes of the line's
+/// [`crate::core::tmux::MAX_PANE_COMMAND_BYTES`] budget, plus 3 bytes for
+/// each `'` in the path, which [`shell_single_quote`] writes as `'\''`.
+/// Test: `the_finish_tail_runs_the_verb_only_after_a_clean_exit`,
+/// `the_launch_line_reports_the_finish_within_the_line_limit`.
+fn finish_tail(line: &str, tm: &str) -> String {
+    format!(
+        "{line} && {} {} 0",
+        shell_single_quote(tm),
         crate::session_manager::run_finished::RUN_FINISHED_VERB
-    ))
+    )
 }
 
 impl RuntimeAdapter for TcodeAdapter {
@@ -582,18 +594,25 @@ mod tests {
         let _ = TcodeAdapter::tcode_available();
     }
 
-    /// #13833: the finish report is a fixed 22 bytes plus the `tm` path, and a
-    /// task that fits with it is sent while one that does not is refused.
+    /// #13833: the finish report is a fixed 21 bytes plus the quoted `tm`
+    /// path, and a task that fits with it is sent while one that does not is
+    /// refused.
     #[test]
     fn the_launch_line_reports_the_finish_within_the_line_limit() {
         let tm = crate::core::spawn_disclaim::launch_wrapper_bin().expect("tm path");
         let line = with_finish_report("x").expect("tm path");
-        assert_eq!(line, format!("x; '{tm}' __run-finished $?"));
-        assert_eq!(line.len(), 1 + 22 + tm.len());
+        assert_eq!(
+            line,
+            format!("x && {} __run-finished 0", shell_single_quote(&tm))
+        );
+        let quotes = tm.matches('\'').count();
+        let tail = 23 + tm.len() + 3 * quotes;
+        assert_eq!(line.len(), 1 + tail);
+        assert_eq!(finish_tail("x", "/a'b/tm").len(), 1 + 23 + 7 + 3);
 
         let limit = crate::core::tmux::MAX_PANE_COMMAND_BYTES;
         let base = build_spawn_command(Path::new("/tmp"), "", TEST_SESSION_ID).len();
-        let fits = "x".repeat(limit - base - 22 - tm.len());
+        let fits = "x".repeat(limit - base - tail);
         for (task, sent) in [(fits.clone(), true), (fits + "x", false)] {
             let fake = FakeTmux::new();
             let result = TcodeAdapter::new(fake.clone()).send_spawn_command(
@@ -605,6 +624,37 @@ mod tests {
             assert_eq!(result.is_ok(), sent, "task of {} bytes", task.len());
             let sends = fake.sends.lock().expect("send log mutex");
             assert_eq!(sends.len(), usize::from(sent));
+        }
+    }
+
+    /// #13833: the tail, run by a real `sh -c` behind a stand-in for `tcode`,
+    /// invokes the verb after `exit 0` and not after `exit 3`. The stub `tm`
+    /// sits in a directory whose name holds a `'`, so the quoting runs too.
+    #[cfg(unix)]
+    #[test]
+    fn the_finish_tail_runs_the_verb_only_after_a_clean_exit() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let bin = dir.path().join("stub's dir");
+        std::fs::create_dir(&bin).expect("stub dir");
+        let calls = dir.path().join("calls");
+        let tm = bin.join("tm");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\n",
+            shell_single_quote(&calls.to_string_lossy())
+        );
+        trusty_common::exec_stub::write_executable(&tm, script).expect("stub tm");
+        for (status, invoked) in [(0, true), (3, false)] {
+            let _ = std::fs::remove_file(&calls);
+            let line = finish_tail(&format!("sh -c 'exit {status}'"), &tm.to_string_lossy());
+            let out = Command::new("sh")
+                .args(["-c", &line])
+                .stdin(Stdio::null())
+                .output()
+                .expect("sh runs");
+            assert_eq!(out.status.code(), Some(status), "{line}: {out:?}");
+            let logged = std::fs::read_to_string(&calls).unwrap_or_default();
+            let want = if invoked { "__run-finished 0\n" } else { "" };
+            assert_eq!(logged, want, "{line}");
         }
     }
 
