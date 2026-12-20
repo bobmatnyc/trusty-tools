@@ -22,7 +22,7 @@ use tracing::{info, warn};
 
 use super::manager::{ManagedError, ManagedTmuxDriver, SessionManager};
 use super::pane_identity::{PaneFacts, PaneIdentity};
-use super::record::{ManagedSessionId, ManagedSessionState, SessionRecord};
+use super::record::{ManagedSessionId, ManagedSessionState, SessionRecord, StopCause};
 use super::rename::validate_session_name;
 
 /// What one rebind found for one record (#9313).
@@ -550,10 +550,12 @@ impl SessionManager {
     /// Write the binding under one store write guard, only when no other
     /// record claims the pane or name and `before` is still the stored
     /// record. Changes the record and nothing else; a failed write puts the
-    /// prior record back in the store's cache (#9313).
+    /// prior record back in the store's cache (#9313). It clears the stop
+    /// cause, except a `Completed` one (#13833).
     /// Test: `a_record_changed_mid_rebind_is_left_as_the_other_writer_left_it`,
     /// `a_pane_another_record_holds_refuses_a_tmux_rebind`,
-    /// `a_store_write_failure_leaves_the_record_unchanged`.
+    /// `a_store_write_failure_leaves_the_record_unchanged`,
+    /// `a_rebind_keeps_a_finished_run_completed`.
     async fn write_rebind(
         &self,
         before: &SessionRecord,
@@ -588,7 +590,12 @@ impl SessionManager {
         if reactivated {
             updated.set_lifecycle_state(ManagedSessionState::Active, Utc::now());
         }
-        updated.stop_cause = None;
+        // #13833: a finished run keeps `Completed`, as boot reconcile's live
+        // arm does; the live pane is an idle shell, so the reaper must not
+        // stamp it `Unexpected` and the sweep must not run it again.
+        if updated.stop_cause != Some(StopCause::Completed) {
+            updated.stop_cause = None;
+        }
         if let Err(e) = store.upsert(updated).await {
             // #9313: `upsert` caches the record before its save fails; put the
             // prior one back so a later save cannot persist this rebind.

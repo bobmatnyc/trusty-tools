@@ -108,6 +108,8 @@ pub mod architect_spawn;
 // #6194: `stop` / `stop_with_cause`, split out of `manager.rs` at its SLOC cap.
 pub mod stop;
 pub mod store;
+// #13833: the on-disk form of a record's stop cause.
+mod stored_stop_cause;
 // #5007: the read-failure fallback's severity split and the `store_health`
 // accessor that makes it visible instead of silent.
 pub mod store_health;

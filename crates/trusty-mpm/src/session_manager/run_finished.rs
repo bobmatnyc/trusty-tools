@@ -3,7 +3,7 @@
 //! Why: a `tcode` run ends when its task ends, and a stopped session with no
 //! recorded reason is auto-resumable, so the sweep ran the finished task
 //! again. Only the pane shell knows how `tcode` exited, so the launch line
-//! itself reports it: `tcode …; '<tm>' __run-finished $?`.
+//! itself reports it: `tcode … && '<tm>' __run-finished 0`.
 //! What: [`record_run_finished`] stamps [`StopCause::Completed`] on the record
 //! named by `TM_MANAGED_SESSION_ID`, writing `sessions.json` directly so it
 //! works with the daemon down. The record's state is left alone: the
