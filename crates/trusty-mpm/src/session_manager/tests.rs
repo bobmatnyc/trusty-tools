@@ -2042,6 +2042,34 @@ async fn manager_create_persists_runtime() {
     );
 }
 
+/// #13775: a second manager over the same store reads `tcode-micro` back, and
+/// a resume from that record builds the micro adapter.
+#[tokio::test]
+async fn a_micro_session_is_still_micro_after_a_restart() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake) = make_manager(&dir).await;
+    let id = ManagedSessionId::new();
+    mgr.create_with_id(
+        id,
+        "task".into(),
+        Some(PathBuf::from("/tmp/wt-micro")),
+        None,
+        None,
+        None,
+        None,
+        crate::runtime::RuntimeKind::TcodeMicro,
+        false,
+        false,
+    )
+    .await
+    .expect("create_with_id");
+    drop(mgr);
+    let (restarted, fake) = make_manager(&dir).await;
+    let record = restarted.get(&id).await.expect("get");
+    let adapter = crate::runtime::build_record_adapter(&record, fake, dir.path());
+    assert_eq!(adapter.identify(), "tcode-micro");
+}
+
 /// Why: #1219 — the daemon and the supervisor each own a `SessionManager` over
 /// the SAME on-disk `sessions.json`. When the supervisor writes a state change
 /// (e.g. auto-resume flips `stopped` → `active`), the daemon's manager MUST

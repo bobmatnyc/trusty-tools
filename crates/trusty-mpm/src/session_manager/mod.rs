@@ -20,6 +20,8 @@ pub mod decommission_force;
 mod decommission_owned;
 // #8994 S2c: a decommission's worktree removal, recorded in the ledger.
 mod decommission_ledger;
+// #13775: the ephemeral reap's decommission, which skips guards with nothing to protect.
+mod decommission_reap;
 // #9841: answer idempotency — decision ids and the claim.
 pub mod decision;
 pub mod dedup;
