@@ -373,7 +373,9 @@ fn judge_script(
     checks: Checks,
     seen: &mut Vec<PathBuf>,
 ) -> Option<(Rule, Option<String>)> {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // #13887: a disk read, off the text clock.
+    let key = crate::commands::pm_guard_text_clock::outside(|| std::fs::canonicalize(path))
+        .unwrap_or_else(|_| path.to_path_buf());
     if seen.contains(&key) {
         return None;
     }
@@ -503,7 +505,11 @@ fn unplaced_body_scripts(
                 return None;
             }
             // A directory runs nothing (`crates/` cut from prose by a `<`).
-            scripts.extend(locate(&found, bases).into_iter().filter(|s| !s.1.is_dir()));
+            // #13887: a disk read, off the text clock.
+            let located = locate(&found, bases).into_iter();
+            scripts.extend(
+                located.filter(|s| !crate::commands::pm_guard_text_clock::outside(|| s.1.is_dir())),
+            );
         }
     }
     Some(scripts)
@@ -650,7 +656,10 @@ fn existing_paths(word: &str, bases: &[PathBuf]) -> Vec<PathBuf> {
         paths.extend(bases.iter().map(|b| b.join(word)));
     }
     // #8879: any existing entry is a candidate; `read_script` refuses what it cannot judge.
-    paths.retain(|p| std::fs::symlink_metadata(p).is_ok());
+    // #13887: a disk read, off the text clock.
+    paths.retain(|p| {
+        crate::commands::pm_guard_text_clock::outside(|| std::fs::symlink_metadata(p)).is_ok()
+    });
     paths.dedup();
     paths
 }

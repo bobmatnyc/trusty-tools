@@ -171,6 +171,8 @@ pub(crate) fn evaluate_main_checkout_write(
     tool_input: Option<&serde_json::Value>,
     cwd: &Path,
 ) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     evaluate_main_checkout_write_with(tool_name, tool_input, cwd, home_dir().as_deref())
 }
 
@@ -203,8 +205,11 @@ fn evaluate_main_checkout_write_with(
 ) -> Option<String> {
     // #7228: a bare copy destination is a directory when one exists there,
     // with its base expanded as `deny_reason_for_target` expands the target.
+    // #13887: disk reads, off the text clock.
     let is_dir = |dest: &str| {
-        expand_leading_base(dest, cwd, home).is_some_and(|dest| cwd.join(dest).is_dir())
+        expand_leading_base(dest, cwd, home).is_some_and(|dest| {
+            crate::commands::pm_guard_text_clock::outside(|| cwd.join(dest).is_dir())
+        })
     };
     // #8730: fail closed — a write whose target cannot be placed is refused.
     let targets = match write_targets(tool_name, tool_input, &is_dir) {
@@ -213,7 +218,12 @@ fn evaluate_main_checkout_write_with(
     };
     targets
         .into_iter()
-        .find_map(|target| deny_reason_for_target(&target, cwd, home))
+        // #13887: each target is placed on the disk, off the text clock.
+        .find_map(|target| {
+            crate::commands::pm_guard_text_clock::outside(|| {
+                deny_reason_for_target(&target, cwd, home)
+            })
+        })
 }
 
 /// [`evaluate_main_checkout_write_with`]'s per-target decision, unchanged from

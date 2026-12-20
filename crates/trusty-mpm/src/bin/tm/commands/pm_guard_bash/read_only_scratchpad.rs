@@ -118,6 +118,12 @@ pub(super) fn scratchpad_write(
 /// canonical path must carry no `.git` component either. Every unreadable
 /// step is `false`, so the rule fails closed.
 fn in_scratchpad(path: &Path, session: &str) -> bool {
+    // #13887: path lookups on the disk, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| in_scratchpad_on_disk(path, session))
+}
+
+/// [`in_scratchpad`], reading the disk.
+fn in_scratchpad_on_disk(path: &Path, session: &str) -> bool {
     let plain = path.is_absolute()
         && path
             .components()

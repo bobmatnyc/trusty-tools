@@ -181,7 +181,8 @@ impl<'a> CwdTracker<'a> {
         }));
         let unconditional = !self.may_not_run() && !matches!(self.prev, Some(Sep::And | Sep::Or));
         let sure =
-            unconditional && !negated && after.iter().all(|dir| !is_overflow(dir) && dir.is_dir());
+            // #13887: a disk read, off the text clock.
+            unconditional && !negated && after.iter().all(|dir| !is_overflow(dir) && is_dir(dir));
         self.pending = Some(PendingCd {
             before: self.cwds.clone(),
             after,
@@ -248,6 +249,11 @@ pub(in crate::commands::pm_guard_bash) fn cd_destination(segment: &str) -> Optio
 /// directories that do not exist made it 2^n and the hook could hang (#9146).
 /// What: past the bound the set is the single [`OVERFLOW_DIR`], which no verb
 /// is allowed to run against (fail closed). Linear in `paths`.
+/// Whether `dir` is a directory; #13887: a disk read, off the text clock.
+fn is_dir(dir: &Path) -> bool {
+    crate::commands::pm_guard_text_clock::outside(|| dir.is_dir())
+}
+
 fn merge(paths: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut out: Vec<PathBuf> = Vec::new();

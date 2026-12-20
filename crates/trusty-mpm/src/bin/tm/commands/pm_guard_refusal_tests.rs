@@ -213,6 +213,11 @@ fn time_spent_reading_the_text_refuses_in_every_session() {
 /// The deadline counts from the stop, so the answer depends only on where the
 /// stop falls, not on how fast the host is.
 fn paused_past_the_deadline(command: &str, read: fn(&str)) -> String {
+    paused_in(command, &read).expect("`read` took no step")
+}
+
+/// [`paused_past_the_deadline`] for any `read`; `None` when it took no step.
+fn paused_in(command: &str, read: &dyn Fn(&str)) -> Option<String> {
     use crate::commands::pm_guard_text_clock::tests::{pause_at_next_step, this_thread};
 
     let decision: &'static Decision = Box::leak(Box::new(Decision::new()));
@@ -239,8 +244,8 @@ fn paused_past_the_deadline(command: &str, read: fn(&str)) -> String {
         rx.recv().expect("the watchdog fired");
     });
     read(command);
-    assert!(decision.is_decided(), "`read` took no step");
-    printed.text()
+    // A pause left armed fires at a later step; the next call arms its own.
+    decision.is_decided().then(|| printed.text())
 }
 
 /// A write to a protected file in a long command is refused when the host
@@ -284,6 +289,30 @@ fn a_protected_write_paused_in_its_text_is_refused() {
     assert!(allowed.is_empty(), "allowed: {allowed:?}");
 }
 
+/// #13887, #13861: the same pause at the first step of any rule that reads
+/// the command's text refuses, whichever rule runs and wherever the write is.
+#[test]
+fn a_protected_write_paused_in_any_rule_is_refused_13887() {
+    use crate::commands::pm_guard_text_clock::tests::{Rules, long_commands};
+
+    let rules = Rules::new();
+    let mut allowed = Vec::new();
+    for (name, rule) in rules.each() {
+        for (at, command) in long_commands().iter().enumerate() {
+            let Some(text) = paused_in(command, &*rule) else {
+                continue;
+            };
+            let refused = text.contains("\"permissionDecision\":\"deny\"");
+            assert_eq!(refused, text.contains("ran out of time"), "{text}");
+            assert_eq!(refused, text.contains("[policy GP-004 "), "{text}");
+            if !refused {
+                allowed.push(format!("{name}: command {at}"));
+            }
+        }
+    }
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
 /// Past the deadline in a disk, daemon or process read: a PM or agent call
 /// runs and the Architect's is refused under GP-049, as before. So too when
 /// text was read before it, or is read in the last moment after it.
@@ -311,6 +340,25 @@ fn time_spent_outside_the_text_keeps_the_answer() {
             "{name}"
         );
     }
+}
+
+/// #13887: a hung disk, daemon or process read inside a rule's text stretch
+/// keeps the deadline's other answer, after any amount of text before it.
+#[test]
+fn a_hung_read_inside_a_rule_keeps_the_answer_13887() {
+    let guard = |clock: &'static TextClock| {
+        clock.reading(|| {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            clock.outside(outlast);
+        });
+    };
+    assert_eq!(at_the_deadline(FailMode::Open, "echo a", guard), "");
+    let closed = at_the_deadline(FailMode::Closed, "echo a", guard);
+    assert!(closed.contains("before its deadline"), "{closed}");
+    assert!(
+        closed.contains(&guard_policy::GUARD_TIMEOUT.tag()),
+        "{closed}"
+    );
 }
 
 #[test]

@@ -191,13 +191,16 @@ impl Spelled {
     /// directory, where no shell can go.
     fn of(dir: &Path) -> Option<Self> {
         spend(RESOLVE + path_work(Some(dir)));
-        if dir
-            .ancestors()
-            .any(|d| d.metadata().is_ok_and(|m| !m.is_dir()))
-        {
+        // #13887: disk reads, off the text clock.
+        let (through_file, missing) = crate::commands::pm_guard_text_clock::outside(|| {
+            let through_file = dir
+                .ancestors()
+                .any(|d| d.metadata().is_ok_and(|m| !m.is_dir()));
+            (through_file, !dir.is_dir())
+        });
+        if through_file {
             return None;
         }
-        let missing = !dir.is_dir();
         let spelled = if missing {
             walk(Path::new("/"), dir)
         } else {
@@ -252,7 +255,10 @@ fn walk(from: &Path, path: &Path) -> PathBuf {
             part => {
                 out.push(part);
                 spend(RESOLVE + path_work(Some(&out)));
-                if let Ok(real) = out.canonicalize() {
+                // #13887: a disk read, off the text clock.
+                if let Ok(real) =
+                    crate::commands::pm_guard_text_clock::outside(|| out.canonicalize())
+                {
                     out = real;
                 }
             }

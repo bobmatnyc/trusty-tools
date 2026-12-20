@@ -104,10 +104,13 @@ pub(crate) fn evaluate_stale_copy(
     tool_input: Option<&Value>,
     cwd: &Path,
 ) -> Option<StaleCopyDeny> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     if tool_name != "Read" && tool_name != "Bash" && !EDIT_TOOLS.contains(&tool_name) {
         return None;
     }
-    match stale_copy_for(cwd) {
+    // #13887: config reads, off the text clock.
+    match crate::commands::pm_guard_text_clock::outside(|| stale_copy_for(cwd)) {
         StaleCopyState::Inert => None,
         StaleCopyState::Rejected(reason) => {
             eprintln!(
@@ -148,25 +151,28 @@ pub(crate) fn evaluate_with(
         return None;
     }
     let command = tool_input?.get("command")?.as_str()?;
-    let is_dir = |t: &str| cwd.join(t).is_dir();
+    // #13887: disk reads and the observed store, off the text clock.
+    let is_dir = |t: &str| crate::commands::pm_guard_text_clock::outside(|| cwd.join(t).is_dir());
     // An unplaceable write is the write boundary's to refuse (#8730).
     let targets = shell_write_targets(command, &is_dir).ok()?;
-    let arts: Vec<Artifact> = targets
-        .iter()
-        .filter(|t| !t.starts_with('$') && !t.starts_with('~'))
-        .filter_map(|t| cfg.classify(t, cwd))
-        .collect();
-    for art in &arts {
-        if let Some(deny) = judge(store, art) {
-            return Some(deny);
+    crate::commands::pm_guard_text_clock::outside(|| {
+        let arts: Vec<Artifact> = targets
+            .iter()
+            .filter(|t| !t.starts_with('$') && !t.starts_with('~'))
+            .filter_map(|t| cfg.classify(t, cwd))
+            .collect();
+        for art in &arts {
+            if let Some(deny) = judge(store, art) {
+                return Some(deny);
+            }
         }
-    }
-    for art in &arts {
-        if let Err(e) = store.forget(&art.abs) {
-            eprintln!("trusty-mpm: stale-copy record not dropped (#10574): {e}");
+        for art in &arts {
+            if let Err(e) = store.forget(&art.abs) {
+                eprintln!("trusty-mpm: stale-copy record not dropped (#10574): {e}");
+            }
         }
-    }
-    None
+        None
+    })
 }
 
 /// Record the on-disk bytes of `art` as observed; a failure is logged only,

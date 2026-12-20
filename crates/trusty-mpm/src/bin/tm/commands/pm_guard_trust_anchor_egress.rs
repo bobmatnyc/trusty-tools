@@ -417,7 +417,9 @@ enum Current {
 
 /// Read `path`: `Err(why)` when it is unreadable or not a JSON object.
 fn read_settings(path: &Path) -> Result<Current, String> {
-    let text = match std::fs::read_to_string(path) {
+    // #13887: a disk read, off the text clock.
+    let text = match crate::commands::pm_guard_text_clock::outside(|| std::fs::read_to_string(path))
+    {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Current::Absent),
         Err(e) => return Err(format!("cannot be read ({e})")),
