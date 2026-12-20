@@ -35,14 +35,16 @@ impl DaemonClient {
     /// is resumed, a live holder refuses), and the PM lands on its workspace
     /// server through [`Self::start_on_workspace_server`]. #12048: a malformed
     /// `install.toml` refuses before prep. #13351: the user tier is bounded by
-    /// the sandbox, and an unknown sandbox dir refuses before prep.
+    /// the sandbox, and an unknown sandbox dir refuses before prep; in a
+    /// sandbox the home prep deploys under is `<sandbox>/home`.
     /// Test: `launch_session_errors_when_daemon_unreachable`,
     /// `launch_session_writes_nothing_when_daemon_unreachable`,
     /// `launch_session_prepares_under_the_pinned_home_before_tmux`,
     /// `launch_session_writes_the_user_tier_under_the_config_dir_9999`,
     /// `launch_session_deploys_under_the_config_dir_launch_reads_12048`,
     /// `launch_session_refuses_a_malformed_install_toml_12048`,
-    /// `launch_session_in_a_sandbox_leaves_the_live_config_dir_byte_identical_13351`.
+    /// `launch_session_in_a_sandbox_leaves_the_live_config_dir_byte_identical_13351`,
+    /// `a_sandboxed_launch_deploys_nothing_under_the_real_home_13351`.
     pub async fn launch_session(&self, workdir: &str) -> anyhow::Result<String> {
         // #8405: the operator's config decides the renderer (see `client_claude_spec`).
         let config_root = crate::core::alt_screen::operator_config_root();
@@ -60,8 +62,13 @@ impl DaemonClient {
         // `CLAUDE.md`. Most prep failures are logged but not fatal (#2149) —
         // the session can still launch with whatever instructions already exist
         // on disk. The exception is #4752's compiled-prompt write.
+        // #13351: in a sandbox, `<sandbox>/home` (what `sandbox_launch_home`
+        // answers), never the caller's real home; an unknown sandbox dir refuses.
+        let launch_home = self.scope().launch_home(self.home.clone()).map_err(|why| {
+            anyhow::anyhow!("refusing to launch: the sandbox dir is unknown ({why})")
+        })?;
         // #8545: under the pinned home when a test set one; else the process home.
-        let home = self.home.clone().or_else(dirs::home_dir);
+        let home = launch_home.clone().or_else(dirs::home_dir);
         // #12048: `under` ignored `install.toml` `config_dir`; launch honours it.
         // #12048: a malformed `install.toml` refuses before prep deploys anything.
         let fw = crate::core::paths::FrameworkPaths::try_for_home(home.as_deref())
@@ -121,7 +128,8 @@ impl DaemonClient {
             &std::env::temp_dir(),
             workdir,
             config_root.as_deref(),
-            self.home.as_deref(),
+            // #13351: the sandbox home in a sandbox; else the pinned home, if any.
+            launch_home.as_deref(),
             "launch",
         )?;
 
@@ -144,10 +152,7 @@ impl DaemonClient {
     /// sandbox the answer is unchanged. `Err` for an unknown sandbox dir.
     /// Test: `launch_session_in_a_sandbox_leaves_the_live_config_dir_byte_identical_13351`.
     fn launch_config_dir(&self) -> Result<Option<std::path::PathBuf>, String> {
-        let scope = self
-            .sandbox_scope
-            .clone()
-            .unwrap_or_else(crate::core::launch_home::sandbox_scope);
+        let scope = self.scope();
         let (home, ambient) = match self.home.as_deref() {
             Some(home) => (Some(home.to_path_buf()), self.claude_config_dir.clone()),
             None => (
@@ -157,6 +162,13 @@ impl DaemonClient {
         };
         let home = home.as_deref();
         crate::core::session_launch::config_dir_for_home_in(home, home, ambient, &scope)
+    }
+
+    /// The pinned sandbox scope, else this process's (#13351).
+    fn scope(&self) -> crate::core::launch_home::SandboxScope {
+        self.sandbox_scope
+            .clone()
+            .unwrap_or_else(crate::core::launch_home::sandbox_scope)
     }
 
     /// Connect to — or start — a Claude Code session in `workdir` *without*

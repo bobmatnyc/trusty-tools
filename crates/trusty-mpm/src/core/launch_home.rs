@@ -44,11 +44,8 @@ pub fn resolve_launch_home(
     home: Option<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
     // #11077: the sandbox flag routes every launch-time write into the sandbox.
-    // #13351: the root computation is shared with [`sandbox_scope_in`].
-    match sandbox_root_in(sandbox, data_override)? {
-        Some(root) => Ok(Some(root.join("home"))),
-        None => Ok(home),
-    }
+    // #13351: one mapping, shared with every caller holding a [`SandboxScope`].
+    sandbox_scope_in(sandbox, data_override).launch_home(home)
 }
 
 /// The sandbox dir `scripts/sandbox_daemon.sh` laid out, from the env passed in.
@@ -137,6 +134,23 @@ impl SandboxScope {
                     _ => false,
                 }
             }
+        }
+    }
+
+    /// The home a launch writes under: `process_home` when `Off`,
+    /// `<root>/home` when `Root`, the reason when `Unresolved` (#13351).
+    ///
+    /// Why: #13351 — the TUI `/launch` and `tm validate --repair` took the
+    /// process home in a sandbox and deployed into the live claude-config.
+    /// What: the mapping [`resolve_launch_home`] (and so
+    /// [`sandbox_launch_home`]) applies, for a scope a caller already holds.
+    /// Test: `sandboxed_launch_home_is_the_sandbox_home_not_the_process_home`,
+    /// `a_sandboxed_launch_deploys_nothing_under_the_real_home_13351`.
+    pub fn launch_home(&self, process_home: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+        match self {
+            Self::Off => Ok(process_home),
+            Self::Root(root) => Ok(Some(root.join("home"))),
+            Self::Unresolved(why) => Err(why.clone()),
         }
     }
 
