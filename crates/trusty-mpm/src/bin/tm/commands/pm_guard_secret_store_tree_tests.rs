@@ -145,3 +145,189 @@ fn allows_ordinary_work_near_a_store_13599() {
         None
     );
 }
+
+/// Assert every Bash `command`, run from `/work/proj`, is refused.
+fn assert_refused(commands: &[&str]) {
+    for command in commands {
+        let reason = bash(command, "/work/proj");
+        assert!(
+            reason.as_deref().is_some_and(|r| r.contains("#13599")),
+            "must refuse: {command}"
+        );
+    }
+}
+
+/// Assert every Bash `command`, run from `/work/proj`, is allowed.
+fn assert_allowed(commands: &[&str]) {
+    for command in commands {
+        assert_eq!(bash(command, "/work/proj"), None, "{command}");
+    }
+}
+
+/// #13599 review item 1: a glob search root or `cd` target that can expand
+/// onto a store's directory, or a directory above it, is that directory.
+#[test]
+fn refuses_a_glob_search_root_or_cd_target_13599() {
+    assert_refused(&[
+        "rg openrouter ~/.trusty-*",
+        "grep -rn key ~/.*",
+        "grep -rn key /hom?/*",
+        "rg key ~/.trusty-t{o,x}ols",
+        "cd ~/.trusty-t* && grep -rn key .",
+        "cd ~/.aw? && rg key",
+    ]);
+    assert_allowed(&[
+        "rg key ~/.trusty-t*/trusty-mpm",
+        "rg key ~/notes*",
+        "grep -rn key src/*",
+    ]);
+}
+
+/// #13599 review item 2: `find` with an exec action, and a store path fed to
+/// `xargs` through a pipe.
+#[test]
+fn refuses_find_exec_and_xargs_fed_store_paths_13599() {
+    assert_refused(&[
+        "find ~/.trusty-tools -type f -exec cat {} +", // path-literal: allow
+        "find ~ -name '*.toml' -execdir grep key {} +",
+        "find -L ~/.aws -ok cat {} +",
+        "cd ~ && find . -type f -exec head {} +",
+        "find ~/.trusty-tools -type f | xargs cat", // path-literal: allow
+        "echo ~/.trusty-tools | xargs grep -rn openrouter", // path-literal: allow
+        "cd ~ && find | sort | xargs cat",
+        "sh -c 'find ~/.trusty-tools | xargs cat'", // path-literal: allow
+    ]);
+    assert_allowed(&[
+        "find . -name '*.rs' -exec wc -l {} +",
+        "find ~/.trusty-tools -name '*.toml'", // path-literal: allow
+        "find ~/.trusty-tools/trusty-mpm -type f -exec cat {} +", // path-literal: allow
+        "git ls-files | xargs wc -l",
+        "find src -name '*.rs' | xargs grep -n todo",
+    ]);
+}
+
+/// #13599 review item 3: a case-insensitive volume reaches the store under
+/// any spelling of its case.
+#[test]
+fn refuses_a_store_spelled_in_another_case_13599() {
+    assert_refused(&[
+        "grep -rn key ~/.TRUSTY-TOOLS",
+        "cat ~/.Trusty-Tools/*",
+        "rg key /HOME/USER",
+        "cat ~/.Trusty-Tools/Credentials.Toml",
+    ]);
+    let input = json!({ "pattern": "k", "path": "/home/user/.AWS" });
+    assert!(grep(input, "/work/proj").is_some());
+}
+
+/// #13599 review item 4: every `grep` variant, and `git grep --no-index`.
+#[test]
+fn refuses_every_grep_variant_and_git_grep_no_index_13599() {
+    assert_refused(&[
+        "ggrep -r key ~",
+        "zgrep -r key ~/.trusty-tools", // path-literal: allow
+        "ugrep -r key ~",
+        "ug -rn key ~/.aws",
+        "rgrep key ~/.trusty-tools",               // path-literal: allow
+        "git grep --no-index key ~/.trusty-tools", // path-literal: allow
+        "cd ~ && git grep --no-index key",
+        "git -C ~ grep --no-index key",
+    ]);
+    assert_allowed(&[
+        "git grep key",
+        "git grep --no-index key src",
+        "rgrep key src",
+        "zgrep key ~/.trusty-tools/trusty-mpm/log.gz", // path-literal: allow
+    ]);
+}
+
+/// #13599 review item 5: a user-defined type, and a case-insensitive glob,
+/// can select the store.
+#[test]
+fn custom_types_and_case_insensitive_globs_do_not_lift_13599() {
+    assert_refused(&[
+        "rg --type-add 'x:*.toml' -t x key ~/.trusty-tools", // path-literal: allow
+        "ack --type-set x:ext:toml -t x key ~/.trusty-tools", // path-literal: allow
+        "rg --type-clear md --type-add 'md:*.toml' -t md key ~",
+        "rg --iglob '*.TOML' key ~/.trusty-tools", // path-literal: allow
+        "rg --glob-case-insensitive -g '*.TOML' key ~",
+    ]);
+    assert_allowed(&["rg -t rust key ~", "rg --iglob '*.MD' key ~"]);
+}
+
+/// #13599 review item 6: an agent's glob is matched in polynomial time, so a
+/// run of stars cannot hang the hook.
+#[test]
+fn agent_globs_match_in_polynomial_time_13599() {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let stars = "*".repeat(60);
+        let miss = bash(&format!("cat ~/.trusty-tools/{stars}z"), "/work/proj"); // path-literal: allow
+        let hit = bash(&format!("cat ~/.trusty-tools/{stars}l"), "/work/proj"); // path-literal: allow
+        let deep = bash(&format!("cat ~/{}z", "**/".repeat(60)), "/work/proj");
+        let _ = send.send((miss, hit, deep));
+    });
+    let (miss, hit, deep) = receive
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a 60-star glob must be judged within 5 seconds");
+    assert_eq!(miss, None);
+    assert!(hit.is_some());
+    assert_eq!(deep, None);
+}
+
+/// #13599 review item 7: a `~name` root, a relative root after a `cd` the
+/// guard cannot resolve, and a command-substitution root.
+#[test]
+fn refuses_unresolvable_roots_13599() {
+    assert_refused(&[
+        "grep -rn key ~user/.trusty-tools", // path-literal: allow
+        "cd $WORK && grep -rn key .trusty-tools",
+        "cd - && rg key",
+        "grep -rn key $(echo ~/.trusty-tools)", // path-literal: allow
+        "grep -rn key `echo ~`",
+        "find $(echo ~) -type f -exec cat {} +",
+    ]);
+    assert_allowed(&[
+        "grep -rn key ~other/src",
+        "cd $WORK && grep -n key file",
+        "cd $WORK && grep -rn key /work/proj/src",
+    ]);
+}
+
+/// #13599 review item 8: BSD `grep --context` takes an optional value, so the
+/// word after it is not consumed.
+#[test]
+fn a_bsd_grep_context_flag_takes_no_value_13599() {
+    assert_refused(&[
+        "grep -r --context key ~/.trusty-tools", // path-literal: allow
+        "grep -r --context=3 key ~/.trusty-tools", // path-literal: allow
+    ]);
+}
+
+/// #13599 review item 9: a segment the lexer cannot read is refused when one
+/// of its words reaches a store.
+#[test]
+fn refuses_an_unparsable_segment_that_names_a_store_13599() {
+    assert_refused(&[
+        "grep -rn key ~/.trusty-tools \"x", // path-literal: allow
+        "cat ~/.trusty-tools/* 'x",         // path-literal: allow
+    ]);
+    assert_allowed(&["grep -rn key src \"x"]);
+}
+
+/// #13599 review: ordinary project searches stay allowed.
+#[test]
+fn allows_ordinary_project_searches_13599() {
+    assert_allowed(&[
+        "grep -rn x src/",
+        "rg x .",
+        "rg x",
+        "find . -name '*.rs' -exec wc -l {} +",
+        "find . -type f | xargs grep -n x",
+        "rg -t toml key .",
+        "git grep --no-index x",
+        "ugrep -rn x src",
+        "cd src && grep -rn x .",
+        "cd .. && rg x proj",
+    ]);
+}

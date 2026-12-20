@@ -254,3 +254,53 @@ fn ordinary_work_near_a_credential_store_is_allowed_13599() {
         serde_json::json!({ "file_path": fx.project.join("store.rs").display().to_string() });
     assert_allowed(&fx, &payload("Read", read, &fx.project));
 }
+
+/// 🔴 REGRESSION (#13599 review): the shapes the review found passing — a
+/// glob root or `cd` target, `find -exec`, a store path fed to `xargs`, a
+/// store spelled in another case, a `grep` variant, `git grep --no-index`, a
+/// user-defined type, an unresolvable root, BSD `--context`, and a segment
+/// the lexer cannot read.
+#[test]
+fn review_round_shapes_are_refused_13599() {
+    let fx = fixture();
+    assert_bash_refused(
+        &fx,
+        &[
+            "rg openrouter ~/.trusty-*".into(),
+            "cd ~/.trusty-t* && grep -rn openrouter .".into(),
+            "find ~/.trusty-tools -type f -exec cat {} +".into(), // path-literal: allow
+            "find ~/.trusty-tools -type f | xargs cat".into(),    // path-literal: allow
+            "echo ~/.trusty-tools | xargs grep -rn openrouter".into(), // path-literal: allow
+            "grep -rn openrouter ~/.TRUSTY-TOOLS".into(),
+            "cat ~/.Trusty-Tools/*".into(),
+            "ggrep -r openrouter ~/.trusty-tools".into(), // path-literal: allow
+            "rgrep openrouter ~/.trusty-tools".into(),    // path-literal: allow
+            "git grep --no-index openrouter ~/.trusty-tools".into(), // path-literal: allow
+            "rg --type-add 'x:*.toml' -t x openrouter ~/.trusty-tools".into(), // path-literal: allow
+            "grep -rn openrouter $(echo ~/.trusty-tools)".into(), // path-literal: allow
+            "grep -r --context openrouter ~/.trusty-tools".into(), // path-literal: allow
+            "grep -rn openrouter ~/.trusty-tools \"x".into(),     // path-literal: allow
+        ],
+    );
+}
+
+/// #13599 review controls: ordinary project searches stay allowed for an agent.
+#[test]
+fn ordinary_project_searches_stay_allowed_13599() {
+    let fx = fixture();
+    for command in [
+        "grep -rn x src/",
+        "rg x .",
+        "find . -name '*.rs' -exec wc -l {} +",
+        "find . -type f | xargs grep -n x",
+        "git grep --no-index x",
+        "rg -t toml key .",
+    ] {
+        let stdin = payload(
+            "Bash",
+            serde_json::json!({ "command": command }),
+            &fx.project,
+        );
+        assert_allowed(&fx, &stdin);
+    }
+}
