@@ -343,7 +343,7 @@ async fn owning_daemon_reattaches_and_shutdown_flush_persists() {
         .await
         .index_file("src/d.rs", "fn d() {}\n")
         .await
-        .expect("a failed redb batch is only logged; the write answers Ok");
+        .expect_err("#13905: a write redb refused is an error, its chunk kept in memory");
     set_batch_writes_fail(&corpus, false);
     assert_eq!(
         files_in(&corpus),

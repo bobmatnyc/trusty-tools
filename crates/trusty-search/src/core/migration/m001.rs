@@ -81,7 +81,9 @@ impl Migration for M001PerPubConstRust {
     /// to the corpus and `TRUSTY_MAX_CHUNKS` can reject it. That count
     /// is summed across batches and reported as a `warn!` (#100) rather than an
     /// error, because failing here would re-run the whole pass at every boot.
-    /// Test: `test_m001_apply_no_corpus_is_ok` (no corpus → no-op).
+    /// A batch redb refuses is an `Err`, so the schema stays at 0 (#13905).
+    /// Test: `test_m001_apply_no_corpus_is_ok` (no corpus → no-op),
+    /// `m001_a_refused_batch_write_fails_the_pass_and_the_next_one_lands_it`.
     async fn apply(&self, index: &IndexHandle) -> Result<(), anyhow::Error> {
         // ── Step 1: clone corpus Arc under a brief lock ────────────────────
         let (corpus, root_path) = {
@@ -210,6 +212,13 @@ impl Migration for M001PerPubConstRust {
                     .with_context(|| {
                         format!("M001: commit_parsed_batch failed on batch {batch_idx}")
                     })?;
+                // #13905: `Ok` let the schema advance over chunks only memory holds.
+                if timings.corpus_write_failed {
+                    anyhow::bail!(
+                        "M001: redb refused the write of batch {batch_idx}; the next start \
+                         runs the pass again"
+                    );
+                }
                 dropped_by_cap = dropped_by_cap.saturating_add(timings.chunks_dropped_by_cap);
             }
 
