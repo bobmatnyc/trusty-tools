@@ -51,9 +51,6 @@ const CREDENTIAL_STORES: &[(&str, &str)] = &[
     (".aws", "credentials"),
 ];
 
-/// Programs that search a directory tree with no recursion flag.
-const TREE_SEARCH_PROGRAMS: &[&str] = &["rg", "ag", "ack"];
-
 /// Programs that search a tree only under a recursion flag.
 const GREP_PROGRAMS: &[&str] = &["grep", "egrep", "fgrep"];
 
