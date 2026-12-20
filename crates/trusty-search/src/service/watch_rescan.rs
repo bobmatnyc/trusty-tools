@@ -212,7 +212,9 @@ pub enum RescanError {
 /// `rescan_reconcile_skips_files_whose_content_did_not_change`,
 /// `rescan_reconcile_keys_files_under_a_symlinked_root_alias`;
 /// #12315 by `a_rescan_records_the_committed_window_ids` and
-/// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`.
+/// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`;
+/// #13896 by
+/// `a_failed_redb_batch_write_fails_the_rescan_and_the_next_one_indexes_the_file`.
 pub async fn reconcile_after_rescan(
     index_id: &IndexId,
     canonical_root: &Path,
@@ -435,10 +437,13 @@ pub(crate) async fn reconcile_with_policy(
         };
         let (added, committed) = {
             let idx = indexer.read().await;
-            let added = idx
-                .index_files_batch_no_rebuild(&payload)
-                .await
-                .map_err(index_err)?;
+            let added = match idx.index_files_batch_no_rebuild(&payload).await {
+                Ok(added) => added,
+                Err(source) => {
+                    track_landed(index_id, &idx, indexed_files, recorded).await;
+                    return Err(index_err(source));
+                }
+            };
             // #12315: the ids the batch committed (windows), not the parse.
             let mut committed = Vec::with_capacity(recorded.len());
             for (key, rel) in recorded {
@@ -503,6 +508,32 @@ pub(crate) async fn reconcile_with_policy(
     }
 
     Ok(stats)
+}
+
+/// Track the chunks a failed batch left behind.
+///
+/// Why (#13896): a batch redb refused stays in memory. Untracked, a file
+/// deleted before the retry is never swept, and the shutdown flush would write
+/// its chunks to redb.
+/// What: records each file's current chunk ids, as `handle_modified` does for
+/// a failed write. A file with none, or whose ids cannot be read, keeps the
+/// entry it had.
+/// Test: `a_file_deleted_after_a_failed_batch_write_leaves_no_chunk`.
+async fn track_landed(
+    index_id: &IndexId,
+    idx: &CodeIndexer,
+    indexed_files: &IndexedFiles,
+    files: Vec<(PathBuf, String)>,
+) {
+    for (key, rel) in files {
+        match idx.file_chunk_ids(&rel).await {
+            Ok(ids) if !ids.is_empty() => indexed_files.record(key, ids).await,
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(index_id = %index_id, file = %rel, %err, "rescan reconcile: could not read the chunks a failed batch left (#13896)");
+            }
+        }
+    }
 }
 
 /// Populate an empty content-hash cache from the index's durable corpus (#6570).

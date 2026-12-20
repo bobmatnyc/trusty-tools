@@ -27,8 +27,10 @@ impl CodeIndexer {
     /// Why: the watcher's dropped-event rescan commits here; see the module doc.
     /// What: superseded ids are removed after the embed, so a failed embed
     /// leaves the old rows, and before the commit, as in `index_file`. A
-    /// failed redb delete fails the batch with the old ids still held.
-    /// Test: `a_batch_write_after_an_unsplit_commit_leaves_only_the_windows`,
+    /// failed redb delete fails the batch with the old ids still held. A failed
+    /// redb write fails it too (#13896), with the new chunks left in memory:
+    /// the caller records no hash and sends the files again.
+    /// Test: `a_redb_write_logged_as_a_warning_does_not_stamp`, `a_batch_write_after_an_unsplit_commit_leaves_only_the_windows`,
     /// `a_line_shift_through_the_batch_writer_leaves_no_old_span_id`,
     /// `a_chunk_the_tokenizer_cannot_split_keeps_its_parent_id`.
     pub(super) async fn index_files_batch_inner(
@@ -64,9 +66,18 @@ impl CodeIndexer {
         let timings = self
             .commit_parsed_batch(parsed, defer_graph_rebuild)
             .await?;
+        // #13896: the chunks are in memory only; `Ok` let the rescan record
+        // hashes over them.
+        if timings.corpus_write_failed {
+            anyhow::bail!(
+                "index '{}': the redb corpus write failed; the batch of {} file(s) is not durable",
+                self.index_id,
+                files.len()
+            );
+        }
         // #9230: the watcher rescan commits here; stamp what reached redb.
         // #12315: a delete of superseded rows is a durable commit too.
-        if (timings.chunks > 0 || !superseded.is_empty()) && !timings.corpus_write_failed {
+        if timings.chunks > 0 || !superseded.is_empty() {
             self.record_incremental_commit("index_files_batch").await;
         }
         Ok(timings.chunks)
