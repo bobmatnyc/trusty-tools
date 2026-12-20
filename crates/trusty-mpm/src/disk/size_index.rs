@@ -754,6 +754,7 @@ impl DirSizeIndex {
     }
 
     /// Fold `dir`'s subtree into its own node and drop every node below it.
+    // #13915: seal complete small subtrees so the index stays memory-bounded.
     fn seal(&mut self, dir: &Path, entry: Folded) {
         let Ok(sealed_dirs) = u32::try_from(entry.dirs) else {
             return;
@@ -772,6 +773,7 @@ impl DirSizeIndex {
 
     /// Drop the subtrees of `previous` children that `dir`'s node no longer
     /// lists.
+    // #13915: prune orphaned subtrees so deleted trees never linger in the index.
     fn prune_dropped_children(&mut self, dir: &Path, previous: Vec<PathBuf>) {
         if previous.is_empty() {
             return;
