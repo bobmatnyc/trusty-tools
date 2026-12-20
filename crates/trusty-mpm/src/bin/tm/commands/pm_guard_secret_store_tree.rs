@@ -9,53 +9,56 @@
 //! (`cat ~/.trusty-tools/*.toml`) reached it the same way, because the name
 //! rule reads a glob carrying no family's literal core as an ordinary search.
 //! What: [`evaluate_credential_store_tree_read`] knows where each credential
-//! store sits under the home directory ([`CREDENTIAL_STORES`]) and refuses:
-//! a `Grep` tool call, or a recursive `grep`/`rg`/`ag`/`ack`, whose search root
-//! is a store's directory or one above it (the home, `/`); and any Bash word
-//! that is a glob able to expand onto a store's path. A `Grep` glob or type, or
-//! a `--include`/`-g`/`-t` filter, that cannot select the store's file name
-//! lifts the refusal; so does a listing verb (`ls`, `stat`, `du`, `echo`)
-//! taking the glob. A search below the store's directory
+//! store sits under the home directory (`paths::CREDENTIAL_STORES`) and
+//! refuses: a `Grep` tool call, a recursive `grep` (any variant), `rg`, `ag`,
+//! `ack` or `git grep --no-index`, or a `find` with an exec action, whose root
+//! is a store's directory or one above it (the home, `/`), as a literal or a
+//! glob that can expand onto one; a word reaching a store piped into `xargs`;
+//! and any Bash word that is a glob able to expand onto a store's path. A
+//! `Grep` glob or type, or a `--include`/`-g`/`-t` filter, that cannot select
+//! the store's file name lifts the refusal; so does a listing verb (`ls`,
+//! `stat`, `du`, `echo`) taking the glob. A search below the store's directory
 //! (`~/.trusty-tools/trusty-mpm/`) is ordinary work and allows. Paths resolve
-//! lexically: `~`, `$HOME` and `${HOME}` from the home, a relative path from
-//! the hook's directory as moved by an earlier `cd` segment.
+//! lexically and compare ASCII-case-insensitively: `~`, `~name`, `$HOME` and
+//! `${HOME}` from the home, a relative path from the hook's directory as moved
+//! by an earlier `cd` segment. A root the guard cannot resolve (a command
+//! substitution, a relative path after a `cd` it lost) refuses.
 //! Test: `refuses_a_search_rooted_at_or_above_a_store_13599`,
 //! `refuses_a_glob_that_can_expand_onto_a_store_13599`,
+//! `refuses_find_exec_and_xargs_fed_store_paths_13599`,
 //! `allows_ordinary_work_near_a_store_13599`, and end to end in
 //! `tests/tm_hook_pm_guard_credential_store_13599.rs`.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value;
-use trusty_common::install_paths::TOOLS_DIR_NAME;
-use trusty_mpm::daemon::managed_routes::inproject::untracked_sync::glob_match;
 
 use crate::commands::hook_rewrite::strip_wrapper_prefix;
-use crate::commands::pm_guard_bash::{expand_brace_alternatives, split_shell_segments, tokenize};
+use crate::commands::pm_guard_bash::{split_shell_segments, split_shell_segments_raw, tokenize};
 use crate::commands::pm_guard_secret_read::{
     NESTED_COMMAND_MARKERS, command_basename, pattern_argument_index,
 };
 
-/// Each credential store a fixed home-relative directory holds: the directory
-/// and the store's file name.
-///
-/// Why: a directory search reaches a store only through where it sits, so the
-/// rule needs the place, not only the name `pm_guard_bash::secret_file_copy`'s
-/// name class already carries. `~/.trusty-tools/credentials.toml` is the
-/// `trusty-common` file key store (#2401); `~/.aws/credentials` is the AWS
-/// CLI's. A file at the home's top level (`~/.netrc`) is covered by the home
-/// itself being a search root above every entry here.
-/// Test: `refuses_a_search_rooted_at_or_above_a_store_13599`.
-const CREDENTIAL_STORES: &[(&str, &str)] = &[
-    (TOOLS_DIR_NAME, "credentials.toml"),
-    (".aws", "credentials"),
-];
+// #13599: split out to hold the SLOC cap.
+#[path = "pm_guard_secret_store_paths.rs"]
+mod paths;
+#[path = "pm_guard_secret_store_search.rs"]
+mod search;
 
-/// Programs that search a tree only under a recursion flag.
-const GREP_PROGRAMS: &[&str] = &["grep", "egrep", "fgrep"];
+use paths::{Cwd, Reach, normalize, resolve, root_reach, store_file_matching, store_under};
+use search::{
+    GIT_GREP, SearchArgs, filters_rule_out_a_store, git_grep_no_index, glob_can_name_a_store,
+    parse_search,
+};
 
 /// Programs that print a glob's names, never the bytes behind them.
 const LISTING_VERBS: &[&str] = &["ls", "stat", "du", "rm", "test", "[", "echo"];
+
+/// Shells whose `-c` string is a command line with pipes of its own.
+const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
+
+/// `find` actions that run a program on each file found.
+const FIND_ACTIONS: &[&str] = &["-exec", "-execdir", "-ok", "-okdir"];
 
 /// Classify a tool call that reaches a credential store through a directory:
 /// `Some(reason)` denies, `None` allows.
@@ -115,476 +118,294 @@ fn grep_tool_reaches_a_store(
     (!filtered_out).then(|| deny_reason(word, &store, home, "the `Grep` tool"))
 }
 
-/// A Bash command whose segment searches a tree holding a store, or names a
-/// glob that can expand onto one.
-///
-/// What: walks [`split_shell_segments`] in order, carrying the working
-/// directory a `cd` or `pushd` segment moves to. A segment the lexer cannot
-/// read is skipped: the guard's #6660 rule has already refused it.
+/// A Bash command whose pipeline feeds a store path to `xargs`, or whose
+/// segment searches a tree holding a store or names a glob that can expand
+/// onto one.
 fn bash_reaches_a_store(command: &str, home: &Path, cwd: Option<&Path>) -> Option<String> {
-    let mut cwd = cwd.map(Path::to_path_buf);
+    let cwd = Cwd::new(cwd);
+    pipeline_reason(command, home, &cwd).or_else(|| segments_reason(command, home, cwd))
+}
+
+/// Each segment of `command` in order, carrying the directory a `cd`,
+/// `pushd` or `popd` segment moves to.
+///
+/// What: walks [`split_shell_segments`]. A segment the lexer cannot read goes
+/// to [`unparsable_reason`] (#13599: the #6660 rule binds the PM only).
+fn segments_reason(command: &str, home: &Path, mut cwd: Cwd) -> Option<String> {
     for segment in split_shell_segments(command) {
-        let Ok(argv) = tokenize(&segment) else {
+        let argv = match tokenize(&segment) {
+            Ok(argv) => argv,
+            Err(_) => match unparsable_reason(&segment, home, &cwd) {
+                Some(reason) => return Some(reason),
+                None => continue,
+            },
+        };
+        let Some(start) = strip_wrapper_prefix(&argv).filter(|i| *i < argv.len()) else {
             continue;
         };
-        let Some((start, word)) = strip_wrapper_prefix(&argv).and_then(|i| Some((i, argv.get(i)?)))
-        else {
-            continue;
-        };
-        let program = command_basename(word);
-        if program == "cd" || program == "pushd" {
+        let program = command_basename(&argv[start]);
+        if matches!(program.as_str(), "cd" | "pushd" | "popd") {
             // #13599: a later segment's relative path resolves from here.
-            let dir = argv[start + 1..]
-                .iter()
-                .find(|a| !a.starts_with('-'))
-                .map_or("~", String::as_str);
-            cwd = resolve(dir, home, cwd.as_deref());
+            cwd.change(&program, &argv[start + 1..], home);
             continue;
         }
-        let nested = NESTED_COMMAND_MARKERS.iter().any(|m| segment.contains(m));
-        // #13599: a search's options are read with their values, so `-g <glob>`
-        // is neither its pattern nor its root.
-        let search = parse_search(&program, &argv, start);
-        let not_paths: Vec<usize> = match &search {
-            Some(_) if nested => Vec::new(),
-            Some(args) => args.not_paths.clone(),
-            None => pattern_argument_index(&segment, &argv)
-                .into_iter()
-                .collect(),
-        };
-        let operands: Vec<&str> = argv
-            .iter()
-            .enumerate()
-            .skip(start + 1)
-            .filter(|(i, _)| !not_paths.contains(i))
-            .map(|(_, a)| a.as_str())
-            .collect();
-        let lists = LISTING_VERBS.contains(&program.as_str()) && !nested;
-        if !lists && let Some(reason) = glob_operand_reason(&operands, home, cwd.as_deref()) {
-            return Some(reason);
-        }
-        if let Some(args) = &search
-            && let Some(reason) = search_reason(&program, args, home, cwd.as_deref())
-        {
+        if let Some(reason) = segment_reason(&segment, &argv, start, &program, home, &cwd) {
             return Some(reason);
         }
     }
     None
 }
 
+/// One lexed segment: a shell's `-c` pipeline, a `find` exec, a glob operand,
+/// or a recursive search.
+fn segment_reason(
+    segment: &str,
+    argv: &[String],
+    start: usize,
+    program: &str,
+    home: &Path,
+    cwd: &Cwd,
+) -> Option<String> {
+    // #13599: a shell's `-c` string carries pipes the splitter left quoted.
+    if let Some(reason) =
+        shell_command_string(argv, start, program).and_then(|c| pipeline_reason(c, home, cwd))
+    {
+        return Some(reason);
+    }
+    if program == "find"
+        && let Some(reason) = find_reason(argv, start, home, cwd)
+    {
+        return Some(reason);
+    }
+    let nested = NESTED_COMMAND_MARKERS.iter().any(|m| segment.contains(m));
+    // #13599: a search's options are read with their values, so `-g <glob>`
+    // is neither its pattern nor its root.
+    let (label, search, search_cwd) = search_of(program, argv, start, home, cwd);
+    let not_paths: Vec<usize> = match &search {
+        Some(_) if nested => Vec::new(),
+        Some(args) => args.not_paths.clone(),
+        None => pattern_argument_index(segment, argv).into_iter().collect(),
+    };
+    let operands: Vec<&str> = argv
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .filter(|(i, _)| !not_paths.contains(i))
+        .map(|(_, a)| a.as_str())
+        .collect();
+    let lists = LISTING_VERBS.contains(&program) && !nested;
+    if !lists && let Some(reason) = glob_operand_reason(&operands, home, cwd) {
+        return Some(reason);
+    }
+    search_reason(label, &search?, home, &search_cwd)
+}
+
+/// The search a segment runs, its label, and the directory it runs in: a
+/// `git grep --no-index` after each `-C` (#13599), else the program itself.
+fn search_of<'a>(
+    program: &'a str,
+    argv: &'a [String],
+    start: usize,
+    home: &Path,
+    cwd: &Cwd,
+) -> (&'a str, Option<SearchArgs<'a>>, Cwd) {
+    let mut search_cwd = cwd.clone();
+    if program == "git"
+        && let Some((at, dirs)) = git_grep_no_index(argv, start)
+    {
+        for dir in dirs {
+            search_cwd.change("cd", std::slice::from_ref(dir), home);
+        }
+        return (GIT_GREP, parse_search(GIT_GREP, argv, at), search_cwd);
+    }
+    (program, parse_search(program, argv, start), search_cwd)
+}
+
+/// The command string a `sh -c`/`bash -lc` segment runs.
+fn shell_command_string<'a>(argv: &'a [String], start: usize, program: &str) -> Option<&'a str> {
+    if !SHELLS.contains(&program) {
+        return None;
+    }
+    let at = argv[start + 1..]
+        .iter()
+        .position(|a| a.starts_with('-') && !a.starts_with("--") && a[1..].contains('c'))?;
+    argv.get(start + 2 + at).map(String::as_str)
+}
+
 /// The first operand that is a glob able to expand onto a store's path.
 ///
-/// What: the word is resolved, then each brace reading of it is matched
-/// component by component; a brace shape the expander cannot read has its
-/// outermost group widened to `*`, failing toward a match.
-fn glob_operand_reason(operands: &[&str], home: &Path, cwd: Option<&Path>) -> Option<String> {
+/// What: the word is resolved, then [`store_file_matching`] matches each brace
+/// reading of it component by component.
+fn glob_operand_reason(operands: &[&str], home: &Path, cwd: &Cwd) -> Option<String> {
     operands.iter().find_map(|word| {
         if !word.contains(['*', '?', '[', '{']) {
             return None;
         }
-        let path = resolve(word, home, cwd)?.to_string_lossy().into_owned();
-        let readings =
-            expand_brace_alternatives(&path).unwrap_or_else(|| vec![widen_braces(&path)]);
-        let reaches = |store: &PathBuf| {
-            readings.iter().any(|reading| {
-                path_glob_matches(&components(Path::new(reading)), &components(store))
-            })
-        };
-        CREDENTIAL_STORES
-            .iter()
-            .map(|(dir, file)| home.join(dir).join(file))
-            .find(reaches)
+        let path = resolve(word, home, cwd.path.as_deref())?;
+        store_file_matching(&path.to_string_lossy(), home)
             .map(|store| deny_reason(word, &store, home, "a glob"))
     })
 }
 
-/// `word` with the span from its first `{` to its last `}` replaced by `*`.
-fn widen_braces(word: &str) -> String {
-    match (word.find('{'), word.rfind('}')) {
-        (Some(open), Some(close)) if open < close => {
-            format!("{}*{}", &word[..open], &word[close + 1..])
-        }
-        _ => word.to_string(),
-    }
-}
-
-/// One search command's arguments, read option by option (#13599).
-///
-/// Why: a first-non-flag reading took the value of `-g '!*.md'` for the
-/// pattern and the pattern for a filter glob, so the store root was ruled out
-/// by a "glob" that was really the search pattern.
-/// What: built by [`parse_search`].
-/// Test: `refuses_a_search_rooted_at_or_above_a_store_13599`,
-/// `allows_ordinary_work_near_a_store_13599`.
-struct SearchArgs<'a> {
-    /// The search recurses: `rg`/`ag`/`ack` always, `grep` under a flag.
-    recursive: bool,
-    /// The operands after the pattern; empty means the working directory.
-    roots: Vec<&'a str>,
-    /// `argv` indices that are a pattern or a filter value, never a path.
-    not_paths: Vec<usize>,
-    /// `--include`, `-g`/`--glob`/`--iglob` values.
-    globs: Vec<&'a str>,
-    /// `-t`/`--type` values.
-    types: Vec<&'a str>,
-}
-
-/// The short flags, then the long flags, that take a value, per search program.
-///
-/// What: only flags whose value is required are listed. A missing entry fails
-/// closed: its value reads as the pattern, which leaves the real root a root.
-/// An optional-value flag (`ag -C`, `ack -C`) is left out for that reason.
-fn value_flags(program: &str) -> Option<(&'static str, &'static [&'static str])> {
-    const GREP: &[&str] = &[
-        "regexp",
-        "file",
-        "max-count",
-        "after-context",
-        "before-context",
-        "context",
-        "include",
-        "exclude",
-        "exclude-dir",
-        "exclude-from",
-        "label",
-        "binary-files",
-        "group-separator",
-        "directories",
-        "devices",
-    ];
-    const RG: &[&str] = &[
-        "regexp",
-        "file",
-        "glob",
-        "iglob",
-        "type",
-        "type-not",
-        "type-add",
-        "type-clear",
-        "max-count",
-        "after-context",
-        "before-context",
-        "context",
-        "max-columns",
-        "max-depth",
-        "maxdepth",
-        "encoding",
-        "threads",
-        "replace",
-        "pre",
-        "pre-glob",
-        "ignore-file",
-        "sort",
-        "sortr",
-        "path-separator",
-        "context-separator",
-        "field-context-separator",
-        "field-match-separator",
-        "color",
-        "colors",
-        "max-filesize",
-        "dfa-size-limit",
-        "regex-size-limit",
-        "engine",
-        "hostname-bin",
-        "hyperlink-format",
-        "generate",
-    ];
-    const AG: &[&str] = &[
-        "max-count",
-        "file-search-regex",
-        "ignore",
-        "ignore-dir",
-        "depth",
-        "pager",
-        "path-to-ignore",
-        "workers",
-    ];
-    const ACK: &[&str] = &[
-        "after-context",
-        "before-context",
-        "max-count",
-        "type",
-        "ignore-dir",
-        "noignore-dir",
-        "ignore-file",
-        "match",
-        "output",
-        "pager",
-        "type-add",
-        "type-set",
-        "type-del",
-        "range-start",
-        "range-end",
-    ];
-    match program {
-        p if GREP_PROGRAMS.contains(&p) => Some(("efmABCdD", GREP)),
-        "rg" => Some(("efgtTmABCMdEjr", RG)),
-        "ag" => Some(("mGgp", AG)),
-        "ack" => Some(("ABmg", ACK)),
-        _ => None,
-    }
-}
-
-/// `argv` read as a `grep`/`rg`/`ag`/`ack` command starting at `start`, or
-/// `None` for any other program.
-///
-/// What: walks the words after the program. A short cluster (`-rn`, `-A3`)
-/// ends at its first value-taking letter, whose value is the cluster's rest or
-/// the next word; a long flag takes `--name=value` or, when listed in
-/// [`value_flags`], the next word. `--` ends the options. With no `-e`, `-f`,
-/// `--regexp`, `--file` (or `ag`/`ack` `-g`), the first operand is the pattern
-/// and the rest are roots.
-/// Test: `refuses_a_search_rooted_at_or_above_a_store_13599`.
-fn parse_search<'a>(program: &str, argv: &'a [String], start: usize) -> Option<SearchArgs<'a>> {
-    let (short_values, long_values) = value_flags(program)?;
-    let grep = GREP_PROGRAMS.contains(&program);
-    let mut args = SearchArgs {
-        recursive: !grep,
-        roots: Vec::new(),
-        not_paths: Vec::new(),
-        globs: Vec::new(),
-        types: Vec::new(),
-    };
-    let mut operands = Vec::new();
-    let mut own_pattern = false;
-    let mut options_ended = false;
-    let mut i = start + 1;
-    while let Some(word) = argv.get(i).map(String::as_str) {
-        if options_ended || word == "-" || !word.starts_with('-') {
-            operands.push(i);
-        } else if word == "--" {
-            options_ended = true;
-        } else {
-            let (flag, value) = if let Some(long) = word.strip_prefix("--") {
-                match long.split_once('=') {
-                    Some((name, v)) => (format!("--{name}"), Some((v, None))),
-                    None if long_values.contains(&long) => {
-                        i += 1;
-                        (word.to_string(), argv.get(i).map(|v| (v.as_str(), Some(i))))
-                    }
-                    None => (word.to_string(), None),
-                }
-            } else {
-                let cluster = &word[1..];
-                args.recursive |= grep
-                    && cluster
-                        .chars()
-                        .take_while(|c| !short_values.contains(*c))
-                        .any(|c| c == 'r' || c == 'R');
-                match cluster
-                    .char_indices()
-                    .find(|(_, c)| short_values.contains(*c))
-                {
-                    Some((at, c)) if at + c.len_utf8() < cluster.len() => {
-                        (format!("-{c}"), Some((&cluster[at + c.len_utf8()..], None)))
-                    }
-                    Some((_, c)) => {
-                        i += 1;
-                        (format!("-{c}"), argv.get(i).map(|v| (v.as_str(), Some(i))))
-                    }
-                    None => (word.to_string(), None),
-                }
-            };
-            args.recursive |=
-                grep && matches!(flag.as_str(), "--recursive" | "--dereference-recursive");
-            if let Some((value, at)) = value {
-                let not_path = match flag.as_str() {
-                    "-e" | "--regexp" => {
-                        own_pattern = true;
-                        true
-                    }
-                    "-f" | "--file" => {
-                        own_pattern = true;
-                        false
-                    }
-                    "-g" if !grep && program != "rg" => {
-                        own_pattern = true;
-                        true
-                    }
-                    "-g" | "--glob" | "--iglob" | "--include" => {
-                        args.globs.push(value);
-                        true
-                    }
-                    "-t" | "--type" => {
-                        args.types.push(value);
-                        true
-                    }
-                    "-d" | "--directories" => {
-                        args.recursive |= grep && value == "recurse";
-                        false
-                    }
-                    _ => false,
-                };
-                if not_path {
-                    args.not_paths.extend(at);
-                }
-            }
-        }
-        i += 1;
-    }
-    let mut operands = operands.into_iter();
-    if !own_pattern {
-        args.not_paths.extend(operands.next());
-    }
-    args.roots = operands.map(|at| argv[at].as_str()).collect();
-    Some(args)
-}
-
-/// A recursive search whose root is at or above a store, unless its
-/// `--include`, `-g` or `-t` filters rule the store's file out.
+/// A recursive search whose root reaches a store, unless its `--include`,
+/// `-g` or `-t` filters rule the store's file out.
 ///
 /// What: the roots are [`SearchArgs::roots`], or the working directory when
-/// there are none.
-fn search_reason(
-    program: &str,
-    args: &SearchArgs<'_>,
-    home: &Path,
-    cwd: Option<&Path>,
-) -> Option<String> {
+/// there are none; each goes to [`root_reach`].
+fn search_reason(label: &str, args: &SearchArgs<'_>, home: &Path, cwd: &Cwd) -> Option<String> {
     if !args.recursive || filters_rule_out_a_store(args) {
         return None;
     }
-    let roots = if args.roots.is_empty() {
+    let how = format!("a recursive `{label}`");
+    roots_or_cwd(&args.roots).into_iter().find_map(|word| {
+        root_reach(word, home, cwd).map(|reach| reach_reason(word, &reach, home, &how))
+    })
+}
+
+/// A `find` with an exec action whose start path reaches a store (#13599).
+fn find_reason(argv: &[String], start: usize, home: &Path, cwd: &Cwd) -> Option<String> {
+    if !argv[start + 1..]
+        .iter()
+        .any(|w| FIND_ACTIONS.contains(&w.as_str()))
+    {
+        return None;
+    }
+    let how = "a `find` with an exec action";
+    find_roots(argv, start).into_iter().find_map(|word| {
+        root_reach(word, home, cwd).map(|reach| reach_reason(word, &reach, home, how))
+    })
+}
+
+/// A `find`'s start paths: after its leading options (`-H`, `-L`, `-P`, BSD
+/// `-E`/`-X`/`-d`/`-s`/`-x`, `-D` with its value, `-O<n>`, and BSD `-f
+/// <path>`), the words before the first expression word. None means `.`.
+fn find_roots(argv: &[String], start: usize) -> Vec<&str> {
+    let mut roots = Vec::new();
+    let mut i = start + 1;
+    while let Some(word) = argv.get(i).map(String::as_str) {
+        match word {
+            "-H" | "-L" | "-P" | "-E" | "-X" | "-d" | "-s" | "-x" => {}
+            "-D" => i += 1,
+            "-f" => {
+                roots.extend(argv.get(i + 1).map(String::as_str));
+                i += 1;
+            }
+            w if w.starts_with("-O") => {}
+            _ => break,
+        }
+        i += 1;
+    }
+    let rest = argv.get(i..).unwrap_or_default();
+    roots.extend(
+        rest.iter()
+            .map(String::as_str)
+            .take_while(|w| !w.starts_with('-') && !matches!(*w, "(" | ")" | "!")),
+    );
+    roots_or_cwd(&roots)
+}
+
+/// `roots`, or the working directory when there are none.
+fn roots_or_cwd<'a>(roots: &[&'a str]) -> Vec<&'a str> {
+    if roots.is_empty() {
         vec!["."]
     } else {
-        args.roots.clone()
-    };
-    roots.into_iter().find_map(|word| {
-        let store = store_under(&resolve(word, home, cwd)?, home)?;
-        let how = format!("a recursive `{program}`");
-        Some(deny_reason(word, &store, home, &how))
-    })
+        roots.to_vec()
+    }
 }
 
-/// Whether the search's include filters can select no store's file.
+/// A pipeline in `command` that feeds a word reaching a store into `xargs`,
+/// which runs a program on it (#13599).
 ///
-/// What: the include globs that are not `!` exclusions; with any present,
-/// every one must fail [`glob_can_name_a_store`]. With none, `-t`/`--type`
-/// values that are all something other than `toml` rule the stores out.
-fn filters_rule_out_a_store(args: &SearchArgs<'_>) -> bool {
-    let globs: Vec<&str> = args
-        .globs
+/// What: walks the top-level segments, carrying `cd`. A stage's reaching word
+/// is a `find` or search root ([`root_reach`]), or any other non-option word
+/// at or above a store ([`store_under`]); a later stage of the same pipeline
+/// run by `xargs` refuses.
+fn pipeline_reason(command: &str, home: &Path, cwd: &Cwd) -> Option<String> {
+    let raws = split_shell_segments_raw(command);
+    let offset = |raw: &str| raw.as_ptr() as usize - command.as_ptr() as usize;
+    let words: Vec<Vec<String>> = raws
         .iter()
-        .copied()
-        .filter(|g| !g.starts_with('!'))
+        .map(|raw| tokenize(raw.trim()).unwrap_or_default())
         .collect();
-    if !globs.is_empty() {
-        return globs.iter().all(|g| !glob_can_name_a_store(g));
-    }
-    !args.types.is_empty() && args.types.iter().all(|t| *t != "toml")
-}
-
-/// Whether a search glob can select a store's file by its name.
-///
-/// What: an exclusion (`!…`) selects everything else, so it can. Otherwise
-/// each brace reading's last component is matched against each store's file
-/// name; a brace shape the expander cannot read fails closed.
-fn glob_can_name_a_store(glob: &str) -> bool {
-    if glob.starts_with('!') {
-        return true;
-    }
-    let Some(readings) = expand_brace_alternatives(glob) else {
-        return true;
-    };
-    readings.iter().any(|reading| {
-        let last = reading.rsplit('/').next().unwrap_or(reading.as_str());
-        CREDENTIAL_STORES
+    let mut cwd = cwd.clone();
+    let mut fed: Option<(&str, Reach)> = None;
+    for (k, argv) in words.iter().enumerate() {
+        let piped = k > 0 && {
+            let end = offset(raws[k - 1]) + raws[k - 1].len();
+            command.get(end..offset(raws[k])).map(str::trim) == Some("|")
+        };
+        if !piped {
+            fed = None;
+        }
+        let start = strip_wrapper_prefix(argv).filter(|i| *i < argv.len());
+        // `xargs` is its own program word, or a wrapper's.
+        let runs_xargs = argv[..start.map_or(argv.len(), |s| s + 1)]
             .iter()
-            .any(|(_, file)| last == "**" || component_matches(last, file))
-    })
+            .any(|w| command_basename(w) == "xargs");
+        if piped
+            && runs_xargs
+            && let Some((word, reach)) = &fed
+        {
+            return Some(reach_reason(word, reach, home, "a pipe into `xargs`"));
+        }
+        let Some(start) = start else {
+            continue;
+        };
+        let program = command_basename(&argv[start]);
+        if matches!(program.as_str(), "cd" | "pushd" | "popd") {
+            cwd.change(&program, &argv[start + 1..], home);
+        } else if fed.is_none() {
+            fed = stage_reach(&program, argv, start, home, &cwd);
+        }
+    }
+    None
 }
 
-/// The store at or below `root`, when `root` is a store's directory or above it.
-fn store_under(root: &Path, home: &Path) -> Option<PathBuf> {
-    CREDENTIAL_STORES
-        .iter()
-        .find(|(dir, _)| home.join(dir).starts_with(root))
-        .map(|(dir, file)| home.join(dir).join(file))
-}
-
-/// `word` as an absolute, lexically normalized path.
-///
-/// What: `~`, `$HOME` and `${HOME}` (alone or before `/`) resolve from `home`;
-/// an absolute word stands; any other `~…` or `$…` word is unknown and yields
-/// `None`; a relative word joins `cwd`, and yields `None` without one.
-fn resolve(word: &str, home: &Path, cwd: Option<&Path>) -> Option<PathBuf> {
-    let from_home = ["~", "$HOME", "${HOME}"].iter().find_map(|prefix| {
-        let rest = word.strip_prefix(prefix)?;
-        (rest.is_empty() || rest.starts_with('/')).then(|| rest.trim_start_matches('/'))
-    });
-    let joined = match from_home {
-        Some(rest) => home.join(rest),
-        None if word.starts_with('/') => PathBuf::from(word),
-        None if word.starts_with(['~', '$']) => return None,
-        None => cwd?.join(word),
+/// The first word of one pipeline stage that reaches a store.
+fn stage_reach<'a>(
+    program: &str,
+    argv: &'a [String],
+    start: usize,
+    home: &Path,
+    cwd: &Cwd,
+) -> Option<(&'a str, Reach)> {
+    let roots = if program == "find" {
+        find_roots(argv, start)
+    } else if let Some(args) = parse_search(program, argv, start) {
+        roots_or_cwd(&args.roots)
+    } else {
+        return argv[start + 1..]
+            .iter()
+            .filter(|w| !w.starts_with('-'))
+            .find_map(|w| {
+                let store = store_under(&resolve(w, home, cwd.path.as_deref())?, home)?;
+                Some((w.as_str(), Reach::Store(store)))
+            });
     };
-    Some(normalize(&joined))
+    roots
+        .into_iter()
+        .find_map(|w| root_reach(w, home, cwd).map(|reach| (w, reach)))
 }
 
-/// `path` with `.` dropped and `..` applied, without touching the filesystem.
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
+/// A segment the lexer cannot read, read on whitespace with quotes dropped:
+/// refused when a word reaches a store, as a root or as a glob, or when an
+/// earlier `cd` moved to or above a store (#13599).
+fn unparsable_reason(segment: &str, home: &Path, cwd: &Cwd) -> Option<String> {
+    let how = "a command this guard cannot parse";
+    if cwd.moved
+        && let Some(store) = cwd.path.as_deref().and_then(|dir| store_under(dir, home))
+    {
+        return Some(deny_reason(".", &store, home, how));
     }
-    out
-}
-
-/// The normal components of an absolute path, as strings.
-fn components(path: &Path) -> Vec<String> {
-    path.components()
-        .filter_map(|c| match c {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
+    segment
+        .split_whitespace()
+        .map(|w| w.trim_matches(['\'', '"']))
+        .find_map(|word| {
+            let path = resolve(word, home, cwd.path.as_deref())?;
+            let store = store_under(&path, home)
+                .or_else(|| store_file_matching(&path.to_string_lossy(), home))?;
+            Some(deny_reason(word, &store, home, how))
         })
-        .collect()
-}
-
-/// Whether the glob components `pattern` can match the path components `path`.
-///
-/// What: a `**` component matches any number of components; any other matches
-/// exactly one through [`component_matches`].
-fn path_glob_matches(pattern: &[String], path: &[String]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((first, rest)) if first == "**" => {
-            (0..=path.len()).any(|skip| path_glob_matches(rest, &path[skip..]))
-        }
-        Some((first, rest)) => path.split_first().is_some_and(|(name, tail)| {
-            component_matches(first, name) && path_glob_matches(rest, tail)
-        }),
-    }
-}
-
-/// Whether one glob component can match `name`, failing toward a match.
-///
-/// What: `?` and a bracket class each widen to `*`, which reads more names
-/// than the shell would, never fewer; then the shared `*` matcher decides.
-fn component_matches(glob: &str, name: &str) -> bool {
-    let mut widened = String::with_capacity(glob.len());
-    let mut chars = glob.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '?' => widened.push('*'),
-            '[' => {
-                widened.push('*');
-                for skipped in chars.by_ref() {
-                    if skipped == ']' {
-                        break;
-                    }
-                }
-            }
-            other => widened.push(other),
-        }
-    }
-    glob_match(&widened, name)
 }
 
 /// A non-empty string field of a tool-input object.
@@ -593,6 +414,19 @@ fn string_field<'a>(tool_input: Option<&'a Value>, key: &str) -> Option<&'a str>
         .and_then(|v| v.get(key))
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
+}
+
+/// The refusal for a root's [`Reach`].
+fn reach_reason(word: &str, reach: &Reach, home: &Path, how: &str) -> String {
+    match reach {
+        Reach::Store(store) => deny_reason(word, store, home, how),
+        Reach::Unresolved(why) => format!(
+            "`{word}` in {how} is {why}, so this guard cannot rule out a credential store \
+             under it (issue #13599): a credential file is never read by searching a directory \
+             that holds it. Give the root as a literal path below the store's directory, or \
+             one that holds no credential file."
+        ),
+    }
 }
 
 /// The refusal: what reached which store, and the way through. Names the

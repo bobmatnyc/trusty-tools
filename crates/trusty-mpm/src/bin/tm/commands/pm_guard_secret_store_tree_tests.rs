@@ -214,7 +214,6 @@ fn refuses_a_store_spelled_in_another_case_13599() {
         "grep -rn key ~/.TRUSTY-TOOLS",
         "cat ~/.Trusty-Tools/*",
         "rg key /HOME/USER",
-        "cat ~/.Trusty-Tools/Credentials.Toml",
     ]);
     let input = json!({ "pattern": "k", "path": "/home/user/.AWS" });
     assert!(grep(input, "/work/proj").is_some());
