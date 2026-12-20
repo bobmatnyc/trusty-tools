@@ -136,8 +136,8 @@ async fn a_file_deleted_after_a_failed_batch_write_leaves_no_chunk() {
     assert_eq!(fx.indexer.read().await.chunk_count(), 0);
 }
 
-/// Why: the single-file writer answers `Ok` for the same redb failure, so it
-/// must not record a hash either, or the rescan skips the file it missed.
+/// Why: the single-file writer must not record a hash for a write redb
+/// refused, or the rescan skips the file it missed.
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -147,10 +147,36 @@ async fn a_single_file_write_redb_refused_keeps_no_hash_and_the_next_rescan_inde
     set_batch_writes_fail(&fx.corpus, true);
     let outcome = fx.indexer.read().await.index_file("a.rs", OLD).await;
     set_batch_writes_fail(&fx.corpus, false);
-    outcome.expect("a failed redb batch is only logged for one file");
+    // #13905: the refusal is an error; the next test pins it.
+    assert!(outcome.is_err(), "{outcome:?}");
     fx.assert_no_hash();
 
     let pass = fx.rescan().await.expect("rescan");
     assert_eq!(pass.files_reindexed, 1, "{pass:?}");
     assert!(fx.durable_text().contains("{ 1 }"), "the file is durable");
+}
+
+/// #13905: a single-file write redb refused is an error to its caller.
+///
+/// Why: it answered `Ok`, so `POST /index-file` replied `indexed: true` and
+/// the reconcile delta stamped the new HEAD over chunks only memory held.
+/// What: forces the refusal and requires `Err` with no row in redb.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_single_file_write_redb_refused_is_an_error_to_its_caller() {
+    let fx = Fx::new().await;
+    fx.write(OLD);
+    set_batch_writes_fail(&fx.corpus, true);
+    let outcome = fx
+        .indexer
+        .read()
+        .await
+        .index_file_outcome("a.rs", OLD)
+        .await;
+    set_batch_writes_fail(&fx.corpus, false);
+    let err = outcome.expect_err("a write redb refused must not answer Ok");
+    assert!(format!("{err:#}").contains("redb"), "{err:#}");
+    assert_eq!(fx.durable_text(), "", "redb took no row");
+    fx.assert_no_hash();
 }

@@ -287,7 +287,7 @@ async fn quarantine_is_refused_when_a_corpus_was_re_attached_first() {
 ///
 /// The decoy replaces the (empty) entities table with another value type, so
 /// the batch transaction aborts and the chunk rows stay as they are.
-pub(in crate::service) fn set_batch_writes_fail(corpus: &CorpusStore, fail: bool) {
+pub(crate) fn set_batch_writes_fail(corpus: &CorpusStore, fail: bool) {
     const ENTITIES: redb::TableDefinition<'static, &str, &[u8]> =
         redb::TableDefinition::new("entities");
     const DECOY: redb::TableDefinition<'static, &str, u64> = redb::TableDefinition::new("entities");

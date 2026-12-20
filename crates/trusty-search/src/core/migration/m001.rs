@@ -247,6 +247,11 @@ impl Migration for M001PerPubConstRust {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+// #13905: a refused redb batch write fails the pass.
+#[cfg(test)]
+#[path = "m001_13905_tests.rs"]
+mod m001_13905_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
