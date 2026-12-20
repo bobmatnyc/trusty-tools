@@ -359,6 +359,8 @@ fn approve_owned_root(store: &ProtectedStore, config: Option<&Path>) -> anyhow::
 }
 
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod repair_tests;
 #[cfg(test)]
 use repair::check_at_start;
