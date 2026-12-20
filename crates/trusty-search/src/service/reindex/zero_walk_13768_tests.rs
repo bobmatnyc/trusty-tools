@@ -275,3 +275,54 @@ async fn an_incremental_reindex_still_prunes_when_every_file_was_deleted() {
     let after = index.stored().await;
     assert!(after.chunk_ids.is_empty(), "{after:?}");
 }
+
+/// Why: the root lists, but every indexed file sits in a subdirectory that does
+/// not, so the walk finds zero files and each stored path looks deleted.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_over_an_unreadable_subdirectory_prunes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    // Root ignores directory permissions, so the walk would succeed.
+    if nix::unistd::geteuid().is_root() {
+        return;
+    }
+    let id = "ts-13768-subdir";
+    let index = Index::seeded(id).await;
+    let sub = index.root.join("nested");
+    std::fs::create_dir(&sub).expect("create subdirectory");
+    for word in WORDS {
+        let name = format!("{word}.rs");
+        std::fs::rename(index.root.join(&name), sub.join(&name)).expect("move source");
+    }
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    let before = index.stored().await;
+    assert!(before.bm25_hits.iter().all(|n| *n > 0), "setup: {before:?}");
+    let mode = |m| std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(m));
+    mode(0o000).expect("lock the subdirectory");
+
+    let status = index.reindex(false).await;
+    mode(0o755).expect("unlock the subdirectory");
+    assert_eq!(index.stored().await, before, "#13768: chunks were pruned");
+    index.assert_refused(id, status).await;
+}
+
+/// Why: a dangling symlink is a walk error too, but nothing is unreadable: the
+/// deletion is real and the prune must run.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_still_prunes_beside_a_dangling_symlink() {
+    let index = Index::seeded("ts-13768-dangling").await;
+    assert!(index.handle.follow_links, "setup: links are followed");
+    std::os::unix::fs::symlink(index.root.join("alphazero.rs"), index.root.join("link.rs"))
+        .expect("symlink");
+    index.remove_files();
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    let diag = index.handle.walk_diagnostics.read().await.clone();
+    assert!(diag.last_walk_files_skipped > 0, "setup: {diag:?}");
+    let after = index.stored().await;
+    assert!(after.chunk_ids.is_empty(), "{after:?}");
+}
