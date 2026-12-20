@@ -2,10 +2,11 @@
 //!
 //! Why: `super::repair_tests` fakes the daemon, so it cannot show how a real
 //! one answers while it loads, walks or stops at its memory limit.
-//! What: each test starts the `trusty-search` on PATH through
-//! `scripts/sandbox_search_daemon.sh`, in a new directory under `/tmp`, and
-//! dials only the socket in there. No socket can be passed in, so the live
-//! daemon is out of reach.
+//! What: each test starts the `trusty-search` that `TA_13766_SEARCH_BIN` names,
+//! by default the one on PATH, through `scripts/sandbox_search_daemon.sh`, in a
+//! new directory under `/tmp`, and dials only the socket in there. No socket
+//! can be passed in, so the live daemon is out of reach. The launcher wants
+//! `trusty-embedderd` beside that binary.
 //! Run, with a copy of a fastembed cache, since the daemon may write to it:
 //! `TA_13766_MODEL_CACHE=<copy> cargo test -p trusty-assistants --lib --
 //! --ignored --nocapture --test-threads=1 live_a_`.
@@ -14,14 +15,26 @@ use super::load::Registration;
 use super::repair::check_at_start;
 use crate::knowledge::ProtectedStore;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use trusty_common::search_rpc;
 use trusty_search::allowlist::{AllowlistConfig, AllowlistEntry, SensitiveClass};
+use trusty_search::service::rpc::{error, reads};
 
 /// As `super::at_start` polls.
 const EVERY: Duration = Duration::from_secs(5);
+
+/// How long the retries after a memory stop may take: search refuses them for
+/// 300 s, and the rest is for the reindexes.
+const RETRY_LIMIT: Duration = Duration::from_secs(480);
+
+/// Well over the 500 ms search's watcher waits before it reads a changed file.
+const WATCHER: Duration = Duration::from_secs(3);
+
+/// The new text of a changed document.
+const CHANGED: &str = "Changed text of the first note.";
 
 struct Sandbox {
     dir: tempfile::TempDir,
@@ -69,7 +82,11 @@ impl Sandbox {
             .append(true)
             .open(self.root().join("daemon.log"))
             .unwrap();
-        let child = Self::script()
+        let mut script = Self::script();
+        if let Some(bin) = std::env::var_os("TA_13766_SEARCH_BIN") {
+            script.arg("--bin").arg(bin);
+        }
+        let child = script
             .arg("--model-cache")
             .arg(std::env::var_os("TA_13766_MODEL_CACHE").expect("TA_13766_MODEL_CACHE"))
             .arg("--dir")
@@ -111,10 +128,10 @@ impl Sandbox {
         let root = self.root().join("docs").join(name);
         for (tree, count) in [("sources", files), ("notes", notes)] {
             for n in 0..count {
-                let folder = root.join(tree).join(format!("g{}", n / 100));
-                std::fs::create_dir_all(&folder).unwrap();
-                let text = format!("# Item {n}\n\nGenerated text number {n} for a test.\n");
-                std::fs::write(folder.join(format!("item-{n}.md")), text).unwrap();
+                let (path, text) = document(tree, n);
+                let path = root.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, format!("# Item {n}\n\n{text}\n")).unwrap();
             }
         }
         // Files with no text, and the bookkeeping folder a used OKG has.
@@ -186,6 +203,71 @@ impl Sandbox {
         config["include_paths"].clone()
     }
 
+    /// Every chunk of the index, as its file and its text.
+    ///
+    /// What: pages with a cursor, which reads the corpus on disk. The other
+    /// listing and a search read a map in memory, and a discarded reindex
+    /// leaves its chunks in there (#13894).
+    async fn held(&self, store: &ProtectedStore) -> Vec<(PathBuf, String)> {
+        let (mut held, mut after) = (Vec::new(), String::new());
+        loop {
+            let page = search_rpc::call_at(
+                &self.socket(),
+                reads::METHOD_CHUNKS_LIST,
+                json!({"index_id":store.index_id,"after":after,"limit":1000}),
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+            for chunk in page["chunks"].as_array().unwrap() {
+                let field = |key: &str| chunk[key].as_str().unwrap().to_owned();
+                held.push((field("file").into(), field("content")));
+            }
+            match page["next_cursor"].as_str() {
+                Some(next) => after = next.to_owned(),
+                None => return held,
+            }
+        }
+    }
+
+    /// Give the first note, which the index holds, the text [`CHANGED`], and
+    /// keep search's watcher from taking it before a reindex does.
+    ///
+    /// What: writes through a hard link outside the document folder, so the
+    /// event names a path search does not watch. The new text has more lines,
+    /// so its chunk gets another id and cannot just overwrite the old one.
+    async fn change_unseen(&self, store: &ProtectedStore) {
+        let (path, old) = document("notes", 0);
+        let link = self.root().join(format!("{}.md", store.index_id));
+        std::fs::hard_link(store.root.join(&path), &link).unwrap();
+        // The new link may itself raise an event for the old path.
+        tokio::time::sleep(WATCHER).await;
+        std::fs::write(link, format!("# Item 0\n\n{CHANGED}\n\nOne more line.\n")).unwrap();
+        tokio::time::sleep(WATCHER).await;
+        let held = self.held(store).await;
+        assert!(
+            holds(&held, &path, &old) && !holds(&held, &path, CHANGED),
+            "set-up: the watcher took the changed note before the reindex"
+        );
+    }
+
+    /// One more start, as `ta` makes it, and whether the mark was gone while
+    /// search still ran the reindex.
+    async fn start_again(&self, store: &ProtectedStore) -> (anyhow::Result<Value>, bool) {
+        let socket = self.socket();
+        let start = check_at_start(&socket, store, Duration::from_millis(200));
+        tokio::pin!(start);
+        let mut early = false;
+        loop {
+            tokio::select! {
+                result = &mut start => return (result, early),
+                () = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+            // `start` does not go on during these two reads.
+            early |= !owed(store) && self.status(store).await["status"] == "indexing";
+        }
+    }
+
     /// The daemon's log lines that hold `what`.
     fn log(&self, what: &str) -> String {
         let log = std::fs::read_to_string(self.root().join("daemon.log")).unwrap_or_default();
@@ -198,6 +280,29 @@ impl Drop for Sandbox {
     fn drop(&mut self) {
         self.down();
     }
+}
+
+/// Document `n` of `tree`: its path in the folder, and text no other one has.
+fn document(tree: &str, n: usize) -> (PathBuf, String) {
+    let path = format!("{tree}/g{}/item-{n}.md", n / 100);
+    (
+        path.into(),
+        format!("Generated text number {n} in {tree} for a test."),
+    )
+}
+
+/// Whether one of the chunks is of the document `path` and has `text`.
+fn holds(held: &[(PathBuf, String)], path: &Path, text: &str) -> bool {
+    held.iter()
+        .any(|(file, content)| file.ends_with(path) && content.contains(text))
+}
+
+/// Whether search refused a reindex since it stopped the last one at the
+/// memory limit.
+fn cooling(failure: &anyhow::Error) -> bool {
+    failure
+        .downcast_ref::<search_rpc::SearchRpcError>()
+        .is_some_and(|e| e.code == error::CODE_TOO_MANY_REQUESTS)
 }
 
 fn owed(store: &ProtectedStore) -> bool {
@@ -391,9 +496,17 @@ async fn live_a_parked_index_with_chunks_is_filled_by_the_second_start() {
 }
 
 /// Why: search reports an index whose reindex it stopped at its memory limit
-/// as ready; the reindex is then still owed.
+/// as ready; the reindex is then still owed. A search without #13888 also
+/// skips the files of the discarded batch in the next reindex, and reports
+/// ready with matching counts.
 /// What: the limit is set to 1 MB over the sandbox's socket, so every run
-/// stops after its first batch of 128 files. The mark must outlive that.
+/// stops after its first batch of 128 files. The mark must outlive that, and
+/// the 300 s for which search refuses the next reindex. `ta` has no timer for
+/// the retry, so the test repeats the start until search accepts it, with no
+/// limit and without a restart, which would hide the fault. Then every
+/// document must have its chunk: those in `sources/`, new to the index, and a
+/// note changed before the stop. Its old text must be gone; that is the last
+/// assertion, and it fails until #13894 is fixed.
 #[tokio::test]
 #[ignore = "needs trusty-search on PATH and TA_13766_MODEL_CACHE; see the file's head"]
 async fn live_a_reindex_stopped_at_the_memory_limit_is_still_owed() {
@@ -401,6 +514,7 @@ async fn live_a_reindex_stopped_at_the_memory_limit_is_still_owed() {
     let socket = sandbox.socket();
     let every = Duration::from_millis(200);
     let (mut lost, mut unstopped) = (Vec::new(), Vec::new());
+    let (mut stopped, mut unmarked, mut discarded) = (Vec::new(), Vec::new(), Vec::new());
     for (name, files, notes) in [
         ("held", 300, 3),
         ("held-small", 40, 3),
@@ -416,6 +530,10 @@ async fn live_a_reindex_stopped_at_the_memory_limit_is_still_owed() {
         }
         println!("\n== {name}: {files} files in sources/, {notes} in notes/");
         println!("before: {}", ending(&sandbox.settled(&store).await));
+        assert_eq!(sandbox.held(&store).await.len(), notes, "set-up: {name}");
+        if notes > 0 {
+            sandbox.change_unseen(&store).await;
+        }
         let limit = |mb: Value| json!({"index_memory_limit_mb":mb});
         let set = sandbox.call("search.config.set", limit(json!(1))).await;
         println!("limit: {set}");
@@ -433,12 +551,109 @@ async fn live_a_reindex_stopped_at_the_memory_limit_is_still_owed() {
             unstopped.push(name);
         }
         println!("{log}");
-        let next = check_at_start(&socket, &store, every).await;
-        println!("next start, no limit: {next:?}");
+        if !owed(&store) {
+            unmarked.push(name);
+        }
+        // The limit can also stop a run before its first batch.
+        if log
+            .lines()
+            .any(|line| line.contains("memory_limit_hit=true") && !line.contains(" indexed_new=0 "))
+        {
+            discarded.push(name);
+        }
+        stopped.push((name, files, notes, store));
     }
-    sandbox.down();
     println!("not stopped: {unstopped:?}; unfilled and no longer owed: {lost:?}");
     assert!(unstopped.is_empty() && lost.is_empty());
+    assert!(
+        unmarked.is_empty(),
+        "no longer owed after the stop: {unmarked:?}"
+    );
+    println!("stopped after a batch: {discarded:?}");
+    assert!(
+        discarded.iter().any(|name| name.starts_with("held")),
+        "set-up: no run over a changed note stopped after a batch, run the test again"
+    );
+
+    let begun = Instant::now();
+    let (mut refused, mut early) = (BTreeSet::new(), BTreeSet::new());
+    while stopped.iter().any(|(.., store)| owed(store)) && begun.elapsed() < RETRY_LIMIT {
+        for (name, .., store) in &stopped {
+            // Also keeps the index in use: search drops the map #13894 is
+            // about after 300 s without use.
+            sandbox.held(store).await;
+            if !owed(store) {
+                continue;
+            }
+            let (result, gone) = sandbox.start_again(store).await;
+            let refusal = result.as_ref().is_err_and(cooling);
+            if refusal {
+                refused.insert(*name);
+            } else {
+                let result = result.map(|v| v["connected"].clone());
+                println!("{name}: {result:?} after {:?}", begun.elapsed());
+            }
+            if gone || refusal && !owed(store) {
+                early.insert(*name);
+            }
+        }
+        tokio::time::sleep(EVERY).await;
+    }
+    let (mut unfinished, mut missing, mut outdated) = (Vec::new(), Vec::new(), Vec::new());
+    for (name, files, notes, store) in &stopped {
+        println!("\n== {name}, owed={}", owed(store));
+        println!("{}", ending(&sandbox.settled(store).await));
+        println!("{}", sandbox.log(&store.index_id));
+        if owed(store) {
+            unfinished.push(*name);
+        }
+        let held = sandbox.held(store).await;
+        let sources = (0..*files).map(|n| document("sources", n));
+        let kept = (1..*notes).map(|n| document("notes", n));
+        let (changed, old) = document("notes", 0);
+        if *notes > 0 {
+            if !holds(&held, &changed, CHANGED) {
+                missing.push(format!("{name}: the changed note"));
+            }
+            if holds(&held, &changed, &old) {
+                outdated.push(*name);
+            }
+        }
+        let gone: Vec<_> = sources
+            .chain(kept)
+            .filter(|(path, text)| !holds(&held, path, text))
+            .map(|(path, _)| path)
+            .collect();
+        if let Some(first) = gone.first() {
+            let count = gone.len();
+            missing.push(format!("{name}: {count} documents, first {first:?}"));
+        }
+    }
+    sandbox.down();
+    println!("refused: {refused:?}; cleared early: {early:?}; still owed: {unfinished:?}");
+    println!("without chunks: {missing:?}; old text left: {outdated:?}");
+    assert_eq!(
+        refused.len(),
+        stopped.len(),
+        "set-up: search refused only {refused:?} after the stop"
+    );
+    assert!(
+        early.is_empty(),
+        "the mark went before the retry was complete: {early:?}"
+    );
+    assert!(
+        unfinished.is_empty(),
+        "still owed {RETRY_LIMIT:?} after the stop: {unfinished:?}"
+    );
+    assert!(
+        missing.is_empty(),
+        "documents without chunks after the retry (#13888): {missing:?}"
+    );
+    // Last, and alone: fails until #13894 is fixed.
+    assert!(
+        outdated.is_empty(),
+        "the old text of a changed note is still indexed (#13894): {outdated:?}"
+    );
 }
 
 /// Whether the index holds fewer chunks than its folder has documents.
