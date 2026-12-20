@@ -1633,10 +1633,10 @@ fn bundle_core_resolves_to_the_two_core_daemons() {
 
 /// Why (#4714): `tctl install agents` must resolve to the members a verified
 /// from-scratch install has to bring up, CLOSED over the runtime-dependency
-/// graph — trusty-review pulls trusty-analyze in, so the closure is strictly
-/// larger than the four `required` members.
-/// What: Asserts the resolved order and that trusty-analyze arrives as a
-/// transitively-added member rather than an explicit one.
+/// graph. #13770: trusty-review left the bundle, so neither it nor the
+/// trusty-analyze it pulled in is selected; the closure adds nothing.
+/// What: Asserts the resolved order and that nothing arrives as a
+/// transitively-added member.
 /// Test: This is the test.
 #[test]
 fn bundle_agents_resolves_transitively_in_topological_order() {
@@ -1651,29 +1651,15 @@ fn bundle_agents_resolves_transitively_in_topological_order() {
         .iter()
         .map(|m| m.crate_name.as_str())
         .collect();
-    assert_eq!(
-        names,
-        [
-            "trusty-search",
-            "trusty-memory",
-            "trusty-analyze",
-            "trusty-review",
-            "trusty-mpm",
-        ]
-    );
-    // #10130: mpm and analyze softly use the bus, which is internal.
+    assert_eq!(names, ["trusty-search", "trusty-memory", "trusty-mpm"]);
+    // #10130: mpm softly uses the bus, which is internal.
     assert_eq!(
         resolved.internal_skipped,
         vec!["trusty-events".to_owned()],
         "the agents bundle skips the internal bus"
     );
-    assert!(
-        resolved
-            .added
-            .iter()
-            .any(|a| a.crate_name == "trusty-analyze"),
-        "trusty-analyze must be reported as pulled in by trusty-review"
-    );
+    // #13770: every member is named by the bundle, so none is pulled in.
+    assert!(resolved.added.is_empty(), "{:?}", resolved.added);
 }
 
 /// Why (#4714): `--dry-run` with a bundle keyword must preview and exit 0. On
