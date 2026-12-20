@@ -468,14 +468,16 @@ impl CodeIndexer {
     /// read-back failure then had to re-quarantine — losing the count of
     /// refused writes and logging a recovery that never happened.
     /// What: with `&mut self` (the caller's indexer write lock) no reader can
-    /// see the corpus before the read-back settles. Loads the chunks; on
+    /// see the corpus before the read-back settles. Empties the corpus caches
+    /// and the in-process file hashes (#13894), then loads the chunks; on
     /// success lifts the quarantine through
     /// [`CodeIndexer::clear_corpus_open_failure`]. On failure detaches the
     /// corpus again and records `Unclassified`, leaving the refusal counter
     /// and the module invariant as they were. Refuses an index that already
     /// holds a corpus or is not quarantined, which the invariant rules out.
     /// Test: `a_corpus_that_cannot_be_read_back_stays_quarantined`,
-    /// `the_sweep_lifts_a_contention_quarantine_once_the_lock_is_released`.
+    /// `the_sweep_lifts_a_contention_quarantine_once_the_lock_is_released`,
+    /// `a_reopen_of_an_empty_corpus_drops_the_staged_chunks`.
     pub(crate) async fn reattach_corpus(
         &mut self,
         corpus: std::sync::Arc<crate::core::corpus::CorpusStore>,
@@ -486,6 +488,13 @@ impl CodeIndexer {
         // #10738: bump unless the reopened corpus carries the stored identity.
         crate::service::index_identity::reconcile_on_attach(&self.index_id, &corpus);
         self.corpus = Some(corpus);
+        // #13894: the load merges into the maps, which can hold a discarded
+        // staged run's chunks. A quarantined index answers no search, so they
+        // go before the load, not after it.
+        drop(self.replace_corpus_caches(false));
+        // #13894: a hash recorded while quarantined names a chunk dropped here.
+        let id = crate::core::registry::IndexId::new(self.index_id.as_str());
+        crate::service::reindex::hash::hashes_for(&id).clear();
         match self.load_chunks_from_redb().await {
             Ok(chunks) => {
                 self.corpus_ever_wired = true;

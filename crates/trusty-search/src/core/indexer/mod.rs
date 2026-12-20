@@ -95,8 +95,10 @@ pub(crate) use ingest::supersede::RedbChunkDelete;
 pub(crate) use ingest::PROGRESS_CHUNK_INTERVAL;
 #[cfg(test)]
 pub(crate) use search::KG_REFINE_THRESHOLD;
+// #13894: no cache outlives the corpus it was built from.
 #[cfg(test)]
 mod bm25_truncation_tests;
+mod corpus_caches;
 #[cfg(test)]
 mod cost_scaled_threshold_tests;
 #[cfg(test)]
