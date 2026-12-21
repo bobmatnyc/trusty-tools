@@ -1,12 +1,17 @@
 //! Kani proof that [`DgVerdict::validate`] accepts exactly the records the
-//! §4.5 rules allow (#13954). Compiled only under `cfg(kani)`; run on the Linux build host with
-//! `scripts/kani_prove.sh`.
+//! §4.5 rules allow and rejects every other record with the reason the rules
+//! predict (#13954). Compiled only under `cfg(kani)`; run on the Linux build
+//! host with `scripts/kani_prove.sh`.
 //!
 //! Why: `validate` decides over a small finite domain, so a bounded model
 //! check can cover every combination the unit tests sample.
 //! What: one harness builds a [`DgVerdict`] from symbolic choices, calls the
-//! production `validate`, and checks the result against [`spec_holds`], a
-//! predicate written from the field docs, not copied from `validate`.
+//! production `validate`, and checks the result against [`spec_reason`], an
+//! ordered rule list written from the field docs, not copied from `validate`.
+//! The asserted mapping: `validate()` is `Ok(())` when `spec_reason` is
+//! `None`, and `Err(DgError::MalformedVerdict(r))` with `r` equal to
+//! `spec_reason`'s `Some(r)` otherwise. [`spec_holds`], a separate predicate,
+//! must agree with `spec_reason` on which records are valid.
 //!
 //! Domain (exhaustive inside the bound):
 //! - `status`: every [`Status`] variant.
@@ -17,15 +22,28 @@
 //! - each of the 4 `model` receipt strings: `""` or `"x"`.
 //!
 //! Bound and fixed values: `mismatch` is the fixed short string `"r1"`, so the
-//! 300-char rule is never violated here; it stays covered by the unit test
-//! `status_and_verdict_must_agree`. `event_id`, `dedupe_key`, `prompt_sha256`,
-//! `funded_by`, `evidence_needed`, `latency_ms` and `tokens` are fixed valid
-//! values; `validate` reads none of them. Every loop runs over concrete data,
-//! so the harness needs no unwind bound.
+//! 300-char rule is never violated here. `event_id`, `dedupe_key`,
+//! `prompt_sha256`, `funded_by`, `evidence_needed`, `latency_ms` and `tokens`
+//! are fixed valid values; `validate` reads none of them. Every loop runs over
+//! concrete data, so the harness needs no unwind bound.
+//!
+//! Unit tests of `validate`, and what the proof covers by behaviour
+//! (`crates/trusty-delegation-guard/tests/verdict_schema.rs`):
+//! - `allow_with_failure_category_is_rejected` (:73): covered, with the reason.
+//! - `revise_without_rule_ref_is_rejected` (:83): covered, both the `Ok` and
+//!   the rejection with its reason.
+//! - `status_and_verdict_must_agree` (:95): covered for its first four
+//!   cases, with reasons the test itself does not check; not its last case,
+//!   `mismatch` over 300 chars (:113-115).
+//! - `verdict_round_trips_through_json` (:49): only its `validate` `Ok` path;
+//!   the JSON round trip is not covered.
+//! - `unknown_verdict_key_is_rejected` (:58): not covered; it fails in the
+//!   parser, before `validate` runs.
 //!
 //! Not covered: the `mismatch` length rule, string contents beyond empty or
 //! non-empty, more than one `rule_ref`, JSON parsing (`from_json`), and the
-//! cross-record checks of `validate_against`.
+//! cross-record checks of `validate_against`
+//! (`verdict_citing_foreign_rule_is_rejected`, :119).
 //!
 //! Test: `validate_ok_iff_spec`
 
@@ -139,31 +157,88 @@ fn spec_holds(v: &DgVerdict) -> bool {
     v.mismatch.chars().count() <= MISMATCH_MAX_CHARS && (ok_record || unavailable_record)
 }
 
+/// The rejection reason the §4.5 rules predict for `v`, or `None` when `v`
+/// is valid.
+///
+/// Why: the proof must pin each rejection to its reason, so a swapped reason
+/// string in `validate` fails it (#13954).
+/// What: an ordered rule list; the first broken rule names the reason. The
+/// order is the documented check order: `mismatch` length (`mismatch` doc),
+/// status agreement (`unavailable` and `verdict` docs), findings on an
+/// unavailable record (`Status::Unavailable` doc: no verdict), the receipt
+/// (`ModelReceipt` doc: recorded on every verdict), then `allow` with a
+/// `failure_category` (`failure_category` doc) and `revise` with no citation
+/// (`Verdict::Revise` doc: a cited rule is violated). Rules after the
+/// agreement rule only apply once the record agrees, so each guards on
+/// `status` alone.
+/// Test: `validate_ok_iff_spec`
+fn spec_reason(v: &DgVerdict) -> Option<&'static str> {
+    let m = &v.model;
+    let receipt_full =
+        !m.alias.is_empty() && !m.provider.is_empty() && !m.id.is_empty() && !m.account.is_empty();
+    let is_ok = v.status == Status::Ok;
+    let agrees = v.unavailable.is_some() != is_ok && v.verdict.is_some() == is_ok;
+    let has_findings = !v.rule_refs.is_empty() || v.failure_category.is_some();
+    let rules: [(bool, &'static str); 6] = [
+        (
+            v.mismatch.chars().count() > MISMATCH_MAX_CHARS,
+            "mismatch over 300 chars",
+        ),
+        (!agrees, "status, unavailable and verdict disagree"),
+        (
+            !is_ok && has_findings,
+            "unavailable verdict carries findings",
+        ),
+        (is_ok && !receipt_full, "ok verdict without full receipt"),
+        (
+            is_ok && v.verdict == Some(Verdict::Allow) && v.failure_category.is_some(),
+            "allow with failure_category",
+        ),
+        (
+            is_ok && v.verdict == Some(Verdict::Revise) && v.rule_refs.is_empty(),
+            "revise without rule_ref",
+        ),
+    ];
+    rules
+        .iter()
+        .find(|(broken, _)| *broken)
+        .map(|(_, reason)| *reason)
+}
+
 /// True when `result` is the `MalformedVerdict` rejection named `reason`.
 fn rejected_with(result: &Result<()>, reason: &str) -> bool {
     matches!(result, Err(DgError::MalformedVerdict(r)) if *r == reason)
 }
 
-/// Why: proves for the whole domain what the three unit tests in `validate`'s
-/// doc sample; the build-host comparison decides whether any of them retire (#13954).
-/// What: `validate()` is `Ok` exactly when [`spec_holds`]; every `Err` is
-/// `MalformedVerdict`; no panic (Kani fails the harness on any panic). Each
-/// cover marks an outcome class as reachable.
+/// Why: proves for the whole domain what the `validate` unit tests sample,
+/// reason strings included; the build-host comparison decides whether any of
+/// them retire (#13954).
+/// What: `validate()` equals the result [`spec_reason`] predicts, `Ok(())` or
+/// `MalformedVerdict` with that exact reason; `Ok` exactly when
+/// [`spec_holds`]; the two specs agree; no panic (Kani fails the harness on
+/// any panic). Each cover marks an outcome class as reachable.
 /// Test: `validate_ok_iff_spec`
 #[kani::proof]
 fn validate_ok_iff_spec() {
     let v = symbolic_verdict();
     let result = v.validate();
+    let predicted = spec_reason(&v);
+    assert!(
+        spec_holds(&v) == predicted.is_none(),
+        "spec_reason and spec_holds disagree"
+    );
     assert!(
         result.is_ok() == spec_holds(&v),
-        "validate() disagrees with the §4.5 specification"
+        "validate() Ok/Err disagrees with the §4.5 specification"
     );
-    if let Err(e) = &result {
-        assert!(
-            matches!(e, DgError::MalformedVerdict(_)),
-            "validate() rejected with a non-MalformedVerdict error"
-        );
-    }
+    let expected = match predicted {
+        None => Ok(()),
+        Some(reason) => Err(DgError::MalformedVerdict(reason)),
+    };
+    assert!(
+        result == expected,
+        "validate() rejection reason differs from spec_reason"
+    );
 
     let ok = result.is_ok();
     kani::cover!(ok && v.verdict == Some(Verdict::Allow), "ok allow");
