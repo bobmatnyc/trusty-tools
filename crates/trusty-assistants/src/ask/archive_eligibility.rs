@@ -15,14 +15,25 @@
 //! the owner-approval step in [`crate::ask::tools::approved_write`].
 //! #13772 fix round: facts come only from a [`MessageFactsSource`], built by
 //! code from the message itself; the call's own arguments are never read as
-//! facts, so the model cannot supply its own evidence. No code source exists
-//! yet ([`NoCodeFacts`]), so every archive or label call is Review today.
+//! facts, so the model cannot supply its own evidence.
+//! #13772 facts builder: [`provider_facts`] builds the facts from what code
+//! reads from the mail provider, and [`facts_records`] binds them to the
+//! authorized account and a digest of the current preview. Where no account
+//! is bound, [`NoCodeFacts`] keeps every archive or label call at Review.
 //! Test: `crate::ask::tests::archive_eligibility_tests` (unit table and
 //! screen), `crate::ask::tests::archive_proposal_gate_tests` (the wrapper),
+//! `crate::ask::tests::provider_facts_tests` (the code facts source),
 //! `tests/archive_eligibility_live.rs` (live model, ignored by default).
 
+// #13772: the code facts source and its account- and preview-bound records.
+pub mod facts_records;
+pub mod provider_facts;
+
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Mail tools whose every call adds or removes message labels; archive is
@@ -51,17 +62,43 @@ const LABEL_ACTIONS: &[&str] = &["archive", "label", "unlabel", "add_labels", "r
 /// Why: #13772 — facts the model writes into a call are its own claim, so
 /// they can never be the evidence that lets it archive.
 /// Test: `crate::ask::tests::archive_proposal_gate_tests::forged_model_facts_never_make_an_important_fyi_eligible`.
+// #13772: async, so a source may read the message from the provider.
+#[async_trait]
 pub trait MessageFactsSource: Send + Sync {
     /// The code-built facts of message `id`, or `None` when code holds none.
-    fn facts(&self, id: &str) -> Option<MessageFacts>;
+    async fn facts(&self, id: &str) -> Option<MessageFacts>;
+
+    /// [`Self::facts`] with the account and preview digest they were built
+    /// from; the default names none, so an approved run of it is refused.
+    // #13772 fix round: the approve step rechecks against this digest.
+    async fn facts_with_digest(&self, id: &str) -> Option<(MessageFacts, Option<Evaluated>)> {
+        self.facts(id).await.map(|f| (f, None))
+    }
+}
+
+/// The account and preview digest one message's facts were built from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evaluated {
+    pub account: String,
+    pub digest: String,
+}
+
+/// What an eligible archive or label proposal was evaluated against: the
+/// account and each named message's preview digest, recorded with the
+/// proposal and rechecked just before an approved run (#13772).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactsCheck {
+    pub account: String,
+    pub digests: BTreeMap<String, String>,
 }
 
 /// The source the ask path uses today: no code builds message facts yet, so
 /// every message has none and every archive or label call is Review.
 pub struct NoCodeFacts;
 
+#[async_trait]
 impl MessageFactsSource for NoCodeFacts {
-    fn facts(&self, _id: &str) -> Option<MessageFacts> {
+    async fn facts(&self, _id: &str) -> Option<MessageFacts> {
         None
     }
 }
@@ -99,6 +136,9 @@ pub enum Basis {
     MailHeaders,
     /// The sender's history with the owner (a frequent bulk sender).
     SenderHistory,
+    /// Labels or categories the mail provider set (`CATEGORY_PROMOTIONS`).
+    // #13772: read by code from the provider, so not a guess.
+    ProviderLabels,
     /// A rule the owner wrote.
     OwnerRule,
     /// A model's reading of the text.
@@ -201,7 +241,7 @@ pub fn is_archive_or_label(tool: &str, args: &Value) -> bool {
 
 /// The message ids an archive or label call names (`message_ids` or
 /// `message_id`).
-fn message_ids(args: &Value) -> Vec<String> {
+pub(crate) fn message_ids(args: &Value) -> Vec<String> {
     let mut ids: Vec<String> = args
         .get("message_ids")
         .and_then(Value::as_array)
@@ -221,10 +261,13 @@ fn message_ids(args: &Value) -> Vec<String> {
 /// The decision for message `id` from `source`'s code-built facts, or
 /// `Review` when code holds none.
 // #13772 fix round: the call's arguments are never read here.
-fn decide(source: &dyn MessageFactsSource, id: &str) -> Decision {
-    match source.facts(id) {
-        Some(facts) => archive_eligibility(&facts),
-        None => Decision::Review("no facts were built from the message by code"),
+async fn decide(source: &dyn MessageFactsSource, id: &str) -> (Decision, Option<Evaluated>) {
+    match source.facts_with_digest(id).await {
+        Some((facts, evaluated)) => (archive_eligibility(&facts), evaluated),
+        None => (
+            Decision::Review("no facts were built from the message by code"),
+            None,
+        ),
     }
 }
 
@@ -241,44 +284,74 @@ fn decide(source: &dyn MessageFactsSource, id: &str) -> Decision {
 /// Test: `crate::ask::tests::archive_eligibility_tests::screen_passes_only_an_all_eligible_label_call`,
 /// `crate::ask::tests::archive_proposal_gate_tests::an_archive_proposal_for_an_important_fyi_is_not_presented_as_archive`,
 /// `crate::ask::tests::archive_proposal_gate_tests::forged_model_facts_never_make_an_important_fyi_eligible`.
-pub fn screen_proposal(
+pub async fn screen_proposal(
     tool: &str,
     args: &Value,
     source: &dyn MessageFactsSource,
 ) -> Option<String> {
+    screen_call(tool, args, source).await.err()
+}
+
+/// [`screen_proposal`], answering on a pass what the call was evaluated
+/// against: `Ok(None)` for a call that is not an archive or label call,
+/// `Ok(Some(check))` for an all-eligible one whose every message names its
+/// account and digest, `Ok(None)` too when the source names none.
+/// Test: `crate::ask::tests::provider_facts_tests::a_message_changed_after_approval_does_not_run`.
+// #13772 fix round: the check is recorded with the proposal.
+pub async fn screen_call(
+    tool: &str,
+    args: &Value,
+    source: &dyn MessageFactsSource,
+) -> Result<Option<FactsCheck>, String> {
     if !is_archive_or_label(tool, args) {
-        return None;
+        return Ok(None);
     }
     let ids = message_ids(args);
-    let decisions: Vec<(String, Decision)> = if ids.is_empty() {
-        vec![(String::new(), Decision::Review("the call names no message"))]
-    } else {
-        ids.into_iter()
-            .map(|id| {
-                let d = decide(source, &id);
-                (id, d)
-            })
-            .collect()
-    };
+    let mut decisions: Vec<(String, Decision)> = Vec::with_capacity(ids.len().max(1));
+    let mut evaluated = Vec::with_capacity(ids.len());
+    if ids.is_empty() {
+        decisions.push((String::new(), Decision::Review("the call names no message")));
+    }
+    for id in ids {
+        let (d, e) = decide(source, &id).await;
+        evaluated.push((id.clone(), e));
+        decisions.push((id, d));
+    }
     if decisions
         .iter()
         .all(|(_, d)| *d == Decision::ArchiveEligible)
     {
-        return None;
+        return Ok(facts_check(evaluated));
     }
     let messages: Vec<Value> = decisions
         .iter()
         .map(|(id, d)| json!({ "id": id, "decision": d.label(), "reason": d.reason() }))
         .collect();
-    Some(
-        json!({
-            "status": "not_proposed",
-            "tool": tool,
-            "messages": messages,
-            "note": "Nothing was archived, labelled or proposed. Tell the owner which \
-                     messages stay (keep) or need a look (review), with each reason; a new \
-                     proposal may name only archive_eligible messages.",
-        })
-        .to_string(),
-    )
+    Err(json!({
+        "status": "not_proposed",
+        "tool": tool,
+        "messages": messages,
+        "note": "Nothing was archived, labelled or proposed. Tell the owner which \
+                 messages stay (keep) or need a look (review), with each reason; a new \
+                 proposal may name only archive_eligible messages.",
+    })
+    .to_string())
+}
+
+/// One [`FactsCheck`] when every message names the same account and a
+/// digest, else `None` (an approved run is then refused).
+fn facts_check(evaluated: Vec<(String, Option<Evaluated>)>) -> Option<FactsCheck> {
+    let mut account: Option<String> = None;
+    let mut digests = BTreeMap::new();
+    for (id, e) in evaluated {
+        let e = e?;
+        if account.get_or_insert_with(|| e.account.clone()) != &e.account {
+            return None;
+        }
+        digests.insert(id, e.digest);
+    }
+    Some(FactsCheck {
+        account: account?,
+        digests,
+    })
 }

@@ -64,6 +64,7 @@ use self::approved_write::WriteClasses;
 use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
+use super::archive_eligibility::facts_records::facts_for;
 use super::bound_account::forced_account;
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
 use super::config::AskKind;
@@ -535,7 +536,9 @@ pub(crate) fn build_registry_with(
     register_google_writes(&mut registry, home, &binding);
     // #13321: every outside write runs by its `[write_classes]` row.
     if gate_writes {
-        registry = approved_write::wrap(registry, home, session, binding);
+        // #13772: provider-read facts where an account is bound, else Review.
+        let facts = facts_for(&scratch, Arc::clone(&binding), assistant);
+        registry = approved_write::wrap_with_facts(registry, home, session, binding, facts);
     }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.

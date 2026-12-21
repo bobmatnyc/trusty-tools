@@ -1427,9 +1427,25 @@ fn graph_reads(
     Arc<dyn trusty_code::tools::ToolExecutor>,
     Arc<dyn trusty_code::tools::ToolExecutor>,
 ) {
+    let (mut reads, _) = ask_reads(socket, own, &["kg_query", "kg_list_subjects"]);
+    let subjects = reads.pop().expect("kg_list_subjects was wrapped");
+    (reads.pop().expect("kg_query was wrapped"), subjects)
+}
+
+/// The ask's wrapped reads `tools`, in order, for an assistant whose own
+/// palace is `own`, over the daemon at `socket`; with the count of the
+/// wrapper's own `palace_list` calls to that daemon (#13892).
+fn ask_reads(
+    socket: &std::path::Path,
+    own: &str,
+    tools: &[&str],
+) -> (
+    Vec<Arc<dyn trusty_code::tools::ToolExecutor>>,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
     let mut scratch = trusty_code::tools::ToolRegistry::new();
     let mut kept = Vec::new();
-    for tool in ["kg_query", "kg_list_subjects"] {
+    for tool in tools {
         let name = trusty_code::mcp::composed_name(crate::ask::memory_read::MEMORY_SERVER, tool);
         scratch.register(Arc::new(DaemonRead {
             name: name.clone(),
@@ -1438,19 +1454,45 @@ fn graph_reads(
         kept.push(name);
     }
     // #13892: the own-store check asks this daemon, as the ask's server would.
-    scratch.register(Arc::new(DaemonRead {
-        name: palace_list_name(),
-        socket: socket.to_path_buf(),
+    let listed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    scratch.register(Arc::new(CountedPalaceList {
+        read: DaemonRead {
+            name: palace_list_name(),
+            socket: socket.to_path_buf(),
+        },
+        calls: Arc::clone(&listed),
     }));
     let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, kept, Ok(own.into()));
-    let find = |tool: &str| {
+    let find = |tool: &&str| {
         wrapped
             .iter()
             .find(|t| t.name().ends_with(&format!("__{tool}")))
             .cloned()
             .unwrap_or_else(|| panic!("{tool} was not wrapped"))
     };
-    (find("kg_query"), find("kg_list_subjects"))
+    (tools.iter().map(find).collect(), listed)
+}
+
+/// The daemon's `palace_list`, counting the calls the read wrapper makes.
+struct CountedPalaceList {
+    read: DaemonRead,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl trusty_code::tools::ToolExecutor for CountedPalaceList {
+    fn name(&self) -> &str {
+        self.read.name()
+    }
+
+    fn schema(&self) -> Value {
+        self.read.schema()
+    }
+
+    async fn execute(&self, args: Value) -> trusty_code::tools::ToolResult {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.read.execute(args).await
+    }
 }
 
 /// Why: #13432 with #13549 — one list call must both hide the own retired
@@ -1668,5 +1710,73 @@ async fn another_assistant_cannot_reach_a_fact_through_the_graph_tools_on_the_re
     assert!(
         journal_records(dir.path(), &a.namespace, &a_id).is_empty(),
         "B's forget left a deletion record for A's drawer"
+    );
+}
+
+/// Why: #13892 R1 — an assistant whose own palace was never created reads
+/// nothing saved, and the #13981 own-store check that decides it asks the
+/// daemon the reads dial.
+/// What: a fresh sandbox daemon; the ask's wrapped `memory_list`, `kg_query`
+/// and `kg_list_subjects` of a never-created own palace each answer
+/// `NO_MEMORIES_YET` after the wrapper's `palace_list` on that daemon; the
+/// daemon's palace list is unchanged and no palace dir appears.
+/// Test: itself.
+// #13892: R1 on a real daemon
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            a_read_of_an_own_palace_never_created_finds_nothing_and_creates_nothing_on_the_real_daemon; \
+            the test starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
+async fn a_read_of_an_own_palace_never_created_finds_nothing_and_creates_nothing_on_the_real_daemon()
+ {
+    let (launcher, dir) = sandbox("r1n-");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let own = policy("r1-never-created").namespace;
+    let timeout = std::time::Duration::from_secs(30);
+    let palaces = || {
+        crate::memory::checked_rpc::call_with_timeout(&socket, "palace_list", json!({}), timeout)
+    };
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let before = palaces().await;
+    let tools = ["memory_list", "kg_query", "kg_list_subjects"];
+    let (reads, listed) = ask_reads(&socket, &own, &tools);
+    let mut answers = Vec::new();
+    for (tool, read) in tools.iter().zip(&reads) {
+        let args = match *tool {
+            "kg_query" => json!({ "subject": "owner" }),
+            _ => json!({}),
+        };
+        answers.push((*tool, read.execute(args).await));
+    }
+    let after = palaces().await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    let before = before.expect("palace_list before the reads");
+    assert!(
+        !before.to_string().contains(&own),
+        "the own palace exists before any save: {before}"
+    );
+    for (tool, answer) in &answers {
+        assert!(
+            !answer.is_error() && answer.content() == crate::ask::memory_read::NO_MEMORIES_YET,
+            "{tool} of a never-created own palace did not read as nothing saved: {}",
+            answer.content()
+        );
+    }
+    assert_eq!(
+        listed.load(std::sync::atomic::Ordering::SeqCst),
+        tools.len(),
+        "the own-store check did not ask the dialed daemon's palace_list once per read"
+    );
+    assert_eq!(
+        after.expect("palace_list after the reads"),
+        before,
+        "a read created a palace"
+    );
+    assert!(
+        !palace_dir(dir.path(), &own).exists(),
+        "a read left a palace dir for {own}"
     );
 }
