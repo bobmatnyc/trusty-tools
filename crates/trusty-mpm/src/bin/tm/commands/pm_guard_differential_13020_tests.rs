@@ -295,6 +295,11 @@ fn layout() -> Layout {
 impl Layout {
     /// `template` with each placeholder not after a `$` replaced.
     fn command(&self, template: &str) -> String {
+        self.command_with(template, None)
+    }
+
+    /// [`Layout::command`] with `{T}` read as `scratch` when it is given.
+    fn command_with(&self, template: &str, scratch: Option<&str>) -> String {
         let mut out = String::with_capacity(template.len() * 2);
         let mut rest = template;
         'scan: while let Some(open) = rest.find('{') {
@@ -303,7 +308,10 @@ impl Layout {
             if !head.ends_with('$') {
                 for (key, value) in &self.names {
                     if let Some(after) = tail.strip_prefix(key) {
-                        out.push_str(value);
+                        match scratch {
+                            Some(fixed) if *key == "{T}" => out.push_str(fixed),
+                            _ => out.push_str(value),
+                        }
                         rest = after;
                         continue 'scan;
                     }
@@ -330,7 +338,12 @@ impl Layout {
 
     /// Whether the guard refuses `row`.
     fn denies(&self, row: &Row) -> bool {
-        let command = self.command(&row.template);
+        self.denies_with_scratch(row, None)
+    }
+
+    /// [`Layout::denies`] with `{T}` read as `scratch` when it is given.
+    fn denies_with_scratch(&self, row: &Row, scratch: Option<&str>) -> bool {
+        let command = self.command_with(&row.template, scratch);
         let mut p = payload(&self.fx, "Bash", json!({ "command": command }));
         p["cwd"] = json!(self.cwd(&row.kind).display().to_string());
         evaluate(&p, &pm_env(&self.fx), MpmConfig::default).is_some()
@@ -450,7 +463,12 @@ fn the_accepted_rows_of_the_base_table_are_counted_13941() {
     let refused: Vec<&Row> = base_allowed
         .iter()
         .copied()
-        .filter(|row| layout.denies(row))
+        .filter(|row| {
+            // #13941: only the one row reading `({T}/e …` depends on the
+            // scratch root's text; every other row keeps the real directory.
+            let scratch = row.template.contains("({T}").then_some(COUNT_SCRATCH_ROOT);
+            layout.denies_with_scratch(row, scratch)
+        })
         .collect();
     let fleet: Vec<&str> = refused
         .iter()
@@ -458,6 +476,12 @@ fn the_accepted_rows_of_the_base_table_are_counted_13941() {
         .filter(|id| id.starts_with("real-") || id.starts_with("repro-"))
         .collect();
     assert_eq!(fleet, QUALIFIER_OVER_REFUSALS, "fleet rows refused");
+    for id in QUALIFIER_OVER_REFUSALS {
+        assert!(
+            refused.iter().any(|row| row.id == id),
+            "{id} must be refused"
+        );
+    }
     let accepted = base_allowed.len() - refused.len();
     assert_eq!(
         (base_allowed.len(), accepted),
@@ -469,8 +493,19 @@ fn the_accepted_rows_of_the_base_table_are_counted_13941() {
 /// #13941: the `ALLOW` rows of `pm_guard_differential_13020_base.tsv`.
 const BASE_ALLOW_ROWS: usize = 423;
 
-/// #13941: the base `ALLOW` rows the guard accepts on this branch, measured.
-const ACCEPTED_ROWS: usize = 287;
+/// #13941: the fixed `{T}` for the count of `seed-043-critic-3f`
+/// (`path=({T}/e $path); ...`). The guard reads `(` after `name=` as a
+/// zsh glob-qualifier list, and refuses it only when the text inside holds
+/// an `e` followed by a delimiter. The macOS root `/private/var/...` holds
+/// `private/` and so refused the row; a Linux root did not. This root holds
+/// no `e` before a delimiter, so seed-043 is ACCEPTED on every host. That
+/// `(` gap is filed separately as a follow-up to #13941.
+const COUNT_SCRATCH_ROOT: &str = "/fx/scratch-tmp";
+
+/// #13941: the base `ALLOW` rows the guard accepts on this branch, with
+/// [`COUNT_SCRATCH_ROOT`]. The macOS-measured 287 counted seed-043 as refused;
+/// accepting it makes 288 (423 base rows, 135 refused).
+const ACCEPTED_ROWS: usize = 288;
 
 /// The host `/tmp` paths `template` names: a `/tmp/` or `/private/tmp/`
 /// prefix, or a `cd`, `pushd` or assignment of bare `/tmp`.
