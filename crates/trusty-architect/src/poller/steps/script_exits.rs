@@ -71,13 +71,16 @@ exit 0" ] && exit 0
   mv -f "$base.stderr.$$" "$base.stderr")
 "#;
 
-/// Where one run of a script leaves its result.
+/// Where one run of a script starts and leaves its result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunFiles {
     /// Names the run in the status file; the start time.
     pub id: String,
     /// `<inbox>/script-runs/<script>`, without `.status` or `.stderr`.
     pub base: PathBuf,
+    /// The run's working directory; `None` keeps the poller's. #13850: the
+    /// Rust self-test finds its checkout from it.
+    pub cwd: Option<PathBuf>,
 }
 
 /// Makes the directory of the run files, for the owner only.
