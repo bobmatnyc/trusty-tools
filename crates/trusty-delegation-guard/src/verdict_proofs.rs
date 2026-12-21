@@ -29,21 +29,21 @@
 //!
 //! Unit tests of `validate`, and what the proof covers by behaviour
 //! (`crates/trusty-delegation-guard/tests/verdict_schema.rs`):
-//! - `allow_with_failure_category_is_rejected` (:73): covered, with the reason.
-//! - `revise_without_rule_ref_is_rejected` (:83): covered, both the `Ok` and
+//! - `allow_with_failure_category_is_rejected`: covered, with the reason.
+//! - `revise_without_rule_ref_is_rejected`: covered, both the `Ok` and
 //!   the rejection with its reason.
-//! - `status_and_verdict_must_agree` (:95): covered for its first four
+//! - `status_and_verdict_must_agree`: covered for its first four
 //!   cases, with reasons the test itself does not check; not its last case,
-//!   `mismatch` over 300 chars (:113-115).
-//! - `verdict_round_trips_through_json` (:49): only its `validate` `Ok` path;
+//!   `mismatch` over 300 chars.
+//! - `verdict_round_trips_through_json`: only its `validate` `Ok` path;
 //!   the JSON round trip is not covered.
-//! - `unknown_verdict_key_is_rejected` (:58): not covered; it fails in the
+//! - `unknown_verdict_key_is_rejected`: not covered; it fails in the
 //!   parser, before `validate` runs.
 //!
 //! Not covered: the `mismatch` length rule, string contents beyond empty or
 //! non-empty, more than one `rule_ref`, JSON parsing (`from_json`), and the
 //! cross-record checks of `validate_against`
-//! (`verdict_citing_foreign_rule_is_rejected`, :119).
+//! (`verdict_citing_foreign_rule_is_rejected`).
 //!
 //! Test: `validate_ok_iff_spec`
 
@@ -163,11 +163,13 @@ fn spec_holds(v: &DgVerdict) -> bool {
 /// Why: the proof must pin each rejection to its reason, so a swapped reason
 /// string in `validate` fails it (#13954).
 /// What: an ordered rule list; the first broken rule names the reason. The
-/// order is the documented check order: `mismatch` length (`mismatch` doc),
-/// status agreement (`unavailable` and `verdict` docs), findings on an
-/// unavailable record (`Status::Unavailable` doc: no verdict), the receipt
-/// (`ModelReceipt` doc: recorded on every verdict), then `allow` with a
-/// `failure_category` (`failure_category` doc) and `revise` with no citation
+/// order is `validate`'s current check precedence, taken as an assumption;
+/// each rule's content comes from the field docs cited: `mismatch` length
+/// (`mismatch` doc), status agreement (`unavailable` and `verdict` docs),
+/// findings on an unavailable record (`Status::Unavailable` doc: no verdict),
+/// the receipt (`ModelReceipt` doc: recorded on every verdict),
+/// then `allow` with a `failure_category` (`failure_category` doc) and
+/// `revise` with no citation
 /// (`Verdict::Revise` doc: a cited rule is violated). Rules after the
 /// agreement rule only apply once the record agrees, so each guards on
 /// `status` alone.

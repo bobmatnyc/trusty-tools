@@ -377,21 +377,24 @@ within its bound.
 - IO, time, async or global state;
 - any property that no proof asserts.
 
-**Replacement rule.** A unit test is retired only when all four hold:
+**Replacement rule.** A unit test is retired only when all five hold:
 1. The proof asserts the same property, including the exact error, not only an
    Ok/Err split.
-2. The proof passes on the build host.
+2. The proof passes on the Linux build host.
 3. A deliberate fault that the test would catch makes the proof fail.
-4. The retiring commit cites the proof's harness name.
+4. A Kani CI job runs the proof. A proof that runs only on demand retires
+   nothing, and no proof is a CI gate today.
+5. The retiring commit cites the proof's harness name.
 
 **Non-vacuity.** A proof that cannot reach a branch proves nothing about it.
-Every branch carries a `kani::cover!`. The runner fails unless the cover total
-equals `EXPECTED_COVERS` in `scripts/kani_prove.sh` (9 for the first proof) and
+Every branch reachable inside the bound carries a `kani::cover!`. The runner
+fails unless the cover total equals `EXPECTED_COVERS` in `scripts/kani_prove.sh` (9 for the first proof) and
 every cover is satisfied. Its fault modes run on a temporary copy of the
 function: `--faulty=revise` deletes the `Revise` arm, `--faulty=swap` exchanges
-two rejection reasons so that only the exact-reason assertion can catch it, and
-`--faulty=all` runs both. Each mode passes only when the proof fails on its
-specification assertion. Run `--faulty=all` before retiring any test.
+two rejection reasons, and `--faulty=all` runs both. `revise` passes only when
+both the Ok/Err assertion and the reason assertion fail. `swap` passes only
+when the reason assertion fails and the Ok/Err assertion does not. Run
+`--faulty=all` before retiring any test.
 
 **First proof:** `verdict_proofs::validate_ok_iff_spec` in
 `trusty-delegation-guard`, for `DgVerdict::validate` (#13954). The three
