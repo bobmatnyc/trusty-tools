@@ -1,0 +1,2 @@
+Fixed
+- The pm-guard no longer judges a write by a variable value that a `trap` handler, an alias body, a `${NAME:=word}` / `${NAME=word}` / zsh `${NAME::=word}` word, a `source` or `.` file, or zsh glob-qualifier code can change. A name assigned there is unread, and after a sourced file or qualifier code every name the command assigns is unread, so a write through one is refused. A `.` that is an operand, as in `cp a .`, changes nothing.

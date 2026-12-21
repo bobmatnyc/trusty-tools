@@ -640,3 +640,99 @@ fn an_assigned_home_does_not_hide_the_inherited_one_13887() {
         ],
     );
 }
+
+/// #13941: a `trap` handler runs before each command (DEBUG) or at each
+/// failure (ERR), so a name it assigns holds a value the guard does not read.
+#[test]
+fn an_assignment_in_a_trap_handler_is_unread_13941() {
+    let fx = fixture();
+    let holder = fx.anchor.parent().expect("parent");
+    std::fs::create_dir_all(holder.join("a/b")).expect("mkdir a/b");
+    all_refused(
+        &fx,
+        &[
+            "D=@H/a/b; trap 'D+=/..' DEBUG; true; true; env -C $D tee config.toml",
+            "D=@H/a/b; trap 'D+=/..' ERR; false; false; env -C $D tee config.toml",
+            "D=@H/a/b; trap -- 'D=$D/..' DEBUG; true; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: an alias body runs at each use of the alias name.
+#[test]
+fn an_assignment_in_an_alias_body_is_unread_13941() {
+    let fx = fixture();
+    let holder = fx.anchor.parent().expect("parent");
+    std::fs::create_dir_all(holder.join("a/b")).expect("mkdir a/b");
+    all_refused(
+        &fx,
+        &[
+            "D=@H/a/b; shopt -s expand_aliases; alias up='D+=/..'; up; up; env -C $D tee config.toml",
+            "D=@H/a/b; alias up='D+=/..' ll='ls -l'; up; up; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: `${NAME::=word}` (zsh), `${NAME:=word}` and `${NAME=word}` assign
+/// `NAME` inside a word.
+#[test]
+fn a_default_assignment_in_a_word_is_unread_13941() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; : ${D::=@H}; env -C $D tee config.toml",
+            "D=@P; echo ${D::=@H} > /dev/null; env -C $D tee config.toml",
+            "D=@P; D=; : ${D:=@H}; env -C $D tee config.toml",
+            "D=@P; D=; : ${D=@H}; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: a `source` or `.` file may assign any name, so every name the
+/// command assigns is unread after one in command position.
+#[test]
+fn a_sourced_file_leaves_every_assigned_name_unread_13941() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; source ./x.sh; env -C $D tee config.toml",
+            "D=@P; . ./x.sh; env -C $D tee config.toml",
+            "D=@P; true && . ./x.sh; env -C $D tee config.toml",
+            "D=@P; command . ./x.sh; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: zsh glob-qualifier code (`e:…:`, `+NAME`) runs a string or a
+/// function at each match, which may assign any name.
+#[test]
+fn zsh_glob_qualifier_code_leaves_every_assigned_name_unread_13941() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; print *(e:'D=@H':); env -C $D tee config.toml",
+            "D=@P; print *(.e:'D=@H':); env -C $D tee config.toml",
+            "D=@P; print *(+f); env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: a handler or alias that assigns nothing, a `.` operand, and a
+/// default form that does not assign keep their verdict.
+#[test]
+fn ordinary_trap_alias_and_dot_words_keep_their_verdict_13941() {
+    let fx = fixture();
+    all_allowed(
+        &fx,
+        &[
+            "D=@P; trap 'echo hi' DEBUG; env -C $D tee config.toml",
+            "D=@P; alias ll='ls -l'; env -C $D tee config.toml",
+            "D=@P; cp a .; env -C $D tee config.toml",
+            "D=@P; ls -la .; env -C $D tee config.toml",
+            "D=@P; echo ${D:-x}; env -C $D tee config.toml",
+        ],
+    );
+}

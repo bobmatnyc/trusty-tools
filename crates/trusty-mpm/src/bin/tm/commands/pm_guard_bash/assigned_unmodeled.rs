@@ -7,8 +7,11 @@
 //! reader does not model; a value with a blank or an `IFS` character splits
 //! into several words; an append in a loop, a zsh `repeat` or a function
 //! body runs more than once; `printf
-//! -vNAME` assigns from input. A write through such a name was judged by a
-//! value the shell does not use.
+//! -vNAME` assigns from input. #13941: a `trap` handler or an alias body runs
+//! any number of times; `${NAME:=word}` and its kin assign inside a word; a
+//! `source` / `.` file and zsh glob-qualifier code run text the guard never
+//! sees. A write through such a name was judged by a value the shell does not
+//! use.
 //! What: [`Unmodeled::note`] reads each line's words as the scan passes, and
 //! [`Assigned::finish_unmodeled`] settles them once the command is read:
 //! each form marks the name unreadable, which the destination rules refuse.
@@ -19,7 +22,13 @@
 //! `a_variable_word_splitting_can_split_is_unread_13887`,
 //! `an_array_or_nameref_variable_is_unread_13887`,
 //! `a_repeated_append_or_attached_printf_is_unread_13887`,
-//! `an_append_in_a_function_or_zsh_repeat_is_unread_13887`);
+//! `an_append_in_a_function_or_zsh_repeat_is_unread_13887`,
+//! `an_assignment_in_a_trap_handler_is_unread_13941`,
+//! `an_assignment_in_an_alias_body_is_unread_13941`,
+//! `a_default_assignment_in_a_word_is_unread_13941`,
+//! `a_sourced_file_leaves_every_assigned_name_unread_13941`,
+//! `zsh_glob_qualifier_code_leaves_every_assigned_name_unread_13941`,
+//! `ordinary_trap_alias_and_dot_words_keep_their_verdict_13941`);
 //! `pm_guard_assigned_dest_tests.rs`
 //! (`an_array_split_or_removed_destination_is_refused_13887`).
 
@@ -43,10 +52,18 @@ pub(super) struct Unmodeled {
     in_loop: bool,
     /// The names `for` loops take, which each pass sets afresh.
     loop_names: BTreeSet<String>,
+    /// #13941: a `source` / `.` file or zsh glob-qualifier code runs, which
+    /// may assign any name.
+    unseen_code: bool,
 }
 
 /// The builtins that declare or empty the names after them.
 const DECLARERS: [&str; 4] = ["local", "declare", "typeset", "unset"];
+
+/// #13941: the words after which the next word is in command position.
+const COMMAND_STARTERS: [&str; 10] = [
+    "then", "do", "else", "elif", "if", "while", "until", "!", "time", "builtin",
+];
 
 /// `word` without the `;`, parentheses and braces a blank split leaves on it.
 fn bare(word: &str) -> &str {
@@ -65,8 +82,30 @@ impl Unmodeled {
             {
                 self.in_loop = true;
             }
+            // #13941: `${NAME:=word}` assigns wherever the word sits.
+            self.note_default_assignments(raw);
+            // #13941: `source` / `.` and zsh `*(e:…:)` / `*(+f)` run unseen code.
+            self.unseen_code |= sources_a_file(words, at) || runs_glob_code(raw);
             match word {
                 "cd" | "pushd" | "popd" => self.dir_changed = true,
+                // #13941: a handler runs before each command or on each signal.
+                "trap" => {
+                    let mut operands = rest.iter().filter(|w| !w.starts_with('-'));
+                    if let Some(body) = operands.next() {
+                        self.note_body(body);
+                    }
+                }
+                // #13941: an alias body runs at each use of its name.
+                "alias" => {
+                    for operand in rest {
+                        if let Some((_, body)) = operand.split_once('=') {
+                            self.note_body(body);
+                        }
+                        if ends_a_command(operand) {
+                            break;
+                        }
+                    }
+                }
                 // #13887: zsh `repeat`, short `for`/`while` and `function`
                 // repeat a body that has no `do`.
                 "do" | "function" | "repeat" | "while" | "until" | "select" | "foreach" => {
@@ -88,6 +127,54 @@ impl Unmodeled {
                 }
                 _ if DECLARERS.contains(&word) && !raw.ends_with(';') => self.note_declared(rest),
                 _ => self.note_assignment(word),
+            }
+        }
+    }
+
+    /// #13941: a `trap` handler or alias `body`, which runs any number of
+    /// times: every name it assigns, appends to, declares or empties is
+    /// unread, and what it does beyond that is read as a loop body.
+    fn note_body(&mut self, body: &str) {
+        let words = super::line_words(body);
+        let mut inner = Self {
+            in_loop: true,
+            ..Self::default()
+        };
+        inner.note(&words);
+        for word in &words {
+            let word = bare(word);
+            let Some((left, _)) = word.split_once('=') else {
+                continue;
+            };
+            let left = left.trim_end_matches('+');
+            let name = left.split_once('[').map_or(left, |(name, _)| name);
+            if is_shell_name(name) {
+                self.unread.insert(name.to_owned());
+            }
+        }
+        self.unread.extend(inner.unread);
+        self.unread.extend(inner.emptied);
+        self.unread.extend(inner.input);
+        self.dir_changed |= inner.dir_changed;
+        self.unseen_code |= inner.unseen_code;
+    }
+
+    /// #13941: each `${NAME:=word}`, `${NAME=word}` or zsh `${NAME::=word}`
+    /// in `word` assigns `NAME`, so the name is unread.
+    fn note_default_assignments(&mut self, word: &str) {
+        for (at, _) in word.match_indices("${") {
+            let mut after = &word[at + 2..];
+            // zsh parameter flags: `${(P)NAME:=word}`.
+            if let Some(flags) = after.strip_prefix('(') {
+                after = flags.split_once(')').map_or("", |(_, rest)| rest);
+            }
+            let end = after
+                .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+                .unwrap_or(after.len());
+            let (name, op) = after.split_at(end);
+            let assigns = [":=", "=", "::="].iter().any(|form| op.starts_with(form));
+            if assigns && is_shell_name(name) {
+                self.unread.insert(name.to_owned());
             }
         }
     }
@@ -178,7 +265,7 @@ impl Assigned {
     /// Settle what [`Unmodeled::note`] read, once the command is read.
     ///
     /// What: an emptied or unread name, `PWD` and `OLDPWD` after a directory
-    /// change, a name with a value that word splitting can split (a blank, a
+    /// change, every assigned name after unseen code (#13941), a name with a value that word splitting can split (a blank, a
     /// literal `IFS` character) or that opens an array (`(`), are marked
     /// unreadable. `printf -vNAME` marks its name as input.
     /// Test: see the module doc.
@@ -192,6 +279,10 @@ impl Assigned {
         unread.extend(notes.emptied);
         if notes.dir_changed {
             unread.extend(["PWD", "OLDPWD"].map(str::to_owned));
+        }
+        // #13941: unseen code may assign any name the command assigns.
+        if notes.unseen_code {
+            unread.extend(self.kinds.keys().cloned());
         }
         let split = self.splitting_chars();
         for (name, values) in self.values.iter().chain(self.sourced.iter()) {
@@ -223,4 +314,85 @@ impl Assigned {
         }
         chars
     }
+}
+
+/// #13941: whether `word` ends the command it sits in, so the next word is in
+/// command position: a control operator, glued or alone, or an opening `(`
+/// or `{`. A redirect (`>|`) is not.
+fn ends_a_command(word: &str) -> bool {
+    COMMAND_STARTERS.contains(&word)
+        || (!word.contains(['<', '>']) && word.ends_with([';', '&', '|', '(', '{']))
+}
+
+/// #13941: whether `words[at]` is `source` or `.` in command position.
+///
+/// Why: `.` is also a common operand (`cp a .`), which sources nothing.
+/// What: the word, after any control operator glued before it (`a;.` from a
+/// blank split) and any opening `(` or `{`, is `source` or `.`, and it starts
+/// the line, follows a glued operator, or follows a word that
+/// [`ends_a_command`]; `command` or an assignment before it counts as well.
+/// Test: `a_sourced_file_leaves_every_assigned_name_unread_13941`,
+/// `ordinary_trap_alias_and_dot_words_keep_their_verdict_13941`.
+fn sources_a_file(words: &[String], at: usize) -> bool {
+    let raw = words[at].as_str();
+    let (glued, tail) = match raw.rfind([';', '&', '|']) {
+        Some(cut) => (true, &raw[cut + 1..]),
+        None => (false, raw),
+    };
+    let word = tail.trim_start_matches(['(', '{']);
+    if !matches!(word, "." | "source") {
+        return false;
+    }
+    let opened = glued || word.len() < tail.len();
+    let previous = at.checked_sub(1).map(|before| words[before].as_str());
+    // `D=x . f` runs `.` after an assignment prefix.
+    let prefix = |before: &str| {
+        before
+            .split_once('=')
+            .is_some_and(|(name, _)| is_shell_name(name.trim_end_matches('+')))
+    };
+    opened
+        || previous
+            .is_none_or(|before| ends_a_command(before) || before == "command" || prefix(before))
+}
+
+/// #13941: whether `word` holds zsh glob-qualifier code: an `e` (or `oe`)
+/// qualifier, which runs a string, or `+NAME`, which runs a function.
+///
+/// What: each `(` not opening a substitution or an array (`$(`, `<(`, `>(`,
+/// `=(`) and not starting the word, unless it is `(#q`, opens a qualifier
+/// list; the list runs code when, before its `)`, an `e` is followed by a
+/// delimiter or a `+` by a name. Text a qualifier list cannot hold (a blank,
+/// a quote, a `$`) ends the search. Reading too much as code only marks names.
+/// Test: `zsh_glob_qualifier_code_leaves_every_assigned_name_unread_13941`.
+fn runs_glob_code(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    word.match_indices('(').any(|(at, _)| {
+        let before = at.checked_sub(1).map(|before| bytes[before]);
+        if matches!(before, Some(b'$' | b'<' | b'>' | b'=')) {
+            return false;
+        }
+        let spec = &word[at + 1..];
+        match spec.strip_prefix("#q") {
+            Some(spec) => qualifier_runs_code(spec),
+            None => at > 0 && qualifier_runs_code(spec),
+        }
+    })
+}
+
+/// Whether the qualifier list `spec` (after its `(`) runs code.
+fn qualifier_runs_code(spec: &str) -> bool {
+    let mut chars = spec.chars().peekable();
+    while let Some(c) = chars.next() {
+        let next = chars.peek().copied();
+        match c {
+            ')' | ' ' | '\t' | '\n' | '\'' | '"' | '$' | '`' => return false,
+            'e' if next.is_some_and(|next| next != ')') => return true,
+            '+' if next.is_some_and(|next| next == '_' || next.is_ascii_alphabetic()) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
