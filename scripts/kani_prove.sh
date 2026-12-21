@@ -77,7 +77,7 @@ run_harness() {
     local tree="$1" harness="$2" log="$3" start
     start=$SECONDS
     rc=0
-    (cd "$tree" && timeout --foreground "$TIMEOUT_SECS" \
+    (cd "$tree" && timeout --kill-after=30 "$TIMEOUT_SECS" \
         cargo kani -p "$CRATE" --harness "$harness" --exact) > "$log" 2>&1 || rc=$?
     secs=$((SECONDS - start))
 }
@@ -85,7 +85,7 @@ run_harness() {
 # check_log <harness> <log>: prints the reason a clean run fails, or nothing.
 check_log() {
     local harness="$1" log="$2" covers
-    if [[ $rc -eq 124 ]]; then echo "timed out after ${TIMEOUT_SECS}s"; return; fi
+    if [[ $rc -eq 124 || $rc -eq 137 ]]; then echo "timed out after ${TIMEOUT_SECS}s"; return; fi
     if ! grep -qF "Checking harness ${harness}" "$log"; then
         echo "harness not found or not selected"; return
     fi
@@ -160,7 +160,7 @@ fi
 h="${HARNESSES[0]}"
 log="$log_dir/${h//::/__}.faulty.log"
 run_harness "$tree" "$h" "$log"
-if [[ $rc -ne 124 && $rc -ne 0 ]] \
+if [[ $rc -ne 124 && $rc -ne 137 && $rc -ne 0 ]] \
     && grep -qF "Checking harness ${h}" "$log" \
     && grep -q "VERIFICATION:- FAILED" "$log" \
     && grep -qF "Failed Checks: validate() disagrees with the" "$log"; then
