@@ -9,10 +9,50 @@
 use std::collections::HashSet;
 
 use super::core::DaemonState;
+use crate::core::session::{SessionHost, SessionId};
 use crate::daemon::tmux::TmuxDriver;
-use crate::session_manager::tmux_route::LiveSet;
+use crate::session_manager::tmux_route::{LiveSet, gone_cause};
+use crate::session_manager::{ManagedError, ManagedSessionId, SessionRecord};
 
 impl DaemonState {
+    /// Settle one managed record whose tmux session is proven gone, now (#13708).
+    ///
+    /// Why: a launch that meets the dead record must not wait for the reap tick.
+    /// What: [`crate::session_manager::SessionManager::settle_tmux_gone`]; on
+    /// success it also removes the legacy rows of that same tmux session (boot
+    /// discovery adds one per claude pane), as [`Self::reap_dead_sessions`]
+    /// does on the tick. Rows of any other name are left alone: a launch
+    /// registers its row before its tmux session exists.
+    ///
+    /// # Errors
+    ///
+    /// The session is not proven gone; nothing was changed.
+    ///
+    /// Test: `the_dead_sessions_legacy_row_does_not_hold_the_name_13708`.
+    pub(crate) async fn settle_dead_managed_session(
+        &self,
+        id: &ManagedSessionId,
+    ) -> Result<SessionRecord, ManagedError> {
+        let record = self.session_manager().await.settle_tmux_gone(id).await?;
+        let rows: Vec<SessionId> = self
+            .sessions
+            .iter()
+            .filter(|e| {
+                let s = e.value();
+                s.origin == SessionHost::Tmux
+                    && s.tmux_name == record.tmux_name
+                    && s.tmux_socket == record.tmux_socket
+                    && !self.session_claudes.is_settled(*e.key())
+            })
+            .map(|e| *e.key())
+            .collect();
+        for row in rows {
+            self.remove_session(row);
+            self.stale_delegations_of_dead_session(row);
+        }
+        Ok(record)
+    }
+
     /// Reap managed sessions whose tmux session has disappeared.
     ///
     /// Why (#1744): the 60-second reap loop only handled legacy in-memory
@@ -40,13 +80,7 @@ impl DaemonState {
         let real = crate::session_manager::RealTmuxDriver::from_driver(driver.clone());
         // #10101: the workspace-server probes are synchronous subprocesses.
         let observed = tokio::task::spawn_blocking(move || {
-            use crate::session_manager::tmux_route as route;
-            // #10700: the live default server's identity, to tell a session
-            // lost with an earlier server from one killed on this one.
-            let identity = route::default_server_identity(&real, &default);
-            let mut live = route::observe_workspace_servers(&real, default);
-            live.default_server = identity;
-            live
+            crate::session_manager::tmux_route::observe_for_reap(&real, default)
         })
         .await;
         match observed {
@@ -124,14 +158,8 @@ impl DaemonState {
             }
             // #10101: live and lost are judged on the record's own server.
             if matches!(r.state, crate::session_manager::ManagedSessionState::Active)
-                && !live.holds(&r)
+                && let Some(cause) = gone_cause(live, &r)
             {
-                // #6194: a lost tmux SERVER is not N killed sessions.
-                let cause = if live.server_lost(&r) {
-                    crate::session_manager::StopCause::Unexpected
-                } else {
-                    crate::session_manager::StopCause::Deliberate
-                };
                 // #8233 acceptance item 4: `resume_inner`'s recreate branch
                 // KILLS and rebuilds this tmux session, so a `live` set snapshot
                 // taken before that kill reports the name missing while the

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::manager::{ManagedError, ManagedTmuxDriver};
-use super::record::SessionRecord;
+use super::record::{SessionRecord, StopCause};
 
 /// The `-L` server name `record` lives on; `None` for the default server.
 ///
@@ -401,6 +401,39 @@ pub(crate) fn observe_workspace_servers(
         }
     }
     live
+}
+
+/// The live set the tmux-gone reaper judges records against (#13708: shared
+/// with the on-demand settle, so both read one definition of "gone").
+///
+/// What: [`observe_workspace_servers`] with the default server's identity
+/// (#10700), to tell a session lost with an earlier server from one killed on
+/// this one. `default` is every session the default server listed.
+/// Test: `a_launch_claims_the_name_of_a_session_killed_outside_tm_13708`.
+pub(crate) fn observe_for_reap(
+    tmux: &dyn ManagedTmuxDriver,
+    default: HashSet<String>,
+) -> LiveSessions {
+    let identity = default_server_identity(tmux, &default);
+    let mut live = observe_workspace_servers(tmux, default);
+    live.default_server = identity;
+    live
+}
+
+/// The cause to stop `record` with when `live` does not hold it; `None` when
+/// its session is live (#13708: shared by the reaper and the settle).
+///
+/// Why (#6194): a lost tmux SERVER is not N killed sessions.
+/// Test: `reap_marks_a_targeted_kill_deliberate`,
+/// `reap_leaves_a_whole_server_loss_auto_resumable`.
+pub(crate) fn gone_cause(live: &impl LiveSet, record: &SessionRecord) -> Option<StopCause> {
+    if live.holds(record) {
+        None
+    } else if live.server_lost(record) {
+        Some(StopCause::Unexpected)
+    } else {
+        Some(StopCause::Deliberate)
+    }
 }
 
 /// The live default server's `<pid>:<start>` identity, read from the first
