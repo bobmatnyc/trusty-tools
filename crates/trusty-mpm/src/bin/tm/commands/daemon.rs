@@ -30,8 +30,14 @@ use crate::types::SessionRow;
 /// same project and makes large fleets more readable (#1839 Fix 5).
 /// What: runs `git -C <workdir> rev-parse --show-toplevel`; returns the git root
 /// as a `String` on success, or the original `workdir` when not inside a repo.
-/// Test: `group_sessions_by_git_root_no_git` verifies the fallback.
+/// A blank or whitespace-only `workdir` returns "" and spawns no git.
+/// Test: `group_sessions_by_git_root_no_git` verifies the fallback;
+/// `git_root_for_blank_workdir_is_blank` the blank case.
 pub(crate) fn git_root_for(workdir: &str) -> String {
+    // #13907: `git -C ""` runs in the caller's cwd and answers ITS repo.
+    if workdir.trim().is_empty() {
+        return String::new();
+    }
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(workdir)
@@ -56,7 +62,10 @@ pub(crate) fn git_root_for(workdir: &str) -> String {
 /// O(n) subprocess spawns for n sessions). Builds a `Vec<(root, sessions)>`
 /// sorted by root path, with the CWD's repo first.
 /// Sessions whose workdir is not inside a git repo use `workdir` as the key.
-/// Test: `group_sessions_by_git_root_groups_correctly`.
+/// A blank workdir keys on `project_path`, else on [`UNASSIGNED_GROUP`].
+/// Test: `group_sessions_by_git_root_cwd_first`,
+/// `blank_workdir_groups_under_project_path_for_any_cwd`,
+/// `blank_workdir_without_project_is_unassigned`.
 pub(crate) fn group_by_git_root<'a>(
     sessions: &'a [SessionRow],
     cwd_root: &str,
@@ -68,10 +77,15 @@ pub(crate) fn group_by_git_root<'a>(
     let mut cache: HashMap<&str, String> = HashMap::new();
     let mut map: BTreeMap<String, Vec<&SessionRow>> = BTreeMap::new();
     for s in sessions {
-        let key = cache
-            .entry(s.workdir.as_str())
-            .or_insert_with(|| git_root_for(&s.workdir))
-            .clone();
+        // #13907: a blank workdir has no folder; never fall back to the cwd.
+        let key = if s.workdir.trim().is_empty() {
+            blank_workdir_key(s)
+        } else {
+            cache
+                .entry(s.workdir.as_str())
+                .or_insert_with(|| git_root_for(&s.workdir))
+                .clone()
+        };
         map.entry(key).or_default().push(s);
     }
     let mut groups: Vec<(String, Vec<&SessionRow>)> = map.into_iter().collect();
@@ -81,6 +95,19 @@ pub(crate) fn group_by_git_root<'a>(
         groups.insert(0, cwd_group);
     }
     groups
+}
+
+/// Group key for sessions with neither a workdir nor a project (#13907).
+pub(crate) const UNASSIGNED_GROUP: &str = "(unassigned)";
+
+/// Group key for a blank-workdir row: its non-blank `project_path`, else
+/// [`UNASSIGNED_GROUP`]. Independent of the caller's cwd (#13907).
+/// Test: `blank_workdir_without_project_is_unassigned`.
+fn blank_workdir_key(s: &SessionRow) -> String {
+    match s.project_path.as_deref().map(str::trim) {
+        Some(p) if !p.is_empty() => p.to_string(),
+        _ => UNASSIGNED_GROUP.to_string(),
+    }
 }
 
 /// Print the daemon health line, session listing, and Telegram-bot note.
@@ -526,6 +553,7 @@ mod tests {
             workdir: workdir.to_string(),
             status: serde_json::json!("active"),
             active_delegations: 0,
+            project_path: None,
         }
     }
 
@@ -559,6 +587,67 @@ mod tests {
         let groups = group_by_git_root(&sessions, "/tmp/same-dir");
         assert_eq!(groups.len(), 1, "same root → one group");
         assert_eq!(groups[0].1.len(), 2, "two sessions in the group");
+    }
+
+    /// Builds a row from wire JSON, so `project_path` rides the real
+    /// deserializer the CLI uses on `GET /sessions` (#13907).
+    fn wire_session(workdir: &str, project_path: Option<&str>) -> SessionRow {
+        serde_json::from_value(serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000000",
+            "workdir": workdir,
+            "status": "active",
+            "project_path": project_path,
+        }))
+        .expect("a GET /sessions row deserializes")
+    }
+
+    /// Why (#13907): `git -C ""` runs in the caller's cwd, so a blank workdir
+    /// resolved to whatever repo `tm status` ran from.
+    /// What: blank and whitespace-only workdirs answer "" without git.
+    /// Test: this is the test.
+    #[test]
+    fn git_root_for_blank_workdir_is_blank() {
+        for blank in ["", "   ", "\t"] {
+            assert_eq!(git_root_for(blank), "", "blank workdir {blank:?}");
+        }
+    }
+
+    /// Why (#13907): a blank-workdir row's group must not follow the caller's
+    /// cwd.
+    /// What: the row groups under its `project_path`, with count 1, for two
+    /// different `cwd_root` values.
+    /// Test: this is the test.
+    #[test]
+    fn blank_workdir_groups_under_project_path_for_any_cwd() {
+        let sessions = vec![
+            wire_session("", Some("/work/proj-a")),
+            make_session("/tmp/zeta-dir"),
+        ];
+        for cwd_root in ["/tmp/zeta-dir", "/elsewhere/repo"] {
+            let groups = group_by_git_root(&sessions, cwd_root);
+            let (key, rows) = groups
+                .iter()
+                .find(|(_, rows)| rows.iter().any(|r| r.workdir.is_empty()))
+                .expect("the blank-workdir row is grouped");
+            assert_eq!(key, "/work/proj-a", "cwd_root {cwd_root}");
+            assert_eq!(rows.len(), 1, "cwd_root {cwd_root}");
+        }
+    }
+
+    /// Why (#13907): with no workdir and no project there is no folder to
+    /// name, so the row needs one fixed, labelled group.
+    /// What: blank workdir plus missing or blank `project_path` lands in
+    /// `(unassigned)` regardless of `cwd_root`.
+    /// Test: this is the test.
+    #[test]
+    fn blank_workdir_without_project_is_unassigned() {
+        let sessions = vec![wire_session("", None), wire_session("  ", Some(" "))];
+        for cwd_root in ["/tmp/zeta-dir", ""] {
+            let groups = group_by_git_root(&sessions, cwd_root);
+            assert_eq!(groups.len(), 1, "cwd_root {cwd_root:?}");
+            assert_eq!(groups[0].0, "(unassigned)", "cwd_root {cwd_root:?}");
+            assert_eq!(groups[0].1.len(), 2, "cwd_root {cwd_root:?}");
+        }
     }
 
     #[test]
