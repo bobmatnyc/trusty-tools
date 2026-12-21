@@ -451,7 +451,8 @@ fn the_canary_refuses_a_live_store_path_that_climbs_into_the_root() {
     ] {
         refused_overlap(&w, &[("DASHBOARD_ROOT", &base.join(dots))], dash);
     }
-    refused_overlap(&w, &[("DATG_STATE_DIR", Path::new("../canary/x"))], "IL store");
+    let up = Path::new("../canary/x");
+    refused_overlap(&w, &[("DATG_STATE_DIR", up)], "IL store");
     let up = Path::new("../canary/local/ilio");
     refused_overlap(&w, &[("ILIO_DIR", up)], "ilio directory");
 }
@@ -462,8 +463,9 @@ fn the_canary_refuses_a_live_store_it_cannot_resolve() {
     let w = World::new();
     let link = w.root.parent().expect("parent").join("dangling");
     std::os::unix::fs::symlink(w.root.join("gone"), &link).expect("link");
-    refused_overlap(&w, &[("DASHBOARD_ROOT", &link)], "dashboard store");
-    refused_overlap(&w, &[("DASHBOARD_ROOT", &link.join("x"))], "dashboard store");
+    for at in [link.clone(), link.join("x")] {
+        refused_overlap(&w, &[("DASHBOARD_ROOT", &at)], "dashboard store");
+    }
 }
 
 /// #13850: a checkout store linked out of the checkout and into the root.
