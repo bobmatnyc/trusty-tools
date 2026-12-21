@@ -126,6 +126,8 @@ mod tm_hook_pm_guard_binary_operands_10672;
 mod tm_hook_pm_guard_build_lease;
 // #10574: the stale-copy guard, fixture F2.
 mod tm_hook_pm_guard_credential_print;
+// #13599: an agent's read of `credentials.toml` on every tool path.
+mod tm_hook_pm_guard_credential_store_13599;
 mod tm_hook_pm_guard_deny_capture;
 mod tm_hook_pm_guard_false_positives;
 mod tm_hook_pm_guard_stale_copy_10574;

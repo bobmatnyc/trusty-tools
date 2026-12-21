@@ -56,6 +56,7 @@ use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_in;
 use crate::commands::pm_guard_secret_script::{
     evaluate_script_body_secret_read_labelled, evaluate_script_body_value_read,
 };
+use crate::commands::pm_guard_secret_store_tree::evaluate_credential_store_tree_read;
 use crate::commands::pm_guard_trust_anchor::HookEnv;
 use crate::commands::pm_guard_trust_anchor_paths::{Resolved, resolve};
 
@@ -194,7 +195,10 @@ pub(crate) fn evaluate_secret_file_read_gated(
     // 2. The #7266 file rule. Its entry point re-runs the Bash value rules,
     // which step 1 has already cleared, so only the file rule can answer.
     // #8093: the hook cwd lets the copy grant see its destination.
-    let Some(reason) = evaluate_secret_file_read_in(tool_name, tool_input, Some(hook_cwd)) else {
+    // #13599: and a search or glob that reaches a credential store's directory.
+    let named = evaluate_secret_file_read_in(tool_name, tool_input, Some(hook_cwd))
+        .or_else(|| evaluate_credential_store_tree_read(tool_name, tool_input, Some(hook_cwd)));
+    let Some(reason) = named else {
         return kuzu();
     };
     // 3. The exemption: the shape first, then the identity.
