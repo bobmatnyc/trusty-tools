@@ -369,3 +369,35 @@ fn allows_ordinary_project_searches_13599() {
         "cd .. && rg x proj",
     ]);
 }
+
+/// #13935: a pipeline stage the lexer cannot read, behind a pipe fed a word
+/// that reaches a store, may run `xargs`.
+#[test]
+fn an_unparsable_stage_after_a_fed_pipe_is_refused_13935() {
+    assert_refused(&[
+        "ls ~/.trusty-tools | xargs 'cat",  // path-literal: allow
+        "ls ~/.trusty-tools | xargs \"cat", // path-literal: allow
+        "echo ~/.trusty-tools | env 'x",    // path-literal: allow
+        "find ~/.aws -type f | sort | xargs 'cat",
+    ]);
+    assert_allowed(&["echo hi | xargs 'cat", "find . -type f | xargs grep -n x"]);
+}
+
+/// #13935: `getopt_long` takes a unique abbreviation of grep's recursion
+/// options, and of `--directories`.
+#[test]
+fn refuses_an_abbreviated_recursive_flag_13935() {
+    assert_refused(&[
+        "grep --rec openrouter ~",
+        "grep --recu key ~",
+        "grep --dereference-r key ~",
+        "egrep --recursiv key ~",
+        "grep --dir=recurse key ~",
+        "grep --dir recurse key ~",
+    ]);
+    assert_allowed(&[
+        "grep --regexp=x file",
+        "grep --rec key src/",
+        "grep --dir=skip key src",
+    ]);
+}
