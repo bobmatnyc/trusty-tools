@@ -182,7 +182,8 @@ impl PrivateCopy {
 }
 
 /// Whether Google's stored time `got` is the instant (or date) `want`.
-fn same_time(want: &Value, got: Option<&Value>) -> bool {
+/// #13784: shared with the own-calendar create's read-back.
+pub(crate) fn same_time(want: &Value, got: Option<&Value>) -> bool {
     let Some(got) = got else {
         return false;
     };

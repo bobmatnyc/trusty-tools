@@ -15,13 +15,14 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::*;
 use crate::ask::gw_backend::BackendError;
 use crate::ask::gw_backend::tests::{
-    ALPHA_ACCOUNT, RecordingCalendar, alpha_row, alpha_source, organized_event,
+    ALPHA_ACCOUNT, RecordingCalendar, alpha_home, alpha_row, alpha_source, organized_event,
 };
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 fn tool(accounts: &str, fake: Arc<RecordingCalendar>) -> (tempfile::TempDir, CalendarTool) {
     let (dir, source) = alpha_source(accounts, Ok(true));
-    (dir, CalendarTool::new(source, fake))
+    let gate = CreateGate::for_home(&alpha_home(dir.path(), accounts));
+    (dir, CalendarTool::new(source, fake, gate))
 }
 
 fn error_text(result: &ToolResult) -> String {
@@ -125,7 +126,11 @@ async fn every_call_names_the_bound_account_and_own_calendar() {
         let seen = fake.calls();
         let ops: Vec<&str> = seen.iter().map(|c| c.op).collect();
         // #12453: update and delete read the event first, on the own calendar.
-        assert_eq!(ops, ["list", "create", "get", "update", "get", "delete"]);
+        // #13784: a create is read back by the id it was sent with.
+        assert_eq!(
+            ops,
+            ["list", "create", "get", "get", "update", "get", "delete"]
+        );
         for call in &seen {
             assert_eq!(call.account, ALPHA_ACCOUNT, "{call:?}");
             assert_eq!(call.calendar_id, calendar, "{call:?}");
@@ -134,9 +139,13 @@ async fn every_call_names_the_bound_account_and_own_calendar() {
         }
         assert_eq!(seen[0].fields["time_min"], "2026-12-06T23:00:00+00:00");
         assert_eq!(seen[1].fields["event"]["summary"], "Synthetic sync");
-        assert_eq!(seen[2].event_id.as_deref(), Some("evt001"));
+        assert_eq!(
+            seen[2].event_id.as_deref(),
+            seen[1].fields["event"]["id"].as_str()
+        );
         assert_eq!(seen[3].event_id.as_deref(), Some("evt001"));
-        assert_eq!(seen[3].fields["updates"]["summary"], "Renamed");
+        assert_eq!(seen[4].event_id.as_deref(), Some("evt001"));
+        assert_eq!(seen[4].fields["updates"]["summary"], "Renamed");
     }
 }
 
@@ -164,8 +173,9 @@ async fn an_unbound_or_signed_out_account_refuses_before_any_call() {
     ];
     for (config, probe, cause) in cases {
         let fake = Arc::new(RecordingCalendar::default());
-        let (_dir, source) = alpha_source(config, probe);
-        let tool = CalendarTool::new(source, fake.clone());
+        let (dir, source) = alpha_source(config, probe);
+        let gate = CreateGate::for_home(&alpha_home(dir.path(), config));
+        let tool = CalendarTool::new(source, fake.clone(), gate);
         let text = error_text(&tool.execute(create_args()).await);
         assert!(text.contains(cause), "{config}: {text}");
         assert!(fake.calls().is_empty(), "{config}: {:?}", fake.calls());
@@ -176,20 +186,32 @@ async fn an_unbound_or_signed_out_account_refuses_before_any_call() {
 /// with no Google body in it; a write Google did not store is not "created".
 #[tokio::test]
 async fn a_backend_failure_is_an_error_naming_the_cause() {
+    // #13784: an unreadable create answer is unknown, not a failure.
     let writes = [
-        (Err(BackendError::Request), "request failed"),
-        (Err(BackendError::Rejected(403)), "HTTP 403"),
-        (Ok(json!({"status": "confirmed"})), "unexpected response"),
+        (
+            Err(BackendError::Request),
+            "request failed",
+            "request failed",
+        ),
+        (Err(BackendError::Rejected(403)), "HTTP 403", "HTTP 403"),
+        (
+            Ok(json!({"status": "confirmed"})),
+            "could not be read back",
+            "unexpected response",
+        ),
     ];
-    for (answer, cause) in writes {
+    for (answer, create_cause, update_cause) in writes {
         let fake = Arc::new(RecordingCalendar {
             write: Some(answer),
             ..RecordingCalendar::default()
         });
         let (_dir, tool) = tool(&alpha_row(""), fake.clone());
-        for args in [
-            create_args(),
-            json!({"action": "update", "event_id": "evt001", "summary": "S"}),
+        for (args, cause) in [
+            (create_args(), create_cause),
+            (
+                json!({"action": "update", "event_id": "evt001", "summary": "S"}),
+                update_cause,
+            ),
         ] {
             let text = error_text(&tool.execute(args).await);
             assert!(text.contains(cause), "{text}");
@@ -324,10 +346,12 @@ async fn an_approved_guest_event_keeps_its_guests() {
     let result = tool.execute(args).await;
     assert!(!result.is_error(), "{result:?}");
     let seen = fake.calls();
-    assert_eq!(seen.len(), 1);
+    // #13784: the create, then its read-back.
+    assert_eq!(seen.len(), 2);
     assert_eq!(seen[0].fields["attendees"], json!(["guest@example.com"]));
     assert_eq!(seen[0].fields["send_updates"], "none");
     // No guests: the request is unchanged and carries no `send_updates`.
     assert!(!tool.execute(create_args()).await.is_error());
-    assert!(fake.calls()[1].fields.get("send_updates").is_none());
+    assert_eq!(fake.calls()[2].op, "create");
+    assert!(fake.calls()[2].fields.get("send_updates").is_none());
 }

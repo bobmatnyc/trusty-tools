@@ -33,6 +33,13 @@ use super::bound_account::{AccountError, forced_account};
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
 
+// #13784: which create answers prove that nothing was stored.
+#[path = "gw_backend/create_answer.rs"]
+mod create_answer;
+
+use create_answer::create_on;
+pub(crate) use create_answer::send_create;
+
 /// The accounts-table provider id of a Google Workspace account.
 pub const GWORKSPACE_PROVIDER: &str = "gworkspace";
 
@@ -194,6 +201,7 @@ pub fn backend_refusal(tool: &str, error: &BackendError) -> ToolResult {
 /// Why: the seam the tests replace, so they can assert which account and
 /// which calendar every call named (#12453 B, C, G).
 /// What: `list_events` returns `{"timeZone": <calendar zone or null>,
+/// "accessRole": <the account's role on the calendar or null>,
 /// "items": [<event>...]}` with recurring events expanded; times are RFC 3339
 /// UTC. The write methods return the event Google stored.
 #[async_trait]
@@ -216,6 +224,7 @@ pub trait CalendarBackend: Send + Sync {
     ) -> Result<Value, BackendError>;
 
     /// Create an event from `fields` (the `manage_events` create shape).
+    /// #13784: `Rejected` only when the status proves nothing was stored.
     async fn create_event(
         &self,
         account: &str,
@@ -369,6 +378,7 @@ impl CalendarBackend for LiveCalendar {
         let client = user_client()?;
         let mut items = Vec::new();
         let mut time_zone = Value::Null;
+        let mut access_role = Value::Null;
         let mut page: Option<String> = None;
         for _ in 0..MAX_LIST_PAGES {
             let url = events_list_url(calendar_id, time_min, time_max, page.as_deref());
@@ -384,9 +394,16 @@ impl CalendarBackend for LiveCalendar {
             if let Some(zone) = body.get("timeZone") {
                 time_zone = zone.clone();
             }
+            // #13784: proves that the account can read this calendar's events.
+            if let Some(role) = body.get("accessRole") {
+                access_role = role.clone();
+            }
             match body.get("nextPageToken").and_then(Value::as_str) {
                 Some(token) => page = Some(token.to_string()),
-                None => return Ok(json!({"timeZone": time_zone, "items": items})),
+                None => {
+                    return Ok(json!({"timeZone": time_zone, "accessRole": access_role,
+                                     "items": items}));
+                }
             }
         }
         Err(BackendError::TooManyEvents)
@@ -415,11 +432,7 @@ impl CalendarBackend for LiveCalendar {
     ) -> Result<Value, BackendError> {
         let account = require_account(account)?;
         let client = user_client()?;
-        let args = event_args("create", account, calendar_id, fields);
-        let body = manage_events(&client, args)
-            .await
-            .map_err(|_| BackendError::Request)?;
-        accepted(body)
+        create_on(&client, account, calendar_id, fields).await
     }
 
     async fn update_event(

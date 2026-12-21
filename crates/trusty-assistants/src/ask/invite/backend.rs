@@ -3,7 +3,7 @@
 //! Why: the invite tools read the bound account's Gmail, look an invite up by
 //! its iCalendar UID on each readable calendar, and create one private copy.
 //! Tests swap in a fake; the live side reuses trusty-gworkspace's calls and
-//! [`LiveCalendar`] for the event get and create.
+//! [`LiveCalendar`] for the event get.
 //! What: [`InviteBackend`] names the account and the calendar on every call.
 //! [`LiveInvite`] refuses an empty account before any request and reads a
 //! 403/404 returned as data as an error ([`accepted`]).
@@ -19,7 +19,7 @@ use trusty_gworkspace::api::services::gmail::messages::{
 
 use crate::ask::gw_backend::{
     BackendError, CalendarBackend, LiveCalendar, accepted, encode_component, require_account,
-    user_client,
+    send_create, user_client,
 };
 
 /// Gmail and Calendar, as the invite tools need them.
@@ -187,8 +187,13 @@ impl InviteBackend for LiveInvite {
         calendar_id: &str,
         fields: Value,
     ) -> Result<Value, BackendError> {
-        LiveCalendar
-            .create_event(account, calendar_id, fields)
+        let account = require_account(account)?;
+        let client = user_client()?;
+        // #13784: not `LiveCalendar`'s create, whose refusal statuses are for
+        // `own_calendar`; here every status but 403 and 404 stays `Request`.
+        let body = send_create(&client, account, calendar_id, fields)
             .await
+            .map_err(|_| BackendError::Request)?;
+        accepted(body)
     }
 }

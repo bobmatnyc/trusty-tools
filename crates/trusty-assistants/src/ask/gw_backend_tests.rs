@@ -8,8 +8,12 @@
 //! Test: this module IS the test.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use trusty_gworkspace::api::auth::{OAuthToken, StoredToken, TokenMetadata};
+
+use super::create_answer::created;
 use super::*;
 use crate::channels::accounts::{SignInCheck, SignInProbe};
 
@@ -36,7 +40,8 @@ pub(crate) struct RecordingCalendar {
     /// The answer to every delete.
     pub delete: Option<BackendError>,
     /// #12453: the answer to every event read; `None` is an event the bound
-    /// account organizes.
+    /// account organizes. #13784: a read of an id an earlier create carried
+    /// answers that event, or 404 when `write` is set (nothing was stored).
     pub get: Option<Result<Value, BackendError>>,
 }
 
@@ -44,6 +49,313 @@ pub(crate) struct RecordingCalendar {
 pub(crate) fn organized_event(id: &str, organizer_self: bool) -> Value {
     json!({"id": id, "status": "confirmed",
            "organizer": {"email": "organizer@example.com", "self": organizer_self}})
+}
+
+/// The event Google stores for the `create_event` fields `f` (#13784).
+pub(crate) fn stored_event(f: &Value) -> Value {
+    let id = f["event"]["id"].as_str().unwrap_or("evt-google-chose");
+    json!({"id": id, "status": "confirmed", "summary": f["event"]["summary"],
+           "start": {"dateTime": f["start_time"]}, "end": {"dateTime": f["end_time"]},
+           "htmlLink": format!("https://calendar.example.com/event?eid={id}"),
+           "organizer": {"email": "organizer@example.com", "self": true}})
+}
+
+/// #13784: what a [`StoringCalendar`] does wrong, set and changed by a test.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Faults {
+    /// A create stores the event, then its answer is lost.
+    pub lose_answer: bool,
+    /// A create stores nothing and answers this.
+    pub refuse_create: Option<BackendError>,
+    /// A create stores nothing and never answers.
+    pub hang_create: bool,
+    /// Every event read answers this.
+    pub fail_reads: Option<BackendError>,
+    /// A field overwritten on an event as it is stored.
+    pub tamper: Option<(&'static str, Value)>,
+    /// Every call of this account answers 404: it cannot see the calendar.
+    pub no_access: Option<&'static str>,
+    /// Event reads answer 404 and a listing is empty: free/busy access only.
+    pub free_busy: bool,
+    /// A create answers 404 and its account has no access from then on.
+    pub revoke_on_create: bool,
+    /// This many event reads answer 404 before the event shows.
+    pub blind_reads: usize,
+}
+
+/// A calendar that keeps what it is sent, so a lost answer can be told from a
+/// lost request (#13784). A create whose id it already holds is refused, as
+/// Google's 409 reaches the tool ([`BackendError::Request`]).
+#[derive(Default)]
+pub(crate) struct StoringCalendar {
+    calls: Mutex<Vec<Call>>,
+    events: Mutex<Vec<(String, Value)>>,
+    faults: Mutex<Faults>,
+}
+
+impl StoringCalendar {
+    /// Change what goes wrong from now on.
+    pub(crate) fn fail(&self, faults: Faults) {
+        *self.faults.lock().expect("faults") = faults;
+    }
+
+    fn faults(&self) -> Faults {
+        self.faults.lock().expect("faults").clone()
+    }
+
+    /// Every event stored, on any calendar.
+    pub(crate) fn stored(&self) -> Vec<Value> {
+        let events = self.events.lock().expect("events");
+        events.iter().map(|(_, event)| event.clone()).collect()
+    }
+
+    /// Put `event` on `calendar`, as a late landing does.
+    pub(crate) fn land(&self, calendar: &str, event: Value) {
+        let mut events = self.events.lock().expect("events");
+        events.push((calendar.to_string(), event));
+    }
+
+    /// The fields of every create sent, landed or not.
+    pub(crate) fn creates(&self) -> Vec<Value> {
+        self.of("create").into_iter().map(|c| c.fields).collect()
+    }
+
+    /// Every call of `op`.
+    pub(crate) fn of(&self, op: &str) -> Vec<Call> {
+        let calls = self.calls.lock().expect("calls");
+        calls.iter().filter(|c| c.op == op).cloned().collect()
+    }
+
+    fn record(&self, op: &'static str, account: &str, cal: &str, id: Option<&str>, f: Value) {
+        self.calls.lock().expect("calls").push(Call {
+            op,
+            account: account.to_string(),
+            calendar_id: cal.to_string(),
+            event_id: id.map(str::to_string),
+            fields: f,
+        });
+    }
+
+    fn find(&self, calendar: &str, id: &str) -> Option<Value> {
+        let events = self.events.lock().expect("events");
+        let held = events.iter().find(|(c, e)| c == calendar && e["id"] == id);
+        held.map(|(_, event)| event.clone())
+    }
+
+    /// What Google lists: cancelled events and those outside the range not.
+    fn listed(&self, calendar: &str, min: &str, max: &str) -> Vec<Value> {
+        let at = |raw: Option<&str>| raw.and_then(|r| chrono::DateTime::parse_from_rfc3339(r).ok());
+        let events = self.events.lock().expect("events");
+        let held = events.iter().filter(|(c, e)| {
+            c == calendar
+                && e["status"] != "cancelled"
+                && at(e["start"]["dateTime"].as_str()) < at(Some(max))
+                && at(e["end"]["dateTime"].as_str()) > at(Some(min))
+        });
+        held.map(|(_, event)| event.clone()).collect()
+    }
+
+    /// Whether this event read is one of the first `blind_reads`.
+    fn blind(&self) -> bool {
+        let mut faults = self.faults.lock().expect("faults");
+        let blind = faults.blind_reads > 0;
+        faults.blind_reads = faults.blind_reads.saturating_sub(1);
+        blind
+    }
+}
+
+#[async_trait]
+impl CalendarBackend for StoringCalendar {
+    async fn list_events(
+        &self,
+        account: &str,
+        cal: &str,
+        min: &str,
+        max: &str,
+    ) -> Result<Value, BackendError> {
+        self.record("list", account, cal, None, json!({}));
+        let faults = self.faults();
+        if faults.no_access == Some(account) {
+            return Err(BackendError::Rejected(404));
+        }
+        if let Some(e) = faults.fail_reads {
+            return Err(e);
+        }
+        if faults.free_busy {
+            return Ok(json!({"timeZone": "UTC", "accessRole": "freeBusyReader", "items": []}));
+        }
+        let items = self.listed(cal, min, max);
+        Ok(json!({"timeZone": "UTC", "accessRole": "writer", "items": items}))
+    }
+
+    async fn get_event(&self, account: &str, cal: &str, id: &str) -> Result<Value, BackendError> {
+        self.record("get", account, cal, Some(id), json!({}));
+        let faults = self.faults();
+        if faults.no_access == Some(account) || faults.free_busy || self.blind() {
+            return Err(BackendError::Rejected(404));
+        }
+        match faults.fail_reads {
+            Some(e) => Err(e),
+            None => self.find(cal, id).ok_or(BackendError::Rejected(404)),
+        }
+    }
+
+    async fn create_event(
+        &self,
+        account: &str,
+        cal: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        self.record("create", account, cal, None, f.clone());
+        let faults = self.faults();
+        if faults.hang_create {
+            std::future::pending::<()>().await;
+        }
+        if faults.revoke_on_create {
+            self.faults.lock().expect("faults").no_access = Some(ALPHA_ACCOUNT);
+        }
+        if faults.revoke_on_create || faults.no_access == Some(account) {
+            return Err(BackendError::Rejected(404));
+        }
+        if let Some(e) = faults.refuse_create {
+            return Err(e);
+        }
+        let mut event = stored_event(&f);
+        let id = event["id"].as_str().unwrap_or_default().to_string();
+        if self.find(cal, &id).is_some() {
+            return Err(BackendError::Request);
+        }
+        if let Some((key, value)) = faults.tamper {
+            event[key] = value;
+        }
+        self.land(cal, event.clone());
+        if faults.lose_answer {
+            return Err(BackendError::Request);
+        }
+        Ok(event)
+    }
+
+    async fn update_event(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Value,
+    ) -> Result<Value, BackendError> {
+        Err(BackendError::Unexpected)
+    }
+
+    async fn delete_event(&self, _: &str, _: &str, _: &str) -> Result<(), BackendError> {
+        Err(BackendError::Unexpected)
+    }
+}
+
+/// A calendar whose creates go through the real Google client to a loopback
+/// stub (#13784); one the stub accepts is stored, and reads go to the store.
+pub(crate) struct LoopbackCalendar {
+    store: Arc<StoringCalendar>,
+    client: BaseClient,
+    /// Creates the stub received.
+    pub hits: Arc<AtomicUsize>,
+    _tokens: tempfile::TempDir,
+}
+
+impl LoopbackCalendar {
+    /// The `n`th create is answered with the `n`th status and body; the last
+    /// answer repeats.
+    pub(crate) async fn answering(
+        store: Arc<StoringCalendar>,
+        answers: Vec<(u16, &'static str)>,
+    ) -> Self {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        let app = axum::Router::new().fallback(move || {
+            let n = seen.fetch_add(1, Ordering::SeqCst).min(answers.len() - 1);
+            let (status, body) = answers[n];
+            let status = axum::http::StatusCode::from_u16(status).expect("status");
+            async move { (status, body) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+
+        let now = chrono::Utc::now();
+        let token = StoredToken {
+            version: 1,
+            metadata: TokenMetadata {
+                service_name: ALPHA_ACCOUNT.into(),
+                provider: "google".into(),
+                created_at: now,
+                last_refreshed: None,
+                email: None,
+                is_default: false,
+            },
+            token: OAuthToken {
+                access_token: "synthetic".into(),
+                refresh_token: None,
+                expires_at: now + chrono::Duration::hours(1),
+                scopes: Vec::new(),
+                token_type: "Bearer".into(),
+            },
+        };
+        let tokens = tempfile::tempdir().expect("tempdir");
+        let storage = TokenStorage::with_path(tokens.path().join("tokens.json"));
+        storage
+            .save(&HashMap::from([(ALPHA_ACCOUNT.to_string(), token)]))
+            .expect("token");
+        let client = BaseClient::with_storage(storage)
+            .and_then(|client| client.with_loopback_root(&format!("http://{addr}")))
+            .expect("client");
+        Self {
+            store,
+            client,
+            hits,
+            _tokens: tokens,
+        }
+    }
+}
+
+#[async_trait]
+impl CalendarBackend for LoopbackCalendar {
+    async fn list_events(
+        &self,
+        account: &str,
+        cal: &str,
+        min: &str,
+        max: &str,
+    ) -> Result<Value, BackendError> {
+        self.store.list_events(account, cal, min, max).await
+    }
+
+    async fn get_event(&self, account: &str, cal: &str, id: &str) -> Result<Value, BackendError> {
+        self.store.get_event(account, cal, id).await
+    }
+
+    async fn create_event(
+        &self,
+        account: &str,
+        cal: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        create_on(&self.client, account, cal, f.clone()).await?;
+        self.store.create_event(account, cal, f).await
+    }
+
+    async fn update_event(
+        &self,
+        account: &str,
+        cal: &str,
+        id: &str,
+        f: Value,
+    ) -> Result<Value, BackendError> {
+        self.store.update_event(account, cal, id, f).await
+    }
+
+    async fn delete_event(&self, account: &str, cal: &str, id: &str) -> Result<(), BackendError> {
+        self.store.delete_event(account, cal, id).await
+    }
 }
 
 impl RecordingCalendar {
@@ -90,6 +402,15 @@ impl CalendarBackend for RecordingCalendar {
 
     async fn get_event(&self, account: &str, cal: &str, id: &str) -> Result<Value, BackendError> {
         self.record("get", account, cal, Some(id), json!({}));
+        let sent = self.calls().into_iter().find(|c| {
+            c.op == "create" && c.fields["event"]["id"] == id // #13784
+        });
+        if let Some(create) = sent {
+            return match &self.write {
+                None => Ok(stored_event(&create.fields)),
+                Some(_) => Err(BackendError::Rejected(404)),
+            };
+        }
         match &self.get {
             Some(answer) => answer.clone(),
             None => Ok(organized_event(id, true)),
@@ -280,6 +601,34 @@ fn a_rejected_response_is_an_error_never_a_result() {
     assert_eq!(rejected_status(&json!({"id": "evt001"})), None);
     let text = BackendError::Rejected(403).to_string();
     assert!(!text.contains("synthetic body"), "{text}");
+}
+
+/// #13784: a create is refused only by a status read from the start of the
+/// client's own error text, or given as data; a status quoted in a body, a
+/// refusal without a status and any other error are not.
+#[test]
+fn only_a_listed_status_is_a_refused_create() {
+    let failed = |text: &str| created(Err(anyhow::anyhow!("{text}")));
+    for status in [400, 401, 429] {
+        let text = format!("google api error {status} Synthetic: body");
+        assert_eq!(failed(&text), Err(BackendError::Rejected(status)));
+    }
+    for text in [
+        "google api error 409 Conflict: google api error 400 Bad Request: x",
+        "google api error 503 Service Unavailable: 400",
+        "google api error : 400",
+        "parse response JSON: google api error 400 Bad Request: x",
+        "error sending request",
+    ] {
+        assert_eq!(failed(text), Err(BackendError::Request), "{text}");
+    }
+    let refused = |status: u16| created(Ok(json!({"error": "x", "status": status})));
+    assert_eq!(refused(403), Err(BackendError::Rejected(403)));
+    assert_eq!(refused(409), Err(BackendError::Unexpected));
+    let bare = created(Ok(json!({"error": "x"})));
+    assert_eq!(bare, Err(BackendError::Unexpected));
+    let event = json!({"id": "evt001"});
+    assert_eq!(created(Ok(event.clone())), Ok(event));
 }
 
 /// #12453 B: the three keys the backend sets win over anything in `fields`.

@@ -24,9 +24,10 @@ use crate::ask::AskOrigin;
 use crate::ask::about_me::AboutTurn;
 use crate::ask::approval::payload_hash;
 use crate::ask::bound_account::forced_account;
-use crate::ask::calendar::CALENDAR_TOOL_NAME;
+use crate::ask::calendar::create::{CreateGate, is_unknown};
+use crate::ask::calendar::{CALENDAR_TOOL_NAME, CalendarTool};
 use crate::ask::gw_backend::tests::{
-    ALPHA_ACCOUNT, FixedProbe, alpha_home, alpha_row, alpha_source,
+    ALPHA_ACCOUNT, Faults, FixedProbe, StoringCalendar, alpha_home, alpha_row, alpha_source,
 };
 use crate::ask::gw_backend::{AccountSource, BackendError, GWORKSPACE_PROVIDER};
 use crate::ask::gw_scope::SharedBinding;
@@ -935,4 +936,93 @@ async fn a_google_proposal_with_no_recorded_account_is_refused() {
     assert!(runner.seen().is_empty(), "a legacy proposal ran");
     assert!(gate.asked().is_empty(), "a legacy proposal prompted");
     assert_eq!(stored_state(&home, id), ActionState::Pending);
+}
+
+/// Runs the stored call through the real calendar tool over the home's own
+/// create record, as the live run's direct registry does.
+struct CalendarRunner(Arc<StoringCalendar>);
+
+impl CalendarRunner {
+    fn tool(&self, home: &AssistantHome) -> CalendarTool {
+        CalendarTool::new(
+            AccountSource::new(RebindingRunner::binding(home)),
+            self.0.clone(),
+            CreateGate::for_home(home),
+        )
+    }
+}
+
+#[async_trait]
+impl ActionRunner for CalendarRunner {
+    async fn run(&self, home: &AssistantHome, action: &StoredAction) -> ToolResult {
+        self.tool(home).execute(action.args.clone()).await
+    }
+
+    fn bound_account(&self, _: &AssistantHome) -> Result<String, String> {
+        Ok("acct-a".to_string())
+    }
+}
+
+/// #13784: an approved create whose answer is lost is shown as unknown, is
+/// not recorded as failed and never runs again under that approval. An ask's
+/// own tool then refuses another create from the same record, and a newly
+/// approved retry finds the one event.
+#[tokio::test]
+async fn an_unknown_approved_create_is_unknown_and_a_retry_finds_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    bind_config(&home, "acct-a");
+    let mut guests = event_create();
+    guests["attendees"] = json!(["guest@example.com"]);
+    let calendar = Arc::new(StoringCalendar::default());
+    calendar.fail(Faults {
+        lose_answer: true,
+        fail_reads: Some(BackendError::Request),
+        ..Faults::default()
+    });
+    let runner = CalendarRunner(calendar.clone());
+    let gate = TestGate::granted();
+
+    let id = "pa-00000000c1";
+    seed_proposal(
+        &home,
+        id,
+        CALENDAR_TOOL_NAME,
+        guests.clone(),
+        Some("acct-a"),
+    );
+    let out = approve_action_step(&home, id, true, &gate.gate(), &runner).await;
+    let Err(e @ ActionError::OutcomeUnknown { .. }) = &out else {
+        panic!("{out:?}");
+    };
+    let shown = e.to_string();
+    assert!(shown.contains("outcome is unknown"), "{shown}");
+    assert!(shown.contains("outcome_unknown"), "{shown}");
+    assert_eq!(stored_state(&home, id), ActionState::OutcomeUnknown);
+    let again = approve_action_step(&home, id, true, &gate.gate(), &runner).await;
+    assert!(
+        matches!(&again, Err(ActionError::AlreadyApproved { outcome, .. })
+            if outcome.contains("unknown")),
+        "{again:?}"
+    );
+
+    // The ask's tool reads the same record.
+    let blocked = runner.tool(&home).execute(event_create()).await;
+    assert!(
+        blocked.content().contains("blocked_by_unknown_create"),
+        "{blocked:?}"
+    );
+    assert!(!is_unknown(&blocked), "the new request itself was not sent");
+    assert_eq!(calendar.creates().len(), 1);
+
+    calendar.fail(Faults::default());
+    let id = "pa-00000000c2";
+    seed_proposal(&home, id, CALENDAR_TOOL_NAME, guests, Some("acct-a"));
+    let out = approve_action_step(&home, id, true, &gate.gate(), &runner).await;
+    let Ok(ActionStep::Ran { result, .. }) = &out else {
+        panic!("{out:?}");
+    };
+    assert!(result.contains("already_present"), "{result}");
+    assert_eq!(calendar.creates().len(), 1);
+    assert_eq!(calendar.stored().len(), 1);
 }
