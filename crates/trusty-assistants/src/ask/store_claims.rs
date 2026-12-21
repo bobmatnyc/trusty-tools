@@ -599,6 +599,24 @@ pub(crate) fn qualified<'a>(
     calls: &[ToolCallRecord],
     slack_offered: bool,
 ) -> (Cow<'a, str>, bool) {
+    qualified_with_state(answer, question, "", calls, slack_offered)
+}
+
+/// [`qualified`] for a turn whose system prompt carried the saved-state
+/// block `state` ("" for none), which [`count_claims::unbacked`] reads.
+///
+/// Why: #13309 — "You have 3 commitments remaining" restates the state
+/// block, so no tool call has to back it.
+/// What: [`qualified`]'s checks, with `state` passed to the match and count
+/// check.
+/// Test: `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
+pub(crate) fn qualified_with_state<'a>(
+    answer: &'a str,
+    question: &str,
+    state: &str,
+    calls: &[ToolCallRecord],
+    slack_offered: bool,
+) -> (Cow<'a, str>, bool) {
     // #13237: the checks and the line go before a closing thread-name line.
     // #13197: `split_name` keeps a nameless answer byte for byte; trim here.
     let kept = super::writing::split_name(answer).0.trim_end();
@@ -610,7 +628,8 @@ pub(crate) fn qualified<'a>(
         return (Cow::Borrowed(NO_SLACK_CALL), true);
     }
     // #13309: so is a match or count no tool result backs, whatever it names.
-    if count_claims::unbacked(&own, &own_words(kept), question, calls) {
+    // #13309: a count the turn's state block states is no lookup.
+    if count_claims::unbacked(&own, &own_words(kept), question, state, calls) {
         return (Cow::Borrowed(count_claims::NO_TOOL_RESULT), true);
     }
     // #13309: a search count keeps its text; only the very line it would add is not repeated.

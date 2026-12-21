@@ -588,9 +588,9 @@ impl AskEngine {
             self.kind,
             &loaded,
         );
-        if let Some(state) = state {
+        if let Some(state) = &state {
             system.push_str("\n---\n");
-            system.push_str(&state);
+            system.push_str(state);
         }
         // #12453: the model gets the date and time every turn, after the state
         // block and before recall. #13138: in the profile zone, else host-local.
@@ -636,8 +636,10 @@ impl AskEngine {
         );
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
         // #13419: the settle chain, moved out for the SLOC cap; each is a step.
+        // #13309: a count the state block states needs no tool call.
+        let state = state.as_deref().unwrap_or_default();
         let (answer, slack) = self
-            .settle_plain(&answer, &turn, question, &instructions, pending_turn)
+            .settle_plain(&answer, &turn, question, state, &instructions, pending_turn)
             .await?;
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
         let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack);

@@ -62,16 +62,21 @@ pub(crate) fn settle_turn_saves(
     calls: &[ToolCallRecord],
     slack_offered: bool,
 ) -> String {
-    settled_saves(answer, question, home, calls, slack_offered).0
+    // #13309: a thread turn's prompt carries no state block.
+    settled_saves(answer, question, "", home, calls, slack_offered).0
 }
 
 /// [`settle_turn_saves`], and whether the claim guard found an unbacked
 /// Slack claim and gave the answer a no-Slack line ([`store_claims::qualified`], #13309).
+/// #13309: `state` is the saved-state block the turn's prompt carried ("" for
+/// none); a count it states needs no tool ([`store_claims::qualified_with_state`]).
 /// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
-/// `super::tests::turn_left_out_tests::a_replaced_slack_claim_is_not_logged_and_says_why`.
+/// `super::tests::turn_left_out_tests::a_replaced_slack_claim_is_not_logged_and_says_why`,
+/// `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
 pub(crate) fn settled_saves(
     answer: &str,
     question: &str,
+    state: &str,
     home: &AssistantHome,
     calls: &[ToolCallRecord],
     slack_offered: bool,
@@ -84,7 +89,8 @@ pub(crate) fn settled_saves(
         artifact_claims::checked(answer, home, calls).into_owned()
     };
     // #13178: last, so a claim the checks above kept still needs a write.
-    let (answer, slack) = store_claims::qualified(&answer, question, calls, slack_offered);
+    let (answer, slack) =
+        store_claims::qualified_with_state(&answer, question, state, calls, slack_offered);
     (answer.into_owned(), slack)
 }
 
@@ -289,12 +295,16 @@ impl AskEngine {
     /// call being a [`step_timing`] step named as in [`Self::ask_thread`]:
     /// #12830 the guard, #12832 the writing settle, #12832/#12841/#13178/#13309
     /// the save settle, #12832 crit 10 the handoff flow, then the pending action.
-    /// Test: `super::daemon::tests::turn_steps_tests::a_plain_turn_names_its_settle_steps`.
+    /// #13309: `state` is the saved-state block the turn's prompt carried
+    /// ("" for none), passed to the save settle ([`settled_saves`]).
+    /// Test: `super::daemon::tests::turn_steps_tests::a_plain_turn_names_its_settle_steps`,
+    /// `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
     pub(super) async fn settle_plain(
         &self,
         answer: &str,
         turn: &live_state::Turn,
         question: &str,
+        state: &str,
         instructions: &str,
         pending_turn: owner_turns::AskTurn,
     ) -> Result<(String, bool), AskError> {
@@ -307,6 +317,7 @@ impl AskEngine {
             settled_saves(
                 &answer,
                 question,
+                state,
                 &self.home,
                 &turn.calls,
                 turn.slack_offered,

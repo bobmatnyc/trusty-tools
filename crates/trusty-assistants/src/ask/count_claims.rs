@@ -18,11 +18,14 @@
 //!   looked-up thing ([`LOOKUP_COUNT_Q`]).
 //!
 //! Not a claim: a time, date, decimal, money, percentage or ordinal (blanked
-//! first, [`NOT_COUNTS`]); a number the question states; a number followed
+//! first, [`NOT_COUNTS`]); a number the question states, or the turn's
+//! saved-state block states ([`state_numbers`]); a number followed
 //! by a unit of time or measure ([`UNIT`]); a sentence that hedges
 //! ([`HEDGE`]); any claim when the question carries its own data
-//! ([`owner_data`]: arithmetic, a line break, or three or more commas).
-//! Quotes and code are not the reply's own words (the caller blanks them).
+//! ([`owner_data`]: arithmetic, a line break, or three or more commas). The
+//! question is read without the window's own suffixes
+//! ([`owner_turns::owner_question`]). Quotes and code are not the reply's
+//! own words (the caller blanks them).
 //! The word lists are bounded and reviewed, not a closed set: "12 items are
 //! on the list" has no lookup verb and is no claim. A sentence that cannot
 //! be sliced is a claim, so the check fails closed.
@@ -35,6 +38,7 @@ use regex::Regex;
 
 use super::about_me::is_acting_class;
 use super::live_state::ToolCallRecord;
+use super::owner_turns;
 use super::store_claims::sentences;
 
 /// The whole answer in place of one stating a match or count no tool result
@@ -136,31 +140,46 @@ static ARITHMETIC: LazyLock<Regex> =
 
 /// Whether `own` (the reply's own words, quotes and code blanked) or `kept`
 /// (the same, without a closing thread-name line) asserts a match or count
-/// that no successful read in `calls` backs, for the owner's `question`.
+/// that no successful read in `calls` backs, for the owner's `question`;
+/// `state` is the saved-state block the turn's system prompt carried, or "".
 ///
 /// Why: #13309 AC1 — an ask never reports a looked-up result without a
-/// matching tool call in that turn, whatever the source it names.
+/// matching tool call in that turn, whatever the source it names. A count
+/// the state block gave the model this turn needs no tool.
 /// What: the module rule. Any successful call that does not act backs every
 /// claim in the reply, as a successful `slack-mcp` call backs a Slack claim.
+/// The question is read as [`owner_turns::owner_question`] gives it, and
+/// every number of [`state_numbers`] counts as stated.
 /// Test: `super::tests::unbacked_claim_cases_tests::a_fictional_match_claim_is_replaced_where_slack_is_offered`,
 /// `super::tests::unbacked_claim_cases_tests::a_restated_count_without_a_count_noun_or_slack_name_is_replaced`,
 /// `super::tests::unbacked_claim_cases_tests::a_backed_count_or_match_in_the_same_turn_passes`,
 /// `super::tests::unbacked_claim_cases_tests::owner_stated_numbers_and_owner_data_are_not_claims`,
 /// `super::tests::unbacked_claim_cases_tests::times_dates_units_and_ordinary_numbers_are_not_claims`,
-/// `super::tests::unbacked_claim_cases_tests::a_hedged_sentence_is_not_a_claim`.
-pub(crate) fn unbacked(own: &str, kept: &str, question: &str, calls: &[ToolCallRecord]) -> bool {
+/// `super::tests::unbacked_claim_cases_tests::a_hedged_sentence_is_not_a_claim`,
+/// `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`,
+/// `super::tests::unbacked_claim_cases_tests::a_window_ask_match_or_count_with_no_call_is_replaced`.
+pub(crate) fn unbacked(
+    own: &str,
+    kept: &str,
+    question: &str,
+    state: &str,
+    calls: &[ToolCallRecord],
+) -> bool {
     // #13309: a successful read backs the reply, as a Slack call backs a Slack claim.
     if calls.iter().any(|c| c.ok && !is_acting_class(&c.name)) {
         return false;
     }
-    let question = blank_not_counts(question);
+    // #13309: the window's format note and naming request are not the owner's data.
+    let question = blank_not_counts(owner_turns::owner_question(question));
     if owner_data(&question) {
         return false;
     }
-    let stated: HashSet<u64> = NUMBER
+    let mut stated: HashSet<u64> = NUMBER
         .find_iter(&question)
         .filter_map(|m| value(m.as_str()))
         .collect();
+    // #13309: a count the state block gave the model this turn is stated, not looked up.
+    stated.extend(state_numbers(state));
     let text = blank_not_counts(own);
     // #13309: fail closed — a sentence that cannot be read is a claim.
     let claimed = sentences(&text).any(|range| {
@@ -168,6 +187,40 @@ pub(crate) fn unbacked(own: &str, kept: &str, question: &str, calls: &[ToolCallR
             .is_none_or(|s| !HEDGE.is_match(s) && (MATCH.is_match(s) || counts(s, &stated)))
     });
     claimed || bare_count(&blank_not_counts(kept), &question, &stated)
+}
+
+/// The numbers the saved-state block `state` states, and each section's
+/// item count (#13309).
+///
+/// Why: "You have 3 commitments remaining" restates the block the system
+/// prompt carried this turn ([`super::state_block::render`]).
+/// What: every whole number in the block, and, for each run of `- ` item
+/// lines, how many items it holds, where `- … and N more` adds N. Empty for
+/// a turn with no block.
+/// Test: `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
+fn state_numbers(state: &str) -> HashSet<u64> {
+    let mut out: HashSet<u64> = NUMBER
+        .find_iter(&blank_not_counts(state))
+        .filter_map(|m| value(m.as_str()))
+        .collect();
+    let mut items = 0;
+    for line in state.lines().chain([""]) {
+        match line.strip_prefix("- ") {
+            Some(item) => {
+                let more = item
+                    .strip_prefix("… and ")
+                    .and_then(|rest| rest.strip_suffix(" more"))
+                    .and_then(|n| n.parse::<u64>().ok());
+                items += more.unwrap_or(1);
+            }
+            // #13309: a header or the end closes a section; its item count is stated.
+            None => {
+                out.extend((items > 0).then_some(items));
+                items = 0;
+            }
+        }
+    }
+    out
 }
 
 /// Whether sentence `s` holds a count claim whose number the question did

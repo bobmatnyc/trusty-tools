@@ -11,17 +11,21 @@
 //! a number the owner stated, a time, a unit and a hedge pass unchanged.
 //! Test: this module IS the test surface.
 
+use std::path::Path;
 use std::sync::Arc;
 
+use chrono::{TimeZone, Utc};
 use trusty_code::llm::ChatResponse;
 
 use super::{Scripted, empty_servers, instance, text};
 use crate::ask::count_claims::NO_TOOL_RESULT;
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::memory_write::MEMORY_REMEMBER_TOOL_NAME;
+use crate::ask::owner_turns::{WINDOW_FORMAT_NOTE, WINDOW_NAME_REQUEST};
 use crate::ask::store_claims::{NO_SLACK_CALL, qualified};
 use crate::ask::{AskEngine, AskOrigin, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
+use crate::lifecycle::agenda;
 
 /// A fresh fictional task with no tool that can answer it.
 const MATCH_Q: &str = "Compare the fictional Larkspur packing list with the Larkspur shipping \
@@ -265,4 +269,120 @@ fn a_hedged_sentence_is_not_a_claim() {
         assert_eq!(answer, reply);
         assert!(!flagged, "{reply}");
     }
+}
+
+/// The owner's how-many question about the saved commitments.
+const COMMITMENTS_Q: &str = "How many commitments do I have left?";
+
+/// Why: #13309 review HIGH 1 (Architect ruling) — a count the saved-state
+/// block gave the model this turn is no lookup, so no tool call has to back
+/// it; a count the block does not hold still needs one.
+/// What: with three open commitments and no tool call, "You have 3
+/// commitments remaining." and the bare "3." pass unchanged and are logged;
+/// the same replies with 7, a number the block does not state, are replaced
+/// by [`NO_TOOL_RESULT`] and not logged.
+#[tokio::test]
+async fn a_count_the_state_block_states_passes_with_no_call() {
+    let now = Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap();
+    for (reply, passes) in [
+        ("You have 3 commitments remaining.", true),
+        ("3.", true),
+        ("You have 7 commitments remaining.", false),
+        ("7.", false),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        for item in [
+            "Send the venue deposit",
+            "Book the caterer",
+            "Call the florist",
+        ] {
+            agenda::add_commitment(&home, item, None, now).expect("commitment");
+        }
+        let (answer, requests, llm) = ask_once(&home, &tmp, COMMITMENTS_Q, reply).await;
+        let system = llm.requests()[0]
+            .messages
+            .iter()
+            .filter_map(|m| m.content.as_deref())
+            .any(|c| c.contains("\"Call the florist\""));
+        assert!(system, "the state block reached the model");
+        assert_eq!(requests, 1, "no tool call ran: {reply}");
+        if passes {
+            assert_eq!(answer, reply);
+            assert_eq!(logged(&home), [COMMITMENTS_Q], "{reply}");
+        } else {
+            assert_eq!(answer, NO_TOOL_RESULT, "{reply}");
+            assert!(logged(&home).is_empty(), "{reply}");
+        }
+    }
+}
+
+/// Why: #13309 review HIGH 2 — every chat-window ask ends with the request
+/// note and the naming request, whose line breaks, commas and numbers read
+/// as the owner's own data, so the guard let every window claim through.
+/// What: on the window form of [`MATCH_Q`] and [`RESTATE_Q`], each case
+/// reply with no tool call is replaced by [`NO_TOOL_RESULT`]; after one
+/// successful read it is unchanged.
+#[test]
+fn a_window_ask_match_or_count_with_no_call_is_replaced() {
+    let window = |q: &str| format!("{q}{WINDOW_FORMAT_NOTE}{WINDOW_NAME_REQUEST}");
+    let cases = MATCH_REPLIES
+        .iter()
+        .map(|r| (window(MATCH_Q), *r))
+        .chain(BARE_COUNTS.iter().map(|r| (window(RESTATE_Q), *r)));
+    for (question, reply) in cases {
+        let (answer, flagged) = qualified(reply, &question, &[], true);
+        assert_eq!(answer, NO_TOOL_RESULT, "{reply}");
+        assert!(flagged, "flagged: {reply}");
+        let read = [call("mcp__fixture__list_items", true)];
+        let (answer, flagged) = qualified(reply, &question, &read, true);
+        assert_eq!(answer, reply);
+        assert!(!flagged, "{reply}");
+    }
+}
+
+/// Why: #13309 — the guard strips the window's request note by exact text,
+/// so the Rust copy must not drift from the window's.
+/// What: `FORMAT_NOTE` in `prototype/chat/owner_requests.py`, its string
+/// pieces joined and its four f-string fields filled from the same file's
+/// `KINDS`, `MAX_FIELDS` and `MAX_CHOICES`, equals [`WINDOW_FORMAT_NOTE`].
+#[test]
+fn the_window_format_note_matches_the_python_source() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("prototype/chat/owner_requests.py");
+    let source = std::fs::read_to_string(&path).expect("read owner_requests.py");
+    let constant = |name: &str| {
+        let line = source
+            .lines()
+            .find(|l| l.starts_with(&format!("{name} = ")))
+            .unwrap_or_else(|| panic!("{name} in the window source"));
+        let value = &line[name.len() + 3..];
+        value.split('#').next().unwrap_or(value).trim().to_string()
+    };
+    let kinds: Vec<String> = constant("KINDS")
+        .trim_matches(['(', ')'])
+        .split(',')
+        .map(|k| k.trim().trim_matches('"').to_string())
+        .collect();
+    let (last, rest) = kinds.split_last().expect("kinds");
+    let start = source.find("FORMAT_NOTE = (\n").expect("FORMAT_NOTE");
+    let body = &source[start..];
+    let body = &body[..body.find("\n)").expect("FORMAT_NOTE closes")];
+    let mut python = String::new();
+    for line in body.lines().skip(1) {
+        let line = line.trim();
+        let (fstring, piece) = match line.strip_prefix('f') {
+            Some(piece) => (true, piece),
+            None => (false, line),
+        };
+        let mut piece = piece[1..piece.len() - 1].replace("\\n", "\n");
+        if fstring {
+            piece = piece
+                .replace("{MAX_FIELDS}", &constant("MAX_FIELDS"))
+                .replace("{MAX_CHOICES}", &constant("MAX_CHOICES"))
+                .replace("{', '.join(KINDS[:-1])}", &rest.join(", "))
+                .replace("{KINDS[-1]}", last);
+        }
+        python.push_str(&piece);
+    }
+    assert_eq!(python, WINDOW_FORMAT_NOTE);
 }
