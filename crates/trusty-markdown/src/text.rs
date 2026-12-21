@@ -49,23 +49,27 @@ pub fn decode(bytes: &[u8]) -> Result<String, Error> {
 /// (`Mélange` → `M駘ange`) with no decode error.
 /// What: names the first sign that a Shift_JIS reading is really Latin-1:
 /// half-width katakana (Latin-1 0xC0–0xDF), a private-use character, or a
-/// non-ASCII character right after an ASCII letter (an accent inside a
-/// word). Japanese text that puts kanji right after a Latin letter (`A社`)
-/// is refused too; it must be UTF-8.
-/// Test: `latin1_that_parses_as_shift_jis_is_ambiguous`, `shift_jis_decodes`
+/// non-ASCII character with an ASCII letter on both sides (an accent inside
+/// a word). #13950 delta review: one side is not enough, so CP932 such as
+/// `ID番号`, `Excel形式` and `A社` converts.
+/// Test: `latin1_that_parses_as_shift_jis_is_ambiguous`, `shift_jis_decodes`,
+/// `kanji_after_a_latin_letter_decodes`
 fn latin1_signature(text: &str) -> Option<&'static str> {
-    let mut prev = ' ';
-    for c in text.chars() {
+    let chars: Vec<char> = text.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
         if ('\u{FF61}'..='\u{FF9F}').contains(&c) {
             return Some("it holds half-width katakana");
         }
         if ('\u{E000}'..='\u{F8FF}').contains(&c) {
             return Some("it holds private-use characters");
         }
-        if !c.is_ascii() && prev.is_ascii_alphabetic() {
-            return Some("a non-ASCII character follows a Latin letter");
+        let letter = |j: Option<usize>| {
+            j.and_then(|j| chars.get(j))
+                .is_some_and(char::is_ascii_alphabetic)
+        };
+        if !c.is_ascii() && letter(i.checked_sub(1)) && letter(Some(i + 1)) {
+            return Some("a non-ASCII character sits between Latin letters");
         }
-        prev = c;
     }
     None
 }
@@ -146,6 +150,19 @@ mod tests {
             let err = decode(latin1).unwrap_err();
             assert_eq!(err.kind(), "invalid_text");
             assert!(err.to_string().contains("ambiguous"), "{err}");
+        }
+    }
+
+    // #13950 delta review: CP932 with kanji right after a Latin letter.
+    #[test]
+    fn kanji_after_a_latin_letter_decodes() {
+        let cases: [(&[u8], &str); 3] = [
+            (b"ID\x94\xd4\x8d\x86", "ID番号"),
+            (b"Excel\x8c\x60\x8e\xae", "Excel形式"),
+            (b"A\x8e\xd0", "A社"),
+        ];
+        for (bytes, want) in cases {
+            assert_eq!(decode(bytes).unwrap(), want);
         }
     }
 
