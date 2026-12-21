@@ -170,6 +170,7 @@ mod step_timing;
 pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
+// #13994: computed time facts and the `arrival_time` tool.
 mod time_math;
 // #13322: outside tool results reach the model inside the untrusted fence.
 pub mod tool_fence;
@@ -657,6 +658,8 @@ impl AskEngine {
     /// gets [`source_lookup::read`], and its answer [`source_lookup::settle`].
     /// #12860: its answer gets [`source_labels::checked`] after the path check.
     /// #12881: then [`coverage_totals::checked`] and [`relayed_status::checked`].
+    /// #13994: the system message ends with [`time_math::fact_block_for`]'s
+    /// computed time facts, if any; the model still writes the whole reply.
     /// A loop timeout logs [`timeout_log_line`] (#12832). #12453 M48: the
     /// adapter is wrapped in [`ask_timing::wrap`], so each request logs its phases.
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
@@ -666,7 +669,8 @@ impl AskEngine {
     /// `tests::relayed_status_tests::h1_a_not_started_status_for_a_relayed_task_is_dropped_whole`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
     /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
-    /// `tests::artifact_claims_tests::a_thread_ask_gets_the_same_check` (#12841).
+    /// `tests::artifact_claims_tests::a_thread_ask_gets_the_same_check` (#12841),
+    /// `tests::time_math::a_time_question_and_a_text_request_keep_both` (#13994).
     #[allow(clippy::too_many_arguments)] // #12453 M48: the ask clock.
     async fn run_turns(
         &self,
@@ -682,17 +686,6 @@ impl AskEngine {
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
         let mcp = step_timing::timed("mcp_load", self.mcp_tools(project_root)).await?;
-        // Compute before any model token. Both threaded and plain asks still
-        // use their normal settlement, origin checks and history handling.
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(AskError::Cancelled);
-        }
-        if self.kind == AskKind::Ask
-            && !matches!(self.origin, Some(AskOrigin::Event | AskOrigin::Plan))
-            && let Some(answer) = time_math::answer(owner_turns::owner_part(question))
-        {
-            return Ok((answer, live_state::Turn::default()));
-        }
         // See #12453: every gworkspace call runs as the bound account.
         // #12945: through the gate, with this ask's facts for `about_me`.
         // #12832: `save_markdown` writes into this thread's own file store.
@@ -707,9 +700,11 @@ impl AskEngine {
             );
         }
         // #13178: the write tools named from the registry the model is given.
+        // #13994: then any computed time facts; the model still writes the reply.
         let system = format!(
-            "{system}\n{}",
-            store_claims::write_tools_line(&tools.registry)
+            "{system}\n{}{}",
+            store_claims::write_tools_line(&tools.registry),
+            time_math::fact_block_for(self.kind, self.origin, question)
         );
         let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.

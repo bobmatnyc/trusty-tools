@@ -186,6 +186,8 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
 const ASK_NATIVE_TOOLS: &[&str] = &[
     // #12945: the read-only `about_me`, registered inside the gate.
     ABOUT_ME_TOOL_NAME,
+    // #13994: the read-only clock calculation.
+    crate::ask::time_math::tool::ARRIVAL_TIME_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,

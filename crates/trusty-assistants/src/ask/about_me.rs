@@ -43,6 +43,7 @@ use super::shared_mcp::LoadedMcp;
 use super::skills::catalog::NATIVE_TOOLS;
 use super::tasks::TASKS_TOOL_NAME;
 use super::threads::Origin;
+use super::time_math::tool::ARRIVAL_TIME_TOOL_NAME;
 use super::tools::google_create::{DRIVE_CREATE_TOOL_NAME, GMAIL_DRAFT_TOOL_NAME};
 use super::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
 use super::tools::{AskTools, build_registry_with, is_read_only};
@@ -487,7 +488,9 @@ fn listed_class(name: &str) -> Option<&'static str> {
         | CONFLICTS_TOOL_NAME
         | MEMORY_LIST_TOOL_NAME
         // #13437: the native task lists, read-only.
-        | TASK_LISTS_TOOL_NAME => Some("read"),
+        | TASK_LISTS_TOOL_NAME
+        // #13994: pure clock arithmetic, no I/O.
+        | ARRIVAL_TIME_TOOL_NAME => Some("read"),
         _ if is_read_only(name) || NATIVE_TOOLS.contains(&name) => Some("read"),
         _ => None,
     }

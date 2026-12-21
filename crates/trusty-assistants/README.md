@@ -177,6 +177,39 @@ channels = ["CEXAMPLEAAA"]
   and in each refusal.
 - With no `[slack_read]` table, the seven read tools work as before.
 
+### Shared behavior rules
+
+Put checkable behavior in the shared engine. Use a pure calculation or a
+verified tool result before generating an answer or taking an action. Reuse
+that result for every user-visible claim, including the opening line and
+draft. Test both sides of each threshold, equality, missing evidence and
+corrected inputs across roles. Keep judgment and tone in the shared guidance,
+role defaults in templates, and personal configuration in the instance.
+
+### Time calculations
+
+The engine does clock arithmetic for the model; the model never does it and
+always writes the reply (#13994). Two paths reach one calculation:
+
+- **Fact block.** When an everyday owner ask states a leave or arrival time, a
+  travel duration and an appointment time, or asks a plain clock offset or
+  elapsed interval, the system prompt gains a `## Computed time facts` block
+  with the arrival, the signed margin in minutes and the verdict. If the facts
+  are ambiguous (a date, a zone, a missing am/pm, two durations), the block
+  says so and the model asks. Other requests in the same message are answered
+  as usual.
+- **`arrival_time` tool.** Every turn is offered this read-only tool. It takes
+  `leave`, `travel_minutes`, `appointment` and the optional `leave_day` and
+  `appointment_day` (0 today, 1 tomorrow), and returns `arrival`,
+  `margin_minutes`, `verdict` (`on_time`, `late` or `early`) and a summary.
+  Bad or ambiguous input is a tool error that names the problem.
+
+Times written with am/pm come back with am/pm. For a dated interval across
+zones, use dates and IANA zone names on both ends, for example “How long from
+2026-06-01 12:00 America/New_York to 2026-06-01 10:00 America/Los_Angeles?” A
+skipped or repeated local time needs clarification. Neither path has calendar
+or messaging side effects.
+
 ## `ta runner`
 
 `ta runner run` serves every assistant instance in one process (#12951). It
@@ -303,21 +336,3 @@ cargo clippy -p trusty-assistants --all-targets -- -D warnings
 ## License
 
 MIT.
-
-### Shared behavior rules
-
-Put checkable behavior in the shared engine. Use a pure calculation or a
-verified tool result before generating an answer or taking an action. Reuse
-that result for every user-visible claim, including the opening line and
-draft. Test both sides of each threshold, equality, missing evidence and
-corrected inputs across roles. Keep judgment and tone in the shared guidance,
-role defaults in templates, and personal configuration in the instance.
-
-The time calculator covers explicit clock offsets, elapsed intervals and
-single-leg arrival questions with a stated duration and deadline. For a
-dated interval across zones, use dates and IANA zone names on both ends,
-for example “How long from 2026-06-01 12:00 America/New_York to
-2026-06-01 10:00 America/Los_Angeles?” A skipped or repeated local time
-requires clarification. Plain clock questions assume a common local clock.
-This path has no calendar or messaging side effects. Other requests, including
-requests to act on a calendar, continue through the existing assistant flow.

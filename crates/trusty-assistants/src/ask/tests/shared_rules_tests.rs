@@ -233,7 +233,7 @@ async fn the_rules_change_no_tool_set() {
 }
 
 /// The file opens with its version and holds the hard-constraint rule, the
-/// stricter-limit rule and the no-grant statement.
+/// stricter-limit rule, the no-grant statement and (#13994) the time rule.
 #[test]
 fn the_rules_hold_the_version_and_the_required_statements() {
     let rules = shared_rules();
@@ -249,6 +249,10 @@ fn the_rules_hold_the_version_and_the_required_statements() {
          requirement that fails; do not choose the nearest one.",
         "the stricter limit wins",
         "These rules grant no tool, account or permission.",
+        // #13994: no model arithmetic for arrival or lateness.
+        "Never work out an arrival time, a lateness margin or a clock interval yourself: use \
+         the computed time facts given in this turn, or call the `arrival_time` tool. Apply \
+         the same result to the opening answer, the explanation and any draft.",
     ] {
         assert!(flat.contains(statement), "lacks {statement:?}: {rules}");
     }
