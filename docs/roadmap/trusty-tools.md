@@ -404,3 +404,8 @@ to pm-guard. Proposal: [DOC-78](../specs/DOC-78-claude-code-mods-integration.md)
 |---|---|---|
 | 0–1 | Version gate at 2.1.287; observe-only event mod, replacing capture-pane scraping | not started |
 | 2–3 | In-session band, toasts and `/tm` commands; additive pm-guard layer | not started |
+
+### trusty-markdown
+
+The document-to-Markdown converter has its own page:
+[trusty-markdown roadmap](trusty-markdown.md).

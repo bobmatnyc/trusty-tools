@@ -4,6 +4,9 @@
 a library and one binary, `trusty-markdown`: the CLI, whose `mcp`
 subcommand is the MCP stdio server. Issue: #13950.
 
+Docs: the [tool page](../../docs/trusty-markdown/README.md) and the
+[roadmap](../../docs/roadmap/trusty-markdown.md).
+
 ## Formats
 
 | Input | How it is converted |
