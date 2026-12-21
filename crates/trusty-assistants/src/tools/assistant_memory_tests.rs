@@ -44,20 +44,42 @@ pub(crate) async fn run_bound(
 /// A mock daemon with the real slot and palace rules: a `fact_key` write
 /// replaces the slot's drawer, a forget deletes only within the named palace.
 pub(crate) async fn slot_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
-    slot_mock(drawers, Forget::Audited).await
+    slot_mock(drawers, Forget::Audited, Lists::default()).await
+}
+
+/// How the slot mock answers a `memory_list`, and what it saw (#13432).
+#[derive(Clone, Default)]
+pub(crate) struct Lists {
+    /// The arguments of every `memory_list` call, in order.
+    pub(crate) received: Arc<Mutex<Vec<Value>>>,
+    /// Answer as a daemon older than `hide_retired`: no echo, ever.
+    pub(crate) no_echo: bool,
+}
+
+impl Lists {
+    /// The `hide_retired` value of every `memory_list` call received.
+    pub(crate) fn hide_retired(&self) -> Vec<Value> {
+        let received = self.received.lock().expect("lock");
+        received.iter().map(|a| a["hide_retired"].clone()).collect()
+    }
+}
+
+/// [`slot_daemon`] whose lists are recorded in, and answered as, `lists` says.
+pub(crate) async fn listing_daemon(drawers: Drawers, lists: Lists) -> uds_mock::MockMemoryDaemon {
+    slot_mock(drawers, Forget::Audited, lists).await
 }
 
 /// [`slot_daemon`], except that a forget which removes a drawer then answers
 /// `-32008`, as trusty-memory does when it cannot write the removal's audit
 /// record (#13235): the drawer is gone and the call is an error.
 pub(crate) async fn unaudited_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
-    slot_mock(drawers, Forget::Unaudited).await
+    slot_mock(drawers, Forget::Unaudited, Lists::default()).await
 }
 
 /// [`slot_daemon`], except that every forget fails with an internal error and
 /// removes nothing (#12453 R2).
 pub(crate) async fn failing_forget_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
-    slot_mock(drawers, Forget::Fails).await
+    slot_mock(drawers, Forget::Fails, Lists::default()).await
 }
 
 /// How the slot mock answers a forget.
@@ -71,10 +93,12 @@ enum Forget {
     Fails,
 }
 
-/// The slot mock; `forget` sets how it answers a forget.
-async fn slot_mock(drawers: Drawers, forget: Forget) -> uds_mock::MockMemoryDaemon {
+/// The slot mock; `forget` sets how it answers a forget, `lists` a list.
+/// #13432: a list asking `hide_retired: true` is echoed, as the daemon does.
+async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::MockMemoryDaemon {
     uds_mock::spawn(move |method: &str, params: Value| {
         let drawers = drawers.clone();
+        let lists = lists.clone();
         let method = method.to_string();
         Box::pin(async move {
             let palace = params["palace"].as_str().unwrap_or_default().to_string();
@@ -103,7 +127,18 @@ async fn slot_mock(drawers: Drawers, forget: Forget) -> uds_mock::MockMemoryDaem
                         .filter(|r| r.0 == palace)
                         .map(|r| json!({"palace_id": r.0, "drawer_id": r.1, "content": r.3}))
                         .collect();
-                    Ok(json!({ "results": hits }))
+                    let mut out = json!({ "results": hits });
+                    if method == "memory_list" {
+                        let mut received = lists
+                            .received
+                            .lock()
+                            .map_err(|_| RpcError::internal("poisoned"))?;
+                        received.push(params.clone());
+                        if params["hide_retired"] == json!(true) && !lists.no_echo {
+                            out["hide_retired"] = json!(true);
+                        }
+                    }
+                    Ok(out)
                 }
                 "memory_forget" => {
                     let id = params["drawer_id"].as_str().unwrap_or_default();
@@ -1118,20 +1153,22 @@ async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
 /// Why: #12453 R2 / #13235 — a drawer removed by a `replaces` correction must
 /// leave one deletion record the owner can find by drawer id; a slot
 /// correction (`fact_key`) retires its old drawer instead, which ADR-0028 D6
-/// keeps ("demoted, never deleted"), so that drawer has no record and is
-/// still listed, holding no slot.
+/// keeps ("demoted, never deleted"), so that drawer has no record. #13432:
+/// the assistant's list hides it, while a direct daemon list (the audit read)
+/// still shows it, holding no slot.
 /// What: one sandbox daemon; a plain fact corrected through
 /// [`run_in_policy`] with `replaces` (the forget it runs is the MCP
-/// `memory_forget`); then a slot written twice. The journal and the listing
+/// `memory_forget`); then a slot written twice. The journal and both listings
 /// are read after the daemon stops.
 /// Test: itself.
 #[tokio::test]
 #[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
             $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
             outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
-            a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_the_real_daemon; \
+            a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_hidden_but_kept_on_the_real_daemon; \
             the test starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
-async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_the_real_daemon() {
+async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_hidden_but_kept_on_the_real_daemon()
+ {
     const SLOT: &str = "pref:colour/favourite";
     let (launcher, dir) = sandbox("r2r-");
     let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
@@ -1157,7 +1194,17 @@ async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_th
     .await;
     let teal = on_socket(&socket, &a, "memory_remember", slot_write("teal")).await;
     let amber = on_socket(&socket, &a, "memory_remember", slot_write("amber")).await;
-    let list = on_socket(&socket, &a, "memory_list", json!({})).await;
+    // #13432: the model asks to see retired drawers; the assistant path hides them anyway.
+    let list = on_socket(&socket, &a, "memory_list", json!({"hide_retired": false})).await;
+    // #13432: the audit read, straight to the daemon with no hide_retired.
+    let audit = crate::memory::checked_rpc::call_with_timeout(
+        &socket,
+        "memory_list",
+        json!({ "palace": a.namespace }),
+        std::time::Duration::from_secs(30),
+    )
+    .await
+    .map(|result| json!({ "result": result }));
     stop_sandbox(&launcher, dir.path(), daemon).await;
 
     let (retired, current) = (drawer_of(&teal), drawer_of(&amber));
@@ -1187,19 +1234,34 @@ async fn a_replaced_drawer_is_journalled_and_a_retired_slot_drawer_is_kept_on_th
         "memory text leaked: {records:?}"
     );
 
+    // #13432: through the assistant the retired drawer and its old value are gone.
+    assert!(list.is_ok(), "the assistant's list failed: {list:?}");
     let rows = listed(&list);
     let row = |id: &str| rows.iter().find(|(drawer, _, _)| drawer == id).cloned();
-    let (_, retired_key, retired_text) = row(retired.as_str())
-        .unwrap_or_else(|| panic!("the retired slot drawer is not readable: {rows:?}"));
-    assert!(retired_text.contains("teal"), "{rows:?}");
-    assert_ne!(
-        retired_key.as_deref(),
-        Some(SLOT),
-        "two slot holders: {rows:?}"
+    assert!(
+        row(retired.as_str()).is_none(),
+        "the retired slot drawer reached the assistant: {rows:?}"
+    );
+    assert!(
+        rows.iter().all(|(_, _, text)| !text.contains("teal")),
+        "the old value reached the assistant: {rows:?}"
     );
     let (_, current_key, _) = row(current.as_str())
         .unwrap_or_else(|| panic!("the slot's new drawer is not listed: {rows:?}"));
     assert_eq!(current_key.as_deref(), Some(SLOT), "{rows:?}");
+    // #13432: a direct daemon list still holds the retired drawer, with no slot.
+    let audit_rows = listed(&audit);
+    let (_, retired_key, retired_text) = audit_rows
+        .iter()
+        .find(|(drawer, _, _)| *drawer == retired)
+        .cloned()
+        .unwrap_or_else(|| panic!("the retired slot drawer is not readable: {audit:?}"));
+    assert!(retired_text.contains("teal"), "{audit_rows:?}");
+    assert_ne!(
+        retired_key.as_deref(),
+        Some(SLOT),
+        "two slot holders: {audit_rows:?}"
+    );
     assert!(
         journal_records(dir.path(), &a.namespace, &retired).is_empty(),
         "a retired slot drawer was recorded as removed"
@@ -1350,6 +1412,11 @@ impl trusty_code::tools::ToolExecutor for DaemonRead {
     }
 }
 
+/// The ask's composed `palace_list`, which the read wrapper calls itself (#13892).
+fn palace_list_name() -> String {
+    trusty_code::mcp::composed_name(crate::ask::memory_read::MEMORY_SERVER, "palace_list")
+}
+
 /// The ask's `kg_query` and `kg_list_subjects` for an assistant whose own
 /// palace is `own`, wrapped by [`crate::ask::memory_read::wrap`] over the
 /// daemon at `socket`; returned as `(kg_query, kg_list_subjects)`.
@@ -1360,9 +1427,25 @@ fn graph_reads(
     Arc<dyn trusty_code::tools::ToolExecutor>,
     Arc<dyn trusty_code::tools::ToolExecutor>,
 ) {
+    let (mut reads, _) = ask_reads(socket, own, &["kg_query", "kg_list_subjects"]);
+    let subjects = reads.pop().expect("kg_list_subjects was wrapped");
+    (reads.pop().expect("kg_query was wrapped"), subjects)
+}
+
+/// The ask's wrapped reads `tools`, in order, for an assistant whose own
+/// palace is `own`, over the daemon at `socket`; with the count of the
+/// wrapper's own `palace_list` calls to that daemon (#13892).
+fn ask_reads(
+    socket: &std::path::Path,
+    own: &str,
+    tools: &[&str],
+) -> (
+    Vec<Arc<dyn trusty_code::tools::ToolExecutor>>,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
     let mut scratch = trusty_code::tools::ToolRegistry::new();
     let mut kept = Vec::new();
-    for tool in ["kg_query", "kg_list_subjects"] {
+    for tool in tools {
         let name = trusty_code::mcp::composed_name(crate::ask::memory_read::MEMORY_SERVER, tool);
         scratch.register(Arc::new(DaemonRead {
             name: name.clone(),
@@ -1370,15 +1453,130 @@ fn graph_reads(
         }));
         kept.push(name);
     }
+    // #13892: the own-store check asks this daemon, as the ask's server would.
+    let listed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    scratch.register(Arc::new(CountedPalaceList {
+        read: DaemonRead {
+            name: palace_list_name(),
+            socket: socket.to_path_buf(),
+        },
+        calls: Arc::clone(&listed),
+    }));
     let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, kept, Ok(own.into()));
-    let find = |tool: &str| {
+    let find = |tool: &&str| {
         wrapped
             .iter()
             .find(|t| t.name().ends_with(&format!("__{tool}")))
             .cloned()
             .unwrap_or_else(|| panic!("{tool} was not wrapped"))
     };
-    (find("kg_query"), find("kg_list_subjects"))
+    (tools.iter().map(find).collect(), listed)
+}
+
+/// The daemon's `palace_list`, counting the calls the read wrapper makes.
+struct CountedPalaceList {
+    read: DaemonRead,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl trusty_code::tools::ToolExecutor for CountedPalaceList {
+    fn name(&self) -> &str {
+        self.read.name()
+    }
+
+    fn schema(&self) -> Value {
+        self.read.schema()
+    }
+
+    async fn execute(&self, args: Value) -> trusty_code::tools::ToolResult {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.read.execute(args).await
+    }
+}
+
+/// Why: #13432 with #13549 — one list call must both hide the own retired
+/// drawer and return nothing of another palace, on each list path, even when
+/// the model asks to see retired drawers.
+/// What: the mock applies `palace` and `hide_retired` only as sent, and lists
+/// every palace when none is sent, so losing either scope shows a wrong row.
+/// A list naming the other palace is refused before any daemon call.
+/// Test: itself.
+#[tokio::test]
+async fn one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one() {
+    const CURRENT: &str = "Favourite colour is amber";
+    const RETIRED: &str = "Favourite colour is teal";
+    const FOREIGN: &str = "FOREIGN-FACT the gate code is 4471";
+    let (one, two) = (policy("one"), policy("two"));
+    let rows = [
+        (one.namespace.clone(), false, CURRENT),
+        (one.namespace.clone(), true, RETIRED),
+        (two.namespace.clone(), false, FOREIGN),
+    ];
+    let calls = Arc::new(Mutex::new(0_usize));
+    let seen = calls.clone();
+    let listed = json!({ "palaces": [one.namespace, two.namespace] });
+    let daemon = uds_mock::spawn(move |method: &str, params: Value| {
+        let (method, rows, listed) = (method.to_string(), rows.clone(), listed.clone());
+        // #13892: the ask's own-store check asks `palace_list`; lists are counted.
+        if method == "memory_list" {
+            *seen.lock().expect("lock") += 1;
+        }
+        Box::pin(async move {
+            if method == "palace_list" {
+                return Ok(listed);
+            }
+            if method != "memory_list" {
+                return Err(RpcError::method_not_found(&method, &[]));
+            }
+            let hide = params["hide_retired"] == json!(true);
+            let palace = params["palace"].as_str();
+            let drawers: Vec<Value> = rows
+                .iter()
+                .filter(|(own, retired, _)| {
+                    palace.is_none_or(|p| p == own.as_str()) && !(hide && *retired)
+                })
+                .map(|(_, _, text)| json!({ "content": text }))
+                .collect();
+            Ok(json!({ "drawers": drawers, "hide_retired": hide }))
+        })
+    })
+    .await;
+    let name =
+        trusty_code::mcp::composed_name(crate::ask::memory_read::MEMORY_SERVER, "memory_list");
+    let mut scratch = trusty_code::tools::ToolRegistry::new();
+    for tool in [name.clone(), palace_list_name()] {
+        scratch.register(Arc::new(DaemonRead {
+            name: tool,
+            socket: daemon.socket().to_path_buf(),
+        }));
+    }
+    let own = Ok(one.namespace.as_str().into());
+    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, vec![name], own);
+    assert_eq!(wrapped.len(), 1, "the list is wrapped");
+
+    let opt_out = json!({ "hide_retired": false });
+    let asked = wrapped[0].execute(opt_out.clone()).await;
+    let bound = run_bound(daemon.socket(), &one, "memory_list", opt_out).await;
+
+    for (path, error, text) in [
+        ("ask", asked.is_error(), asked.content()),
+        ("bound", bound.is_error(), bound.content()),
+    ] {
+        assert!(!error, "{path}: {text}");
+        assert!(text.contains(CURRENT), "{path}: {text}");
+        assert!(!text.contains(RETIRED), "{path}: {text}");
+        assert!(!text.contains(FOREIGN), "{path}: {text}");
+    }
+    assert_eq!(*calls.lock().expect("lock"), 2, "one call per list");
+
+    let foreign = json!({ "palace": two.namespace, "hide_retired": false });
+    let asked = wrapped[0].execute(foreign.clone()).await;
+    let bound = run_bound(daemon.socket(), &one, "memory_list", foreign).await;
+
+    assert!(asked.is_error(), "ask: {}", asked.content());
+    assert!(bound.is_error(), "bound: {}", bound.content());
+    assert_eq!(*calls.lock().expect("lock"), 2, "a refused list was sent");
 }
 
 /// Why: See #12453 R2 item 4 — the ask still offers `kg_query` and
@@ -1512,5 +1710,73 @@ async fn another_assistant_cannot_reach_a_fact_through_the_graph_tools_on_the_re
     assert!(
         journal_records(dir.path(), &a.namespace, &a_id).is_empty(),
         "B's forget left a deletion record for A's drawer"
+    );
+}
+
+/// Why: #13892 R1 — an assistant whose own palace was never created reads
+/// nothing saved, and the #13981 own-store check that decides it asks the
+/// daemon the reads dial.
+/// What: a fresh sandbox daemon; the ask's wrapped `memory_list`, `kg_query`
+/// and `kg_list_subjects` of a never-created own palace each answer
+/// `NO_MEMORIES_YET` after the wrapper's `palace_list` on that daemon; the
+/// daemon's palace list is unchanged and no palace dir appears.
+/// Test: itself.
+// #13892: R1 on a real daemon
+#[tokio::test]
+#[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
+            $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
+            outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
+            a_read_of_an_own_palace_never_created_finds_nothing_and_creates_nothing_on_the_real_daemon; \
+            the test starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
+async fn a_read_of_an_own_palace_never_created_finds_nothing_and_creates_nothing_on_the_real_daemon()
+ {
+    let (launcher, dir) = sandbox("r1n-");
+    let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
+    let own = policy("r1-never-created").namespace;
+    let timeout = std::time::Duration::from_secs(30);
+    let palaces = || {
+        crate::memory::checked_rpc::call_with_timeout(&socket, "palace_list", json!({}), timeout)
+    };
+
+    let daemon = start_sandbox(&launcher, dir.path()).await;
+    let before = palaces().await;
+    let tools = ["memory_list", "kg_query", "kg_list_subjects"];
+    let (reads, listed) = ask_reads(&socket, &own, &tools);
+    let mut answers = Vec::new();
+    for (tool, read) in tools.iter().zip(&reads) {
+        let args = match *tool {
+            "kg_query" => json!({ "subject": "owner" }),
+            _ => json!({}),
+        };
+        answers.push((*tool, read.execute(args).await));
+    }
+    let after = palaces().await;
+    stop_sandbox(&launcher, dir.path(), daemon).await;
+
+    let before = before.expect("palace_list before the reads");
+    assert!(
+        !before.to_string().contains(&own),
+        "the own palace exists before any save: {before}"
+    );
+    for (tool, answer) in &answers {
+        assert!(
+            !answer.is_error() && answer.content() == crate::ask::memory_read::NO_MEMORIES_YET,
+            "{tool} of a never-created own palace did not read as nothing saved: {}",
+            answer.content()
+        );
+    }
+    assert_eq!(
+        listed.load(std::sync::atomic::Ordering::SeqCst),
+        tools.len(),
+        "the own-store check did not ask the dialed daemon's palace_list once per read"
+    );
+    assert_eq!(
+        after.expect("palace_list after the reads"),
+        before,
+        "a read created a palace"
+    );
+    assert!(
+        !palace_dir(dir.path(), &own).exists(),
+        "a read left a palace dir for {own}"
     );
 }

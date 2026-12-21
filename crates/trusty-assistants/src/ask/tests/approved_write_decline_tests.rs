@@ -59,6 +59,7 @@ fn proposed_with(home: &AssistantHome, args: Value) -> String {
         thread_id: THREAD.to_string(),
         session: "ta-ask:test".to_string(),
         account: Some(ACCOUNT.to_string()),
+        facts_check: None,
     };
     propose_blocking(home, request).expect("propose").id
 }
@@ -439,6 +440,7 @@ async fn decline_routes_only_this_instances_actions() {
             thread_id: THREAD.to_string(),
             session: "ta-ask:test".to_string(),
             account: Some(ACCOUNT.to_string()),
+            facts_check: None,
         })
         .expect("append");
     let body = raw(&home);

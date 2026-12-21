@@ -1,0 +1,2 @@
+Fixed
+- `tm manager` digest: the prompt token estimate now uses 2.85 bytes per token, the ratio measured in #13624, instead of bytes / 4, which under-counted by about 40%. The `[manager] digest_prompt_budget_tokens` budget is also capped at the digest model's context window minus the reply's `max_tokens`; a configured budget above that is clamped with a warning that names both numbers ([#13738](https://github.com/bobmatnyc/trusty-tools/issues/13738))

@@ -198,6 +198,8 @@ pub(crate) fn last_owner_turn(folder: &Path) -> Result<Option<f64>, Crash> {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
+        // #13875: a secondary user's turn is not the owner's.
+        let guarded = crate::secondary::sender::Guarded::scan(text.as_bytes());
         for raw in splitlines(&text).into_iter().rev() {
             if (!raw.contains("\"user\"") && !raw.contains("queued_command"))
                 || raw.contains("\"tool_result\"")
@@ -211,7 +213,7 @@ pub(crate) fn last_owner_turn(folder: &Path) -> Result<Option<f64>, Crash> {
                 let j = Json::parse(raw).unwrap_or(Json::Null);
                 return Err(crate::ilcron::no_get(&j));
             };
-            let Ok((turn, _)) = crate::instructions::cite::owner_turn(d) else {
+            let Ok((turn, _)) = crate::instructions::cite::owner_turn(d, &guarded) else {
                 continue;
             };
             let machine = crate::instructions::cite::WRAPPERS

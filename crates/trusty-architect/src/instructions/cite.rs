@@ -17,6 +17,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::pystr::{ascii_digits, collapse_space, is_digit, is_space, is_word, lstrip, py_repr};
 use crate::pystrptime::strptime;
+use crate::secondary::sender::{Guarded, marked};
 
 /// Line prefixes of system and hook injections (`WRAPPERS`).
 pub(crate) const WRAPPERS: [&str; 10] = [
@@ -224,8 +225,26 @@ fn lstrip_len(s: &str) -> usize {
     s.trim_start_matches(is_space).len()
 }
 
-/// `owner_turn(d)`: the owner's text and how it came, or why the line is not one.
-pub(crate) fn owner_turn(d: &Map<String, Value>) -> Result<(String, Trust), String> {
+/// Why: #13875: the prototype's rule does not know a secondary user, so their
+/// words could be filed, verified or dated as the owner's.
+/// What: `owner_turn(d)`: the owner's text and how it came, or why the line is
+/// not one. A line of `guarded` (its own transcript's), or text or relayed
+/// words that start with the secondary user's marker, is not the owner's.
+/// Test: `a_secondary_users_message_is_not_a_verified_source`,
+/// `an_owner_turn_is_still_the_owners_on_every_citation_path`.
+pub(crate) fn owner_turn(
+    d: &Map<String, Value>,
+    guarded: &Guarded,
+) -> Result<(String, Trust), String> {
+    let (text, trust) = human_turn(d)?;
+    if guarded.has(d) || marked(&text) {
+        return Err("secondary user's message".into());
+    }
+    Ok((text, trust))
+}
+
+/// The prototype's `owner_turn(d)`, secondary users apart.
+fn human_turn(d: &Map<String, Value>) -> Result<(String, Trust), String> {
     let t = d.get("type");
     if t.and_then(Value::as_str) == Some("attachment") {
         let a = obj(d, "attachment");
@@ -269,7 +288,8 @@ pub(crate) fn owner_turn(d: &Map<String, Value>) -> Result<(String, Trust), Stri
     if architect_marker(&text) {
         return Err("Architect-authored relay".into());
     }
-    match codex_relay(&text) {
+    // #13875: `via codex` in a secondary user's marker is no Codex relay.
+    match codex_relay(&text).filter(|_| !marked(&text)) {
         Some(i) => Ok((text[i..].to_owned(), Trust::Relayed)),
         None => Ok((text, Trust::Direct)),
     }

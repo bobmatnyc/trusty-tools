@@ -75,6 +75,8 @@
 // #12945: the read-only `about_me` tool.
 pub mod about_me;
 pub mod approval;
+// #13772: the shared archive-eligibility rule for archive and label proposals.
+pub mod archive_eligibility;
 // #12841: no unbacked "I created" and no link into the OKG's `sources/`.
 pub mod artifact_claims;
 // #12453 M48: timing spans for cold-start measurement.
