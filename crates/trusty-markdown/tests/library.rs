@@ -4,7 +4,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{SJIS_CSV, SJIS_TABLE, SURVEY_TEXT, no_worker, survey, worker, write};
+use common::{SJIS_CSV, SJIS_TABLE, no_worker, survey, write};
 use trusty_markdown::{Format, MarkdownConverter, Options};
 use trusty_summarizer::worker::WORKER_FORMATS;
 
@@ -110,13 +110,14 @@ fn worker_formats_need_the_worker() {
     }
 }
 
+#[cfg(feature = "worker-tests")] // #13950 review: never a pass without running; see tests/common
 #[test]
 fn worker_formats_convert_to_markdown() {
-    let Some(w) = worker() else { return };
+    let w = common::worker();
     let c = converter(&w);
     for ext in ["pdf", "docx", "pptx", "html"] {
         let md = c.convert_path(&survey(ext), None).unwrap();
-        for want in SURVEY_TEXT {
+        for want in common::SURVEY_TEXT {
             assert!(md.contains(want), "{ext}: {want:?} missing from {md:?}");
         }
         if ext != "pdf" {

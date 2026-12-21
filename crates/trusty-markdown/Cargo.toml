@@ -37,5 +37,12 @@ trusty-mcp.workspace = true
 # worker that links Xberg is a separate process; this crate never links it.
 trusty-summarizer = { path = "../trusty-summarizer" }
 
+[features]
+# #13950 review: compiles the tests that drive the real converter worker
+# (built in `workers/summarizer-convert`); they need TRUSTY_SUMMARIZER_CONVERT
+# and fail without it. Off by default, because this workspace does not build
+# the worker.
+worker-tests = []
+
 [dev-dependencies]
 tempfile.workspace = true

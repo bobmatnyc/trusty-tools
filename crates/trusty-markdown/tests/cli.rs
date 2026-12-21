@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use common::{SJIS_CSV, SJIS_TABLE, SURVEY_TEXT, no_worker, survey, worker, write};
+use common::{SJIS_CSV, SJIS_TABLE, no_worker, survey, write};
 
 const BIN: &str = env!("CARGO_BIN_EXE_trusty-markdown");
 
@@ -105,12 +105,13 @@ fn xlsx_in_this_build_is_refused_or_converted() {
     assert!(err.contains(want), "{err}");
 }
 
+#[cfg(feature = "worker-tests")] // #13950 review: never a pass without running; see tests/common
 #[test]
 fn worker_formats_convert_from_path_and_stdin() {
-    let Some(w) = worker() else { return };
+    let w = common::worker();
     for ext in ["pdf", "docx", "pptx", "html"] {
         let md = stdout(&run(&[survey(ext).to_str().unwrap()], &w, None));
-        for want in SURVEY_TEXT {
+        for want in common::SURVEY_TEXT {
             assert!(md.contains(want), "{ext}: {want:?} missing from {md:?}");
         }
     }
@@ -118,6 +119,6 @@ fn worker_formats_convert_from_path_and_stdin() {
     for ext in ["pdf", "docx", "pptx"] {
         let bytes = std::fs::read(survey(ext)).unwrap();
         let md = stdout(&run(&[], &w, Some(&bytes)));
-        assert!(md.contains(SURVEY_TEXT[0]), "stdin {ext}: {md:?}");
+        assert!(md.contains(common::SURVEY_TEXT[0]), "stdin {ext}: {md:?}");
     }
 }

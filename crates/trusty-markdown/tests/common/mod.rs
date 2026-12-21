@@ -1,21 +1,27 @@
 //! Shared helpers for the three interface tests.
 //!
 //! The converter worker is a separate build (`workers/summarizer-convert`,
-//! Rust 1.98) that this workspace does not compile. Tests that need it read
-//! its path from `TRUSTY_SUMMARIZER_CONVERT`; without it they print why they
-//! did not run. Every other test names a worker explicitly (a missing one),
-//! so no worker found on `PATH` changes a result.
+//! Rust 1.98) that this workspace does not compile. The tests that need it
+//! are compiled only with `--features worker-tests` and then require
+//! `TRUSTY_SUMMARIZER_CONVERT` to name a built worker: they fail without
+//! one, so none of them ever passes without running (#13950 review). Every
+//! other test names a worker explicitly (a missing one), so no worker found
+//! on `PATH` changes a result.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
-/// The worker named by `TRUSTY_SUMMARIZER_CONVERT`, when it exists.
-pub fn worker() -> Option<PathBuf> {
-    let w = std::env::var_os("TRUSTY_SUMMARIZER_CONVERT").map(PathBuf::from);
-    if w.as_deref().is_none_or(|p| !p.is_file()) {
-        eprintln!("worker test not run: set TRUSTY_SUMMARIZER_CONVERT to a built worker");
-        return None;
-    }
+/// The worker `TRUSTY_SUMMARIZER_CONVERT` names. Panics when it is unset
+/// or names no file: a worker test never passes without the worker.
+pub fn worker() -> PathBuf {
+    let Some(w) = std::env::var_os("TRUSTY_SUMMARIZER_CONVERT").map(PathBuf::from) else {
+        panic!("--features worker-tests needs TRUSTY_SUMMARIZER_CONVERT set to a built worker");
+    };
+    assert!(
+        w.is_file(),
+        "TRUSTY_SUMMARIZER_CONVERT names no file: {}",
+        w.display()
+    );
     w
 }
 

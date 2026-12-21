@@ -104,7 +104,14 @@ crate. The only non-zero exit is the deliberate XLSX refusal.
 
 `cargo test -p trusty-markdown` covers the library (`tests/library.rs`), the
 CLI (`tests/cli.rs`) and the MCP server (`tests/mcp.rs`). The worker is a
-separate build (Rust 1.98); tests that need it run when
-`TRUSTY_SUMMARIZER_CONVERT` names a built worker and otherwise print that
-they did not run. The worker side of Markdown output is tested in
+separate build (Rust 1.98), so the tests that convert through it compile
+only with `--features worker-tests`, and then fail unless
+`TRUSTY_SUMMARIZER_CONVERT` names a built worker:
+
+```
+TRUSTY_SUMMARIZER_CONVERT=/path/to/trusty-summarizer-convert \
+  cargo test -p trusty-markdown --features worker-tests --no-fail-fast
+```
+
+The worker side of Markdown output is tested in
 `workers/summarizer-convert/tests/markdown.rs`.

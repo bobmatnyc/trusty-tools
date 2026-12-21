@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use common::{SJIS_CSV, SJIS_TABLE, SURVEY_TEXT, no_worker, survey, worker, write};
+use common::{SJIS_CSV, SJIS_TABLE, no_worker, write};
 use serde_json::{Value, json};
 use trusty_markdown::mcp::{Server, TOOL};
 use trusty_markdown::roots::Roots;
@@ -168,19 +168,20 @@ fn notifications_get_no_answer_and_bad_calls_are_errors() {
     );
 }
 
+#[cfg(feature = "worker-tests")] // #13950 review: never a pass without running; see tests/common
 #[test]
 fn worker_formats_convert_inside_the_root() {
-    let Some(w) = worker() else { return };
+    let w = common::worker();
     let dir = tempfile::tempdir().unwrap();
     let root = layout(dir.path());
     for ext in ["pdf", "docx", "pptx", "html"] {
-        std::fs::copy(survey(ext), root.join(format!("survey.{ext}"))).unwrap();
+        std::fs::copy(common::survey(ext), root.join(format!("survey.{ext}"))).unwrap();
     }
     let s = server(&root, &w);
     for ext in ["pdf", "docx", "pptx", "html"] {
         let (md, is_error) = convert(&s, &format!("survey.{ext}"));
         assert!(!is_error, "{ext}: {md}");
-        assert!(md.contains(SURVEY_TEXT[0]), "{ext}: {md}");
+        assert!(md.contains(common::SURVEY_TEXT[0]), "{ext}: {md}");
     }
 }
 
