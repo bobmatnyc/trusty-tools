@@ -170,6 +170,7 @@ mod step_timing;
 pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
+mod time_math;
 // #13322: outside tool results reach the model inside the untrusted fence.
 pub mod tool_fence;
 pub mod tools;
@@ -681,6 +682,17 @@ impl AskEngine {
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
         let mcp = step_timing::timed("mcp_load", self.mcp_tools(project_root)).await?;
+        // Compute before any model token. Both threaded and plain asks still
+        // use their normal settlement, origin checks and history handling.
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(AskError::Cancelled);
+        }
+        if self.kind == AskKind::Ask
+            && !matches!(self.origin, Some(AskOrigin::Event | AskOrigin::Plan))
+            && let Some(answer) = time_math::answer(owner_turns::owner_part(question))
+        {
+            return Ok((answer, live_state::Turn::default()));
+        }
         // See #12453: every gworkspace call runs as the bound account.
         // #12945: through the gate, with this ask's facts for `about_me`.
         // #12832: `save_markdown` writes into this thread's own file store.

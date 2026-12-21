@@ -303,3 +303,21 @@ cargo clippy -p trusty-assistants --all-targets -- -D warnings
 ## License
 
 MIT.
+
+### Shared behavior rules
+
+Put checkable behavior in the shared engine. Use a pure calculation or a
+verified tool result before generating an answer or taking an action. Reuse
+that result for every user-visible claim, including the opening line and
+draft. Test both sides of each threshold, equality, missing evidence and
+corrected inputs across roles. Keep judgment and tone in the shared guidance,
+role defaults in templates, and personal configuration in the instance.
+
+The time calculator covers explicit clock offsets, elapsed intervals and
+single-leg arrival questions with a stated duration and deadline. For a
+dated interval across zones, use dates and IANA zone names on both ends,
+for example “How long from 2026-06-01 12:00 America/New_York to
+2026-06-01 10:00 America/Los_Angeles?” A skipped or repeated local time
+requires clarification. Plain clock questions assume a common local clock.
+This path has no calendar or messaging side effects. Other requests, including
+requests to act on a calendar, continue through the existing assistant flow.

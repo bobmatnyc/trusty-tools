@@ -109,6 +109,7 @@ mod source_labels_tests;
 mod step_timing_tests;
 // #12453 M23: origin-labelled threads.
 mod thread_tests;
+mod time_math;
 // #13322: the untrusted fence on outside tool results.
 // #13437: the read-only native task lists tool.
 mod task_lists_tests;
