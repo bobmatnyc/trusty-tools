@@ -161,6 +161,11 @@ pub(crate) async fn print_sessions(
         .unwrap_or_default();
     let cwd_root = git_root_for(&cwd);
 
+    // #13910: the live and superseded counts precede the listing.
+    println!(
+        "{}",
+        super::status_daemon::session_counts_line(&body.sessions)
+    );
     let groups = group_by_git_root(&body.sessions, &cwd_root);
     for (root, sessions) in &groups {
         let marker = if root == &cwd_root { " *" } else { "" };
@@ -554,6 +559,7 @@ mod tests {
             status: serde_json::json!("active"),
             active_delegations: 0,
             project_path: None,
+            superseded: false,
         }
     }
 
