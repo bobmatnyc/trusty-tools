@@ -100,6 +100,12 @@ fn convert(
     let cfg = if markdown {
         own_cfg = ExtractionConfig {
             output_format: OutputFormat::Markdown,
+            // Image references (`![alt](target)`), never image bytes.
+            images: Some(ImageExtractionConfig {
+                extract_images: false,
+                inject_placeholders: true,
+                ..ImageExtractionConfig::default()
+            }),
             ..cfg.clone()
         };
         &own_cfg
