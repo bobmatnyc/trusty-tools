@@ -6,7 +6,7 @@ Added
   - A `tcode-micro` request is one-shot. It never reconnects to a live session, micro or not, and always starts a new one, also over MCP `session_new` and SM-STDIO, which always send `force_new: false`. A finished micro session is marked `Stopped` by the runtime reaper.
   - A `tcode-micro` session is always ephemeral, even when the request sends `ephemeral: false`. The 24 h ephemeral reap tears a finished micro session down on both launch sites. On the main checkout it ends the tmux session and leaves the checkout, also when the checkout is dirty or an active session works in it. On a worktree launch it also removes the worktree.
   - The reap keeps a worktree micro session whose worktree holds unsaved work, for an operator.
-  - `tm session decommission-ephemeral` also selects micro sessions, and stops a micro run that is still in progress. Workspace data is still protected: it never deletes a main checkout or a worktree with unsaved work.
+  - `tm session decommission-ephemeral` also selects micro sessions, and spares a micro run that is still in progress. Workspace data is still protected: it never deletes a main checkout or a worktree with unsaved work.
   - The `tcode run-task --help` probe of a micro launch runs off the daemon's async workers.
   - A `tcode-micro` session is not marked `errored` because no `claude` process is in the pane. `tm` does not observe whether it started.
   - A stopped `tcode-micro` session is never resumed automatically, because a finished run also reads as stopped. `tm session resume` still starts it.

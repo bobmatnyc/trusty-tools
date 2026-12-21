@@ -176,6 +176,9 @@ pub struct FakeTmuxDriver {
     /// #12236: `capture_pane_escaped` answers in order before it falls back
     /// to `escaped_capture_responses`, so the box can change after a clear.
     pub escaped_capture_script: Mutex<std::collections::VecDeque<String>>,
+    /// #13927: session names whose `session_exists_checked` probe errors,
+    /// so a test can fail one record's liveness probe and not the others.
+    pub probe_fails_for: Mutex<Vec<String>>,
 }
 
 impl FakeTmuxDriver {
@@ -212,6 +215,7 @@ impl FakeTmuxDriver {
             probed_under_guard: Mutex::new(false),
             capture_script: Mutex::new(std::collections::VecDeque::new()),
             escaped_capture_script: Mutex::new(std::collections::VecDeque::new()),
+            probe_fails_for: Mutex::new(Vec::new()),
         })
     }
 }
@@ -289,6 +293,23 @@ impl ManagedTmuxDriver for FakeTmuxDriver {
             .get(name)
             .cloned()
             .unwrap_or_default())
+    }
+
+    /// #13927: errors for a name in `probe_fails_for`, else the trait default.
+    fn session_exists_checked(&self, name: &str) -> Result<bool, ManagedError> {
+        if self
+            .probe_fails_for
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|n| n == name)
+        {
+            return Err(ManagedError::TmuxUnavailable(format!(
+                "fake: liveness probe failed for {name}"
+            )));
+        }
+        self.list_sessions()
+            .map(|names| names.iter().any(|n| n == name))
     }
 
     /// Honours the two #3886 failure simulations before answering: an

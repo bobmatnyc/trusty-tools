@@ -45,6 +45,9 @@ pub use types::{PruneAction, PruneFilter, PruneOutcome, PrunedSession};
 // #8782: the orphan-scan half, split out so this file stays under the cap.
 #[path = "prune_orphan_scan.rs"]
 mod orphan_scan;
+// #13927: the ephemeral sweep's in-flight `tcode-micro` exception.
+#[path = "prune_micro.rs"]
+mod micro;
 use super::prune_progress::{PruneCancel, log_cancelled};
 use super::worktree_open_pr_budget::log_pr_lookup_counts;
 use super::worktree_open_pr_gate::{log_open_pr_summary, open_pr_skip_blocking};
@@ -203,9 +206,11 @@ impl SessionManager {
     /// What: delegates to [`prune_managed`](Self::prune_managed) with
     /// `PruneFilter::Ephemeral` and `include_active = true` — a running
     /// ephemeral session is throwaway by definition, so a panicking test that
-    /// left one Active is still cleaned up. `caller`/`invoker` are `None`: this
-    /// is an operator/daemon-internal bulk sweep occupying no pane.
-    /// Test: `ephemeral_dry_run_selects_exactly_what_the_real_run_does`.
+    /// left one Active is still cleaned up. #13927: an `Active`/`Provisioning`
+    /// micro run whose tmux session lives is skipped. `caller`/`invoker` are
+    /// `None`: this is an operator/daemon-internal bulk sweep occupying no pane.
+    /// Test: `ephemeral_dry_run_selects_exactly_what_the_real_run_does`,
+    /// `the_ephemeral_sweep_spares_an_in_flight_micro_run`.
     pub async fn sweep_all_ephemeral(&self, dry_run: bool) -> Result<PruneOutcome, ManagedError> {
         self.prune_managed(PruneFilter::Ephemeral, dry_run, true, None, None)
             .await
@@ -334,7 +339,8 @@ impl SessionManager {
             if super::architect::skip_protected(&record, "prune") {
                 continue;
             }
-            if ignore_liveness || !is_running(&record, tmux)? {
+            // #13927: the probe decision, with the in-flight micro exception.
+            if !micro::held_back(&record, filter, ignore_liveness, tmux)? {
                 targets.push(record);
             }
         }
