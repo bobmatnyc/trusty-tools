@@ -174,7 +174,25 @@ impl MarkdownConverter {
     /// Reads and converts the file at `path`. The format is `format`, else
     /// the extension's, else sniffed from the bytes ([`Format::sniff`]).
     pub fn convert_path(&self, path: &Path, format: Option<Format>) -> Result<String, Error> {
-        let bytes = self.read_file(path)?;
+        let file =
+            std::fs::File::open(path).map_err(|e| Error::Io(format!("{}: {e}", path.display())))?;
+        self.convert_file(file, path, format)
+    }
+
+    /// Why (#13950 review): the MCP server reads from the handle it checked
+    /// against its roots, never by name again.
+    /// What: reads at most the size limit from `file` (refusing a
+    /// non-regular file, and one whose size is over the limit before
+    /// reading) and converts it as [`MarkdownConverter::convert_path`] does;
+    /// `path` names the format and appears in messages.
+    /// Test: `mcp_read_stops_at_the_size_limit`, `unknown_extension_and_size_limit_are_refused`
+    pub fn convert_file(
+        &self,
+        file: std::fs::File,
+        path: &Path,
+        format: Option<Format>,
+    ) -> Result<String, Error> {
+        let bytes = self.read_file(file, path)?;
         let format = format
             .or_else(|| Format::from_path(path))
             .or_else(|| sniff_known(path, &bytes))
@@ -191,27 +209,36 @@ impl MarkdownConverter {
     ) -> Result<String, Error> {
         let mut bytes = Vec::new();
         reader
-            .take(self.max_input_bytes + 1)
+            .take(self.max_input_bytes.saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|e| Error::Io(format!("stdin: {e}")))?;
         let format = format.unwrap_or_else(|| Format::sniff(&bytes));
         self.convert_bytes(&bytes, format, Path::new("stdin"))
     }
 
-    /// Reads a file, refusing one over the limit before reading it.
-    fn read_file(&self, path: &Path) -> Result<Vec<u8>, Error> {
+    /// Reads an open file: refuses one over the limit before reading, and
+    /// stops one byte past the limit if it grew, so a read is bounded.
+    fn read_file(&self, file: std::fs::File, path: &Path) -> Result<Vec<u8>, Error> {
         let io = |e: std::io::Error| Error::Io(format!("{}: {e}", path.display()));
-        let meta = std::fs::metadata(path).map_err(io)?;
+        let meta = file.metadata().map_err(io)?;
         if !meta.is_file() {
             return Err(Error::Io(format!("{}: not a file", path.display())));
         }
+        let too_large = |size| Error::TooLarge {
+            size,
+            limit: self.max_input_bytes,
+        };
         if meta.len() > self.max_input_bytes {
-            return Err(Error::TooLarge {
-                size: meta.len(),
-                limit: self.max_input_bytes,
-            });
+            return Err(too_large(meta.len()));
         }
-        std::fs::read(path).map_err(io)
+        let mut bytes = Vec::new();
+        file.take(self.max_input_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(io)?;
+        if bytes.len() as u64 > self.max_input_bytes {
+            return Err(too_large(bytes.len() as u64));
+        }
+        Ok(bytes)
     }
 }
 

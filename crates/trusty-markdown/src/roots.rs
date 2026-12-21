@@ -3,14 +3,21 @@
 //! Why (#13950): an MCP client is a model; the server must read only the
 //! directories its operator named, never wherever a path argument points.
 //! What: [`Roots::new`] canonicalizes each root once at start (a root that
-//! does not exist is an error). [`Roots::resolve`] joins a relative path to
-//! the first root, canonicalizes it (resolving `..` and every symlink), and
-//! accepts it only when the real path lies inside a root, component by
-//! component, and is a regular file. So `../x`, an absolute path elsewhere,
-//! and a symlink inside a root that points outside it are all refused.
+//! does not exist is an error). [`Roots::open`] joins a relative path to
+//! the first root and opens it, then proves the opened handle is inside a
+//! root ([`Roots::check_handle`]): the kernel's path for that handle must
+//! lie inside a root, component by component, and the handle must be a
+//! regular file. The caller reads the bytes from that same handle, so a
+//! path swapped after the check cannot change which file is read. `../x`,
+//! an absolute path elsewhere, and a symlink pointing out of a root are all
+//! refused. The open is non-blocking, so a FIFO cannot stall the server.
 //! Test: `inside_paths_resolve`, `outside_paths_are_refused`,
-//! `symlink_escape_is_refused`, `sibling_prefix_is_not_inside`
+//! `symlink_escape_is_refused`, `sibling_prefix_is_not_inside`,
+//! `handle_opened_outside_is_refused_after_a_swap`,
+//! `swap_after_open_does_not_change_the_bytes`
 
+use std::fs::File;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// Canonical root directories.
@@ -76,34 +83,107 @@ impl Roots {
         &self.roots
     }
 
-    /// The real path of `requested` when it is a regular file inside a root.
-    pub fn resolve(&self, requested: &str) -> Result<PathBuf, Refusal> {
+    /// Opens `requested` (relative paths against the first root) and proves
+    /// the handle is a regular file inside a root. Returns the handle's real
+    /// path and the handle; read the bytes from this handle only.
+    pub fn open(&self, requested: &str) -> Result<(PathBuf, File), Refusal> {
         let path = Path::new(requested);
         let joined = if path.is_absolute() {
             path.to_path_buf()
         } else {
             self.roots[0].join(path)
         };
-        let real = joined
-            .canonicalize()
+        let file = open_nonblocking(&joined)
             .map_err(|e| Refusal::NotFound(format!("{requested}: {e}")))?;
+        let real = self.check_handle(&file).map_err(|r| match r {
+            Refusal::OutsideRoots(_) => {
+                Refusal::OutsideRoots(format!("{requested} resolves outside the allowed roots"))
+            }
+            Refusal::NotAFile(_) => Refusal::NotAFile(format!("{requested} is not a regular file")),
+            other => other,
+        })?;
+        Ok((real, file))
+    }
+
+    /// Why (#13950 review): a path checked and then read by name can be
+    /// swapped in between; the check must be on what was opened.
+    /// What: the kernel's current path for `file` (`F_GETPATH` on macOS,
+    /// `/proc/self/fd` on Linux) must lie inside a root, and `file` must be a
+    /// regular file. Elsewhere it is refused: no platform-blind fallback.
+    /// Test: `handle_opened_outside_is_refused_after_a_swap`
+    pub fn check_handle(&self, file: &File) -> Result<PathBuf, Refusal> {
+        let real = handle_path(file)
+            .map_err(|e| Refusal::NotFound(format!("cannot name the opened file: {e}")))?;
         if !self.roots.iter().any(|root| real.starts_with(root)) {
             return Err(Refusal::OutsideRoots(format!(
-                "{requested} resolves outside the allowed roots"
+                "{} is outside the allowed roots",
+                real.display()
             )));
         }
-        if !real.is_file() {
+        let meta = file
+            .metadata()
+            .map_err(|e| Refusal::NotFound(format!("{}: {e}", real.display())))?;
+        if !meta.is_file() {
             return Err(Refusal::NotAFile(format!(
-                "{requested} is not a regular file"
+                "{} is not a regular file",
+                real.display()
             )));
         }
         Ok(real)
     }
 }
 
+/// Opens read-only without blocking on a FIFO or device.
+fn open_nonblocking(path: &Path) -> io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
+/// The kernel's path for an open file.
+#[cfg(target_os = "macos")]
+fn handle_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize + 1];
+    // SAFETY: F_GETPATH writes at most MAXPATHLEN (== PATH_MAX) bytes plus
+    // a NUL into `buf`, which holds PATH_MAX + 1; the fd is owned by `file`.
+    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
+    if rc == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(&buf[..len])))
+}
+
+/// The kernel's path for an open file.
+#[cfg(target_os = "linux")]
+fn handle_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+/// No handle-path API here; refuse rather than check a name.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn handle_path(_file: &File) -> io::Result<PathBuf> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the MCP server reads files only on macOS and Linux",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn path(roots: &Roots, requested: &str) -> Result<PathBuf, Refusal> {
+        roots.open(requested).map(|(p, _)| p)
+    }
 
     fn tree() -> (tempfile::TempDir, Roots) {
         let dir = tempfile::tempdir().unwrap();
@@ -118,29 +198,28 @@ mod tests {
     #[test]
     fn inside_paths_resolve() {
         let (_dir, roots) = tree();
-        let rel = roots.resolve("sub/a.txt").unwrap();
+        let rel = path(&roots, "sub/a.txt").unwrap();
         assert!(rel.ends_with("sub/a.txt"));
         let abs = roots.dirs()[0].join("sub/../sub/a.txt");
-        assert_eq!(roots.resolve(abs.to_str().unwrap()).unwrap(), rel);
+        assert_eq!(path(&roots, abs.to_str().unwrap()).unwrap(), rel);
     }
 
     #[test]
     fn outside_paths_are_refused() {
         let (dir, roots) = tree();
         assert_eq!(
-            roots.resolve("../secret.txt").unwrap_err().kind(),
+            path(&roots, "../secret.txt").unwrap_err().kind(),
             "outside_root"
         );
         let abs = dir.path().join("secret.txt");
         assert_eq!(
-            roots.resolve(abs.to_str().unwrap()).unwrap_err().kind(),
+            path(&roots, abs.to_str().unwrap()).unwrap_err().kind(),
             "outside_root"
         );
-        assert_eq!(roots.resolve("sub").unwrap_err().kind(), "not_a_file");
-        assert_eq!(roots.resolve("nope.txt").unwrap_err().kind(), "not_found");
+        assert_eq!(path(&roots, "sub").unwrap_err().kind(), "not_a_file");
+        assert_eq!(path(&roots, "nope.txt").unwrap_err().kind(), "not_found");
         assert_eq!(
-            roots
-                .resolve("https://example.com/a.pdf")
+            path(&roots, "https://example.com/a.pdf")
                 .unwrap_err()
                 .kind(),
             "not_found"
@@ -154,14 +233,48 @@ mod tests {
         let root = roots.dirs()[0].clone();
         std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("link.txt")).unwrap();
         std::os::unix::fs::symlink(dir.path(), root.join("up")).unwrap();
+        assert_eq!(path(&roots, "link.txt").unwrap_err().kind(), "outside_root");
         assert_eq!(
-            roots.resolve("link.txt").unwrap_err().kind(),
+            path(&roots, "up/secret.txt").unwrap_err().kind(),
             "outside_root"
         );
+    }
+
+    // #13950 review: a handle opened while `link.txt` pointed outside stays
+    // outside after the link is swapped to an inside file; checking the name
+    // would have accepted it.
+    #[cfg(unix)]
+    #[test]
+    fn handle_opened_outside_is_refused_after_a_swap() {
+        let (dir, roots) = tree();
+        let root = roots.dirs()[0].clone();
+        let link = root.join("link.txt");
+        std::os::unix::fs::symlink(dir.path().join("secret.txt"), &link).unwrap();
+        let handle = File::open(&link).unwrap();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(root.join("sub/a.txt"), &link).unwrap();
         assert_eq!(
-            roots.resolve("up/secret.txt").unwrap_err().kind(),
+            roots.check_handle(&handle).unwrap_err().kind(),
             "outside_root"
         );
+    }
+
+    // The read comes from the checked handle: a swap after `open` does not
+    // reach the bytes.
+    #[cfg(unix)]
+    #[test]
+    fn swap_after_open_does_not_change_the_bytes() {
+        use std::io::Read;
+        let (dir, roots) = tree();
+        let root = roots.dirs()[0].clone();
+        let link = root.join("link.txt");
+        std::os::unix::fs::symlink(root.join("sub/a.txt"), &link).unwrap();
+        let (_, mut file) = roots.open("link.txt").unwrap();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret.txt"), &link).unwrap();
+        let mut bytes = String::new();
+        file.read_to_string(&mut bytes).unwrap();
+        assert_eq!(bytes, "a");
     }
 
     #[test]
@@ -172,7 +285,7 @@ mod tests {
         std::fs::write(sibling.join("b.txt"), "b").unwrap();
         let p = sibling.join("b.txt");
         assert_eq!(
-            roots.resolve(p.to_str().unwrap()).unwrap_err().kind(),
+            path(&roots, p.to_str().unwrap()).unwrap_err().kind(),
             "outside_root"
         );
     }

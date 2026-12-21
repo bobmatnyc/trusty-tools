@@ -11,7 +11,8 @@
 //! usage error exits 2. No URL input exists: a URL is read as a file name.
 //! A file named `mcp` is converted as `./mcp`.
 //!
-//! `trusty-markdown mcp [--root DIR]... [--worker PATH]` serves MCP on stdin
+//! `trusty-markdown mcp [--root DIR]... [--worker PATH] [--max-bytes N]`
+//! serves MCP on stdin
 //! and stdout. The allowed roots are the `--root` directories, else the
 //! working directory; they are canonicalized at start, printed to stderr,
 //! and reported in `initialize`. A missing root exits 1.
@@ -62,6 +63,9 @@ enum Command {
         /// The converter worker binary (default: beside this binary, then PATH).
         #[arg(long, value_name = "PATH")]
         worker: Option<PathBuf>,
+        /// Largest file a call reads, in bytes.
+        #[arg(long, value_name = "BYTES", default_value_t = DEFAULT_MAX_INPUT_BYTES)]
+        max_bytes: u64,
     },
 }
 
@@ -72,7 +76,11 @@ fn parse_format(s: &str) -> Result<Format, String> {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Some(Command::Mcp { roots, worker }) => mcp(roots, worker),
+        Some(Command::Mcp {
+            roots,
+            worker,
+            max_bytes,
+        }) => mcp(roots, worker, max_bytes),
         None => convert(cli),
     }
 }
@@ -115,7 +123,7 @@ fn convert(cli: Cli) -> ExitCode {
     }
 }
 
-fn mcp(dirs: Vec<PathBuf>, worker: Option<PathBuf>) -> ExitCode {
+fn mcp(dirs: Vec<PathBuf>, worker: Option<PathBuf>, max_bytes: u64) -> ExitCode {
     let fail = |e: String| {
         eprintln!("trusty-markdown mcp: error: {e}");
         ExitCode::from(1)
@@ -135,7 +143,10 @@ fn mcp(dirs: Vec<PathBuf>, worker: Option<PathBuf>) -> ExitCode {
     for root in roots.dirs() {
         eprintln!("trusty-markdown mcp: allowed root {}", root.display());
     }
-    let mut options = Options::default();
+    let mut options = Options {
+        max_input_bytes: max_bytes,
+        ..Options::default()
+    };
     options.convert.worker = worker;
     match serve_stdio(Server::new(MarkdownConverter::new(&options), roots)) {
         Ok(()) => ExitCode::SUCCESS,

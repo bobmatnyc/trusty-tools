@@ -24,6 +24,8 @@ csv.workspace = true
 # Shift_JIS (CP932) and UTF-16 decoding for text and CSV input; the release
 # the lockfile already carries.
 encoding_rs = "0.8"
+# `F_GETPATH` and `O_NONBLOCK`: the MCP read is checked on the opened handle.
+libc.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 # The `mcp` subcommand's stdio loop; `rt-multi-thread` runs each conversion

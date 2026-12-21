@@ -12066,6 +12066,7 @@ dependencies = [
  "clap",
  "csv",
  "encoding_rs",
+ "libc",
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",

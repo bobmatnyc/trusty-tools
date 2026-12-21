@@ -122,6 +122,28 @@ fn paths_outside_the_root_are_refused() {
     assert!(is_error && text.starts_with("not_found: "), "{text}");
 }
 
+// #13950 review: the MCP read is capped at the configured size limit.
+#[test]
+fn mcp_read_stops_at_the_size_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = layout(dir.path());
+    write(&root, "big.txt", b"12345");
+    write(&root, "ok.txt", b"1234");
+    let mut options = Options {
+        max_input_bytes: 4,
+        ..Options::default()
+    };
+    options.convert.worker = Some(no_worker(dir.path()));
+    let s = Server::new(
+        MarkdownConverter::new(&options),
+        Roots::new(std::slice::from_ref(&root)).unwrap(),
+    );
+    let (text, is_error) = convert(&s, "big.txt");
+    assert!(is_error, "{text}");
+    assert!(text.starts_with("too_large: "), "{text}");
+    assert_eq!(convert(&s, "ok.txt"), ("1234".to_string(), false));
+}
+
 #[test]
 fn notifications_get_no_answer_and_bad_calls_are_errors() {
     let dir = tempfile::tempdir().unwrap();

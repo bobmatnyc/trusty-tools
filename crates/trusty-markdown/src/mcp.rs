@@ -6,7 +6,8 @@
 //! `allowed_roots`), `ping`, `tools/list` and `tools/call`. There is one
 //! tool, `convert_to_markdown`, taking `path` (inside an allowed root,
 //! relative paths against the first root) and an optional `format`. The
-//! path goes through [`Roots::resolve`] before any byte is read. No tool
+//! file is opened and checked by [`Roots::open`], and the bytes are read from
+//! that handle, at most the converter's size limit. No tool
 //! fetches a URL or touches the network. Notifications get no answer.
 //! [`serve_stdio`] runs the handler on stdin and stdout; the CLI's `mcp`
 //! subcommand calls it.
@@ -138,11 +139,11 @@ impl Server {
                 }
             },
         };
-        let result = match self.roots.resolve(path) {
+        let result = match self.roots.open(path) {
             Err(refusal) => Err((refusal.kind(), refusal.to_string())),
-            Ok(real) => self
+            Ok((real, file)) => self
                 .converter
-                .convert_path(&real, format)
+                .convert_file(file, &real, format)
                 .map_err(|e| (e.kind(), e.to_string())),
         };
         let (text, is_error) = match result {
