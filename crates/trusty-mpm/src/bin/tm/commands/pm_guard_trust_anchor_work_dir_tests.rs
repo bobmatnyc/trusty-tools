@@ -729,6 +729,12 @@ fn a_redirect_before_a_source_word_is_skipped_13941() {
             "D=@P; 1>&2 . ./x.sh; env -C $D tee config.toml",
             "D=@P; >> /dev/null 2>&1 source ./x.sh; env -C $D tee config.toml",
             "D=@P; true && >/dev/null . ./x.sh; env -C $D tee config.toml",
+            // #13941: `repeat N` and the zsh precommand `-` run the source.
+            "D=@P; repeat 1 . ./x.sh; env -C $D tee config.toml",
+            "D=@P; repeat 1 >/dev/null . ./x.sh; env -C $D tee config.toml",
+            "D=@P; - . ./x.sh; env -C $D tee config.toml",
+            "D=@P; 2>/dev/null - . ./x.sh; env -C $D tee config.toml",
+            "D=@P; noglob - . ./x.sh; env -C $D tee config.toml",
         ],
     );
     all_allowed(

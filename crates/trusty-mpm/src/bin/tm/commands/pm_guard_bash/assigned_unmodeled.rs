@@ -66,8 +66,8 @@ const COMMAND_STARTERS: [&str; 10] = [
 ];
 
 /// #13941: the precommand modifiers after which, past their option words,
-/// the next word is still in command position.
-const PRECOMMANDS: [&str; 5] = ["command", "builtin", "noglob", "nocorrect", "time"];
+/// the next word is still in command position; `-` is zsh's.
+const PRECOMMANDS: [&str; 6] = ["command", "builtin", "noglob", "nocorrect", "time", "-"];
 
 /// #13941: the inherited names unseen code may change, which the destination
 /// rules otherwise read as the session's own.
@@ -431,11 +431,19 @@ fn sources_a_file(words: &[String], at: usize) -> bool {
     let options = words[..start]
         .iter()
         .rev()
-        .take_while(|w| w.starts_with('-'))
+        // #13941: a lone `-` is the zsh precommand, not an option word.
+        .take_while(|w| w.starts_with('-') && w.as_str() != "-")
         .count();
     let precommand = start
         .checked_sub(options + 1)
         .is_some_and(|before| PRECOMMANDS.contains(&bare(&words[before])));
+    // #13941: `repeat <n>` puts the next word in command position.
+    let repeated = start
+        .checked_sub(2)
+        .is_some_and(|before| bare(&words[before]) == "repeat");
     let previous = start.checked_sub(1).map(|before| words[before].as_str());
-    opened || precommand || previous.is_none_or(|before| boundary(before) || prefix(before))
+    opened
+        || precommand
+        || repeated
+        || previous.is_none_or(|before| boundary(before) || prefix(before))
 }
