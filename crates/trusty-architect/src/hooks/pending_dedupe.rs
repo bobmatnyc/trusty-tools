@@ -28,6 +28,10 @@ pub const MAX_SESSIONS: usize = 20;
 pub const SELF_CLEAR_RESUME: &str = "Resume from the Architect IL:";
 /// `DAILY_RECONCILE`: the cron prompt, kept out of `NON_OWNER`.
 pub const DAILY_RECONCILE: &str = "[daily goal reconcile";
+/// The start of a secondary user's prompt (`secondary::intake::on_prompt`), matched
+/// in this exact case as the bundled `owner_prompt` does. #13871: kept out of
+/// `NON_OWNER`, which also decides what `ilio_stop` rejects.
+pub const SECONDARY_USER: &str = "[SECONDARY USER ";
 
 type Dict = Vec<(String, PyValue)>;
 
@@ -380,7 +384,7 @@ pub(crate) fn decide(
 /// Why: the technical level rides beside the user state, on the same throttle.
 /// What: `level_line(state_path, session, level, now)`: `None` for the same
 /// normalized level within [`REMIND_SECS`]; else the entry gains `tl` and
-/// `tl_last`, is saved, and the `TECHNICAL LEVEL:` line returns.
+/// `tl_last`, is saved, and the `TECH LEVEL:` line returns (#12291: the bundled label).
 /// Test: `pending_dedupe_matches_python_goldens` (`level` cases).
 ///
 /// # Errors
@@ -452,8 +456,9 @@ pub fn throttle(
 /// reminders, or earns a `NAMES` line.
 /// What: `owner_prompt(d)`: a UserPromptSubmit whose `str(prompt or "")`,
 /// left-stripped, is non-empty, not [`non_owner`], and does not start with
-/// `<`, `/`, [`SELF_CLEAR_RESUME`] or [`DAILY_RECONCILE`].
-/// Test: `owner_prompt_matches_python_goldens`.
+/// `<`, `/`, [`SELF_CLEAR_RESUME`], [`DAILY_RECONCILE`] or [`SECONDARY_USER`].
+/// Test: `owner_prompt_matches_python_goldens`,
+/// `a_secondary_user_prompt_gives_no_owner_signal_or_names`.
 pub(crate) fn owner_prompt(d: &PyValue) -> bool {
     if !is_str(get(d, "hook_event_name"), "UserPromptSubmit") {
         return false;
@@ -465,9 +470,15 @@ pub(crate) fn owner_prompt(d: &PyValue) -> bool {
     let p = lstrip(&p);
     !p.is_empty()
         && !non_owner(p)
-        && !["<", "/", SELF_CLEAR_RESUME, DAILY_RECONCILE]
-            .iter()
-            .any(|s| p.starts_with(s))
+        && ![
+            "<",
+            "/",
+            SELF_CLEAR_RESUME,
+            DAILY_RECONCILE,
+            SECONDARY_USER, // #13871: a secondary user is not the owner.
+        ]
+        .iter()
+        .any(|s| p.starts_with(s))
 }
 
 /// [`decide`] over the items as JSON text (a list), for callers outside the crate;

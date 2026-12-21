@@ -266,13 +266,16 @@ fn main() -> Result<()> {
     // #13701: answered from config alone, before the runtime and any network.
     if let Commands::Status = &cli.command {
         let config = ReviewConfig::from_env_and_file(cli.config.as_deref(), None);
-        let connector = config.connector();
-        println!(
-            "{}",
-            trusty_review::config::connector::status_report(connector)
-        );
-        if connector.is_none() {
-            std::process::exit(1);
+        // #13701: `status` reports the same refusal `run` would print.
+        match config.require_runnable(None) {
+            Ok(connector) => println!(
+                "{}",
+                trusty_review::config::connector::status_report(Some(connector))
+            ),
+            Err(refusal) => {
+                println!("{refusal}");
+                std::process::exit(1);
+            }
         }
         return Ok(());
     }
@@ -311,19 +314,47 @@ fn connector_gate(command: &Commands) -> Option<Option<&str>> {
 /// Why: the owner ruling is that review stays off, with no model request of
 /// any kind, until the user configures OpenRouter or Bedrock.
 /// What: for a command [`connector_gate`] covers, loads the config (no
-/// network) and returns the not-configured status as the error, so `main`
-/// prints it and exits 1. Builds no client of any kind.
+/// network) with the command's `--reviewer-model` and `--provider`, and
+/// returns the [`ReviewConfig::require_runnable`] refusal as the error, so
+/// `main` prints it and exits 1. `compare` also checks its model set. Builds
+/// no client of any kind.
 /// Test: `connector_gate_covers_the_reviewing_commands`;
-/// `tests/connector_gate_cli.rs::run_without_a_connector_exits_non_zero_naming_both_ways`.
+/// `tests/connector_gate_cli.rs::run_without_a_connector_exits_non_zero_naming_both_ways`,
+/// `tests/connector_gate_cli.rs::compare_and_webhook_listen_refuse_without_a_connector`.
 fn connector_preflight(cli: &Cli) -> Result<()> {
     let Some(cli_provider) = connector_gate(&cli.command) else {
         return Ok(());
     };
-    let config = ReviewConfig::from_env_and_file(cli.config.as_deref(), None);
-    config
-        .require_connector(cli_provider)
-        .map(|_| ())
-        .map_err(anyhow::Error::new)
+    // #13701: the command's own model flags decide where each role runs.
+    let overrides = trusty_review::config::RoleCliOverrides {
+        reviewer_model: match &cli.command {
+            Commands::Run(args) => args.reviewer_model.clone(),
+            Commands::Calibrate(args) => args.reviewer_model.clone(),
+            _ => None,
+        },
+        provider: cli_provider.map(str::to_owned),
+        ..Default::default()
+    };
+    let config = ReviewConfig::from_env_and_file(cli.config.as_deref(), Some(&overrides));
+    let connector = config.require_runnable(cli_provider)?;
+    if let Commands::Compare(args) = &cli.command {
+        // #13701: the compared models run too; a malformed set errors in `compare`.
+        let models = match &args.models {
+            Some(models) => models.clone(),
+            None => config
+                .role_models
+                .compare_default_models()
+                .unwrap_or_default(),
+        };
+        let provider = &config.role_models.reviewer.provider;
+        trusty_review::config::connector::refuse_bedrock_routes(
+            connector,
+            models
+                .iter()
+                .map(|m| ("compared model", m.as_str(), provider)),
+        )?;
+    }
+    Ok(())
 }
 
 /// What a missing reviewer prompt does to a command (#9015).

@@ -24,6 +24,7 @@
 //! `every_event_prints_its_entries_as_one_document`,
 //! `route_golden_records_its_source`, `route_golden_holds_every_settings_entry`.
 
+mod golden_source;
 mod hooks_support;
 
 use std::collections::BTreeMap;
@@ -33,6 +34,7 @@ use serde_json::{Map, Value};
 use trusty_architect::hooks::footer_cycle::STATE_REL;
 use trusty_architect::hooks::rules::load;
 
+use golden_source::bundled_source_problems;
 use hooks_support::{entries, fill, golden, routed, text, world};
 
 const SPILL: &str = ".trusty-mpm/datg-session-start.txt";
@@ -261,7 +263,8 @@ fn every_event_prints_its_entries_as_one_document() {
 /// Why: a golden is parity evidence only against the frozen scripts it came from.
 /// What: `source` names the baseline commit and every wrapper and script
 /// the entries run; `turn_record.py`, which postdates the baseline, is
-/// recorded as an overlay from the commit that added it; only the two
+/// recorded as an overlay from the commit that added it; `bundled_source`
+/// names the bundled `technical_level.py` (#12291); only the two
 /// wrappers that name the live checkout by path were pointed at the world,
 /// once each.
 /// Test: this test.
@@ -273,6 +276,11 @@ fn route_golden_records_its_source() {
     let overlay = &g["source"]["overlay"]["turn_record.py"];
     assert_eq!(overlay["commit"], TURN_RECORD_COMMIT);
     assert!(overlay["blob"].as_str().is_some_and(|b| b.len() == 40));
+    // #12291: technical_level.py ran from the bundled copy, so only `bundled_source` names it.
+    assert_eq!(bundled_source_problems(&g), Vec::<String>::new());
+    let bundled = g["bundled_source"]["scripts"].as_object().expect("scripts");
+    assert_eq!(bundled.keys().collect::<Vec<_>>(), ["technical_level.py"]);
+    assert!(g["source"]["scripts"].get("technical_level.py").is_none());
     for s in [
         "datg-hook.sh",
         "ilio-start.sh",

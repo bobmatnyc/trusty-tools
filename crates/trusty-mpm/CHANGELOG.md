@@ -6,6 +6,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.0.0-rc.3] — 2026-12-20
+
+### Fixed
+
+- The trust-anchor guard judges a relative write in every directory the command names for it: a `cd` or `pushd` target, and the directory option of `env` (`-C`) and `sudo` (`-D`). A directory option with a value the guard cannot read is an unknown directory, where a protected name is refused; so is a target with more values than the guard resolves, which no longer refuses the command by itself. `cp` to "." under a directory option with a HOME fallback is refused, as it is after a `cd`
+- The trust-anchor guard refuses a write through a variable whose first assignment in the command is `+=`; the refusal names the form that passes (assign with `=` first)
+- `tm hook --pm-guard` and `tm hook --egress-guard` bound the work they spend on one call and refuse a command that needs more, under GP-004, in every session
+- `tm hook --pm-guard` refuses a command, under GP-004 and in every session, when its 8 s deadline passes during a step it counts as reading the text of the command and those steps took at least half of that time; the refusal says to run the command again or split it. Every other deadline keeps its answer, so this is no promise for every input
+- `tm hook` no longer wraps a file read such as `cat /tmp/gate.txt` in `tm compress`; its output comes back raw. A chain with such a step runs unwrapped ([#13817](https://github.com/bobmatnyc/trusty-tools/issues/13817))
+
+### Changed
+
+- In a PM or agent session, `tm hook --pm-guard` now lets a tool call run when it cannot read its stdin payload (empty, unreadable, truncated or not a JSON object, GP-001) and writes one stderr line naming the reason, instead of denying the call; it still refuses that input in the Architect's session, in a session with no profile stamp, and when the line cannot be written ([#13758](https://github.com/bobmatnyc/trusty-tools/issues/13758))
+- `tm hook` no longer rewrites Bash commands to pipe their output through `tm compress` unless `TRUSTY_MPM_BASH_REWRITE` is set to `1`, `true`, `yes` or `on`. While the rewrite is on, the output gets no result check: the rewritten command's output is not checked against the raw output. The heavy-build lease is unchanged. The opportunity ledger records an unwrapped call as `rewrite_off`
+
 ## [2.0.0-rc.2] — 2026-12-17
 
 ### Added
@@ -19,10 +34,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `tm fleet init --no-launch` no longer runs `cargo install trusty-browser`. It lays out the fleet only and builds nothing. Its report line says the install was skipped under `--no-launch` and that `tm install --install-mcp-servers` installs it. A `tm fleet init` without `--no-launch` still installs the browser as before ([#13504](https://github.com/bobmatnyc/trusty-tools/issues/13504))
 - The control-plane tmux backend now names its session `tm_<project>_<n>` and uses that one name to create, type into and kill the session. tmux 3.7 keeps a `:` in a session name and then cannot address it, so starting a session failed there. A start that fails after the session exists now kills that session, unless a session of that name was already running before the start ([#13643](https://github.com/bobmatnyc/trusty-tools/issues/13643))
 - `tm presence local` run from the Architect's `!` shell or Bash tool, where `CLAUDE_PROJECT_DIR` is unset, now takes the project from the one recorded Architect, as `tm fleet bind` does, and runs every identity check against it. It refused with "`CLAUDE_PROJECT_DIR` is unset or empty" ([#13682](https://github.com/bobmatnyc/trusty-tools/issues/13682)).
+- The GP-006 trust-anchor guard no longer refuses a write to `"${D:?}/x"`, `"${D:?msg}/x"`, `"${D:-word}/x"` or `"${D-word}/x"` that the plain `"${D}/x"` form passes; a default word is judged as its own write, so one naming a trust anchor is still refused ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
+- A `for f in "$@"` (or `$*`, `$1`..`$9`, `${N}`) loop value is now an unknown variable, not the literal text `$@`, so `: > "$t/$f"` inside it gets the verdict a plain `$f` gets ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
+- `tm manager` digest: the prompt sent to the model is now capped at a token budget (default 32,000, estimated as bytes / 4) and the status snapshot is compact JSON. Over budget, idle projects are reduced to a count, then the oldest active projects are dropped, and the prompt states how many were dropped. Set `[manager] digest_prompt_budget_tokens` in the daemon config to change the budget ([#13624](https://github.com/bobmatnyc/trusty-tools/issues/13624))
 
 ### Changed
 
 - `tm install` no longer builds the trusty-browser MCP server by default. Before this release it ran `cargo install trusty-browser` whenever the binary was missing; now it runs no `cargo install` unless you pass `tm install --install-mcp-servers`. Without the flag, its report line says the build was skipped and names the flag. A server binary that is already installed is still registered ([#13504](https://github.com/bobmatnyc/trusty-tools/issues/13504))
+- Pre-release, installed from git by commit. These workspace crates changed source since their last version with no version bump: trusty-architect 0.4.9, trusty-search 1.2.3, trusty-code 0.8.5, trusty-okf 0.1.0, trusty-assistants 0.1.0.
+
+### Security
+
+- The GP-006 trust-anchor guard refuses a write destination whose reading is not finished ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
+- On the Architect's main thread, a write whose destination the guard does not read needs a presence grant, and is refused while a channel taint is live ([#13033](https://github.com/bobmatnyc/trusty-tools/issues/13033))
 
 ## [2.0.0-rc.1] — 2026-12-16
 

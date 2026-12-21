@@ -93,7 +93,7 @@ pub fn run(script: &str, rest: &[String], frozen: Option<i64>) -> Option<Outcome
 }
 
 /// `sqlite3 <db> < <sql>`: the driver's `executescript`.
-fn build_db(db: &Path, sql: &Path) -> Result<(), String> {
+pub fn build_db(db: &Path, sql: &Path) -> Result<(), String> {
     let input = std::fs::File::open(sql).map_err(|e| format!("{}: {e}", sql.display()))?;
     let status = Command::new("sqlite3")
         .arg(db)

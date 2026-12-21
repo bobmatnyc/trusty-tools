@@ -84,6 +84,7 @@ pub mod retention;
 mod runtime_exit_guard;
 /// #8935: whether a live tmux session is a record's own, by its `%N` pane.
 pub mod runtime_identity;
+mod settle_gone; // #13708
 // #10101: route a record's tmux calls to the server it lives on.
 pub mod launch_server;
 pub mod search_gc;
@@ -309,6 +310,10 @@ mod doctor_server_probe_tests;
 
 #[cfg(test)]
 mod liveness_tests;
+
+// #13708: an Active record whose tmux session is gone, settled on demand.
+#[cfg(test)]
+mod tmux_gone_tests;
 
 #[cfg(test)]
 mod reap_orphaned_worktrees_tests;

@@ -40,6 +40,7 @@ use anyhow::Result;
 use tracing::info;
 
 use trusty_code::llm::{DispatchingLlmClient, InferenceAdapter};
+use trusty_code::mode::{HarnessMode, resolve_run_mode};
 use trusty_code::plugins::is_valid_namespaced_name;
 use trusty_code::run_task::{ExitCode, RunTaskParams, execute_run_task};
 use trusty_code::session::managed_id::MANAGED_SESSION_ID_ENV;
@@ -95,6 +96,7 @@ pub async fn run(
     max_turns_flag: Option<u32>,
     pm_provider: Option<trusty_code::provider::RouteProvider>,
     engineer_provider: Option<trusty_code::provider::RouteProvider>,
+    mode: Option<&str>,
 ) -> Result<()> {
     // #8030/#8128: resolve the two top-level overrides' flag-then-env tiers
     // here, so `RunTaskParams` carries an already-settled value. A zero turn
@@ -130,6 +132,12 @@ pub async fn run(
             process::exit(ExitCode::ConfigError.code());
         }
     };
+
+    // #13775: this path has no micro mode, and the sandbox must not be missed.
+    if let Err(e) = refuse_micro_mode(mode, &project_root) {
+        eprintln!("tcode run-task: {e}");
+        process::exit(ExitCode::ConfigError.code());
+    }
 
     // #2074: same materialization the daemon path runs in `serve::build_router`,
     // so the in-process legacy path does not silently skip provenance.
@@ -300,6 +308,17 @@ fn refuse_managed_session(value: Option<&str>) -> Result<()> {
         ),
         _ => Ok(()),
     }
+}
+
+/// Refuse a run for which micro mode is selected (#13775).
+///
+/// Test: `tests/cli_e2e.rs::the_in_process_path_refuses_micro_mode`.
+fn refuse_micro_mode(requested: Option<&str>, project_root: &Path) -> Result<()> {
+    let mode = resolve_run_mode(requested, Some(project_root), None)?;
+    if mode == HarnessMode::Micro {
+        anyhow::bail!("--legacy-in-process has no micro mode; drop it to run through the daemon");
+    }
+    Ok(())
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

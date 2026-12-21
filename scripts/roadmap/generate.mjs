@@ -43,6 +43,11 @@
  * as no key and warns on stderr; the generator never aborts on it. The line is
  * a machine directive and is stripped from published prose, like `Roadmap:`.
  *
+ * Start date (#13824): a description may carry a line `start: YYYY-MM-DD`
+ * anywhere, surrounding whitespace tolerated. It is also a machine directive
+ * and is stripped from published prose with the blank line it would leave
+ * behind. A `start:` line whose value is not exactly a date is prose and stays.
+ *
  * The result REPLACES only the text between `<!-- BEGIN GENERATED: roadmap -->`
  * and `<!-- END GENERATED: roadmap -->` (`scripts/check_generated_regions.sh`'s
  * marker syntax). Everything outside the markers is left alone, and a missing
@@ -116,6 +121,25 @@ function endLine(id = REGION_ID) {
 }
 
 const RELEASE_ORDER_LINE = /^\s*Release-order:(.*)$/im;
+const START_LINE = /^\s*start:\s*\d{4}-\d{2}-\d{2}\s*$/i;
+
+/** Drop `start: YYYY-MM-DD` lines, and a blank line each would leave doubled (#13824). */
+function stripStartLines(lines) {
+  const kept = [];
+  let afterStart = false;
+  for (const line of lines) {
+    if (START_LINE.test(line)) {
+      afterStart = true;
+      continue;
+    }
+    if (afterStart && line.trim() === "" && (kept.at(-1) ?? "").trim() === "") {
+      continue;
+    }
+    afterStart = false;
+    kept.push(line);
+  }
+  return kept;
+}
 
 /**
  * Parse a milestone description's `Release-order:` key (#9085).
@@ -168,9 +192,9 @@ function parseMilestoneRoadmap(description) {
     return null;
   }
 
-  const bodyLines = lines
-    .slice(0, roadmapIdx)
-    .filter((line) => !RELEASE_ORDER_LINE.test(line));
+  const bodyLines = stripStartLines(
+    lines.slice(0, roadmapIdx).filter((line) => !RELEASE_ORDER_LINE.test(line)),
+  );
   while (bodyLines.length > 0 && bodyLines[bodyLines.length - 1].trim() === "") {
     bodyLines.pop();
   }

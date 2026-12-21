@@ -63,6 +63,10 @@ differ: report which, naming the operator's login step. Never log in
 interactively; a brief's "No login" bars only that; an existing ADC token may
 serve read-only calls (docs/reference/environment-variables.md#per-repo-gh-identity).
 
+<!-- rule:base-agent/no-credential-file-read -->
+Never read, grep or search a credential file (`credentials.toml`, `.env`, a key
+file) or a tree holding one (`~`, `~/.trusty-tools/`), key names included.
+
 A guard refusal, or a push that lands via a bypass ("Bypassed rule
 violations"): stop and report the raw message. Never set an override variable
 (`TM_ALLOW_CROSS_BRANCH_PUSH=1`) or route around a guard unless the brief grants

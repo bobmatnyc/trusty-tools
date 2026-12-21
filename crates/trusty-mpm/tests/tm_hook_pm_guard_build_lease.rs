@@ -52,6 +52,8 @@ fn run_hook_against(home: &Path, args: &[&str], payload: &Value, url: &str) -> S
         .env_remove("TRUSTY_MPM_DISABLE_HOOKS")
         .env_remove("TRUSTY_MPM_PM_UNRESTRICTED")
         .env_remove("CLAUDE_CONFIG_DIR")
+        // The compression rewrite is off by default; these cases assert it on.
+        .env("TRUSTY_MPM_BASH_REWRITE", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
