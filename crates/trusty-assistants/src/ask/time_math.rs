@@ -405,9 +405,16 @@ fn arrival_fact(q: &str) -> Option<Fact> {
     };
     // #13994: each day is read from its own time's sentence, so a leave time
     // and an appointment both tomorrow add no day.
-    let (a_from, _) = sentence_bounds(q, &a);
+    let (a_from, a_to) = sentence_bounds(q, &a);
     let (b_from, b_to) = sentence_bounds(q, &b);
-    let leave_day = i64::from(q[a_from..a.start()].contains("tomorrow"));
+    // #13994: "tomorrow" after the leave clock counts too ("I leave at 10:53
+    // tomorrow."), up to the next clock, so the appointment's never does.
+    let next_clock = times
+        .iter()
+        .map(|t| t.start())
+        .find(|&s| s >= a.end())
+        .unwrap_or(q.len());
+    let leave_day = i64::from(q[a_from..a_to.min(next_clock)].contains("tomorrow"));
     let due_text = &q[a.end().max(b_from)..b_to];
     let appointment_day = if due_text.contains("next day") {
         leave_day + 1
