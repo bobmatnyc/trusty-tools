@@ -27,6 +27,7 @@
 //! `an_assignment_in_an_alias_body_is_unread_13941`,
 //! `a_default_assignment_in_a_word_is_unread_13941`,
 //! `a_sourced_file_leaves_every_assigned_name_unread_13941`,
+//! `a_redirect_before_a_source_word_is_skipped_13941`,
 //! `ordinary_trap_alias_and_dot_words_keep_their_verdict_13941`);
 //! `pm_guard_assigned_dest_tests.rs`
 //! (`an_array_split_or_removed_destination_is_refused_13887`).
@@ -34,6 +35,7 @@
 use std::collections::BTreeSet;
 
 use super::{Assigned, is_shell_name, qualifier};
+use crate::commands::pm_guard_bash::bash_tokens::is_redirect_prefix;
 
 /// What the lines of one command do to names beyond assigning them.
 #[derive(Debug, Default)]
@@ -337,10 +339,41 @@ impl Assigned {
 
 /// #13941: whether `word` ends the command it sits in, so the next word is in
 /// command position: a control operator, glued or alone, or an opening `(`
-/// or `{`. A redirect (`>|`) is not.
+/// or `{`. A redirect operator (`>|`, `>&`, `<(`) is not, but one with a
+/// target before the operator is (`2>&1;`).
 fn ends_a_command(word: &str) -> bool {
-    COMMAND_STARTERS.contains(&word)
-        || (!word.contains(['<', '>']) && word.ends_with([';', '&', '|', '(', '{']))
+    let kept = word.trim_end_matches([';', '&', '|', '(', '{']);
+    COMMAND_STARTERS.contains(&word) || (kept.len() < word.len() && !kept.ends_with(['<', '>']))
+}
+
+/// #13941: a redirect word, read by [`redirect`].
+struct Redirect {
+    /// The operator stands alone (`>`, `2>`, `>|`), so the next word is its
+    /// target.
+    bare: bool,
+    /// A control operator is glued before it (`x;>f`), so it starts a command.
+    after_end: bool,
+}
+
+/// #13941: `word` as a redirect: a descriptor prefix (`2`, `{fd}`, `&`) or
+/// none, then `<` or `>`, with any glued text before the prefix ending a
+/// command; `None` for any other word.
+fn redirect(word: &str) -> Option<Redirect> {
+    let (head, tail) = word.split_at(word.find(['<', '>'])?);
+    let head = head.strip_suffix('&').unwrap_or(head);
+    let head = match head.rfind('{') {
+        Some(brace) if is_redirect_prefix(&head[brace..]) => &head[..brace],
+        _ => head.trim_end_matches(|c: char| c.is_ascii_digit()),
+    };
+    let after_end = !head.is_empty();
+    if after_end && !ends_a_command(head) {
+        return None;
+    }
+    let bare = tail == "<<-"
+        || tail
+            .chars()
+            .all(|c| matches!(c, '<' | '>' | '|' | '&' | '!'));
+    Some(Redirect { bare, after_end })
 }
 
 /// #13941: whether `word` is a control operator standing alone (`;`, `&&`).
@@ -355,8 +388,11 @@ fn is_operator_token(word: &str) -> bool {
 /// opening `(` or `{`, is `source` or `.`; and it starts the line, follows a
 /// glued operator, a word that [`ends_a_command`], a `case` pattern (`*)`),
 /// an assignment prefix, or a [`PRECOMMANDS`] word with option words after
-/// it. Reading too much as a source only marks names.
+/// it. #13941: redirect words and their targets before the word are skipped
+/// first (`>/dev/null . f`, `2> e source f`). Reading too much as a source
+/// only marks names.
 /// Test: `a_sourced_file_leaves_every_assigned_name_unread_13941`,
+/// `a_redirect_before_a_source_word_is_skipped_13941`,
 /// `ordinary_trap_alias_and_dot_words_keep_their_verdict_13941`.
 fn sources_a_file(words: &[String], at: usize) -> bool {
     let raw = words[at].as_str();
@@ -369,20 +405,37 @@ fn sources_a_file(words: &[String], at: usize) -> bool {
         return false;
     }
     let opened = glued || word.len() < tail.len();
+    // #13941: skip each redirect, and its target when the operator stands
+    // alone; one that ends a command leaves the word in command position.
+    let mut start = at;
+    loop {
+        let two_back = start.checked_sub(2).and_then(|k| redirect(&words[k]));
+        let (skip, found) = match two_back.filter(|found| found.bare) {
+            Some(found) => (2, found),
+            None => match start.checked_sub(1).and_then(|k| redirect(&words[k])) {
+                Some(found) => (1, found),
+                None => break,
+            },
+        };
+        if found.after_end || ends_a_command(&words[start - 1]) {
+            return true;
+        }
+        start -= skip;
+    }
     let prefix = |before: &str| {
         before
             .split_once('=')
             .is_some_and(|(name, _)| is_shell_name(name.trim_end_matches('+')))
     };
     let boundary = |before: &str| ends_a_command(before) || before.ends_with(')');
-    let options = words[..at]
+    let options = words[..start]
         .iter()
         .rev()
         .take_while(|w| w.starts_with('-'))
         .count();
-    let precommand = at
+    let precommand = start
         .checked_sub(options + 1)
         .is_some_and(|before| PRECOMMANDS.contains(&bare(&words[before])));
-    let previous = at.checked_sub(1).map(|before| words[before].as_str());
+    let previous = start.checked_sub(1).map(|before| words[before].as_str());
     opened || precommand || previous.is_none_or(|before| boundary(before) || prefix(before))
 }

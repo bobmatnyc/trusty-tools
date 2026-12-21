@@ -22,10 +22,10 @@ use crate::commands::pm_guard_bash::heredoc::{blank_spans, data_bodies};
 /// expand blanked: zsh neither globs nor expands such a body. The text holds
 /// code when it holds `(#q`, or when a qualifier list holds one of the
 /// shapes [`shape_at`] names. A list is the text from a `(` to its matching
-/// `)` by depth, quotes ignored, or to the end when none matches. A list
-/// whose `)` is followed by a character zsh rejects after a qualifier list
-/// ([`ends_no_qualifier`]) is not one. A `(` that starts a word, or opens a
-/// substitution, opens no list ([`opens_no_list`]).
+/// `)` by depth, quotes ignored, or to the end when none matches. What
+/// follows the `)` does not matter: a `)` inside the code can end the list
+/// early, so a list with a shape always counts. A `(` that starts a word, or
+/// opens a substitution, opens no list ([`opens_no_list`]).
 /// Work is linear in the text: one stack pass pairs the parentheses, and a
 /// prefix count answers each list.
 ///
@@ -37,7 +37,8 @@ use crate::commands::pm_guard_bash::heredoc::{blank_spans, data_bodies};
 /// 5. `*($1)`: positional parameters.
 ///
 /// Test: `qualifier_shapes_in_raw_text_13941`,
-/// `text_with_no_qualifier_shape_is_not_code_13941`.
+/// `text_with_no_qualifier_shape_is_not_code_13941`,
+/// `a_paren_in_qualifier_code_does_not_end_the_list_13941`.
 pub(super) fn runs_qualifier_code(command: &str) -> bool {
     // #13941: an expanding body keeps its `$(…)`, where zsh globs.
     let literal: Vec<(usize, usize)> = data_bodies(command)
@@ -70,11 +71,12 @@ pub(super) fn runs_qualifier_code(command: &str) -> bool {
     }
     // An unmatched `(` runs to the end: fail closed.
     lists.extend(open.into_iter().map(|start| (start, chars.len())));
+    // #13941: no exemption for the character after `)`. A `)` inside the
+    // code (`e:'case a in a)D=x;;esac':`) ends the list early, and zsh still
+    // runs the code, so a list holding a shape fails closed.
     lists.into_iter().any(|(start, end)| {
-        let after = chars.get(end + 1).copied();
         let list = &chars[start + 1..end.min(chars.len())];
         !opens_no_list(&chars[..start])
-            && !after.is_some_and(ends_no_qualifier)
             && (opens_with_parameter(list)
                 // A shape must end inside the list: its start sits before
                 // the list's last character.
@@ -109,14 +111,6 @@ fn opens_with_parameter(list: &[char]) -> bool {
         && list
             .get(1)
             .is_some_and(|&c| c.is_ascii_alphabetic() || matches!(c, '_' | '{' | '\''))
-}
-
-/// Whether zsh rejects `c` right after a qualifier list's `)`, so the list
-/// is plain text: a letter, a digit, or one of `_./-:[]=*?@%+!^#~(\`, each
-/// checked against zsh 5.9. Any other character, a quote included, may end
-/// the word.
-fn ends_no_qualifier(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "_./-:[]=*?@%+!^#~(\\".contains(c)
 }
 
 /// Whether the `(` after `before` opens no qualifier list: it starts the
@@ -170,9 +164,24 @@ mod tests {
         }
     }
 
-    /// #13941: substitutions, lists with no code shape, lists followed by a
-    /// character zsh rejects there, and a body that does not expand are not
-    /// qualifier code.
+    /// #13941: a `)` inside qualifier code ends the paired list early, and
+    /// the next character is one zsh rejects after a list; zsh 5.9 still
+    /// runs the code (`D=pwned`), so each list with a shape counts whatever
+    /// follows its `)`.
+    #[test]
+    fn a_paren_in_qualifier_code_does_not_end_the_list_13941() {
+        for text in [
+            "D=ok; print *(e:'case a in a)D=x;;esac':); print D=$D",
+            "print *(e:'a)b':)",
+            "print *(+f)x",
+            "print *($q)x",
+        ] {
+            assert!(runs_qualifier_code(text), "{text:?}");
+        }
+    }
+
+    /// #13941: substitutions, lists with no code shape, and a body that does
+    /// not expand are not qualifier code.
     #[test]
     fn text_with_no_qualifier_shape_is_not_code_13941() {
         for text in [

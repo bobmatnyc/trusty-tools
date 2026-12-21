@@ -709,6 +709,38 @@ fn a_sourced_file_leaves_every_assigned_name_unread_13941() {
     );
 }
 
+/// #13941: a redirect before `.` or `source` leaves it in command position;
+/// each spelling sources `./x.sh` in zsh 5.9, which changes `D`. A redirect
+/// whose `.` is an operand still sources nothing.
+#[test]
+fn a_redirect_before_a_source_word_is_skipped_13941() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; >/dev/null . ./x.sh; env -C $D tee config.toml",
+            "D=@P; 2>&1 . ./x.sh; env -C $D tee config.toml",
+            "D=@P; > /dev/null . ./x.sh; env -C $D tee config.toml",
+            "D=@P; 2> /dev/null source ./x.sh; env -C $D tee config.toml",
+            "D=@P; >>/dev/null . ./x.sh; env -C $D tee config.toml",
+            "D=@P; </dev/null . ./x.sh; env -C $D tee config.toml",
+            "D=@P; &>/dev/null . ./x.sh; env -C $D tee config.toml",
+            "D=@P; >|/dev/null . ./x.sh; env -C $D tee config.toml",
+            "D=@P; 1>&2 . ./x.sh; env -C $D tee config.toml",
+            "D=@P; >> /dev/null 2>&1 source ./x.sh; env -C $D tee config.toml",
+            "D=@P; true && >/dev/null . ./x.sh; env -C $D tee config.toml",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &[
+            "D=@P; print >/dev/null .; env -C $D tee config.toml",
+            "D=@P; print > /dev/null .; env -C $D tee config.toml",
+            "D=@P; ls 2>&1 .; env -C $D tee config.toml",
+        ],
+    );
+}
+
 /// #13941 Option 1: zsh glob-qualifier code (`e`, `+NAME`, a `$` in the
 /// list, `(#q`) may assign any name, so every assigned name is unread. Each
 /// spelling below runs its code in zsh 5.9.
@@ -730,6 +762,8 @@ fn zsh_glob_qualifier_code_leaves_every_assigned_name_unread_13941() {
             "D=@P; setopt extendedglob; print *(#qe:'D=@H':); env -C $D tee config.toml",
             "D=@P; print 'x<'(e:'D=@H':); env -C $D tee config.toml",
             "D=@P; print a=(e:'D=@H':); env -C $D tee config.toml",
+            // #13941: the `)` in the code ends the paired list early.
+            "D=@P; print *(e:'case a in a)D=@H;;esac':); env -C $D tee config.toml",
         ],
     );
 }
