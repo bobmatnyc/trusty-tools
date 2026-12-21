@@ -702,7 +702,8 @@ where
 /// `an_in_flight_session_start_still_binds_8984`,
 /// `a_headless_run_is_recorded_and_ends_stopped_9879`,
 /// `a_headless_session_end_without_a_record_leaves_no_mark_9879`,
-/// `a_session_start_records_the_payload_cwd_as_its_workdir_13910`.
+/// `a_session_start_records_the_payload_cwd_as_its_workdir_13910`,
+/// `a_newer_session_from_the_same_claude_supersedes_the_older_13910`.
 pub async fn ingest_hook(
     state: &Arc<DaemonState>,
     post: HookPost,
@@ -763,6 +764,11 @@ pub async fn ingest_hook(
         new_session.status = SessionStatus::Active;
         state.register_session(new_session);
         tracing::info!("auto-registered session on SessionStart: {session:?}");
+        // #13910: the same claude's earlier ids are superseded, never deleted.
+        let marked = state.supersede_prior_sessions(session);
+        if marked > 0 {
+            tracing::info!("SessionStart {session:?} superseded {marked} earlier session(s)");
+        }
     }
 
     // #1744: correlate Claude session id → managed session on SessionStart;
