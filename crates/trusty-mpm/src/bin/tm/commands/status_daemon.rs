@@ -92,11 +92,21 @@ pub(crate) fn listing_unavailable_line(err: &anyhow::Error) -> String {
     format!("sessions: listing unavailable ({err:#}) — the daemon itself answered /health")
 }
 
-/// #13910: test-only placeholder for the counts line, so the failing test
-/// compiles before the fix; it prints nothing, as `tm status` did.
-#[cfg(test)]
-pub(crate) fn session_counts_line(_sessions: &[crate::types::SessionRow]) -> String {
-    String::new()
+/// The live and superseded session counts `tm status` prints (#13910).
+///
+/// Why: a `claude` that ran `/clear` many times left many records; the
+/// listing alone did not say how many sessions actually run.
+/// What: `sessions: <live> live, <superseded> superseded`. Live is a row
+/// neither superseded nor `Stopped`; superseded is a row whose `superseded`
+/// flag is set. A `Stopped` row that was not superseded counts as neither.
+/// Test: `status_counts_live_and_superseded_sessions_13910`.
+pub(crate) fn session_counts_line(sessions: &[crate::types::SessionRow]) -> String {
+    let superseded = sessions.iter().filter(|s| s.superseded).count();
+    let live = sessions
+        .iter()
+        .filter(|s| !s.superseded && s.status.as_str() != Some("Stopped"))
+        .count();
+    format!("sessions: {live} live, {superseded} superseded")
 }
 
 /// `status` subcommand — probe daemon health, then list sessions.
