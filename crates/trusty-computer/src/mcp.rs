@@ -1,4 +1,4 @@
-//! The `trusty-computer-mcp` server: 35 static `computer_*` tools over stdio JSON-RPC.
+//! The `trusty-computer-mcp` server: 36 static `computer_*` tools over stdio JSON-RPC.
 //!
 //! Why: agents speak MCP; the broker speaks newline JSON on `agent.sock`.
 //! This is a thin translator with a fixed tool list, so the exposed surface
