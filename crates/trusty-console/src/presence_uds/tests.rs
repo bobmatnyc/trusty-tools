@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::Request;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -23,8 +24,10 @@ use tokio::net::{TcpListener, UnixListener};
 use tower::ServiceExt;
 
 use super::dial::{DialError, Verb};
+use super::peer_uid::{PeerUid, UidOf, decide, own_euid};
 use super::routes::{PAGE_HTML, dial_error_response};
 use super::{CSRF_HEADER, NEEDS_HTTPS, PAGE_PATH, PresenceBridge, USER_LOGIN_HEADER};
+use crate::secrets_uds::verdict::{AcceptedPeer, PeerLookup};
 use crate::server::{AppState, build_router};
 use crate::tailnet_peer::{
     OwnMagicDns, PeerIdentity, PeerResolver, TailnetPeerGate, WhoisError, guard_loopback,
@@ -99,10 +102,16 @@ impl FakeTm {
     }
 }
 
-/// A state dialling `socket`, with `owner` as the configured owner login.
+/// A state dialling `socket`, with `owner` as the configured login, that
+/// reads every client socket as owned by this test's own uid.
 fn state(socket: PathBuf, owner: Option<&str>) -> AppState {
+    state_uid(socket, owner, |_, _| Some(own_euid()))
+}
+
+/// [`state`], reading client socket owners with `uid_of` (#13963).
+fn state_uid(socket: PathBuf, owner: Option<&str>, uid_of: UidOf) -> AppState {
     AppState::new(vec![])
-        .with_presence(PresenceBridge::with_socket(socket))
+        .with_presence(PresenceBridge::with_socket(socket).with_uid_of(uid_of))
         .with_assistants_plan_owner_login(owner.map(str::to_owned))
 }
 
@@ -124,7 +133,8 @@ fn loopback(state: AppState, magic: bool) -> Router {
     guard_loopback(build_router(state), LISTEN.parse().expect("addr"), dns)
 }
 
-/// A request as the https `tailscale serve` front delivers it for the owner.
+/// A request as the https `tailscale serve` front delivers it, naming the
+/// configured login in the tailnet login header.
 fn front(method: &str, path: &str, csrf: &str) -> axum::http::request::Builder {
     Request::builder()
         .method(method)
@@ -136,11 +146,30 @@ fn front(method: &str, path: &str, csrf: &str) -> axum::http::request::Builder {
         .header("content-type", "application/json")
 }
 
+/// The connect info of a loopback connection, with both ends recorded.
+fn connection() -> Option<PeerLookup> {
+    let local = LISTEN.parse().expect("addr");
+    let peer = "127.0.0.1:50000".parse().expect("addr");
+    Some(PeerLookup::ready(AcceptedPeer::Unfound).with_ends(local, peer))
+}
+
 async fn send(router: Router, request: axum::http::request::Builder, body: &str) -> (u16, Value) {
-    let resp = router
-        .oneshot(request.body(Body::from(body.to_owned())).expect("request"))
-        .await
-        .expect("response");
+    send_from(router, request, body, connection()).await
+}
+
+/// [`send`] with `lookup` as the connection's connect info; `None` sends
+/// none at all.
+async fn send_from(
+    router: Router,
+    request: axum::http::request::Builder,
+    body: &str,
+    lookup: Option<PeerLookup>,
+) -> (u16, Value) {
+    let mut request = request.body(Body::from(body.to_owned())).expect("request");
+    if let Some(lookup) = lookup {
+        request.extensions_mut().insert(ConnectInfo(lookup));
+    }
+    let resp = router.oneshot(request).await.expect("response");
     let status = resp.status().as_u16();
     let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
         .await
@@ -524,4 +553,135 @@ async fn wrong_methods_are_refused() {
     .await;
     assert_eq!(status, 403);
     assert!(tm.seen().is_empty());
+}
+
+/// A uid that is neither this test's nor root's.
+const FOREIGN_UID: u32 = 4242;
+
+/// #13963: a client socket of another uid (neither this user nor root),
+/// with every serve header valid (Host, Origin, login header, CSRF token),
+/// is refused with the uid named, before any dial. The foreign uid is
+/// injected: no reliable non-root socket of another uid exists on a test
+/// host.
+#[tokio::test]
+async fn a_foreign_uid_peer_with_valid_serve_headers_is_refused() {
+    let tm = FakeTm::start(Answer::Echo);
+    let foreign = state_uid(tm.socket.clone(), Some(OWNER), |_, _| Some(FOREIGN_UID));
+    let csrf = token(&foreign);
+    assert_ne!(own_euid(), FOREIGN_UID);
+    for path in ["/api/presence/pending", "/api/presence/approve", PAGE_PATH] {
+        let method = if path == PAGE_PATH { "GET" } else { "POST" };
+        let (status, body) = send(
+            loopback(foreign.clone(), true),
+            front(method, path, &csrf),
+            r#"{"request_id":"r"}"#,
+        )
+        .await;
+        assert_eq!(status, 403, "{path}: {body}");
+        assert_eq!(
+            body["error"], "peer uid 4242 is not this console's user or root",
+            "{path}"
+        );
+    }
+    assert!(tm.seen().is_empty(), "tm was dialled: {:?}", tm.seen());
+    // The same headers from this process's own uid are served.
+    let own = state(tm.socket.clone(), Some(OWNER));
+    let own_csrf = token(&own);
+    let (status, _) = send(
+        loopback(own, true),
+        front("POST", "/api/presence/pending", &own_csrf),
+        "{}",
+    )
+    .await;
+    assert_eq!(status, 200);
+}
+
+/// A reader that answers after the 2 s verdict bound.
+fn slow_uid(_: SocketAddr, _: SocketAddr) -> Option<u32> {
+    std::thread::sleep(std::time::Duration::from_millis(2_500));
+    Some(own_euid())
+}
+
+/// #13963: an owner that cannot be read refuses the request before any
+/// dial: no matching socket, a connection with no recorded ends, no connect
+/// info at all, and a lookup slower than the bound.
+#[tokio::test]
+async fn an_unreadable_peer_is_refused() {
+    let tm = FakeTm::start(Answer::Echo);
+    let none = state_uid(tm.socket.clone(), Some(OWNER), |_, _| None);
+    let own = state(tm.socket.clone(), Some(OWNER));
+    let slow = state_uid(tm.socket.clone(), Some(OWNER), slow_uid);
+    let no_ends = Some(PeerLookup::ready(AcceptedPeer::Unfound));
+    let cases = [
+        ("no socket", none, connection()),
+        ("no ends", own.clone(), no_ends),
+        ("no connect info", own, None),
+        ("slower than the bound", slow, connection()),
+    ];
+    for (case, state, lookup) in cases {
+        let csrf = token(&state);
+        let (status, body) = send_from(
+            loopback(state, true),
+            front("POST", "/api/presence/pending", &csrf),
+            "{}",
+            lookup,
+        )
+        .await;
+        assert_eq!(status, 403, "{case}: {body}");
+        assert_eq!(body["error"], "peer uid unreadable", "{case}");
+        assert_eq!(body["approved"], false, "{case}");
+    }
+    assert!(tm.seen().is_empty(), "tm was dialled: {:?}", tm.seen());
+}
+
+/// The client behind `tailscale serve` is tailscaled, which runs as root: a
+/// root client socket with valid serve headers is served (injected uid 0).
+#[tokio::test]
+async fn a_root_peer_with_valid_serve_headers_is_admitted() {
+    let tm = FakeTm::start(Answer::Echo);
+    let root = state_uid(tm.socket.clone(), Some(OWNER), |_, _| Some(0));
+    let csrf = token(&root);
+    let (status, body) = send(
+        loopback(root.clone(), true),
+        front("POST", "/api/presence/pending", &csrf),
+        "{}",
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, _) = send(loopback(root, true), front("GET", PAGE_PATH, &csrf), "").await;
+    assert_eq!(status, 200);
+    assert_eq!(tm.seen(), ["mpm.presence.pending"]);
+}
+
+/// Order proof: a foreign uid that also names a wrong login gets the uid
+/// refusal, never the login one, so it learns nothing about the login.
+#[tokio::test]
+async fn a_foreign_uid_with_a_wrong_login_gets_the_uid_refusal() {
+    let tm = FakeTm::start(Answer::Echo);
+    let foreign = state_uid(tm.socket.clone(), Some(OWNER), |_, _| Some(FOREIGN_UID));
+    let csrf = token(&foreign);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/presence/pending")
+        .header("host", NAME)
+        .header("origin", format!("https://{NAME}"))
+        .header(USER_LOGIN_HEADER, "intruder@example.com")
+        .header(CSRF_HEADER, &csrf);
+    let (status, body) = send(loopback(foreign, true), request, "{}").await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        body["error"],
+        "peer uid 4242 is not this console's user or root"
+    );
+    assert!(tm.seen().is_empty());
+}
+
+/// The uid decision: this uid and root are admitted, any other uid is
+/// foreign, and no uid is unreadable.
+#[test]
+fn the_uid_decision_admits_only_this_uid_or_root() {
+    assert_eq!(decide(Some(501), 501), PeerUid::Admitted, "own");
+    assert_eq!(decide(Some(0), 501), PeerUid::Admitted, "root");
+    assert_eq!(decide(Some(502), 501), PeerUid::Foreign(502), "other");
+    assert_eq!(decide(None, 501), PeerUid::Unreadable, "none");
 }

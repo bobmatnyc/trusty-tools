@@ -9,12 +9,14 @@
 //! call.
 //! What: [`PresenceBridge`], the shared state (the dial and a per-launch CSRF
 //! token); [`router`], the page and the six verb routes behind
-//! [`guard::guard`]. Declared from `server/mod.rs` because `lib.rs` is at its
-//! SLOC budget.
+//! [`guard::guard`], which admits only a client socket of this user or root
+//! (the tailscaled that `tailscale serve` runs; [`peer_uid`]). Declared
+//! from `server/mod.rs` because `lib.rs` is at its SLOC budget.
 //! Test: `tests.rs` beside this module; `tests/presence_ui_mount.rs`.
 
 pub mod dial;
 pub mod guard;
+pub mod peer_uid;
 pub mod routes;
 
 #[cfg(test)]
@@ -39,7 +41,8 @@ pub const MAX_BODY_BYTES: usize = 64 * 1024;
 pub const PAGE_PATH: &str = "/tools/presence/";
 /// Every page-side path starts with this; only `GET` reaches them.
 pub const PAGE_PREFIX: &str = "/tools/presence";
-/// The header `tailscale serve` names the tailnet user in.
+/// The tailnet login header that `tailscale serve` sets. A local process of
+/// this user or root can still forge it on the raw loopback socket (#13963).
 pub const USER_LOGIN_HEADER: &str = "tailscale-user-login";
 /// What every route answers off the https `tailscale serve` path.
 pub const NEEDS_HTTPS: &str =
@@ -50,10 +53,12 @@ pub const NEEDS_HTTPS: &str =
 /// Why: one token per console launch, minted once, so the page can prove it
 /// was served by this console.
 /// What: `token` is `None` when the OS random source failed; every `POST`
-/// is then refused (fail closed).
+/// is then refused (fail closed). `uid_of` reads a client socket's owner
+/// uid from the kernel's socket table, once per request (#13963).
 pub struct PresenceBridge {
     dial: PresenceDial,
     token: Option<CsrfToken>,
+    uid_of: peer_uid::UidOf,
 }
 
 impl fmt::Debug for PresenceBridge {
@@ -77,7 +82,11 @@ impl PresenceBridge {
         let token = CsrfToken::mint()
             .inspect_err(|e| tracing::warn!("presence page disabled: {e}"))
             .ok();
-        Self { dial, token }
+        Self {
+            dial,
+            token,
+            uid_of: peer_uid::uid_of_client,
+        }
     }
 
     /// A bridge dialling tm at `socket` instead of its resolved socket (tests).
@@ -89,6 +98,17 @@ impl PresenceBridge {
         self.token.as_ref()
     }
 
+    /// Read client socket owners with `uid_of` instead of the kernel (tests).
+    #[cfg(test)]
+    pub(crate) fn with_uid_of(mut self, uid_of: peer_uid::UidOf) -> Self {
+        self.uid_of = uid_of;
+        self
+    }
+
+    pub(crate) fn uid_of(&self) -> peer_uid::UidOf {
+        self.uid_of
+    }
+
     pub(crate) fn dial(&self) -> &PresenceDial {
         &self.dial
     }
@@ -96,12 +116,15 @@ impl PresenceBridge {
 
 /// What the guard needs from the console's state, read once per router.
 ///
-/// What: the bridge and the configured owner login (`assistants.owner_login`,
-/// from the ask config or the plan-write login); `None` refuses every route.
+/// What: the bridge and the configured login (`assistants.owner_login`, from
+/// the ask config or the plan-write login) that the tailnet login header
+/// `tailscale serve` sets must name; `None` refuses every route. The header
+/// is forgeable by a local process of this user or root, so it is not an
+/// owner check (#13963).
 #[derive(Clone)]
 pub struct PresenceState {
     pub(crate) bridge: Arc<PresenceBridge>,
-    pub(crate) owner_login: Option<Arc<str>>,
+    pub(crate) login: Option<Arc<str>>,
 }
 
 impl crate::server::AppState {
@@ -112,15 +135,15 @@ impl crate::server::AppState {
         self
     }
 
-    /// The presence routes' state: the bridge and the owner login.
+    /// The presence routes' state: the bridge and the configured login.
     pub(crate) fn presence_state(&self) -> PresenceState {
-        let owner_login = self
+        let login = self
             .assistants_owner()
             .map(|owner| Arc::from(owner.login.as_str()))
             .or_else(|| self.assistants_plan_owner_login.clone());
         PresenceState {
             bridge: Arc::clone(&self.presence),
-            owner_login,
+            login,
         }
     }
 }
