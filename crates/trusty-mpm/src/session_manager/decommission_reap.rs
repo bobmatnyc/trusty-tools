@@ -8,25 +8,32 @@
 //! `Active` PM on the same checkout, or a dirty checkout, kept it forever.
 //! What: [`removes_nothing`], the condition, and
 //! [`SessionManager::decommission_aged_ephemeral`], which only the reap calls.
-//! Every other caller keeps both guards through `decommission`.
+//! The skip is for `tcode-micro` records only; any other ephemeral record,
+//! and every other caller, keeps both guards as before.
 //! Test: `an_on_main_micro_record_is_reaped_beside_an_active_pm_on_a_dirty_checkout`,
+//! `an_aged_non_micro_ephemeral_record_on_main_keeps_both_guards`,
 //! `an_aged_micro_worktree_with_unsaved_work_is_kept`,
 //! `an_aged_clean_micro_worktree_is_torn_down`.
 
 use crate::core::trusty_tools_config::{TrustyToolsConfig, try_workspace_root};
+use crate::runtime::RuntimeKind;
 
 use super::decommission::is_session_worktree;
 use super::decommission_force::ProvisioningDirt;
 use super::manager::{ManagedError, SessionManager};
 use super::record::{ManagedSessionId, SessionRecord};
 
-/// Whether decommission removes nothing for `record`: the SM does not own
-/// its workspace and the workspace is not a session worktree.
+/// Whether `record` is a `tcode-micro` run decommission removes nothing for:
+/// the SM does not own its workspace and the workspace is not a session
+/// worktree.
 ///
 /// Test: `an_on_main_micro_record_is_reaped_beside_an_active_pm_on_a_dirty_checkout`,
+/// `an_aged_non_micro_ephemeral_record_on_main_keeps_both_guards`,
 /// `an_aged_clean_micro_worktree_is_torn_down`.
 pub(super) fn removes_nothing(record: &SessionRecord) -> bool {
-    !record.workspace_owned
+    // #13775: micro only; other ephemeral records keep both reap guards.
+    record.runtime == RuntimeKind::TcodeMicro
+        && !record.workspace_owned
         && !record
             .workspace_path
             .as_deref()
@@ -39,8 +46,8 @@ impl SessionManager {
     /// Why: see the module doc. Only `reap_aged_ephemeral` calls this.
     /// What: `decommission(id, None)`, except that the #3764
     /// foreign-active-claim guard is skipped when [`removes_nothing`] holds
-    /// for the record as stored now. A record with something to remove keeps
-    /// the guard. The owner gate, the protected-kind refusal and the
+    /// for the record as stored now (a `tcode-micro` record only). Any other
+    /// record keeps the guard. The owner gate, the protected-kind refusal and the
     /// proven-pane runtime kill run as on every decommission.
     /// Test: `an_on_main_micro_record_is_reaped_beside_an_active_pm_on_a_dirty_checkout`,
     /// `an_aged_clean_micro_worktree_is_torn_down`.

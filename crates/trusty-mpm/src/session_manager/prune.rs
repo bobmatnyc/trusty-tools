@@ -1102,10 +1102,11 @@ impl SessionManager {
     /// store, selects `ephemeral && created_at < now - max_age`, and decommissions
     /// each (best-effort; a per-session failure is logged and skipped). Returns the
     /// count reaped and logs the tmux names so the sweep is visible in daemon logs.
-    /// #13775: a record decommission removes nothing for skips the dirt and
-    /// foreign-claim guards; see `decommission_reap`.
+    /// #13775: a `tcode-micro` record decommission removes nothing for skips
+    /// the dirt and foreign-claim guards; see `decommission_reap`.
     /// Test: `reap_aged_ephemeral_picks_old_ephemeral_only`,
-    /// `an_on_main_micro_record_is_reaped_beside_an_active_pm_on_a_dirty_checkout`.
+    /// `an_on_main_micro_record_is_reaped_beside_an_active_pm_on_a_dirty_checkout`,
+    /// `an_aged_non_micro_ephemeral_record_on_main_keeps_both_guards`.
     pub async fn reap_aged_ephemeral(&self, max_age: Duration) -> Result<usize, ManagedError> {
         let cutoff = Utc::now() - max_age;
         // Reload under a brief write lock (the reload is `&mut`), then snapshot under
@@ -1137,8 +1138,8 @@ impl SessionManager {
             // `remove_dir_all`s the whole workspace when `workspace_owned` is
             // true. That flag is persisted store data that outlives upgrades.
             //
-            // #13775: a record decommission removes nothing for (unowned, not
-            // a session worktree: an on-main micro run) skips this guard and
+            // #13775: a micro record decommission removes nothing for (unowned,
+            // not a session worktree: an on-main run) skips this guard and
             // the #3764 one inside `decommission_aged_ephemeral`.
             let guarded = !removes_nothing(&record);
             if guarded && let Some(dirt) = record.workspace_path.as_deref().and_then(inspect_dirt) {
