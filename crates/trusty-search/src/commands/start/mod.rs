@@ -27,6 +27,8 @@ mod embedder;
 mod embedder_fallback;
 mod embedder_split;
 mod graceful_bootstrap;
+// #13800: the embedder init wait that keeps a late success.
+mod init_wait;
 // #8149 / #8176: the two isolation decisions `handle_start` used to make as
 // inline branches no test could reach — which data dir every per-instance path
 // derives from, and whether an explicit one may auto-discover.
@@ -76,6 +78,10 @@ mod tests_13137;
 // #9949: the python bootstrap keeps retrying in the background past a slow start.
 #[cfg(test)]
 mod tests_9949;
+
+// #13800: a slow first bootstrap still installs the embedder after the deadline.
+#[cfg(test)]
+mod tests_13800;
 
 // #9968: the eager python path looks up the launcher before the venv build.
 #[cfg(test)]

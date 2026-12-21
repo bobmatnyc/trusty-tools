@@ -525,146 +525,118 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
             runtime_handle.block_on(build_embedder())
         });
 
-        let init_result =
-            tokio::time::timeout(Duration::from_secs(init_timeout_secs), init_handle).await;
+        // #13800: a late init (a first python venv bootstrap) still installs.
+        let init_result = super::init_wait::await_embedder_init(
+            install_state.clone(),
+            Duration::from_secs(init_timeout_secs),
+            init_handle,
+        )
+        .await;
 
-        match init_result {
-            Ok(Ok(Ok((embedder, pid_slot, switchable, needs_graceful_bootstrap)))) => {
-                // Issue #282: if the sidecar path returned a PID slot, install
-                // it on the state so `/health` and the reindex RSS poller can
-                // read the child PID lock-free.
-                if let Some(slot) = pid_slot {
-                    install_state.install_embedderd_pid_slot(slot).await;
-                }
-                // Epic #3524 slice 6 (PR 2/5 ordering fix): stash the concrete
-                // SwitchableEmbedder handle BEFORE flipping embedder
-                // readiness, so a reader can never observe
-                // `is_embedder_ready() == true` while
-                // `current_switchable_embedder()` is still `None` — closes
-                // the gap PR-1 left open (`/health` handles a `None` read
-                // gracefully regardless, but there is no reason to leave the
-                // gap open when installing in the other order removes it
-                // entirely). A later slice's hot-swap orchestrator and
-                // `/health` both reach `swap_to`/`active()` through this
-                // handle without downcasting the trait object.
-                install_state.install_switchable_embedder(Arc::clone(&switchable));
-                install_state.install_embedder(Arc::clone(&embedder)).await;
-                // Epic #3524 slice 6 (PR 5/5 — the default flip): the
-                // graceful Apple-Silicon default arm serves on ort above and
-                // needs the python/MPS bootstrap to run in the background —
-                // spawn it now, right after both the switchable handle and
-                // the embedder slot are visible, so the orchestrator's
-                // eventual `swap_to` / `install_embedderd_pid_slot` calls
-                // race no in-progress install. Detached: never blocks the
-                // socket listener or the rest of this init task. No-op (never
-                // spawned) unless the platform is Apple Silicon (aarch64
-                // macOS) and the user did not force `TRUSTY_EMBEDDER=stdio`
-                // — see `resolve_default_embedder_mode_for`.
-                if needs_graceful_bootstrap {
-                    // #9949: the task can now outlive startup (background
-                    // retries), so shutdown needs its handle to stop it.
-                    let control_owner = Arc::clone(&switchable);
-                    let task = tokio::spawn(run_graceful_python_bootstrap(
-                        switchable,
-                        install_state.clone(),
-                    ));
-                    control_owner.bootstrap_control().attach_task(task);
-                }
-                // Issue #41: worker pool — priority-aware dispatch, bounded queue.
-                let tracker = Arc::clone(&install_state.embedder_stall_tracker);
-                use crate::service::embed_pool::EmbedPool;
-                let base = EmbedPool::with_autotune(Arc::clone(&embedder));
-                let pool = std::sync::Arc::new(base.with_stall_tracker(tracker));
-                install_state.install_embed_pool(pool).await;
-                tracing::info!("embedder ready — vector lane online");
-                let prior = load_prior_index_count(); // Issue #873: FDA regression baseline.
-                install_state
-                    .prior_index_count
-                    .store(prior, std::sync::atomic::Ordering::Relaxed);
-                // #767: before the first allowlist-gated restore, carry the
-                // roots this daemon is ALREADY serving into `allowlist.toml`.
-                // Without this, switching on default-deny would silently stop
-                // indexing a working install.
-                // #5926: runs once per install, keyed on the `.grandfathered`
-                // stamp rather than on whether `allowlist.toml` exists — a
-                // pre-upgrade file the gate never read is incomplete, not
-                // curated. Once the stamp is written, a pruned root stays
-                // pruned.
-                if let Ok(registry_path) = crate::service::persistence::indexes_toml_path() {
-                    if let Err(e) = crate::allowlist::grandfather_existing_indexes(
-                        &install_state.allowlist_paths,
-                        &registry_path,
-                    ) {
-                        tracing::warn!(
-                            "allowlist: first-run grandfather pass failed: {e:#} — \
+        if let Some((embedder, pid_slot, switchable, needs_graceful_bootstrap)) = init_result {
+            // Issue #282: if the sidecar path returned a PID slot, install
+            // it on the state so `/health` and the reindex RSS poller can
+            // read the child PID lock-free.
+            if let Some(slot) = pid_slot {
+                install_state.install_embedderd_pid_slot(slot).await;
+            }
+            // Epic #3524 slice 6 (PR 2/5 ordering fix): stash the concrete
+            // SwitchableEmbedder handle BEFORE flipping embedder
+            // readiness, so a reader can never observe
+            // `is_embedder_ready() == true` while
+            // `current_switchable_embedder()` is still `None` — closes
+            // the gap PR-1 left open (`/health` handles a `None` read
+            // gracefully regardless, but there is no reason to leave the
+            // gap open when installing in the other order removes it
+            // entirely). A later slice's hot-swap orchestrator and
+            // `/health` both reach `swap_to`/`active()` through this
+            // handle without downcasting the trait object.
+            install_state.install_switchable_embedder(Arc::clone(&switchable));
+            install_state.install_embedder(Arc::clone(&embedder)).await;
+            // Epic #3524 slice 6 (PR 5/5 — the default flip): the
+            // graceful Apple-Silicon default arm serves on ort above and
+            // needs the python/MPS bootstrap to run in the background —
+            // spawn it now, right after both the switchable handle and
+            // the embedder slot are visible, so the orchestrator's
+            // eventual `swap_to` / `install_embedderd_pid_slot` calls
+            // race no in-progress install. Detached: never blocks the
+            // socket listener or the rest of this init task. No-op (never
+            // spawned) unless the platform is Apple Silicon (aarch64
+            // macOS) and the user did not force `TRUSTY_EMBEDDER=stdio`
+            // — see `resolve_default_embedder_mode_for`.
+            if needs_graceful_bootstrap {
+                // #9949: the task can now outlive startup (background
+                // retries), so shutdown needs its handle to stop it.
+                let control_owner = Arc::clone(&switchable);
+                let task = tokio::spawn(run_graceful_python_bootstrap(
+                    switchable,
+                    install_state.clone(),
+                ));
+                control_owner.bootstrap_control().attach_task(task);
+            }
+            // Issue #41: worker pool — priority-aware dispatch, bounded queue.
+            let tracker = Arc::clone(&install_state.embedder_stall_tracker);
+            use crate::service::embed_pool::EmbedPool;
+            let base = EmbedPool::with_autotune(Arc::clone(&embedder));
+            let pool = std::sync::Arc::new(base.with_stall_tracker(tracker));
+            install_state.install_embed_pool(pool).await;
+            tracing::info!("embedder ready — vector lane online");
+            let prior = load_prior_index_count(); // Issue #873: FDA regression baseline.
+            install_state
+                .prior_index_count
+                .store(prior, std::sync::atomic::Ordering::Relaxed);
+            // #767: before the first allowlist-gated restore, carry the
+            // roots this daemon is ALREADY serving into `allowlist.toml`.
+            // Without this, switching on default-deny would silently stop
+            // indexing a working install.
+            // #5926: runs once per install, keyed on the `.grandfathered`
+            // stamp rather than on whether `allowlist.toml` exists — a
+            // pre-upgrade file the gate never read is incomplete, not
+            // curated. Once the stamp is written, a pruned root stays
+            // pruned.
+            if let Ok(registry_path) = crate::service::persistence::indexes_toml_path() {
+                if let Err(e) = crate::allowlist::grandfather_existing_indexes(
+                    &install_state.allowlist_paths,
+                    &registry_path,
+                ) {
+                    tracing::warn!(
+                        "allowlist: first-run grandfather pass failed: {e:#} — \
                              already-registered roots may now be refused; \
                              approve them with `trusty-search index add` (#767)"
-                        );
-                    }
-                }
-                // Issue #85: restore every index recorded in `indexes.toml`.
-                // Issue #3929: `no_auto_discover` must also gate the warm-boot
-                // colocated-root discovery scan, not just `auto_discover_and_index`
-                // below — see `restore_indexes`'s doc comment.
-                restore_indexes(
-                    &install_state,
-                    &embedder,
-                    discovery.warm_boot_skips_colocated(),
-                )
-                .await;
-                // Issue #1670: boot-time stale-index reconciliation — for each
-                // restored index, compare the stored indexed_head_sha against
-                // the current git HEAD and reindex only what changed (or fall
-                // back to a full background reindex if the delta is too large).
-                // Gated by TRUSTY_NO_BOOT_RECONCILE=1.
-                crate::service::reconcile::reconcile_stale_indexes(&install_state).await;
-                crate::core::migration::spawn_index_migrations(&install_state);
-                // #10664 D3b: automatic embedder rebuilds start only after warm boot.
-                crate::service::auto_rebuild::spawn_worker(install_state.clone());
-                // #8085, #8958: re-open transiently quarantined corpora in process.
-                crate::service::corpus_reopen::spawn_corpus_reopen_sweep(install_state.clone());
-                // Issue #41 Phase 1: prime the `trusty_index_count` gauge.
-                crate::service::metrics::set_index_count(install_state.registry.list().len());
-                // Issue #40: auto-discover Claude Code / git projects.
-                // Issue #314: skip when `--no-auto-discover` / `TRUSTY_NO_AUTO_DISCOVER=1`.
-                // #8176: `discovery` already folded in the explicit-data-dir
-                // default and the `--auto-discover` opt-in.
-                if discovery.runs_auto_discover() {
-                    tokio::spawn(crate::commands::discover::auto_discover_and_index());
-                } else if let Some(reason) = discovery.skip_reason() {
-                    tracing::info!("{reason}");
+                    );
                 }
             }
-            Ok(Ok(Err(e))) => {
-                let msg = format!("embedder init failed: {e}");
-                install_state.install_embedder_error(msg.clone()).await;
-                eprintln!(
-                    "{} embedder failed to initialize: {e}\n\
-                     Daemon is up but running BM25-only. Check the model cache at \
-                     ~/Library/Caches/trusty-search/models/ and network access.",
-                    "✗".red()
-                );
-            }
-            Ok(Err(join_err)) => {
-                let msg = format!("embedder init task panicked: {join_err}");
-                install_state.install_embedder_error(msg).await;
-            }
-            Err(_elapsed) => {
-                // Timeout fired. The blocking init thread is intentionally
-                // leaked — we cannot safely cancel native ORT code.
-                tracing::error!(
-                    "embedder init timed out after {init_timeout_secs}s — \
-                     ONNX session did not start (try \
-                     TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS=120 or check ORT \
-                     compatibility, see GitHub #121)"
-                );
-                let msg = format!("init timed out after {init_timeout_secs}s");
-                install_state.install_embedder_error(msg).await;
-                eprintln!(
-                    "{} embedder init timed out after {init_timeout_secs}s — \
-                     see GitHub #121. Daemon is up in BM25-only mode.",
-                    "✗".red()
-                );
+            // Issue #85: restore every index recorded in `indexes.toml`.
+            // Issue #3929: `no_auto_discover` must also gate the warm-boot
+            // colocated-root discovery scan, not just `auto_discover_and_index`
+            // below — see `restore_indexes`'s doc comment.
+            restore_indexes(
+                &install_state,
+                &embedder,
+                discovery.warm_boot_skips_colocated(),
+            )
+            .await;
+            // Issue #1670: boot-time stale-index reconciliation — for each
+            // restored index, compare the stored indexed_head_sha against
+            // the current git HEAD and reindex only what changed (or fall
+            // back to a full background reindex if the delta is too large).
+            // Gated by TRUSTY_NO_BOOT_RECONCILE=1.
+            crate::service::reconcile::reconcile_stale_indexes(&install_state).await;
+            crate::core::migration::spawn_index_migrations(&install_state);
+            // #10664 D3b: automatic embedder rebuilds start only after warm boot.
+            crate::service::auto_rebuild::spawn_worker(install_state.clone());
+            // #8085, #8958: re-open transiently quarantined corpora in process.
+            crate::service::corpus_reopen::spawn_corpus_reopen_sweep(install_state.clone());
+            // Issue #41 Phase 1: prime the `trusty_index_count` gauge.
+            crate::service::metrics::set_index_count(install_state.registry.list().len());
+            // Issue #40: auto-discover Claude Code / git projects.
+            // Issue #314: skip when `--no-auto-discover` / `TRUSTY_NO_AUTO_DISCOVER=1`.
+            // #8176: `discovery` already folded in the explicit-data-dir
+            // default and the `--auto-discover` opt-in.
+            if discovery.runs_auto_discover() {
+                tokio::spawn(crate::commands::discover::auto_discover_and_index());
+            } else if let Some(reason) = discovery.skip_reason() {
+                tracing::info!("{reason}");
             }
         }
     });
