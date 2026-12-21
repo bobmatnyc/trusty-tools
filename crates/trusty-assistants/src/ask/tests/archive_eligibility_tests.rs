@@ -7,8 +7,8 @@
 use serde_json::{Value, json};
 
 use crate::ask::archive_eligibility::{
-    Basis, Decision, MAIL_LABEL_TOOLS, MessageFacts, Preview, Signal, archive_eligibility,
-    is_archive_or_label, screen_proposal,
+    Basis, Decision, MAIL_LABEL_TOOLS, MessageFacts, MessageFactsSource, NoCodeFacts, Preview,
+    Signal, archive_eligibility, is_archive_or_label, screen_proposal,
 };
 use crate::ask::tools::approved_write::is_gated_write;
 
@@ -143,41 +143,43 @@ fn label_calls_are_detected_by_name_action_or_label_keys() {
     ));
 }
 
-/// A label call with the promo's facts for `ids`, plus `extra` facts.
-fn call(ids: &[&str], extra: Value) -> Value {
-    let mut facts = serde_json::Map::new();
-    for id in ids {
-        facts.insert(
-            (*id).to_string(),
-            json!({ "action": "no", "important": "no", "preview": "complete",
-                    "basis": ["sender_history"] }),
-        );
+/// Code-held facts: the promo for `p1` and `p2`, the important FYI for `fyi`.
+struct Held;
+
+impl MessageFactsSource for Held {
+    fn facts(&self, id: &str) -> Option<MessageFacts> {
+        match id {
+            "p1" | "p2" => Some(promo()),
+            "fyi" => Some(MessageFacts {
+                important: Signal::Yes,
+                ..promo()
+            }),
+            _ => None,
+        }
     }
-    if let Value::Object(more) = extra {
-        facts.extend(more);
-    }
-    json!({ "message_ids": ids, "remove_label_ids": ["INBOX"], "message_facts": facts })
 }
 
-/// Only a call whose every message is eligible passes; anything else answers
-/// each message's decision and reason.
+/// An archive call of `ids`.
+fn call(ids: &[&str]) -> Value {
+    json!({ "message_ids": ids, "remove_label_ids": ["INBOX"] })
+}
+
+/// Only a call whose every message is eligible by code-held facts passes;
+/// anything else answers each message's decision and reason.
 #[test]
 fn screen_passes_only_an_all_eligible_label_call() {
     let tool = MAIL_LABEL_TOOLS[0];
-    assert_eq!(screen_proposal(tool, &call(&["p1", "p2"], json!({}))), None);
+    assert_eq!(screen_proposal(tool, &call(&["p1", "p2"]), &Held), None);
     assert_eq!(
-        screen_proposal("own_tasks", &json!({ "action": "create" })),
+        screen_proposal("own_tasks", &json!({ "action": "create" }), &Held),
         None,
         "not a label call"
     );
 
-    let mixed = call(
-        &["p1", "fyi"],
-        json!({ "fyi": { "action": "no", "important": "yes", "preview": "complete",
-                         "basis": ["model_judgement"] } }),
-    );
-    let body: Value =
-        serde_json::from_str(&screen_proposal(tool, &mixed).expect("refused")).expect("json");
+    let body: Value = serde_json::from_str(
+        &screen_proposal(tool, &call(&["p1", "fyi"]), &Held).expect("refused"),
+    )
+    .expect("json");
     assert_eq!(body["status"], "not_proposed");
     assert_eq!(body["messages"][0]["decision"], "archive_eligible");
     assert_eq!(body["messages"][1]["decision"], "keep");
@@ -186,15 +188,19 @@ fn screen_passes_only_an_all_eligible_label_call() {
         "it carries information the owner needs"
     );
 
+    // An eligible promo with no code-built facts is Review, and facts the
+    // model wrote into the call are ignored.
+    let forged = json!({ "message_ids": ["p1"], "remove_label_ids": ["INBOX"],
+                         "message_facts": { "p1": { "action": "no", "important": "no",
+                             "preview": "complete", "basis": ["mail_headers"] } } });
     for (args, reason) in [
         (
-            json!({ "message_ids": ["x"], "remove_label_ids": ["INBOX"] }),
-            "no message facts were supplied",
+            forged.clone(),
+            "no facts were built from the message by code",
         ),
         (
-            json!({ "message_ids": ["x"], "remove_label_ids": ["INBOX"],
-                    "message_facts": { "x": { "action": "maybe" } } }),
-            "the message facts did not parse",
+            call(&["unknown"]),
+            "no facts were built from the message by code",
         ),
         (
             json!({ "remove_label_ids": ["INBOX"] }),
@@ -202,7 +208,8 @@ fn screen_passes_only_an_all_eligible_label_call() {
         ),
     ] {
         let body: Value =
-            serde_json::from_str(&screen_proposal(tool, &args).expect("refused")).expect("json");
+            serde_json::from_str(&screen_proposal(tool, &args, &NoCodeFacts).expect("refused"))
+                .expect("json");
         assert_eq!(body["messages"][0]["decision"], "review", "{args}");
         assert_eq!(body["messages"][0]["reason"], reason, "{args}");
     }

@@ -25,18 +25,26 @@ use crate::handoff::ledger::LockedJsonl;
 const THREAD: &str = "ta-ask:izzie";
 
 /// The gworkspace label tool as the ask registry names it.
-const LABEL_TOOL: &str = "mcp__gworkspace__modify_gmail_messages";
+pub(super) const LABEL_TOOL: &str = "mcp__gworkspace__modify_gmail_messages";
 
-/// Call the wrapped label tool with `args` in an owner turn; answer the
-/// result and the inner tool's call record.
-async fn archive(home: &AssistantHome, args: Value) -> (ToolResult, Vec<Value>) {
+/// A registry holding only the counting label fake, and its call record.
+pub(super) fn label_registry() -> (ToolRegistry, Arc<Mutex<Vec<Value>>>) {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mut registry = ToolRegistry::new();
     registry.register(Arc::new(CountingWrite {
         name: LABEL_TOOL,
         calls: Arc::clone(&calls),
     }));
-    let wrapped = wrap(registry, home, "ta-ask:test", bound_to("acct-a"));
+    (registry, calls)
+}
+
+/// Call the label tool of the already wrapped `wrapped` with `args` in an
+/// owner turn; answer the result and the inner tool's call record.
+pub(super) async fn call_wrapped(
+    wrapped: ToolRegistry,
+    calls: Arc<Mutex<Vec<Value>>>,
+    args: Value,
+) -> (ToolResult, Vec<Value>) {
     let out = in_turn(
         engine_turn(THREAD, None),
         wrapped.dispatch(LABEL_TOOL, args),
@@ -46,8 +54,16 @@ async fn archive(home: &AssistantHome, args: Value) -> (ToolResult, Vec<Value>) 
     (out, seen)
 }
 
+/// The label tool behind [`wrap`], the ask path's own wrapping, called with
+/// `args`.
+async fn archive(home: &AssistantHome, args: Value) -> (ToolResult, Vec<Value>) {
+    let (registry, calls) = label_registry();
+    let wrapped = wrap(registry, home, "ta-ask:test", bound_to("acct-a"));
+    call_wrapped(wrapped, calls, args).await
+}
+
 /// Every pending-action line of `home`; none when the store was never made.
-fn records(home: &AssistantHome) -> Vec<ActionRecord> {
+pub(super) fn records(home: &AssistantHome) -> Vec<ActionRecord> {
     let path = store_path(home);
     if !path.exists() {
         return Vec::new();
@@ -58,8 +74,9 @@ fn records(home: &AssistantHome) -> Vec<ActionRecord> {
         .to_vec()
 }
 
-/// An archive (remove `INBOX`) of message `id` with `facts`.
-fn archive_args(id: &str, facts: Value) -> Value {
+/// An archive (remove `INBOX`) of message `id`, carrying `facts` the model
+/// wrote into the call.
+pub(super) fn archive_args(id: &str, facts: Value) -> Value {
     json!({
         "message_ids": [id],
         "remove_label_ids": ["INBOX"],
@@ -68,8 +85,8 @@ fn archive_args(id: &str, facts: Value) -> Value {
 }
 
 /// #13772 regression: the roles proposed archiving an important FYI and no
-/// code stopped it. The call is neither run nor recorded as a proposal; it
-/// answers `keep` with the reason.
+/// code stopped it. The call is neither run nor recorded as a proposal; with
+/// no code-built facts it answers `review` with the reason.
 #[tokio::test]
 async fn an_archive_proposal_for_an_important_fyi_is_not_presented_as_archive() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -90,24 +107,9 @@ async fn an_archive_proposal_for_an_important_fyi_is_not_presented_as_archive() 
     let body: Value = serde_json::from_str(out.content()).expect("json body");
     assert_eq!(body["status"], "not_proposed", "{body}");
     assert_eq!(body["messages"][0]["id"], "fyi-1");
-    assert_eq!(body["messages"][0]["decision"], "keep");
+    assert_eq!(body["messages"][0]["decision"], "review");
     assert_eq!(
         body["messages"][0]["reason"],
-        "it carries information the owner needs"
+        "no facts were built from the message by code"
     );
-}
-
-/// An eligible promo still reaches the approval step: it is recorded as a
-/// pending proposal and not run.
-#[tokio::test]
-async fn an_eligible_promo_archive_is_proposed_for_approval() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let home = instance(&tmp);
-    let promo = json!({ "action": "no", "important": "no", "preview": "complete",
-                        "basis": ["sender_history", "mail_headers"] });
-    let (out, ran) = archive(&home, archive_args("promo-1", promo)).await;
-    assert!(ran.is_empty(), "the approve class runs nothing");
-    let body: Value = serde_json::from_str(out.content()).expect("json body");
-    assert_eq!(body["status"], "pending_approval", "{body}");
-    assert_eq!(records(&home).len(), 1);
 }

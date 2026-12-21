@@ -13,11 +13,16 @@
 //! truncated gives [`Decision::Review`]. [`screen_proposal`] applies the rule
 //! to an archive or label call ([`is_archive_or_label`]) before it reaches
 //! the owner-approval step in [`crate::ask::tools::approved_write`].
+//! #13772 fix round: facts come only from a [`MessageFactsSource`], built by
+//! code from the message itself; the call's own arguments are never read as
+//! facts, so the model cannot supply its own evidence. No code source exists
+//! yet ([`NoCodeFacts`]), so every archive or label call is Review today.
 //! Test: `crate::ask::tests::archive_eligibility_tests` (unit table and
 //! screen), `crate::ask::tests::archive_proposal_gate_tests` (the wrapper),
 //! `tests/archive_eligibility_live.rs` (live model, ignored by default).
 
-use serde::Deserialize;
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 
 /// Mail tools whose every call adds or removes message labels; archive is
@@ -40,12 +45,37 @@ const LABEL_KEYS: &[&str] = &[
 /// `action` values that archive or label mail.
 const LABEL_ACTIONS: &[&str] = &["archive", "label", "unlabel", "add_labels", "remove_labels"];
 
-/// The argument holding per-message facts: an object keyed by message id.
-pub const FACTS_KEY: &str = "message_facts";
+/// Facts about messages built by code from the message itself (its headers,
+/// body or the owner's own records), never from a model's tool arguments.
+///
+/// Why: #13772 — facts the model writes into a call are its own claim, so
+/// they can never be the evidence that lets it archive.
+/// Test: `crate::ask::tests::archive_proposal_gate_tests::forged_model_facts_never_make_an_important_fyi_eligible`.
+pub trait MessageFactsSource: Send + Sync {
+    /// The code-built facts of message `id`, or `None` when code holds none.
+    fn facts(&self, id: &str) -> Option<MessageFacts>;
+}
+
+/// The source the ask path uses today: no code builds message facts yet, so
+/// every message has none and every archive or label call is Review.
+pub struct NoCodeFacts;
+
+impl MessageFactsSource for NoCodeFacts {
+    fn facts(&self, _id: &str) -> Option<MessageFacts> {
+        None
+    }
+}
+
+/// A shared [`MessageFactsSource`].
+pub type SharedFacts = Arc<dyn MessageFactsSource>;
+
+/// The default shared source, [`NoCodeFacts`].
+pub fn no_code_facts() -> SharedFacts {
+    Arc::new(NoCodeFacts)
+}
 
 /// A yes, no or unknown answer about one message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Signal {
     Yes,
     No,
@@ -54,8 +84,7 @@ pub enum Signal {
 }
 
 /// How much of the message was read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Preview {
     Complete,
     Truncated,
@@ -64,8 +93,7 @@ pub enum Preview {
 }
 
 /// Where a fact about the message came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Basis {
     /// Mail headers such as `List-Unsubscribe` or `Precedence: bulk`.
     MailHeaders,
@@ -87,8 +115,7 @@ impl Basis {
 }
 
 /// The facts the rule reads for one message. A missing field is unknown.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MessageFacts {
     /// Whether the message asks the owner to act (sign, pay, reply, decide).
     pub action: Signal,
@@ -191,15 +218,13 @@ fn message_ids(args: &Value) -> Vec<String> {
     ids
 }
 
-/// The decision for message `id`: its facts under [`FACTS_KEY`], parsed, or
-/// `Review` when they are absent or do not parse.
-fn decide(args: &Value, id: &str) -> Decision {
-    match args.get(FACTS_KEY).and_then(|f| f.get(id)) {
-        None => Decision::Review("no message facts were supplied"),
-        Some(raw) => match MessageFacts::deserialize(raw) {
-            Ok(facts) => archive_eligibility(&facts),
-            Err(_) => Decision::Review("the message facts did not parse"),
-        },
+/// The decision for message `id` from `source`'s code-built facts, or
+/// `Review` when code holds none.
+// #13772 fix round: the call's arguments are never read here.
+fn decide(source: &dyn MessageFactsSource, id: &str) -> Decision {
+    match source.facts(id) {
+        Some(facts) => archive_eligibility(&facts),
+        None => Decision::Review("no facts were built from the message by code"),
     }
 }
 
@@ -208,13 +233,19 @@ fn decide(args: &Value, id: &str) -> Decision {
 ///
 /// Why: #13772 — every archive or label proposal passes the rule before the
 /// owner-approval step, so a failing message is never presented as archive.
-/// What: for an [`is_archive_or_label`] call, decides each named message; a
+/// What: for an [`is_archive_or_label`] call, decides each named message
+/// from `source` alone; facts the model put in `args` are ignored. A
 /// call naming no message, or any message not eligible, gives the error text:
 /// a JSON body with `status: "not_proposed"` and each message's `decision`
 /// (`keep`, `review` or `archive_eligible`) and `reason`. Nothing is recorded.
 /// Test: `crate::ask::tests::archive_eligibility_tests::screen_passes_only_an_all_eligible_label_call`,
-/// `crate::ask::tests::archive_proposal_gate_tests::an_archive_proposal_for_an_important_fyi_is_not_presented_as_archive`.
-pub fn screen_proposal(tool: &str, args: &Value) -> Option<String> {
+/// `crate::ask::tests::archive_proposal_gate_tests::an_archive_proposal_for_an_important_fyi_is_not_presented_as_archive`,
+/// `crate::ask::tests::archive_proposal_gate_tests::forged_model_facts_never_make_an_important_fyi_eligible`.
+pub fn screen_proposal(
+    tool: &str,
+    args: &Value,
+    source: &dyn MessageFactsSource,
+) -> Option<String> {
     if !is_archive_or_label(tool, args) {
         return None;
     }
@@ -224,7 +255,7 @@ pub fn screen_proposal(tool: &str, args: &Value) -> Option<String> {
     } else {
         ids.into_iter()
             .map(|id| {
-                let d = decide(args, &id);
+                let d = decide(source, &id);
                 (id, d)
             })
             .collect()

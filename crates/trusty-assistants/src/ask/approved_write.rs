@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use crate::ask::about_me::is_write_class;
-use crate::ask::archive_eligibility::screen_proposal;
+use crate::ask::archive_eligibility::{SharedFacts, no_code_facts, screen_proposal};
 use crate::ask::gw_scope::SharedBinding;
 use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
 use crate::ask::owner_turns::AskTurn;
@@ -102,6 +102,20 @@ pub fn wrap(
     session: &str,
     binding: SharedBinding,
 ) -> ToolRegistry {
+    // #13772: no code builds message facts yet, so archive and label are Review.
+    wrap_with_facts(registry, home, session, binding, no_code_facts())
+}
+
+/// [`wrap`] with `facts`, the code-built message facts an archive or label
+/// call is screened against (#13772).
+/// Test: `crate::ask::tests::archive_proposal_gate_tests::an_eligible_promo_archive_is_proposed_for_approval`.
+pub fn wrap_with_facts(
+    registry: ToolRegistry,
+    home: &AssistantHome,
+    session: &str,
+    binding: SharedBinding,
+    facts: SharedFacts,
+) -> ToolRegistry {
     let names: Vec<String> = registry
         .schemas()
         .iter()
@@ -123,6 +137,7 @@ pub fn wrap(
                 home: home.clone(),
                 session: session.to_string(),
                 binding: Arc::clone(&binding),
+                facts: Arc::clone(&facts),
             }));
         }
     }
@@ -137,6 +152,8 @@ pub struct ApprovedWriteTool {
     home: AssistantHome,
     session: String,
     binding: SharedBinding,
+    /// #13772: the code-built message facts archive and label calls use.
+    facts: SharedFacts,
 }
 
 #[async_trait]
@@ -181,7 +198,7 @@ impl ToolExecutor for ApprovedWriteTool {
         // #13772: an archive or label call failing the eligibility rule is
         // neither run nor proposed; it answers keep or review with reasons.
         if class != WriteClass::Refused
-            && let Some(refusal) = screen_proposal(&self.name, &args)
+            && let Some(refusal) = screen_proposal(&self.name, &args, &*self.facts)
         {
             return ToolResult::err(refusal);
         }

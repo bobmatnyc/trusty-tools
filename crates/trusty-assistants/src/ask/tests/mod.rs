@@ -89,6 +89,8 @@ mod approved_write_decline_tests;
 mod archive_eligibility_tests;
 // #13772: archive and label proposals through the approved-write wrapper.
 mod archive_proposal_gate_tests;
+// #13772: eligibility reads only code-built facts, never the model's.
+mod archive_facts_source_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.
