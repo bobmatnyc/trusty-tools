@@ -391,10 +391,7 @@ fn a_home_binding_only_refuses_tilde_writes_13068() {
         // name starts with an inherited value.
         let appended = row.template == APPENDED_HOME;
         let expected_flip = (appended || row.binds && row.tilde) && !base_denies;
-        // #13057: an append row may flip where its plain sibling was refused.
-        let append_flip = append_sibling_denied(&row.template, &table);
         match (base_denies, denies) {
-            (false, true) if append_flip => tightened.push_str(&line),
             (true, false) => loosened.push_str(&line),
             (false, true) if expected_flip => {
                 flips += 1;
@@ -422,18 +419,6 @@ fn a_home_binding_only_refuses_tilde_writes_13068() {
         missed.is_empty(),
         "binding `~` rows still allowed:\n{missed}"
     );
-}
-
-/// Whether `template` binds `HOME` by `HOME+=` and the same row spelled
-/// `HOME=$HOME…` is base-refused: `HOME+=v` is `HOME=${HOME}v` (#13057).
-fn append_sibling_denied(template: &str, table: &[(String, String, String, Option<bool>)]) -> bool {
-    if !template.contains("HOME+=") {
-        return false;
-    }
-    let plain = template.replace("HOME+=", "HOME=$HOME");
-    table
-        .iter()
-        .any(|(_, _, t, base)| *t == plain && *base == Some(true))
 }
 
 /// The record mode: write each generated row's verdict, in table form, to

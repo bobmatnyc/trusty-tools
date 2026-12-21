@@ -615,8 +615,7 @@ fn reading_name(reading: String, parents: bool) -> String {
 }
 
 /// Add `value` to `name`'s slot in `map`, or, with `append`, add it to each
-/// value already there; with none there yet, it keeps [`append::first_value`]
-/// and `${name}`, the value `name` held before (#13057).
+/// value already there, or keep [`append::first_value`] when there is none.
 /// #13033: a slot stops at [`MAX_VALUES`], where every
 /// word that reads `name` is refused.
 /// Test: `a_name_keeps_a_bounded_number_of_values_13033`,
