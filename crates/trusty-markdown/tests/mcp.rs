@@ -1,4 +1,4 @@
-//! The MCP interface: the handler in process, and the stdio server binary.
+//! The MCP interface: the handler in process, and `trusty-markdown mcp`.
 
 mod common;
 
@@ -13,7 +13,7 @@ use trusty_markdown::roots::Roots;
 use trusty_markdown::{MarkdownConverter, Options};
 use trusty_mcp::Request;
 
-const BIN: &str = env!("CARGO_BIN_EXE_trusty-markdown-mcp");
+const BIN: &str = env!("CARGO_BIN_EXE_trusty-markdown");
 
 /// `dir/root` (the allowed root) with `in.csv`, and `dir/secret.txt` outside it.
 fn layout(dir: &Path) -> PathBuf {
@@ -167,6 +167,7 @@ fn stdio_server_answers_over_a_pipe() {
     let dir = tempfile::tempdir().unwrap();
     let root = layout(dir.path());
     let mut child = Command::new(BIN)
+        .arg("mcp")
         .arg("--root")
         .arg(&root)
         .arg("--worker")
@@ -205,6 +206,7 @@ fn stdio_server_answers_over_a_pipe() {
 fn stdio_server_refuses_a_missing_root() {
     let dir = tempfile::tempdir().unwrap();
     let output = Command::new(BIN)
+        .arg("mcp")
         .arg("--root")
         .arg(dir.path().join("absent"))
         .stdin(Stdio::null())

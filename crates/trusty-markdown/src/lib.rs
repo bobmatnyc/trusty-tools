@@ -8,8 +8,8 @@
 //! parser crash costs one file. XLSX goes there only in a build whose
 //! worker converts it; the default (Xberg 1.3.10) build refuses it with
 //! [`XLSX_OFF`]. CSV becomes a Markdown table; text, Markdown and JSON pass
-//! through as UTF-8 ([`text`]). The CLI is `trusty-markdown`; the MCP stdio
-//! server is `trusty-markdown-mcp` ([`mcp`], [`roots`]).
+//! through as UTF-8 ([`text`]). The CLI is `trusty-markdown`; its `mcp`
+//! subcommand is the MCP stdio server ([`mcp`], [`roots`]).
 //!
 //! ```no_run
 //! use trusty_markdown::{MarkdownConverter, Options};

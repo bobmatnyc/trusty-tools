@@ -8,9 +8,12 @@
 //! relative paths against the first root) and an optional `format`. The
 //! path goes through [`Roots::resolve`] before any byte is read. No tool
 //! fetches a URL or touches the network. Notifications get no answer.
+//! [`serve_stdio`] runs the handler on stdin and stdout; the CLI's `mcp`
+//! subcommand calls it.
 //! Test: `tests/mcp.rs`
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use trusty_mcp::{Request, Response, error_codes, initialize_response};
@@ -151,4 +154,34 @@ impl Server {
             json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }),
         )
     }
+}
+
+/// Why (#13950): one binary, so the MCP server is the CLI's `mcp`
+/// subcommand (Architect ruling) rather than a second executable.
+/// What: serves `server` as JSON-RPC lines on stdin and stdout until stdin
+/// closes, each request on a blocking thread. It opens no socket.
+/// Errors: the runtime cannot start, or stdin/stdout fail.
+/// Test: `stdio_server_answers_over_a_pipe`
+pub fn serve_stdio(server: Server) -> Result<(), String> {
+    let server = Arc::new(server);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .build()
+        .map_err(|e| format!("runtime: {e}"))?;
+    runtime
+        .block_on(trusty_mcp::run_stdio_loop(move |req| {
+            let server = Arc::clone(&server);
+            async move {
+                let id = req.id.clone();
+                tokio::task::spawn_blocking(move || server.handle(req))
+                    .await
+                    .unwrap_or_else(|e| {
+                        Response::err(
+                            id,
+                            error_codes::INTERNAL_ERROR,
+                            format!("handler failed: {e}"),
+                        )
+                    })
+            }
+        }))
+        .map_err(|e| e.to_string())
 }

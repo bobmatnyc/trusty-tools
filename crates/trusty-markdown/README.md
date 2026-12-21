@@ -1,8 +1,8 @@
 # trusty-markdown
 
 `trusty-markdown` converts local documents to Markdown. It is one crate with
-a library, a CLI (`trusty-markdown`) and an MCP stdio server
-(`trusty-markdown-mcp`). Issue: #13950.
+a library and one binary, `trusty-markdown`: the CLI, whose `mcp`
+subcommand is the MCP stdio server. Issue: #13950.
 
 ## Formats
 
@@ -59,12 +59,13 @@ cat slides.pptx | trusty-markdown
 
 Markdown goes to stdout. A failure prints
 `trusty-markdown: error: <kind>: <message>` and exits 1; a usage error exits 2.
-There is no URL input: a URL argument is read as a file name.
+There is no URL input: a URL argument is read as a file name. A file named
+`mcp` is converted as `./mcp`, since `mcp` is the server subcommand.
 
 ## MCP server
 
 ```
-trusty-markdown-mcp --root /path/to/docs [--root /other/dir] [--worker PATH]
+trusty-markdown mcp --root /path/to/docs [--root /other/dir] [--worker PATH]
 ```
 
 - Allowed roots: the `--root` directories, or the working directory when none

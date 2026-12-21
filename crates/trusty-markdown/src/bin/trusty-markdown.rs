@@ -1,27 +1,40 @@
-//! `trusty-markdown`: converts one local file, or stdin, to Markdown.
+//! `trusty-markdown`: converts one local file, or stdin, to Markdown; its
+//! `mcp` subcommand is the MCP stdio server.
 //!
-//! Why (#13950): the command-line interface to [`trusty_markdown`].
+//! Why (#13950): one binary for the CLI and the MCP server (Architect
+//! ruling: simplest first).
 //! What: `trusty-markdown [PATH|-] [--format F] [--worker PATH]
 //! [--timeout-ms N] [--max-bytes N]`. With no path, or `-`, it reads stdin
 //! and sniffs the format unless `--format` names it. Markdown goes to
 //! stdout, ending in a newline. A failure prints
 //! `trusty-markdown: error: <kind>: <message>` to stderr and exits 1; a
 //! usage error exits 2. No URL input exists: a URL is read as a file name.
-//! Test: `tests/cli.rs`
+//! A file named `mcp` is converted as `./mcp`.
+//!
+//! `trusty-markdown mcp [--root DIR]... [--worker PATH]` serves MCP on stdin
+//! and stdout. The allowed roots are the `--root` directories, else the
+//! working directory; they are canonicalized at start, printed to stderr,
+//! and reported in `initialize`. A missing root exits 1.
+//! Test: `tests/cli.rs`, `tests/mcp.rs`
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
+use trusty_markdown::mcp::{Server, serve_stdio};
+use trusty_markdown::roots::Roots;
 use trusty_markdown::{DEFAULT_MAX_INPUT_BYTES, Format, MarkdownConverter, Options};
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "Convert a local document (PDF, DOCX, PPTX, HTML, CSV, JSON, text) to Markdown"
+    about = "Convert a local document (PDF, DOCX, PPTX, HTML, CSV, JSON, text) to Markdown",
+    args_conflicts_with_subcommands = true
 )]
 struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// The file to convert; omit it or pass `-` to read stdin.
     path: Option<PathBuf>,
     /// The input format (pdf, docx, pptx, xlsx, html, csv, json, markdown, text).
@@ -38,12 +51,33 @@ struct Cli {
     max_bytes: u64,
 }
 
+#[derive(Subcommand)]
+enum Command {
+    /// Serve MCP on stdin/stdout, reading only inside the allowed roots.
+    Mcp {
+        /// A directory the server may read; repeat for more. Default: the
+        /// working directory.
+        #[arg(long = "root", value_name = "DIR")]
+        roots: Vec<PathBuf>,
+        /// The converter worker binary (default: beside this binary, then PATH).
+        #[arg(long, value_name = "PATH")]
+        worker: Option<PathBuf>,
+    },
+}
+
 fn parse_format(s: &str) -> Result<Format, String> {
     Format::from_name(s).ok_or_else(|| format!("unknown format `{s}`"))
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    match cli.command {
+        Some(Command::Mcp { roots, worker }) => mcp(roots, worker),
+        None => convert(cli),
+    }
+}
+
+fn convert(cli: Cli) -> ExitCode {
     let mut options = Options {
         max_input_bytes: cli.max_bytes,
         ..Options::default()
@@ -78,5 +112,33 @@ fn main() -> ExitCode {
             eprintln!("trusty-markdown: error: {}: {e}", e.kind());
             ExitCode::from(1)
         }
+    }
+}
+
+fn mcp(dirs: Vec<PathBuf>, worker: Option<PathBuf>) -> ExitCode {
+    let fail = |e: String| {
+        eprintln!("trusty-markdown mcp: error: {e}");
+        ExitCode::from(1)
+    };
+    let dirs = if dirs.is_empty() {
+        match std::env::current_dir() {
+            Ok(d) => vec![d],
+            Err(e) => return fail(format!("working directory: {e}")),
+        }
+    } else {
+        dirs
+    };
+    let roots = match Roots::new(&dirs) {
+        Ok(r) => r,
+        Err(e) => return fail(e),
+    };
+    for root in roots.dirs() {
+        eprintln!("trusty-markdown mcp: allowed root {}", root.display());
+    }
+    let mut options = Options::default();
+    options.convert.worker = worker;
+    match serve_stdio(Server::new(MarkdownConverter::new(&options), roots)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
     }
 }
