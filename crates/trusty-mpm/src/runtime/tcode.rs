@@ -48,6 +48,11 @@ const DEFAULT_AGENT: &str = "engineer";
 /// What the `tcode-micro` runtime appends to the `tcode` launch line (#13775).
 const MICRO_MODE_FLAG: &str = " --mode micro";
 
+/// The marker a `tcode-micro` launch line prints when `tcode` exits (#13808):
+/// `tm-micro-exit:<status>:<unix seconds>`, read by
+/// `daemon::managed_routes::launch_verify`.
+pub(crate) const MICRO_EXIT_PREFIX: &str = "tm-micro-exit:";
+
 /// How long `tcode run-task --help` may take before a micro launch is refused.
 const HELP_BUDGET: Duration = Duration::from_secs(10);
 
@@ -186,7 +191,9 @@ impl TcodeAdapter {
                     None => require_micro_mode(binary, HELP_BUDGET)?,
                 }
                 let binary = shell_single_quote(&binary.to_string_lossy());
-                launch_line(&binary, cwd, task, session_id) + MICRO_MODE_FLAG
+                // #13808: the exit marker tells a failed launch from a finished run.
+                let marker = micro_exit_marker(self.exit_status_word(tmux_name));
+                launch_line(&binary, cwd, task, session_id) + MICRO_MODE_FLAG + &marker
             }
         };
         debug!(
@@ -212,6 +219,24 @@ impl TcodeAdapter {
             );
         }
         Ok(())
+    }
+
+    /// The pane shell's word for the last exit status (#13808).
+    ///
+    /// Why: fish refuses `$?`, and with it the whole launch line, so a fish
+    /// pane would never start `tcode` at all.
+    /// What: `$status` when the pane's foreground command reads `fish`, else
+    /// POSIX `"$?"` (sh, bash, zsh; also when the pane cannot be read).
+    /// Test: `only_the_micro_runtime_appends_the_mode_flag` (the POSIX word).
+    fn exit_status_word(&self, tmux_name: &str) -> &'static str {
+        let shell = self
+            .tmux
+            .get_pane_id(tmux_name)
+            .and_then(|pane| self.tmux.pane_foreground_command(&pane).ok());
+        match shell {
+            Some(cmd) if cmd.trim().trim_start_matches('-') == "fish" => "$status",
+            _ => "\"$?\"",
+        }
     }
 }
 
@@ -276,6 +301,20 @@ fn micro_mode_verdict(binary: &Path, budget: Duration) -> Result<(), String> {
         "tcode-micro refused: `{} run-task --help` {why}; install a tcode with micro mode",
         binary.display()
     ))
+}
+
+/// What a `tcode-micro` launch line ends with (#13808).
+///
+/// Why: a micro run that fails at once and one that finished both leave a
+/// bare shell, which the runtime reaper reads as `Stopped`; only the exit
+/// status tells them apart, and only the pane's shell has it.
+/// What: `; printf '<MICRO_EXIT_PREFIX>%s:' <status>; date +%s`, which prints
+/// one `tm-micro-exit:<status>:<unix seconds>` line. `date` is an external
+/// command, so only `status` (see `TcodeAdapter::exit_status_word`) depends on
+/// the shell.
+/// Test: `only_the_micro_runtime_appends_the_mode_flag`.
+fn micro_exit_marker(status: &str) -> String {
+    format!("; printf '{MICRO_EXIT_PREFIX}%s:' {status}; date +%s")
 }
 
 /// The launch line of [`build_spawn_command`], with `binary` as a shell word.
@@ -398,7 +437,9 @@ mod tests {
         };
         let sends = fake.sends.lock().expect("send log mutex");
         assert_eq!(sends[0].1, line("tcode"));
-        let micro = line(&format!("'{}'", binary.display())) + " --mode micro";
+        // #13808: the micro line ends with its POSIX exit marker.
+        let micro = line(&format!("'{}'", binary.display()))
+            + " --mode micro; printf 'tm-micro-exit:%s:' \"$?\"; date +%s";
         assert_eq!(sends[1].1, micro);
         // The managed identity is published the same way for both.
         let env_sets = fake.env_sets.lock().expect("env-set log mutex");
@@ -462,7 +503,7 @@ mod tests {
         assert!(
             fake.sends.lock().expect("send log")[0]
                 .1
-                .ends_with(" --mode micro")
+                .contains(" --mode micro; printf 'tm-micro-exit:")
         );
 
         let old = fake_tcode(&dir, "echo '`daily-driver` or `parity`'");

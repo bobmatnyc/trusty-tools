@@ -62,6 +62,7 @@ pub use claude_code::{
     build_inplace_resume_command_under,
 };
 pub(crate) use managed_launch::managed_env_unset;
+pub(crate) use tcode::MICRO_EXIT_PREFIX;
 pub use tcode::TcodeAdapter;
 
 use std::path::Path;
