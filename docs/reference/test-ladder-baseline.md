@@ -385,14 +385,19 @@ within its bound.
 4. The retiring commit cites the proof's harness name.
 
 **Non-vacuity.** A proof that cannot reach a branch proves nothing about it.
-Every branch carries a `kani::cover!`. The runner fails unless every cover is
-satisfied and the cover total is above zero; the first proof declares nine. The
-`--faulty` mode of `scripts/kani_prove.sh` removes one arm of the function in a
-temporary copy and passes only when the proof fails on its specification
-assertion. Run it before retiring any test.
+Every branch carries a `kani::cover!`. The runner fails unless the cover total
+equals `EXPECTED_COVERS` in `scripts/kani_prove.sh` (9 for the first proof) and
+every cover is satisfied. Its fault modes run on a temporary copy of the
+function: `--faulty=revise` deletes the `Revise` arm, `--faulty=swap` exchanges
+two rejection reasons so that only the exact-reason assertion can catch it, and
+`--faulty=all` runs both. Each mode passes only when the proof fails on its
+specification assertion. Run `--faulty=all` before retiring any test.
 
 **First proof:** `verdict_proofs::validate_ok_iff_spec` in
-`trusty-delegation-guard`, for `DgVerdict::validate` (#13954).
+`trusty-delegation-guard`, for `DgVerdict::validate` (#13954). The three
+`validate` unit tests it covers (`allow_with_failure_category_is_rejected`,
+`revise_without_rule_ref_is_rejected`, `status_and_verdict_must_agree`) are
+kept until a Kani CI job exists, because the proof runs only on demand.
 
 ## How Much Gate Output the PR Body Owes
 
