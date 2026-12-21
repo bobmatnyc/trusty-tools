@@ -69,6 +69,8 @@ fn unknown_verdict_key_is_rejected() {
     }
 }
 
+/// Covered by the Kani proof `verdict_proofs::validate_ok_iff_spec` (#13954);
+/// kept until a Kani CI job exists.
 #[test]
 fn allow_with_failure_category_is_rejected() {
     let mut v = ok_verdict(&alpha_event(Boundary::Contract), Verdict::Allow);
@@ -79,6 +81,8 @@ fn allow_with_failure_category_is_rejected() {
     );
 }
 
+/// Covered by the Kani proof `verdict_proofs::validate_ok_iff_spec` (#13954);
+/// kept until a Kani CI job exists.
 #[test]
 fn revise_without_rule_ref_is_rejected() {
     let mut v = ok_verdict(&alpha_event(Boundary::Contract), Verdict::Revise);
@@ -91,6 +95,9 @@ fn revise_without_rule_ref_is_rejected() {
     );
 }
 
+/// Covered by the Kani proof `verdict_proofs::validate_ok_iff_spec` (#13954);
+/// kept until a Kani CI job exists.
+/// Its 301-char `mismatch` case is not covered by the proof.
 #[test]
 fn status_and_verdict_must_agree() {
     let event = alpha_event(Boundary::Contract);
