@@ -35,7 +35,7 @@ use crate::tailnet_peer::{
     serve_tailnet,
 };
 
-const NAME: &str = "console.example.ts.net";
+const NAME: &str = "console.example.invalid";
 const OWNER: &str = "owner@example.com";
 const LISTEN: &str = "127.0.0.1:7788";
 

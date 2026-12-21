@@ -15,7 +15,7 @@
 use std::net::SocketAddr;
 
 use super::{agree, same_endpoint};
-use crate::secrets_uds::pid_map::linux::parse_row;
+use crate::secrets_uds::pid_map::linux::{Row, parse_row};
 
 /// The owner uid of the client socket `peer` -> `local` in the table texts
 /// `tables`, each with its header line.
@@ -31,13 +31,17 @@ pub(super) fn uid_in_tables<'a>(
     let rows = tables
         .into_iter()
         .flat_map(|text| text.lines().skip(1).filter_map(parse_row));
-    agree(
-        rows
-            // #13963: inode 0 is a socket no process holds (TIME_WAIT prints uid 0).
-            .filter(|row| row.inode != 0)
-            .filter(|row| same_endpoint(row.local, peer) && same_endpoint(row.remote, local))
-            .map(|row| row.uid),
-    )
+    agree(rows.filter_map(|row| {
+        let Row {
+            local: near,
+            remote: far,
+            uid,
+            inode,
+        } = row;
+        // #13963: inode 0 is a socket no process holds (TIME_WAIT prints uid 0).
+        let live = inode != 0;
+        (live && same_endpoint(near, peer) && same_endpoint(far, local)).then_some(uid)
+    }))
 }
 
 /// Both of this host's tables, scanned with [`uid_in_tables`].
