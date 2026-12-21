@@ -102,7 +102,8 @@ pub fn wrap(
     session: &str,
     binding: SharedBinding,
 ) -> ToolRegistry {
-    // #13772: no code builds message facts yet, so archive and label are Review.
+    // #13772: with no loaded reader, archive and label stay Review; the ask
+    // path calls `wrap_with_facts` with the provider source instead.
     wrap_with_facts(registry, home, session, binding, no_code_facts())
 }
 
@@ -198,7 +199,7 @@ impl ToolExecutor for ApprovedWriteTool {
         // #13772: an archive or label call failing the eligibility rule is
         // neither run nor proposed; it answers keep or review with reasons.
         if class != WriteClass::Refused
-            && let Some(refusal) = screen_proposal(&self.name, &args, &*self.facts)
+            && let Some(refusal) = screen_proposal(&self.name, &args, &*self.facts).await
         {
             return ToolResult::err(refusal);
         }

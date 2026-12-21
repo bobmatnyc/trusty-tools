@@ -15,14 +15,23 @@
 //! the owner-approval step in [`crate::ask::tools::approved_write`].
 //! #13772 fix round: facts come only from a [`MessageFactsSource`], built by
 //! code from the message itself; the call's own arguments are never read as
-//! facts, so the model cannot supply its own evidence. No code source exists
-//! yet ([`NoCodeFacts`]), so every archive or label call is Review today.
+//! facts, so the model cannot supply its own evidence.
+//! #13772 facts builder: [`provider_facts`] builds the facts from what code
+//! reads from the mail provider, and [`facts_records`] binds them to the
+//! authorized account and a digest of the current preview. Where no account
+//! is bound, [`NoCodeFacts`] keeps every archive or label call at Review.
 //! Test: `crate::ask::tests::archive_eligibility_tests` (unit table and
 //! screen), `crate::ask::tests::archive_proposal_gate_tests` (the wrapper),
+//! `crate::ask::tests::provider_facts_tests` (the code facts source),
 //! `tests/archive_eligibility_live.rs` (live model, ignored by default).
+
+// #13772: the code facts source and its account- and preview-bound records.
+pub mod facts_records;
+pub mod provider_facts;
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use serde_json::{Value, json};
 
 /// Mail tools whose every call adds or removes message labels; archive is
@@ -51,17 +60,20 @@ const LABEL_ACTIONS: &[&str] = &["archive", "label", "unlabel", "add_labels", "r
 /// Why: #13772 — facts the model writes into a call are its own claim, so
 /// they can never be the evidence that lets it archive.
 /// Test: `crate::ask::tests::archive_proposal_gate_tests::forged_model_facts_never_make_an_important_fyi_eligible`.
+// #13772: async, so a source may read the message from the provider.
+#[async_trait]
 pub trait MessageFactsSource: Send + Sync {
     /// The code-built facts of message `id`, or `None` when code holds none.
-    fn facts(&self, id: &str) -> Option<MessageFacts>;
+    async fn facts(&self, id: &str) -> Option<MessageFacts>;
 }
 
 /// The source the ask path uses today: no code builds message facts yet, so
 /// every message has none and every archive or label call is Review.
 pub struct NoCodeFacts;
 
+#[async_trait]
 impl MessageFactsSource for NoCodeFacts {
-    fn facts(&self, _id: &str) -> Option<MessageFacts> {
+    async fn facts(&self, _id: &str) -> Option<MessageFacts> {
         None
     }
 }
@@ -99,6 +111,9 @@ pub enum Basis {
     MailHeaders,
     /// The sender's history with the owner (a frequent bulk sender).
     SenderHistory,
+    /// Labels or categories the mail provider set (`CATEGORY_PROMOTIONS`).
+    // #13772: read by code from the provider, so not a guess.
+    ProviderLabels,
     /// A rule the owner wrote.
     OwnerRule,
     /// A model's reading of the text.
@@ -221,8 +236,8 @@ fn message_ids(args: &Value) -> Vec<String> {
 /// The decision for message `id` from `source`'s code-built facts, or
 /// `Review` when code holds none.
 // #13772 fix round: the call's arguments are never read here.
-fn decide(source: &dyn MessageFactsSource, id: &str) -> Decision {
-    match source.facts(id) {
+async fn decide(source: &dyn MessageFactsSource, id: &str) -> Decision {
+    match source.facts(id).await {
         Some(facts) => archive_eligibility(&facts),
         None => Decision::Review("no facts were built from the message by code"),
     }
@@ -241,7 +256,7 @@ fn decide(source: &dyn MessageFactsSource, id: &str) -> Decision {
 /// Test: `crate::ask::tests::archive_eligibility_tests::screen_passes_only_an_all_eligible_label_call`,
 /// `crate::ask::tests::archive_proposal_gate_tests::an_archive_proposal_for_an_important_fyi_is_not_presented_as_archive`,
 /// `crate::ask::tests::archive_proposal_gate_tests::forged_model_facts_never_make_an_important_fyi_eligible`.
-pub fn screen_proposal(
+pub async fn screen_proposal(
     tool: &str,
     args: &Value,
     source: &dyn MessageFactsSource,
@@ -250,16 +265,14 @@ pub fn screen_proposal(
         return None;
     }
     let ids = message_ids(args);
-    let decisions: Vec<(String, Decision)> = if ids.is_empty() {
-        vec![(String::new(), Decision::Review("the call names no message"))]
-    } else {
-        ids.into_iter()
-            .map(|id| {
-                let d = decide(source, &id);
-                (id, d)
-            })
-            .collect()
-    };
+    let mut decisions: Vec<(String, Decision)> = Vec::with_capacity(ids.len().max(1));
+    if ids.is_empty() {
+        decisions.push((String::new(), Decision::Review("the call names no message")));
+    }
+    for id in ids {
+        let d = decide(source, &id).await;
+        decisions.push((id, d));
+    }
     if decisions
         .iter()
         .all(|(_, d)| *d == Decision::ArchiveEligible)

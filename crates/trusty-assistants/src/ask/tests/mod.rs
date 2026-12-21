@@ -91,6 +91,8 @@ mod archive_eligibility_tests;
 mod archive_proposal_gate_tests;
 // #13772: eligibility reads only code-built facts, never the model's.
 mod archive_facts_source_tests;
+// #13772: the provider facts source, bound to account and preview.
+mod provider_facts_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453: the Slack read tools without direct messages.

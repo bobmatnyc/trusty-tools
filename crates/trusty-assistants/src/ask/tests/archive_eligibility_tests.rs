@@ -4,6 +4,7 @@
 //! no mailbox, model or daemon.
 //! Test: this module IS the test surface.
 
+use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::ask::archive_eligibility::{
@@ -146,8 +147,9 @@ fn label_calls_are_detected_by_name_action_or_label_keys() {
 /// Code-held facts: the promo for `p1` and `p2`, the important FYI for `fyi`.
 struct Held;
 
+#[async_trait]
 impl MessageFactsSource for Held {
-    fn facts(&self, id: &str) -> Option<MessageFacts> {
+    async fn facts(&self, id: &str) -> Option<MessageFacts> {
         match id {
             "p1" | "p2" => Some(promo()),
             "fyi" => Some(MessageFacts {
@@ -166,18 +168,23 @@ fn call(ids: &[&str]) -> Value {
 
 /// Only a call whose every message is eligible by code-held facts passes;
 /// anything else answers each message's decision and reason.
-#[test]
-fn screen_passes_only_an_all_eligible_label_call() {
+#[tokio::test]
+async fn screen_passes_only_an_all_eligible_label_call() {
     let tool = MAIL_LABEL_TOOLS[0];
-    assert_eq!(screen_proposal(tool, &call(&["p1", "p2"]), &Held), None);
     assert_eq!(
-        screen_proposal("own_tasks", &json!({ "action": "create" }), &Held),
+        screen_proposal(tool, &call(&["p1", "p2"]), &Held).await,
+        None
+    );
+    assert_eq!(
+        screen_proposal("own_tasks", &json!({ "action": "create" }), &Held).await,
         None,
         "not a label call"
     );
 
     let body: Value = serde_json::from_str(
-        &screen_proposal(tool, &call(&["p1", "fyi"]), &Held).expect("refused"),
+        &screen_proposal(tool, &call(&["p1", "fyi"]), &Held)
+            .await
+            .expect("refused"),
     )
     .expect("json");
     assert_eq!(body["status"], "not_proposed");
@@ -207,9 +214,12 @@ fn screen_passes_only_an_all_eligible_label_call() {
             "the call names no message",
         ),
     ] {
-        let body: Value =
-            serde_json::from_str(&screen_proposal(tool, &args, &NoCodeFacts).expect("refused"))
-                .expect("json");
+        let body: Value = serde_json::from_str(
+            &screen_proposal(tool, &args, &NoCodeFacts)
+                .await
+                .expect("refused"),
+        )
+        .expect("json");
         assert_eq!(body["messages"][0]["decision"], "review", "{args}");
         assert_eq!(body["messages"][0]["reason"], reason, "{args}");
     }
