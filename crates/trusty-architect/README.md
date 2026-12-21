@@ -491,7 +491,15 @@ trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-r
   it is `live`.
 - `python3` runs two parts that stay Python, both in the Architect's own
   checkout: `ilio.py` (the il-block apply) and `ledger_spec_check.py`.
-- No poller step starts it yet.
+- The poller starts it every 300 s (#13850) as
+  `trusty-architect-il-jobs runtime-selftest --canary-root DIR`, with the
+  Architect root as its working directory, where it finds its checkout. The
+  binary is the one beside the running poller executable, else
+  `trusty-architect-il-jobs` on `PATH`. `DIR` comes from
+  `ARCHITECT_SELFTEST_CANARY_ROOT`, which has no default: unset, relative, or
+  overlapping the Architect root or the inbox, the step does not start and the
+  poller logs `runtime selftest not started: <reason>` once.
+  `RUNTIME_SELFTEST=off` turns the step off.
 
 ## Dashboard sync (`ilsync`, `trusty-architect-il-jobs il-dashboard-sync`)
 
@@ -922,15 +930,15 @@ listed rows, still counted (#11826): 4
 ```
 
 The poll cycle ports `pm_intake.py` (`pm_message`) and `alert_triage.py`'s
-rules. The poller starts `runtime_selftest.py` and reads its state file
-(`selftest_fail`); the Rust port of that script is not wired to it yet (see
-"Runtime selftest"). A shadow reads those queues from the live inbox
+rules. The poller starts the Rust runtime selftest and reads its state file
+(`selftest_fail`; see "Runtime selftest"). A shadow reads those queues from the live inbox
 (`ARCHITECT_READ_INBOX_DIR`) and writes nothing there. Alerts the prototype
 sends to its Haiku gate wake in the port, as they do in a Python dry run, so
 those wakes can differ from live (MB1595).
 
 The five timed scripts (`task_ingest.py`, `task_progress.py`,
-`il_dashboard_sync.py`, `track_gh.py`, `runtime_selftest.py`) run detached.
+`il_dashboard_sync.py`, `track_gh.py`, and the runtime selftest, whose run
+files keep the name `runtime_selftest`) run detached.
 Each leaves `inbox/script-runs/<script>.status` (`<start> <exit code>`) and
 `<script>.stderr` (the last 64 KiB of the last run that failed or wrote to
 stderr; owner-only, it may hold message text). These alerts of kind
@@ -943,7 +951,7 @@ stderr; owner-only, it may hold message text). These alerts of kind
 | `silent:<script>` | 10 starts with no exit status | any exit status |
 | `stale:runtime selftest` | 4 selftest starts that left `selftest-state.json` unchanged | a new state |
 
-Exit 1 of `runtime_selftest.py` means a check failed, which `selftest_fail`
+Exit 1 of the runtime selftest means a check failed, which `selftest_fail`
 reports. `task_ingest.py --sweep` and `task_progress.py` exit 0 on most of
 their own errors: only their stderr file shows those.
 

@@ -1,0 +1,3 @@
+Changed
+- The poller's runtime self-test step now starts the Rust `trusty-architect-il-jobs runtime-selftest --canary-root DIR` every 300 s in the Architect root, in place of `python3 runtime_selftest.py`. The binary is the one beside the running poller, else `trusty-architect-il-jobs` on `PATH`. `RUNTIME_SELFTEST=off` still turns the step off, and its exit status, `selftest-state.json` staleness and `selftest_fail` alerts work as before (#13850).
+- The self-test step needs `ARCHITECT_SELFTEST_CANARY_ROOT`, an absolute directory outside the Architect root and the inbox; it has no default. Unset or refused, the step does not start and the poller logs `runtime selftest not started: <reason>` once (#13850).
