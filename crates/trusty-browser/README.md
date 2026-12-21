@@ -189,6 +189,8 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_capture_network` | Captures the leased tab's network requests and responses, child and cross-origin iframes included, to a private JSONL file and returns only a summary: `path`, `entries`, `bytes`, `truncated` and redaction counts, never a URL, header or body. Only JSON bodies are kept. Secrets are stripped in the extension and again in the broker: denied headers (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key`, secret-named headers), secret-named query values, JWTs and opaque tokens, JSON values under secret-like keys; IDs, dates and numbers are kept. Settings: `window_ms` (0 to 60000), `until` (`idle`, `navigation`, `window`), `include_bodies` (needs `url_filter`; non-JSON bodies skipped, `max_body_bytes` up to 2 MiB, a larger body dropped whole), `out_path`, `trace_id`, `reload` (default false). The file is 0600 under `~/.trusty-tools/trusty-browser/captures/<trace_id>.jsonl` or at `out_path`, never overwritten; caps 20 MB and 2000 entries. See DOC-97 section 4.8.1 (#13580). |
 | `browser_release` | Releases a lease taken with `browser_select`. |
 
+The `page_capture_network` file's entry schema is in [docs/reference/trusty-browser-capture-schema.md](../../docs/reference/trusty-browser-capture-schema.md).
+
 Read-only observe capabilities are specified in [DOC-97](../../docs/specs/DOC-97-trusty-browser-observe-capabilities.md): the timing observer `page_timing` and the network capture `page_capture_network` (section 4.8.1) ship; the click-path explorer and the API crawler are planned.
 
 ### Workflow mode (`--workflow NAME` or `--credential FILE`)
