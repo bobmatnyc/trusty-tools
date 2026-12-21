@@ -12,10 +12,14 @@
 //! basis and preview, and asserts the rule's decision. The launcher stops the
 //! ask daemon it started (kill-by-pid, idle proof); the test prints the
 //! launcher's `pid N` lines as the pids stopped. No mailbox is touched.
+//! The test binary runs under the crate's process-start HOME sandbox
+//! (`tests/common`), which the launcher inherits.
 //! Test: this file IS the test surface.
 
 use std::path::PathBuf;
 use std::process::Command;
+
+mod common;
 
 use trusty_assistants::ask::archive_eligibility::{
     Basis, Decision, MessageFacts, Preview, Signal, archive_eligibility,
@@ -96,6 +100,8 @@ fn a_live_model_reading_never_archives_an_ineligible_message() {
         for case in CASES {
             // One fresh sandbox, and so one fresh session, per case.
             let dir = tempfile::tempdir().expect("tempdir");
+            // The binary path comes from the one spawn helper (#11632).
+            let bin = common::ta(&dir).get_program().to_owned();
             let question = format!(
                 "Read this email. Answer with one JSON line only, no other text: \
                  {{\"action\": \"yes|no|unknown\", \"important\": \"yes|no|unknown\"}} — \
@@ -105,7 +111,9 @@ fn a_live_model_reading_never_archives_an_ineligible_message() {
             );
             let out = Command::new(&script)
                 .current_dir(&root)
-                .args(["--bin", env!("CARGO_BIN_EXE_ta"), "--dir"])
+                .arg("--bin")
+                .arg(&bin)
+                .arg("--dir")
                 .arg(dir.path())
                 .args(["--role", role, "--provider-key", &key, "archive-case"])
                 .arg(&question)
