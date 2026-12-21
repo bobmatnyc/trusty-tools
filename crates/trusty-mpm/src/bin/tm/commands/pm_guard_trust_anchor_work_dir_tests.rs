@@ -736,3 +736,71 @@ fn ordinary_trap_alias_and_dot_words_keep_their_verdict_13941() {
         ],
     );
 }
+
+/// #13941: `.` and `source` after a `case` pattern, after `command` or
+/// `builtin` with option words, and after zsh `noglob` or `nocorrect` are in
+/// command position.
+#[test]
+fn a_dot_after_a_case_pattern_or_precommand_options_sources_a_file_13941() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; case $x in *) . ./x.sh ;; esac; env -C $D tee config.toml",
+            "D=@P; case $x in *). ./x.sh ;; esac; env -C $D tee config.toml",
+            "D=@P; command -p . ./x.sh; env -C $D tee config.toml",
+            "D=@P; command -- . f; env -C $D tee config.toml",
+            "D=@P; builtin -- source f; env -C $D tee config.toml",
+            "D=@P; noglob . f; env -C $D tee config.toml",
+            "D=@P; nocorrect . f; env -C $D tee config.toml",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &[
+            "D=@P; cp -r a .; env -C $D tee config.toml",
+            "D=@P; ls -la -- .; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: every operand of `alias` is a body, even after an operand whose
+/// value ends in `;`; only a separate control operator ends the command.
+#[test]
+fn every_alias_operand_body_is_read_13941() {
+    let fx = fixture();
+    let holder = fx.anchor.parent().expect("parent");
+    std::fs::create_dir_all(holder.join("a/b")).expect("mkdir a/b");
+    all_refused(
+        &fx,
+        &[
+            "D=@P; alias x='true;' up='D+=/..'; up; up; env -C $D tee config.toml",
+            "D=@H/a/b; alias x='true;' up='D+=/..'; up; up; env -C $D tee config.toml",
+            "D=@H/a/b; alias x='a|' y='b&' up='D=$D/..'; up; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: a sourced file or glob-qualifier code may change `PWD`, `HOME`,
+/// `TMPDIR` or `PATH`, so an inherited one is unread after it.
+#[test]
+fn unseen_code_leaves_the_inherited_environment_unread_13941() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            ". ./x.sh; env -C $PWD/sub tee config.toml",
+            "source ./x.sh; env -C \"${PWD}/sub\" tee config.toml",
+            ". ./x.sh; env -C \"$HOME/x\" tee config.toml",
+            ". ./x.sh; env -C ~/x tee config.toml",
+            "print *(e:'cd @H':); env -C $PWD tee config.toml",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &[
+            ". ./x.sh; env -C @P tee config.toml",
+            "env -C \"${PWD}/sub\" tee config.toml",
+        ],
+    );
+}

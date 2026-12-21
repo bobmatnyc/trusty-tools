@@ -65,6 +65,10 @@ const COMMAND_STARTERS: [&str; 10] = [
     "then", "do", "else", "elif", "if", "while", "until", "!", "time", "builtin",
 ];
 
+/// #13941: the inherited names a sourced file or glob-qualifier code may
+/// change, which the destination rules otherwise read as the session's own.
+const UNSEEN_ENV: [&str; 5] = ["PWD", "OLDPWD", "HOME", "TMPDIR", "PATH"];
+
 /// `word` without the `;`, parentheses and braces a blank split leaves on it.
 fn bare(word: &str) -> &str {
     word.trim_matches(|c| matches!(c, ';' | '(' | ')' | '{' | '}'))
@@ -97,12 +101,12 @@ impl Unmodeled {
                 }
                 // #13941: an alias body runs at each use of its name.
                 "alias" => {
-                    for operand in rest {
+                    // #13941: a body may end in `;` (`x='true;'`), so only a
+                    // separate operator token ends the alias command.
+                    let operands = rest.iter().take_while(|w| !is_operator_token(w));
+                    for operand in operands {
                         if let Some((_, body)) = operand.split_once('=') {
                             self.note_body(body);
-                        }
-                        if ends_a_command(operand) {
-                            break;
                         }
                     }
                 }
@@ -134,6 +138,9 @@ impl Unmodeled {
     /// #13941: a `trap` handler or alias `body`, which runs any number of
     /// times: every name it assigns, appends to, declares or empties is
     /// unread, and what it does beyond that is read as a loop body.
+    /// Test: `an_assignment_in_a_trap_handler_is_unread_13941`,
+    /// `an_assignment_in_an_alias_body_is_unread_13941`,
+    /// `every_alias_operand_body_is_read_13941`.
     fn note_body(&mut self, body: &str) {
         let words = super::line_words(body);
         let mut inner = Self {
@@ -161,6 +168,7 @@ impl Unmodeled {
 
     /// #13941: each `${NAME:=word}`, `${NAME=word}` or zsh `${NAME::=word}`
     /// in `word` assigns `NAME`, so the name is unread.
+    /// Test: `a_default_assignment_in_a_word_is_unread_13941`.
     fn note_default_assignments(&mut self, word: &str) {
         for (at, _) in word.match_indices("${") {
             let mut after = &word[at + 2..];
@@ -267,9 +275,12 @@ impl Assigned {
     /// What: an emptied or unread name, `PWD` and `OLDPWD` after a directory
     /// change, every assigned name after unseen code (#13941), a name with a value that word splitting can split (a blank, a
     /// literal `IFS` character) or that opens an array (`(`), are marked
-    /// unreadable. `printf -vNAME` marks its name as input.
-    /// Test: see the module doc.
-    pub(super) fn finish_unmodeled(&mut self) {
+    /// unreadable. `printf -vNAME` marks its name as input. After unseen
+    /// code, [`UNSEEN_ENV`] is marked unreadable even where `command` does
+    /// not assign it, and `command` binds `HOME` (#13941).
+    /// Test: see the module doc, and
+    /// `unseen_code_leaves_the_inherited_environment_unread_13941`.
+    pub(super) fn finish_unmodeled(&mut self, command: &str) {
         let notes = std::mem::take(&mut self.unmodeled);
         for name in &notes.input {
             self.mark_input(name);
@@ -283,6 +294,13 @@ impl Assigned {
         // #13941: unseen code may assign any name the command assigns.
         if notes.unseen_code {
             unread.extend(self.kinds.keys().cloned());
+            // #13941: it may also `cd`, or set `HOME`, `TMPDIR` or `PATH`,
+            // which the command inherits rather than assigns.
+            for name in UNSEEN_ENV {
+                self.mark_opaque(name);
+            }
+            // #13941: a `~` then expands a `HOME` the guard does not read.
+            self.home_scopes.push(command.to_owned());
         }
         let split = self.splitting_chars();
         for (name, values) in self.values.iter().chain(self.sourced.iter()) {
@@ -324,18 +342,32 @@ fn ends_a_command(word: &str) -> bool {
         || (!word.contains(['<', '>']) && word.ends_with([';', '&', '|', '(', '{']))
 }
 
+/// #13941: whether `word` is a control operator standing alone (`;`, `&&`,
+/// `|`), as opposed to a word that merely ends in one.
+fn is_operator_token(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| matches!(c, ';' | '&' | '|'))
+}
+
+/// #13941: the precommand modifiers after which, past their option words,
+/// the next word is still in command position.
+const PRECOMMANDS: [&str; 5] = ["command", "builtin", "noglob", "nocorrect", "time"];
+
 /// #13941: whether `words[at]` is `source` or `.` in command position.
 ///
 /// Why: `.` is also a common operand (`cp a .`), which sources nothing.
-/// What: the word, after any control operator glued before it (`a;.` from a
-/// blank split) and any opening `(` or `{`, is `source` or `.`, and it starts
-/// the line, follows a glued operator, or follows a word that
-/// [`ends_a_command`]; `command` or an assignment before it counts as well.
+/// What: the word, after any control operator or `)` glued before it (`a;.`
+/// from a blank split, `*).`) and any opening `(` or `{`, is `source` or `.`,
+/// and it starts the line, follows a glued operator, or follows a word that
+/// [`ends_a_command`] or ends in `)` (a `case` pattern); an assignment, or a
+/// [`PRECOMMANDS`] word with option words after it (`command -p .`), before
+/// it counts as well. Reading too much as a source only marks names.
 /// Test: `a_sourced_file_leaves_every_assigned_name_unread_13941`,
+/// `a_dot_after_a_case_pattern_or_precommand_options_sources_a_file_13941`,
 /// `ordinary_trap_alias_and_dot_words_keep_their_verdict_13941`.
 fn sources_a_file(words: &[String], at: usize) -> bool {
     let raw = words[at].as_str();
-    let (glued, tail) = match raw.rfind([';', '&', '|']) {
+    // #13941: `*).` glues a `case` pattern to the word it runs.
+    let (glued, tail) = match raw.rfind([';', '&', '|', ')']) {
         Some(cut) => (true, &raw[cut + 1..]),
         None => (false, raw),
     };
@@ -351,9 +383,19 @@ fn sources_a_file(words: &[String], at: usize) -> bool {
             .split_once('=')
             .is_some_and(|(name, _)| is_shell_name(name.trim_end_matches('+')))
     };
-    opened
-        || previous
-            .is_none_or(|before| ends_a_command(before) || before == "command" || prefix(before))
+    // #13941: a `case` pattern (`*)`) ends with `)` before its command.
+    let boundary = |before: &str| ends_a_command(before) || before.ends_with(')');
+    // #13941: `command -p .`, `builtin -- source`: skip the option words back
+    // to a precommand modifier.
+    let options = words[..at]
+        .iter()
+        .rev()
+        .take_while(|w| w.starts_with('-'))
+        .count();
+    let precommand = at
+        .checked_sub(options + 1)
+        .is_some_and(|before| PRECOMMANDS.contains(&bare(&words[before])));
+    opened || precommand || previous.is_none_or(|before| boundary(before) || prefix(before))
 }
 
 /// #13941: whether `word` holds zsh glob-qualifier code: an `e` (or `oe`)

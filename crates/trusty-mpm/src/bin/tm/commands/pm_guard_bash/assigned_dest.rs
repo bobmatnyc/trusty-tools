@@ -132,7 +132,7 @@ impl Assigned {
         let mut assigned = Self::default();
         assigned.scan(command, 0);
         // #13887: emptied, split, array and looped names.
-        assigned.finish_unmodeled();
+        assigned.finish_unmodeled(command);
         // #12322 fix round: a `$TMPDIR` the command sets decides where a
         // default `mktemp` lands, and a `PATH` it sets decides which runs.
         assigned.finish_mktemp();
@@ -162,7 +162,7 @@ impl Assigned {
         };
         assigned.scan(command, 0);
         // #13887: emptied, split, array and looped names.
-        assigned.finish_unmodeled();
+        assigned.finish_unmodeled(command);
         assigned.finish_mktemp();
         assigned
     }
