@@ -357,6 +357,43 @@ which is exactly what let #7813's defect through: the exact resolved exe path
 was wrong, but it still started with `/`, so `starts_with('/')` never caught
 it. Refs #7813.
 
+## Formal Proofs (Kani): When a Proof Is Written and When a Test Stays
+
+A Kani proof here is a bounded model check of a production function. It lives
+in the same crate under `#[cfg(kani)]` and runs on demand on the Linux build
+host through `scripts/kani_prove.sh`, at one pinned Kani version. It is not a CI
+gate. A CI job would be a separate proposal. A passing proof covers the inputs
+within the harness's stated bounds and assumptions, and nothing outside them.
+
+**Write a proof** for a pure function with a small or finite input domain:
+enums, `Option` presence, small integers, short byte strings. Choose a proof
+when the unit tests sample a domain that the proof can cover exhaustively
+within its bound.
+
+**A test stays** for:
+- integration tests and JSON or wire-format tests;
+- a regression test for a reported bug;
+- anything outside the proof's bound, such as large inputs or string contents;
+- IO, time, async or global state;
+- any property that no proof asserts.
+
+**Replacement rule.** A unit test is retired only when all four hold:
+1. The proof asserts the same property, including the exact error, not only an
+   Ok/Err split.
+2. The proof passes on the build host.
+3. A deliberate fault that the test would catch makes the proof fail.
+4. The retiring commit cites the proof's harness name.
+
+**Non-vacuity.** A proof that cannot reach a branch proves nothing about it.
+Every branch carries a `kani::cover!`. The runner fails unless every cover is
+satisfied and the cover total is above zero; the first proof declares nine. The
+`--faulty` mode of `scripts/kani_prove.sh` removes one arm of the function in a
+temporary copy and passes only when the proof fails on its specification
+assertion. Run it before retiring any test.
+
+**First proof:** `verdict_proofs::validate_ok_iff_spec` in
+`trusty-delegation-guard`, for `DgVerdict::validate` (#13954).
+
 ## How Much Gate Output the PR Body Owes
 
 A PR body may summarise a **passing** gate as command + counts + scope —
