@@ -165,6 +165,8 @@ mod tm_hook_pm_guard_secret_batch;
 mod tm_hook_pm_guard_secret_file_list_9791;
 // #10599: the fleet-init Architect's seeded scripts through the real hook.
 mod tm_hook_pm_guard_seed_scripts_10599;
+// #13814: a wildcard delete under a shared temp root is refused.
+mod tm_hook_pm_guard_shared_temp_13814;
 mod tm_hook_pm_guard_stdin_7975;
 // #10665: a whole-server tmux kill needs an explicit scratch `-S` socket.
 mod tm_hook_pm_guard_tmux_kill_server_10665;
