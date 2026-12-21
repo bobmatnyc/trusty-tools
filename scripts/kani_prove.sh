@@ -18,7 +18,7 @@
 #   KANI_TIMEOUT_SECS  wall-clock limit per harness (default 1800).
 #   KANI_LOG_DIR       where per-harness logs go (default: a new mktemp -d).
 #
-# Runs on EVO only (Linux). It refuses macOS: Kani is never installed or run
+# Runs on the Linux build host only. It refuses macOS: Kani is never installed or run
 # on the Mac. It also refuses any Kani version other than KANI_VERSION.
 #
 # Exit codes: 0 pass (or, with --faulty, the expected failure); 1 a harness
@@ -28,9 +28,9 @@
 
 set -euo pipefail
 
-# The one pinned Kani version. Change it here, and only here, when EVO's Kani
+# The one pinned Kani version. Change it here, and only here, when the build host's Kani
 # is upgraded on purpose.
-KANI_VERSION="0.66.0"
+KANI_VERSION="0.68.0"
 
 CRATE="trusty-delegation-guard"
 # Explicit harness list, by full path (matched with --exact).
@@ -55,7 +55,7 @@ if [[ $# -gt 1 ]]; then
 fi
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
-    echo "kani_prove: refusing to run on macOS. Kani runs on EVO only (#13954)." >&2
+    echo "kani_prove: refusing to run on macOS. Run this on the Linux build host, not macOS (#13954)." >&2
     exit 2
 fi
 for tool in cargo timeout; do

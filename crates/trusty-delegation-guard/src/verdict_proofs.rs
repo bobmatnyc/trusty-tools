@@ -1,5 +1,5 @@
 //! Kani proof that [`DgVerdict::validate`] accepts exactly the records the
-//! §4.5 rules allow (#13954). Compiled only under `cfg(kani)`; run on EVO with
+//! §4.5 rules allow (#13954). Compiled only under `cfg(kani)`; run on the Linux build host with
 //! `scripts/kani_prove.sh`.
 //!
 //! Why: `validate` decides over a small finite domain, so a bounded model
@@ -145,7 +145,7 @@ fn rejected_with(result: &Result<()>, reason: &str) -> bool {
 }
 
 /// Why: proves for the whole domain what the three unit tests in `validate`'s
-/// doc sample; the EVO comparison decides whether any of them retire (#13954).
+/// doc sample; the build-host comparison decides whether any of them retire (#13954).
 /// What: `validate()` is `Ok` exactly when [`spec_holds`]; every `Err` is
 /// `MalformedVerdict`; no panic (Kani fails the harness on any panic). Each
 /// cover marks an outcome class as reachable.
