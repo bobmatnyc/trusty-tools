@@ -3,7 +3,7 @@ name: tm-cli-operations
 description: Operate the tm / trusty-mpm CLI — set up and manage MCP servers, drive session lifecycle, and run health diagnostics
 user-invocable: true
 metadata:
-  version: "1.1.2"
+  version: "1.2.0"
 category: pm-reference
 tags: [cli, mcp, sessions, services, doctor, auth, operations, pm-recommended]
 effort: medium
