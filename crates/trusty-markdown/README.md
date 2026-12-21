@@ -83,12 +83,13 @@ trusty-markdown-mcp --root /path/to/docs [--root /other/dir] [--worker PATH]
 ## Compatibility with MarkItDown
 
 The comparison suite runs 15 MarkItDown 3ad018d test documents (74 content
-checks) against the CLI. Result for the default build:
+checks) against the CLI. Result for the default build: 6 of 15 documents and
+58 of 74 content checks pass; 8 documents diverge and 1 is refused.
 
 | Document | Result | Difference |
 |---|---|---|
 | test.docx | Divergence | Images are `![alt](media/image1.png)` references; MarkItDown writes a truncated `data:image/png;base64...` URI |
-| test.xlsx | Refused | XLSX is off in the default build (RUSTSEC-2026-0436); exit 1, `unsupported_format` |
+| test.xlsx | Refused (the suite lists it as a parse failure) | XLSX is off in the default build (RUSTSEC-2026-0436); exit 1, `unsupported_format` |
 | test.pptx | Divergence | Xberg puts a space between text runs (`AutoGen : Enabling`); image alt text is escaped (`\![...]`) and the target is the media part, not the shape name |
 | pptx_empty_title_run.pptx, pptx_empty_body_run.pptx | Divergence | Run spacing as above; speaker notes are not in Xberg 1.3.10's Markdown output |
 | pptx_notes_empty_run.pptx, pptx_notes_missing_body_frame.pptx | Divergence | Run spacing as above |
@@ -96,7 +97,7 @@ checks) against the CLI. Result for the default build:
 | test.pdf, pdf_cleanup_plain.pdf, test_blog.html, test_mskanji.csv, test.json, json_late_non_ascii.json | Pass | |
 
 Every divergence comes from Xberg 1.3.10's Markdown renderer, not from this
-crate. No document failed to parse.
+crate. The only non-zero exit is the deliberate XLSX refusal.
 
 ## Tests
 
