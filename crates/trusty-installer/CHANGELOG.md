@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.19.0-rc.2] — 2026-12-21
+
+### Breaking
+
+- The public const `download::glibc::ORT_CRATES` grows from `[&str; 1]` to `[&str; 3]` (adds `trusty-memory` and `trusty-summarizer`). Array length is part of the type, so any downstream binding it as `[&str; 1]` stops compiling (#13712).
+
+### Fixed
+
+- `tctl install` run outside a project folder no longer writes `.mcp.json` into the current folder, and no longer exits 2 when that folder is not writable, such as `/` for a non-root user in a clean container. The `.mcp.json` patch is skipped there like `index-register` and `palace-create`, and prints `mcp-json skipped, no project folder` with the command to run inside a project. Inside a project folder a failed patch still exits 2. `tctl ensure` is unchanged (#13454, #12443, #13349).
+- `tctl install trusty-memory` and `tctl install trusty-summarizer` on a Linux host below glibc 2.39 (Debian 12, Ubuntu 22.04, Amazon Linux 2023) now download the `x86_64-linux-al2023` / `aarch64-linux-al2023` load-dynamic asset and print the `ORT_DYLIB_PATH` setup note, as `trusty-search` already did. Before, they got the native asset, which fails with `GLIBC_2.38 not found` (#13712).
+  - On an arm64 host at glibc 2.39 or above, or with glibc unknown, both crates keep the native `aarch64-unknown-linux-gnu` asset, which bundles ONNX Runtime, and print no `ORT_DYLIB_PATH` note. Only `trusty-search`'s native arm64 asset is load-dynamic.
+
 ## [0.19.0-rc.1] — 2026-12-21
 
 ### Added
