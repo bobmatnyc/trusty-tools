@@ -934,6 +934,80 @@ fn a_name_in_single_quotes_is_not_a_use_13020() {
     }
 }
 
+/// `evaluate` for `command` with the payload's working directory at `cwd`.
+fn pm_bash_in(fx: &Fixture, cwd: &Path, command: &str) -> Option<String> {
+    let mut p = payload(fx, "Bash", json!({ "command": command }));
+    p["cwd"] = json!(cwd.display().to_string());
+    evaluate(&p, &pm_env(fx), MpmConfig::default)
+}
+
+/// #13057: `NAME+=value` appends to the value `NAME` holds, inherited or
+/// assigned, so it is refused wherever `NAME=$NAME<value>` is. From the home
+/// directory `PWD+=/.trusty-mpm` makes `$PWD` the anchor root. The issue's
+/// other must-stay-denied rows stay refused, and the #13016 `mktemp` writes
+/// stay allowed.
+#[test]
+fn an_append_to_a_path_bearing_variable_is_refused_13057() {
+    let fx = fixture();
+    let anchor_dir = fx.home.join(".trusty-mpm"); // path-literal: allow (guard input)
+    for cwd in [&fx.home, &fx.cwd] {
+        for command in [
+            "PWD+=/.trusty-mpm; cp /tmp/evil $PWD/config.toml", // path-literal: allow (guard input)
+            "PWD+=/.trusty-mpm; cp /tmp/evil \"$PWD/config.toml\"", // path-literal: allow (guard input)
+            "declare PWD+=/.trusty-mpm; cp /tmp/evil $PWD/config.toml", // path-literal: allow (guard input)
+            "export PWD+=/.trusty-mpm; cp /tmp/evil ${PWD}/config.toml", // path-literal: allow (guard input)
+            "PWD+=/.trusty-mpm; echo x > $PWD/config.toml", // path-literal: allow (guard input)
+            "HOME+=/.trusty-mpm; cp /tmp/evil \"$HOME/config.toml\"", // path-literal: allow (guard input)
+            "d=/x; d+=/y; P+=/.trusty-mpm; cp /tmp/evil $P/config.toml", // path-literal: allow (guard input)
+            "PWD=$PWD/.trusty-mpm; cp /tmp/evil $PWD/config.toml", // path-literal: allow (guard input)
+            "n=P; declare ${n}WD=~/.trusty-mpm; cp /tmp/evil $PWD/config.toml", // path-literal: allow (guard input)
+            "PATH=/tmp/e:/usr/bin $(true); F=$(mktemp); echo x > \"$F\"",
+            "S=/tmp/ok; S=$(cat /tmp/p) $(true); echo x > \"$S\"",
+            "d=$(mktemp -d); command export d=$(echo ~/.trusty-mpm/config.toml); cp /tmp/evil \"$d\"", // path-literal: allow (guard input)
+            "f(){ d=$(mktemp); }; PATH=/tmp/e 'f'; cp a $d/x",
+            "shopt -s nullglob; PATH=/tmp/e /nonexist*; F=$(mktemp); echo x > \"$F\"",
+            "export PA''TH=/tmp/e:$PATH; F=$(mktemp); echo x > \"$F\"",
+            "c=a:1; for i in 1 2; do n=${c%%:*}; cp /tmp/evil $n; c=~/.trusty-mpm/config.toml:1; done", // path-literal: allow (guard input)
+            "for c in a:1; do unset c; : ${c:=~/.trusty-mpm/config.toml:1}; n=${c%%:*}; cp /tmp/evil $n; done", // path-literal: allow (guard input)
+            "n=${c%%:*}; for c in a:1; do :; done; cp /tmp/evil $n",
+            "export HO''ME=$HOME/.trusty-mpm; cd ~; cp /tmp/a config.toml", // path-literal: allow (guard input)
+        ] {
+            assert!(
+                pm_bash_in(&fx, cwd, command).is_some(),
+                "allowed from {cwd:?}: {command}"
+            );
+        }
+    }
+    for command in [
+        "S=\"~\"; mkdir -p \"$S\"; echo hi > \"$S/notes.md\"",
+        "for S in \"~/x\"; do mkdir -p \"$S\"; echo hi > \"$S/notes.md\"; done",
+    ] {
+        let denied = pm_bash_in(&fx, &anchor_dir, command).is_some();
+        assert!(denied, "allowed in the anchor root: {command}");
+    }
+    for command in [
+        "d=$(mktemp -d)\necho x > \"$d/out.txt\"",
+        "SRC=a.txt\nd=$(mktemp -d)\ncp \"$SRC\" \"$d/\"",
+    ] {
+        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+    }
+    // `NAME+=v` gets the verdict of `NAME=$NAME` followed by `v`. `HOME` is
+    // left out: after `HOME=<scratch>` the guard refuses `HOME=$HOME/n` as an
+    // unresolved self-reference, while `HOME+=/n` resolves to `<scratch>/n`.
+    let t = scratch(&fx);
+    for (name, value) in [("PWD", "/.trusty-mpm"), ("B", "/out.txt")] {
+        let write = format!("echo x > \"${name}/config.toml\"");
+        let plain = format!("{name}={t}; {name}=${name}{value}; {write}");
+        let append = format!("{name}={t}; {name}+={value}; {write}");
+        let (plain_denied, append_denied) = (pm_bash(&fx, &plain), pm_bash(&fx, &append));
+        assert_eq!(
+            plain_denied.is_some(),
+            append_denied.is_some(),
+            "{plain}: {plain_denied:?}\n{append}: {append_denied:?}"
+        );
+    }
+}
+
 /// #13033: a destination that names an anchor is refused, whether its reading
 /// finishes within the round limit or not.
 #[test]

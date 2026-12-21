@@ -619,7 +619,8 @@ fn reading_name(reading: String, parents: bool) -> String {
 /// #13033: a slot stops at [`MAX_VALUES`], where every
 /// word that reads `name` is refused.
 /// Test: `a_name_keeps_a_bounded_number_of_values_13033`,
-/// `the_value_limit_is_exact_13033`.
+/// `the_value_limit_is_exact_13033`,
+/// `an_append_to_a_path_bearing_variable_is_refused_13057`.
 fn push_assigned(map: &mut BTreeMap<String, Vec<String>>, name: &str, value: String, append: bool) {
     let slot = map.entry(name.to_owned()).or_default();
     if slot.len() >= MAX_VALUES {
