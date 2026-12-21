@@ -593,6 +593,7 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// `super::tests::final_message_tests::a_slack_turn_count_is_replaced_name_line_and_all`,
 /// `super::tests::unbacked_claim_cases_tests::a_fictional_match_claim_with_no_tool_call_is_replaced_and_not_logged`,
 /// `super::tests::unbacked_claim_cases_tests::a_bare_count_restated_from_history_with_no_call_is_replaced_and_not_logged`.
+#[cfg(test)] // #13309: only tests call this; production uses qualified_with_state.
 pub(crate) fn qualified<'a>(
     answer: &'a str,
     question: &str,
