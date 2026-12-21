@@ -45,13 +45,16 @@
 # Test: see the PR description for this script (issue #2227) for raw
 #   terminal output proving: (a) PASS from a merged+tagged commit,
 #   (b) FAIL from an unmerged branch HEAD, (c) ALLOW_UNMERGED_PUBLISH=1
-#   downgrades both failures to a warning and exits 0. No shell-test harness
-#   exists in this repo (scripts/ has none); this is exercised manually.
+#   downgrades both failures to a warning and exits 0. Version parsing
+#   (incl. pre-release) is covered by scripts/check-publish-ready-selftest.sh.
 
 set -euo pipefail
 
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${WORKSPACE_ROOT}"
+
+# X.Y.Z or X.Y.Z-<prerelease>; same pattern as scripts/bump-version.sh (#13646).
+SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
 
 usage() {
   echo "Usage: scripts/check-publish-ready.sh <crate-name-or-dir>" >&2
@@ -89,15 +92,21 @@ resolve_crate_dir() {
 }
 
 # Why: mirrors read_package_version() in scripts/bump-version.sh — anchor on
-# the FIRST `version = "X.Y.Z"` line so a dependency pin is never matched.
-# What: prints the package version from a crate's Cargo.toml, or fails.
+# the FIRST `version = "..."` line so a dependency pin is never matched. A
+# pre-release crate (e.g. 0.19.0-rc.1) must read too, or the mandatory publish
+# gate blocks it (#13646 fixed the same gap in bump-version.sh).
+# What: prints the package version from a crate's Cargo.toml, or fails. A
+# version is X.Y.Z or X.Y.Z-<prerelease>; anything else is refused.
+# Test: scripts/check-publish-ready-selftest.sh
 read_package_version() {
   local manifest="$1"
   local version
-  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' "${manifest}" \
-    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
-  if [[ -z "${version}" ]]; then
-    echo "ERROR: could not find a package version (version = \"X.Y.Z\") in ${manifest}" >&2
+  # `|| true`: no match must reach the ERROR below, not die silently under
+  # pipefail + errexit.
+  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9][^"]*"' "${manifest}" \
+    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/' || true)"
+  if [[ -z "${version}" ]] || ! [[ "${version}" =~ ${SEMVER_RE} ]]; then
+    echo "ERROR: could not find a package version (version = \"X.Y.Z[-prerelease]\") in ${manifest}" >&2
     return 1
   fi
   echo "${version}"
@@ -249,4 +258,7 @@ main() {
   exit 0
 }
 
-main "$@"
+# Sourceable by the selftest without running main (CHECK_PUBLISH_READY_SOURCE_ONLY=1).
+if [[ "${CHECK_PUBLISH_READY_SOURCE_ONLY:-0}" != "1" ]]; then
+  main "$@"
+fi
