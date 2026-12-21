@@ -1,0 +1,235 @@
+//! #13972: a relative write after code the guard does not read (a sourced
+//! file, zsh glob-qualifier code, a `cd` in a trap or alias body) is judged
+//! with no base, as after a `cd`; a sourced file the guard reads clear moves
+//! nothing (Architect ruling, Design A). Every sourced file lives under the
+//! fixture home; no row reads the host's `~/.cargo/env`.
+
+use super::tests::{Fixture, fixture, payload, pm_env};
+use super::*;
+use crate::commands::pm_guard_secret_script_read::MAX_SCRIPT_BYTES;
+use serde_json::json;
+
+/// The `~/.cargo/env` rustup installs, as written.
+const RUSTUP_ENV: &str = "#!/bin/sh
+# rustup shell setup
+# affix colons on either side of $PATH to simplify matching
+case \":${PATH}:\" in
+    *:\"$HOME/.cargo/bin\":*)
+        ;;
+    *)
+        # Prepending path in case a system-installed rustc needs to be overridden
+        export PATH=\"$HOME/.cargo/bin:$PATH\"
+        ;;
+esac
+";
+
+/// The verdict of `command` run from the fixture's plain working directory.
+fn bash(fx: &Fixture, command: &str) -> Option<String> {
+    evaluate(
+        &payload(fx, "Bash", json!({ "command": command })),
+        &pm_env(fx),
+        MpmConfig::default,
+    )
+}
+
+/// The fixture with the rustup env file at `~/.cargo/env` and a `logs`
+/// directory in the working directory.
+fn with_env() -> Fixture {
+    let fx = fixture();
+    write_home(&fx, ".cargo/env", RUSTUP_ENV.as_bytes());
+    std::fs::create_dir_all(fx.cwd.join("logs")).expect("mkdir logs");
+    fx
+}
+
+/// Write `body` to `name` under the fixture home.
+fn write_home(fx: &Fixture, name: &str, body: &[u8]) {
+    let path = fx.home.join(name);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(path, body).expect("write home file");
+}
+
+/// `command` with `@P` a plain directory beside the home and `@W` the
+/// working directory.
+fn spell(fx: &Fixture, command: &str) -> String {
+    let plain = fx.home.parent().expect("parent").join("plain");
+    std::fs::create_dir_all(&plain).expect("mkdir plain");
+    command
+        .replace("@P", &plain.display().to_string())
+        .replace("@W", &fx.cwd.display().to_string())
+        .replace("@H", &fx.home.display().to_string())
+}
+
+fn all_refused(fx: &Fixture, commands: &[&str]) {
+    let allowed: Vec<String> = commands
+        .iter()
+        .map(|command| spell(fx, command))
+        .filter(|command| match bash(fx, command) {
+            None => true,
+            Some(reason) => {
+                assert!(reason.contains("rust-anchor"), "{command}: {reason}");
+                false
+            }
+        })
+        .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+fn all_allowed(fx: &Fixture, commands: &[&str]) {
+    for command in commands {
+        let command = spell(fx, command);
+        assert_eq!(bash(fx, &command), None, "refused: {command}");
+    }
+}
+
+/// AC1: after a sourced file or qualifier code, a relative write, `.`,
+/// `~+/…` or `~-/…` whose name could be an anchor is refused.
+#[test]
+fn relative_writes_after_unseen_code_are_refused_13972() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            ". ./x.sh; tee config.toml",
+            "source ./x.sh; echo x > config.toml",
+            ". ./x.sh; cp a.txt config.toml",
+            ". ./x.sh; cp a.txt .",
+            ". ./x.sh; tee ~+/config.toml",
+            ". ./x.sh; tee ~-/config.toml",
+            "print *(e:'true':); tee config.toml",
+        ],
+    );
+}
+
+/// AC2: a `cd`, `pushd` or source in a trap or alias body may run before the
+/// write, so the same writes are refused.
+#[test]
+fn a_cd_in_a_trap_or_alias_body_refuses_relative_writes_13972() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "trap 'cd /' DEBUG; tee config.toml",
+            "trap 'pushd / >/dev/null' EXIT; echo x > config.toml",
+            "alias up='cd ..'; up; tee config.toml",
+            "trap '. ./x.sh' DEBUG; tee config.toml",
+        ],
+    );
+}
+
+/// AC4: with no unseen code and no handler `cd`, a relative write keeps its
+/// verdict.
+#[test]
+fn a_relative_write_with_no_unseen_code_keeps_its_verdict_13972() {
+    let fx = fixture();
+    all_allowed(
+        &fx,
+        &[
+            "tee config.toml",
+            "echo x > config.toml",
+            "cp a.txt .",
+            "trap 'echo hi' DEBUG; tee config.toml",
+            "alias ll='ls -l'; tee config.toml",
+            ". ./x.sh; env -C @P tee config.toml",
+        ],
+    );
+}
+
+/// AC5 (Architect ruling 12-21): `. ~/.cargo/env; cargo build | tee
+/// build.log` is allowed with the log inside the working tree; the rustup
+/// file reads clear, so even a name that could be an anchor keeps the
+/// verdict it has with no source.
+#[test]
+fn a_sourced_env_file_with_a_clear_body_is_exempt_13972() {
+    let fx = with_env();
+    all_allowed(
+        &fx,
+        &[
+            ". ~/.cargo/env; cargo build | tee build.log",
+            "source ~/.cargo/env && cargo build 2>&1 | tee build.log",
+            ". ~/.cargo/env; cargo build | tee -a ./logs/build.log",
+            ". ~/.cargo/env; cargo build | tee @W/build.log",
+            ". ~/.cargo/env; tee config.toml",
+            ". $HOME/.cargo/env; tee config.toml",
+            "source \"$HOME/.cargo/env\" && tee config.toml",
+            ". ${HOME}/.cargo/env; tee config.toml",
+            ". @H/.cargo/env; tee config.toml",
+        ],
+    );
+}
+
+/// A sourced body holding a directory change, a handler, an alias, a source,
+/// `eval`, `exec`, qualifier text or a computed or path command word is
+/// unseen code; a body with none of them is not.
+#[test]
+fn a_sourced_body_with_unseen_code_is_unseen_code_13972() {
+    let fx = fixture();
+    for body in [
+        "cd /\n",
+        "pushd / >/dev/null\n",
+        "chdir /\n",
+        "f() { builtin cd /; }\n",
+        "c''d /\n",
+        "x=1; \\cd /\n",
+        "trap 'true' DEBUG\n",
+        "alias g='true'\n",
+        ". /dev/null\n",
+        "source /dev/null\n",
+        "eval \"$X\"\n",
+        "exec true\n",
+        "print *(e:'true':)\n",
+        "$C /\n",
+        "~/sub\n",
+    ] {
+        write_home(&fx, "x.env", body.as_bytes());
+        let verdict = bash(&fx, ". ~/x.env; tee config.toml");
+        assert!(verdict.is_some(), "allowed after body {body:?}");
+    }
+    write_home(&fx, "x.env", b"export A=1\n");
+    assert_eq!(bash(&fx, ". ~/x.env; tee config.toml"), None);
+}
+
+/// The file is not read clear when the command can write it, or when the
+/// guard cannot read it in full: missing, a directory, too large, not text.
+#[test]
+fn a_written_or_unreadable_sourced_file_is_unseen_code_13972() {
+    let fx = with_env();
+    write_home(&fx, "big.env", &vec![b'#'; MAX_SCRIPT_BYTES as usize + 1]);
+    write_home(&fx, "nul.env", b"export A=1\0\n");
+    all_refused(
+        &fx,
+        &[
+            "cp a.txt ~/.cargo/env; . ~/.cargo/env; tee config.toml",
+            "echo 'cd /' > ~/.cargo/env; . ~/.cargo/env; tee config.toml",
+            "mv ~/.cargo ~/old; . ~/.cargo/env; tee config.toml",
+            ". ~/.cargo/none; tee config.toml",
+            ". ~/.cargo; tee config.toml",
+            ". ~/big.env; tee config.toml",
+            ". ~/nul.env; tee config.toml",
+        ],
+    );
+}
+
+/// The exemption needs the command's one source, a literal operand with no
+/// `..`, and no `HOME` binding; a source in a handler body never has it.
+#[test]
+fn the_exemption_needs_one_literal_source_and_no_home_binding_13972() {
+    let fx = with_env();
+    std::fs::create_dir_all(fx.home.join("sub")).expect("mkdir sub");
+    all_refused(
+        &fx,
+        &[
+            "HOME=@P; . ~/.cargo/env; tee config.toml",
+            "export HOME=@P; . $HOME/.cargo/env; tee config.toml",
+            ". ~/.cargo/env; . ~/.cargo/env; tee config.toml",
+            ". ~/.cargo/env; source ./x.sh; tee config.toml",
+            "trap '. ~/.cargo/env' DEBUG; tee config.toml",
+            ". $E; tee config.toml",
+            ". ~/.cargo/$N; tee config.toml",
+            ". ~/.cargo/e*; tee config.toml",
+            ". \"$(echo ~/.cargo/env)\"; tee config.toml",
+            ". '~/.cargo/env'; tee config.toml",
+            ". env; tee config.toml",
+            ". ~/sub/../.cargo/env; tee config.toml",
+        ],
+    );
+}

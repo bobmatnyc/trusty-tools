@@ -19,10 +19,12 @@
 //! `chmod`/`chown`/`chgrp` operand ([`AnchorWrite::Delete`], #11463), and a
 //! `cd`/`pushd`/`popd` ([`AnchorWrite::DirChange`]) or a wrapper's directory
 //! option ([`AnchorWrite::ProgramDir`]), after
-//! which the caller cannot place a relative path. A verb segment that will not
-//! tokenize, and a Q2 write run by `xargs` (which appends operands the guard
-//! never sees), is an [`UnplaceableWrite`]; the one exception is `xargs cp -t
-//! DIR` / `install -t DIR`, which is [`AnchorWrite::IntoUnnamed`].
+//! which the caller cannot place a relative path. #13972: a command that runs
+//! code the guard does not read ends with an [`AnchorWrite::Unseen`] mark. A
+//! verb segment that will not tokenize, and a Q2 write run by `xargs` (which
+//! appends operands the guard never sees), is an [`UnplaceableWrite`]; the
+//! one exception is `xargs cp -t DIR` / `install -t DIR`, which is
+//! [`AnchorWrite::IntoUnnamed`].
 //! Option values: a short option whose value differs between GNU and BSD
 //! (`install -S`, `sed -l`) is read as taking none. A misread value only adds
 //! an operand; consuming a word that is not a value would drop the destination.
@@ -85,6 +87,12 @@ pub(crate) enum AnchorWrite {
     /// An `rm`, `rmdir` or `unlink` operand (#8454): a glob in it deletes
     /// entries of its literal parent.
     Delete(String),
+    /// #13972: code the guard does not read runs (a sourced file, zsh
+    /// glob-qualifier code, a `cd` or source in a trap or alias body), so a
+    /// relative path may start in another directory. It writes nothing. It
+    /// holds the sourced operand when that file may be read clear
+    /// (`unseen_dir.rs`).
+    Unseen(Option<String>),
 }
 
 // The directory `env -C` or `sudo -D` runs its program in.
@@ -127,20 +135,35 @@ pub(super) enum Verb {
 /// `a_variable_destination_resolving_to_an_anchor_is_refused_t8m`.
 pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
     // #12419: read with quoted here-document prose blanked.
-    assigned::with_assigned_readings(command, written_writes(command)?)
+    let writes = assigned::with_assigned_readings(command, written_writes(command)?)?;
+    Ok(with_unseen(command, writes))
+}
+
+/// `writes`, and an [`AnchorWrite::Unseen`] mark when it writes something
+/// and `command` runs code the guard does not read (#13972).
+fn with_unseen(command: &str, mut writes: Vec<AnchorWrite>) -> Vec<AnchorWrite> {
+    if !writes.iter().all(AnchorWrite::moves_only) {
+        writes.extend(assigned::unseen_writes(command));
+    }
+    writes
 }
 
 impl AnchorWrite {
     /// Whether this writes nothing and only names a directory.
     pub(crate) fn moves_only(&self) -> bool {
-        matches!(self, Self::DirChange(_) | Self::ProgramDir { .. })
+        matches!(
+            self,
+            Self::DirChange(_) | Self::ProgramDir { .. } | Self::Unseen(_)
+        )
     }
 
     /// [`anchor_writes`] as the presence, taint and question-table rules
     /// read `command` (#13033): a script argument a `for` name takes is a reading too.
     /// Test: `an_unread_destination_needs_a_grant_13033`.
     pub(crate) fn with_arguments(command: &str) -> Result<Vec<Self>, UnplaceableWrite> {
-        assigned::with_argument_readings(command, written_writes(command)?)
+        let writes = assigned::with_argument_readings(command, written_writes(command)?)?;
+        // #13972: the same mark as [`anchor_writes`].
+        Ok(with_unseen(command, writes))
     }
 }
 
@@ -600,4 +623,6 @@ pub(super) fn sed_edits(args: &[String]) -> Option<Vec<String>> {
 // A destination spelled through a variable the command assigns.
 #[path = "assigned_dest.rs"]
 mod assigned;
-pub(crate) use assigned::{Assigned, assigned_write_readings, mktemp_value, opaque_dest};
+pub(crate) use assigned::{
+    Assigned, assigned_write_readings, mktemp_value, opaque_dest, source_clears,
+};

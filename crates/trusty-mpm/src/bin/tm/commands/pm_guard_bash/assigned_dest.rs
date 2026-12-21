@@ -462,6 +462,7 @@ impl Assigned {
             }
             AnchorWrite::DirChange(_)
             | AnchorWrite::ProgramDir { .. }
+            | AnchorWrite::Unseen(_)
             | AnchorWrite::Literal(_) => Vec::new(),
         })
     }
@@ -593,7 +594,8 @@ fn carries(write: &AnchorWrite, text: &str) -> bool {
         AnchorWrite::DirChange(dirs) | AnchorWrite::ProgramDir { dirs, .. } => {
             dirs.iter().any(|w| w.contains(text))
         }
-        AnchorWrite::Literal(_) => false,
+        // #13972: a sourced operand is not a write destination.
+        AnchorWrite::Literal(_) | AnchorWrite::Unseen(_) => false,
     }
 }
 
@@ -687,6 +689,7 @@ fn is_shell_name(s: &str) -> bool {
 // #13887: shell forms that change a value the readers do not follow.
 #[path = "assigned_unmodeled.rs"]
 mod unmodeled;
+pub(crate) use unmodeled::{source_clears, unseen_writes};
 
 // #13941: zsh glob-qualifier code in the raw command text.
 #[path = "assigned_qualifier.rs"]

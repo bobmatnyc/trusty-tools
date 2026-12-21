@@ -19,6 +19,10 @@
 //! does not evaluate which branch runs. A target the command does not show
 //! (`cd "$(cmd)"`, `cd -`), or one with more readings than the limit, adds
 //! nothing.
+//! #13972: after code the guard does not read ([`AnchorWrite::Unseen`]) a
+//! relative path may start anywhere, so it is judged with no base too, as
+//! after a `cd`; the hook cwd stays a base. A sourced file the guard reads
+//! clear (`unseen_dir.rs`) moves nothing.
 //! Residual: a glob delete after a `cd` (`cd DIR && rm *`).
 //! Test: `pm_guard_trust_anchor_work_dir_tests.rs`,
 //! `a_bare_variable_in_an_anchor_working_directory_is_denied_12419`.
@@ -29,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::{AnchorWrite, Anchors, Placed, Resolved, dequote, has_shell_pattern, place, resolve};
-use crate::commands::pm_guard_bash::anchor_verbs::Assigned;
+use crate::commands::pm_guard_bash::anchor_verbs::{Assigned, source_clears};
 use crate::commands::pm_guard_work_budget::{RESOLVE, spend};
 
 /// How a directory follows from the command.
@@ -78,7 +82,7 @@ impl WorkDirs {
         };
         record(&hook);
         let (mut at, mut program) = (hook, Vec::new());
-        let (mut moved, mut wrapped, mut unknown) = (false, false, false);
+        let (mut moved, mut wrapped, mut unknown, mut unseen) = (false, false, false, false);
         for write in writes {
             match write {
                 AnchorWrite::DirChange(targets) => {
@@ -93,6 +97,11 @@ impl WorkDirs {
                     unknown |= *unread || program.is_empty() || holds_unplaced(dirs, home);
                     record(&program);
                 }
+                // #13972: unseen code may have changed directory.
+                AnchorWrite::Unseen(file) => {
+                    let clear = |file: &str| source_clears(file, writes, home);
+                    unseen |= !file.as_deref().is_some_and(clear);
+                }
                 _ => {}
             }
         }
@@ -100,14 +109,15 @@ impl WorkDirs {
         if !moved {
             bases.push(cwd.map(Path::to_path_buf));
         }
-        if moved || wrapped {
+        if moved || wrapped || unseen {
             bases.push(None);
         }
         Self {
             bases,
             spelled,
             reached,
-            shown: !moved && !unknown && cwd.is_some(),
+            // #13972: a wrapper read in full keeps the #12419 placement.
+            shown: !moved && !unknown && (wrapped || !unseen) && cwd.is_some(),
         }
     }
 
