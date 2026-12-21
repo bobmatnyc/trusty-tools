@@ -103,6 +103,33 @@ fn xlsx_in_this_build_is_refused_or_converted() {
         "unsupported_format"
     };
     assert!(err.contains(want), "{err}");
+    // #13967: the refusal cites the advisory that keeps XLSX off.
+    if !worker_converts {
+        assert!(err.contains("RUSTSEC-2026-0436"), "{err}");
+    }
+}
+
+#[test]
+fn no_worker_anywhere_names_the_install_command() {
+    // #13967: only trusty-markdown installed; CSV still converts.
+    let dir = tempfile::tempdir().unwrap();
+    let o = common::without_any_worker(dir.path())
+        .arg(survey("pdf"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(
+        err.starts_with("trusty-markdown: error: worker_missing: "),
+        "{err}"
+    );
+    assert!(err.contains(common::INSTALL), "{err}");
+    let csv = write(dir.path(), "a.csv", SJIS_CSV);
+    let o = common::without_any_worker(dir.path())
+        .arg(&csv)
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&o), SJIS_TABLE);
 }
 
 #[cfg(feature = "worker-tests")] // #13950 review: never a pass without running; see tests/common

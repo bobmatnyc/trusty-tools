@@ -226,6 +226,34 @@ fn stdio_server_answers_over_a_pipe() {
 }
 
 #[test]
+fn stdio_server_with_no_worker_names_the_install_command() {
+    // #13967: only trusty-markdown installed, served over a pipe.
+    let dir = tempfile::tempdir().unwrap();
+    let root = layout(dir.path());
+    std::fs::copy(common::survey("pdf"), root.join("survey.pdf")).unwrap();
+    let mut child = common::without_any_worker(dir.path())
+        .arg("mcp")
+        .arg("--root")
+        .arg(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": TOOL, "arguments": {"path": "survey.pdf"}}});
+    writeln!(stdin, "{line}").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("worker_missing: "), "{text}");
+    assert!(text.contains(common::INSTALL), "{text}");
+}
+
+#[test]
 fn stdio_server_refuses_a_missing_root() {
     let dir = tempfile::tempdir().unwrap();
     let output = Command::new(BIN)

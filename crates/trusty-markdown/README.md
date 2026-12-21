@@ -42,8 +42,10 @@ This crate never links Xberg. Worker formats go to the separate
 (its process pool, time limit and output-size limit), so a parser crash or
 hang fails one document. The worker is found the way the summarizer finds it:
 `--worker`, then `$TRUSTY_SUMMARIZER_CONVERT`, then beside the executable,
-then `PATH`. A missing worker fails worker formats with `worker_missing`;
-CSV, JSON and text still convert.
+then `PATH`. A missing worker fails worker formats with `worker_missing`,
+and the message names the install command,
+`cargo install --locked trusty-summarizer-convert`; CSV, JSON and text
+still convert.
 
 Markdown is an opt-in field of the worker request (`output: markdown`). The
 summarizer never sets it, so its plain output and its request lines are

@@ -50,7 +50,7 @@ const STDERR_TAIL: usize = 2048;
 /// directory holding the running executable, then that directory's parent
 /// when it is cargo's `deps` directory (a test binary), then each `PATH`
 /// entry. A named path (the first two) must exist; otherwise the error lists
-/// every place looked.
+/// every place looked and the install command ([`WORKER_INSTALL`]).
 /// Test: `workers/summarizer-convert/tests/worker.rs` (missing_worker_is_an_error_record,
 /// worker_is_found_beside_the_executable)
 pub fn locate_worker(configured: Option<&Path>) -> std::result::Result<PathBuf, String> {
@@ -102,11 +102,24 @@ pub fn locate_worker_from(
     if let Some(found) = dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file()) {
         return Ok(found);
     }
+    Err(not_found(&file, &dirs))
+}
+
+/// The command that installs the worker from crates.io (#13967).
+pub const WORKER_INSTALL: &str = "cargo install --locked trusty-summarizer-convert";
+
+/// Why (#13967): a `cargo install`ed library or CLI with no worker must say
+/// how to get one, not only where it looked.
+/// What: the not-found message, naming every directory searched and
+/// [`WORKER_INSTALL`].
+/// Test: `not_found_names_the_install_command`; trusty-markdown
+/// `tests/cli.rs` (no_worker_anywhere_names_the_install_command)
+fn not_found(file: &str, dirs: &[PathBuf]) -> String {
     let looked: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
-    Err(format!(
-        "`{file}` not found beside the executable or on PATH (looked in {}); set convert.worker or {WORKER_ENV}",
+    format!(
+        "`{file}` not found beside the executable or on PATH (looked in {}); install it with `{WORKER_INSTALL}`, or set convert.worker or {WORKER_ENV}",
         looked.join(", ")
-    ))
+    )
 }
 
 /// What a caller does when no worker can serve a document (#12470): the
@@ -629,5 +642,15 @@ mod tests {
             "Harbor Lights Survey\nBody text.\nkeep (style_name: open\n"
         );
         assert_eq!(strip_style_labels("plain\n"), "plain\n");
+    }
+
+    #[test]
+    fn not_found_names_the_install_command() {
+        let m = not_found(WORKER_BIN, &[PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert!(m.contains("(looked in /a, /b)"), "{m}");
+        assert!(
+            m.contains("`cargo install --locked trusty-summarizer-convert`"),
+            "{m}"
+        );
     }
 }

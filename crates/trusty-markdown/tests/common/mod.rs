@@ -11,6 +11,7 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The worker `TRUSTY_SUMMARIZER_CONVERT` names. Panics when it is unset
 /// or names no file: a worker test never passes without the worker.
@@ -53,4 +54,30 @@ pub fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let p = dir.join(name);
     std::fs::write(&p, bytes).unwrap();
     p
+}
+
+/// The worker install command a missing-worker message must name (#13967).
+pub const INSTALL: &str = "cargo install --locked trusty-summarizer-convert";
+
+/// Why (#13967): "only trusty-markdown installed" means no `--worker`, no
+/// `TRUSTY_SUMMARIZER_CONVERT` and no worker beside the binary or on `PATH`.
+/// What: a `trusty-markdown` command with that environment: the variable
+/// removed and `PATH` an empty directory. Panics when a worker sits beside
+/// the test binary, so the test never passes on a worker found there.
+pub fn without_any_worker(dir: &Path) -> Command {
+    let bin = Path::new(env!("CARGO_BIN_EXE_trusty-markdown"));
+    let beside = bin
+        .with_file_name(trusty_summarizer::worker::proto::WORKER_BIN)
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    assert!(
+        !beside.exists(),
+        "a worker beside the test binary would be found: {}",
+        beside.display()
+    );
+    let empty = dir.join("empty-path");
+    std::fs::create_dir_all(&empty).unwrap();
+    let mut cmd = Command::new(bin);
+    cmd.env_remove(trusty_summarizer::worker::WORKER_ENV)
+        .env("PATH", &empty);
+    cmd
 }
