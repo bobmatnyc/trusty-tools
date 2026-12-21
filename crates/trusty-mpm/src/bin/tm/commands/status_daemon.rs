@@ -92,6 +92,13 @@ pub(crate) fn listing_unavailable_line(err: &anyhow::Error) -> String {
     format!("sessions: listing unavailable ({err:#}) — the daemon itself answered /health")
 }
 
+/// #13910: test-only placeholder for the counts line, so the failing test
+/// compiles before the fix; it prints nothing, as `tm status` did.
+#[cfg(test)]
+pub(crate) fn session_counts_line(_sessions: &[crate::types::SessionRow]) -> String {
+    String::new()
+}
+
 /// `status` subcommand — probe daemon health, then list sessions.
 ///
 /// Why: the first thing an operator runs to see if the daemon is alive, and
