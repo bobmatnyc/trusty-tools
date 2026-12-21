@@ -33,7 +33,7 @@ SERVERS = {  # launch lines tm uses (builtin_server_entry, crates/trusty-mpm/src
 }
 CLAUDE_DENIED = "mcp__trusty-review__review_pr"
 SOCKET_MAX = 100  # sun_path is 104 bytes on macOS, 108 on Linux
-TM_CONFIG_UNDER_HOME = ".trusty-tools/trusty-mpm/claude-config"
+TM_CONFIG_UNDER_HOME = ".trusty-tools/trusty-mpm/claude-config"  # path-literal: allow (sandbox home of a study cell, not this host's install)
 TM_CONFIG = f"home/{TM_CONFIG_UNDER_HOME}"
 TM_CONFIG_FILES = (".claude.json", "settings.json")
 TC_SERVERS = "home/.trusty-tools/mcp/servers.toml"

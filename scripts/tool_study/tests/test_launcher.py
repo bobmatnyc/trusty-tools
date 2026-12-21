@@ -235,7 +235,7 @@ class ExecTests(Base):
         "e = os.environ\n"
         "home = Path(e['TRUSTY_DATA_DIR_OVERRIDE']).parent / 'home' if e.get('TRUSTY_SANDBOX') == '1' "
         "else Path(e['HOME'])\n"
-        "f = home / '.trusty-tools/trusty-mpm/claude-config/settings.json'\n"
+        "f = home / '.trusty-tools/trusty-mpm/claude-config/settings.json'\n"  # path-literal: allow (sandbox home of a study cell)
         "s = json.loads(f.read_text()) if f.is_file() else None\n"
         "print(json.dumps({'home': str(home), 'denied': None if s is None else len(s.get('deniedMcpServers', []))}))"
     )
@@ -679,7 +679,7 @@ class ClaudeCell(Base):
     TM = (
         "import subprocess\nfrom pathlib import Path\n"
         "home = Path(os.environ['TRUSTY_DATA_DIR_OVERRIDE']).parent / 'home'\n"
-        "env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(home / '.trusty-tools/trusty-mpm/claude-config')}\n"
+        "env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(home / '.trusty-tools/trusty-mpm/claude-config')}\n"  # path-literal: allow (sandbox home of a study cell)
         "if LAUNCH:\n"
         "    subprocess.run(['claude', '--version'], env=env, check=True)\n"
         "    subprocess.run(['claude', '-p', '--output-format', 'stream-json'], env=env, check=True)\n"
