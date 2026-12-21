@@ -50,7 +50,7 @@ const MEMORY_WORDS: &str = "In your reply, describe your memory in plain words: 
 /// What: when to write the block, its JSON shape (the console's plan rule
 /// shape), one block at most and no time zone.
 /// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
-// #13920: owner ruling Dsq, an edit is a delete and an add; keep device_prompt.py in step.
+// #13920: an edit is a new proposal and the owner deletes the old task; keep device_prompt.py in step.
 const SCHEDULE_BLOCK: &str = "When the owner asks you to schedule something (a reminder, a \
      recurring check, a task at a set time), end your reply with one fenced block whose info \
      string is `schedule`, holding one JSON object: {\"instruction\": the task in the owner's \
@@ -387,12 +387,12 @@ pub(super) fn prompt_offering(
 mod schedule_wording_tests {
     use super::SCHEDULE_BLOCK;
 
-    /// Why: #13920 — owner ruling Dsq (2026-12-20): for December an edit of a scheduled
-    /// task is deleting the old task and adding a new one; the assistant cannot change one.
+    /// Why: #13920 — the assistant has no tool to delete or change a scheduled task, so
+    /// to edit one it proposes a new one and asks the owner to delete the old one.
     /// What: the block carries both sentences, word for word.
     /// Test: this test.
     #[test]
-    fn the_schedule_block_says_an_edit_is_a_delete_and_an_add() {
+    fn the_schedule_block_says_an_edit_is_a_new_proposal_and_an_owner_delete() {
         for sentence in [
             "You cannot change a scheduled task.",
             "To edit one, propose a new one and ask the owner to delete the old one.",

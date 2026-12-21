@@ -64,7 +64,7 @@ NO_TOOL_PASSAGES = (
     "alternatives. A web search is not a substitute for live data.\n"
 )
 # src/ask/prompt.rs `SCHEDULE_BLOCK`, verbatim.
-# #13920: owner ruling Dsq, an edit is a delete and an add; keep prompt.rs in step.
+# #13920: an edit is a new proposal and the owner deletes the old task; keep prompt.rs in step.
 SCHEDULE_BLOCK = (
     "When the owner asks you to schedule something (a reminder, a "
     "recurring check, a task at a set time), end your reply with one fenced block whose info "

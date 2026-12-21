@@ -381,7 +381,7 @@ class PartialLineTests(unittest.TestCase):
 
 
 class PromptTests(unittest.TestCase):
-    def test_the_schedule_block_says_an_edit_is_a_delete_and_an_add(self) -> None:
+    def test_the_schedule_block_says_an_edit_is_a_new_proposal_and_an_owner_delete(self) -> None:
         # #13920: the same two sentences as src/ask/prompt.rs `SCHEDULE_BLOCK`.
         for sentence in ("You cannot change a scheduled task.",
                          "To edit one, propose a new one and ask the owner to delete the old one."):
