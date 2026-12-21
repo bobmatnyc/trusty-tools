@@ -72,8 +72,10 @@ fn unknown_extension_and_size_limit_are_refused() {
             .unwrap()
             .starts_with("| a | b |")
     );
-    let mut small = Options::default();
-    small.max_input_bytes = 4;
+    let small = Options {
+        max_input_bytes: 4,
+        ..Options::default()
+    };
     let p = write(dir.path(), "big.txt", b"12345");
     let err = MarkdownConverter::new(&small)
         .convert_path(&p, None)
