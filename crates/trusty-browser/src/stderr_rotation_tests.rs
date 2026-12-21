@@ -4,9 +4,8 @@
 //! `dup2` lands on the test's own file and the harness output is untouched.
 //! Every file lives in a temp dir.
 
+// `Write` and `AsRawFd` come in through the parent's imports.
 use super::*;
-use std::io::Write as _;
-use std::os::fd::AsRawFd as _;
 
 const CAP: u64 = 1024;
 
@@ -87,7 +86,14 @@ fn writes_past_the_cap_keep_the_live_log_bounded_with_two_generations() {
         vec![LOG_NAME, "service.stderr.log.1", "service.stderr.log.2"],
         "exactly the live log, .1 and .2"
     );
-    assert!(len(&path) > 0, "the writer still writes to the live log");
+    // The last check rotated (25 rotations of 12 chunks), so the live log is
+    // empty here; one more write proves fd now names the fresh live log.
+    file.write_all(CHUNK).expect("write");
+    assert_eq!(
+        read(&path),
+        CHUNK,
+        "the writer still writes to the live log"
+    );
 }
 
 /// #13767 AC3: the first rotation moves an oversized log to `.1` byte for
