@@ -90,7 +90,8 @@ LANE	features	trusty-console/architect-dashboard
 # (cfg sites, so not NO-CFG).
 LANE	features	trusty-delegation-guard/types
 LANE	features	trusty-embedderd/bundled-ort,trusty-embedderd/daemon,trusty-embedderd/load-dynamic
-LANE	features	trusty-mcp/config,trusty-mcp/daemon-bridge-json-rpc
+# #13964: `daemon-bridge` gates the daemon_bridge and single_flight modules (cfg sites).
+LANE	features	trusty-mcp/config,trusty-mcp/daemon-bridge,trusty-mcp/daemon-bridge-json-rpc
 LANE	features	trusty-memory/daemon,trusty-memory/mcp-schema,trusty-memory/server
 # #9271: the engine's test seams (`engine::retrieval` mock embedder, the
 # `engine::store` format fixtures), formerly trusty-common's.
@@ -102,6 +103,9 @@ LANE	features	trusty-browser/test-seams
 LANE	features	trusty-review/http-server,trusty-review/mcp,trusty-review/report
 LANE	features	trusty-search/candle,trusty-search/clustering,trusty-search/ner,trusty-search/test-support
 LANE	features	trusty-secrets/ancestry,trusty-secrets/api,trusty-secrets/cli-backends,trusty-secrets/server,trusty-secrets/store,trusty-secrets/test-support
+# #13964: `embed` and `openai` gate the local embedder and the OpenAI endpoint
+# modules (cfg sites, so not NO-CFG); both are default-on.
+LANE	features	trusty-summarizer/embed,trusty-summarizer/openai
 #
 # ---------------------------------------------------------------------------
 # NO-CFG — gates no `cfg` site in the crate's own src/**, verified per run.
