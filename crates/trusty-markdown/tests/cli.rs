@@ -124,6 +124,9 @@ fn no_worker_anywhere_names_the_install_command() {
         "{err}"
     );
     assert!(err.contains(common::INSTALL), "{err}");
+    // The binary's directory is both beside it and on PATH: listed once.
+    let bin_dir = Path::new(BIN).parent().unwrap().display().to_string();
+    assert_eq!(err.matches(bin_dir.as_str()).count(), 1, "{err}");
     let csv = write(dir.path(), "a.csv", SJIS_CSV);
     let o = common::without_any_worker(dir.path())
         .arg(&csv)

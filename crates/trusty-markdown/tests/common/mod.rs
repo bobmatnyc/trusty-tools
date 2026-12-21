@@ -62,8 +62,9 @@ pub const INSTALL: &str = "cargo install --locked trusty-summarizer-convert";
 /// Why (#13967): "only trusty-markdown installed" means no `--worker`, no
 /// `TRUSTY_SUMMARIZER_CONVERT` and no worker beside the binary or on `PATH`.
 /// What: a `trusty-markdown` command with that environment: the variable
-/// removed and `PATH` an empty directory. Panics when a worker sits beside
-/// the test binary, so the test never passes on a worker found there.
+/// removed and `PATH` an empty directory then the binary's own directory (as
+/// after a `cargo install`). Panics when a worker sits beside the test
+/// binary, so the test never passes on a worker found there.
 pub fn without_any_worker(dir: &Path) -> Command {
     let bin = Path::new(env!("CARGO_BIN_EXE_trusty-markdown"));
     let beside = bin
@@ -77,7 +78,8 @@ pub fn without_any_worker(dir: &Path) -> Command {
     let empty = dir.join("empty-path");
     std::fs::create_dir_all(&empty).unwrap();
     let mut cmd = Command::new(bin);
+    let path = std::env::join_paths([empty.as_path(), bin.parent().unwrap()]).unwrap();
     cmd.env_remove(trusty_summarizer::worker::WORKER_ENV)
-        .env("PATH", &empty);
+        .env("PATH", path);
     cmd
 }

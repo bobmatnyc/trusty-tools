@@ -97,7 +97,13 @@ pub fn locate_worker_from(
         dirs.insert(0, dir);
     }
     if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
+        // #13967: an installed binary's own dir is usually on PATH too; look
+        // (and report) each directory once.
+        for dir in std::env::split_paths(&path) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
     }
     if let Some(found) = dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file()) {
         return Ok(found);
