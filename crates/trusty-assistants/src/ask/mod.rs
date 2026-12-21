@@ -659,7 +659,8 @@ impl AskEngine {
     /// #12860: its answer gets [`source_labels::checked`] after the path check.
     /// #12881: then [`coverage_totals::checked`] and [`relayed_status::checked`].
     /// #13994: the system message ends with [`time_math::fact_block_for`]'s
-    /// computed time facts, if any; the model still writes the whole reply.
+    /// computed time facts, if any; the model still writes the whole reply, and
+    /// [`time_math::reply_check::checked`] corrects a figure that contradicts them.
     /// A loop timeout logs [`timeout_log_line`] (#12832). #12453 M48: the
     /// adapter is wrapped in [`ask_timing::wrap`], so each request logs its phases.
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,

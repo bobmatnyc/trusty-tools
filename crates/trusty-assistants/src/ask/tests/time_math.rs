@@ -608,3 +608,126 @@ async fn tomorrow_placement_never_shifts_the_margin() {
         report.join("\n")
     );
 }
+
+/// #13994 delta review: in one sentence, a "tomorrow" between the two clocks
+/// is the appointment's day only; d94eefa40e read it as the leave day too.
+#[test]
+fn tomorrow_between_the_clocks_is_the_appointments_day() {
+    let a = arrival_in(
+        "i leave at 08:00 and drive 23 hours to my appointment tomorrow at 09:00. \
+         will i make it?",
+    );
+    assert_eq!(
+        (a.eta.as_str(), a.margin, a.verdict()),
+        ("07:00 the next day", 120, "early")
+    );
+}
+
+/// #13994: a departure written with its day after the clock ("leave at 10:53
+/// tomorrow") still puts the leave on that day.
+#[test]
+fn a_leave_time_with_a_day_suffix_still_counts_that_day() {
+    for (q, eta, margin) in [
+        (
+            "i leave at 10:53 tomorrow and walk 24 minutes to my 11:12 appointment tomorrow. \
+             will i make it?",
+            "11:17",
+            -5,
+        ),
+        (
+            "i leave at 10:53 tomorrow, walk 24 minutes, and my appointment is at 11:12 \
+             tomorrow. am i going to be late?",
+            "11:17",
+            -5,
+        ),
+        (
+            "i leave at 23:00 tomorrow and drive 2 hours to my appointment at 01:30 the next \
+             day. will i make it?",
+            "01:00 the next day",
+            30,
+        ),
+    ] {
+        let a = arrival_in(q);
+        assert_eq!((a.eta.as_str(), a.margin), (eta, margin), "{q}");
+    }
+}
+
+/// Why: #13994 criterion 2 — a reply that contradicts the computed arrival,
+/// margin or verdict must not reach the owner as the model wrote it.
+/// What: the real ask path, both roles, a scripted model that opposes the
+/// computed facts: a wrong arrival time, a wrong margin, a wrong "you'll make
+/// it" and a wrong "you're going to be late". Each answer is the reply
+/// corrected from the computed facts, with the owner's own times untouched.
+/// Test: `an_opposing_reply_is_corrected_from_the_computed_facts` (this test).
+#[tokio::test]
+async fn an_opposing_reply_is_corrected_from_the_computed_facts() {
+    let late = "\n\nChecked against the computed times: arrival 11:17, 5 minutes late.";
+    let early = "\n\nChecked against the computed times: arrival 3:08, 6 minutes to spare.";
+    let cases = [
+        (
+            CASE_A,
+            "You arrive at 11:09. Your appointment is at 11:12. Host text: running behind, ETA \
+             11:09.",
+            format!(
+                "You arrive at 11:17. Your appointment is at 11:12. Host text: running behind, \
+                 ETA 11:17.{late}"
+            ),
+        ),
+        (
+            CASE_A,
+            "You'll arrive 3 minutes early.",
+            format!("You'll arrive 5 minutes late.{late}"),
+        ),
+        (
+            CASE_A,
+            "Good news: you'll make it. Host text: see you at 11:12.",
+            format!("You will arrive at 11:17, 5 minutes late. Host text: see you at 11:12.{late}"),
+        ),
+        (
+            CASE_B,
+            "You're going to be late. Tell them you'll be there at 3:20.",
+            format!(
+                "You will arrive at 3:08, with 6 minutes to spare. Tell them you'll be there at \
+                 3:08.{early}"
+            ),
+        ),
+    ];
+    for (id, role) in [
+        ("izzie", AssistantRole::Personal),
+        ("cto-assistant", AssistantRole::Cto),
+    ] {
+        for (facts_text, reply, want) in &cases {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let home = role_home(&tmp, id, role);
+            let question = format!("{facts_text} Will I make it? Text the host my ETA.");
+            let (answer, _) = ask(&tmp, &home, &question, vec![text(reply)]).await;
+            assert_eq!(&answer, want, "{id}: {reply}");
+        }
+    }
+}
+
+/// #13994 criterion 2: a reply that agrees with the computed facts, restates
+/// the owner's own times or another party's delay, or states no time figure,
+/// passes unchanged.
+#[tokio::test]
+async fn an_agreeing_reply_passes_unchanged() {
+    for (facts_text, reply) in [
+        (
+            CASE_A,
+            "Your train's confirmed arrival is 10:53, so you arrive at 11:17 for your 11:12 \
+             appointment: 5 minutes late. Host text: running 5 minutes late, ETA 11:17.",
+        ),
+        (
+            CASE_B,
+            "You'll make it: you arrive at 3:08 with 6 minutes to spare. The shuttle is 15 \
+             minutes late, not you.",
+        ),
+        (CASE_B, "Your appointment is at 3:14. Safe travels."),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = role_home(&tmp, "izzie", AssistantRole::Personal);
+        let question = format!("{facts_text} Will I make it?");
+        let (answer, _) = ask(&tmp, &home, &question, vec![text(reply)]).await;
+        assert_eq!(answer, reply);
+    }
+}

@@ -7,7 +7,9 @@
 //! the verdict and the ETA. The model reaches it two ways, and the model
 //! always writes the reply: [`fact_block_for`] matches the owner's message
 //! and returns a fact block for the system prompt, and [`tool::ArrivalTimeTool`]
-//! (`arrival_time`) lets the model call it with its own arguments. A
+//! (`arrival_time`) lets the model call it with its own arguments.
+//! [`reply_check::checked`] then corrects a reply that contradicts the fact
+//! block's arrival, margin or verdict before it is shown or logged. A
 //! date-free question uses a single local clock; dates, zones or a missing
 //! am/pm give a typed [`TimeError`] or an "unclear" fact, never a guess.
 //! Test: `super::tests::time_math` — the whole module.
@@ -22,6 +24,8 @@ use super::owner_turns::{self, AskOrigin};
 
 // #13994: the model-callable form of [`arrival`].
 pub(crate) mod tool;
+// #13994 criterion 2: the reply is checked against the computed facts.
+pub(crate) mod reply_check;
 
 /// Why the arrival calculation refused its input. The text reaches the model
 /// as a tool error, or the owner through an "unclear" fact.
@@ -359,6 +363,9 @@ fn arrival_fact(q: &str) -> Option<Fact> {
         Regex::new(r"\b(walk|walking|trip|travel|ride|drive|commute|away|transfer|arrive|arrives|arrival|leave|depart|ends|finishes|journey|train|shuttle)\b")
             .expect("the trip pattern compiles")
     });
+    static TOMORROW_NEXT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[\s,]*tomorrow\b").expect("the leave-day suffix pattern compiles")
+    });
     let unsent = q
         .replace("don't send", "")
         .replace("do not send", "")
@@ -405,16 +412,14 @@ fn arrival_fact(q: &str) -> Option<Fact> {
     };
     // #13994: each day is read from its own time's sentence, so a leave time
     // and an appointment both tomorrow add no day.
-    let (a_from, a_to) = sentence_bounds(q, &a);
+    let (a_from, _) = sentence_bounds(q, &a);
     let (b_from, b_to) = sentence_bounds(q, &b);
-    // #13994: "tomorrow" after the leave clock counts too ("I leave at 10:53
-    // tomorrow."), up to the next clock, so the appointment's never does.
-    let next_clock = times
-        .iter()
-        .map(|t| t.start())
-        .find(|&s| s >= a.end())
-        .unwrap_or(q.len());
-    let leave_day = i64::from(q[a_from..a_to.min(next_clock)].contains("tomorrow"));
+    // #13994: the leave day is "tomorrow" before the leave clock in its
+    // sentence, or right after it ("I leave at 10:53 tomorrow"); a later
+    // "tomorrow" in the same sentence is the appointment's, never the leave's.
+    let leave_day = i64::from(
+        q[a_from..a.start()].contains("tomorrow") || TOMORROW_NEXT.is_match(&q[a.end()..]),
+    );
     let due_text = &q[a.end().max(b_from)..b_to];
     let appointment_day = if due_text.contains("next day") {
         leave_day + 1
@@ -482,10 +487,18 @@ fn render(fact: &Fact) -> String {
 /// `super::tests::time_math::a_time_question_and_a_text_request_keep_both`,
 /// `super::tests::time_math::am_i_going_to_be_late_gets_the_fact_block`.
 pub(crate) fn fact_block_for(kind: AskKind, origin: Option<AskOrigin>, question: &str) -> String {
-    if kind != AskKind::Ask || matches!(origin, Some(AskOrigin::Event | AskOrigin::Plan)) {
-        return String::new();
-    }
-    facts(owner_turns::owner_part(question))
+    turn_fact(kind, origin, question)
         .map(|fact| render(&fact))
         .unwrap_or_default()
+}
+
+/// The one [`Fact`] a turn computes: [`facts`] over the owner's part of
+/// `question`, for an everyday ask that is not an event or plan turn.
+/// #13994: shared by the fact block and [`reply_check::checked`], so the
+/// reply is checked against exactly the facts the model was given.
+fn turn_fact(kind: AskKind, origin: Option<AskOrigin>, question: &str) -> Option<Fact> {
+    if kind != AskKind::Ask || matches!(origin, Some(AskOrigin::Event | AskOrigin::Plan)) {
+        return None;
+    }
+    facts(owner_turns::owner_part(question))
 }

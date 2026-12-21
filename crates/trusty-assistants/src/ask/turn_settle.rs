@@ -30,8 +30,8 @@ use super::{
     AskEngine, AskError, AskLimits, AskOutcome, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef,
     ThreadStore, TurnLog, TurnRecord, approval, artifact_claims, cited_sources, coverage_totals,
     live_state, memory_forget, owner_turns, relayed_status, replay_window, reply_drafts,
-    save_markdown, source_labels, source_lookup, step_timing, store_claims, threads, turn_for,
-    writing, writing_flow,
+    save_markdown, source_labels, source_lookup, step_timing, store_claims, threads, time_math,
+    turn_for, writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -324,8 +324,10 @@ impl AskEngine {
     /// The post-model checks of [`Self::run_turns`] over the model's `content`,
     /// in order; [`AskError::EmptyAnswer`] when nothing is left before the
     /// source-lookup settle. #13419: moved out of `mod.rs` for the SLOC cap,
-    /// unchanged but for each check being a [`step_timing`] step.
-    /// Test: `super::tests::step_timing_tests::a_slow_thread_ask_with_a_save_logs_its_slowest_step_once`.
+    /// unchanged but for each check being a [`step_timing`] step. #13994: then
+    /// [`time_math::reply_check::checked`] against the computed time facts.
+    /// Test: `super::tests::step_timing_tests::a_slow_thread_ask_with_a_save_logs_its_slowest_step_once`,
+    /// `super::tests::time_math::an_opposing_reply_is_corrected_from_the_computed_facts`.
     pub(super) async fn checked_answer(
         &self,
         content: &str,
@@ -348,6 +350,10 @@ impl AskEngine {
         // #12881: a relayed task's status is the source's, never the model's words.
         let answer =
             step_timing::sync("relayed_status", || relayed_status::checked(&answer, calls));
+        // #13994: a time figure contradicting the computed facts is corrected.
+        let answer = step_timing::sync("time_facts", || {
+            time_math::reply_check::checked(&answer, self.kind, self.origin, question)
+        });
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
