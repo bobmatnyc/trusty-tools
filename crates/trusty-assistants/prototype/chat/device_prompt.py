@@ -77,8 +77,8 @@ SCHEDULE_BLOCK = (
     "time; never add a time zone. A weekly rule takes one weekday; for several days, say that "
     "is not supported yet and write no block. The block only proposes the task: say it is "
     "scheduled only once the owner confirms it. Write no block unless the owner asked to "
-    "schedule something, and never more than one. You cannot change a scheduled task. An "
-    "edit of a scheduled task is deleting the old task and adding a new one.\n"
+    "schedule something, and never more than one. You cannot change a scheduled task. To "
+    "edit one, delete the old task and add a new one, and tell the owner you did so.\n"
 )
 
 
