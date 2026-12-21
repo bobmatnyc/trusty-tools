@@ -138,6 +138,7 @@ pub fn probe(config: &ConvertConfig) -> Result<PathBuf> {
         &program,
         Duration::from_millis(config.start_timeout_ms),
         config.max_output_bytes,
+        OutputKind::Plain,
     )?;
     Ok(program)
 }
@@ -181,9 +182,11 @@ impl WorkerConverter {
     /// Why (#13950): `trusty-markdown` reuses this pool and its limits for
     /// Markdown; the summarizer keeps [`WorkerConverter::new`] (plain).
     /// What: [`WorkerConverter::new`] whose requests ask for `output`. A
-    /// worker that answers another kind fails the file with a protocol
-    /// error, so plain text is never passed off as Markdown.
-    /// Test: `workers/summarizer-convert/tests/markdown.rs`
+    /// worker whose hello does not list `output` is refused at start (#13965),
+    /// and one that answers another kind fails the file; either way it is a
+    /// protocol error, so plain text is never passed off as Markdown.
+    /// Test: `workers/summarizer-convert/tests/markdown.rs`,
+    /// `tests/worker_protocol.rs`
     pub fn with_output(config: &ConvertConfig, output: OutputKind) -> Self {
         WorkerConverter {
             program: locate_worker(config.worker.as_deref()),
@@ -228,6 +231,7 @@ impl WorkerConverter {
                     program,
                     Duration::from_millis(self.limits.start_timeout_ms),
                     self.limits.max_output_bytes,
+                    self.output,
                 );
                 if started.is_err() {
                     self.release(None);
@@ -338,8 +342,14 @@ struct Process {
 }
 
 impl Process {
-    /// Starts the worker and checks its hello line.
-    fn start(program: &Path, timeout: Duration, max_line: u64) -> Result<Process> {
+    /// Starts the worker and checks its hello line: this build and protocol,
+    /// and (#13965) `want` among the outputs it serves.
+    fn start(
+        program: &Path,
+        timeout: Duration,
+        max_line: u64,
+        want: OutputKind,
+    ) -> Result<Process> {
         let fail = |failure, message: String| Error::Worker { failure, message };
         let mut child = Command::new(program)
             .stdin(Stdio::piped())
@@ -405,10 +415,19 @@ impl Process {
                 return Err(e);
             }
         };
-        match serde_json::from_slice::<Hello>(&hello) {
-            Ok(h) if h == Hello::current() => Ok(process),
+        let refusal = match serde_json::from_slice::<Hello>(&hello) {
+            Ok(h) if h.same_build() && h.serves(want) => return Ok(process),
+            // #13965: a 0.2.2 worker would answer a Markdown request with
+            // plain text; refuse it before any document is sent.
+            Ok(h) if h.same_build() => format!(
+                "{} reports converter `{}` protocol {} serving {:?}, not the {want:?} output asked for; \
+                 a worker older than this host (trusty-summarizer 0.2.2 or earlier) serves plain text only",
+                program.display(),
+                h.converter,
+                h.protocol,
+                h.outputs
+            ),
             other => {
-                process.kill();
                 let got = match other {
                     Ok(h) => format!(
                         "converter `{}` protocol {} ({})",
@@ -418,15 +437,14 @@ impl Process {
                     ),
                     Err(e) => format!("an unreadable hello ({e})"),
                 };
-                Err(fail(
-                    WorkerFailure::Protocol,
-                    format!(
-                        "{} reports {got}; this host is the {BUILD_NAME} and expects converter `{CONVERTER_NAME}`",
-                        program.display()
-                    ),
-                ))
+                format!(
+                    "{} reports {got}; this host is the {BUILD_NAME} and expects converter `{CONVERTER_NAME}`",
+                    program.display()
+                )
             }
-        }
+        };
+        process.kill();
+        Err(fail(WorkerFailure::Protocol, refusal))
     }
 
     /// Sends one document and waits for its answer.
@@ -489,7 +507,9 @@ impl Process {
         match (response, req.output) {
             (Response::Ok { text, .. }, OutputKind::Plain)
             | (Response::Markdown { text, .. }, OutputKind::Markdown) => Ok(text),
-            // #13950: a worker that predates Markdown answers `ok`.
+            // #13950: a worker that predates Markdown answers `ok`. #13965:
+            // the hello check refuses one that says so; this catches one that
+            // lists Markdown and still answers plain.
             (Response::Ok { .. } | Response::Markdown { .. }, want) => Err(Error::Worker {
                 failure: WorkerFailure::Protocol,
                 message: format!(

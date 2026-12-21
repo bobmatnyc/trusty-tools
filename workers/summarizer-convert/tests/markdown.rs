@@ -2,8 +2,10 @@
 //! `WorkerConverter::with_output`, as `trusty-markdown` drives it.
 //!
 //! The real worker is this package's binary; the "older worker" case uses
-//! `examples/stand_in_worker.rs`, which answers every request `ok` (plain),
-//! as a worker from before #13950 does.
+//! `examples/stand_in_worker.rs`, which lists Markdown in its hello yet
+//! answers every request `ok` (plain). A real 0.2.2 worker's hello lists no
+//! Markdown and is refused at start: `crates/trusty-summarizer/tests/worker_protocol.rs`
+//! (#13965).
 
 use std::path::{Path, PathBuf};
 

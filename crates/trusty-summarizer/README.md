@@ -500,13 +500,20 @@ Per-file failures and their record `kind`:
 | `worker_crashed` | The worker exited mid-file; the message has its exit status and stderr tail |
 | `worker_timeout` | No answer within `convert.timeout_ms`; the worker is killed |
 | `worker_output_too_large` | The answer exceeded `convert.max_output_bytes`; the worker is killed |
-| `worker_protocol` | A garbled answer, or a worker of another version or build; the message names both builds |
+| `worker_protocol` | A garbled answer, a worker of another version or build (the message names both builds), or a worker that does not serve the output asked for, such as a 0.2.2 worker asked for Markdown |
 | `conversion_failed` | The worker reported a parse error; the worker stays in use |
 | `no_text_extracted` | The document converted to empty text, as a scanned PDF does |
 | `empty_summary` | The summary mode produced an empty summary, as an extractive mode does on text with no prose sentences; nothing is cached |
 
 After a crash, timeout or oversize answer the next file starts a fresh
 worker, and the batch goes on.
+
+The worker protocol is version 1 and changes only by adding opt-in request
+fields (#13965; the rule is in `src/worker/proto.rs`, "Versioning"). The
+worker's hello lists the outputs it serves. A host asking for Markdown
+refuses a worker whose hello does not list it, so a 0.2.2 worker, which
+serves plain text only, is never used for Markdown; the summarizer, which
+asks for plain text, still uses it.
 
 ```toml
 [convert]
