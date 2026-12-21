@@ -37,6 +37,7 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use crate::ask::about_me::is_write_class;
+use crate::ask::archive_eligibility::screen_proposal;
 use crate::ask::gw_scope::SharedBinding;
 use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
 use crate::ask::owner_turns::AskTurn;
@@ -157,12 +158,15 @@ impl ToolExecutor for ApprovedWriteTool {
     /// the owner channel, then records the exact `args` (and, for a Google
     /// write, the bound account) on a blocking task and answers the pending
     /// id and the `ta approve` line. Nothing runs on the approve path.
+    /// #13772: before `free` or `approve`, an archive or label call passes
+    /// [`screen_proposal`]; a failing call runs and records nothing.
     /// Test: `crate::ask::tests::approved_write_tests::a_write_call_records_the_exact_arguments_and_runs_nothing`,
     /// `crate::ask::tests::approved_write_tests::a_config_change_flips_a_write_between_free_and_approve`,
     /// `crate::ask::tests::approved_write_tests::a_refused_class_runs_nothing_and_records_nothing`,
     /// `crate::ask::tests::approved_write_tests::a_call_off_the_owner_channel_records_nothing`,
     /// `crate::ask::tests::google_writes_tests::each_class_path_runs_proposes_or_refuses`,
-    /// `crate::ask::tests::google_writes_tests::a_binding_of_another_instance_is_refused_before_dispatch`.
+    /// `crate::ask::tests::google_writes_tests::a_binding_of_another_instance_is_refused_before_dispatch`,
+    /// `crate::ask::tests::archive_proposal_gate_tests::an_archive_proposal_for_an_important_fyi_is_not_presented_as_archive`.
     async fn execute(&self, args: Value) -> ToolResult {
         let account = if google::is_google_write(&self.name) {
             let assistant = self.home.id().as_str();
@@ -173,7 +177,15 @@ impl ToolExecutor for ApprovedWriteTool {
         } else {
             None
         };
-        match class_now_for(&self.home, &self.name, &args) {
+        let class = class_now_for(&self.home, &self.name, &args);
+        // #13772: an archive or label call failing the eligibility rule is
+        // neither run nor proposed; it answers keep or review with reasons.
+        if class != WriteClass::Refused
+            && let Some(refusal) = screen_proposal(&self.name, &args)
+        {
+            return ToolResult::err(refusal);
+        }
+        match class {
             WriteClass::Free => self.inner.dispatch(&self.name, args).await,
             WriteClass::Refused => ToolResult::err(format!(
                 "`{}` is refused for this assistant by `[{WRITE_CLASSES_TABLE}]` in its \
