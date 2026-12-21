@@ -317,6 +317,40 @@ async fn a_count_the_state_block_states_passes_with_no_call() {
     }
 }
 
+/// Why: #13309 critic HIGH (Architect ruling) — only a count the state
+/// block states is backed; a due date stored as `2026-12-09` or a digit in
+/// an item's text is no count, so it backs no "nine remaining".
+/// What: with one open commitment, due `2026-12-09` in the first case and
+/// with a 9 in its text in the second, and no tool call, "Nine items are
+/// still remaining." is replaced by [`NO_TOOL_RESULT`] and not logged.
+#[tokio::test]
+async fn a_number_inside_a_state_item_is_not_a_stated_count() {
+    let now = Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap();
+    let reply = "Nine items are still remaining.";
+    for (item, due, shown) in [
+        (
+            "Book the caterer",
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 9),
+            "\"2026-12-09\"",
+        ),
+        ("Order 9 chairs", None, "\"Order 9 chairs\""),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        agenda::add_commitment(&home, item, due, now).expect("commitment");
+        let (answer, requests, llm) = ask_once(&home, &tmp, COMMITMENTS_Q, reply).await;
+        let system = llm.requests()[0]
+            .messages
+            .iter()
+            .filter_map(|m| m.content.as_deref())
+            .any(|c| c.contains(shown));
+        assert!(system, "the state block reached the model: {item}");
+        assert_eq!(requests, 1, "no tool call ran: {item}");
+        assert_eq!(answer, NO_TOOL_RESULT, "{item}");
+        assert!(logged(&home).is_empty(), "{item}");
+    }
+}
+
 /// Why: #13309 review HIGH 2 — every chat-window ask ends with the request
 /// note and the naming request, whose line breaks, commas and numbers read
 /// as the owner's own data, so the guard let every window claim through.

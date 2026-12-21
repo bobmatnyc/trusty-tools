@@ -189,20 +189,20 @@ pub(crate) fn unbacked(
     claimed || bare_count(&blank_not_counts(kept), &question, &stated)
 }
 
-/// The numbers the saved-state block `state` states, and each section's
-/// item count (#13309).
+/// The counts the saved-state block `state` states: each section's item
+/// count (#13309).
 ///
 /// Why: "You have 3 commitments remaining" restates the block the system
-/// prompt carried this turn ([`super::state_block::render`]).
-/// What: every whole number in the block, and, for each run of `- ` item
-/// lines, how many items it holds, where `- … and N more` adds N. Empty for
-/// a turn with no block.
-/// Test: `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
+/// prompt carried this turn ([`super::state_block::render`]). Only a count
+/// the block states is backed; a due date, a digit in an item's text, a key
+/// or a handle is no count.
+/// What: for each run of `- ` item lines, how many items it holds, where
+/// `- … and N more` adds N. Empty for a turn with no block.
+/// Test: `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`,
+/// `super::tests::unbacked_claim_cases_tests::a_number_inside_a_state_item_is_not_a_stated_count`.
 fn state_numbers(state: &str) -> HashSet<u64> {
-    let mut out: HashSet<u64> = NUMBER
-        .find_iter(&blank_not_counts(state))
-        .filter_map(|m| value(m.as_str()))
-        .collect();
+    // #13309: section item counts only; no other number in the block is backed.
+    let mut out = HashSet::new();
     let mut items = 0;
     for line in state.lines().chain([""]) {
         match line.strip_prefix("- ") {
