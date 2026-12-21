@@ -6,10 +6,13 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Converts local documents to Markdown: a library, a CLI and an MCP stdio server."
-# #13950 slice 1: not on crates.io yet; it ships beside the converter worker
-# from `workers/summarizer-convert`, like trusty-summarizer.
-publish = false
+homepage = "https://trustytools.dev"
+readme = "README.md"
+description = "Converts local documents (PDF, DOCX, PPTX, HTML, CSV) to Markdown: a library, a CLI and an MCP stdio server."
+keywords = ["markdown", "document-conversion", "pdf", "mcp", "cli"]
+categories = ["command-line-utilities", "text-processing"]
+# #13968: published to crates.io. The converter worker that links Xberg is a
+# separate process (`workers/summarizer-convert`) and is never linked here.
 
 [lib]
 path = "src/lib.rs"
@@ -34,12 +37,17 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 # JSON-RPC envelopes and the stdio dispatch loop. #13964: no default
 # features, so the daemon-bridge HTTP client (reqwest) stays out; a path
 # dependency, because a `workspace = true` entry cannot turn defaults off.
-trusty-mcp = { path = "../trusty-mcp", default-features = false }
+trusty-mcp = { path = "../trusty-mcp", version = "0.2", default-features = false }
 # The converter worker host (`WorkerConverter`) and its wire format. The
 # worker that links Xberg is a separate process; this crate never links it.
 # #13964: no default features, so neither fastembed (ONNX Runtime) nor ureq
 # is linked; conversion needs neither.
-trusty-summarizer = { path = "../trusty-summarizer", default-features = false }
+trusty-summarizer = { path = "../trusty-summarizer", version = "0.3", default-features = false }
+
+[package.metadata.docs.rs]
+# Why: the default build is the documented surface; `worker-tests` only
+#      compiles tests that need a built converter worker, so it stays off.
+all-features = false
 
 [features]
 # #13950 review: compiles the tests that drive the real converter worker
