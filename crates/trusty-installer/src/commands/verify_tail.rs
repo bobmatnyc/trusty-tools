@@ -875,9 +875,12 @@ fn verify_one(m: &StableMember, remaining_budget: Duration) -> VerifyRow {
 /// a pass, so the skip leaves the install exit code unchanged. Otherwise
 /// patches `<root>/.mcp.json`, runs the index/palace stages, and returns the
 /// ensure report's `all_ok` with the stages that were skipped (#13727); `home`
-/// is never a project folder for them.
+/// is never a project folder for them. Outside a project folder the
+/// `.mcp.json` patch is skipped too (#13454).
 /// Test: `root_install_tail_writes_no_mcp_json`,
-/// `no_project_folder_installs_with_exit_0_and_names_the_skip_13727`.
+/// `no_project_folder_installs_with_exit_0_and_names_the_skip_13727`,
+/// `a_read_only_non_project_cwd_installs_with_exit_0_13454`,
+/// `a_failed_mcp_patch_inside_a_project_still_exits_2_13454`.
 pub(super) fn project_stages(
     euid: Option<u32>,
     root: &std::path::Path,
@@ -890,8 +893,19 @@ pub(super) fn project_stages(
         eprintln!("{}", root_guard::INSTALL_ROOT_SKIP);
         return true.into();
     }
-    let mcp_members = mcp_patch::patch_all_in(root);
-    let stages = block_on(project_setup::run_stages(root, home));
+    let folder = super::ensure::project_folder::find(root, home);
+    // #13454: `.mcp.json` is per project. Outside one, `/` in a clean container
+    // is not writable, and the failed patch alone made the install exit 2.
+    let no_project = matches!(folder, Ok(None));
+    let mcp_members = if no_project {
+        Vec::new()
+    } else {
+        mcp_patch::patch_all_in(root)
+    };
+    let mut stages = block_on(project_setup::run_stages_for(root, folder));
+    if no_project {
+        stages.insert(0, project_setup::skip_no_project(project_setup::STAGE_MCP));
+    }
     // `wait`/`ready` are not evaluated here — `install`'s verify tail uses its
     // own targeted daemon health + kickstart retry instead of `ensure --wait`'s
     // generic readiness poll.
