@@ -178,7 +178,7 @@ trusty-architect = { path = "crates/trusty-architect", version = "0.4.9" }
 # trusty-installer: the pinned, fail-closed prebuilt download entry point
 # (#5491, #5495) is also consumed as a library by trusty-audit, which now
 # builds from bobmatnyc/trusty-git-analytics against the crates.io release.
-trusty-installer = { path = "crates/trusty-installer", version = "0.19.0-rc.1" }
+trusty-installer = { path = "crates/trusty-installer", version = "0.19.0-rc.2" }
 
 # ── Async runtime / HTTP ────────────────────────────────────────────────────
 anyhow = "1"
