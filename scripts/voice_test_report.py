@@ -9,8 +9,9 @@ What: reads ONE JSON problem record (a path, or stdin) with the fields
   turn_id, build, timing, case, expected, observed and the optional field
   (the failing field name, default "observed") and kind_of_test ("voice_turn"
   or "voice_note"; one record format for both). Unknown fields, audio- or
-  transcript-like keys, base64-like blobs, control, format and line-separator
-  characters other than tab, newline and CR, a turn_id that is not an id
+  transcript-like keys, base64-like blobs, control characters other than tab,
+  newline and CR, line separators, lone surrogates, bidi and zero-width
+  characters (ZWJ, ZWNJ, emoji tags and soft hyphen pass), a turn_id that is not an id
   ([A-Za-z0-9._:-]{1,64}), and expected/observed over 300 chars are refused (exit 2):
   nothing is sent or stored.
   Fingerprint = sha256(case NUL expected NUL field). A new fingerprint makes
@@ -68,11 +69,16 @@ KEEP_TURNS = 20
 FORBIDDEN_KEYS = ("audio", "pcm", "wav", "mp3", "m4a", "opus", "transcript", "question",
                   "answer", "text_full", "utterance", "recording")
 BLOB_RE = re.compile(r"[A-Za-z0-9+/_-]{100,}={0,2}")
-# #14013: Cc (bar tab, newline, CR), Cf (bidi, zero-width), Zl, Zp; U+2028/2029/0085 split lines.
-BAD_CATEGORIES = ("Cc", "Cf", "Zl", "Zp")
-NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-TURN_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")  # #14013: an id, never free text
-BUILD_RE = re.compile(r"^[0-9a-f]{7,40}(\+[0-9a-f]{6,64})?$")
+# #14013: Cc (bar tab, newline, CR; U+0085 is Cc), Zl, Zp, Cs (lone surrogate). Other Cf passes:
+# ZWJ emoji, ZWNJ, tag-sequence flags and soft hyphen are real text.
+BAD_CATEGORIES = ("Cc", "Zl", "Zp", "Cs")
+# #14013: the bidi and zero-width format characters that hide or reorder text.
+BAD_FORMAT = frozenset(map(chr, (0x061C, 0x200B, 0x200E, 0x200F, *range(0x202A, 0x202F),
+                                 *range(0x2066, 0x206A), 0xFEFF)))
+# #14013: the id patterns are used with fullmatch, so a trailing newline is refused.
+NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+TURN_RE = re.compile(r"[A-Za-z0-9._:-]{1,64}")  # #14013: an id, never free text
+BUILD_RE = re.compile(r"[0-9a-f]{7,40}(\+[0-9a-f]{6,64})?")
 ID_RE = re.compile(r"^[0-9a-f]{12}$")
 QUEUED_RE = re.compile(r"\bqueued id=([0-9a-f]{12})\b")
 
@@ -112,8 +118,9 @@ def _bad_constant(name):
 
 
 def _bad_chars(s):
-    """True when s holds a control, format or line/paragraph-separator character."""
-    return any(unicodedata.category(c) in BAD_CATEGORIES and c not in "\t\n\r" for c in s)
+    """True when s holds a control, surrogate, bidi/zero-width or line/paragraph-separator character."""
+    return any(c in BAD_FORMAT or (unicodedata.category(c) in BAD_CATEGORIES and c not in "\t\n\r")
+               for c in s)
 
 
 def _scan(value, where):
@@ -177,11 +184,11 @@ def parse_record(raw):
         "field": rec.get("field", "observed"),
         "kind_of_test": rec.get("kind_of_test", "voice_turn"),
     }
-    if not TURN_RE.match(out["turn_id"]):
+    if not TURN_RE.fullmatch(out["turn_id"]):
         raise Refused("turn_id must match [A-Za-z0-9._:-] and be 1-64 chars")
-    if not BUILD_RE.match(out["build"]):
+    if not BUILD_RE.fullmatch(out["build"]):
         raise Refused("build must be a ta git sha (7-40 hex), optionally +<signed sha256 prefix>")
-    if not isinstance(out["field"], str) or not NAME_RE.match(out["field"]):
+    if not isinstance(out["field"], str) or not NAME_RE.fullmatch(out["field"]):
         raise Refused("field must match [A-Za-z0-9._-] and be 1-64 chars")
     if out["kind_of_test"] not in KINDS:
         raise Refused(f"kind_of_test must be one of {', '.join(KINDS)}")
@@ -189,7 +196,7 @@ def parse_record(raw):
     if not isinstance(timing, dict) or len(timing) > 32:
         raise Refused("timing must be an object of at most 32 t_ms numbers")
     for k, v in timing.items():
-        if not NAME_RE.match(k):
+        if not NAME_RE.fullmatch(k):
             raise Refused(f"timing key {k!r} must match [A-Za-z0-9._-]{{1,64}}")
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             raise Refused(f"timing.{k} must be a number (t_ms)")

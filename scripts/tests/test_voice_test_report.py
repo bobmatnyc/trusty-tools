@@ -136,6 +136,25 @@ class RefusalTests(Base):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(len(self.sends()), 1)
 
+    def test_hidden_and_surrogate_characters_are_refused_without_a_trace(self):
+        # #14013: line separators, bidi override, zero-width space, BOM and a lone surrogate.
+        for cp in (0x2028, 0x2029, 0x0085, 0x202E, 0x200B, 0xFEFF, 0xD800):
+            with self.subTest(char=f"U+{cp:04X}"):
+                for f in (self.store, self.log):
+                    f.unlink(missing_ok=True)
+                proc = self.run_tool(record(observed=f"reply{chr(cp)}names Sunday"))
+                self.assert_refused_nothing_kept(proc)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith(".voice-report-")], [])
+
+    def test_trailing_newline_in_an_id_field_is_refused(self):
+        # #14013: `$` matches before a final newline; the id patterns must fullmatch.
+        for key, val in (("turn_id", "turn-0001\n"), ("build", "cdb96a1f74\n"), ("field", "observed\n")):
+            with self.subTest(field=key):
+                proc = self.run_tool(record(**{key: val}))
+                self.assert_refused_nothing_kept(proc)
+                self.assertIn(key, proc.stderr)
+
     def test_duplicate_json_key_is_refused(self):
         raw = '{"turn_id": "a", "turn_id": "b"}'
         self.assert_refused_nothing_kept(self.run_tool(raw=raw))
@@ -201,6 +220,29 @@ class SendTests(Base):
         if left.stdout.strip():
             subprocess.run(["pkill", "-9", "-f", marker])
         self.assertEqual(left.stdout.strip(), "", "a server process outlived the timeout")
+
+    def test_legitimate_unicode_text_is_accepted_and_sent_once(self):
+        # #14013: format characters inside real text pass; only the explicit bidi/zero-width list is refused.
+        texts = {
+            "zwj-family": "".join(map(chr, (0x1F468, 0x200D, 0x1F469, 0x200D, 0x1F467))),
+            "zwj-rainbow-flag": "".join(map(chr, (0x1F3F3, 0xFE0F, 0x200D, 0x1F308))),
+            "zwnj-persian": "".join(map(chr, (0x0645, 0x06CC, 0x200C, 0x062E, 0x0648, 0x0627, 0x0645))),
+            "tag-flag-scotland": "".join(map(chr, (0x1F3F4, 0xE0067, 0xE0062, 0xE0073, 0xE0063,
+                                                   0xE0074, 0xE007F))),
+            "soft-hyphen": f"Mon{chr(0x00AD)}day",
+            "accented": f"caf{chr(0x00E9)} na{chr(0x00EF)}ve",
+            "cjk": "".join(map(chr, (0x6708, 0x66DC, 0x65E5))),
+        }
+        for name, text in texts.items():
+            with self.subTest(text=name):
+                for f in (self.store, self.log):
+                    f.unlink(missing_ok=True)
+                proc = self.run_tool(record(observed=f"reply names {text}"))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                [send] = self.sends()
+                self.assertIn(text, send["arguments"]["text"])
+                [p] = self.problems()
+                self.assertEqual((p["state"], p["observed"]), ("sent", f"reply names {text}"))
 
     def test_server_command_is_never_taken_from_the_record(self):
         proc = self.run_tool(record(server_cmd="touch /tmp/x"))
