@@ -100,8 +100,8 @@ pub(super) fn answered(answer: String, calls: &[ToolCallRecord]) -> AskOutcome {
 ///
 /// Why: replay and recall must never feed a later ask an answer built on a
 /// failed model call or on a Slack result no Slack call backs.
-/// What: true when the claim guard gave the answer a no-Slack line
-/// (`slack`), or a call in `turn` failed that is not the engine's own read
+/// What: true when the claim guard gave the answer a no-Slack line, or
+/// replaced an unbacked match or count (`slack`, #13309), or a call in `turn` failed that is not the engine's own read
 /// ([`engine_read_at`]) and that no later call of the same tool name
 /// succeeded. Read from the call records and the guard's decision, never
 /// the text.

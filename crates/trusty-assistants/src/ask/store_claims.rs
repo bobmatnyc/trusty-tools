@@ -27,7 +27,8 @@
 //! [`NO_SLACK_SEARCH`] as its last paragraph, before a closing `thread-name:`
 //! line ([`super::writing::append_note`]). #13526: with no Slack tool offered
 //! ([`slack_offered`]) or called, only an answer sentence naming Slack is a
-//! Slack claim.
+//! Slack claim. #13309: a match or count no successful read backs, whatever
+//! it names, replaces the answer with [`count_claims::NO_TOOL_RESULT`].
 //! Test: `super::tests::store_claims_tests` — the whole module.
 
 use std::borrow::Cow;
@@ -40,6 +41,7 @@ use trusty_code::tools::ToolRegistry;
 
 use super::SAVE_MARKDOWN_TOOL_NAME;
 use super::about_me::{is_acting_class, is_write_class};
+use super::count_claims;
 use super::live_state::{ToolCallRecord, fenced};
 use super::memory_write::MEMORY_REMEMBER_TOOL_NAME;
 use super::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
@@ -316,8 +318,8 @@ fn unbacked_slack_result(
 
 /// The byte ranges of `text`'s sentences, split at `.`, `!`, `?` and
 /// newlines; each range is in order and on char boundaries, since every
-/// delimiter is one ASCII byte.
-fn sentences(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+/// delimiter is one ASCII byte. #13309: shared with [`super::count_claims`].
+pub(super) fn sentences(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut start = 0;
     text.match_indices(['.', '!', '?', '\n'])
         .map(|(i, _)| i)
@@ -569,10 +571,15 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// `super::tests::store_claims_tests::a_save_claim_is_backed_by_a_file_save_but_a_memory_claim_is_not`,
 /// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`,
 /// `super::tests::store_claims_tests::a_task_instruction_or_task_input_correction_is_not_flagged`,
+/// #13309: after the Slack check, an answer asserting a match or count that
+/// no successful read in `calls` backs ([`count_claims::unbacked`]) is
+/// replaced, whole, by [`count_claims::NO_TOOL_RESULT`], before either early
+/// return.
 /// The second value is true when the guard found an unbacked Slack claim
 /// ([`unbacked_slack_result`]): it replaced the answer by [`NO_SLACK_CALL`],
 /// added [`NO_SLACK_SEARCH`], or found a no-Slack line already beside the
-/// claim. A copied guard line alone is no claim, so it reports false.
+/// claim; or when it replaced an unbacked match or count. A copied guard line
+/// alone is no claim, so it reports false.
 /// #13309 — a plain-ask turn the guard gave its
 /// no-Slack line stays out of the turn log, read from the guard's own
 /// decision, never from the text. #13526: `slack_offered` is
@@ -583,7 +590,9 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// `super::tests::store_claims_tests::a_search_count_already_holding_the_search_line_keeps_one`,
 /// `super::tests::store_claims_tests::a_search_count_beside_a_copied_no_slack_line_still_gets_the_search_line`,
 /// `super::tests::final_message_tests::the_no_slack_line_needs_a_slack_tool_offered_or_called`,
-/// `super::tests::final_message_tests::a_slack_turn_count_is_replaced_name_line_and_all`.
+/// `super::tests::final_message_tests::a_slack_turn_count_is_replaced_name_line_and_all`,
+/// `super::tests::unbacked_claim_cases_tests::a_fictional_match_claim_with_no_tool_call_is_replaced_and_not_logged`,
+/// `super::tests::unbacked_claim_cases_tests::a_bare_count_restated_from_history_with_no_call_is_replaced_and_not_logged`.
 pub(crate) fn qualified<'a>(
     answer: &'a str,
     question: &str,
@@ -599,6 +608,10 @@ pub(crate) fn qualified<'a>(
     // #13309: a Slack claim with no Slack call behind it is replaced whole.
     if unbacked == Some(NO_SLACK_CALL) {
         return (Cow::Borrowed(NO_SLACK_CALL), true);
+    }
+    // #13309: so is a match or count no tool result backs, whatever it names.
+    if count_claims::unbacked(&own, &own_words(kept), question, calls) {
+        return (Cow::Borrowed(count_claims::NO_TOOL_RESULT), true);
     }
     // #13309: a search count keeps its text; only the very line it would add is not repeated.
     let slack = unbacked.filter(|note| !kept.contains(*note));

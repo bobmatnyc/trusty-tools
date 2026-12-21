@@ -151,6 +151,8 @@ mod save_claims;
 pub mod save_markdown;
 // #13178: no save claim stands without a successful write call.
 mod store_claims;
+// #13309: no match or count claim stands without a successful read.
+mod count_claims;
 // #12453: what a local Trusty service is, its live health, what this assistant may do.
 mod service_directory;
 // #12453: Slack read tools without direct messages.
