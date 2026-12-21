@@ -252,9 +252,81 @@ fn root_listener() -> SocketAddr {
     }
 }
 
+/// Whether host uid `uid` is mapped into the namespace whose `uid_map` text
+/// this is: some `inside outside count` line has `outside <= uid <
+/// outside + count`. An empty map maps nothing.
+fn uid_is_mapped(uid_map: &str, uid: u32) -> bool {
+    uid_map.lines().any(|line| {
+        let mut fields = line.split_whitespace().map(str::parse::<u64>);
+        match (fields.next(), fields.next(), fields.next()) {
+            (Some(Ok(_inside)), Some(Ok(outside)), Some(Ok(count))) => {
+                (outside..outside + count).contains(&u64::from(uid))
+            }
+            _ => false,
+        }
+    })
+}
+
+/// The uid the kernel prints for an unmapped owner:
+/// `/proc/sys/kernel/overflowuid`, else 65534.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn overflow_uid() -> u32 {
+    std::fs::read_to_string("/proc/sys/kernel/overflowuid")
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(65_534)
+}
+
+/// The uid the server end must read as: `expected` when this process's user
+/// namespace maps it (or has no `/proc/self/uid_map`, as on macOS), else the
+/// kernel overflow uid, which the resolver must report as-is (fail-closed).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn expected_server_uid(expected: u32) -> u32 {
+    let Ok(map) = std::fs::read_to_string("/proc/self/uid_map") else {
+        return expected;
+    };
+    if uid_is_mapped(&map, expected) {
+        return expected;
+    }
+    let overflow = overflow_uid();
+    println!(
+        "listener uid {expected} is unmapped in this user namespace; \
+         asserting the kernel overflow uid {overflow}"
+    );
+    overflow
+}
+
+/// [`uid_is_mapped`] over an identity map, a single-uid map, a range's two
+/// edges, and an empty map.
+#[test]
+fn uid_is_mapped_reads_the_outside_range_of_each_line() {
+    let identity = "         0          0 4294967295\n";
+    assert!(uid_is_mapped(identity, 0));
+    assert!(uid_is_mapped(identity, 988));
+    assert!(uid_is_mapped(identity, u32::MAX - 1));
+
+    let single = "      1000       1000          1\n";
+    assert!(uid_is_mapped(single, 1000));
+    assert!(!uid_is_mapped(single, 988));
+    assert!(!uid_is_mapped(single, 0));
+
+    let range = "0 100000 65536\n";
+    assert!(!uid_is_mapped(range, 99_999), "below the range");
+    assert!(uid_is_mapped(range, 100_000), "first uid");
+    assert!(uid_is_mapped(range, 165_535), "last uid");
+    assert!(!uid_is_mapped(range, 165_536), "one past the range");
+    assert!(
+        !uid_is_mapped(range, 0),
+        "inside uid is not the outside uid"
+    );
+
+    assert!(!uid_is_mapped("", 0));
+}
+
 /// b3: the real lookup on two uids. This process connects to a listener of
 /// another uid (root by default; `TRUSTY_PRESENCE_ROOT_LISTENER_UID`
-/// overrides): the client end names this euid, the server end that uid.
+/// overrides): the client end names this euid. The server end names that
+/// uid when this user namespace maps it, else the kernel overflow uid.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 #[ignore = "needs a root loopback listener"]
@@ -284,7 +356,12 @@ fn a_real_root_owned_peer_is_seen_as_root() {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
-    assert_eq!(server_end, Some(expected), "server end {server}");
+    // #13963: /proc/net/tcp prints an unmapped owner as the overflow uid.
+    assert_eq!(
+        server_end,
+        Some(expected_server_uid(expected)),
+        "server end {server}"
+    );
 }
 
 /// Writes this Mac's table, filtered to loopback records, to
