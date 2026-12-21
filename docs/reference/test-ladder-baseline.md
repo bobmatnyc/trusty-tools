@@ -397,10 +397,12 @@ when the reason assertion fails and the Ok/Err assertion does not. Run
 `--faulty=all` before retiring any test.
 
 **First proof:** `verdict_proofs::validate_ok_iff_spec` in
-`trusty-delegation-guard`, for `DgVerdict::validate` (#13954). The three
-`validate` unit tests it covers (`allow_with_failure_category_is_rejected`,
-`revise_without_rule_ref_is_rejected`, `status_and_verdict_must_agree`) are
-kept until a Kani CI job exists, because the proof runs only on demand.
+`trusty-delegation-guard`, for `DgVerdict::validate` (#13954). The proof
+fully covers two `validate` unit tests: `allow_with_failure_category_is_rejected`
+and `revise_without_rule_ref_is_rejected`. It covers `status_and_verdict_must_agree`
+for 4 of its 5 cases. The 301-character `mismatch` case lies outside the bound,
+so the unit tests (`mismatch_of_301_*`) keep it. All three tests stay until a
+Kani CI job exists, because the proof runs only on demand.
 
 ## How Much Gate Output the PR Body Owes
 
