@@ -26,6 +26,7 @@ use trusty_architect::runtime_selftest::{Commands, Limits, Options, run};
 const CANARY: &str = "ARCHITECT_SELFTEST_CANARY_ROOT";
 const T0: f64 = 1_763_294_400.0;
 const NOT_STARTED: &str = "runtime selftest not started";
+const NOT_CONFIGURED: &str = "selftest:not-configured";
 
 /// One test at a time polls or starts a child (see `script_exits_13847.rs`).
 fn turn() -> MutexGuard<'static, ()> {
@@ -141,7 +142,8 @@ fn the_selftest_step_starts_the_rust_binary_with_the_canary_root() -> TestResult
 }
 
 /// Criterion 2: no canary root, or one that is relative or overlaps the
-/// Architect root: no start, and one log line over many cycles.
+/// Architect root: no start, one log line over many cycles, and the
+/// `selftest:not-configured` alert open.
 #[test]
 fn no_canary_root_starts_nothing_and_says_why_once() -> TestResult {
     let cases: [fn(&Path) -> Option<String>; 6] = [
@@ -165,8 +167,40 @@ fn no_canary_root_starts_nothing_and_says_why_once() -> TestResult {
         let log = env.log();
         assert_eq!(log.matches(NOT_STARTED).count(), 1, "case {n}: {log}");
         assert!(log.contains(CANARY), "case {n}: {log}");
-        assert!(open_keys(&env).is_empty(), "case {n}");
+        assert_eq!(open_keys(&env), [NOT_CONFIGURED], "case {n}");
     }
+    Ok(())
+}
+
+/// #13850 finding 2: a deploy with no usable canary root must not turn the
+/// self-test off unseen. Unset: the alert is open on every cycle and names
+/// the variable. A usable root: the next cycle clears it. Switched off: no
+/// alert.
+#[test]
+fn an_unusable_canary_root_is_an_open_alert_until_it_is_fixed() -> TestResult {
+    let env = Env::new(&[])?;
+    let fake = Fake::default();
+    for at in [0.0, 300.0] {
+        once(&env, &env.config, &fake, at)?;
+        assert_eq!(open_keys(&env), [NOT_CONFIGURED], "unset, at {at}");
+    }
+    let raw = env.alerts_raw();
+    assert!(
+        raw.contains(NOT_CONFIGURED) && raw.contains(CANARY),
+        "{raw}"
+    );
+    let canary = tempfile::tempdir()?;
+    let dir = canary.path().to_string_lossy().into_owned();
+    let cfg = cycle_support::config_at(env.root(), &[(CANARY, dir.as_str())])?;
+    once(&env, &cfg, &fake, 600.0)?;
+    assert_eq!(fake.selftests().len(), 1, "the self-test starts");
+    assert!(open_keys(&env).is_empty(), "{:?}", open_keys(&env));
+    let off = Env::new(&[("RUNTIME_SELFTEST", "off")])?;
+    for at in [0.0, 300.0] {
+        once(&off, &off.config, &fake, at)?;
+    }
+    assert!(open_keys(&off).is_empty(), "{:?}", open_keys(&off));
+    assert!(!off.alerts_raw().contains(NOT_CONFIGURED));
     Ok(())
 }
 

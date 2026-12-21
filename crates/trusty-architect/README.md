@@ -505,9 +505,10 @@ trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-r
   binary is the one beside the running poller executable, else
   `trusty-architect-il-jobs` on `PATH`. `DIR` comes from
   `ARCHITECT_SELFTEST_CANARY_ROOT`, which has no default: unset, relative, or
-  overlapping the Architect root or the inbox, the step does not start and the
-  poller logs `runtime selftest not started: <reason>` once.
-  `RUNTIME_SELFTEST=off` turns the step off.
+  overlapping the Architect root or the inbox, the step does not start, the
+  poller logs `runtime selftest not started: <reason>` once, and the
+  `script_clocks` alert `selftest:not-configured` stays open until a usable
+  `DIR` is set. `RUNTIME_SELFTEST=off` turns the step off and raises no alert.
 
 ## Dashboard sync (`ilsync`, `trusty-architect-il-jobs il-dashboard-sync`)
 

@@ -437,6 +437,17 @@ impl<'a> ScriptSteps<'a> {
         self.is_off(d.off) || (d.program == Program::Selftest && self.canary.is_err())
     }
 
+    /// Why: #13850: with no usable canary root the self-test is off, and one
+    /// log line is easy to miss.
+    /// What: why the self-test does not start, unless it is switched off;
+    /// the poll cycle holds the `selftest:not-configured` alert open while
+    /// this is `Some`.
+    /// Test: `an_unusable_canary_root_is_an_open_alert_until_it_is_fixed`.
+    pub(in crate::poller) fn selftest_unconfigured(&self) -> Option<&str> {
+        let why = self.canary.as_ref().err()?;
+        (!self.is_off("RUNTIME_SELFTEST")).then_some(why.as_str())
+    }
+
     /// #13850: why the self-test does not start, once per clock book (once per
     /// process for clocks in memory); nothing while it is switched off.
     fn say_selftest_unset(&self, clocks: &mut ScriptClocks, now: f64, log: &mut Vec<String>) {
