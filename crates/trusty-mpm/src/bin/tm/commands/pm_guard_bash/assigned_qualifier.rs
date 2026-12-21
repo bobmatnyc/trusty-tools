@@ -28,6 +28,14 @@ use crate::commands::pm_guard_bash::heredoc::{blank_spans, data_bodies};
 /// substitution, opens no list ([`opens_no_list`]).
 /// Work is linear in the text: one stack pass pairs the parentheses, and a
 /// prefix count answers each list.
+///
+/// Known limits, not flagged (See #13941):
+/// 1. `*(N$x)`: a `$` later in the list; flagging it refuses real-04 and real-08. Open.
+/// 2. `*(ezcmdz)`: a letter as the `e` delimiter.
+/// 3. `$~q` or `setopt globsubst`: the qualifier is built at run time.
+/// 4. `cd` inside qualifier code or a sourced file.
+/// 5. `*($1)`: positional parameters.
+///
 /// Test: `qualifier_shapes_in_raw_text_13941`,
 /// `text_with_no_qualifier_shape_is_not_code_13941`.
 pub(super) fn runs_qualifier_code(command: &str) -> bool {
