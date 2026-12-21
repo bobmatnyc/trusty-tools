@@ -85,6 +85,7 @@ async fn create_refusal(state: &SearchAppState) -> (u16, String) {
 }
 
 #[tokio::test(start_paused = true)]
+#[serial_test::parallel]
 async fn late_init_success_after_the_deadline_is_returned() {
     let state = SearchAppState::new(IndexRegistry::new());
     let (gate, waiter) = start_past_deadline(&state).await;
@@ -99,6 +100,7 @@ async fn late_init_success_after_the_deadline_is_returned() {
 }
 
 #[tokio::test(start_paused = true)]
+#[serial_test::parallel]
 async fn late_init_failure_after_the_deadline_stays_an_error() {
     let state = SearchAppState::new(IndexRegistry::new());
     let (gate, waiter) = start_past_deadline(&state).await;
@@ -117,6 +119,7 @@ async fn late_init_failure_after_the_deadline_stays_an_error() {
 }
 
 #[tokio::test(start_paused = true)]
+#[serial_test::parallel]
 async fn health_reads_initializing_past_the_deadline() {
     let state = SearchAppState::new(IndexRegistry::new());
     let (gate, waiter) = start_past_deadline(&state).await;
