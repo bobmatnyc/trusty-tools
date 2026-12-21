@@ -180,9 +180,11 @@ impl CreateGate {
     /// What: `Ok` is the event id to reuse, when an absent earlier attempt was
     /// this same request. `Err` is the answer that ends the call with nothing
     /// sent: the event is there, its absence is not proven ([`find`]), or it is
-    /// absent and the settle window had not ended when the read began. Time
+    /// absent and the settle window had not ended when the read began, or it is
+    /// on another account's `primary`, which this account cannot read. Time
     /// alone never settles an attempt; only a read does.
     /// Test: `super::create_tests::an_absent_read_inside_the_window_refuses_and_one_after_it_releases`,
+    /// `super::create_tests::an_unknown_create_on_primary_holds_its_address_under_another_account`,
     /// `super::create_tests::time_passing_without_a_read_never_releases`,
     /// `super::create_tests::an_unreachable_calendar_is_never_read_as_absent`,
     /// `super::create_tests::a_failed_read_then_a_changed_title_sends_nothing`.
@@ -197,6 +199,14 @@ impl CreateGate {
     ) -> Result<Option<String>, Box<Outcome>> {
         let mut reuse = None;
         for Entry { attempt, .. } in earlier {
+            // #13784: another account's `primary` cannot be read from here, so
+            // only that account's next create can settle the attempt.
+            if !attempt.readable_as(account) {
+                let why = "an earlier create on another account's own calendar is unknown, and \
+                           this account cannot read that calendar to settle it"
+                    .to_string();
+                return Err(Box::new(Outcome::Blocked { attempt, why }));
+            }
             let same = attempt.request_sha256 == wanted.request_sha256;
             // Taken before the read: only a read made after the window counts.
             let now = self.clock.now();

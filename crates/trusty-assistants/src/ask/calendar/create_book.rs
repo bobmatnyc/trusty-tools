@@ -170,18 +170,44 @@ impl Attempt {
         out
     }
 
-    /// Whether this attempt may be on the calendar `account` calls `calendar`.
+    /// Whether this attempt is known to be on the calendar `account` calls
+    /// `calendar`.
     ///
     /// What: one id is one calendar, except `primary`, which each account has
     /// its own of and which may also be named by its address.
     /// Test: `super::create_tests::an_unknown_create_blocks_only_its_own_calendar`.
-    fn may_be_on(&self, account: &str, calendar: &str) -> bool {
-        let primary = |id: &str| id == DEFAULT_OWN_CALENDAR;
-        if primary(&self.calendar) || primary(calendar) {
+    fn names_same(&self, account: &str, calendar: &str) -> bool {
+        if is_primary(&self.calendar) || is_primary(calendar) {
             return self.account == account;
         }
         self.calendar.eq_ignore_ascii_case(calendar)
     }
+
+    /// Whether this attempt may be on the calendar `account` calls `calendar`.
+    ///
+    /// What: [`Self::names_same`], or another account's `primary` against an
+    /// address, since that address may be the same calendar.
+    /// Test: `super::create_tests::an_unknown_create_blocks_only_its_own_calendar`,
+    /// `super::create_tests::an_unknown_create_on_primary_holds_its_address_under_another_account`.
+    fn may_be_on(&self, account: &str, calendar: &str) -> bool {
+        // #13784: one account's `primary` may be the address another account names.
+        let across = self.account != account && is_primary(&self.calendar) != is_primary(calendar);
+        across || self.names_same(account, calendar)
+    }
+
+    /// Whether `account` reads this attempt's calendar by the name it was sent to.
+    ///
+    /// Why: #13784 — `primary` read as another account is that account's own
+    /// calendar, so its absence proves nothing about this attempt.
+    /// Test: `super::create_tests::an_unknown_create_on_primary_holds_its_address_under_another_account`.
+    pub(super) fn readable_as(&self, account: &str) -> bool {
+        !is_primary(&self.calendar) || self.account == account
+    }
+}
+
+/// Whether `calendar` is the account-relative name of its own calendar.
+fn is_primary(calendar: &str) -> bool {
+    calendar == DEFAULT_OWN_CALENDAR
 }
 
 /// One event id's latest attempt and its end; `None` is unresolved.
@@ -247,15 +273,17 @@ impl Book {
     }
 
     /// The entries a create must settle before it may send: every unresolved
-    /// one on this calendar, and an absent one of the same request, whose id
-    /// the retry reuses.
+    /// one that may be on this calendar, and an absent one of the same request
+    /// on this same calendar, whose id the retry reuses.
     pub(super) fn earlier(&self, account: &str, calendar: &str, request: &str) -> Vec<Entry> {
         fold(self.log.records())
             .into_iter()
-            .filter(|e| e.attempt.may_be_on(account, calendar))
             .filter(|e| match e.end {
-                None => true,
-                Some(End::Absent) => e.attempt.request_sha256 == request,
+                None => e.attempt.may_be_on(account, calendar),
+                // #13784: a settled attempt holds nothing; only a sure match reuses its id.
+                Some(End::Absent) => {
+                    e.attempt.request_sha256 == request && e.attempt.names_same(account, calendar)
+                }
                 Some(End::Found | End::NotWritten) => false,
             })
             .collect()

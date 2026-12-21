@@ -691,6 +691,59 @@ async fn an_unknown_create_blocks_only_its_own_calendar() {
     }
 }
 
+/// #13784 (F6): an unknown create on one account's `primary` holds an address
+/// another account names, in both orders, for the same and a changed request.
+/// The other account never reads `primary` to settle it: that is its own
+/// calendar. The reverse order reads the address, a real calendar id.
+#[tokio::test]
+async fn an_unknown_create_on_primary_holds_its_address_under_another_account() {
+    const ADDRESS: &str = "one@example.com";
+    let on = |calendar: &str| alpha_row(&format!("calendar = \"{calendar}\"\n"));
+    let other_account = |calendar: &str| on(calendar).replace(ALPHA_ACCOUNT, "beta-cal");
+    for (first, second, reader) in [
+        (alpha_row(""), other_account(ADDRESS), None),
+        (other_account(ADDRESS), alpha_row(""), Some(ALPHA_ACCOUNT)),
+    ] {
+        for (title, status, written) in [
+            (TITLE, "outcome_unknown", json!("unknown")),
+            ("Synthetic other", "blocked_by_unknown_create", json!(false)),
+        ] {
+            let rig = Rig::new();
+            rig.configure(&first);
+            rig.lose_request();
+            rig.create(TITLE).await;
+            rig.heal();
+            rig.configure(&second);
+            let out = rig.create(title).await;
+            assert_eq!(rig.sends(), 1, "{title}: a second create was sent");
+            let reads = rig.calendar.of("get");
+            match reader {
+                // No read can settle it, so even the same request is blocked.
+                None => {
+                    refused(&out, "blocked_by_unknown_create", json!(false));
+                    let on_primary = reads
+                        .iter()
+                        .filter(|c| c.account != ALPHA_ACCOUNT && c.calendar_id == "primary");
+                    assert_eq!(
+                        on_primary.count(),
+                        0,
+                        "{title}: primary read by another account"
+                    );
+                }
+                Some(account) => {
+                    refused(&out, status, written.clone());
+                    assert!(
+                        reads
+                            .iter()
+                            .any(|c| c.account == account && c.calendar_id == ADDRESS),
+                        "{title}: the address was not read"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The window is longer than the ask timeout, also one the owner raised, and
 /// is fixed in the record when the create is sent.
 #[tokio::test]
