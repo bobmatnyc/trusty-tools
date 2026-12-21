@@ -61,25 +61,60 @@ pub const INSTALL: &str = "cargo install --locked trusty-summarizer-convert";
 
 /// Why (#13967): "only trusty-markdown installed" means no `--worker`, no
 /// `TRUSTY_SUMMARIZER_CONVERT` and no worker beside the binary or on `PATH`.
-/// What: a `trusty-markdown` command with that environment: the variable
-/// removed and `PATH` an empty directory then the binary's own directory (as
-/// after a `cargo install`). Panics when a worker sits beside the test
-/// binary, so the test never passes on a worker found there.
+/// In a shared target dir a built worker sits beside the cargo-built
+/// binary, so that binary cannot be the one under test.
+/// What: a command running a copy of `trusty-markdown` in `dir/bin`
+/// ([`alone_dir`]), with the variable removed and `PATH` an empty directory
+/// then `dir/bin` (as after a `cargo install`). Panics when `dir/bin` holds
+/// a worker, so the test never passes on a worker found there.
 pub fn without_any_worker(dir: &Path) -> Command {
-    let bin = Path::new(env!("CARGO_BIN_EXE_trusty-markdown"));
+    let bin_dir = alone_dir(dir);
+    let bin = bin_dir.join(
+        Path::new(env!("CARGO_BIN_EXE_trusty-markdown"))
+            .file_name()
+            .unwrap(),
+    );
+    if !bin.exists() {
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        copy_executable(Path::new(env!("CARGO_BIN_EXE_trusty-markdown")), &bin);
+    }
     let beside = bin
         .with_file_name(trusty_summarizer::worker::proto::WORKER_BIN)
         .with_extension(std::env::consts::EXE_EXTENSION);
     assert!(
         !beside.exists(),
-        "a worker beside the test binary would be found: {}",
+        "a worker beside the binary under test would be found: {}",
         beside.display()
     );
     let empty = dir.join("empty-path");
     std::fs::create_dir_all(&empty).unwrap();
-    let mut cmd = Command::new(bin);
-    let path = std::env::join_paths([empty.as_path(), bin.parent().unwrap()]).unwrap();
+    let mut cmd = Command::new(&bin);
+    let path = std::env::join_paths([empty.as_path(), bin_dir.as_path()]).unwrap();
     cmd.env_remove(trusty_summarizer::worker::WORKER_ENV)
         .env("PATH", path);
     cmd
+}
+
+/// The directory [`without_any_worker`] runs its `trusty-markdown` copy
+/// from: `dir/bin`, with `dir` canonical so the path matches the one the
+/// binary reports for itself (macOS temp dirs sit behind `/var` → `/private/var`).
+pub fn alone_dir(dir: &Path) -> PathBuf {
+    dir.canonicalize().unwrap().join("bin")
+}
+
+/// Why (#13967): copying in this process holds a write fd on the copy; on
+/// Linux a parallel test's fork can inherit it and the exec then fails with
+/// `Text file busy` (the #13965 stub race).
+/// What: copies `from` to `to` with a `cp` child process, so this process
+/// never opens `to` for writing.
+#[cfg(unix)]
+fn copy_executable(from: &Path, to: &Path) {
+    let ok = Command::new("cp").arg(from).arg(to).status().unwrap();
+    assert!(ok.success(), "cp {} {}", from.display(), to.display());
+}
+
+/// Windows has no ETXTBSY; a plain copy is enough.
+#[cfg(not(unix))]
+fn copy_executable(from: &Path, to: &Path) {
+    std::fs::copy(from, to).unwrap();
 }
