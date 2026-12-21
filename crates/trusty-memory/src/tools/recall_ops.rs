@@ -383,9 +383,12 @@ impl RecallCut {
     /// caller to record as accesses.
     /// #13536: `target` is the resolved id of the palace searched; each kept
     /// hit is labelled with it or with its rulings palace (`attribute_hits`).
+    /// #13550: the envelope carries it as `resolved_palace`, beside `palace`,
+    /// the name the caller sent, so a caller using an alias knows its own hits.
     /// Test: `the_rulings_floor_never_lifts_a_superseded_ruling_above_its_replacement`,
     /// `a_superseded_ruling_from_a_rulings_palace_ranks_below_its_replacement`,
-    /// `a_folded_ruling_names_its_source_palace_and_own_hits_the_target`.
+    /// `a_folded_ruling_names_its_source_palace_and_own_hits_the_target`,
+    /// `recall_and_deep_recall_name_the_resolved_palace`.
     fn rank_and_serialize(
         &self,
         palace: &str,
@@ -425,6 +428,8 @@ impl RecallCut {
                 rulings_degraded: rulings.degraded,
             },
         );
+        // #13550: the id own hits carry, which differs from `palace` on an alias.
+        out["resolved_palace"] = json!(target);
         annotate_response(&mut out, &sup, unverified);
         (out, served)
     }

@@ -57,6 +57,10 @@ while IFS= read -r line; do
     *'"method":"tools/list"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{TOOLS}]}}\n' "$id"
       ;;
+    *'"name":"palace_list"'*)
+      printf '%s\n' "$line" >> '{CALLS}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"palaces\\":[{PALACES}]}"}]}}\n' "$id"
+      ;;
     *'"method":"tools/call"'*)
       printf '%s\n' "$line" >> '{CALLS}'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"fixture ok"}]}}\n' "$id"
@@ -83,6 +87,11 @@ impl Fixture {
 /// with no input so a new executable's first launch is paid outside the MCP
 /// handshake bound.
 pub(super) fn fixture(dir: &Path, tag: &str, tools: &[&str]) -> Fixture {
+    fixture_listing(dir, tag, tools, &[])
+}
+
+/// [`fixture`] whose `palace_list`, when served, lists `palaces` (#13892).
+pub(super) fn fixture_listing(dir: &Path, tag: &str, tools: &[&str], palaces: &[&str]) -> Fixture {
     let script = dir.join(format!("{tag}.sh"));
     let started = dir.join(format!("{tag}.started"));
     let calls = dir.join(format!("{tag}.calls"));
@@ -97,7 +106,8 @@ pub(super) fn fixture(dir: &Path, tag: &str, tools: &[&str]) -> Fixture {
     let body = SERVER_SCRIPT
         .replace("{STARTED}", &started.display().to_string())
         .replace("{CALLS}", &calls.display().to_string())
-        .replace("{TOOLS}", &listed.join(","));
+        .replace("{TOOLS}", &listed.join(","))
+        .replace("{PALACES}", &quoted_ids(palaces));
     // #10248: no write fd to the stub in this process.
     trusty_common::exec_stub::write_executable(&script, &body).expect("write fixture");
     std::process::Command::new(&script)
@@ -109,6 +119,15 @@ pub(super) fn fixture(dir: &Path, tag: &str, tools: &[&str]) -> Fixture {
         started,
         calls,
     }
+}
+
+/// `ids` as the items of a JSON array inside a JSON string, escaped for the
+/// fixture's `printf` format: `\\"a\\",\\"b\\"` (#13892).
+fn quoted_ids(ids: &[&str]) -> String {
+    ids.iter()
+        .map(|id| format!(r#"\\"{id}\\""#))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The nine reads plus the control tool.

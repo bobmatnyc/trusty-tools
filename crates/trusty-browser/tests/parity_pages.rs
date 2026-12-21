@@ -518,6 +518,63 @@ async fn a_twice_refused_emulation_reset_backs_off() {
     broker.close().await;
 }
 
+/// #13605: the doubling backoff of a refused reset grows to 60 lease-clock
+/// seconds and stays there: from the eighth refusal on, the next attempt is
+/// held at 59 s and sent at 60 s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeatedly_refused_emulation_reset_backs_off_at_most_a_minute() {
+    // #13605: AC2 bound
+    let dir = state_dir();
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let lease_clock = Arc::clone(&clock) as Arc<dyn Monotonic>;
+    let broker = Broker::start(options(dir.path(), lease_clock)).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    emulate(&mut a, &mut worker, A_EARLY_LEASE).await;
+    // Refusals 1 and 2 at 5060: the first carries no backoff.
+    let mut now = 5000.0 + 60.0;
+    clock.set(now);
+    refuse_next(&mut worker, "Unavailable", "").await;
+    refuse_next(&mut worker, "Unavailable", "").await;
+    // Refusals 3 to 8, each 100 s after the last: past every uncapped wait (at most 32 s).
+    for _ in 3..=8 {
+        now += 100.0;
+        clock.set(now);
+        refuse_next(&mut worker, "Unavailable", "").await;
+    }
+    // Refusals 8 and 9 would wait 64 s uncapped; each waits exactly 60 s.
+    for attempt in [9, 10] {
+        clock.set(now + 59.0);
+        let early = tokio::time::timeout(Duration::from_secs(3), recv_json(&mut worker)).await;
+        assert!(
+            early.is_err(),
+            "attempt {attempt} was sent before the 60 s cap: {}",
+            early.map(|c| wire(&c)).unwrap_or_default()
+        );
+        now += 60.0;
+        clock.set(now);
+        let cmd = tokio::time::timeout(Duration::from_secs(5), recv_json(&mut worker))
+            .await
+            .unwrap_or_else(|_| panic!("attempt {attempt} was held past the 60 s cap"));
+        assert_eq!(
+            cmd.get("op"),
+            Some(&Json::from("page_emulate")),
+            "{}",
+            wire(&cmd)
+        );
+        assert_eq!(
+            cmd.get("javascript"),
+            Some(&Json::Bool(true)),
+            "{}",
+            wire(&cmd)
+        );
+        refuse_next_cmd(&mut worker, &cmd, "Unavailable").await;
+    }
+    broker.close().await;
+}
+
 /// Select fails closed: while a refused reset is pending, a new lease on the
 /// tab is refused before any `page_tab` probe, and its claim is dropped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

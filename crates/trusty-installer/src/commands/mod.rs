@@ -82,6 +82,8 @@ pub mod python_prereq; // #13349
 pub mod test_support;
 pub mod tmux_gap;
 pub mod ui;
+// #13842: `tctl uninstall trusty-review`.
+pub mod uninstall;
 pub mod up;
 pub mod update_engine;
 pub mod updates;

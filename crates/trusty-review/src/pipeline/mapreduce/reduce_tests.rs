@@ -397,7 +397,9 @@ fn reduce_sums_output_tokens() {
             TokenUsage {
                 input_tokens: 100,
                 output_tokens: 7,
-                cost_usd: 0.001,
+                cache_read_input_tokens: 0,
+                cache_write_input_tokens: 0,
+                cost_usd: Some(0.001),
             },
         ),
         reviewed_with_tokens(
@@ -407,7 +409,9 @@ fn reduce_sums_output_tokens() {
             TokenUsage {
                 input_tokens: 200,
                 output_tokens: 11,
-                cost_usd: 0.002,
+                cache_read_input_tokens: 0,
+                cache_write_input_tokens: 0,
+                cost_usd: Some(0.002),
             },
         ),
         // A failed chunk (no LLM usage recorded) must not perturb the totals.
@@ -421,9 +425,9 @@ fn reduce_sums_output_tokens() {
     assert_eq!(reduced.tokens.input_tokens, 300, "input tokens must sum");
     assert_eq!(reduced.tokens.output_tokens, 18, "output tokens must sum");
     assert!(
-        (reduced.tokens.cost_usd - 0.003).abs() < 1e-9,
+        (reduced.tokens.cost_usd.expect("priced") - 0.003).abs() < 1e-9,
         "cost must sum, got {}",
-        reduced.tokens.cost_usd
+        reduced.tokens.cost_usd.unwrap_or(f64::NAN)
     );
 }
 

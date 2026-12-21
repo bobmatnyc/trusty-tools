@@ -599,11 +599,13 @@ fn preflight_inference_credential(config: &ReviewConfig) -> Result<()> {
 ///
 /// Why: a report runs inference; with no connector it must not reach any
 /// provider, and the ambient AWS chain is not a connector.
-/// What: `Err` carrying `NOT_CONFIGURED_MESSAGE` when none resolves.
+/// What: `Err` carrying `NOT_CONFIGURED_MESSAGE` when none resolves, or the
+/// Bedrock refusal when a role would run on Bedrock under another connector.
 /// Test: `run_tests::report_preflight_refuses_without_a_connector`.
 fn preflight_connector(config: &ReviewConfig) -> Result<()> {
+    // #13701: the same gate `run` uses, roles included.
     config
-        .require_connector(None)
+        .require_runnable(None)
         .map(|_| ())
         .map_err(anyhow::Error::new)
 }
@@ -733,6 +735,10 @@ async fn run_synthesis(
     out_dir: &Path,
 ) -> Result<Synthesis> {
     let role = &config.role_models.reviewer;
+    let per_model_cap = config
+        .role_models
+        .reviewer_output_caps
+        .per_model(&role.model);
     let provider = build_provider(&role.model, &role.provider, config)
         .await
         .map_err(|e| anyhow::anyhow!("could not build the LLM provider: {e}"))?;
@@ -772,6 +778,7 @@ async fn run_synthesis(
         // without spending another live call to find out what the model sent.
         let mut synthesis = Synthesizer::new(provider, role.model.clone())
             .with_max_tokens(role.max_tokens)
+            .with_per_model_cap(per_model_cap) // #13849
             .with_raw_capture_dir(out_dir)
             .synthesize(model)
             .await?;
@@ -781,6 +788,7 @@ async fn run_synthesis(
     } else {
         Ok(Synthesizer::new(provider, role.model.clone())
             .with_max_tokens(role.max_tokens)
+            .with_per_model_cap(per_model_cap) // #13849
             .with_raw_capture_dir(out_dir)
             .synthesize(model)
             .await?)

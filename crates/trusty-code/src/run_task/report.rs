@@ -14,6 +14,7 @@
 
 use serde_json::json;
 
+use crate::mode::HarnessMode;
 use crate::perf::TokenUsage;
 use crate::run_task::recorder::TurnRecord;
 
@@ -144,6 +145,8 @@ impl RunReport {
     pub fn render_json(&self) -> String {
         let value = json!({
             "status": self.status_str(),
+            // #13775: this path runs no other mode.
+            "mode": HarnessMode::DailyDriver.as_str(),
             // Build provenance is read from compile-time constants rather than
             // carried on `RunReport`: the binary rendering the report is by
             // construction the binary that produced the run, so threading a
@@ -186,9 +189,10 @@ impl RunReport {
     pub fn render_human(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!(
-            "tcode run-task: agent={} status={}\n",
+            "tcode run-task: agent={} status={} mode={}\n",
             self.agent,
-            self.status_str()
+            self.status_str(),
+            HarnessMode::DailyDriver.as_str()
         ));
         out.push_str(&format!(
             "build: {} ({} {})\n",
@@ -407,6 +411,18 @@ mod tests {
                 .render_human()
                 .contains("warning: could not read /p/CLAUDE.md: denied\n")
         );
+    }
+
+    /// Both report forms state the mode this path ran in (#13775).
+    ///
+    /// Test: this function IS the test.
+    #[test]
+    fn report_states_the_mode() {
+        let report = sample_report(ExitCode::Success, "");
+        let json: serde_json::Value =
+            serde_json::from_str(&report.render_json()).expect("json parses");
+        assert_eq!(json["mode"], "daily-driver");
+        assert!(report.render_human().contains("mode=daily-driver\n"));
     }
 
     /// Exit codes are distinct and stable.

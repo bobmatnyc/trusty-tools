@@ -47,6 +47,7 @@ pub mod sops;
 pub mod store;
 pub mod store_config;
 pub mod symbol_graph;
+pub mod vector_off;
 
 pub use chunker::{chunk_ast, chunk_text, ChunkType, RawChunk};
 pub use classifier::{QueryClassifier, QueryIntent};

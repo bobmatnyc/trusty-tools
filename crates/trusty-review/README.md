@@ -79,10 +79,15 @@ Homebrew provides:
 >   `--config` select it too), plus AWS credentials for that account. Ambient
 >   AWS credentials (`AWS_*`, `~/.aws`, an instance role) alone do not turn
 >   review on. An explicit `fireworks` provider with `FIREWORKS_API_KEY` set
->   is honoured too.
+>   is a connector too, but name a Fireworks model for each role: the
+>   built-in role models are Bedrock ids.
 >
 > With a connector set, every role's default provider is that connector's:
-> an OpenRouter key alone moves every role to OpenRouter.
+> an OpenRouter key alone moves every role to OpenRouter. Under a connector
+> other than Bedrock, a run in which any role's model id would run on Bedrock
+> (a `us.` or `bedrock/` id) exits 1 naming each such role, unless that role
+> sets `provider = "bedrock"` itself; name a model the connector serves, or
+> set `TRUSTY_REVIEW_PROVIDER=bedrock`.
 >
 > `trusty-review status` prints the configured connector, or how to configure
 > one, and exits 1 when none is set.
@@ -482,7 +487,11 @@ Returns a `ReviewResult` JSON object with:
 - `verdict` (APPROVE | APPROVE* | REQUEST_CHANGES | BLOCK | UNKNOWN)
 - `findings` (array of findings with severity + confidence)
 - `input_tokens` / `output_tokens` — LLM token usage
-- `cost_estimate_usd` — estimated API cost
+- `cache_read_input_tokens` / `cache_write_input_tokens` — Bedrock prompt-cache
+  token usage, omitted when 0
+- `cost_estimate_usd` — estimated API cost, including cache tokens; `null` when
+  any model call could not be priced
+- `cost_unpriced` — `true` when `cost_estimate_usd` is `null`; omitted otherwise
 
 #### Grade → Verdict mapping
 
@@ -707,6 +716,72 @@ the same model in the pinned provider's own dialect wins where one is verified
 Bedrock), and otherwise the call routes to the provider whose catalogue the id
 belongs to. Every adjustment is logged and, for `report`, printed on the page as
 `requested → ran`.
+
+### Reviewer output cap
+
+The reviewer call's output-token cap resolves in this order, first match wins:
+
+1. `[models.reviewer.max_tokens_by_model]` — an entry for the reviewer model id,
+   matched exactly as configured (routing prefix and case included).
+2. `[models.reviewer].max_tokens` — one cap for every reviewer model.
+3. Built-in default: 8192 for a Gemini model, 4096 for any other.
+
+```toml
+[models.reviewer]
+max_tokens = 8192
+
+[models.reviewer.max_tokens_by_model]
+"bedrock/us.anthropic.claude-opus-4-7" = 32000
+```
+
+A zero reads as unset. The cap applies to the single-pass review and to each
+map-reduce per-file call. A per-model entry also raises two other limits for
+that model: the map-reduce synthesis call sends `max(512, cap)` instead of 512,
+and the `report` synthesis ladder starts at the cap and may escalate to
+`max(16384, cap)` instead of 16384. A model with no entry sends the same
+requests as before; an empty or absent table changes nothing.
+
+### Reviewer reasoning setting
+
+A Bedrock Converse reviewer model can be given a reasoning budget, so its
+thinking does not use up the output the review's tool call needs. Set it per
+model id in `[models.reviewer.reasoning_by_model]`, matched exactly as
+configured, like `max_tokens_by_model`. An entry holds exactly one key:
+
+| Key | Families | Sent to Bedrock |
+|---|---|---|
+| `budget_tokens = N` | Claude Sonnet 4.5, Haiku 4.5, Sonnet 4.6 | `thinking = {type = "enabled", budget_tokens = N}` |
+| `effort = "low" \| "medium" \| "high"` | Claude Sonnet 5.5, Opus 5.5, Haiku 5.5, Opus 4.8, Sonnet 4.6 | `thinking = {type = "adaptive"}`, `output_config.effort` |
+
+```toml
+[models.reviewer.max_tokens_by_model]
+"bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0" = 16000
+
+[models.reviewer.reasoning_by_model."bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0"]
+budget_tokens = 4096
+
+[models.reviewer.reasoning_by_model."bedrock/us.anthropic.claude-opus-4-8"]
+effort = "medium"
+```
+
+Thinking tokens count against the output cap and bill as output. A budget
+must be at least 1024 and below the call's output cap, so raise the cap
+above with `max_tokens_by_model` first. While a setting is on, the request
+omits `temperature` and sends `toolChoice = auto` (with one system line asking
+for the tool call). The setting reaches the single-pass review, each
+map-reduce per-file call, and the map-reduce synthesis call, which is then
+sent with at least the per-file cap. The `report` synthesis call does not
+carry it.
+
+A setting the model cannot take fails the review with an error that names
+the model and the kinds it allows: a model outside both families, a model on
+OpenRouter or Fireworks, an application inference profile ARN (which hides its
+model), an entry with both keys or neither, an unknown key, or an effort that
+is not `low`, `medium` or `high`. Amazon Ergo reasons at a fixed effort and
+takes no setting; to give its reasoning room, raise its entry in
+`max_tokens_by_model` instead. A bad entry never sends the rest of the config
+file back to its defaults, and a model with no entry sends the same request as
+before.
 
 ### `report --manifest`: the manifest decides
 

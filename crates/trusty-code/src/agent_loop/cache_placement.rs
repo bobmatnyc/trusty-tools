@@ -19,10 +19,11 @@ use crate::provider::{CachePlacement, RequestOverrides};
 ///
 /// What: a forced placement wins in every mode, since an operator set it for
 /// this run. With none, the pair table's placement
-/// (`crate::provider::PairCapabilities::cache`) when the mode is
-/// `DailyDriver`, else [`CachePlacement::NONE`] — the #2156 gate unchanged.
+/// (`crate::provider::PairCapabilities::cache`), except in `Parity`, which gets
+/// [`CachePlacement::NONE`] (the #2156 gate).
 /// Test: `agent_loop::cache_placement_tests::default_placement_follows_the_pair_table`,
-/// `agent_loop::cache_placement_tests::forced_placement_applies_to_every_pair_and_mode`.
+/// `agent_loop::cache_placement_tests::forced_placement_applies_to_every_pair_and_mode`,
+/// `task::micro_tests::micro_requests_are_cached_like_daily_driver_ones`.
 pub(crate) fn placement_for(
     model: &str,
     mode: HarnessMode,
@@ -32,7 +33,7 @@ pub(crate) fn placement_for(
         return forced;
     }
     // #12699: the row's placement, so Ergo gets its one system cache point.
-    if mode == HarnessMode::DailyDriver {
+    if mode != HarnessMode::Parity {
         crate::provider::pair_capabilities(model).cache
     } else {
         CachePlacement::NONE
@@ -52,18 +53,92 @@ pub(crate) fn place(
     if placement.tools
         && let Some(tools) = tools
     {
-        super::mark_cache_breakpoint_on_tools(tools);
+        mark_cache_breakpoint_on_tools(tools);
     }
     if placement.system {
-        super::mark_cache_breakpoint_on_system(messages);
+        mark_cache_breakpoint_on_system(messages);
     }
     if placement.messages {
-        super::mark_cache_breakpoint_on_history(messages);
+        mark_cache_breakpoint_on_history(messages);
     }
     if placement.user
         && let Some(last_user) = messages.iter_mut().rev().find(|m| m.role == "user")
     {
         last_user.cache_control = Some(CacheControl::ephemeral());
+    }
+}
+
+/// Mark the LAST tool definition with an ephemeral prompt-cache breakpoint
+/// (#2156).
+///
+/// Why: Anthropic caches everything up to and including a `cache_control`
+/// breakpoint as one prefix; tools render first on the wire, so marking only
+/// the last tool caches the entire (byte-stable) tools array as a unit —
+/// matching `block/goose`'s verified OpenRouter provider.
+/// What: No-op on an empty slice; otherwise sets
+/// `schemas.last_mut().function.cache_control = Some(CacheControl::ephemeral())`.
+/// Test: `agent_loop::tests::daily_driver_anthropic_model_marks_cache_breakpoints`.
+fn mark_cache_breakpoint_on_tools(schemas: &mut [ToolDefinition]) {
+    if let Some(last) = schemas.last_mut() {
+        last.function.cache_control = Some(CacheControl::ephemeral());
+    }
+}
+
+/// Mark the system-role message with an ephemeral prompt-cache breakpoint
+/// (#2156).
+///
+/// Why: The system prompt is the second (and, combined with the tools
+/// breakpoint, final) segment of the byte-stable prefix `build_request`
+/// resends every turn; marking it caches tools+system together as OpenRouter
+/// renders tools before the system message on the wire.
+/// What: Finds the first `role == "system"` entry (there is always exactly
+/// one, from `Transcript::seed`) and sets its `cache_control`; no-op if none
+/// is found.
+/// Test: `agent_loop::tests::daily_driver_anthropic_model_marks_cache_breakpoints`.
+fn mark_cache_breakpoint_on_system(messages: &mut [ChatMessage]) {
+    if let Some(system) = messages.iter_mut().find(|m| m.role == "system") {
+        system.cache_control = Some(CacheControl::ephemeral());
+    }
+}
+
+/// Mark the last two non-system messages with an ephemeral prompt-cache
+/// breakpoint, rolling the cached prefix forward each turn (Bedrock
+/// history-cache follow-up to #2260).
+///
+/// Why: The tools+system prefix `mark_cache_breakpoint_on_tools`/
+/// `mark_cache_breakpoint_on_system` mark is small and static — the growing
+/// transcript is the dominant token cost. A live cost-proof of #2260
+/// as-merged showed cache_read staying 0 and ~452K fresh tokens/run on L1
+/// because nothing ever marked the history: every turn re-sent the full
+/// conversation as fresh input. Marking the LAST TWO non-system messages
+/// (rather than just the last one) mirrors opencode's verified
+/// `final.slice(-2)` pattern and guards against a single turn appending more
+/// content blocks than Bedrock's ~20-block cache lookback window covers — if
+/// only the very last message were marked and it alone exceeded that window,
+/// the previous turn's cache write would fall outside it and never hit.
+/// Uses breakpoint slots 3+4 of Bedrock's 4-per-request cachePoint budget
+/// (slots 1+2 are tools + system).
+/// Caveat: the OpenRouter/Anthropic-passthrough serializer
+/// (`llm::message::ChatMessage::serialize`) drops `cache_control` when a
+/// message has `content: None` (e.g. an assistant turn that is only
+/// `tool_calls`). Marking the last two messages already mitigates this in
+/// practice (at least one of the two usually carries text content); the
+/// Bedrock Converse path (`llm::bedrock::convert`) does not go through that
+/// serializer and is unaffected.
+/// What: Collects the indices of all non-system messages, then sets
+/// `cache_control` on the last (up to) two of them, in original order.
+/// No-op when there are zero or one non-system messages (the loop still
+/// marks whatever is present).
+/// Test: `agent_loop::tests::daily_driver_bedrock_model_marks_cache_breakpoints`.
+fn mark_cache_breakpoint_on_history(messages: &mut [ChatMessage]) {
+    let idxs: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.role != "system")
+        .map(|(i, _)| i)
+        .collect();
+    for &i in idxs.iter().rev().take(2) {
+        messages[i].cache_control = Some(CacheControl::ephemeral());
     }
 }
 

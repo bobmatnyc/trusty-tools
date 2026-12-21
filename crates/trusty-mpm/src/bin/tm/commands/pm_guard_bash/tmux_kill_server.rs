@@ -361,6 +361,12 @@ fn has_parent_dir(path: &Path) -> bool {
 /// canonicalized, the rest joined back (`/tmp/tmux-1/x` with no
 /// `/tmp/tmux-1` yet is `/private/tmp/tmux-1/x` on macOS).
 fn canonical(path: &Path) -> PathBuf {
+    // #13887: path lookups on the disk, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| canonical_on_disk(path))
+}
+
+/// [`canonical`], reading the disk.
+fn canonical_on_disk(path: &Path) -> PathBuf {
     for base in path.ancestors() {
         if let Ok(real) = std::fs::canonicalize(base)
             && let Ok(rest) = path.strip_prefix(base)

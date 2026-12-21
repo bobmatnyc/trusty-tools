@@ -2,7 +2,7 @@
 //!
 //! Why: a shadow cycle is compared with the Python poller per step, and a
 //! step with no alert (or only a state change) is invisible to the alert
-//! join; the factory tap's alerts never join the cycle's alerts at all.
+//! join.
 //! What: [`step_line`] is `ledger-step <name> alerts=<n>
 //! state_changed=<k1,k2>` (nothing after `=` when no key moved), one per
 //! Rust step of a shadow cycle; [`tap_line`] is `ledger-tap: <json>` of a [`TapTrace`] (the
@@ -13,8 +13,7 @@
 //! the order the halves raise them in does not matter.
 //! #12301 wire-3d: a shadow cycle also logs [`state_line`] (the three
 //! state keys after the Rust steps) and [`live_line`] (a [`LiveTrace`]:
-//! the live poll state's three keys and Python's shadow
-//! `factory-check.json`, read after the Python remainder); the tap line
+//! the live poll state's three keys and the live `factory-check.json`); the tap line
 //! carries the overdue sessions and the count of alert rows that did not
 //! parse. A ledger line that does not parse is counted in
 //! [`LedgerTrace::unreadable`], never dropped.
@@ -66,7 +65,7 @@ pub struct TapTrace {
     pub unparsed: u64,
 }
 
-/// Python's shadow `factory-check.json` of one cycle (#12301 wire-3d).
+/// The live Python poller's `factory-check.json` at one cycle (#12301 wire-3d).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PyFactory {
     /// Its `ts`, in milliseconds.
@@ -75,7 +74,7 @@ pub struct PyFactory {
     pub overdue: Vec<String>,
 }
 
-/// The live reads of one shadow cycle, after the Python remainder (#12301 wire-3d).
+/// The live reads of one shadow cycle, after its steps (#12301 wire-3d).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveTrace {
     /// The cycle's `now`, in milliseconds.
@@ -89,7 +88,7 @@ pub struct LiveTrace {
     /// compare a state with no fresh mtime.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_mtime_ms: Option<i64>,
-    /// Python's shadow `factory-check.json`.
+    /// The live Python poller's `factory-check.json`.
     pub factory: Option<PyFactory>,
     /// Why `factory-check.json` could not be read.
     pub factory_error: Option<String>,

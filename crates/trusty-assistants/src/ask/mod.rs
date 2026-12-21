@@ -75,6 +75,8 @@
 // #12945: the read-only `about_me` tool.
 pub mod about_me;
 pub mod approval;
+// #13772: the shared archive-eligibility rule for archive and label proposals.
+pub mod archive_eligibility;
 // #12841: no unbacked "I created" and no link into the OKG's `sources/`.
 pub mod artifact_claims;
 // #12453 M48: timing spans for cold-start measurement.
@@ -128,7 +130,7 @@ pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
 // #13523: a recall keeps only own-palace hits.
-mod own_hits;
+pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
 // #13152: forget queued per turn; several drawers ask first.

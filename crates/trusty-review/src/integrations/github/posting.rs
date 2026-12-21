@@ -850,7 +850,7 @@ mod tests {
         result.model = "us.anthropic.claude-sonnet-4-6".to_string();
         result.input_tokens = 13499;
         result.output_tokens = 1718;
-        result.cost_estimate_usd = 0.066_267;
+        result.cost_estimate_usd = Some(0.066_267);
 
         // Simulate finalize_review: append the consolidated footer to review_body.
         let footer = format_review_footer(

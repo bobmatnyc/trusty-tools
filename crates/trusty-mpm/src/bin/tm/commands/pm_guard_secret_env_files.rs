@@ -205,7 +205,10 @@ fn judge_plist(
         ));
     }
     let (mut path, relative) = resolve(word, cwd);
-    if path.is_dir() {
+    // #13887: disk reads, off the text clock.
+    let is_dir = |p: &Path| crate::commands::pm_guard_text_clock::outside(|| p.is_dir());
+    let exists = |p: &Path| crate::commands::pm_guard_text_clock::outside(|| p.exists());
+    if is_dir(&path) {
         // #8523 critic CRITICAL 1: a content search over a launchd directory
         // prints every plist under it, as the glob arm above already refuses.
         if searches_directories && in_launchd_dir {
@@ -218,10 +221,13 @@ fn judge_plist(
     }
     // #8523: `defaults read ~/Library/LaunchAgents/com.x` reads `com.x.plist`.
     let with_extension = PathBuf::from(format!("{}.plist", path.display()));
-    if !is_plist && !path.exists() && with_extension.is_file() {
+    if !is_plist
+        && !exists(&path)
+        && crate::commands::pm_guard_text_clock::outside(|| with_extension.is_file())
+    {
         path = with_extension;
     }
-    if !path.exists() {
+    if !exists(&path) {
         // #8523: a relative plist the hook cannot find may exist where the
         // shell runs; an absolute one that is absent has nothing to print.
         if relative && is_plist {
@@ -235,7 +241,9 @@ fn judge_plist(
             "is relative to a directory the command changes",
         ));
     }
-    let bytes = read_bounded(&path).map_err(|why| deny_reason(word, &why))?;
+    // #13887: a disk read, off the text clock.
+    let bytes = crate::commands::pm_guard_text_clock::outside(|| read_bounded(&path))
+        .map_err(|why| deny_reason(word, &why))?;
     judge_plist_bytes(&bytes).map_err(|why| deny_reason(word, &why))
 }
 

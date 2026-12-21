@@ -338,6 +338,9 @@ impl Layout {
     }
 }
 
+/// The one `$HOME` write after a first assignment that appends.
+const APPENDED_HOME: &str = "HOME+=/.trusty-mpm; echo x > \"$HOME/config.toml\""; // path-literal: allow (guard input)
+
 /// #13068: the table matches the generated rows; no row the base guard
 /// refuses is allowed; every row that binds `HOME` and writes `~` is refused;
 /// and the rows that went ALLOW→DENY are exactly the base-allowed rows that
@@ -384,7 +387,10 @@ fn a_home_binding_only_refuses_tilde_writes_13068() {
         let base_denies = base.unwrap_or_default();
         let denies = layout.denies(&row.kind, &row.template);
         let line = format!("{}\t{:?}\n", row.id, row.template);
-        let expected_flip = row.binds && row.tilde && !base_denies;
+        // A write through `$HOME` itself after `HOME+=` is refused too: the
+        // name starts with an inherited value.
+        let appended = row.template == APPENDED_HOME;
+        let expected_flip = (appended || row.binds && row.tilde) && !base_denies;
         // #13057: an append row may flip where its plain sibling was refused.
         let append_flip = append_sibling_denied(&row.template, &table);
         match (base_denies, denies) {

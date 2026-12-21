@@ -50,6 +50,7 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
             "base-agent/sparse-on-success-keeps-evidence",
             "base-agent/summarizer-missing-fallback",
             "base-agent/kill-by-recorded-pid",
+            "base-agent/no-credential-file-read",
         ],
     ),
     (

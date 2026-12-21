@@ -24,6 +24,14 @@ use super::{
 };
 use crate::assistants::{AssistantHome, own_index_id};
 
+/// The instruction-following rules every assistant gets (#12453 M66).
+///
+/// Why: compiled in, so an upgrade reaches every home with no local write.
+/// What: prompt text only; the registry alone decides a turn's tools.
+/// Test: `super::tests::shared_rules_tests::every_turn_gets_the_rules_once_before_the_local_instructions`,
+/// `super::tests::shared_rules_tests::the_rules_change_no_tool_set`.
+const SHARED_RULES: &str = include_str!("../../assets/instruction-following.md");
+
 /// How the assistant speaks about its memory (#13439).
 ///
 /// Why: the prompt called memory a "palace" and tool errors named drawers
@@ -42,6 +50,7 @@ const MEMORY_WORDS: &str = "In your reply, describe your memory in plain words: 
 /// What: when to write the block, its JSON shape (the console's plan rule
 /// shape), one block at most and no time zone.
 /// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
+// #13920: an edit is a new proposal and the owner deletes the old task; keep device_prompt.py in step.
 const SCHEDULE_BLOCK: &str = "When the owner asks you to schedule something (a reminder, a \
      recurring check, a task at a set time), end your reply with one fenced block whose info \
      string is `schedule`, holding one JSON object: {\"instruction\": the task in the owner's \
@@ -53,7 +62,8 @@ const SCHEDULE_BLOCK: &str = "When the owner asks you to schedule something (a r
      time; never add a time zone. A weekly rule takes one weekday; for several days, say that \
      is not supported yet and write no block. The block only proposes the task: say it is \
      scheduled only once the owner confirms it. Write no block unless the owner asked to \
-     schedule something, and never more than one.\n";
+     schedule something, and never more than one. You cannot change a scheduled task. To \
+     edit one, propose a new one and ask the owner to delete the old one.\n";
 
 /// The prompt line that tells the model the current local date and time.
 ///
@@ -107,9 +117,10 @@ pub fn profile_time_line() -> String {
     current_time_line(&prompt_now(zone.as_deref(), chrono::Utc::now()))
 }
 
-/// The system prompt: the instance's instructions, then a note naming its
-/// primary OKG and the read-only tool scope. #12453 M22: it steers coding
-/// requests to the Architect. #12832: the reply says the request is proposed
+/// The system prompt: the shared rules (#12453 M66), the instance's
+/// instructions under their own heading, then a note naming its primary OKG
+/// and the read-only tool scope. #12453 M22: it steers coding requests to the
+/// Architect. #12832: the reply says the request is proposed
 /// and awaiting approval, with the approve command, never "handed off".
 /// #12830: it says replayed turns are not live state and a live-state answer
 /// needs a tool call in this turn. #12832: it names `save_markdown`, the one
@@ -225,8 +236,10 @@ fn offered(scope: ToolScope, kind: AskKind, name: &str, loaded: &[String]) -> bo
     }
 }
 
-/// The prompt text with the passages naming each tool `offers` holds.
-/// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`,
+/// The prompt text with the passages naming each tool `offers` holds. Every
+/// system prompt of this crate is built here, so the shared rules go in once.
+/// Test: `super::tests::shared_rules_tests::every_turn_gets_the_rules_once_before_the_local_instructions`,
+/// `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`,
 /// `super::tests::event_turn_tools_tests::no_palace_passage_without_memory_recall`.
 pub(super) fn prompt_offering(
     home: &AssistantHome,
@@ -235,7 +248,7 @@ pub(super) fn prompt_offering(
 ) -> String {
     let id = home.id();
     let mut out = format!(
-        "{instructions}\n\n---\n\
+        "{SHARED_RULES}\n## Local assistant instructions\n\n{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`).",
         instructions = instructions.trim_end(),
@@ -368,4 +381,26 @@ pub(super) fn prompt_offering(
     // #12981: the instructions of this home's own skills; empty when none.
     out.push_str(&skills::skills_prompt(home));
     out
+}
+
+#[cfg(test)]
+mod schedule_wording_tests {
+    use super::SCHEDULE_BLOCK;
+
+    /// Why: #13920 — the assistant has no tool to delete or change a scheduled task, so
+    /// to edit one it proposes a new one and asks the owner to delete the old one.
+    /// What: the block carries both sentences, word for word.
+    /// Test: this test.
+    #[test]
+    fn the_schedule_block_says_an_edit_is_a_new_proposal_and_an_owner_delete() {
+        for sentence in [
+            "You cannot change a scheduled task.",
+            "To edit one, propose a new one and ask the owner to delete the old one.",
+        ] {
+            assert!(
+                SCHEDULE_BLOCK.contains(sentence),
+                "SCHEDULE_BLOCK lacks: {sentence}"
+            );
+        }
+    }
 }

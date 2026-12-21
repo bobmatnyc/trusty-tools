@@ -50,8 +50,9 @@ impl LlmProvider for FakeLlm {
             input_tokens: request_tokens(&req),
             output_tokens: approx_tokens(&self.response),
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -114,8 +115,9 @@ impl LlmProvider for FakeVerifier {
             text,
             model: req.model.clone(),
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }

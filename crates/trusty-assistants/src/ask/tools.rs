@@ -64,6 +64,7 @@ use self::approved_write::WriteClasses;
 use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
+use super::archive_eligibility::facts_records::facts_for;
 use super::bound_account::forced_account;
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
 use super::config::AskKind;
@@ -73,7 +74,7 @@ use super::gw_scope::{self, SharedBinding};
 use super::invite::register_invite_tools;
 use super::live_state::ToolCalls;
 use super::mail::{GworkspaceSender, SEND_EMAIL_TOOL_NAME, SendEmailTool};
-use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER};
+use super::memory_read::{self, MEMORY_READ_TOOLS, MEMORY_SERVER, OwnPalace};
 use super::memory_write;
 use super::okg_search::OkgSearchTool;
 use super::owner_turns::AskOrigin;
@@ -473,11 +474,11 @@ pub(crate) fn build_registry_with(
     }
     let assistant = home.id().as_str();
     // #12453 M42: resolved per ask; an error refuses every memory read.
-    let own = memory_read::own_palace_of(home);
+    let own = memory_read::checked_palace_of(home);
     // #12945: `about_me` names the palace the memory reads are held to.
-    let palace = own.clone().ok();
+    let palace = own.as_ref().ok().map(|own| own.name.clone());
     // #12453 M47: the memory writes use the palace the reads are held to.
-    let own_for_writes = own.clone();
+    let own_for_writes = own.clone().map(|own| own.name);
     // #13538: the instance's `[slack_read]` channel list holds the Slack reads.
     let slack = SlackReadScope::for_home(home);
     let (mut registry, excluded) = read_only_view_with_slack(
@@ -535,7 +536,9 @@ pub(crate) fn build_registry_with(
     register_google_writes(&mut registry, home, &binding);
     // #13321: every outside write runs by its `[write_classes]` row.
     if gate_writes {
-        registry = approved_write::wrap(registry, home, session, binding);
+        // #13772: provider-read facts where an account is bound, else Review.
+        let facts = facts_for(&scratch, Arc::clone(&binding), assistant);
+        registry = approved_write::wrap_with_facts(registry, home, session, binding, facts);
     }
     // #12453 M24: before the two listings, so each lists only what stays.
     // #12453 F3: an `event` thread is read-only whatever the request origin.
@@ -722,7 +725,7 @@ pub(crate) fn read_only_view(
     loaded: &[String],
     binding: &SharedBinding,
     assistant: &str,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {
     read_only_view_with_slack(
         scratch,
@@ -747,7 +750,7 @@ pub(crate) fn read_only_view_with_slack(
     loaded: &[String],
     binding: &SharedBinding,
     assistant: &str,
-    own: Result<String, String>,
+    own: Result<OwnPalace, String>,
     slack: SlackReadScope,
     search_pin: Option<String>,
 ) -> (ToolRegistry, Vec<Exclusion>) {

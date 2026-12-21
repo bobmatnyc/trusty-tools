@@ -21,6 +21,7 @@ pub mod constants;
 pub mod context;
 pub mod index_resolver;
 pub mod mapreduce;
+pub mod reasoning; // #13849
 // #8649: per-call owner/repo -> index resolution for `review_pr`.
 // #8651: public, ungated — the webhook drain, the service `review` operation
 // and the CLI `run` resolve through `pipeline::pr_index`, whose error type
@@ -51,7 +52,8 @@ pub use context::{ContextConfig, ContextFileConfig, InvocationSurface};
 pub use repo_config::find_repo_config_path;
 pub use review_template::ReviewFileConfig;
 pub use role_models::{
-    FileModels, RoleCliOverrides, RoleConfig, RoleConfigOverride, RoleEnv, RoleManifest, RoleModels,
+    FileModels, ReviewerOutputCaps, ReviewerReasoning, RoleCliOverrides, RoleConfig,
+    RoleConfigOverride, RoleEnv, RoleManifest, RoleModels,
 };
 pub use verification::{VerificationConfig, VerificationFileConfig};
 

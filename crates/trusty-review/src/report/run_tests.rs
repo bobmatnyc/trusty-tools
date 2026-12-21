@@ -556,6 +556,16 @@ fn report_preflight_refuses_without_a_connector() {
     );
     config.role_models.explicit_provider = Some(Provider::Bedrock);
     preflight_connector(&config).expect("explicit Bedrock opts in");
+
+    // #13701: a Fireworks connector whose reviewer id routes to Bedrock refuses.
+    config.fireworks_api_key = "fw-13701".to_string();
+    config.role_models.explicit_provider = Some(Provider::Fireworks);
+    config.role_models.reviewer.provider = Provider::Fireworks;
+    config.role_models.reviewer.model = crate::llm::models::DEFAULT_REVIEWER_MODEL.to_string();
+    let err = preflight_connector(&config).expect_err("a Bedrock-routed role must refuse");
+    let text = format!("{err}");
+    assert!(text.contains("would run on AWS Bedrock"), "{text}");
+    assert!(text.contains("reviewer: us.anthropic"), "{text}");
 }
 
 /// Why: #6135 — the report states which models ran, and that record starts
