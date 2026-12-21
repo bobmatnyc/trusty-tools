@@ -1,0 +1,2 @@
+Fixed
+- The credential-store guard now refuses a pipe from a command that names a credential store into a stage it cannot parse, because that stage may run `xargs`. It also reads abbreviated grep recursion options (`--rec`, `--dereference-r`, `--dir=recurse`, `--dir recurse`), so `grep --rec openrouter ~` is refused. Brace and glob matching against the store paths now counts against the pm-guard work budget, so an oversized pattern is refused instead of running past the deadline.

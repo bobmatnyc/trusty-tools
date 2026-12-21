@@ -192,8 +192,10 @@ pub(super) fn git_grep_no_index(argv: &[String], start: usize) -> Option<(usize,
 /// the next word; a long flag takes `--name=value` or, when listed in
 /// [`value_flags`], the next word. `--` ends the options. With no `-e`, `-f`,
 /// `--regexp`, `--file` (or `ag`/`ack` `-g`), the first operand is the pattern
-/// and the rest are roots.
-/// Test: `refuses_a_search_rooted_at_or_above_a_store_13599`.
+/// and the rest are roots. #13935: grep's recursion options count in any
+/// abbreviation ([`spells_long`]).
+/// Test: `refuses_a_search_rooted_at_or_above_a_store_13599`,
+/// `refuses_an_abbreviated_recursive_flag_13935`.
 pub(super) fn parse_search<'a>(
     program: &str,
     argv: &'a [String],
@@ -249,8 +251,14 @@ pub(super) fn parse_search<'a>(
                     None => (word.to_string(), None),
                 }
             };
-            args.recursive |=
-                grep && matches!(flag.as_str(), "--recursive" | "--dereference-recursive");
+            // #13935: `getopt_long` takes an abbreviation (`--rec`), and
+            // `--dir recurse` gives an abbreviation's value as the next word.
+            args.recursive |= grep
+                && (spells_long(&flag, "--recursive", 4)
+                    || spells_long(&flag, "--dereference-recursive", 4)
+                    || (value.is_none()
+                        && spells_long(&flag, "--directories", 4)
+                        && argv.get(i + 1).is_some_and(|v| v == "recurse")));
             // #13599: a redefined type name can select any file name.
             args.custom_types |=
                 matches!(flag.as_str(), "--type-add" | "--type-set" | "--type-clear");
@@ -276,7 +284,8 @@ pub(super) fn parse_search<'a>(
                         args.types.push(value);
                         true
                     }
-                    "-d" | "--directories" => {
+                    // #13935: `--dir=recurse` is `--directories=recurse`.
+                    f if f == "-d" || spells_long(f, "--directories", 4) => {
                         args.recursive |= grep && value == "recurse";
                         false
                     }
@@ -295,6 +304,15 @@ pub(super) fn parse_search<'a>(
     }
     args.roots = operands.map(|at| argv[at].as_str()).collect();
     Some(args)
+}
+
+/// #13935: whether `flag` spells the long option `full`, in full or as a
+/// prefix at least `min` bytes long, as `getopt_long` accepts a unique
+/// abbreviation. grep exits without searching on an ambiguous one, so reading
+/// it as `full` only adds a refusal.
+/// Test: `refuses_an_abbreviated_recursive_flag_13935`.
+fn spells_long(flag: &str, full: &str, min: usize) -> bool {
+    flag.len() >= min && full.starts_with(flag)
 }
 
 /// Whether the search's include filters can select no store's file.

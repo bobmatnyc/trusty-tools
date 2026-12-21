@@ -273,6 +273,8 @@ fn review_round_shapes_are_refused_13599() {
             "echo ~/.trusty-tools | xargs grep -rn openrouter".into(), // path-literal: allow
             "grep -rn openrouter ~/.TRUSTY-TOOLS".into(),
             "cat ~/.Trusty-Tools/*".into(),
+            // #13935: the store file itself, in another case.
+            "cat ~/.Trusty-Tools/Credentials.Toml".into(),
             "ggrep -r openrouter ~/.trusty-tools".into(), // path-literal: allow
             "rgrep openrouter ~/.trusty-tools".into(),    // path-literal: allow
             "git grep --no-index openrouter ~/.trusty-tools".into(), // path-literal: allow

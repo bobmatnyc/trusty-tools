@@ -22,6 +22,7 @@ use std::path::{Component, Path, PathBuf};
 use trusty_common::install_paths::TOOLS_DIR_NAME;
 
 use crate::commands::pm_guard_bash::expand_brace_alternatives;
+use crate::commands::pm_guard_work_budget::spend;
 
 /// Each credential store a fixed home-relative directory holds: the directory
 /// and the store's file name.
@@ -130,10 +131,18 @@ pub(super) fn word_reach(word: &str, home: &Path, cwd: Option<&Path>) -> Option<
 /// What: each brace reading of `root` is matched, as a glob, against every
 /// prefix of each store's directory, `/` included. A literal root matches
 /// exactly the prefixes it names (#13599: a glob root such as
-/// `~/.trusty-*` is the directories it can expand to).
+/// `~/.trusty-*` is the directories it can expand to). #13935: the matching
+/// is charged to the work budget first ([`charge_matching`]).
+/// Test: `each_rule_whose_work_can_outgrow_its_command_is_charged`.
 pub(super) fn store_under(root: &Path, home: &Path) -> Option<PathBuf> {
     let readings = glob_readings(&root.to_string_lossy());
     let patterns: Vec<Vec<String>> = readings.iter().map(|r| components(Path::new(r))).collect();
+    // #13935: every prefix of every store's directory is matched.
+    let prefixes = CREDENTIAL_STORES.iter().map(|(dir, _)| {
+        let place = components(&home.join(dir));
+        (0..=place.len()).map(|n| bytes(&place[..n])).sum::<usize>()
+    });
+    charge_matching(&patterns, prefixes.sum());
     CREDENTIAL_STORES.iter().find_map(|(dir, file)| {
         let place = components(&home.join(dir));
         let reaches = patterns
@@ -143,12 +152,17 @@ pub(super) fn store_under(root: &Path, home: &Path) -> Option<PathBuf> {
     })
 }
 
-/// The store whose path the glob path `word` can expand onto.
+/// The store whose path the glob path `word` can expand onto. #13935: the
+/// matching is charged to the work budget first ([`charge_matching`]).
 pub(super) fn store_file_matching(word: &str, home: &Path) -> Option<PathBuf> {
     let patterns: Vec<Vec<String>> = glob_readings(word)
         .iter()
         .map(|r| components(Path::new(r)))
         .collect();
+    let stores = CREDENTIAL_STORES
+        .iter()
+        .map(|(dir, file)| bytes(&components(&home.join(dir).join(file))));
+    charge_matching(&patterns, stores.sum());
     CREDENTIAL_STORES
         .iter()
         .map(|(dir, file)| home.join(dir).join(file))
@@ -156,6 +170,34 @@ pub(super) fn store_file_matching(word: &str, home: &Path) -> Option<PathBuf> {
             let store = components(store);
             patterns.iter().any(|p| path_glob_matches(p, &store))
         })
+}
+
+/// #13935: charge the brace x glob matching of `patterns` against paths of
+/// `path_bytes` bytes in all, ahead of the work.
+///
+/// Why: a word's brace readings multiply ([`glob_readings`]), and each is
+/// matched against every store path, so the work outgrows the command.
+/// What: the matcher is O(pattern x text) per comparison, so a glob reading
+/// is charged its bytes times the paths' bytes; a literal reading, compared
+/// in one pass, its bytes plus the paths' bytes, which keeps a long ordinary
+/// command within the budget.
+/// Test: `each_rule_whose_work_can_outgrow_its_command_is_charged`.
+fn charge_matching(patterns: &[Vec<String>], path_bytes: usize) {
+    let units = patterns.iter().fold(0usize, |units, pattern| {
+        let glob = pattern.iter().any(|c| c.contains(['*', '?', '[']));
+        let cost = if glob {
+            bytes(pattern).saturating_mul(path_bytes)
+        } else {
+            bytes(pattern).saturating_add(path_bytes)
+        };
+        units.saturating_add(cost)
+    });
+    spend(units);
+}
+
+/// The bytes of a path's components, one more for each separator.
+fn bytes(components: &[String]) -> usize {
+    components.iter().map(|c| c.len() + 1).sum()
 }
 
 /// Each brace reading of `word`; a shape the expander cannot read has its
