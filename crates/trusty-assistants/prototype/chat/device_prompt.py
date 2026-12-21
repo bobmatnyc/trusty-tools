@@ -78,7 +78,7 @@ SCHEDULE_BLOCK = (
     "is not supported yet and write no block. The block only proposes the task: say it is "
     "scheduled only once the owner confirms it. Write no block unless the owner asked to "
     "schedule something, and never more than one. You cannot change a scheduled task. To "
-    "edit one, delete the old task and add a new one, and tell the owner you did so.\n"
+    "edit one, propose a new one and ask the owner to delete the old one.\n"
 )
 
 

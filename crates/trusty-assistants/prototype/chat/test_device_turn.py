@@ -384,7 +384,7 @@ class PromptTests(unittest.TestCase):
     def test_the_schedule_block_says_an_edit_is_a_delete_and_an_add(self) -> None:
         # #13920: the same two sentences as src/ask/prompt.rs `SCHEDULE_BLOCK`.
         for sentence in ("You cannot change a scheduled task.",
-                         "To edit one, delete the old task and add a new one, and tell the owner you did so."):
+                         "To edit one, propose a new one and ask the owner to delete the old one."):
             self.assertIn(sentence, device_prompt.SCHEDULE_BLOCK)
 
     def test_the_time_line_matches_the_rust_format(self) -> None:

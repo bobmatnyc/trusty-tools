@@ -63,7 +63,7 @@ const SCHEDULE_BLOCK: &str = "When the owner asks you to schedule something (a r
      is not supported yet and write no block. The block only proposes the task: say it is \
      scheduled only once the owner confirms it. Write no block unless the owner asked to \
      schedule something, and never more than one. You cannot change a scheduled task. To \
-     edit one, delete the old task and add a new one, and tell the owner you did so.\n";
+     edit one, propose a new one and ask the owner to delete the old one.\n";
 
 /// The prompt line that tells the model the current local date and time.
 ///
@@ -395,7 +395,7 @@ mod schedule_wording_tests {
     fn the_schedule_block_says_an_edit_is_a_delete_and_an_add() {
         for sentence in [
             "You cannot change a scheduled task.",
-            "To edit one, delete the old task and add a new one, and tell the owner you did so.",
+            "To edit one, propose a new one and ask the owner to delete the old one.",
         ] {
             assert!(
                 SCHEDULE_BLOCK.contains(sentence),
