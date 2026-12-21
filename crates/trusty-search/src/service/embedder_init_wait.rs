@@ -9,7 +9,7 @@
 //! What: [`await_embedder_init`] logs the deadline, keeps the handle, and
 //! still returns the embedder when the init finishes. The embedder stays
 //! `initializing` until then; only the init's own failure records an error.
-//! Test: `tests_13800.rs`.
+//! Test: `embedder_init_wait_tests.rs`.
 
 use std::fmt::Display;
 use std::time::Duration;
@@ -34,7 +34,7 @@ use crate::service::SearchAppState;
 /// `late_init_failure_after_the_deadline_stays_an_error`,
 /// `health_reads_initializing_past_the_deadline`,
 /// `create_index_answers_initializing_past_the_deadline`.
-pub(super) async fn await_embedder_init<T, E: Display>(
+pub async fn await_embedder_init<T, E: Display>(
     state: SearchAppState,
     timeout: Duration,
     mut handle: JoinHandle<Result<T, E>>,

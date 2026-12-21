@@ -526,7 +526,7 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
         });
 
         // #13800: a late init (a first python venv bootstrap) still installs.
-        let init_result = super::init_wait::await_embedder_init(
+        let init_result = crate::service::embedder_init_wait::await_embedder_init(
             install_state.clone(),
             Duration::from_secs(init_timeout_secs),
             init_handle,

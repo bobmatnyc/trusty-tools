@@ -18,7 +18,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
-use super::init_wait::await_embedder_init;
+use super::embedder_init_wait::await_embedder_init;
 use crate::core::registry::IndexRegistry;
 use crate::service::server::{create_index_report, health_report, CreateIndexRequest};
 use crate::service::SearchAppState;
