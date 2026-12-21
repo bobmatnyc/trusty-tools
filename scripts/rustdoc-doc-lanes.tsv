@@ -116,6 +116,9 @@ NO-CFG	trusty-common	embedder-load-dynamic
 NO-CFG	trusty-common	unconditional-only
 NO-CFG	trusty-embedderd	coreml
 NO-CFG	trusty-embedderd	http-server
+# #13950: gates only the integration tests under tests/ (they drive the real
+# converter worker), no site in src/**.
+NO-CFG	trusty-markdown	worker-tests
 NO-CFG	trusty-memory	load-dynamic
 NO-CFG	trusty-mpm	cli
 NO-CFG	trusty-search	bundled-ort
