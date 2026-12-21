@@ -52,18 +52,6 @@ const IMPORTANT_PHRASES: &[&str] = &[
     "canceled",
     "shut off",
 ];
-/// Phrases of routine marketing. #13772 control round: "no action" and "no
-/// important information" need one in the subject AND one in the body;
-/// headers and category alone never suffice.
-const ROUTINE_PHRASES: &[&str] = &[
-    "% off",
-    "sale",
-    "discount",
-    "coupon",
-    "promo code",
-    "new arrivals",
-    "newsletter",
-];
 
 /// The provider data one message's facts are built from.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -164,12 +152,11 @@ fn phrase_in(preview: &str, phrases: &[&'static str]) -> Option<&'static str> {
 /// What: preview is `Missing` when empty, `Truncated` when not the whole
 /// body, else `Complete`. Action is `Yes` on an action phrase in the subject
 /// or body; importance is `Yes` on an `IMPORTANT` or `STARRED` label or an
-/// important phrase in the subject or body. Both are `No` only with positive
-/// routine evidence: a complete preview, the `CATEGORY_PROMOTIONS` label, a
-/// bulk header (`List-Unsubscribe`, `Precedence: bulk`), no important label,
-/// no action or important phrase, and a routine-marketing phrase in the
-/// subject AND in the body. Every other case stays `Unknown`. Each fact
-/// pushes the provider field it rests on into the provenance.
+/// important phrase in the subject or body. Code never sets either to `No`:
+/// the absence of a phrase does not prove a message is unimportant, so both
+/// stay `Unknown` otherwise and the rule answers Review (#13772). The
+/// promotions label and bulk headers are recorded as evidence only. Each
+/// fact pushes the provider field it rests on into the provenance.
 /// Test: `crate::ask::tests::provider_facts_tests::the_four_cases_hold_through_the_real_source`,
 /// `crate::ask::tests::provider_facts_tests::each_fact_records_its_provider_field`.
 pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
@@ -202,29 +189,11 @@ pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
     let important_label = IMPORTANT_LABELS.iter().find(|l| msg.has_label(l));
     let bulk = bulk_headers(msg);
     let promo = msg.has_label(PROMO_LABEL) && !bulk.is_empty() && important_label.is_none();
-    let routine = match (
-        phrase_in(&subject, ROUTINE_PHRASES),
-        phrase_in(&text, ROUTINE_PHRASES),
-    ) {
-        (Some(s), Some(b)) => Some([
-            format!("subject:routine:{s}"),
-            format!("preview:routine:{b}"),
-        ]),
-        _ => None,
-    };
-    let routine = routine.filter(|_| promo && preview == Preview::Complete);
-    let bulk_no = routine.is_some() && action_phrase.is_none() && important_phrase.is_none();
 
     let action = if let Some(p) = action_phrase {
         push(Fact::Action, p);
         basis.push(Basis::KeywordMatch);
         Signal::Yes
-    } else if let Some(fields) = routine.as_ref().filter(|_| bulk_no) {
-        for field in fields {
-            push(Fact::Action, field.clone());
-        }
-        basis.push(Basis::KeywordMatch);
-        Signal::No
     } else {
         Signal::Unknown
     };
@@ -236,11 +205,6 @@ pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
         push(Fact::Important, p);
         basis.push(Basis::KeywordMatch);
         Signal::Yes
-    } else if let Some(fields) = routine.as_ref().filter(|_| bulk_no) {
-        for field in fields {
-            push(Fact::Important, field.clone());
-        }
-        Signal::No
     } else {
         Signal::Unknown
     };

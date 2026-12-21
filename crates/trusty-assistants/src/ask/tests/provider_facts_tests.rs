@@ -22,7 +22,6 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::archive_proposal_gate_tests::{call_wrapped, label_registry, records};
 use super::{bound_to, instance, unbound};
-use crate::ask::archive_eligibility::FactsCheck;
 use crate::ask::archive_eligibility::facts_records::{
     MailReader, ProviderFacts, READ_MESSAGE_TOOL, Record, RecordKey, check_record, facts_for,
     recheck_approved,
@@ -30,13 +29,14 @@ use crate::ask::archive_eligibility::facts_records::{
 use crate::ask::archive_eligibility::provider_facts::{
     Fact, ProviderMessage, build_facts, parse_gmail_message, preview_digest,
 };
+use crate::ask::archive_eligibility::{Basis, Evaluated, FactsCheck, MessageFacts, Signal};
 use crate::ask::archive_eligibility::{
     Decision, MAIL_LABEL_TOOLS, MessageFactsSource, Preview, screen_proposal,
 };
 use crate::ask::bound_account::{AccountBinding, AccountError};
 use crate::ask::gw_scope::SharedBinding;
 use crate::ask::mail::GWORKSPACE_SERVER;
-use crate::ask::tools::approved_write::store::{ActionError, ActionStep, StoredAction};
+use crate::ask::tools::approved_write::store::{ActionError, StoredAction};
 use crate::ask::tools::approved_write::{ActionRunner, approve_action_step, wrap_with_facts};
 use crate::assistants::AssistantHome;
 use crate::handoff::tests::TestGate;
@@ -169,7 +169,8 @@ async fn the_four_cases_hold_through_the_real_source() {
     let src = source(bound_to(ACCT_A), &mailbox);
     for (id, want) in [
         ("outage", "keep"),
-        ("promo", "archive_eligible"),
+        // #13772: no content makes a message eligible; a promo is review.
+        ("promo", "review"),
         ("sign", "keep"),
         ("cut", "review"),
     ] {
@@ -194,11 +195,9 @@ fn each_fact_records_its_provider_field() {
             .collect()
     };
     let p = promo();
-    // #13772 control round: "no action" rests on routine subject and body.
-    assert_eq!(
-        fields(&p, Fact::Action),
-        ["subject:routine:% off", "preview:routine:% off"]
-    );
+    // #13772: code never asserts "no action"; a routine promo records none.
+    assert!(fields(&p, Fact::Action).is_empty());
+    assert!(fields(&p, Fact::Important).is_empty());
     let by_headers = promo_by_headers("Your order", "Thanks for shopping.");
     assert!(
         fields(&by_headers, Fact::Action).is_empty(),
@@ -241,7 +240,7 @@ async fn facts_and_decisions_never_cross_accounts() {
     let switch = Arc::new(Switch(Mutex::new(ACCT_A.into())));
     let src = Arc::new(source(Arc::clone(&switch) as SharedBinding, &mailbox));
 
-    assert_eq!(decision(&*src, "msg-1").await, "archive_eligible");
+    assert_eq!(decision(&*src, "msg-1").await, "review");
     let a_first = src.record(ACCT_A, "msg-1").expect("A record");
     *switch.0.lock().expect("switch") = ACCT_B.into();
     assert_eq!(
@@ -255,7 +254,7 @@ async fn facts_and_decisions_never_cross_accounts() {
     assert_eq!(a_kept.key.account, ACCT_A, "B's record took A's slot");
     assert_eq!(a_kept.built_at, a_first.built_at, "A's record was replaced");
     *switch.0.lock().expect("switch") = ACCT_A.into();
-    assert_eq!(decision(&*src, "msg-1").await, "archive_eligible");
+    assert_eq!(decision(&*src, "msg-1").await, "review");
     let a_again = src.record(ACCT_A, "msg-1").expect("A record");
     assert_eq!(
         a_again.built_at, a_first.built_at,
@@ -271,11 +270,9 @@ async fn facts_and_decisions_never_cross_accounts() {
     assert_ne!(a.key.preview_digest, b.key.preview_digest);
     assert_eq!(b.built.facts, build_facts(&fyi()).facts);
 
-    // Through the ask wrapper: bound to B, the archive is neither run nor
-    // proposed; bound to A, it is proposed for the owner's approval.
-    for (account, status, recorded) in
-        [(ACCT_B, "not_proposed", 0), (ACCT_A, "pending_approval", 1)]
-    {
+    // Through the ask wrapper: each account gets its own decision (keep
+    // for B's FYI, review for A's promo); nothing runs or is proposed.
+    for (account, decision, recorded) in [(ACCT_B, "keep", 0), (ACCT_A, "review", 0)] {
         let tmp = tempfile::tempdir().expect("tempdir");
         let home = instance(&tmp);
         let binding = Arc::new(Switch(Mutex::new(account.into()))) as SharedBinding;
@@ -286,7 +283,11 @@ async fn facts_and_decisions_never_cross_accounts() {
         let (out, ran) = call_wrapped(wrapped, calls, args).await;
         assert!(ran.is_empty(), "{account}: the archive ran");
         let body: Value = serde_json::from_str(out.content()).expect("json body");
-        assert_eq!(body["status"], status, "{account}: {body}");
+        assert_eq!(body["status"], "not_proposed", "{account}: {body}");
+        assert_eq!(
+            body["messages"][0]["decision"], decision,
+            "{account}: {body}"
+        );
         assert_eq!(records(&home).len(), recorded, "{account}");
     }
 }
@@ -298,9 +299,9 @@ async fn a_changed_preview_forces_a_recheck() {
     let mailbox = Arc::new(Mailbox::default());
     mailbox.put(ACCT_A, "m", promo());
     let src = source(bound_to(ACCT_A), &mailbox);
-    assert_eq!(decision(&src, "m").await, "archive_eligible");
+    assert_eq!(decision(&src, "m").await, "review");
     let first = src.record(ACCT_A, "m").expect("record");
-    assert_eq!(decision(&src, "m").await, "archive_eligible");
+    assert_eq!(decision(&src, "m").await, "review");
     let again = src.record(ACCT_A, "m").expect("record");
     assert_eq!(
         first.built_at, again.built_at,
@@ -445,7 +446,8 @@ async fn the_ask_path_uses_provider_facts_only_with_a_bound_account() {
     let mut loaded = ToolRegistry::new();
     loaded.register(Arc::new(FakeRead(Arc::clone(&calls), gmail_promo())));
     let bound = facts_for(&loaded, bound_to(ACCT_A), "izzie");
-    assert_eq!(decision(&*bound, "msg-1").await, "archive_eligible");
+    // #13772: read as the bound account; a promo still answers review.
+    assert_eq!(decision(&*bound, "msg-1").await, "review");
     let seen = calls.lock().expect("calls").clone();
     assert_eq!(seen, [json!({ "account": ACCT_A, "message_id": "msg-1" })]);
 
@@ -480,11 +482,38 @@ impl ActionRunner for MailRunner {
     }
 }
 
+/// A test source that calls every message A reads archive-eligible, with
+/// its real digest. No production source does (#13772); it stands in for a
+/// later one so the approval-time recheck can be reached.
+struct EligibleAsRead(Arc<Mailbox>);
+
+#[async_trait]
+impl MessageFactsSource for EligibleAsRead {
+    async fn facts(&self, id: &str) -> Option<MessageFacts> {
+        self.facts_with_digest(id).await.map(|(f, _)| f)
+    }
+
+    async fn facts_with_digest(&self, id: &str) -> Option<(MessageFacts, Option<Evaluated>)> {
+        let msg = self.0.read(ACCT_A, id).await.ok()?;
+        let facts = MessageFacts {
+            action: Signal::No,
+            important: Signal::No,
+            preview: Preview::Complete,
+            basis: vec![Basis::MailHeaders],
+        };
+        let evaluated = Evaluated {
+            account: ACCT_A.into(),
+            digest: preview_digest(&msg),
+        };
+        Some((facts, Some(evaluated)))
+    }
+}
+
 /// Propose an archive of `id` through the ask wrapper over `mailbox` as A;
 /// answer the pending id.
 async fn propose_archive(home: &AssistantHome, mailbox: &Arc<Mailbox>, id: &str) -> String {
     let binding = bound_to(ACCT_A);
-    let facts = Arc::new(source(Arc::clone(&binding), mailbox));
+    let facts = Arc::new(EligibleAsRead(Arc::clone(mailbox)));
     let (registry, calls) = label_registry();
     let wrapped = wrap_with_facts(registry, home, "ta-ask:test", binding, facts);
     let args = json!({ "message_ids": [id], "remove_label_ids": ["INBOX"] });
@@ -496,8 +525,8 @@ async fn propose_archive(home: &AssistantHome, mailbox: &Arc<Mailbox>, id: &str)
 }
 
 /// #13772 fix round: a promo proposed and approved, then changed into an
-/// important FYI before the run, is re-read and does not run; an unchanged
-/// promo approved the same way does run.
+/// important FYI before the run, is re-read and does not run. An unchanged
+/// promo does not run either: the rebuilt facts are never eligible.
 #[tokio::test]
 async fn a_message_changed_after_approval_does_not_run() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -532,8 +561,18 @@ async fn a_message_changed_after_approval_does_not_run() {
     );
 
     let step = approve_action_step(&home, &kept, true, &gate.gate(), &runner).await;
-    assert!(matches!(step, Ok(ActionStep::Ran { .. })), "{step:?}");
-    assert_eq!(runner.runs.lock().expect("runs").len(), 1);
+    let Err(ActionError::ToolFailed { error, .. }) = step else {
+        panic!("the unchanged promo ran or failed otherwise: {step:?}");
+    };
+    let body: Value = serde_json::from_str(&error).expect("json review");
+    assert_eq!(
+        body["messages"][0]["reason"],
+        "the message is no longer archive-eligible"
+    );
+    assert!(
+        runner.runs.lock().expect("runs").is_empty(),
+        "the archive ran"
+    );
 }
 
 /// The recheck refuses a run with no recorded check, another account, no
@@ -548,8 +587,6 @@ async fn an_approved_run_with_no_recorded_check_or_reader_does_not_run() {
     };
     let mailbox = Mailbox::default();
     mailbox.put(ACCT_A, "m", promo());
-    let ok = recheck_approved(tool, &args, Some(&check), Ok(ACCT_A.into()), Some(&mailbox));
-    assert_eq!(ok.await, Ok(()));
     let reason = |r: Result<(), String>| -> String {
         let body: Value = serde_json::from_str(&r.expect_err("refused")).expect("json");
         assert_eq!(body["messages"][0]["decision"], "review", "{body}");
@@ -558,6 +595,12 @@ async fn an_approved_run_with_no_recorded_check_or_reader_does_not_run() {
             .unwrap_or_default()
             .to_string()
     };
+    // #13772: an unchanged promo matches its digest but is never eligible.
+    let same = recheck_approved(tool, &args, Some(&check), Ok(ACCT_A.into()), Some(&mailbox));
+    assert_eq!(
+        reason(same.await),
+        "the message is no longer archive-eligible"
+    );
     let none = recheck_approved(tool, &args, None, Ok(ACCT_A.into()), Some(&mailbox)).await;
     assert_eq!(reason(none), "no facts were recorded with the proposal");
     let other = recheck_approved(tool, &args, Some(&check), Ok(ACCT_B.into()), Some(&mailbox));
@@ -624,4 +667,55 @@ async fn a_header_promo_carrying_a_service_notice_is_not_eligible() {
     ))
     .await;
     assert!(got == "review" || got == "keep", "water shut off: {got}");
+}
+
+/// #13772 (delta critic): promo-looking messages that hide an important item.
+/// Keyword absence never proves "nothing important", so each must answer
+/// review or keep; none may be archive-eligible.
+#[tokio::test]
+async fn promo_messages_hiding_an_important_item_are_never_eligible() {
+    let cases = [
+        (
+            "suspended",
+            "Sale ends: your account will be suspended",
+            "Sale ends tonight, 20% off. Your account will be suspended unless billing is updated.",
+        ),
+        (
+            "card",
+            "20% off receipt",
+            "Thanks for your 20% off order. Your card charge failed.",
+        ),
+        (
+            "sign-in",
+            "Weekly newsletter",
+            "Newsletter: unusual sign-in detected, reset your password.",
+        ),
+        (
+            "invoice",
+            "Sale: your invoice is due",
+            "Sale items shipped. Your invoice is due.",
+        ),
+        (
+            "delivery",
+            "Newsletter",
+            "Newsletter update: delivery failed for your parcel.",
+        ),
+    ];
+    let mut eligible = Vec::new();
+    for (name, subject, body) in cases {
+        let got = decide_one(promo_by_headers(subject, body)).await;
+        if got != "review" && got != "keep" {
+            eligible.push(format!("{name}: {got}"));
+        }
+    }
+    assert!(eligible.is_empty(), "eligible: {eligible:?}");
+}
+
+/// #13772: even a fully routine promo (sale in subject and body, bulk
+/// headers, promotions category) goes to the owner as review; no content
+/// makes a message archive-eligible in this release.
+#[tokio::test]
+async fn a_fully_routine_promo_goes_to_review() {
+    let got = decide_one(promo()).await;
+    assert_eq!(got, "review", "routine promo");
 }
