@@ -41,9 +41,62 @@ fn v022_worker(dir: &Path) -> PathBuf {
         log = log.display()
     );
     let path = dir.join("trusty-summarizer-convert");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&path, &script);
     path
+}
+
+/// Why (#13965): on Linux, `std::fs::write` here gave `Text file busy`
+/// (ETXTBSY) at the exec. While this process held the stub open for
+/// writing, a parallel test forked a child. That child kept a copy of the
+/// write fd until its own exec, and Linux refuses to exec a file that any
+/// process has open for writing. Close-on-exec, fsync, or a rename do not
+/// help: the fd still exists in the forked child, on the same inode.
+/// What: writes `content` to `path` through a `cat` child process, waits for
+/// it to exit, then sets mode 0755. This process never opens `path` for
+/// writing, so no fork of it can inherit a write fd, and the `cat` process
+/// has exited before any exec.
+/// Test: `a_stub_written_beside_concurrent_forks_always_execs`
+fn write_executable(path: &Path, content: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut cat = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = cat.stdin.take().unwrap();
+    stdin.write_all(content.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(cat.wait().unwrap().success(), "writing {}", path.display());
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// #13965: the stub writer against the race that made the Linux CI gate red.
+/// Eight threads each write a fresh stub and exec it at once, 10 times, so
+/// every exec has sibling threads forking around it. With `std::fs::write`
+/// this fails on Linux with `Text file busy`; macOS has no ETXTBSY for this
+/// case, so only a Linux run can show the old failure.
+#[test]
+fn a_stub_written_beside_concurrent_forks_always_execs() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::thread::scope(|s| {
+        for t in 0..8 {
+            let dir = tmp.path();
+            s.spawn(move || {
+                for i in 0..10 {
+                    let stub = dir.join(format!("stub-{t}-{i}"));
+                    write_executable(&stub, "#!/bin/sh\nexit 0\n");
+                    let status = std::process::Command::new(&stub).status();
+                    assert!(
+                        status.as_ref().is_ok_and(|s| s.success()),
+                        "{}: {status:?}",
+                        stub.display()
+                    );
+                }
+            });
+        }
+    });
 }
 
 fn config(worker: &Path) -> ConvertConfig {
