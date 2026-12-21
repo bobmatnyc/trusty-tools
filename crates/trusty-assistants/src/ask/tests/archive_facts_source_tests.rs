@@ -8,6 +8,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::tools::ToolRegistry;
 
@@ -22,8 +23,9 @@ use crate::assistants::AssistantHome;
 /// Facts code built for named messages.
 struct HeldFacts(Vec<(&'static str, MessageFacts)>);
 
+#[async_trait]
 impl MessageFactsSource for HeldFacts {
-    fn facts(&self, id: &str) -> Option<MessageFacts> {
+    async fn facts(&self, id: &str) -> Option<MessageFacts> {
         self.0
             .iter()
             .find(|(held, _)| *held == id)
