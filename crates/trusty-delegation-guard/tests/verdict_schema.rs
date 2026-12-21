@@ -122,6 +122,46 @@ fn status_and_verdict_must_agree() {
     assert!(v.validate().is_err(), "mismatch over 300 chars");
 }
 
+/// An otherwise valid `allow` verdict carrying `mismatch`.
+fn verdict_with_mismatch(mismatch: String) -> DgVerdict {
+    let mut v = ok_verdict(&alpha_event(Boundary::Contract), Verdict::Allow);
+    v.mismatch = mismatch;
+    v
+}
+
+/// The cap is inclusive: exactly 300 chars passes (kills a `>` to `>=` mutant).
+#[test]
+fn mismatch_of_exactly_300_ascii_chars_is_ok() {
+    assert_eq!(verdict_with_mismatch("m".repeat(300)).validate(), Ok(()));
+}
+
+/// One char over the cap is rejected with the exact reason.
+#[test]
+fn mismatch_of_301_ascii_chars_is_rejected() {
+    assert_eq!(
+        verdict_with_mismatch("m".repeat(301)).validate(),
+        Err(DgError::MalformedVerdict("mismatch over 300 chars"))
+    );
+}
+
+/// The cap counts chars, not bytes: 300 two-byte chars (600 bytes) pass
+/// (kills a `.chars().count()` to `.len()` mutant).
+#[test]
+fn mismatch_of_300_two_byte_chars_is_ok() {
+    let mismatch = "\u{e9}".repeat(300);
+    assert_eq!(mismatch.len(), 600, "two bytes per char");
+    assert_eq!(verdict_with_mismatch(mismatch).validate(), Ok(()));
+}
+
+/// 301 two-byte chars are rejected with the exact reason.
+#[test]
+fn mismatch_of_301_two_byte_chars_is_rejected() {
+    assert_eq!(
+        verdict_with_mismatch("\u{e9}".repeat(301)).validate(),
+        Err(DgError::MalformedVerdict("mismatch over 300 chars"))
+    );
+}
+
 #[test]
 fn verdict_citing_foreign_rule_is_rejected() {
     let event = alpha_event(Boundary::Contract);
