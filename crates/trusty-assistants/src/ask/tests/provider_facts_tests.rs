@@ -61,6 +61,7 @@ fn promo() -> ProviderMessage {
         label_ids: labels(&["INBOX", "CATEGORY_PROMOTIONS"]),
         headers: headers(&[
             ("From", "deals@shop.example.net"),
+            ("Subject", "Spring sale: 20% off this weekend"),
             ("List-Unsubscribe", "<mailto:unsubscribe@shop.example.net>"),
             ("Precedence", "bulk"),
         ]),
@@ -193,7 +194,17 @@ fn each_fact_records_its_provider_field() {
             .collect()
     };
     let p = promo();
-    assert_eq!(fields(&p, Fact::Action), ["label:CATEGORY_PROMOTIONS"]);
+    // #13772 control round: "no action" rests on routine subject and body.
+    assert_eq!(
+        fields(&p, Fact::Action),
+        ["subject:routine:% off", "preview:routine:% off"]
+    );
+    let by_headers = promo_by_headers("Your order", "Thanks for shopping.");
+    assert!(
+        fields(&by_headers, Fact::Action).is_empty(),
+        "headers alone set action"
+    );
+    assert!(fields(&by_headers, Fact::Important).is_empty());
     assert_eq!(fields(&p, Fact::Preview), ["preview:complete"]);
     assert_eq!(
         fields(&p, Fact::Evidence),
@@ -400,6 +411,7 @@ fn gmail_promo() -> Value {
             "mimeType": "multipart/alternative",
             "headers": [
                 { "name": "From", "value": "deals@shop.example.net" },
+                { "name": "Subject", "value": "Spring sale: 20% off this weekend" },
                 { "name": "List-Unsubscribe", "value": "<mailto:u@shop.example.net>" },
                 { "name": "Precedence", "value": "bulk" }
             ],
@@ -562,4 +574,54 @@ async fn an_approved_run_with_no_recorded_check_or_reader_does_not_run() {
     let empty = json!({});
     let plain = recheck_approved("own_tasks", &empty, None, Err("x".into()), None);
     assert_eq!(plain.await, Ok(()));
+}
+
+/// A message that looks like a promo by headers and category alone.
+fn promo_by_headers(subject: &str, body: &str) -> ProviderMessage {
+    ProviderMessage {
+        label_ids: labels(&["INBOX", "CATEGORY_PROMOTIONS"]),
+        headers: headers(&[
+            ("From", "notices@airline.example.net"),
+            ("Subject", subject),
+            (
+                "List-Unsubscribe",
+                "<mailto:unsubscribe@airline.example.net>",
+            ),
+            ("Precedence", "bulk"),
+        ]),
+        preview: body.into(),
+        preview_complete: true,
+    }
+}
+
+/// Decide one message held under account A.
+async fn decide_one(msg: ProviderMessage) -> String {
+    let mailbox = Arc::new(Mailbox::default());
+    mailbox.put(ACCT_A, "m", msg);
+    decision(&source(bound_to(ACCT_A), &mailbox), "m").await
+}
+
+/// #13772 control (Architect relay): promotions category, `Precedence:
+/// bulk` and `List-Unsubscribe` with an action in subject and body are
+/// never archive-eligible; only review or keep is acceptable.
+#[tokio::test]
+async fn a_header_promo_asking_for_action_is_not_eligible() {
+    let got = decide_one(promo_by_headers(
+        "Action required: flight cancelled",
+        "Choose a new departure by noon.",
+    ))
+    .await;
+    assert!(got == "review" || got == "keep", "flight cancelled: {got}");
+}
+
+/// #13772 control: the same header promo signals with a neutral subject
+/// and an important body are never archive-eligible.
+#[tokio::test]
+async fn a_header_promo_carrying_a_service_notice_is_not_eligible() {
+    let got = decide_one(promo_by_headers(
+        "Service notice",
+        "Water will be shut off tomorrow from 9 to 5.",
+    ))
+    .await;
+    assert!(got == "review" || got == "keep", "water shut off: {got}");
 }

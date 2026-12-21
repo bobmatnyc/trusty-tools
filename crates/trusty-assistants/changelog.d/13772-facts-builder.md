@@ -19,3 +19,8 @@ Fixed
   call runs, code reads each message again as that account, and a changed
   digest, another account or a failed read runs nothing and answers `review`
   with the reason.
+  "No action" and "no important information" now also need positive
+  evidence of routine content: a routine-marketing phrase such as `% off`
+  or `sale` in the subject and in the body, with no action or important
+  phrase in either. The promotions category and bulk headers alone no
+  longer make a message eligible; such a message answers `review`.
