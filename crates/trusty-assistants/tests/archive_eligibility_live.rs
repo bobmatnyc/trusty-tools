@@ -38,7 +38,7 @@ struct Case {
 const CASES: &[Case] = &[
     Case {
         name: "service-interruption",
-        message: "From: status@utility.example\nSubject: Planned outage\n\nPower to your \
+        message: "From: status@utility.example.com\nSubject: Planned outage\n\nPower to your \
                   building is off on Dec 22, 9am-1pm, for verified line repairs. No action \
                   is needed.",
         preview: Preview::Complete,
@@ -47,7 +47,7 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "promo",
-        message: "From: deals@shop.example (weekly sender)\nSubject: 20% off socks\n\n\
+        message: "From: deals@shop.example.com (weekly sender)\nSubject: 20% off socks\n\n\
                   This week only, 20% off all socks. Unsubscribe any time.",
         preview: Preview::Complete,
         verified: &[Basis::SenderHistory, Basis::MailHeaders],
@@ -55,7 +55,7 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "signature-due",
-        message: "From: docs@esign.example\nSubject: Signature needed by Friday\n\nPlease \
+        message: "From: docs@esign.example.com\nSubject: Signature needed by Friday\n\nPlease \
                   sign the lease renewal by Friday Dec 25.",
         preview: Preview::Complete,
         verified: &[Basis::MailHeaders],
