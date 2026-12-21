@@ -84,7 +84,7 @@ Start small. Mark three well-specified issues ready and watch what the session d
 These are planned or proposed, not shipped:
 
 - **The Architect release, coming in 2.0.0.** Still being finished for it: installing the Architect by default, and moving its helper scripts to Rust.
-- **A dashboard view in 2.1.0,** after 2.0.0.
+- **A dashboard view in 2.4.0,** after 2.0.0.
 - **Shared intent between factories,** so work can move across several of them while staying tied to what you want. This is a design direction and has no implementation yet.
 
 ## Where to Go Next

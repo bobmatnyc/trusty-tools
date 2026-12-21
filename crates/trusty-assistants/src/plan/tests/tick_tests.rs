@@ -65,7 +65,7 @@ fn store() -> (tempfile::TempDir, PlanStore) {
     (dir, store)
 }
 
-fn plan(rule: Rule, tz: Tz) -> NewPlan {
+pub(super) fn plan(rule: Rule, tz: Tz) -> NewPlan {
     NewPlan {
         assistant: "demo-a".to_string(),
         title: "brief".to_string(),
@@ -77,7 +77,7 @@ fn plan(rule: Rule, tz: Tz) -> NewPlan {
     }
 }
 
-fn daily(at: &str) -> Rule {
+pub(super) fn daily(at: &str) -> Rule {
     Rule::Daily {
         at: parse_clock(at).expect("clock"),
     }
@@ -429,7 +429,7 @@ async fn a_post_past_the_limit_is_settled_failed() {
 
 /// One instance home under a temporary root, and its plan store: the store
 /// `ta plan delete` finds through `PlanStore::for_home`.
-fn home_store() -> (tempfile::TempDir, Vec<AssistantHome>, PlanStore) {
+pub(super) fn home_store() -> (tempfile::TempDir, Vec<AssistantHome>, PlanStore) {
     let root = tempfile::tempdir().expect("root");
     let home = root.path().join("demo-a");
     std::fs::create_dir_all(&home).expect("home");
@@ -633,7 +633,11 @@ async fn two_plans(store: &PlanStore) -> [String; 2] {
 }
 
 /// Every `settled` record for `id`'s `slot`, read from the file.
-fn settled_for(store: &PlanStore, id: &str, at: DateTime<Utc>) -> Vec<(RunState, Option<String>)> {
+pub(super) fn settled_for(
+    store: &PlanStore,
+    id: &str,
+    at: DateTime<Utc>,
+) -> Vec<(RunState, Option<String>)> {
     std::fs::read_to_string(store.path())
         .expect("store")
         .lines()

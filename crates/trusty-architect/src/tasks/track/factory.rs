@@ -222,11 +222,14 @@ pub fn session_active(sessions: &[Item], name: &str) -> bool {
 /// Why: a run is the newest `done` report from the session that names the
 /// factory run, timestamped by the MCP server.
 /// What: `last_done_msg(session, inbox)` over the last [`TAIL_BYTES`] of
-/// `pm-messages.jsonl`: `(epoch, text)` or `None` (also for an unreadable file).
-/// Test: `factory_rules_match_python`.
+/// `pm-messages.jsonl`: `(epoch, text)` or `None` (also when the file does
+/// not exist).
+/// Test: `factory_rules_match_python`, `factory_check_unreadable_messages_is_an_error`.
 ///
 /// # Errors
-/// A line naming the session that is JSON but not an object.
+/// The file exists and cannot be read (the script read that as no run,
+/// which made a reported run due again), or a line naming the session is
+/// JSON but not an object.
 pub fn last_done_msg(
     session: &str,
     inbox: &Path,
@@ -234,17 +237,18 @@ pub fn last_done_msg(
 ) -> Result<Option<(f64, String)>, String> {
     use std::io::{Read as _, Seek as _, SeekFrom};
     let path = inbox.join("pm-messages.jsonl");
-    let Ok(mut f) = std::fs::File::open(&path) else {
-        return Ok(None);
+    // #12301: only an absent file is "no run"; a cue must not rest on a failed read.
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut f = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(err(e)),
     };
     let mut bytes = Vec::new();
-    let read = f
-        .seek(SeekFrom::End(0))
+    f.seek(SeekFrom::End(0))
         .and_then(|size| f.seek(SeekFrom::Start(size.saturating_sub(TAIL_BYTES))))
-        .and_then(|_| f.read_to_end(&mut bytes));
-    if read.is_err() {
-        return Ok(None);
-    }
+        .and_then(|_| f.read_to_end(&mut bytes))
+        .map_err(err)?;
     let text = String::from_utf8_lossy(&bytes);
     let names = rig.names(session);
     let mcp: Vec<String> = names.iter().map(|n| format!("mcp:{n}")).collect();

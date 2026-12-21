@@ -85,6 +85,12 @@ mod approved_save_tests;
 mod approved_write_tests;
 // #13369: declining a pending write action (`pa-` id).
 mod approved_write_decline_tests;
+// #13772: the archive-eligibility rule and its proposal screen.
+mod archive_eligibility_tests;
+// #13772: archive and label proposals through the approved-write wrapper.
+mod archive_proposal_gate_tests;
+// #13772: eligibility reads only code-built facts, never the model's.
+mod archive_facts_source_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453 M66: the shared instruction rules, once and first, in every prompt.

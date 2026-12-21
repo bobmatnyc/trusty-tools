@@ -21,6 +21,9 @@
 #     envlocal-green the same layout without the file starts the stub
 #     stop-owned     `--stop DIR` ends a stubbed daemon started by the launcher,
 #                    removes sandbox.pid, and the launcher exits
+#     stop-no-false-error (#13893) a `--stop` during start-up prints no
+#                    "exited before binding"; a daemon that dies on its own
+#                    (exit 3) still prints it and the launcher exits 3
 #     second-launcher a second start on a live sandbox refuses non-zero; the
 #                    first daemon survives with sandbox.pid unchanged, then stops
 #     stop-decoy     `--stop DIR` refuses a recorded pid whose argv lacks DIR and
@@ -230,6 +233,27 @@ else
   pass stop-owned
 fi
 wait "$LAUNCHER6" 2>/dev/null || true
+
+# 6a. stop-no-false-error (#13893): a stop during start-up is not a failed start,
+# but a daemon that exits by itself before binding still is one.
+if grep -qF "exited before binding" "$TMP_ROOT/case6.log"; then
+  fail stop-no-false-error "a requested stop printed the error: $(cat "$TMP_ROOT/case6.log")"
+else
+  pass stop-no-false-error
+fi
+DIE="$TMP_ROOT/stub-tmem-die"
+printf '#!/bin/sh\nexit 3\n' > "$DIE"
+chmod +x "$DIE"
+mkdir -p "$TMP_ROOT/case6a"
+set +e
+OUT6A="$(run_launcher --bin "$DIE" --dir "$TMP_ROOT/case6a" 2>&1)"
+STATUS6A=$?
+set -e
+if [ "$STATUS6A" -eq 3 ] && printf '%s' "$OUT6A" | grep -qF "exited before binding"; then
+  pass early-exit-still-errors
+else
+  fail early-exit-still-errors "exit $STATUS6A, want 3 with the error: $OUT6A"
+fi
 
 # 6b. second-launcher: a live sandbox refuses a second start and keeps its daemon.
 DIR6B="$TMP_ROOT/case6b"

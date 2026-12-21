@@ -20,13 +20,14 @@ use super::memory_read_tests::{
 };
 use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
-use crate::ask::memory_read::{MEMORY_UNAVAILABLE, own_palace_in, own_palace_of};
+use crate::ask::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED, own_palace_in, own_palace_of};
 use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET, write_palace_in};
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
-use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
+use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
+use crate::tools::assistant_memory::m47_tests::{Drawers, Lists, listing_daemon, slot_daemon};
 
 /// The slot both corrections write.
 const SLOT: &str = "person:daughter/name";
@@ -814,4 +815,148 @@ fn two_homes_sharing_a_palace_get_no_memory_read() {
     std::fs::write(b.config_path(), "[memory]\npalace = \"shared\"\n").expect("config b");
     let refused = own_palace_in(&dirs, &a).expect_err("a shared palace is refused for reads");
     assert!(refused.contains("also bound to home-b"), "{refused}");
+}
+
+/// Why: #12453 R2 — "recall in a new chat after restart" must come from the
+/// palace; an answer could also come from `ask-turns.jsonl` replay or
+/// [`crate::ask::recall_block`], which survive a restart too.
+/// What: the palace holds the fact and the home has no turn log; an
+/// owner-channel ask in a new window thread calls `memory_list`. The fact is
+/// in no message of the first model request, and the turn's `memory_list`
+/// result carries it from the daemon.
+/// Test: itself.
+#[tokio::test]
+async fn an_ask_in_a_new_thread_recalls_from_the_palace_not_the_turn_log() {
+    const TOKEN: &str = "zephyr-4417";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let fact = format!("The owner's locker code is {TOKEN}");
+    let drawers: Drawers = Arc::new(Mutex::new(vec![(own, "d900".to_string(), None, fact)]));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let log = crate::ask::TurnLog::for_home(&a);
+    assert!(
+        !log.path().exists(),
+        "precondition: the home has no turn log"
+    );
+
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call("memory_list", json!({})),
+        text("Your locker code is on file."),
+    ]));
+    let engine = AskEngine::new(a.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .with_thread_key(Some("new-chat-r2".into()))
+        .with_origin(Some(AskOrigin::Cli));
+    TEST_SOCKET
+        .scope(
+            daemon.socket().to_path_buf(),
+            engine.ask("What is my locker code?"),
+        )
+        .await
+        .expect("the ask answers");
+
+    let requests = llm.requests();
+    let first: Vec<String> = requests[0]
+        .messages
+        .iter()
+        .filter_map(|m| m.content.clone())
+        .collect();
+    assert!(
+        !first.iter().any(|m| m.contains(TOKEN)),
+        "the fact reached the model before any memory read: {first:?}"
+    );
+    let results: Vec<String> = requests
+        .last()
+        .map(|r| {
+            r.messages
+                .iter()
+                .filter(|m| m.role == "tool")
+                .filter_map(|m| m.content.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(results.len(), 1, "one memory read: {results:?}");
+    assert!(
+        results[0].contains(TOKEN),
+        "the memory read did not return the palace's fact: {results:?}"
+    );
+}
+
+/// Why: #13432 criterion 1 — the owner list tool always asks the daemon to
+/// hide retired drawers, even when the model asks to see them. The model's
+/// `hide_retired: false` is refused by the strict list schema before any
+/// call reaches the daemon; the list that does reach it asks to hide.
+#[tokio::test]
+async fn an_owner_list_hides_retired_whatever_the_model_asks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let lists = Lists::default();
+    let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
+    let calls = [
+        ("memory_remember", json!({"text": "Parking spot is B12"})),
+        ("memory_list", json!({"hide_retired": false})),
+        ("memory_list", json!({})),
+    ];
+
+    let (_, results) = ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &calls,
+    )
+    .await;
+
+    assert_eq!(results.len(), 3, "{results:?}");
+    assert!(
+        results[1].contains("unexpected property 'hide_retired'"),
+        "the strict list schema took the model's opt-out: {results:?}"
+    );
+    assert_eq!(lists.hide_retired(), vec![json!(true)], "{results:?}");
+    assert!(results[2].contains("Parking spot is B12"), "{results:?}");
+}
+
+/// Why: #13432 criterion 3 — a daemon older than `hide_retired` ignores it
+/// and lists retired drawers, so a list reply without the echo is a failed
+/// read: no drawer reaches the model, the lead is the plain read failure, and
+/// the log names the trusty-memory version needed.
+#[tokio::test]
+async fn an_owner_list_without_the_daemon_echo_shows_no_memory() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let lists = Lists {
+        no_echo: true,
+        ..Lists::default()
+    };
+    let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
+    let calls = [
+        ("memory_remember", json!({"text": "Parking spot is B12"})),
+        ("memory_list", json!({})),
+    ];
+
+    let ((_, results), flags, log) = with_error_log(ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &calls,
+    ))
+    .await;
+
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert_eq!(lists.hide_retired(), vec![json!(true)], "{results:?}");
+    let needed = format!("trusty-memory {HIDE_RETIRED_SINCE}");
+    let lead = assert_plain_error(&results[1], flags[1], &[own.as_str()], &needed);
+    assert_eq!(lead, READ_FAILED.to_lowercase(), "{results:?}");
+    assert!(
+        !results[1].contains("B12"),
+        "a drawer reached the model: {results:?}"
+    );
+    assert_logged(&log, &needed);
 }

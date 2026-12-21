@@ -161,3 +161,34 @@ fn an_unresolvable_cd_refuses_the_build() {
     });
     assert_eq!(verdict, LeaseRewrite::None);
 }
+
+/// One [`DirChanges`] gives each offset the directory [`build_dir`] gives it.
+#[test]
+fn one_reading_answers_every_offset_as_build_dir_does() {
+    let base = Path::new("/base");
+    let cases = [
+        (
+            "cd a && x; (cd /b; y); z",
+            ["x", "y", "z"],
+            ["/base/a", "/b", "/base/a"],
+        ),
+        (
+            "cd /a\nx\ncd ..\ny\ncd c && z",
+            ["x", "y", "z"],
+            ["/a", "/", "/c"],
+        ),
+    ];
+    for (command, programs, dirs) in cases {
+        let read = DirChanges::of(command);
+        for (program, dir) in programs.iter().zip(dirs) {
+            let at = command.find(program).expect("program");
+            let found = read.dir_at(at, Some(base), None);
+            assert_eq!(
+                found,
+                BuildDir::Expected(dir.into()),
+                "{program} in {command}"
+            );
+            assert_eq!(found, build_dir(command, at, Some(base), None));
+        }
+    }
+}

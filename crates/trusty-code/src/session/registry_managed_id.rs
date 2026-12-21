@@ -136,6 +136,7 @@ impl SessionEntry {
             cost_usd: None,
             tokens_unknown: false,
             cost_unknown: false,
+            uncertain_calls: 0,
             pm_transcript: None,
             memory_sink: None,
             memory_durability: MemoryDurabilityStatus::default(),

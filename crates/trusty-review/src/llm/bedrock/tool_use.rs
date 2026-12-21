@@ -12,8 +12,8 @@
 //!   - `build_tool_config`: builds a Bedrock `ToolConfiguration` with one
 //!     tool whose `inputSchema` is the caller-supplied JSON Schema.  Sets
 //!     `toolChoice` to force that specific tool.
-//!   - `build_tool_config_for_model`: the same, except `toolChoice = auto`
-//!     for a model that rejects forcing (#9292).
+//!   - `build_tool_config_choosing`: the same, except `toolChoice = auto`
+//!     for a model that rejects forcing (#9292) or while thinking is on.
 //!   - `extract_tool_use_json`: walks the Converse output to find the
 //!     `ToolUse` block, serialises its `input` document to a JSON string,
 //!     and returns it as `LlmResponse.text`.
@@ -30,6 +30,7 @@ use aws_smithy_types::Document;
 use super::{arn, normalize_model_family};
 use crate::llm::BEDROCK_MODEL_PREFIX;
 use crate::llm::error::LlmError;
+use crate::llm::{LlmRequest, ResponseSchema};
 
 /// Model families whose Bedrock Converse API rejects a forced `toolChoice`
 /// (`tool` or `any`) with `ValidationException` (#9292).
@@ -111,20 +112,44 @@ pub(crate) fn auto_tool_instruction(schema_name: &str) -> String {
     )
 }
 
-/// Build the `ToolConfiguration` for `model`: forced when Bedrock accepts
-/// forcing for it, `auto` otherwise.
+/// Whether `req` may force its structured-output tool on `model`.
 ///
-/// Why: one call site needs the per-model choice; a model that supports
-/// forcing must get the same configuration [`build_tool_config`] builds.
-/// What: [`build_tool_config`] when [`supports_forced_tool_choice`] holds;
-/// otherwise the same single tool with `toolChoice = auto` (#9292).
-/// Test: `build_tool_config_for_model_picks_choice_per_model`.
-pub(crate) fn build_tool_config_for_model(
+/// Why: Claude rejects a forced `toolChoice` while thinking is on; only `auto`
+/// is accepted. #13849: any reasoning setting therefore sends `auto`, plus the
+/// #9292 system line asking for the tool call.
+/// What: `false` when `req.reasoning` is set; otherwise
+/// [`supports_forced_tool_choice`].
+/// Test: `budget_request_carries_thinking_and_auto_tool_choice`,
+/// `system_blocks_add_the_tool_line_only_for_auto_models`.
+pub(crate) fn forces_tool_choice(req: &LlmRequest, model: &str) -> bool {
+    req.reasoning.is_none() && supports_forced_tool_choice(model)
+}
+
+/// The `ToolConfiguration` for `req`'s response schema sent to `model`:
+/// [`build_tool_config_choosing`] with [`forces_tool_choice`].
+pub(crate) fn tool_config_for(
+    req: &LlmRequest,
     model: &str,
+    schema: &ResponseSchema,
+) -> Result<ToolConfiguration, LlmError> {
+    build_tool_config_choosing(forces_tool_choice(req, model), &schema.name, &schema.schema)
+}
+
+/// Build the structured-output `ToolConfiguration`: forced, or `auto`.
+///
+/// Why: a model that rejects forcing (#9292), or a request with thinking on
+/// (#13849), must get `auto`; a forced request must get exactly the
+/// configuration [`build_tool_config`] builds.
+/// What: [`build_tool_config`] when `forced`; otherwise the same single tool
+/// with `toolChoice = auto`. The provider passes [`forces_tool_choice`].
+/// Test: `build_tool_config_for_model_picks_choice_per_model`,
+/// `budget_request_carries_thinking_and_auto_tool_choice`.
+pub(crate) fn build_tool_config_choosing(
+    forced: bool,
     schema_name: &str,
     json_schema: &serde_json::Value,
 ) -> Result<ToolConfiguration, LlmError> {
-    if supports_forced_tool_choice(model) {
+    if forced {
         return build_tool_config(schema_name, json_schema);
     }
     tool_config_with_choice(
@@ -144,7 +169,7 @@ pub(crate) fn build_tool_config_for_model(
 /// Sets `toolChoice = TOOL { name }` so the model MUST call this tool.
 /// Returns `LlmError::Validation` if the JSON Schema cannot be converted
 /// to a `Document` (e.g. not a JSON object). Sonnet 5.5 and Opus 5.5 reject
-/// this choice; the provider uses `build_tool_config_for_model` (#9292).
+/// this choice; the provider uses `build_tool_config_choosing` (#9292).
 /// Test: `build_tool_config_succeeds_for_valid_schema`.
 pub fn build_tool_config(
     schema_name: &str,

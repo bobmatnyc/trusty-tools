@@ -7,8 +7,7 @@
 //! the step, the kind its `alert` call passes as a literal, and the file
 //! that call is in. `run_dashboard_updates` returns no alert
 //! (`ledger_run::call`), so it has no entry. `factory_overdue` has none
-//! either: in a shadow cycle its alerts are the Python remainder's, not
-//! attributed; the tap parity (C) covers it. [`UNATTRIBUTED`] lists the
+//! either: the tap parity (C) covers it. [`UNATTRIBUTED`] lists the
 //! kinds another code path also raises; [`attribute`] keeps them out of
 //! every step.
 //! Test: `step_kind_table_has_no_kind_in_two_steps`,
@@ -35,9 +34,7 @@ pub const STEP_KINDS: [(&str, &str, &str); 8] = [
         "stale_tasks",
         "src/poller/steps/ledger_dash.rs",
     ),
-    // #12301: no `factory_overdue`: in a shadow cycle its alerts come from
-    // the Python remainder, so A would compare Python with Python; C
-    // compares the tap instead.
+    // #12301: no `factory_overdue`: C compares the tap with the live stamp.
     // `ledger_daily` morning alert.
     (
         "morning_brief",

@@ -1359,8 +1359,6 @@ docs/research/tart-vm-testing-harness/03-plan/MANIFEST.md	PUB_OWNER_RULING	22
 docs/research/tctl-linux-restart/plan.md	RULING_DATED	4
 docs/research/trusty-agents-mcp-connectors-gap-analysis-2026-09-11.md	PUB_OWNER_RULING	1
 docs/research/worktrees-best-practices.md	PUB_OWNER_RULING	1
-docs/roadmap/trusty-tools.md	PUB_OWNER_RULING	3
-docs/roadmap/trusty-tools.md	RULING_DATED	2
 docs/runbooks/clean-vm-demo-rehearsal.md	BRIEF_PATH	1
 docs/runbooks/mac-laptop-demo-runbook.md	BRIEF_PATH	2
 docs/runbooks/slack-gateway-token-store.md	HOSTNAME	5

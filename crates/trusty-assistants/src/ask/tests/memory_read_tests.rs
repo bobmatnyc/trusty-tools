@@ -18,12 +18,14 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use trusty_code::mcp::composed_name;
 
-use super::connector_scope_tests::{fixture, global, home};
+use super::connector_scope_tests::{fixture_listing, global, home};
 use super::{Scripted, text, tool_call};
-use crate::ask::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED};
+use crate::ask::memory_read::{MEMORY_UNAVAILABLE, NO_MEMORIES_YET, READ_FAILED};
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin, turn_prompt};
 use crate::assistants::AssistantHome;
+use crate::assistants::memory_policy::alias_tests::in_isolated_child;
+use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
 
 /// The server name.
 const MEMORY: &str = "trusty-memory";
@@ -49,7 +51,8 @@ const CROSS_PALACE_READS: &[&str] = &[
     "list_prompt_facts",
 ];
 
-/// A fixture serving every read above.
+/// A fixture serving every read above, whose `palace_list` lists `a-notes`
+/// (#13892: the own-store check of the list and knowledge-graph reads).
 fn memory_server(dir: &Path) -> super::connector_scope_tests::Fixture {
     let tools: Vec<&str> = PALACE_READS
         .iter()
@@ -57,7 +60,7 @@ fn memory_server(dir: &Path) -> super::connector_scope_tests::Fixture {
         .chain(PALACE_PROBES)
         .copied()
         .collect();
-    fixture(dir, "memory", &tools)
+    fixture_listing(dir, "memory", &tools, &["a-notes"])
 }
 
 /// Run one ask whose model makes each of `calls` in turn; the sorted
@@ -86,9 +89,11 @@ async fn ask_with(home: AssistantHome, servers: &Path, calls: &[(String, Value)]
     offered
 }
 
-/// `(tool, palace)` for each `tools/call` line the fixture logged.
+/// `(tool, palace)` for each `tools/call` line the fixture logged, but the
+/// wrapper's own `palace_list` (#13892), which the model never calls.
 fn received(log: &str) -> Vec<(String, Option<String>)> {
     log.lines()
+        .filter(|line| !line.contains(r#""name":"palace_list""#))
         .map(|line| {
             let request: Value = serde_json::from_str(line).expect("a JSON-RPC line");
             let params = &request["params"];
@@ -218,8 +223,8 @@ async fn an_unresolvable_own_palace_refuses_every_memory_read() {
 }
 
 /// A stdio `trusty-memory` stand-in whose every `tools/call` is answered by
-/// the JSON-RPC error `{CODE}` / `{MESSAGE}`; each request line is logged to
-/// `{CALLS}`. Same handshake as `connector_scope_tests`' fixture.
+/// the JSON-RPC error `{CODE}` / `{MESSAGE}`, but `palace_list`, which lists
+/// no palace (#13892); each request line is logged to `{CALLS}`. Same handshake as `connector_scope_tests`' fixture.
 const REFUSING_SCRIPT: &str = r#"#!/bin/sh
 while IFS= read -r line; do
   rest=${line#*\"id\":}
@@ -230,6 +235,10 @@ while IFS= read -r line; do
       ;;
     *'"method":"tools/list"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{TOOLS}]}}\n' "$id"
+      ;;
+    *'"name":"palace_list"'*)
+      printf '%s\n' "$line" >> '{CALLS}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"palaces\\":[]}"}]}}\n' "$id"
       ;;
     *'"method":"tools/call"'*)
       printf '%s\n' "$line" >> '{CALLS}'
@@ -351,12 +360,10 @@ async fn a_read_of_an_own_palace_not_yet_created_finds_no_memories() {
             "the error leaked: {reply}"
         );
     }
+    // #13892: a list of an own palace with no store is never sent.
     assert_eq!(
         received(&memory.calls()),
-        [
-            ("memory_recall".to_string(), Some("a-notes".to_string())),
-            ("memory_list".to_string(), Some("a-notes".to_string())),
-        ]
+        [("memory_recall".to_string(), Some("a-notes".to_string()))]
     );
 }
 
@@ -845,6 +852,8 @@ async fn reads_that_return_no_recall_hits_pass_through_unfiltered() {
         "palace": "a-notes",
         "drawers": [{ "drawer_id": "d-1", "content": OWN_FACT }],
         "truncated": false,
+        // #13432: the daemon's echo of the hide `memory_list` is always sent.
+        "hide_retired": true,
     })
     .to_string();
     let memory = answering_server(tmp.path(), &payload);
@@ -913,5 +922,266 @@ fn only_reads_named_as_not_hit_lists_skip_the_filter() {
     }
     for tool in ["memory_recall", "memory_recall_deep", "a_future_read"] {
         assert!(is_hit_list(&composed_name(MEMORY, tool)), "{tool}");
+    }
+}
+
+/// The `arguments` of each `tools/call` of `tool` the fixture logged.
+fn arguments_of(log: &str, tool: &str) -> Vec<Value> {
+    log.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|request| request["params"]["name"] == tool)
+        .map(|request| request["params"]["arguments"].clone())
+        .collect()
+}
+
+/// Why: #13432 criteria 1 and 2 — on the read wrapper the model can see the
+/// daemon's own schema, so it can ask for retired drawers or superseded
+/// facts. The list still reaches the server with `hide_retired: true`, and a
+/// recall with `include_superseded: false`.
+#[tokio::test]
+async fn a_wrapped_list_hides_retired_and_a_recall_cannot_opt_back_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let payload = json!({
+        "palace": "a-notes",
+        "drawers": [{ "drawer_id": "d-1", "content": OWN_FACT }],
+        "results": [hit(Some(json!("a-notes")), OWN_FACT)],
+        "hide_retired": true,
+    })
+    .to_string();
+    let memory = answering_server(tmp.path(), &payload);
+    let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+    let a = home_with_own_palace(tmp.path());
+    let calls = vec![
+        (
+            composed_name(MEMORY, "memory_list"),
+            json!({ "hide_retired": false }),
+        ),
+        (
+            composed_name(MEMORY, "memory_recall"),
+            json!({ "query": "plans", "include_superseded": true }),
+        ),
+    ];
+
+    let (replies, flags) = with_error_flags(tool_replies(a, &servers, &calls)).await;
+
+    assert_eq!(flags, vec![false, false], "{replies:?}");
+    let log = memory.calls();
+    let listed = arguments_of(&log, "memory_list");
+    assert_eq!(listed.len(), 1, "{log}");
+    assert_eq!(listed[0]["hide_retired"], json!(true), "{log}");
+    let recalled = arguments_of(&log, "memory_recall");
+    assert_eq!(recalled.len(), 1, "{log}");
+    assert_eq!(recalled[0]["include_superseded"], json!(false), "{log}");
+}
+
+/// Why: #13432 criterion 3 — a list reply whose `hide_retired` echo is
+/// missing, false or not a boolean comes from a daemon that may have listed
+/// retired drawers. It is a failed read: no drawer reaches the model, the
+/// lead is the plain read failure, and the log names the version needed.
+#[tokio::test]
+async fn a_wrapped_list_without_the_daemon_echo_shows_no_memory() {
+    let needed = format!("trusty-memory {HIDE_RETIRED_SINCE}");
+    for echo in [None, Some(json!(false)), Some(json!("true"))] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut payload = json!({
+            "palace": "a-notes",
+            "drawers": [{ "drawer_id": "d-1", "content": OWN_FACT }],
+        });
+        if let Some(echo) = &echo {
+            payload["hide_retired"] = echo.clone();
+        }
+        let memory = answering_server(tmp.path(), &payload.to_string());
+        let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
+        let a = home_with_own_palace(tmp.path());
+        let calls = vec![(composed_name(MEMORY, "memory_list"), json!({}))];
+
+        let (replies, flags, log) = with_error_log(tool_replies(a, &servers, &calls)).await;
+
+        assert_eq!(replies.len(), 1, "{echo:?}: {replies:?}");
+        let lead = assert_plain_error(&replies[0], flags[0], &["a-notes"], &needed);
+        assert_eq!(lead, READ_FAILED.to_lowercase(), "{echo:?}");
+        assert!(!replies[0].contains(OWN_FACT), "{echo:?}: {}", replies[0]);
+        assert_logged(&log, &needed);
+    }
+}
+
+/// The three reads #13892 holds to the approved palace id.
+const HELD_BY_ID: &[&str] = &["memory_list", "kg_query", "kg_list_subjects"];
+
+/// A trusty-memory read that records the arguments of every call.
+struct Recorder {
+    name: String,
+    calls: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+#[async_trait::async_trait]
+impl trusty_code::tools::ToolExecutor for Recorder {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": { "name": self.name, "parameters": { "type": "object" } },
+        })
+    }
+
+    async fn execute(&self, args: Value) -> trusty_code::tools::ToolResult {
+        self.calls.lock().expect("calls").push(args);
+        trusty_code::tools::ToolResult::ok(r#"{"drawers":[],"hide_retired":true}"#)
+    }
+}
+
+/// The daemon's `palace_list`, answering `palaces`: the palaces with a store
+/// of their own on the daemon the reads dial (#13892).
+struct ListedPalaces {
+    name: String,
+    palaces: Vec<&'static str>,
+}
+
+#[async_trait::async_trait]
+impl trusty_code::tools::ToolExecutor for ListedPalaces {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": { "name": self.name, "parameters": { "type": "object" } },
+        })
+    }
+
+    async fn execute(&self, _args: Value) -> trusty_code::tools::ToolResult {
+        trusty_code::tools::ToolResult::ok(json!({ "palaces": self.palaces }).to_string())
+    }
+}
+
+/// Call `tool` once with `args` through [`crate::ask::memory_read::wrap`],
+/// with the sharing check having approved name `a-notes` as reaching id
+/// `a-real` (an alias), on a daemon that lists `a-real`; whether the call
+/// failed, and the args forwarded.
+async fn held_read(tool: &str, args: Value) -> (bool, Vec<Value>) {
+    let (failed, forwarded, _) = held_read_on(tool, args, "a-real", Some(&["a-real"])).await;
+    (failed, forwarded)
+}
+
+/// [`held_read`] with approved id `reached`, on a daemon whose `palace_list`
+/// answers `listed`, or has no `palace_list` when `None`; also the result text.
+async fn held_read_on(
+    tool: &str,
+    args: Value,
+    reached: &str,
+    listed: Option<&[&'static str]>,
+) -> (bool, Vec<Value>, String) {
+    let name = composed_name(MEMORY, tool);
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut scratch = trusty_code::tools::ToolRegistry::new();
+    scratch.register(Arc::new(Recorder {
+        name: name.clone(),
+        calls: Arc::clone(&calls),
+    }));
+    if let Some(palaces) = listed {
+        scratch.register(Arc::new(ListedPalaces {
+            name: composed_name(MEMORY, "palace_list"),
+            palaces: palaces.to_vec(),
+        }));
+    }
+    let own = crate::ask::memory_read::OwnPalace {
+        name: "a-notes".into(),
+        reached: reached.into(),
+    };
+    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, vec![name], Ok(own));
+    assert_eq!(wrapped.len(), 1, "{tool}");
+    let result = wrapped[0].execute(args).await;
+    let forwarded = calls.lock().expect("calls").clone();
+    (result.is_error(), forwarded, result.content().to_string())
+}
+
+/// Why: #13892 — whether the own palace has a store is asked of the daemon
+/// the reads dial. A registry this process derives on its own can belong to
+/// another daemon (`TRUSTY_MEMORY_SOCKET` is not read by the stdio bridge, and
+/// a server entry may set its own environment), so a store there is no proof
+/// the dialed daemon will not resolve the id through an alias.
+/// What: this process's registry holds `a-real` only; the dialed daemon lists
+/// `a-elsewhere` only. A read of `a-elsewhere` is sent; a read of `a-real`
+/// is not, and reads as nothing saved.
+#[tokio::test]
+async fn whether_the_own_store_exists_is_asked_of_the_daemon_the_reads_dial() {
+    if !in_isolated_child(
+        "ask::tests::memory_read_tests::whether_the_own_store_exists_is_asked_of_the_daemon_the_reads_dial",
+        &["a-real"],
+    ) {
+        return;
+    }
+    let listed: &[&str] = &["a-elsewhere"];
+    for tool in HELD_BY_ID {
+        let (failed, forwarded, text) =
+            held_read_on(tool, json!({}), "a-elsewhere", Some(listed)).await;
+        assert!(!failed, "{tool}: {text}");
+        assert_eq!(forwarded.len(), 1, "{tool}: {text}");
+        assert_eq!(forwarded[0]["palace"], json!("a-elsewhere"), "{tool}");
+
+        let (failed, forwarded, text) = held_read_on(tool, json!({}), "a-real", Some(listed)).await;
+        assert!(!failed, "{tool}: {text}");
+        assert!(forwarded.is_empty(), "{tool}: {forwarded:?}");
+        assert_eq!(text, NO_MEMORIES_YET, "{tool}");
+    }
+}
+
+/// Why: #13892 — a daemon that cannot say which palaces it holds cannot prove
+/// the own one has a store, so the read is refused and nothing is sent.
+#[tokio::test]
+async fn a_list_or_kg_read_is_refused_when_the_daemon_cannot_list_its_palaces() {
+    if !in_isolated_child(
+        "ask::tests::memory_read_tests::a_list_or_kg_read_is_refused_when_the_daemon_cannot_list_its_palaces",
+        &[],
+    ) {
+        return;
+    }
+    for tool in HELD_BY_ID {
+        let (failed, forwarded, text) = held_read_on(tool, json!({}), "a-real", None).await;
+        assert!(failed, "{tool}: {text}");
+        assert!(forwarded.is_empty(), "{tool}: {forwarded:?}");
+    }
+}
+
+/// Why: #13892 — a read naming another palace, here the one the alias was
+/// re-pointed at, is refused before the call; nothing reaches the server.
+#[tokio::test]
+async fn a_list_or_kg_read_naming_another_palace_is_refused() {
+    for tool in HELD_BY_ID {
+        for other in ["b-notes", "home-b"] {
+            let (failed, forwarded) = held_read(tool, json!({ "palace": other })).await;
+            assert!(failed, "{tool} {other}");
+            assert!(forwarded.is_empty(), "{tool} {other}: {forwarded:?}");
+        }
+    }
+}
+
+/// Why: #13892 — a read naming no palace reaches the approved id, never the
+/// name, which an operator can re-point at another palace mid-turn.
+#[tokio::test]
+async fn a_list_or_kg_read_naming_no_palace_reaches_the_approved_id() {
+    for tool in HELD_BY_ID {
+        let (failed, forwarded) = held_read(tool, json!({})).await;
+        assert!(!failed, "{tool}");
+        assert_eq!(forwarded.len(), 1, "{tool}");
+        assert_eq!(forwarded[0]["palace"], json!("a-real"), "{tool}");
+    }
+}
+
+/// Why: #13892 — a read naming the approved palace, by its name or by the id
+/// it reached, still works, and is sent as the approved id.
+#[tokio::test]
+async fn a_list_or_kg_read_naming_the_approved_palace_reaches_the_approved_id() {
+    for tool in HELD_BY_ID {
+        for own in ["a-notes", "a-real"] {
+            let (failed, forwarded) = held_read(tool, json!({ "palace": own })).await;
+            assert!(!failed, "{tool} {own}");
+            assert_eq!(forwarded.len(), 1, "{tool} {own}");
+            assert_eq!(forwarded[0]["palace"], json!("a-real"), "{tool} {own}");
+        }
     }
 }

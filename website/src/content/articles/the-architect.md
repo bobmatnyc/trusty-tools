@@ -82,7 +82,7 @@ Check its recommendations against what you would have decided before you add mor
 The Architect itself is in the current release. These parts are not yet something you can install, and I am marking them as coming:
 
 - The Architect release is coming in 2.0.0. Still being finished for it: installing the Architect by default, moving its helper scripts to Rust, and dashboard views.
-- The Architect already has a dashboard page in the current release, which you open in your browser at the local address the Architect reports. A dashboard view follows in 2.1.0.
+- The Architect already has a dashboard page in the current release, which you open in your browser at the local address the Architect reports. A dashboard view follows in 2.4.0.
 
 ## Where to Go Next
 

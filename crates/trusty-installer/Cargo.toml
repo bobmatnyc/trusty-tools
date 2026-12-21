@@ -12,7 +12,7 @@ name = "trusty-installer"
 # trusty-search is probed over its socket only. crates.io is at 0.13.8; 0.14.0
 # is unpublished on main and the Architect set 0.15.0.
 # 0.17.1 (Refs #6637): patch — test-only edit in probe_http_tests.rs; no API change; 0.17.0 is live on crates.io.
-version = "0.18.1"
+version = "0.19.0-rc.1"
 edition = "2021"
 description = "Thin control plane for the claude-mpm stack: install, upgrade, restart, health, and config coordination across all trusty-* tools."
 readme = "README.md"
@@ -90,7 +90,7 @@ tracing-subscriber = { workspace = true }
 # `memory-rpc` (#6286): `ensure`'s palace stage and its `--wait` readiness probe
 # dial trusty-memory through the shared client. ADR-0032 left no `http_addr` for
 # `resolve_base_url` to read, so both read a running daemon as absent without it.
-trusty-common = { workspace = true, features = ["update-check", "config-cli", "uds", "uds-supervisor", "memory-rpc", "integrity", "daemon-token", "palace-resolve"] }  # uds-supervisor (#6350): tctl probes trusty-analyze by starting it on demand; integrity (#8378): the one sha256 check; daemon-token (#11074): the console token file the console /health probe sends; palace-resolve (#11823): `tctl ensure` names the project palace through the shared resolver
+trusty-common = { workspace = true, features = ["update-check", "config-cli", "uds", "uds-supervisor", "memory-rpc", "integrity", "daemon-token", "palace-resolve", "webhook-relay"] }  # uds-supervisor (#6350): tctl probes trusty-analyze by starting it on demand; integrity (#8378): the one sha256 check; daemon-token (#11074): the console token file the console /health probe sends; palace-resolve (#11823): `tctl ensure` names the project palace through the shared resolver; webhook-relay (#13842): `tctl uninstall` reports trusty-review's held webhook deliveries through the shared `held_count`
 # Rustup/cargo-style progress display (#1315): Narrator `info:` lines + the
 # right-aligned ComponentTracker table for install/upgrade rows.
 trusty-progress = { workspace = true }
