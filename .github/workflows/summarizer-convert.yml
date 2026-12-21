@@ -8,7 +8,8 @@
 #   - `exclusion` runs the exclusion guard: the root workspace must not absorb
 #     the worker directory.
 #   - `build-test` builds and tests the worker through `--manifest-path` on
-#     Rust 1.98.1, its `rust-toolchain.toml` pin.
+#     Rust 1.98.1, its `rust-toolchain.toml` pin, then runs trusty-markdown's
+#     worker tests (`--features worker-tests`) against that worker (#13950).
 #   No audit or deny here: `cargo-audit.yml` (weekly cron) and `pre-publish.yml`
 #   cover the worker lock beside the root one.
 #
@@ -85,7 +86,10 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: workers/summarizer-convert -> target
+          # #13950: the root target too, for the trusty-markdown step.
+          workspaces: |
+            workers/summarizer-convert -> target
+            . -> target
           key: summarizer-convert-${{ matrix.toolchain }}
           # Save only from main, as ci.yml does (repo-wide cache quota).
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -97,6 +101,13 @@ jobs:
 
       - name: cargo build (worker)
         run: cargo build --locked --manifest-path workers/summarizer-convert/Cargo.toml --all-targets
+
+      # #13950: trusty-markdown converts through this worker; its worker tests
+      # compile only with `worker-tests` and fail without the worker. A root
+      # workspace crate, built here on the worker's toolchain (above the 1.94
+      # MSRV).
+      - name: cargo test (trusty-markdown against the worker)
+        run: TRUSTY_SUMMARIZER_CONVERT="$PWD/workers/summarizer-convert/target/debug/trusty-summarizer-convert" cargo test --locked -p trusty-markdown --features worker-tests --no-fail-fast
 
       - name: cargo test (worker)
         run: cargo test --locked --manifest-path workers/summarizer-convert/Cargo.toml --no-fail-fast
