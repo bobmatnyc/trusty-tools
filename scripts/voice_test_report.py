@@ -9,8 +9,9 @@ What: reads ONE JSON problem record (a path, or stdin) with the fields
   turn_id, build, timing, case, expected, observed and the optional field
   (the failing field name, default "observed") and kind_of_test ("voice_turn"
   or "voice_note"; one record format for both). Unknown fields, audio- or
-  transcript-like keys, base64-like blobs, control characters other than tab,
-  newline and CR, and expected/observed over 300 chars are refused (exit 2):
+  transcript-like keys, base64-like blobs, control, format and line-separator
+  characters other than tab, newline and CR, a turn_id that is not an id
+  ([A-Za-z0-9._:-]{1,64}), and expected/observed over 300 chars are refused (exit 2):
   nothing is sent or stored.
   Fingerprint = sha256(case NUL expected NUL field). A new fingerprint makes
   ONE architect_send (kind blocker, sender izzie-voice-test, text opening
@@ -38,10 +39,12 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
@@ -55,6 +58,7 @@ REQUIRED = ("turn_id", "build", "timing", "case", "expected", "observed")
 OPTIONAL = ("field", "kind_of_test")
 KINDS = ("voice_turn", "voice_note")
 MAX_TEXT = 4000           # architect_send's limit
+MAX_ENTRY = 3000          # #14013: one digest entry, so the first always fits under MAX_TEXT
 MAX_BEHAVIOUR = 300       # expected / observed
 MAX_INPUT = 64 * 1024
 RATE_CAP = 5
@@ -64,8 +68,10 @@ KEEP_TURNS = 20
 FORBIDDEN_KEYS = ("audio", "pcm", "wav", "mp3", "m4a", "opus", "transcript", "question",
                   "answer", "text_full", "utterance", "recording")
 BLOB_RE = re.compile(r"[A-Za-z0-9+/_-]{100,}={0,2}")
-CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # the server's own CTRL_RE
+# #14013: Cc (bar tab, newline, CR), Cf (bidi, zero-width), Zl, Zp; U+2028/2029/0085 split lines.
+BAD_CATEGORIES = ("Cc", "Cf", "Zl", "Zp")
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+TURN_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")  # #14013: an id, never free text
 BUILD_RE = re.compile(r"^[0-9a-f]{7,40}(\+[0-9a-f]{6,64})?$")
 ID_RE = re.compile(r"^[0-9a-f]{12}$")
 QUEUED_RE = re.compile(r"\bqueued id=([0-9a-f]{12})\b")
@@ -86,6 +92,10 @@ class SendFailed(Exception):
     """The server did not confirm; exit 1, no state advanced."""
 
 
+class StoreUnreadable(Exception):
+    """The local store does not parse; exit 1, nothing sent."""
+
+
 # ---- record validation ----------------------------------------------------
 
 def _no_dup_pairs(pairs):
@@ -101,6 +111,11 @@ def _bad_constant(name):
     raise Refused(f"non-finite number {name} is not allowed")
 
 
+def _bad_chars(s):
+    """True when s holds a control, format or line/paragraph-separator character."""
+    return any(unicodedata.category(c) in BAD_CATEGORIES and c not in "\t\n\r" for c in s)
+
+
 def _scan(value, where):
     """Refuse forbidden keys, blobs and control characters at any depth."""
     if isinstance(value, dict):
@@ -112,15 +127,16 @@ def _scan(value, where):
             if hit and not numeric:
                 raise Refused(f"field {k!r} at {where} looks like audio or transcript ({hit}); "
                               "reports carry no audio and no transcript")
-            if CTRL_RE.search(k):
+            if _bad_chars(k):
                 raise Refused(f"a key at {where} contains control characters")
             _scan(v, f"{where}.{k}")
     elif isinstance(value, list):
         for i, v in enumerate(value):
             _scan(v, f"{where}[{i}]")
     elif isinstance(value, str):
-        if CTRL_RE.search(value):
-            raise Refused(f"{where} contains control characters (only tab, newline, CR allowed)")
+        if _bad_chars(value):
+            raise Refused(f"{where} contains control, format or line-separator characters "
+                          "(only tab, newline, CR allowed)")
         if BLOB_RE.search(value):
             raise Refused(f"{where} holds a base64-like blob; reports carry no audio")
 
@@ -161,6 +177,8 @@ def parse_record(raw):
         "field": rec.get("field", "observed"),
         "kind_of_test": rec.get("kind_of_test", "voice_turn"),
     }
+    if not TURN_RE.match(out["turn_id"]):
+        raise Refused("turn_id must match [A-Za-z0-9._:-] and be 1-64 chars")
     if not BUILD_RE.match(out["build"]):
         raise Refused("build must be a ta git sha (7-40 hex), optionally +<signed sha256 prefix>")
     if not isinstance(out["field"], str) or not NAME_RE.match(out["field"]):
@@ -223,6 +241,8 @@ def digest_text(held):
                  f"build={p['build']} turn_ids={_q(p['turn_ids'][-5:])} "
                  f"timing=({_timing(p['timing'])}) expected={_q(p['expected'])} "
                  f"observed={_q(p['observed'])} fingerprint={p['fingerprint'][:16]}")
+        if len(entry) > MAX_ENTRY:  # #14013: an oversized held problem is listed truncated, never skipped
+            entry = entry[:MAX_ENTRY - 40] + f" ...(truncated) fingerprint={p['fingerprint'][:16]}"
         if len(text) + len(entry) + 80 > MAX_TEXT:  # 80 = room for the "more held" line
             text += f"\n... {len(held) - len(listed)} more held for the next digest"
             break
@@ -237,10 +257,11 @@ def call_tool(server_cmd, name, arguments, timeout):
     """Why: the Architect's inbound channel is an MCP stdio server; no new service.
     What: spawns server_cmd (argv, no shell), writes initialize,
       notifications/initialized and one tools/call as newline-delimited JSON-RPC,
-      closes stdin, and reads the replies within `timeout` seconds. Returns the
-      tool's text; raises SendFailed on a spawn error, timeout, crash, JSON-RPC
+      closes stdin, and reads the replies within `timeout` seconds; on timeout it
+      kills the server's whole process group. Returns the tool's text; raises SendFailed on a spawn error, timeout, crash, JSON-RPC
       error or an isError result.
-    Test: `test_send_failure_is_not_marked_sent`, `test_result_prints_the_reply`."""
+    Test: `test_send_failure_is_not_marked_sent`, `test_result_prints_the_reply`,
+      `test_timeout_kills_a_non_exec_wrapper_and_its_child`."""
     reqs = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize",
          "params": {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -251,15 +272,23 @@ def call_tool(server_cmd, name, arguments, timeout):
     ]
     payload = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in reqs)
     try:
+        # #14013: own process group, so a timeout also kills a wrapper's grandchildren.
         proc = subprocess.Popen(server_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                start_new_session=True)
     except OSError as e:
         raise SendFailed(f"cannot start server {server_cmd[0]!r}: {e.strerror}") from None
     try:
         out, err = proc.communicate(payload, timeout=timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
         raise SendFailed(f"server gave no answer within {timeout}s") from None
     for line in out.splitlines():
         try:
@@ -304,12 +333,13 @@ class Store:
         self._lock = open(f"{self.path}.lock", "a")
         fcntl.flock(self._lock, fcntl.LOCK_EX)
         if self.path.exists():
-            for n, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), 1):
+            # #14013: split on \n only; splitlines() also splits on U+2028/2029/0085 inside a value.
+            for n, line in enumerate(self.path.read_text(encoding="utf-8").split("\n"), 1):
                 if line.strip():
                     try:
                         self.rows.append(json.loads(line))
                     except json.JSONDecodeError:
-                        raise SendFailed(f"store {self.path} line {n} is not JSON") from None
+                        raise StoreUnreadable(f"store {self.path} line {n} is not JSON") from None
         return self
 
     def __exit__(self, *exc):
@@ -342,6 +372,8 @@ def flush_digest(store, server_cmd, timeout, now, force):
     if not held or (not force and store.sends_in_window(now) >= RATE_CAP):
         return None
     text, listed = digest_text(held)
+    if not listed:  # #14013: a digest that lists no problem is never sent
+        return None
     rid = send(server_cmd, text, timeout)
     for p in listed:
         p.update(state="sent", report_id=rid, sent_at=now, via=f"digest:{rid}")
@@ -449,6 +481,9 @@ def main(argv=None):
         return 2
     except SendFailed as e:
         print(f"voice_test_report: send failed, nothing recorded: {e}", file=sys.stderr)
+        return 1
+    except StoreUnreadable as e:  # #14013: a store fault is not a send failure
+        print(f"voice_test_report: store unreadable, nothing sent or recorded: {e}", file=sys.stderr)
         return 1
     except OSError as e:
         print(f"voice_test_report: {e}", file=sys.stderr)

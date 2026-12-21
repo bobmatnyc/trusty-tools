@@ -7,6 +7,7 @@ Run: python3 -m unittest discover -s scripts/tests -p 'test_voice_test_report.py
 """
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -67,7 +68,7 @@ class Base(unittest.TestCase):
     def problems(self):
         if not self.store.exists():
             return []
-        rows = [json.loads(l) for l in self.store.read_text().splitlines() if l.strip()]
+        rows = [json.loads(l) for l in self.store.read_text(encoding="utf-8").split("\n") if l.strip()]
         return [r for r in rows if r.get("type") == "problem"]
 
 
@@ -113,6 +114,25 @@ class RefusalTests(Base):
         self.assert_refused_nothing_kept(self.run_tool(record(observed="bad\x07bell")))
         self.assert_refused_nothing_kept(self.run_tool(record(observed="bad\x7fdel")))
         proc = self.run_tool(record(observed="line one\n\tline two\r"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.sends()), 1)
+
+    def test_line_separator_and_bidi_characters_are_refused(self):
+        # #14013: these split a line under str.splitlines() (store, Architect intake) or hide text.
+        for name, ch in (("U+2028", "\u2028"), ("U+2029", "\u2029"), ("U+0085", "\u0085"),
+                         ("U+202E", "\u202e")):
+            with self.subTest(char=name):
+                for f in (self.store, self.log):
+                    f.unlink(missing_ok=True)
+                proc = self.run_tool(record(observed=f"reply{ch}names Sunday"))
+                self.assert_refused_nothing_kept(proc)
+                self.assertIn("line-separator", proc.stderr)
+
+    def test_sentence_in_turn_id_is_refused_and_an_id_passes(self):
+        proc = self.run_tool(record(turn_id="what day is my dentist appointment"))
+        self.assert_refused_nothing_kept(proc)
+        self.assertIn("turn_id", proc.stderr)
+        proc = self.run_tool(record(turn_id="izzie:2026-12-21.turn_0042"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(len(self.sends()), 1)
 
@@ -167,6 +187,21 @@ class SendTests(Base):
         [p] = self.problems()
         self.assertEqual(p["state"], "sent")
 
+    def test_timeout_kills_a_non_exec_wrapper_and_its_child(self):
+        # #14013: sh does not exec the hanging server; the grandchild holds stdout open.
+        marker = f"marker-{self.dir.name}"
+        cmd = f"sh -c {shlex.quote(f'{shlex.quote(sys.executable)} {shlex.quote(str(FAKE))} {marker}; true')}"
+        start = time.monotonic()
+        proc = self.run_tool(record(), "--server-cmd", cmd, mode="hang", timeout="2")
+        elapsed = time.monotonic() - start
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertLess(elapsed, 8.0)
+        self.assertEqual(self.problems(), [])
+        left = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True)
+        if left.stdout.strip():
+            subprocess.run(["pkill", "-9", "-f", marker])
+        self.assertEqual(left.stdout.strip(), "", "a server process outlived the timeout")
+
     def test_server_command_is_never_taken_from_the_record(self):
         proc = self.run_tool(record(server_cmd="touch /tmp/x"))
         self.assertEqual(proc.returncode, 2)
@@ -213,6 +248,26 @@ class RateCapTests(Base):
         self.assertTrue(any("held-one" in t and "digest" in t for t in texts))
         self.assertEqual([p for p in self.problems() if p["state"] == "held"], [])
 
+    def test_oversized_held_problem_is_listed_truncated_never_an_empty_digest(self):
+        # #14013: a held entry too long for one digest must not yield a problems=0 send.
+        timing = {f"{'k' * 60}{i:02d}": 1630.123456789 for i in range(32)}
+        row = {"type": "problem", "fingerprint": "e" * 64, "case": "c" * 200, "field": "observed",
+               "expected": '"' * 300, "observed": '"' * 300, "build": "abc1234",
+               "kind_of_test": "voice_turn", "timing": timing, "state": "held", "report_id": None,
+               "count": 1, "turn_ids": ["t" * 64] * 5, "first_seen": 0, "last_seen": 0,
+               "sent_at": None, "via": None}
+        self.store.write_text(json.dumps(row) + "\n")
+        proc = self.run_tool(None, "--digest")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("problems=0", proc.stdout)
+        [send] = self.sends()
+        text = send["arguments"]["text"]
+        self.assertLessEqual(len(text), 4000)
+        self.assertIn("(truncated)", text)
+        self.assertIn("e" * 16, text)
+        [p] = self.problems()
+        self.assertEqual(p["state"], "sent")
+
     def test_digest_failure_keeps_problems_held(self):
         for i in range(6):
             self.run_tool(record(case=f"case-{i}"))
@@ -245,6 +300,28 @@ class ReadTests(Base):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue((self.dir / ".trusty-tools" / "voice-test-reports.jsonl").exists())
         self.assertFalse(self.store.exists())
+
+    def test_store_with_a_raw_line_separator_from_an_old_version_still_reads(self):
+        # #14013: an old version wrote U+2028 raw into a value; the reader splits on \n only.
+        old = {"type": "problem", "fingerprint": "a" * 64, "case": "old", "field": "observed",
+               "expected": "e", "observed": "x\u2028y", "build": "abc1234", "kind_of_test": "voice_turn",
+               "timing": {}, "state": "sent", "report_id": "0" * 12, "count": 1, "turn_ids": ["t"],
+               "first_seen": 0, "last_seen": 0, "sent_at": 0, "via": "direct"}
+        self.store.write_text(json.dumps(old, ensure_ascii=False) + "\n", encoding="utf-8")
+        proc = self.run_tool(record())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.sends()), 1)
+        proc = self.run_tool(None, "--summary")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("problems=2", proc.stdout)
+
+    def test_unparseable_store_is_reported_as_a_store_fault_not_a_send_failure(self):
+        self.store.write_text("{not json\n")
+        proc = self.run_tool(record())
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("store unreadable", proc.stderr)
+        self.assertNotIn("send failed", proc.stderr)
+        self.assertEqual(self.sends(), [])
 
     def test_summary_prints_local_counts_without_a_send(self):
         self.run_tool(record())
