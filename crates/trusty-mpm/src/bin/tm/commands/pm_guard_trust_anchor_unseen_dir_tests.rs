@@ -256,7 +256,7 @@ fn a_split_cd_in_a_sourced_body_is_unseen_code_13972() {
 
 /// #13972 fix round: rustup's `~/.cargo/env` reads clear: a `$` in a `case`
 /// subject, a pattern or an assigned value is not a command word. Text that
-/// only looks like a `case` keeps every word after it a command word.
+/// only looks like a `case` fails closed (#13972 second round).
 #[test]
 fn the_rustup_env_body_reads_clear_13972() {
     let fx = fixture();
@@ -288,4 +288,103 @@ fn a_wrapper_directory_places_only_its_own_program_after_unseen_code_13972() {
         ],
     );
     all_allowed(&fx, &[". ./x.sh; env -C @P tee config.toml"]);
+}
+
+/// Whether `body`, sourced from the fixture home, leaves the relative write
+/// in `. ~/x.env; tee config.toml` refused.
+fn body_refused(fx: &Fixture, body: &str) -> bool {
+    write_home(fx, "x.env", body.as_bytes());
+    bash(fx, ". ~/x.env; tee config.toml").is_some()
+}
+
+/// #13972 second round (Architect ruling 19:56Z): a sourced body is clear only
+/// when every command is an assignment or an `export`, `readonly`, `typeset`
+/// or `declare` of `NAME` and `NAME=value` words. The first two bodies move
+/// `zsh -f` to `/`.
+#[test]
+fn a_sourced_body_holds_only_allowlisted_commands_13972() {
+    let fx = fixture();
+    let refused: Vec<&str> = [
+        "a=c\nb=d\nrepeat 1 $a$b /\n",
+        "a=c\nb=d\nemulate zsh -c \"$a$b /\"\n",
+        "true\n",
+        "A=1 && B=2\n",
+        "if true; then A=1; fi\n",
+        "{ A=1; }\n",
+        "\"A\"=1\n",
+        "export -f f\n",
+        "typeset -i A=1\n",
+        "export A=1 | true\n",
+        "export A=${B:-x}\n",
+        "export A=$B[1]\n",
+        "export A=<(true)\n",
+        // Guard rows: refused before this round too.
+        "A=$(true)\n",
+        "A=`true`\n",
+        "A=$((1))\n",
+    ]
+    .into_iter()
+    .filter(|body| !body_refused(&fx, body))
+    .collect();
+    assert!(refused.is_empty(), "allowed after bodies {refused:#?}");
+    let clear =
+        "# note\n\na=c\nb=d\nexport A=\"$a$b\" B\nreadonly C=${a}; typeset D=1\ndeclare E\n";
+    assert!(!body_refused(&fx, clear));
+}
+
+/// #13972 second round: `case` arms hold the same allowlist; a fall-through
+/// (`;&`, `;;&`, `;|`), a quoted `esac` and an unclosed `case` fail closed.
+#[test]
+fn a_sourced_case_body_follows_the_allowlist_13972() {
+    let fx = fixture();
+    let refused: Vec<&str> = [
+        "case x in\nx) A=2 ;&\ny) B=3 ;;\nesac\n",
+        "case x in\nx) A=2 ;;&\ny) B=3 ;;\nesac\n",
+        "case x in\nx) A=2 ;|\ny) B=3 ;;\nesac\n",
+        "a=c\nb=d\ncase x in\nx)\ncase y in\ny) repeat 1 $a$b / ;;\nesac\n;;\nesac\n",
+        "a=c\nb=d\ncase x in\nx) \"esac\"; repeat 1 $a$b / ;;\nesac\n",
+        "a=c\nb=d\ncase x in\n'esac') repeat 1 $a$b / ;;\nesac\n",
+        "case x in\nx) A=1 ;;\n",
+    ]
+    .into_iter()
+    .filter(|body| !body_refused(&fx, body))
+    .collect();
+    assert!(refused.is_empty(), "allowed after bodies {refused:#?}");
+    let nested = "case \"$a\" in\n  x)\n    case $b in\n      y) A=1 ;;\n      *) ;;\n    esac\n    ;;\n  *) export B=2 ;;\nesac\n";
+    assert!(!body_refused(&fx, nested));
+}
+
+/// #13972 second round: a venv `activate` body fails closed (accepted by the
+/// ruling): its function, `if` and `hash` are off the allowlist.
+#[test]
+fn a_venv_activate_body_fails_closed_13972() {
+    let fx = fixture();
+    let activate = "deactivate () {\n    if [ -n \"${_OLD_VIRTUAL_PATH:-}\" ] ; then\n        PATH=\"${_OLD_VIRTUAL_PATH:-}\"\n        export PATH\n        unset _OLD_VIRTUAL_PATH\n    fi\n    hash -r 2> /dev/null\n    unset VIRTUAL_ENV\n}\n\ndeactivate nondestructive\n\nVIRTUAL_ENV=\"/x/.venv\"\nexport VIRTUAL_ENV\n\n_OLD_VIRTUAL_PATH=\"$PATH\"\nPATH=\"$VIRTUAL_ENV/bin:$PATH\"\nexport PATH\n\nhash -r 2> /dev/null\n";
+    assert!(body_refused(&fx, activate));
+}
+
+/// #13972 second round: every wrapper spelling keeps the narrowed exemption:
+/// its directory places only its own program's writes, after `;`, `&&` or
+/// `|` alike.
+#[test]
+fn each_wrapper_spelling_keeps_the_narrowed_exemption_13972() {
+    let fx = fixture();
+    all_allowed(
+        &fx,
+        &[
+            ". ./x.sh; sudo -D @P tee config.toml",
+            ". ./x.sh; env --chdir=@P tee config.toml",
+            ". ./x.sh && env -C @P tee config.toml",
+            ". ./x.sh; true | env -C @P tee config.toml",
+        ],
+    );
+    all_refused(
+        &fx,
+        &[
+            ". ./x.sh; sudo -D @P true; tee config.toml",
+            ". ./x.sh; env --chdir=@P true; tee config.toml",
+            ". ./x.sh && env -C @P true && tee config.toml",
+            ". ./x.sh; env -C @P true | tee config.toml",
+        ],
+    );
 }
