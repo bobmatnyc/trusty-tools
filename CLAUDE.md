@@ -83,6 +83,8 @@ demo/POC work may defer tests, as `#[ignore = "intent(demo): …"]` intentions
 that never cover production code or replace a failing test:
 [test-ladder-baseline.md](docs/reference/test-ladder-baseline.md).
 
+🟡 **A pure function with a small, finite input domain may be proved with Kani instead of unit-tested; a test is retired only under the replacement rule** — [test-ladder-baseline.md](docs/reference/test-ladder-baseline.md#formal-proofs-kani-when-a-proof-is-written-and-when-a-test-stays).
+
 🔴 **Markdown under `crates/*/src/assets/**` is rung 3, not rung 1.** It is
 `include_str!`-embedded into the binary and asserted on by bundle tests, so a
 text-only edit recompiles dependents and can go red. Run the named bundle test,
