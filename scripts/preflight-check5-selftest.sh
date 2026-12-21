@@ -836,6 +836,33 @@ raw="$(run_manifest_version 1.6.4)"
 check_raw "version/(v) plain manifest version is read" 0 "read=<>" "read=<1.6.4>"
 raw="$(run_version_guard 0 2.0.0-rc.1 2.0.0-rc.1)"
 check_raw "version/(v) full run, prerelease argument == manifest" 0 "[FAIL]"
+# Only -rc.N (N >= 1, no leading zero) is a publishable pre-release (Architect
+# ruling, #13646). The fixture has no dependency pin: grep -m1 would otherwise
+# skip a refused package line and read the pin.
+run_bare_manifest_version() {
+  (
+    set +e
+    eval "$(awk '/^read_manifest_version\(\) \{/,/^\}/' "$UNDER_TEST")"
+    printf '[package]\nname = "trusty-mpm"\nversion = "%s"\n' "$1" > "${SCRATCH}/v-Cargo.toml"
+    out="$(read_manifest_version "${SCRATCH}/v-Cargo.toml" 2>&1)"
+    echo "$?"
+    printf 'read=<%s>\n' "$out"
+  )
+}
+for ok in 0.19.0 0.19.0-rc.1 2.0.0-rc.12; do
+  raw="$(run_bare_manifest_version "$ok")"
+  check_raw "version/(v) manifest version '${ok}' is read" 0 "read=<>" "read=<${ok}>"
+done
+for bad in 0.19.0-beta.1 0.19.0-rc 0.19.0-rc.0 0.19.0-rc.01 0.19.0-rc.1.2 2.0.0- 2.0.0+b1 abc; do
+  raw="$(run_bare_manifest_version "$bad")"
+  check_raw "version/(v) manifest version '${bad}' reads empty" 0 "read=<${bad}>" "read=<>"
+done
+# An explicit garbage version argument is refused before any check runs.
+bad_rc=0
+# perl alarm: a script without the guard would run every check; cap it at 60 s.
+bad_out="$(perl -e 'alarm 60; exec @ARGV' bash "$UNDER_TEST" --check-only trusty-mpm 0.19.0-beta.1 2>&1)" || bad_rc=$?
+raw="${bad_rc}"$'\n'"${bad_out}"
+check_raw "version/(v) garbage version argument exits 2" 2 "-" "is not X.Y.Z or X.Y.Z-rc.N"
 
 echo
 if [[ "$FAILED" -ne 0 ]]; then

@@ -5,10 +5,10 @@
 # Why: the script's read_package_version() matched only X.Y.Z, so the mandatory
 #   publish gate refused a pre-release crate such as 0.19.0-rc.1.
 # What: sources the script (CHECK_PUBLISH_READY_SOURCE_ONLY=1, no main) and feeds
-#   read_package_version() fixture manifests: release and pre-release versions
+#   read_package_version() fixture manifests: stable and -rc.N versions
 #   must print the version; garbage and dependency-only pins must fail.
 #   CHECK_PUBLISH_READY=<path> runs the same cases against another copy, which
-#   shows they can fail (the pre-fix file fails every pre-release case).
+#   shows they can fail (the pre-fix file fails every rc case).
 # Usage: bash scripts/check-publish-ready-selftest.sh
 # Test: this IS the test; ci.yml's `changes` job runs it.
 
@@ -41,13 +41,19 @@ expect() {
 pkg() { printf '[package]\nname = "x"\nversion = "%s"\n' "$1"; }
 
 expect "release X.Y.Z"            "$(pkg 1.2.3)"          1.2.3
-expect "pre-release rc.1"         "$(pkg 0.19.0-rc.1)"    0.19.0-rc.1
-expect "pre-release alpha"        "$(pkg 2.0.0-alpha)"    2.0.0-alpha
-expect "pre-release hyphenated"   "$(pkg 1.0.0-beta-2.x)" 1.0.0-beta-2.x
+expect "stable 0.19.0"            "$(pkg 0.19.0)"         0.19.0
+expect "rc.1"                     "$(pkg 0.19.0-rc.1)"    0.19.0-rc.1
+expect "rc.12"                    "$(pkg 2.0.0-rc.12)"    2.0.0-rc.12
+expect "beta.1 refused"           "$(pkg 0.19.0-beta.1)"  FAIL
+expect "alpha refused"            "$(pkg 2.0.0-alpha)"    FAIL
+expect "bare rc refused"          "$(pkg 0.19.0-rc)"      FAIL
+expect "rc.0 refused"             "$(pkg 0.19.0-rc.0)"    FAIL
+expect "rc.01 refused"            "$(pkg 0.19.0-rc.01)"   FAIL
+expect "rc.1.2 refused"           "$(pkg 0.19.0-rc.1.2)"  FAIL
+expect "build metadata refused"   "$(pkg 0.19.0+b1)"      FAIL
 expect "garbage text"             "$(pkg abc)"            FAIL
 expect "two-part version"         "$(pkg 1.2)"            FAIL
 expect "trailing dash"            "$(pkg 1.2.3-)"         FAIL
-expect "empty pre-release part"   "$(pkg 1.2.3-rc..1)"    FAIL
 expect "trailing junk"            "$(pkg '1.2.3 junk')"   FAIL
 expect "dependency pin only"      '[dependencies]
 foo = { version = "1.2.3" }' FAIL

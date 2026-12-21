@@ -481,10 +481,15 @@ fi
 # when a version argument is given, so full mode can refuse a mismatch.
 # read_manifest_version <manifest> — the first `version = "X.Y.Z[-pre]"` line,
 # or empty. #13578: a prerelease (`2.0.0-rc.1`) is a publishable version; build
-# metadata is not matched. Test: preflight-check5-selftest.sh case (v).
+# metadata is not matched. Architect ruling (#13646): the only prerelease form is
+# `-rc.N` (N a positive integer, no leading zero), the same pattern as
+# check-publish-ready.sh, so `1.2.3-beta.1`, `1.2.3-rc` and `1.2.3-rc.0` read
+# as empty.
+# Test: preflight-check5-selftest.sh case (v).
 read_manifest_version() {
-  grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?"' "$1" \
-    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)".*/\1/' || true
+  local re='[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?'
+  grep -m1 -E "^version[[:space:]]*=[[:space:]]*\"${re}\"" "$1" \
+    | sed -E "s/^version[[:space:]]*=[[:space:]]*\"(${re})\".*/\1/" || true
 }
 MANIFEST_VERSION="$(read_manifest_version "$MANIFEST")"
 if [ -n "$VERSION_ARG" ]; then
@@ -492,10 +497,16 @@ if [ -n "$VERSION_ARG" ]; then
 else
   VERSION="$MANIFEST_VERSION"
   if [ -z "$VERSION" ]; then
-    echo "preflight-publish: ERROR: could not find version = \"X.Y.Z\" in ${MANIFEST}" >&2
+    echo "preflight-publish: ERROR: could not find version = \"X.Y.Z[-rc.N]\" in ${MANIFEST}" >&2
     echo "  (pass an explicit version argument instead: scripts/preflight-publish.sh ${CRATE_INPUT} <version>)" >&2
     exit 2
   fi
+fi
+# #13646: an explicit version feeds the crates.io URL and the tag lookup, so it
+# must be X.Y.Z or X.Y.Z-rc.N too. Test: preflight-check5-selftest.sh (v).
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+  echo "preflight-publish: ERROR: '${VERSION}' is not X.Y.Z or X.Y.Z-rc.N" >&2
+  exit 2
 fi
 
 echo "preflight-publish: crate=${CRATE_DIR} package=${PKG_NAME} version=${VERSION}" >&2

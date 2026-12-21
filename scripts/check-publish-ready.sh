@@ -53,8 +53,9 @@ set -euo pipefail
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${WORKSPACE_ROOT}"
 
-# X.Y.Z or X.Y.Z-<prerelease>; same pattern as scripts/bump-version.sh (#13646).
-SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+# X.Y.Z or X.Y.Z-rc.N (N a positive integer, no leading zero): the Architect's
+# ruling on which pre-release form may publish (#13646).
+SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
 
 usage() {
   echo "Usage: scripts/check-publish-ready.sh <crate-name-or-dir>" >&2
@@ -93,10 +94,10 @@ resolve_crate_dir() {
 
 # Why: mirrors read_package_version() in scripts/bump-version.sh — anchor on
 # the FIRST `version = "..."` line so a dependency pin is never matched. A
-# pre-release crate (e.g. 0.19.0-rc.1) must read too, or the mandatory publish
+# release-candidate crate (e.g. 0.19.0-rc.1) must read too, or the mandatory publish
 # gate blocks it (#13646 fixed the same gap in bump-version.sh).
 # What: prints the package version from a crate's Cargo.toml, or fails. A
-# version is X.Y.Z or X.Y.Z-<prerelease>; anything else is refused.
+# version is X.Y.Z or X.Y.Z-rc.N; anything else is refused.
 # Test: scripts/check-publish-ready-selftest.sh
 read_package_version() {
   local manifest="$1"
@@ -106,7 +107,7 @@ read_package_version() {
   version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9][^"]*"' "${manifest}" \
     | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/' || true)"
   if [[ -z "${version}" ]] || ! [[ "${version}" =~ ${SEMVER_RE} ]]; then
-    echo "ERROR: could not find a package version (version = \"X.Y.Z[-prerelease]\") in ${manifest}" >&2
+    echo "ERROR: could not find a package version (version = \"X.Y.Z[-rc.N]\") in ${manifest}" >&2
     return 1
   fi
   echo "${version}"
