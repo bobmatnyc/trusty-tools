@@ -140,7 +140,8 @@ fn resolve_at(
 /// directory, or its `palaces/`. Creates nothing (#11667).
 /// Test: `alias_tests::the_aliases_are_those_of_the_daemon_the_reads_dial`,
 /// `alias_tests::an_unresolvable_data_directory_refuses`.
-fn palace_registry() -> anyhow::Result<PathBuf> {
+// #13892: pub(crate) so the ask's list and kg reads find the own store.
+pub(crate) fn palace_registry() -> anyhow::Result<PathBuf> {
     let socket = trusty_common::memory_rpc::resolve_memory_dial_socket()?;
     let data_dir = socket
         .parent()
@@ -241,7 +242,7 @@ pub(crate) fn ensure_unshared(
 
 #[cfg(test)]
 #[path = "memory_policy_alias_tests.rs"]
-mod alias_tests;
+pub(crate) mod alias_tests;
 
 #[cfg(test)]
 mod tests {

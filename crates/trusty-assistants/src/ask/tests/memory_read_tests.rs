@@ -24,6 +24,7 @@ use crate::ask::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED};
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin, turn_prompt};
 use crate::assistants::AssistantHome;
+use crate::assistants::memory_policy::alias_tests::in_isolated_child;
 use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
 
 /// The server name.
@@ -108,6 +109,13 @@ fn received(log: &str) -> Vec<(String, Option<String>)> {
 /// every palace.
 #[tokio::test]
 async fn every_memory_read_is_held_to_the_own_palace() {
+    // #13892: list and knowledge-graph reads are sent only to an own store.
+    if !in_isolated_child(
+        "ask::tests::memory_read_tests::every_memory_read_is_held_to_the_own_palace",
+        &["a-notes"],
+    ) {
+        return;
+    }
     let tmp = tempfile::tempdir().unwrap();
     let memory = memory_server(tmp.path());
     let servers = global(tmp.path(), &[(MEMORY, &memory.script)]);
@@ -352,12 +360,10 @@ async fn a_read_of_an_own_palace_not_yet_created_finds_no_memories() {
             "the error leaked: {reply}"
         );
     }
+    // #13892: a list of an own palace with no store is never sent.
     assert_eq!(
         received(&memory.calls()),
-        [
-            ("memory_recall".to_string(), Some("a-notes".to_string())),
-            ("memory_list".to_string(), Some("a-notes".to_string())),
-        ]
+        [("memory_recall".to_string(), Some("a-notes".to_string()))]
     );
 }
 
@@ -841,6 +847,13 @@ async fn a_recall_result_with_no_hits_array_fails_and_never_passes_through() {
 /// the server's result as it stands.
 #[tokio::test]
 async fn reads_that_return_no_recall_hits_pass_through_unfiltered() {
+    // #13892: list and knowledge-graph reads are sent only to an own store.
+    if !in_isolated_child(
+        "ask::tests::memory_read_tests::reads_that_return_no_recall_hits_pass_through_unfiltered",
+        &["a-notes"],
+    ) {
+        return;
+    }
     let tmp = tempfile::tempdir().unwrap();
     let payload = json!({
         "palace": "a-notes",
@@ -934,6 +947,13 @@ fn arguments_of(log: &str, tool: &str) -> Vec<Value> {
 /// recall with `include_superseded: false`.
 #[tokio::test]
 async fn a_wrapped_list_hides_retired_and_a_recall_cannot_opt_back_in() {
+    // #13892: list and knowledge-graph reads are sent only to an own store.
+    if !in_isolated_child(
+        "ask::tests::memory_read_tests::a_wrapped_list_hides_retired_and_a_recall_cannot_opt_back_in",
+        &["a-notes"],
+    ) {
+        return;
+    }
     let tmp = tempfile::tempdir().unwrap();
     let payload = json!({
         "palace": "a-notes",
@@ -974,6 +994,13 @@ async fn a_wrapped_list_hides_retired_and_a_recall_cannot_opt_back_in() {
 /// lead is the plain read failure, and the log names the version needed.
 #[tokio::test]
 async fn a_wrapped_list_without_the_daemon_echo_shows_no_memory() {
+    // #13892: list and knowledge-graph reads are sent only to an own store.
+    if !in_isolated_child(
+        "ask::tests::memory_read_tests::a_wrapped_list_without_the_daemon_echo_shows_no_memory",
+        &["a-notes"],
+    ) {
+        return;
+    }
     let needed = format!("trusty-memory {HIDE_RETIRED_SINCE}");
     for echo in [None, Some(json!(false)), Some(json!("true"))] {
         let tmp = tempfile::tempdir().unwrap();
@@ -996,5 +1023,108 @@ async fn a_wrapped_list_without_the_daemon_echo_shows_no_memory() {
         assert_eq!(lead, READ_FAILED.to_lowercase(), "{echo:?}");
         assert!(!replies[0].contains(OWN_FACT), "{echo:?}: {}", replies[0]);
         assert_logged(&log, &needed);
+    }
+}
+
+/// The three reads #13892 holds to the approved palace id.
+const HELD_BY_ID: &[&str] = &["memory_list", "kg_query", "kg_list_subjects"];
+
+/// A trusty-memory read that records the arguments of every call.
+struct Recorder {
+    name: String,
+    calls: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+#[async_trait::async_trait]
+impl trusty_code::tools::ToolExecutor for Recorder {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": { "name": self.name, "parameters": { "type": "object" } },
+        })
+    }
+
+    async fn execute(&self, args: Value) -> trusty_code::tools::ToolResult {
+        self.calls.lock().expect("calls").push(args);
+        trusty_code::tools::ToolResult::ok(r#"{"drawers":[],"hide_retired":true}"#)
+    }
+}
+
+/// Call `tool` once with `args` through [`crate::ask::memory_read::wrap`],
+/// with the sharing check having approved name `a-notes` as reaching id
+/// `a-real` (an alias); whether the call failed, and the args forwarded.
+async fn held_read(tool: &str, args: Value) -> (bool, Vec<Value>) {
+    let name = composed_name(MEMORY, tool);
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut scratch = trusty_code::tools::ToolRegistry::new();
+    scratch.register(Arc::new(Recorder {
+        name: name.clone(),
+        calls: Arc::clone(&calls),
+    }));
+    let own = crate::ask::memory_read::OwnPalace {
+        name: "a-notes".into(),
+        reached: "a-real".into(),
+    };
+    let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, vec![name], Ok(own));
+    assert_eq!(wrapped.len(), 1, "{tool}");
+    let result = wrapped[0].execute(args).await;
+    let forwarded = calls.lock().expect("calls").clone();
+    (result.is_error(), forwarded)
+}
+
+/// Why: #13892 — a read naming another palace, here the one the alias was
+/// re-pointed at, is refused before the call; nothing reaches the server.
+#[tokio::test]
+async fn a_list_or_kg_read_naming_another_palace_is_refused() {
+    for tool in HELD_BY_ID {
+        for other in ["b-notes", "home-b"] {
+            let (failed, forwarded) = held_read(tool, json!({ "palace": other })).await;
+            assert!(failed, "{tool} {other}");
+            assert!(forwarded.is_empty(), "{tool} {other}: {forwarded:?}");
+        }
+    }
+}
+
+/// Why: #13892 — a read naming no palace reaches the approved id, never the
+/// name, which an operator can re-point at another palace mid-turn.
+#[tokio::test]
+async fn a_list_or_kg_read_naming_no_palace_reaches_the_approved_id() {
+    // #13892: list and knowledge-graph reads are sent only to an own store.
+    if !in_isolated_child(
+        "ask::tests::memory_read_tests::a_list_or_kg_read_naming_no_palace_reaches_the_approved_id",
+        &["a-real"],
+    ) {
+        return;
+    }
+    for tool in HELD_BY_ID {
+        let (failed, forwarded) = held_read(tool, json!({})).await;
+        assert!(!failed, "{tool}");
+        assert_eq!(forwarded.len(), 1, "{tool}");
+        assert_eq!(forwarded[0]["palace"], json!("a-real"), "{tool}");
+    }
+}
+
+/// Why: #13892 — a read naming the approved palace, by its name or by the id
+/// it reached, still works, and is sent as the approved id.
+#[tokio::test]
+async fn a_list_or_kg_read_naming_the_approved_palace_reaches_the_approved_id() {
+    // #13892: list and knowledge-graph reads are sent only to an own store.
+    if !in_isolated_child(
+        "ask::tests::memory_read_tests::a_list_or_kg_read_naming_the_approved_palace_reaches_the_approved_id",
+        &["a-real"],
+    ) {
+        return;
+    }
+    for tool in HELD_BY_ID {
+        for own in ["a-notes", "a-real"] {
+            let (failed, forwarded) = held_read(tool, json!({ "palace": own })).await;
+            assert!(!failed, "{tool} {own}");
+            assert_eq!(forwarded.len(), 1, "{tool} {own}");
+            assert_eq!(forwarded[0]["palace"], json!("a-real"), "{tool} {own}");
+        }
     }
 }
