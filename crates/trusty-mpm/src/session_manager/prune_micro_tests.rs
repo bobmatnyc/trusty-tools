@@ -151,6 +151,60 @@ async fn an_on_main_micro_record_is_reaped_beside_an_active_pm_on_a_dirty_checko
     }
 }
 
+/// #13775 control: an aged ephemeral record of any runtime but `tcode-micro`,
+/// on the main checkout, keeps both reap guards as on main. An `Active` PM on
+/// the checkout refuses it (#3764), and a dirty checkout skips it (#4118):
+/// not decommissioned, not killed, the work on disk. Before the fix the
+/// guard skip applied to every unowned on-main record, so both were reaped.
+/// Test: itself.
+#[tokio::test]
+async fn an_aged_non_micro_ephemeral_record_on_main_keeps_both_guards() {
+    for runtime in [RuntimeKind::ClaudeCode, RuntimeKind::Tcode] {
+        for (with_pm, dirty) in [(true, false), (false, true)] {
+            let case = format!("{runtime:?} pm={with_pm} dirty={dirty}");
+            let fx = GitWorktreeFixture::new();
+            let dir = crate::test_support::hermetic_temp_dir();
+            let (mgr, fake) = manager(&dir).await;
+            if with_pm {
+                let pm = launch(&mgr, &fx.repo, RuntimeKind::ClaudeCode).await;
+                set_state(&mgr, &pm.id, ManagedSessionState::Active, false).await;
+            }
+            let record = mgr
+                .create_with_id(
+                    ManagedSessionId::new(),
+                    "a task".into(),
+                    Some(fx.repo.clone()),
+                    None,
+                    Some(fx.repo.clone()),
+                    None,
+                    None,
+                    runtime,
+                    true,
+                    false,
+                )
+                .await
+                .expect("create");
+            assert!(record.ephemeral, "{case}: premise");
+            set_state(&mgr, &record.id, ManagedSessionState::Stopped, true).await;
+            if dirty {
+                std::fs::write(fx.repo.join("unsaved.txt"), "work\n").expect("dirty the checkout");
+            }
+
+            assert_eq!(reap(&mgr).await, 0, "{case}");
+
+            let after = mgr.get(&record.id).await.expect("record");
+            assert_eq!(after.state, ManagedSessionState::Stopped, "{case}");
+            assert!(kills(&fake).is_empty(), "{case}: {:?}", kills(&fake));
+            assert!(fake.session_exists(&record.tmux_name), "{case}: tmux kept");
+            assert_eq!(
+                dirty,
+                fx.repo.join("unsaved.txt").exists(),
+                "{case}: work kept"
+            );
+        }
+    }
+}
+
 /// #4118 control: a finished micro run whose session worktree holds unsaved
 /// work is still skipped — not decommissioned, not killed, the work on disk.
 /// Test: itself.
