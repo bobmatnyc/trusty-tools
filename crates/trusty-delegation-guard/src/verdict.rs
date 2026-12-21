@@ -42,6 +42,7 @@ pub struct ModelReceipt {
 /// Whether the evaluator produced a verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))] // #13954: Kani proof input
 pub enum Status {
     /// A validated verdict follows.
     Ok,
@@ -52,6 +53,7 @@ pub enum Status {
 /// Why no verdict exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))] // #13954: Kani proof input
 pub enum UnavailableReason {
     /// Attempt timed out.
     Timeout,
@@ -84,6 +86,7 @@ pub struct Unavailable {
 /// The semantic answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(kani, derive(kani::Arbitrary))] // #13954: Kani proof input
 pub enum Verdict {
     /// The dispatch fits the cited rules.
     Allow,
@@ -133,6 +136,7 @@ pub struct RuleRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[allow(missing_docs)]
+#[cfg_attr(kani, derive(kani::Arbitrary))] // #13954: Kani proof input
 pub enum FailureCategory {
     NestedCapOmitted,
     ScopeLost,
