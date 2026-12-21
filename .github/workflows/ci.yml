@@ -309,6 +309,9 @@ jobs:
       - name: Pre-release publish selftest (#13797)
         run: bash scripts/publish-prerelease-selftest.sh
 
+      - name: check-publish-ready version-parse selftest
+        run: bash scripts/check-publish-ready-selftest.sh
+
       - name: Rustdoc scope + link-gate selftests (#8716)
         run: |
           bash scripts/rustdoc-links-scope-selftest.sh
