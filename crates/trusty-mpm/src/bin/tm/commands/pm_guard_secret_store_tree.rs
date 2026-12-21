@@ -458,14 +458,16 @@ fn roots_or_cwd<'a>(roots: &[&'a str]) -> Vec<&'a str> {
 /// What: walks the top-level segments, carrying `cd`. A stage's reaching word
 /// is a `find` or search root ([`root_reach`]), or any other non-option word
 /// at or above a store ([`store_under`]); a later stage of the same pipeline
-/// run by `xargs` refuses.
+/// run by `xargs` refuses. #13935: so does a later stage the lexer cannot
+/// read, as it may run `xargs`.
+/// Test: `refuses_find_exec_and_xargs_fed_store_paths_13599`,
+/// `an_unparsable_stage_after_a_fed_pipe_is_refused_13935`.
 fn pipeline_reason(command: &str, home: &Path, cwd: &Cwd) -> Option<String> {
     let raws = split_shell_segments_raw(command);
     let offset = |raw: &str| raw.as_ptr() as usize - command.as_ptr() as usize;
-    let words: Vec<Vec<String>> = raws
-        .iter()
-        .map(|raw| tokenize(raw.trim()).unwrap_or_default())
-        .collect();
+    // #13935: `None` is a stage the lexer cannot read, never an empty argv.
+    let words: Vec<Option<Vec<String>>> =
+        raws.iter().map(|raw| tokenize(raw.trim()).ok()).collect();
     let mut cwd = cwd.clone();
     let mut fed: Option<(&str, Reach)> = None;
     let mut last_piped = false;
@@ -480,6 +482,14 @@ fn pipeline_reason(command: &str, home: &Path, cwd: &Cwd) -> Option<String> {
         if !piped {
             fed = None;
         }
+        // #13935: an unreadable stage behind a fed pipe may run `xargs`.
+        let Some(argv) = argv else {
+            if piped && let Some((word, reach)) = &fed {
+                let how = "a pipe into a stage this guard cannot parse, which may run `xargs`";
+                return Some(reach_reason(word, reach, home, how));
+            }
+            continue;
+        };
         let start = strip_wrapper_prefix(argv).filter(|i| *i < argv.len());
         // `xargs` is its own program word, or a wrapper's.
         let runs_xargs = argv[..start.map_or(argv.len(), |s| s + 1)]
