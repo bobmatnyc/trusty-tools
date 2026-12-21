@@ -387,11 +387,13 @@ fn the_canary_refuses_a_root_that_overlaps_a_live_store() {
     let link = other.path().join("link");
     std::os::unix::fs::symlink(w.root.join("local/cache"), &link).expect("link");
     let co = "Architect checkout";
-    let mut cases: Vec<(PathBuf, Vec<(&str, PathBuf)>, &str)> = vec![
-        (w.root.clone(), vec![], co),
-        (w.root.join("local/cache"), vec![], co),
-        (link.clone(), vec![], co),
-        (w.root.parent().expect("parent").to_path_buf(), vec![], co),
+    // The root, the one variable the caller sets, the live store's name.
+    type Case<'a> = (PathBuf, Option<(&'a str, PathBuf)>, &'a str);
+    let mut cases: Vec<Case<'_>> = vec![
+        (w.root.clone(), None, co),
+        (w.root.join("local/cache"), None, co),
+        (link.clone(), None, co),
+        (w.root.parent().expect("parent").to_path_buf(), None, co),
     ];
     for (var, name) in [
         ("DASHBOARD_ROOT", "dashboard store"),
@@ -402,7 +404,7 @@ fn the_canary_refuses_a_root_that_overlaps_a_live_store() {
     ] {
         cases.push((
             w.canary.clone(),
-            vec![(var, w.canary.join("local/x"))],
+            Some((var, w.canary.join("local/x"))),
             name,
         ));
     }
