@@ -58,6 +58,14 @@ pub const HOST_CONVERTER_NAME: &str = "xberg-1.3.10+w1+t2";
 #[cfg(feature = "xberg14")]
 pub const HOST_CONVERTER_NAME: &str = "xberg-1.4.0+w1+t2";
 
+/// #13950: the host's name for Markdown output ([`OutputKind::Markdown`]),
+/// so Markdown never shares a cache key with plain text.
+#[cfg(not(feature = "xberg14"))]
+pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.3.10+w1+t2+md1";
+/// The host's Markdown converter name; see the other build's doc above.
+#[cfg(feature = "xberg14")]
+pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.4.0+w1+t2+md1";
+
 /// Names the build a worker's converter name comes from, for the refusal
 /// message: `Xberg 1.3.10 build`, `Xberg 1.4 build`, or `unknown build`.
 ///
@@ -95,6 +103,32 @@ impl Hello {
     }
 }
 
+/// Which text a [`Request`] asks the worker for.
+///
+/// Why (#13950): `trusty-markdown` needs Xberg's Markdown renderer; the
+/// summarizer keeps plain text, so Markdown is opt-in per request.
+/// What: `Plain` (the default) is Xberg's plain output, plus the PDF table
+/// blocks; `Markdown` is Xberg's `OutputFormat::Markdown`. A plain request
+/// serializes with no `output` key, so the summarizer's request lines are
+/// byte-identical to the ones before this field existed.
+/// Test: `plain_request_line_is_unchanged`, `markdown_request_round_trips`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputKind {
+    /// Plain text; the summarizer's output.
+    #[default]
+    Plain,
+    /// Markdown.
+    Markdown,
+}
+
+impl OutputKind {
+    /// Whether this is [`OutputKind::Plain`]; drops the field from a plain request.
+    pub fn is_plain(&self) -> bool {
+        *self == OutputKind::Plain
+    }
+}
+
 /// One conversion request header; `len` raw bytes follow it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
@@ -104,6 +138,9 @@ pub struct Request {
     pub format: String,
     /// Byte count of the document that follows.
     pub len: u64,
+    /// #13950: the text wanted; absent on the wire when plain.
+    #[serde(default, skip_serializing_if = "OutputKind::is_plain")]
+    pub output: OutputKind,
 }
 
 /// The answer to one [`Request`].
@@ -115,6 +152,15 @@ pub enum Response {
         /// The request's id.
         id: u64,
         /// Extracted plain text; may be empty.
+        text: String,
+    },
+    /// #13950: the document as Markdown, the answer to an
+    /// [`OutputKind::Markdown`] request. Its own status, so a worker that
+    /// predates Markdown (and answers `ok` with plain text) is detected.
+    Markdown {
+        /// The request's id.
+        id: u64,
+        /// The Markdown; may be empty.
         text: String,
     },
     /// The worker could not convert the document.
@@ -132,7 +178,9 @@ impl Response {
     /// The request id this answers.
     pub fn id(&self) -> u64 {
         match self {
-            Response::Ok { id, .. } | Response::Error { id, .. } => *id,
+            Response::Ok { id, .. }
+            | Response::Markdown { id, .. }
+            | Response::Error { id, .. } => *id,
         }
     }
 }
@@ -166,5 +214,43 @@ mod tests {
         assert_eq!(build_of("xberg-1.3.10+w1"), "Xberg 1.3.10 build");
         assert_eq!(build_of("xberg-1.4.0+w1"), "Xberg 1.4 build");
         assert_eq!(build_of("other"), "unknown build");
+    }
+
+    // #13950: the summarizer's plain request line is the pre-#13950 line.
+    #[test]
+    fn plain_request_line_is_unchanged() {
+        let req = Request {
+            id: 3,
+            format: "pdf".into(),
+            len: 10,
+            output: OutputKind::Plain,
+        };
+        assert_eq!(
+            serde_json::to_string(&req).unwrap(),
+            r#"{"id":3,"format":"pdf","len":10}"#
+        );
+        let old: Request = serde_json::from_str(r#"{"id":3,"format":"pdf","len":10}"#).unwrap();
+        assert_eq!(old, req);
+    }
+
+    #[test]
+    fn markdown_request_round_trips() {
+        let req = Request {
+            id: 4,
+            format: "docx".into(),
+            len: 1,
+            output: OutputKind::Markdown,
+        };
+        let line = serde_json::to_string(&req).unwrap();
+        assert!(line.contains(r#""output":"markdown""#), "{line}");
+        assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), req);
+        let md = Response::Markdown {
+            id: 4,
+            text: "# T".into(),
+        };
+        let line = serde_json::to_string(&md).unwrap();
+        assert!(line.contains(r#""status":"markdown""#), "{line}");
+        assert_eq!(serde_json::from_str::<Response>(&line).unwrap(), md);
+        assert_eq!(md.id(), 4);
     }
 }

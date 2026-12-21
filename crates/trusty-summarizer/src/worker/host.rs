@@ -25,7 +25,8 @@ use crate::config::ConvertConfig;
 use crate::convert::{ConvertInput, Converter, Converters};
 use crate::error::{Error, Result, WorkerFailure};
 use crate::worker::proto::{
-    BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, Hello, Request, Response, WORKER_BIN, build_of,
+    BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME, Hello,
+    OutputKind, Request, Response, WORKER_BIN, build_of,
 };
 
 /// The formats the worker converts.
@@ -151,6 +152,7 @@ pub struct WorkerConverter {
     pool: Mutex<Pool>,
     freed: Condvar,
     next_id: AtomicU64,
+    output: OutputKind,
 }
 
 #[derive(Default)]
@@ -173,12 +175,23 @@ impl WorkerConverter {
     /// missing worker is not an error here: each file then gets a
     /// `worker_missing` record, so text files in the batch still work.
     pub fn new(config: &ConvertConfig) -> Self {
+        Self::with_output(config, OutputKind::Plain)
+    }
+
+    /// Why (#13950): `trusty-markdown` reuses this pool and its limits for
+    /// Markdown; the summarizer keeps [`WorkerConverter::new`] (plain).
+    /// What: [`WorkerConverter::new`] whose requests ask for `output`. A
+    /// worker that answers another kind fails the file with a protocol
+    /// error, so plain text is never passed off as Markdown.
+    /// Test: `workers/summarizer-convert/tests/markdown.rs`
+    pub fn with_output(config: &ConvertConfig, output: OutputKind) -> Self {
         WorkerConverter {
             program: locate_worker(config.worker.as_deref()),
             limits: config.clone(),
             pool: Mutex::new(Pool::default()),
             freed: Condvar::new(),
             next_id: AtomicU64::new(0),
+            output,
         }
     }
 
@@ -239,7 +252,10 @@ impl WorkerConverter {
 
 impl Converter for WorkerConverter {
     fn name(&self) -> &str {
-        HOST_CONVERTER_NAME
+        match self.output {
+            OutputKind::Plain => HOST_CONVERTER_NAME,
+            OutputKind::Markdown => HOST_MARKDOWN_CONVERTER_NAME,
+        }
     }
 
     fn caches_text(&self) -> bool {
@@ -252,6 +268,7 @@ impl Converter for WorkerConverter {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
             format: input.format.to_string(),
             len: input.bytes.len() as u64,
+            output: self.output,
         };
         let outcome = process.request(&request, input.bytes, self.timeout());
         let healthy = !matches!(outcome, Err(Error::Worker { .. }));
@@ -264,7 +281,7 @@ impl Converter for WorkerConverter {
         let text = strip_style_labels(&outcome?);
         if text.trim().is_empty() {
             return Err(Error::NoText {
-                converter: HOST_CONVERTER_NAME.into(),
+                converter: self.name().into(),
             });
         }
         Ok(text)
@@ -469,9 +486,18 @@ impl Process {
                 ),
             });
         }
-        match response {
-            Response::Ok { text, .. } => Ok(text),
-            Response::Error { kind, message, .. } => Err(Error::Conversion {
+        match (response, req.output) {
+            (Response::Ok { text, .. }, OutputKind::Plain)
+            | (Response::Markdown { text, .. }, OutputKind::Markdown) => Ok(text),
+            // #13950: a worker that predates Markdown answers `ok`.
+            (Response::Ok { .. } | Response::Markdown { .. }, want) => Err(Error::Worker {
+                failure: WorkerFailure::Protocol,
+                message: format!(
+                    "the worker did not answer the {want:?} output asked for; \
+                     a worker older than this host answers every request as plain text"
+                ),
+            }),
+            (Response::Error { kind, message, .. }, _) => Err(Error::Conversion {
                 converter: CONVERTER_NAME.into(),
                 message: format!("{kind}: {message}"),
             }),
