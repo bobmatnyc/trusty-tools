@@ -157,8 +157,12 @@ cargo writes the current crate's JSON flat, to `<target-dir>/doc/<crate>.json`,
 leaving the per-version `local-*` directory without one. The differ finds the
 cache through `cargo metadata`'s `target_directory`, run with the same two
 variables unset, and reads the flat document only when its `crate_version`
-equals the package version; any other version, or a document that does not
-parse, is `NO VERDICT` (#13958). The flat file is shared by every build in that
+equals the package version and the file is newer than the cached baseline
+document it is compared against. Any other version, a document that does not
+parse, an empty package version, or a flat file that is not newer than the
+baseline (or whose age cannot be read) is `NO VERDICT` (#13958). The version
+is not bumped between commits, so the age check is what keeps a same-version
+file from an earlier build out of the comparison. The flat file is shared by every build in that
 target directory, so the version check cannot tell two same-version builds with
 different feature sets apart. Version slugs in the cache paths map every
 character outside `[A-Za-z0-9]` to `_`, so `2.0.0-rc.3` is `2_0_0_rc_3`.

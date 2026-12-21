@@ -57,7 +57,8 @@
 #         cargo-semver-checks writes, `2_0_0_rc_3`, both via --cache-root and
 #         via the default <target_directory>/semver-checks.
 #     17. with no per-version document, the flat <target_directory>/doc/<pkg>.json
-#         is read when its crate_version matches.
+#         is read when its crate_version matches and it is newer than the
+#         baseline; 17b. one that is older than the baseline is NO VERDICT.
 #     18. a flat document with another crate_version, or one that does not
 #         parse, is NO VERDICT, never compared.
 #     19. a stable version with the nested layout reads the nested document
@@ -452,6 +453,11 @@ stub_layout 2.0.0-rc.3 "$FLAT_TARGET"
 mkdir -p "${FLAT_TARGET}/semver-checks/local-rcprobe-2_0_0_rc_3-fake-hash" "${FLAT_TARGET}/doc"
 : > "${FLAT_TARGET}/semver-checks/local-rcprobe-2_0_0_rc_3-fake-hash/Cargo.toml"
 with_version "$CUR" "${FLAT_TARGET}/doc/rcprobe.json" 2.0.0-rc.3
+# #13958: fixed times, so the flat document is newer than the baseline on
+# every filesystem, whatever its timestamp resolution.
+FLAT_BASE="${FLAT_TARGET}/semver-checks/cache/rcprobe-0_9_9-fake-hash.json"
+touch -t 202001010000 "$FLAT_BASE"
+touch -t 202001010100 "${FLAT_TARGET}/doc/rcprobe.json"
 
 run_stubbed --crate rcprobe
 if [[ "$RC" -ne 1 ]]; then
@@ -464,6 +470,23 @@ elif [[ "$OUT" != *"7 changed"* ]]; then
   fail_case "flat/match: the pair did not produce the 7 known changes" "$OUT"
 else
   pass_case "a flat document whose crate_version matches is compared (exit 1)"
+fi
+
+# --- 17b. #13958: a flat document whose crate_version matches but which is
+#          older than the baseline is left from an earlier build of the same
+#          version, so it is never compared.
+touch -t 201901010000 "${FLAT_TARGET}/doc/rcprobe.json"
+run_stubbed --crate rcprobe
+if [[ "$RC" -eq 0 ]]; then
+  fail_case "flat/stale: exited 0 over a document older than the baseline" "$OUT"
+elif [[ "$RC" -ne 3 ]]; then
+  fail_case "flat/stale: expected exit 3 (no verdict), got ${RC}" "$OUT"
+elif [[ "$OUT" != *"is not newer than the baseline"* ]]; then
+  fail_case "flat/stale: refused without naming the stale-document reason" "$OUT"
+elif [[ "$OUT" == *"CHANGED"* || "$OUT" == *"TYPES "* ]]; then
+  fail_case "flat/stale: refused, but only after comparing the document" "$OUT"
+else
+  pass_case "a flat document older than the baseline is NO VERDICT (exit 3)"
 fi
 
 # --- 18. A flat document from another build, or one that does not parse, is

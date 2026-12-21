@@ -479,8 +479,10 @@ for p in meta["packages"]:
   # current document flat, to <target_directory>/doc/<pkg>.json, and leaves the
   # per-version directory without one. That file is shared by every build in
   # the target dir, so it is used only when its own crate_version equals the
-  # version being checked; anything else stays NO VERDICT.
+  # version being checked and it is newer than the baseline (checked once the
+  # baseline is picked, below); anything else stays NO VERDICT.
   FLAT_DOC=""
+  FLAT_PICKED=0
   if [[ "$PICK_COUNT" -eq 0 && -n "$TARGET_DIR" ]]; then
     FLAT_DOC="${TARGET_DIR}/doc/${PKG_US}.json"
   fi
@@ -493,7 +495,9 @@ if not isinstance(v, str) or not v:
     sys.exit(1)
 print(v)
 ' 2> "${SCRATCH}/flat-err.txt")" || FLAT_VERSION=""
-    if [[ "$FLAT_VERSION" != "$PKG_VERSION" ]]; then
+    # #13958: an empty PKG_VERSION matches an unreadable flat document's
+    # empty FLAT_VERSION, so it must never count as a match.
+    if [[ -z "$PKG_VERSION" ]] || [[ "$FLAT_VERSION" != "$PKG_VERSION" ]]; then
       {
         echo "NO VERDICT: no per-version rustdoc JSON for ${PKG} ${PKG_VERSION} under"
         echo "            ${CACHE_ROOT}/local-${PKG_US}-${CUR_US}-*/target/doc/${PKG_US}.json"
@@ -507,6 +511,7 @@ print(v)
     echo "current document: flat rustdoc output, crate_version ${FLAT_VERSION} checked"
     PICKED="$FLAT_DOC"
     PICK_COUNT=1
+    FLAT_PICKED=1
   fi
 
   if [[ "$PICK_COUNT" -eq 0 ]]; then
@@ -541,6 +546,21 @@ print(v)
     refuse_ambiguous "baseline"
   fi
   BASELINE_JSON="$PICKED"
+  # #13958: the version is not bumped between commits, so a matching
+  # crate_version does not make the flat file this build's output. It must be
+  # newer than the baseline it is compared against; -nt is false when either
+  # file's age cannot be read, which is NO VERDICT too.
+  if [[ "$FLAT_PICKED" -eq 1 ]] && ! [[ "$CURRENT_JSON" -nt "$BASELINE_JSON" ]]; then
+    {
+      echo "NO VERDICT: the flat document ${CURRENT_JSON}"
+      echo "            is not newer than the baseline ${BASELINE_JSON},"
+      echo "            or the age of one of them could not be read. It may be left"
+      echo "            from an earlier build at the same version, so nothing was"
+      echo "            compared. Re-run:"
+      echo "              bash scripts/check_semver.sh --crate ${PKG}"
+    } >&2
+    exit "$EXIT_NO_VERDICT"
+  fi
   LABEL="${PKG} ${PKG_VERSION}"
 else
   # Not the basenames: both sides of a real comparison are usually called
