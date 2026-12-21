@@ -22,12 +22,13 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, UnixListener};
 use tower::ServiceExt;
+use trusty_secrets::ancestry::OsProcessTable;
 
 use super::dial::{DialError, Verb};
 use super::peer_uid::{PeerUid, UidOf, decide, own_euid};
 use super::routes::{PAGE_HTML, dial_error_response};
 use super::{CSRF_HEADER, NEEDS_HTTPS, PAGE_PATH, PresenceBridge, USER_LOGIN_HEADER};
-use crate::secrets_uds::verdict::{AcceptedPeer, PeerLookup};
+use crate::secrets_uds::verdict::{AcceptedPeer, PeerLookup, PidResolver};
 use crate::server::{AppState, build_router};
 use crate::tailnet_peer::{
     OwnMagicDns, PeerIdentity, PeerResolver, TailnetPeerGate, WhoisError, guard_loopback,
@@ -632,6 +633,59 @@ async fn an_unreadable_peer_is_refused() {
         assert_eq!(body["approved"], false, "{case}");
     }
     assert!(tm.seen().is_empty(), "tm was dialled: {:?}", tm.seen());
+}
+
+/// The client end of [`connection`].
+const CLIENT: &str = "127.0.0.1:50000";
+
+/// A uid reader that answers this uid only for the (console, client) order
+/// and a foreign uid for the swapped order, so a swap anywhere in the wiring
+/// is refused.
+fn ordered_uid(local: SocketAddr, peer: SocketAddr) -> Option<u32> {
+    let console: SocketAddr = LISTEN.parse().expect("addr");
+    let client: SocketAddr = CLIENT.parse().expect("addr");
+    if (local, peer) == (console, client) {
+        Some(own_euid())
+    } else if (local, peer) == (client, console) {
+        Some(FOREIGN_UID)
+    } else {
+        None
+    }
+}
+
+/// A pid resolver that finds nothing; the presence routes never read pids.
+struct NoPid;
+
+impl PidResolver for NoPid {
+    fn pid_of(&self, _local: SocketAddr, _peer: SocketAddr) -> Option<u32> {
+        None
+    }
+}
+
+/// #13963 (critic MEDIUM): the ends recorded by `PeerLookup::start` reach
+/// the uid reader as (console, client) through the full guard. The reader
+/// names a foreign uid for the swapped pair, so a swap in `start` or in
+/// `peer_uid` turns this 403.
+#[tokio::test]
+async fn the_accepted_ends_reach_the_uid_reader_in_order() {
+    let tm = FakeTm::start(Answer::Echo);
+    let state = state_uid(tm.socket.clone(), Some(OWNER), ordered_uid);
+    let csrf = token(&state);
+    let lookup = PeerLookup::start(
+        NoPid,
+        Arc::new(OsProcessTable),
+        LISTEN.parse().expect("addr"),
+        CLIENT.parse().expect("addr"),
+    );
+    let (status, body) = send_from(
+        loopback(state, true),
+        front("POST", "/api/presence/pending", &csrf),
+        "{}",
+        Some(lookup),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(tm.seen(), ["mpm.presence.pending"]);
 }
 
 /// The client behind `tailscale serve` is tailscaled, which runs as root: a
