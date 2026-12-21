@@ -66,6 +66,7 @@ default-members = [
     "crates/trusty-events",
     "crates/trusty-gworkspace",
     "crates/trusty-installer",
+    "crates/trusty-markdown",
     "crates/trusty-mcp",
     "crates/trusty-memory",
     "crates/trusty-mpm",

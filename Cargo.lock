@@ -12060,6 +12060,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "trusty-markdown"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "csv",
+ "encoding_rs",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "trusty-mcp",
+ "trusty-summarizer",
+]
+
+[[package]]
 name = "trusty-mcp"
 version = "0.2.5"
 dependencies = [

@@ -1,0 +1,123 @@
+//! The CLI interface: `trusty-markdown` with a path or stdin.
+
+mod common;
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use common::{SJIS_CSV, SJIS_TABLE, SURVEY_TEXT, no_worker, survey, worker, write};
+
+const BIN: &str = env!("CARGO_BIN_EXE_trusty-markdown");
+
+fn run(args: &[&str], worker: &Path, stdin: Option<&[u8]>) -> Output {
+    let mut child = Command::new(BIN)
+        .args(args)
+        .arg("--worker")
+        .arg(worker)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    if let Some(bytes) = stdin {
+        input.write_all(bytes).unwrap();
+    }
+    drop(input);
+    child.wait_with_output().unwrap()
+}
+
+fn stdout(o: &Output) -> String {
+    assert!(
+        o.status.success(),
+        "exit {:?}: {}",
+        o.status,
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+#[test]
+fn path_input_converts_csv_text_and_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = no_worker(dir.path());
+    let csv = write(dir.path(), "a.csv", SJIS_CSV);
+    assert_eq!(stdout(&run(&[csv.to_str().unwrap()], &w, None)), SJIS_TABLE);
+    let json = write(dir.path(), "a.json", "{\"k\": \"日本語\"}".as_bytes());
+    assert_eq!(
+        stdout(&run(&[json.to_str().unwrap()], &w, None)),
+        "{\"k\": \"日本語\"}\n"
+    );
+}
+
+#[test]
+fn stdin_input_is_sniffed_or_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = no_worker(dir.path());
+    assert_eq!(stdout(&run(&[], &w, Some(b"[1, 2]"))), "[1, 2]\n");
+    assert_eq!(
+        stdout(&run(&["-", "--format", "csv"], &w, Some(SJIS_CSV))),
+        SJIS_TABLE
+    );
+}
+
+#[test]
+fn failures_exit_1_with_a_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = no_worker(dir.path());
+    let cases = [
+        (survey("pdf"), "worker_missing"),
+        (write(dir.path(), "x.doc", b"old"), "unsupported_format"),
+        // No URL input: a URL is only a file name that does not exist.
+        (dir.path().join("https:/example.com/a.pdf"), "io"),
+    ];
+    for (path, kind) in cases {
+        let o = run(&[path.to_str().unwrap()], &w, None);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{}: {err}", path.display());
+        assert!(
+            err.starts_with(&format!("trusty-markdown: error: {kind}: ")),
+            "{err}"
+        );
+        assert!(o.stdout.is_empty());
+    }
+    let o = run(&["--format", "nope", "x"], &w, None);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn xlsx_in_this_build_is_refused_or_converted() {
+    let dir = tempfile::tempdir().unwrap();
+    let o = run(
+        &[survey("xlsx").to_str().unwrap()],
+        &no_worker(dir.path()),
+        None,
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    let worker_converts = trusty_summarizer::worker::WORKER_FORMATS.contains(&"xlsx");
+    let want = if worker_converts {
+        "worker_missing"
+    } else {
+        "unsupported_format"
+    };
+    assert!(err.contains(want), "{err}");
+}
+
+#[test]
+fn worker_formats_convert_from_path_and_stdin() {
+    let Some(w) = worker() else { return };
+    for ext in ["pdf", "docx", "pptx", "html"] {
+        let md = stdout(&run(&[survey(ext).to_str().unwrap()], &w, None));
+        for want in SURVEY_TEXT {
+            assert!(md.contains(want), "{ext}: {want:?} missing from {md:?}");
+        }
+    }
+    // Office ZIPs and PDFs are sniffed on stdin.
+    for ext in ["pdf", "docx", "pptx"] {
+        let bytes = std::fs::read(survey(ext)).unwrap();
+        let md = stdout(&run(&[], &w, Some(&bytes)));
+        assert!(md.contains(SURVEY_TEXT[0]), "stdin {ext}: {md:?}");
+    }
+}
