@@ -244,3 +244,20 @@ fn status_counts_live_and_superseded_sessions_13910() {
     assert_eq!(session_counts_line(&rows), "sessions: 2 live, 1 superseded");
     assert_eq!(session_counts_line(&[]), "sessions: 0 live, 0 superseded");
 }
+
+/// #13910 (critic LOW): a row already Stopped that was never superseded is
+/// not counted as superseded, nor as live.
+#[test]
+fn a_stopped_row_never_superseded_is_not_counted_superseded_13910() {
+    let stopped: crate::types::SessionRow = serde_json::from_value(serde_json::json!({
+        "id": "00000000-0000-0000-0000-000000000000",
+        "workdir": "/w",
+        "status": "Stopped",
+        "superseded": false,
+    }))
+    .expect("a GET /sessions row deserializes");
+    assert_eq!(
+        session_counts_line(&[stopped]),
+        "sessions: 0 live, 0 superseded"
+    );
+}

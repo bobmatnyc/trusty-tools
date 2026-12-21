@@ -126,3 +126,98 @@ async fn a_newer_session_from_the_same_claude_supersedes_the_older_13910() {
         assert!(!superseded(&state, live), "{live:?}");
     }
 }
+
+/// Each record's id, status and superseded flag, sorted by id.
+fn snapshot(state: &DaemonState) -> Vec<(String, Value, bool)> {
+    let mut rows: Vec<_> = state
+        .list_sessions()
+        .into_iter()
+        .map(|s| {
+            let wire = serde_json::to_value(&s).expect("serializes");
+            let flag = wire
+                .get("superseded")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            (s.id.0.to_string(), wire["status"].clone(), flag)
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
+/// #13910 failure path (a): a new id announced with no bound `claude` (HTTP)
+/// supersedes nothing; every earlier record is left exactly as it was.
+#[tokio::test]
+async fn an_unbound_session_start_supersedes_nothing_13910() {
+    let (state, _root) = hermetic();
+    let older = announce(&state, CLAUDE).await;
+    let before = snapshot(&state);
+
+    let unbound = SessionId::new();
+    ingest_hook(&state, session_start(unbound, json!({})))
+        .await
+        .expect("ingested");
+    assert_eq!(state.session_claudes().get(unbound), None);
+
+    let after: Vec<_> = snapshot(&state)
+        .into_iter()
+        .filter(|(id, _, _)| *id != unbound.0.to_string())
+        .collect();
+    assert_eq!(after, before, "no earlier record changed");
+    assert_eq!(wire(&state, older)["status"], json!("Active"));
+}
+
+/// #13910 failure path (b): a socket `SessionStart` whose `claude` bind
+/// fails leaves the new id unbound, and no record is superseded.
+#[tokio::test]
+async fn a_failed_claude_bind_supersedes_nothing_13910() {
+    let (state, _root) = hermetic();
+    let older = announce(&state, CLAUDE).await;
+    let before = snapshot(&state);
+
+    let failed = SessionId::new();
+    let bind = |_held: Arc<DaemonState>, _session: SessionId, _peer: RepairPeer| async move {
+        Err::<(), String>("the process walk failed".to_string())
+    };
+    ingest_hook_from_socket_with(&state, session_start(failed, json!({})), None, bind)
+        .await
+        .expect("a failed bind still ingests the SessionStart");
+    assert_eq!(state.session_claudes().get(failed), None);
+
+    let after: Vec<_> = snapshot(&state)
+        .into_iter()
+        .filter(|(id, _, _)| *id != failed.0.to_string())
+        .collect();
+    assert_eq!(after, before, "no earlier record changed");
+    assert!(!superseded(&state, older));
+}
+
+/// #13910 failure path (c): with the session-claude registry sealed (a
+/// corrupt file), a `SessionStart` neither panics nor supersedes anything,
+/// even when its bind is attempted against the same `claude`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sealed_registry_supersedes_nothing_13910() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let paths = FrameworkPaths::under(dir.path());
+    let file = DaemonState::with_paths(&paths)
+        .framework_root()
+        .join(crate::daemon::state::session_claudes::SESSION_CLAUDES_FILE);
+    std::fs::create_dir_all(file.parent().expect("a parent")).expect("framework root");
+    std::fs::write(&file, b"{\"version\":1,\"sessions\":").expect("corrupt registry");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("0600");
+    let state = Arc::new(DaemonState::with_paths(&paths));
+    assert!(
+        state.session_claudes().sealed().is_some(),
+        "the registry is sealed"
+    );
+
+    let first = announce(&state, CLAUDE).await;
+    let second = announce(&state, CLAUDE).await;
+    assert_eq!(state.supersede_prior_sessions(second), 0);
+    for id in [first, second] {
+        assert_eq!(wire(&state, id)["status"], json!("Active"), "{id:?}");
+        assert!(!superseded(&state, id), "{id:?}");
+    }
+}
