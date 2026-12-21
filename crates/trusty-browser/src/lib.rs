@@ -80,6 +80,8 @@ pub mod proof;
 pub mod pyjson;
 pub mod refusal;
 pub mod registry;
+// #13767: `serve` rotates its own launchd stderr log.
+pub mod stderr_rotation;
 pub mod vault;
 pub mod wire;
 
