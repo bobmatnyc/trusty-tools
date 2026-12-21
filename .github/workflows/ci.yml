@@ -371,6 +371,10 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_drift_mem_search_isolation.py'
           python3 -I scripts/test_drift_test_mem_search.py
 
+      # #14013: the voice-test problem reporter; fake MCP server, temp store, no build.
+      - name: Voice-test reporter tests (#14013)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_voice_test_report.py'
+
       - name: Sandbox install-paths selftest (#11821)
         run: bash scripts/sandbox_install_paths_selftest.sh
 
