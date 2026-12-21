@@ -633,19 +633,22 @@ jobs:
             # arm64 gnu asset stays the bundled-ORT build, as for trusty-memory.
             # #12470: the archive carries the PDF/Office converter worker
             # `trusty-summarizer-convert` beside the CLI. Its workspace,
-            # workers/summarizer-convert, pins Rust 1.98.1 (above the 1.94
-            # MSRV), so both binaries build there. Both package names equal
-            # their binary names.
+            # workers/summarizer-convert, pins Rust 1.98.1, so both binaries
+            # build there. Both package names equal their binary names.
+            # #13966: the worker links trusty-summarizer with default features
+            # off; its `summarizer-backends` feature gives the CLI its default
+            # fastembed and ureq backends back. The AL2023 legs build with
+            # AL2023_FEATURES alone, so it names summarizer-backends too.
             CARGO_PKG="trusty-summarizer"
             BINARIES="trusty-summarizer trusty-summarizer-convert"
             CARGO_DIR="workers/summarizer-convert"
             SKIP_UI_BUILD="false"
-            CARGO_FEATURES=""
+            CARGO_FEATURES="trusty-summarizer-convert/summarizer-backends"
             NO_DEFAULT_FEATURES="false"
             NATIVE_LINUX_LINK="true"
             AL2023_VARIANT="true"
             AL2023_NO_DEFAULT="false"
-            AL2023_FEATURES="trusty-summarizer/load-dynamic"
+            AL2023_FEATURES="trusty-summarizer-convert/summarizer-backends,trusty-summarizer/load-dynamic"
             AARCH64_GNU_LOAD_DYNAMIC="false"
 
           elif [[ "$CRATE" == "trusty-browser" ]]; then
@@ -1648,7 +1651,7 @@ jobs:
           # The exact --features flag varies by crate:
           #   trusty-search:  --no-default-features --features load-dynamic
           #   trusty-memory:  --features load-dynamic (#13712, additive)
-          #   trusty-summarizer: --features trusty-summarizer/load-dynamic (#13712)
+          #   trusty-summarizer: --features trusty-summarizer-convert/summarizer-backends,trusty-summarizer/load-dynamic (#13712, #13966)
           #   (trusty-analyze's AL2023 build uses default features, no ORT, no note)
           # matrix.cargo_features holds the correct value for this matrix entry.
           LOAD_DYNAMIC_BUILD_FEATURES="${{ matrix.cargo_features }}"

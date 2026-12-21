@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 pub const PROTOCOL: u32 = 1;
 
 /// The Xberg release this build links in its worker: `1.3.10`
-/// (`workers/summarizer-convert`, rustc 1.98). The `xberg14` feature names a
+/// (`workers/summarizer-convert`, MSRV 1.94). The `xberg14` feature names a
 /// former Xberg 1.4 build this repository does not carry. See the README,
 /// "Build".
 #[cfg(not(feature = "xberg14"))]

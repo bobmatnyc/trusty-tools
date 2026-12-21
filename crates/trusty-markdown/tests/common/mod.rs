@@ -1,7 +1,8 @@
 //! Shared helpers for the three interface tests.
 //!
-//! The converter worker is a separate build (`workers/summarizer-convert`,
-//! Rust 1.98) that this workspace does not compile. The tests that need it
+//! The converter worker is a separate workspace (`workers/summarizer-convert`,
+//! pinned to 1.98.1, MSRV 1.94, published) that this workspace does not
+//! compile. The tests that need it
 //! are compiled only with `--features worker-tests` and then require
 //! `TRUSTY_SUMMARIZER_CONVERT` to name a built worker: they fail without
 //! one, so none of them ever passes without running (#13950 review). Every

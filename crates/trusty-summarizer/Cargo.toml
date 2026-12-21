@@ -10,9 +10,10 @@ description = "Fast, low-inference file summarizer and classifier with line-rang
 # #12262: publishable, like every other crate `tctl` installs; the prebuilt
 # archive comes from release.yml. #12470: the converter worker that links
 # Xberg lives in `workers/summarizer-convert`, its own workspace (README,
-# "Build"), and is not published but ships in the archive beside the CLI. A
-# `cargo install` of this crate yields the CLI alone, so `tctl` refuses that
-# result as an install or upgrade of trusty-summarizer.
+# "Build"), and ships in the archive beside the CLI. #13966: it is also
+# published as `trusty-summarizer-convert`. A `cargo install` of this crate
+# yields the CLI alone, so `tctl` refuses that result as an install or
+# upgrade of trusty-summarizer.
 
 [lib]
 path = "src/lib.rs"

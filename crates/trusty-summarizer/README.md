@@ -536,15 +536,18 @@ the worker.
 The library and CLI are `crates/trusty-summarizer`, a member of the
 trusty-tools workspace (MSRV 1.94). The converter worker is
 `workers/summarizer-convert`, its own Cargo workspace with its own
-`Cargo.lock` and `rust-toolchain.toml` (rustc 1.98.1), because Xberg
-1.3.10 needs Rust 1.98. The root `[workspace] exclude` keeps it out of the
-workspace; `scripts/check_worker_dir_excluded.sh` guards that. The worker
-depends on the library by path, for the wire format.
+`Cargo.lock` and `rust-toolchain.toml` (rustc 1.98.1, the toolchain CI and
+the release build use). Its minimum is Rust 1.94, the same as the library's
+(#13966; its README, "Toolchain"). The root `[workspace] exclude` keeps it
+out of the workspace; `scripts/check_worker_dir_excluded.sh` guards that.
+The worker depends on the library with default features off, by path and
+`version = "0.3"`, for the wire format, and is published to crates.io as
+`trusty-summarizer-convert`.
 
 | Part | Toolchain | Manifest and lockfile |
 |---|---|---|
 | Library and CLI | workspace toolchain (MSRV 1.94) | `crates/trusty-summarizer/Cargo.toml`, root `Cargo.lock` |
-| Converter worker | rustc 1.98.1 | `workers/summarizer-convert/Cargo.toml`, `workers/summarizer-convert/Cargo.lock` |
+| Converter worker | rustc 1.98.1 pin (MSRV 1.94) | `workers/summarizer-convert/Cargo.toml`, `workers/summarizer-convert/Cargo.lock` |
 
 Library and CLI, from the repository root:
 
@@ -567,10 +570,12 @@ cargo test --locked --manifest-path workers/summarizer-convert/Cargo.toml --no-f
 
 The release archive must carry both binaries side by side, so a release
 install converts PDF and Office files with no further step (`workers/summarizer-convert/tests/release_layout.rs` pins that layout).
-From source, install both binaries into one directory, so the CLI finds the
-worker beside itself:
+From crates.io or from source, install both binaries into one directory,
+so the CLI finds the worker beside itself:
 
 ```sh
+cargo install --locked trusty-summarizer trusty-summarizer-convert
+# or, from a checkout:
 cargo install --locked --path crates/trusty-summarizer
 cargo install --locked --path workers/summarizer-convert
 ```
