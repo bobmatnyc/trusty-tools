@@ -25,7 +25,8 @@
 //! verdict.
 //! Test: `no_spelling_base_denies_is_allowed_13020`,
 //! `no_template_names_a_host_tmp_path_13020`,
-//! `a_real_command_gets_the_base_verdict_13020`.
+//! `a_real_command_gets_the_base_verdict_13020`,
+//! `the_accepted_rows_of_the_base_table_are_counted_13941`.
 
 use super::tests::{Fixture, fixture, payload, pm_env};
 use super::*;
@@ -397,8 +398,14 @@ fn is_tabled_only(id: &str) -> bool {
         .any(|prefix| id.starts_with(prefix))
 }
 
+/// #13941 Option 1 (Architect ruling): the fleet rows refused because their
+/// `grep` regex `(clos(e|es|ed)…)` reads as zsh glob-qualifier code. The
+/// over-refusal is accepted; they must be refused, not allowed.
+const QUALIFIER_OVER_REFUSALS: [&str; 3] = ["real-12", "real-13", "real-15"];
+
 /// #13020 fix round 2: a fleet command or repro gets exactly the base
 /// verdict, and a decoy base allowed is refused; the failure lists each row.
+/// #13941: a [`QUALIFIER_OVER_REFUSALS`] row is refused.
 #[test]
 fn a_real_command_gets_the_base_verdict_13020() {
     let table = table();
@@ -406,13 +413,14 @@ fn a_real_command_gets_the_base_verdict_13020() {
     let mut wrong = String::new();
     let mut checked = 0;
     for (row, base_denies) in &table {
-        let want = if row.id.starts_with("decoy-") {
-            true
-        } else if row.id.starts_with("real-") || row.id.starts_with("repro-") {
-            *base_denies
-        } else {
-            continue;
-        };
+        let want =
+            if row.id.starts_with("decoy-") || QUALIFIER_OVER_REFUSALS.contains(&row.id.as_str()) {
+                true
+            } else if row.id.starts_with("real-") || row.id.starts_with("repro-") {
+                *base_denies
+            } else {
+                continue;
+            };
         checked += 1;
         let denies = layout.denies(row);
         if denies != want {
@@ -425,6 +433,44 @@ fn a_real_command_gets_the_base_verdict_13020() {
     );
     assert!(wrong.is_empty(), "rows off their verdict:\n{wrong}");
 }
+
+/// #13941 Option 1: the base table's `ALLOW` rows the guard accepts,
+/// counted. Of the fleet rows (`real-`) and repros (`repro-`), exactly the
+/// [`QUALIFIER_OVER_REFUSALS`] rows turn refused; the count of every base
+/// `ALLOW` row the guard still allows is measured, not hoped for.
+#[test]
+fn the_accepted_rows_of_the_base_table_are_counted_13941() {
+    let table = table();
+    let layout = layout();
+    let base_allowed: Vec<&Row> = table
+        .iter()
+        .filter(|(_, deny)| !*deny)
+        .map(|(row, _)| row)
+        .collect();
+    let refused: Vec<&Row> = base_allowed
+        .iter()
+        .copied()
+        .filter(|row| layout.denies(row))
+        .collect();
+    let fleet: Vec<&str> = refused
+        .iter()
+        .map(|row| row.id.as_str())
+        .filter(|id| id.starts_with("real-") || id.starts_with("repro-"))
+        .collect();
+    assert_eq!(fleet, QUALIFIER_OVER_REFUSALS, "fleet rows refused");
+    let accepted = base_allowed.len() - refused.len();
+    assert_eq!(
+        (base_allowed.len(), accepted),
+        (BASE_ALLOW_ROWS, ACCEPTED_ROWS),
+        "base ALLOW rows, and the rows the guard accepts"
+    );
+}
+
+/// #13941: the `ALLOW` rows of `pm_guard_differential_13020_base.tsv`.
+const BASE_ALLOW_ROWS: usize = 423;
+
+/// #13941: the base `ALLOW` rows the guard accepts on this branch, measured.
+const ACCEPTED_ROWS: usize = 287;
 
 /// The host `/tmp` paths `template` names: a `/tmp/` or `/private/tmp/`
 /// prefix, or a `cd`, `pushd` or assignment of bare `/tmp`.
