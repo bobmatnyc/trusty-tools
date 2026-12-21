@@ -53,8 +53,10 @@ serde_json = { workspace = true }
 # poll interval; `rt` backs `spawn_blocking` for the single-flight start lock.
 tokio = { workspace = true, features = ["io-std", "io-util", "time", "rt", "macros"] }
 # `daemon_bridge`'s health probe. Inherited from the workspace so this crate
-# links the same rustls TLS stack as the rest of trusty-*.
-reqwest = { workspace = true }
+# links the same rustls TLS stack as the rest of trusty-*. #13964: OPTIONAL,
+# behind the default-on `daemon-bridge` feature, so a wire-only consumer
+# (trusty-markdown) links no HTTP client.
+reqwest = { workspace = true, optional = true }
 # `daemon_bridge` spawns the daemon with `home_dir()` as its working directory,
 # so a relative path in the child never resolves against a caller's cwd.
 dirs = { workspace = true }
@@ -77,7 +79,15 @@ thiserror = { workspace = true, optional = true }
 libc = { workspace = true }
 
 [features]
-default = []
+# #13964: `daemon-bridge` stays on by default, so every consumer that names
+# this crate with default features keeps `ensure_daemon_up` and
+# `ensure_daemon_up_single_flight` unchanged.
+default = ["daemon-bridge"]
+# #13964: compiles `daemon_bridge` and `single_flight` (the daemon startup
+# guard and its HTTP health probe), which are this crate's only `reqwest`
+# users. A consumer that links the crate only for the JSON-RPC wire types
+# sets `default-features = false` and pays for no HTTP client.
+daemon-bridge = ["dep:reqwest"]
 # #6316: compiles `daemon_bridge_json_rpc`, the shared stdio<->UDS JSON-RPC
 # forwarder trusty-memory / trusty-analyze / trusty-search re-point onto. Off by
 # default because it is what pulls `trusty-common` into the graph; a consumer

@@ -31,11 +31,15 @@ thiserror.workspace = true
 # The `mcp` subcommand's stdio loop; `rt-multi-thread` runs each conversion
 # on a blocking thread.
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
-# JSON-RPC envelopes and the stdio dispatch loop.
-trusty-mcp.workspace = true
+# JSON-RPC envelopes and the stdio dispatch loop. #13964: no default
+# features, so the daemon-bridge HTTP client (reqwest) stays out; a path
+# dependency, because a `workspace = true` entry cannot turn defaults off.
+trusty-mcp = { path = "../trusty-mcp", default-features = false }
 # The converter worker host (`WorkerConverter`) and its wire format. The
 # worker that links Xberg is a separate process; this crate never links it.
-trusty-summarizer = { path = "../trusty-summarizer" }
+# #13964: no default features, so neither fastembed (ONNX Runtime) nor ureq
+# is linked; conversion needs neither.
+trusty-summarizer = { path = "../trusty-summarizer", default-features = false }
 
 [features]
 # #13950 review: compiles the tests that drive the real converter worker
