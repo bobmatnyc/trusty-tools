@@ -423,6 +423,68 @@ fn the_canary_refuses_a_root_that_overlaps_a_live_store() {
     assert_eq!(tree(&w.root.join("local")), before, "the live stores");
 }
 
+/// The canary run with `env` is refused for overlapping the live `name`,
+/// and no child started.
+fn refused_overlap(w: &World, env: &[(&str, &Path)], name: &str) {
+    let out = w.canary_with(env);
+    let line = format!("canary: not run: --canary-root overlaps the live {name}\n");
+    assert_eq!((out.stdout, out.code), (line, 1), "{env:?}");
+    assert_eq!(w.calls(), "", "no child was started");
+}
+
+/// #13850: a live store path with `..` is compared after the script's
+/// reading (`..` first) and the system's (symlinks first); a relative value
+/// counts from the checkout.
+#[test]
+fn the_canary_refuses_a_live_store_path_that_climbs_into_the_root() {
+    let w = World::new();
+    let base = w.root.parent().expect("parent");
+    // `fwd/..` is the canary's parent to the system, the checkout's to the script.
+    std::os::unix::fs::symlink(w.canary.join("local"), base.join("fwd")).expect("link");
+    std::os::unix::fs::symlink(w.root.join("local"), base.join("back")).expect("link");
+    let dash = "dashboard store";
+    for dots in [
+        "gone/../canary/local/owner-queue",
+        "co/../canary/local/owner-queue",
+        "back/../canary/local/x",
+        "fwd/../x",
+    ] {
+        refused_overlap(&w, &[("DASHBOARD_ROOT", &base.join(dots))], dash);
+    }
+    refused_overlap(&w, &[("DATG_STATE_DIR", Path::new("../canary/x"))], "IL store");
+    let up = Path::new("../canary/local/ilio");
+    refused_overlap(&w, &[("ILIO_DIR", up)], "ilio directory");
+}
+
+/// #13850: a live store whose real path cannot be found may be the root.
+#[test]
+fn the_canary_refuses_a_live_store_it_cannot_resolve() {
+    let w = World::new();
+    let link = w.root.parent().expect("parent").join("dangling");
+    std::os::unix::fs::symlink(w.root.join("gone"), &link).expect("link");
+    refused_overlap(&w, &[("DASHBOARD_ROOT", &link)], "dashboard store");
+    refused_overlap(&w, &[("DASHBOARD_ROOT", &link.join("x"))], "dashboard store");
+}
+
+/// #13850: a checkout store linked out of the checkout and into the root.
+#[test]
+fn the_canary_refuses_a_checkout_store_linked_into_the_root() {
+    let elsewhere = tempfile::tempdir().expect("tmp");
+    for (rel, name) in [
+        ("local/il", "IL store"),
+        ("local/cache", "tasks database"),
+        ("local/ilio", "ilio directory"),
+        ("local/owner-queue", "dashboard store"),
+    ] {
+        let w = World::new();
+        let at = w.root.join(rel);
+        let _ = std::fs::remove_dir(&at);
+        std::os::unix::fs::symlink(&w.canary, &at).expect("link");
+        // The env-named dashboard store is elsewhere; the checkout's is linked.
+        refused_overlap(&w, &[("DASHBOARD_ROOT", elsewhere.path())], name);
+    }
+}
+
 #[test]
 fn the_canary_children_get_a_confined_environment() {
     let w = World::new();

@@ -149,13 +149,20 @@ fn writers(canary: &Cx<'_>) -> Vec<(&'static str, PathBuf)> {
 }
 
 /// #13850: the live stores of `cx`, as the other checks and the live
-/// writers find them; a relative variable counts from the checkout.
+/// writers find them; a relative variable counts from the checkout. The
+/// checkout's own stores are listed apart: a symlink may lead them out of it.
+/// Test: `the_canary_refuses_a_checkout_store_linked_into_the_root`.
 fn live(cx: &Cx<'_>) -> Vec<(&'static str, PathBuf)> {
     let checkout = cx.o.checkout;
+    let local = checkout.join("local");
     let mut all = vec![
         ("Architect checkout", checkout.to_path_buf()),
         ("dashboard store", cx.dash_root.clone()),
         ("inbox", cx.inbox.clone()),
+        ("IL store", cx.il.clone()),
+        ("tasks database", cx.tasks_db.clone()),
+        ("ilio directory", local.join("ilio")),
+        ("dashboard store", local.join("owner-queue")),
     ];
     for (var, name) in [
         ("DATG_STATE_DIR", "IL store"),
@@ -169,10 +176,62 @@ fn live(cx: &Cx<'_>) -> Vec<(&'static str, PathBuf)> {
     all
 }
 
-/// True when one of the resolved paths lies inside the other.
-fn overlaps(root: &Path, live: &Path) -> bool {
-    let live = real(live).unwrap_or_else(|| live.to_path_buf());
-    root.starts_with(&live) || live.starts_with(root)
+/// `path` with `.` dropped and each `..` taking out the name before it, as
+/// the script reads it; no symlink is followed.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                out.pop();
+            }
+            // `..` at the root stays at the root; a leading relative one stays.
+            Component::ParentDir if out.has_root() => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `path` as the system reads it: the longest leading part that exists,
+/// symlinks resolved, then the rest by [`lexical`]. `None` when a part that
+/// exists does not resolve (a link to nowhere, no access) or none exists.
+fn system(path: &Path) -> Option<PathBuf> {
+    let parts: Vec<Component> = path.components().collect();
+    for n in (1..=parts.len()).rev() {
+        let head: PathBuf = parts[..n].iter().collect();
+        match head.canonicalize() {
+            Ok(found) => {
+                let rest: PathBuf = parts[n..].iter().collect();
+                return Some(lexical(&found.join(rest)));
+            }
+            Err(_) if head.symlink_metadata().is_ok() => return None,
+            Err(_) => {}
+        }
+    }
+    None
+}
+
+/// Why: a root that overlaps a live store lets the canary write real
+/// records, and the script and the system read `..` after a symlink apart.
+/// What: true when one of `roots` and one form of `live` (by [`lexical`], its
+/// [`real`] path, its [`system`] path) lie one inside the other; a form that
+/// cannot be found counts as an overlap.
+/// Test: `the_canary_refuses_a_live_store_path_that_climbs_into_the_root`,
+/// `the_canary_refuses_a_live_store_it_cannot_resolve`.
+fn overlaps(roots: &[PathBuf], live: &Path) -> bool {
+    let plain = lexical(live);
+    let forms = [real(&plain), system(live)];
+    // #13850: fail closed: a store whose real path is unknown may be the root.
+    let Some(forms) = forms.into_iter().collect::<Option<Vec<_>>>() else {
+        return true;
+    };
+    std::iter::once(plain)
+        .chain(forms)
+        .any(|l| roots.iter().any(|r| r.starts_with(&l) || l.starts_with(r)))
 }
 
 /// Why: the canary creates and deletes records, so the directory it may
@@ -183,16 +242,21 @@ fn overlaps(root: &Path, live: &Path) -> bool {
 /// Test: `the_canary_writes_nothing_without_a_named_root`,
 /// `the_canary_refuses_a_root_that_overlaps_a_live_store`,
 /// `the_canary_refuses_a_store_outside_the_named_root`,
-/// `the_canary_refuses_each_side_file_outside_the_named_root`.
+/// `the_canary_refuses_each_side_file_outside_the_named_root`,
+/// `the_canary_refuses_a_live_store_it_cannot_resolve`.
 pub(super) fn named_root(cx: &Cx<'_>) -> Result<PathBuf, String> {
-    let Some(root) = &cx.canary_root else {
+    let Some(named) = &cx.canary_root else {
         return Err("canary: not run: no --canary-root names the stores it may write".to_owned());
     };
-    let Ok(root) = root.canonicalize() else {
+    let Ok(root) = named.canonicalize() else {
         return Err("canary: not run: the --canary-root directory does not exist".to_owned());
     };
-    // #13850: the live stores are never the canary's.
-    if let Some((name, _)) = live(cx).into_iter().find(|(_, p)| overlaps(&root, p)) {
+    // #13850: the live stores are never the canary's, by either reading.
+    let roots = [
+        root.clone(),
+        lexical(&std::path::absolute(named).unwrap_or_else(|_| named.clone())),
+    ];
+    if let Some((name, _)) = live(cx).into_iter().find(|(_, p)| overlaps(&roots, p)) {
         return Err(format!(
             "canary: not run: --canary-root overlaps the live {name}"
         ));
