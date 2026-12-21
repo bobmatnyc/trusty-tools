@@ -11,19 +11,20 @@
 //! binds no `HOME`, is read by the #8879 reader; [`source_clears`] clears the
 //! mark when no write in the command can name that file and its body holds no
 //! directory change, handler, alias, source, `eval`, `exec`, computed command
-//! word or qualifier text. Every read error keeps the mark. No name is trusted
-//! without its body being read, a venv `activate` file included.
-//! Residual: the file can change between this read and the run; a mark does
-//! not reach a literal relative write in a command that also runs a program
-//! under a wrapper directory the guard reads in full (`env -C DIR`), which
-//! keeps the #12419 placement.
+//! word, function definition or qualifier text. Every read error keeps the
+//! mark. No name is trusted without its body being read, a venv `activate`
+//! file included.
+//! Residual: the file can change between this read and the run. A wrapper
+//! directory the guard reads in full (`env -C DIR`) keeps the #12419
+//! placement for its own program's writes only (#13972 fix round).
 //! Test: `pm_guard_trust_anchor_unseen_dir_tests.rs`.
 
 use std::path::{Component, Path};
 
-use super::super::{Assigned, is_shell_name, line_words, qualifier};
+use super::super::{Assigned, is_shell_name, qualifier};
 use super::{COMMAND_STARTERS, PRECOMMANDS, ends_a_command};
-use crate::commands::pm_guard_bash::{AnchorWrite, split_heredoc_bodies};
+use crate::commands::pm_guard_bash::shell_lex::QuoteScan;
+use crate::commands::pm_guard_bash::{AnchorWrite, split_heredoc_bodies, tokenize};
 use crate::commands::pm_guard_secret_script_read::{Body, read_script};
 use crate::commands::pm_guard_trust_anchor_paths::{Placed, dequote, has_shell_pattern, place};
 
@@ -168,39 +169,162 @@ fn may_write(write: &AnchorWrite, names: &[String]) -> bool {
 
 /// Whether a sourced `body` leaves the shell's directory as it was.
 ///
-/// What: `false` for qualifier text; for a word that, quotes and backslashes
-/// dropped and cut at blanks and shell punctuation, is one of
-/// [`UNSEEN_WORDS`]; and for a command word that is computed or a path (`$c`,
-/// a backquote, `~/x`, `/x`, `./x`, `..`), which a variable or zsh `AUTO_CD`
-/// can turn into a `cd`. Reading too much only keeps the mark.
-/// Test: `a_sourced_body_with_unseen_code_is_unseen_code_13972`.
+/// What: `false` for qualifier text; for a backslash or a here-document
+/// anywhere; for a line whose quotes do not close or that the lexer cannot
+/// read; and for a line [`Lines::clear`] refuses. Reading too much only
+/// keeps the mark.
+/// #13972 fix round: `c\`, newline, `d` is `cd` once the shell joins the
+/// lines, and the lexer drops a backslash, so any backslash fails closed. A
+/// here-document body would be read as commands, which can open a `case`
+/// the shell never runs.
+/// Test: `a_sourced_body_with_unseen_code_is_unseen_code_13972`,
+/// `a_split_cd_in_a_sourced_body_is_unseen_code_13972`.
 fn body_is_clear(body: &str) -> bool {
-    !qualifier::runs_qualifier_code(body)
-        && body.lines().all(|line| line_is_clear(&line_words(line)))
+    if qualifier::runs_qualifier_code(body) || body.contains('\\') || body.contains("<<") {
+        return false;
+    }
+    let mut lines = Lines::default();
+    body.lines().all(|line| lines.clear(line))
 }
 
-/// [`body_is_clear`] for one line's `words`.
-fn line_is_clear(words: &[String]) -> bool {
-    let cut = |c: char| c.is_whitespace() || ";&|(){}[]=<>,`".contains(c);
-    let mut command = true;
-    for raw in words {
-        let word: String = raw
-            .chars()
-            .filter(|c| !matches!(c, '\'' | '"' | '\\'))
-            .collect();
-        if word.split(cut).any(|part| UNSEEN_WORDS.contains(&part)) {
+/// Where [`Lines`] stands in a `case` block.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Case {
+    /// Reading commands.
+    #[default]
+    Off,
+    /// After `case`: its subject word comes next.
+    Subject,
+    /// After the subject: `in` comes next.
+    In,
+    /// Reading an arm's pattern, up to its unquoted `)` or `esac`.
+    Pattern,
+}
+
+/// The state [`body_is_clear`] carries from one line to the next.
+///
+/// Why: #13972 fix round: a `case` pattern (`*:"$HOME/.cargo/bin":*)` in
+/// rustup's `~/.cargo/env`) stands where a command word stands, and holds a
+/// `$`; only a pattern may.
+#[derive(Default)]
+struct Lines {
+    case: Case,
+    /// The `case` blocks open.
+    open: usize,
+}
+
+impl Lines {
+    /// Whether `line` leaves the shell's directory as it was.
+    ///
+    /// What: `false` for a word that, cut at blanks and shell punctuation,
+    /// is one of [`UNSEEN_WORDS`]; for a function definition (`()`,
+    /// `function`); and for a command word [`literal_command`] refuses. A
+    /// `case` subject and pattern are not command words. `case`, `in`,
+    /// `esac`, `;;` and a pattern's `)` count only unquoted, and `case` or
+    /// `esac` only as the first word of a command; a quoted one is read as
+    /// an ordinary word, which keeps every word after it a command word.
+    /// Test: `a_sourced_body_with_unseen_code_is_unseen_code_13972`,
+    /// `a_split_cd_in_a_sourced_body_is_unseen_code_13972`,
+    /// `the_rustup_env_body_reads_clear_13972`.
+    fn clear(&mut self, line: &str) -> bool {
+        let Some((words, marks)) = words_and_marks(line) else {
             return false;
+        };
+        let cut = |c: char| c.is_whitespace() || ";&|(){}[]=<>,`".contains(c);
+        let (mut command, mut fresh) = (true, true);
+        for (word, mark) in words.iter().zip(&marks) {
+            let (word, plain) = (word.as_str(), word == mark);
+            if word.split(cut).any(|part| UNSEEN_WORDS.contains(&part)) || word.contains("()") {
+                return false;
+            }
+            match self.case {
+                Case::Subject => {
+                    self.case = Case::In;
+                    continue;
+                }
+                Case::In if plain && word == "in" => {
+                    self.case = Case::Pattern;
+                    continue;
+                }
+                Case::In => return false,
+                Case::Pattern if plain && word == "esac" => {
+                    self.open = self.open.saturating_sub(1);
+                    (self.case, command, fresh) = (Case::Off, false, false);
+                    continue;
+                }
+                Case::Pattern => {
+                    // The shell ends the pattern at its first unquoted `)`.
+                    if mark.ends_with(')') && word.matches(')').count() == 1 {
+                        (self.case, command, fresh) = (Case::Off, true, true);
+                    } else if mark.contains(')') {
+                        return false;
+                    }
+                    continue;
+                }
+                Case::Off => {}
+            }
+            if self.open > 0 && plain && matches!(word, ";;" | ";&" | ";|") {
+                self.case = Case::Pattern;
+                continue;
+            }
+            if command && plain && matches!(word, "case" | "esac") {
+                if !fresh || (word == "esac" && self.open == 0) {
+                    return false;
+                }
+                if word == "case" {
+                    (self.open, self.case) = (self.open + 1, Case::Subject);
+                } else {
+                    self.open -= 1;
+                }
+                (command, fresh) = (false, false);
+                continue;
+            }
+            if command && !literal_command(word) {
+                return false;
+            }
+            let assignment = word
+                .split_once('=')
+                .is_some_and(|(name, _)| is_shell_name(name.trim_end_matches('+')));
+            let keeps =
+                assignment || COMMAND_STARTERS.contains(&word) || PRECOMMANDS.contains(&word);
+            // `builtin case` and `x=1 case` run a command named `case`.
+            fresh = ends_a_command(word) && !matches!(word, "builtin" | "time");
+            command = (command && keeps) || ends_a_command(word) || word.ends_with(')');
         }
-        if command && word.starts_with(['$', '`', '~', '/', '.']) {
-            return false;
-        }
-        let assignment = word
-            .split_once('=')
-            .is_some_and(|(name, _)| is_shell_name(name.trim_end_matches('+')));
-        let keeps = assignment
-            || COMMAND_STARTERS.contains(&word.as_str())
-            || PRECOMMANDS.contains(&word.as_str());
-        command = (command && keeps) || ends_a_command(raw) || raw.ends_with(')');
+        true
     }
-    true
+}
+
+/// `line`'s words, unquoted, beside the same words with each quote and each
+/// quoted character read as `\u{1}`: a word is the same in both when no part
+/// of it is quoted. `None` when the quotes do not close, the lexer refuses
+/// either, or the two cut `line` differently.
+fn words_and_marks(line: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let quotes = QuoteScan::new(line);
+    if !quotes.balanced {
+        return None;
+    }
+    let marked: String = line
+        .char_indices()
+        .map(|(at, c)| if quotes.is_unquoted(at) { c } else { '\u{1}' })
+        .collect();
+    let (words, marks) = (tokenize(line).ok()?, tokenize(&marked).ok()?);
+    (words.len() == marks.len()).then_some((words, marks))
+}
+
+/// Whether a command word names one command as written.
+///
+/// What: #13972 fix round: `false` for an expansion (`$`, `$(`, a
+/// backquote), a glob, a brace list, `~`, a path (`/x`, `./x`, `..`), which
+/// a value, a file name or zsh `AUTO_CD` can turn into a `cd`, and for
+/// `function`. A lone `[`, `[[`, `{` or `}` is read as written.
+/// Test: `a_split_cd_in_a_sourced_body_is_unseen_code_13972`.
+fn literal_command(word: &str) -> bool {
+    let bracket = word.contains(['[', ']']) && !matches!(word, "[" | "[[");
+    let brace = word.contains(['{', '}']) && !matches!(word, "{" | "}");
+    !(word.contains(['$', '`', '*', '?', '~'])
+        || word.starts_with(['/', '.'])
+        || bracket
+        || brace
+        || word == "function")
 }

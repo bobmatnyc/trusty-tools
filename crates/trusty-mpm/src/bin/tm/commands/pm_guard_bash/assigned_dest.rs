@@ -519,9 +519,21 @@ fn read_writes(
         return Ok(writes);
     }
     let mut out = Vec::with_capacity(writes.len());
+    // #13972 fix round: the last wrapper directory's slot in `out`, and how
+    // many of its program's writes are still to come; it counts their
+    // readings too.
+    let mut wrapper: Option<(usize, usize)> = None;
     for mut write in writes {
         assigned.read_directory(&mut write);
         let extra = assigned.write_readings(&write)?;
+        if let AnchorWrite::ProgramDir { program, .. } = &write {
+            wrapper = Some((out.len(), *program));
+        } else if let Some((slot, left)) = wrapper.as_mut().filter(|(_, left)| *left > 0) {
+            *left -= 1;
+            if let Some(AnchorWrite::ProgramDir { program, .. }) = out.get_mut(*slot) {
+                *program += extra.len();
+            }
+        }
         out.push(write);
         out.extend(extra);
     }

@@ -83,6 +83,9 @@ pub(crate) enum AnchorWrite {
         dirs: Vec<String>,
         /// The directory has a value that `dirs` leaves out.
         unread: bool,
+        /// #13972 fix round: how many of the writes after this one the
+        /// wrapped program makes; a redirect is the shell's own.
+        program: usize,
     },
     /// An `rm`, `rmdir` or `unlink` operand (#8454): a glob in it deletes
     /// entries of its literal parent.
@@ -178,14 +181,24 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
         .into_iter()
         .map(AnchorWrite::File)
         .collect();
+    let writes = program_writes(segment)?;
     // Read whatever the program is, so a wrapped shell string is placed too.
     if let Ok(argv) = tokenize(&split_heredoc_bodies(segment).0) {
         let dirs = program_dir::program_dirs(&argv).into_iter();
         out.extend(dirs.map(|dir| AnchorWrite::ProgramDir {
             unread: dir.is_none(),
             dirs: dir.into_iter().collect(),
+            // #13972 fix round: the writes this wrapper's directory places.
+            program: writes.len(),
         }));
     }
+    out.extend(writes);
+    Ok(out)
+}
+
+/// The writes the program of ONE segment makes, past any wrapper.
+fn program_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
+    let mut out = Vec::new();
     let Some((argv, at)) = program_argv(segment)? else {
         return Ok(out);
     };

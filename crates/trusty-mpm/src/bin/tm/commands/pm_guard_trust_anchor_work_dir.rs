@@ -22,7 +22,9 @@
 //! #13972: after code the guard does not read ([`AnchorWrite::Unseen`]) a
 //! relative path may start anywhere, so it is judged with no base too, as
 //! after a `cd`; the hook cwd stays a base. A sourced file the guard reads
-//! clear (`unseen_dir.rs`) moves nothing.
+//! clear (`unseen_dir.rs`) moves nothing. Fix round (Architect ruling
+//! 12-21 19:36Z): a wrapper's directory read in full keeps the #12419
+//! placement only for the writes its own program makes.
 //! Residual: a glob delete after a `cd` (`cd DIR && rm *`).
 //! Test: `pm_guard_trust_anchor_work_dir_tests.rs`,
 //! `a_bare_variable_in_an_anchor_working_directory_is_denied_12419`.
@@ -59,6 +61,8 @@ pub(super) struct WorkDirs {
     /// No `cd`, and each value of each wrapper's directory is spelled: a
     /// literal relative path lands in the hook cwd or in one of `spelled`.
     shown: bool,
+    /// #13972: code the guard does not read may have changed directory.
+    unseen: bool,
 }
 
 impl WorkDirs {
@@ -90,7 +94,7 @@ impl WorkDirs {
                     at = targets_placed(targets, &at, &program, cwd, home, false);
                     record(&at);
                 }
-                AnchorWrite::ProgramDir { dirs, unread } => {
+                AnchorWrite::ProgramDir { dirs, unread, .. } => {
                     wrapped = true;
                     program = targets_placed(dirs, &at, &program, cwd, home, true);
                     // One value that is read does not stand for the others.
@@ -116,8 +120,8 @@ impl WorkDirs {
             bases,
             spelled,
             reached,
-            // #13972: a wrapper read in full keeps the #12419 placement.
-            shown: !moved && !unknown && (wrapped || !unseen) && cwd.is_some(),
+            shown: !moved && !unknown && cwd.is_some(),
+            unseen,
         }
     }
 
@@ -279,8 +283,13 @@ fn walk(from: &Path, path: &Path) -> PathBuf {
 
 /// The first of `writes` that `anchors` denies in any directory of `dirs`.
 ///
+/// What: a literal relative write is judged with no base only when the
+/// command's directories are not all shown. #13972 fix round: after unseen
+/// code, only a write the wrapped program makes ([`by_program`]) counts them
+/// shown.
 /// Test: `a_relative_write_after_a_cd_into_a_fenced_tree_is_refused_followup`,
-/// `a_program_directory_keeps_the_hook_directory_judged_followup`.
+/// `a_program_directory_keeps_the_hook_directory_judged_followup`,
+/// `a_wrapper_directory_places_only_its_own_program_after_unseen_code_13972`.
 pub(super) fn judge_writes(
     anchors: &Anchors,
     writes: &[AnchorWrite],
@@ -288,11 +297,13 @@ pub(super) fn judge_writes(
     home: &Path,
 ) -> Option<String> {
     let extra = dirs.extra();
-    writes.iter().find_map(|write| {
+    let programs = by_program(writes);
+    writes.iter().zip(programs).find_map(|(write, program)| {
         let literal = relative_literal(write);
+        let shown = dirs.shown && (program || !dirs.unseen);
         let in_base = dirs
             .bases()
-            .filter(|base| base.is_some() || literal.is_none() || !dirs.shown)
+            .filter(|base| base.is_some() || literal.is_none() || !shown)
             .find_map(|base| anchors.judge(write, base, home));
         if in_base.is_some() || extra.is_empty() {
             return in_base;
@@ -304,6 +315,26 @@ pub(super) fn judge_writes(
             anchors.judge(&write, Some(&base), home)
         })
     })
+}
+
+/// #13972 fix round: for each of `writes`, whether the program a wrapper's
+/// directory runs makes it, as [`AnchorWrite::ProgramDir`] counts them.
+fn by_program(writes: &[AnchorWrite]) -> Vec<bool> {
+    let mut left = 0;
+    writes
+        .iter()
+        .map(|write| match write {
+            AnchorWrite::ProgramDir { program, .. } => {
+                left = *program;
+                false
+            }
+            _ if left > 0 => {
+                left -= 1;
+                true
+            }
+            _ => false,
+        })
+        .collect()
 }
 
 /// The units one step on `path` costs: it is copied, hashed and compared by

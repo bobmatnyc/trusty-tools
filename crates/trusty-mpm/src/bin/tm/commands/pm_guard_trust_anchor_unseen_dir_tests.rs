@@ -93,6 +93,7 @@ fn relative_writes_after_unseen_code_are_refused_13972() {
             "source ./x.sh; echo x > config.toml",
             ". ./x.sh; cp a.txt config.toml",
             ". ./x.sh; cp a.txt .",
+            // Guard rows: these two were already refused on main c55015a839.
             ". ./x.sh; tee ~+/config.toml",
             ". ./x.sh; tee ~-/config.toml",
             "print *(e:'true':); tee config.toml",
@@ -179,6 +180,12 @@ fn a_sourced_body_with_unseen_code_is_unseen_code_13972() {
         "print *(e:'true':)\n",
         "$C /\n",
         "~/sub\n",
+        // #13972 fix round: a function definition, a here-document, a brace
+        // list in command position.
+        "f() { true; }\n",
+        "function f { true; }\n",
+        "cat <<E\nx\nE\n",
+        "{c,}d /\n",
     ] {
         write_home(&fx, "x.env", body.as_bytes());
         let verdict = bash(&fx, ". ~/x.env; tee config.toml");
@@ -232,4 +239,53 @@ fn the_exemption_needs_one_literal_source_and_no_home_binding_13972() {
             ". ~/sub/../.cargo/env; tee config.toml",
         ],
     );
+}
+
+/// #13972 fix round: a command word the scan cannot read as written fails
+/// closed, so a `cd` split by a variable, a substitution or a line
+/// continuation is unseen code. Each body moves `zsh -f` and `sh` into DIR.
+#[test]
+fn a_split_cd_in_a_sourced_body_is_unseen_code_13972() {
+    let fx = fixture();
+    for body in ["x=\nc${x}d /\n", "c$(true)d /\n", "c\\\nd /\n"] {
+        write_home(&fx, "x.env", body.as_bytes());
+        let verdict = bash(&fx, ". ~/x.env; tee config.toml");
+        assert!(verdict.is_some(), "allowed after body {body:?}");
+    }
+}
+
+/// #13972 fix round: rustup's `~/.cargo/env` reads clear: a `$` in a `case`
+/// subject, a pattern or an assigned value is not a command word. Text that
+/// only looks like a `case` keeps every word after it a command word.
+#[test]
+fn the_rustup_env_body_reads_clear_13972() {
+    let fx = fixture();
+    write_home(&fx, "x.env", RUSTUP_ENV.as_bytes());
+    assert_eq!(bash(&fx, ". ~/x.env; tee config.toml"), None);
+    for body in [
+        "'case' x in\nc${x}d '/q)'\n",
+        "case x in\na) ';;'\nc${x}d '/q)'\nesac\n",
+        "x=1 case y in\nc${x}d '/q)'\n",
+    ] {
+        write_home(&fx, "x.env", body.as_bytes());
+        let verdict = bash(&fx, ". ~/x.env; tee config.toml");
+        assert!(verdict.is_some(), "allowed after body {body:?}");
+    }
+}
+
+/// #13972 fix round (Architect ruling 12-21 19:36Z): after unseen code, a
+/// wrapper's directory places only the writes its own program makes; a
+/// literal relative write outside the wrapper is refused.
+#[test]
+fn a_wrapper_directory_places_only_its_own_program_after_unseen_code_13972() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            ". ./x.sh; env -C /x true; tee config.toml",
+            ". ./x.sh; env -C @P true; tee config.toml",
+            ". ./x.sh; env -C @P true > config.toml",
+        ],
+    );
+    all_allowed(&fx, &[". ./x.sh; env -C @P tee config.toml"]);
 }
