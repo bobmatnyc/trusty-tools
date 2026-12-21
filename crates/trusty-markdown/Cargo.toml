@@ -37,7 +37,7 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 # JSON-RPC envelopes and the stdio dispatch loop. #13964: no default
 # features, so the daemon-bridge HTTP client (reqwest) stays out; a path
 # dependency, because a `workspace = true` entry cannot turn defaults off.
-trusty-mcp = { path = "../trusty-mcp", version = "0.2", default-features = false }
+trusty-mcp = { path = "../trusty-mcp", version = "0.2.6", default-features = false }
 # The converter worker host (`WorkerConverter`) and its wire format. The
 # worker that links Xberg is a separate process; this crate never links it.
 # #13964: no default features, so neither fastembed (ONNX Runtime) nor ureq

@@ -21,7 +21,11 @@ name = "trusty-mcp"
 # 0.2.4 -> 0.2.5: additive — `resolve_operator_approval` and the Claude Code
 # approval-state reading in the `config` module (#12707). No public item removed
 # or changed.
-version = "0.2.5"
+# 0.2.5 -> 0.2.6: patch — `reqwest` becomes optional behind the default-on
+# `daemon-bridge` feature (#13964), so a `default-features = false` consumer
+# (trusty-markdown, #13968) links no HTTP client. The 0.2.5 on crates.io still
+# requires reqwest, so the dependent must name 0.2.6. No public item removed.
+version = "0.2.6"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
