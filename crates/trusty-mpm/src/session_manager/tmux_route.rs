@@ -206,6 +206,10 @@ pub(crate) struct LiveSessions {
     /// The default server's `<pid>:<start>` identity, read from one of its
     /// live sessions' panes; `None` when unread (#10700).
     pub(crate) default_server: Option<String>,
+    /// Each listed named server's `<pid>:<start>` identity, read as
+    /// `default_server` is; a server whose identity is unread is absent
+    /// (#13883).
+    pub(crate) named_servers: HashMap<String, String>,
 }
 
 impl LiveSessions {
@@ -269,17 +273,19 @@ impl LiveSet for LiveSessions {
     /// on either side checks nothing. A named
     /// server whose state is unknown is never lost. Otherwise, per the
     /// Architect's ruling on #10101: a record started before the last host
-    /// boot was lost to the reboot; a listed server is lost when it listed no
-    /// session of any kind; a server that was not listed is lost when its
-    /// socket is still on disk (it crashed), and not when the socket is gone
-    /// (it exited cleanly or was killed: a decision, #6194).
+    /// boot was lost to the reboot; a listed server is lost when its identity
+    /// differs from the record's (#13883: replaced on the same socket path)
+    /// or it listed no session of any kind; a server that was not listed is
+    /// lost when its socket is still on disk (it crashed), and not when the
+    /// socket is gone (it exited cleanly or was killed: a decision, #6194).
     /// Test: `the_reaper_never_stops_a_live_pm_on_a_workspace_server`,
     /// `a_vanished_server_with_no_socket_is_a_deliberate_stop`,
     /// `a_vanished_server_whose_socket_refuses_is_lost`,
     /// `a_record_started_before_the_last_boot_is_lost`,
     /// `a_server_listing_only_unmanaged_sessions_is_not_lost`,
     /// `reap_keeps_sessions_lost_to_a_restarted_default_server_auto_resumable`,
-    /// `reap_marks_a_targeted_kill_on_the_same_default_server_deliberate`.
+    /// `reap_marks_a_targeted_kill_on_the_same_default_server_deliberate`,
+    /// `a_named_server_replaced_on_its_socket_leaves_a_live_servers_record_alone_13883`.
     fn server_lost(&self, record: &SessionRecord) -> bool {
         let server = match record_server(record) {
             // #10700: a record read on an earlier default-server instance lost
@@ -303,6 +309,17 @@ impl LiveSet for LiveSessions {
         if in_socket_dir(record, self.socket_dir.as_deref())
             && let Some(names) = self.named.get(&server)
         {
+            // #13883: a server replaced on the same socket path lists under
+            // another identity, so the record lost its own server, as a
+            // default-server record does (#10700); an unread identity checks
+            // nothing.
+            if let (Some(was), Some(now)) = (
+                record.tmux_server.as_deref(),
+                self.named_servers.get(&server),
+            ) && was != now.as_str()
+            {
+                return true;
+            }
             return names.is_empty() && !self.unmanaged_only.contains(&server);
         }
         record
@@ -407,9 +424,11 @@ pub(crate) fn observe_workspace_servers(
 /// with the on-demand settle, so both read one definition of "gone").
 ///
 /// What: [`observe_workspace_servers`] with the default server's identity
-/// (#10700), to tell a session lost with an earlier server from one killed on
-/// this one. `default` is every session the default server listed.
-/// Test: `a_launch_claims_the_name_of_a_session_killed_outside_tm_13708`.
+/// (#10700) and each listed named server's (#13883), to tell a session lost
+/// with an earlier server from one killed on this one. `default` is every
+/// session the default server listed.
+/// Test: `a_launch_claims_the_name_of_a_session_killed_outside_tm_13708`,
+/// `a_named_server_replaced_on_its_socket_leaves_a_live_servers_record_alone_13883`.
 pub(crate) fn observe_for_reap(
     tmux: &dyn ManagedTmuxDriver,
     default: HashSet<String>,
@@ -417,7 +436,34 @@ pub(crate) fn observe_for_reap(
     let identity = default_server_identity(tmux, &default);
     let mut live = observe_workspace_servers(tmux, default);
     live.default_server = identity;
+    let socket_dir = live.socket_dir.clone();
+    for (server, names) in &live.named {
+        let key = socket_dir.as_deref().map(|d| d.join(server));
+        if let Some(identity) = named_server_identity(tmux, server, names, key.as_deref()) {
+            live.named_servers.insert(server.clone(), identity);
+        }
+    }
     live
+}
+
+/// Named server `server`'s identity, read from `names`' panes as
+/// [`default_server_identity`] reads the default server's, within
+/// [`crate::core::tmux_server::PROBE_BUDGET`]; `None` when unread (#13883).
+fn named_server_identity(
+    tmux: &dyn ManagedTmuxDriver,
+    server: &str,
+    names: &HashSet<String>,
+    key: Option<&Path>,
+) -> Option<String> {
+    use crate::core::tmux_server::{PROBE_BUDGET, bounded_call, bounded_probe};
+    let driver = tmux.on_server(server)?;
+    let names = names.clone();
+    let read = move || default_server_identity(driver.as_ref(), &names);
+    match key {
+        Some(key) => bounded_probe(key, PROBE_BUDGET, read),
+        None => bounded_call(PROBE_BUDGET, read),
+    }
+    .flatten()
 }
 
 /// What the tmux-gone check concludes about a record (#13883).
@@ -448,7 +494,8 @@ pub(crate) enum GoneVerdict {
 /// `the_reaper_holds_a_record_whose_server_process_lives_on_another_identity_13883`,
 /// `the_reaper_holds_a_record_with_no_proof_its_server_died_13883`,
 /// `the_reaper_stops_an_identityless_record_from_before_the_boot_13883`,
-/// `a_lost_record_with_no_proof_its_server_died_is_unproven_13883`.
+/// `a_lost_record_with_no_proof_its_server_died_is_unproven_13883`,
+/// `a_named_server_replaced_on_its_socket_leaves_a_live_servers_record_alone_13883`.
 pub(crate) fn gone_verdict(live: &impl LiveSet, record: &SessionRecord) -> GoneVerdict {
     if live.holds(record) {
         return GoneVerdict::Live;
