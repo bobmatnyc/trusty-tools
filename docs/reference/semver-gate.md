@@ -121,7 +121,9 @@ its rustdoc JSON and had no lint that looks at it.
 ### The differ that does compare them
 
 `scripts/check_semver_types.sh` reads the rustdoc JSON `cargo-semver-checks`
-already cached under `target/semver-checks/` and compares the types: every public
+already cached under `<target_directory>/semver-checks/` (the directory `cargo
+metadata` reports; `<repo>/target` unless a config redirects it) and compares the
+types: every public
 fn/method parameter and return, struct and enum-variant fields, `const` and
 `static` types, `type` aliases, and associated consts and types. It builds
 nothing — a cold cache is a `NO VERDICT`, never a pass.
@@ -150,8 +152,16 @@ passed to `--baseline-json` / `--current-json`.
 The cache must also sit where the differ looks. `check_semver.sh` unsets
 `CARGO_TARGET_DIR` and `CARGO_BUILD_TARGET_DIR` for the `cargo-semver-checks`
 subprocess. It cannot unset a `build.target-dir` set in a `.cargo/config.toml`
-above the checkout: cargo then writes the current crate's JSON flat, to
-`<target-dir>/doc/<crate>.json`, and the differ reports `NO VERDICT`.
+above the checkout: the cache then sits under `<target-dir>/semver-checks/`, and
+cargo writes the current crate's JSON flat, to `<target-dir>/doc/<crate>.json`,
+leaving the per-version `local-*` directory without one. The differ finds the
+cache through `cargo metadata`'s `target_directory`, run with the same two
+variables unset, and reads the flat document only when its `crate_version`
+equals the package version; any other version, or a document that does not
+parse, is `NO VERDICT` (#13958). The flat file is shared by every build in that
+target directory, so the version check cannot tell two same-version builds with
+different feature sets apart. Version slugs in the cache paths map every
+character outside `[A-Za-z0-9]` to `_`, so `2.0.0-rc.3` is `2_0_0_rc_3`.
 
 That is a deliberate posture, not an oversight. The differ compares *rendered*
 types, so a lifetime rename or a re-export path shift is a real signature
