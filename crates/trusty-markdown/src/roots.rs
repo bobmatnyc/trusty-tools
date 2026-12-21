@@ -86,6 +86,11 @@ impl Roots {
     /// Opens `requested` (relative paths against the first root) and proves
     /// the handle is a regular file inside a root. Returns the handle's real
     /// path and the handle; read the bytes from this handle only.
+    ///
+    /// #13950 delta review: the path is canonicalized and checked against the
+    /// roots first, so a path outside them is refused without being opened;
+    /// the handle is checked again after the open.
+    /// Test: `outside_path_is_refused_without_opening`
     pub fn open(&self, requested: &str) -> Result<(PathBuf, File), Refusal> {
         let path = Path::new(requested);
         let joined = if path.is_absolute() {
@@ -93,8 +98,16 @@ impl Roots {
         } else {
             self.roots[0].join(path)
         };
-        let file = open_nonblocking(&joined)
+        let named = joined
+            .canonicalize()
             .map_err(|e| Refusal::NotFound(format!("{requested}: {e}")))?;
+        if !self.roots.iter().any(|root| named.starts_with(root)) {
+            return Err(Refusal::OutsideRoots(format!(
+                "{requested} resolves outside the allowed roots"
+            )));
+        }
+        let file =
+            open_nonblocking(&named).map_err(|e| Refusal::NotFound(format!("{requested}: {e}")))?;
         let real = self.check_handle(&file).map_err(|r| match r {
             Refusal::OutsideRoots(_) => {
                 Refusal::OutsideRoots(format!("{requested} resolves outside the allowed roots"))
@@ -275,6 +288,35 @@ mod tests {
         let mut bytes = String::new();
         file.read_to_string(&mut bytes).unwrap();
         assert_eq!(bytes, "a");
+    }
+
+    // #13950 delta review: an outside path is refused before any open. An
+    // unreadable outside file would fail to open (`not_found`) if it were
+    // opened; a FIFO outside is refused at once instead of being opened.
+    #[cfg(unix)]
+    #[test]
+    fn outside_path_is_refused_without_opening() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, roots) = tree();
+        let locked = dir.path().join("locked.txt");
+        std::fs::write(&locked, "x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let fifo = dir.path().join("pipe");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        for outside in [&locked, &fifo] {
+            let refusal = path(&roots, outside.to_str().unwrap()).unwrap_err();
+            assert_eq!(
+                refusal.kind(),
+                "outside_root",
+                "{}: {refusal}",
+                outside.display()
+            );
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 
     #[test]
