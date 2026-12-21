@@ -19,6 +19,7 @@ What:
             the home tm resolves for that environment (`stage_tm_config`).
   `final-scan` repeats the count on a run cell once the daemons have stopped; it writes nothing.
   `cfgdir`  reads fact F6 from the tm cell's own claude launch record (`claude_launch.py`); exit 5 when not measured.
+  `pidns`   reads fact F8 the same way, run outside the wrap: every launch in a pid namespace other than the host's.
   Every failure exits non-zero with a message on stderr; a bad argument writes nothing.
 Test: scripts/tool_study/tests/test_launcher.py (`LauncherTests`, `ExecTests`, `StageTests`, `KeyScanTests`).
 """
@@ -363,7 +364,7 @@ def run_exec(cell_dir: Path) -> int:
     env.update({n: os.environ[n] for n in launch["pass_env"]})
     if launch["runner"] == "tm":
         stage_tm_config(cell_dir, env)
-        cl.install_shim(cell_dir, launch, env)  # #13697: F6 is read from this cell's own claude launch record
+        cl.install_shim(cell_dir, launch, env)  # #13697: F6, F8 read from this cell's own launch record
     before, not_read_before = _report_scan("before", cell_dir, launch)
     (cell_dir / "out/start.stamp").write_text("", encoding="utf-8")
     start = time.time()
@@ -417,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
     fx = sub.add_parser("fixture")
     fx.add_argument("--run-root", required=True)
     fx.add_argument("--sandbox")
-    for name in ("exec", "final-scan", "cfgdir"):
+    for name in ("exec", "final-scan", "cfgdir", "pidns"):
         sub.add_parser(name).add_argument("cell_dir")
     args = ap.parse_args(argv)
     try:
@@ -431,6 +432,13 @@ def main(argv: list[str] | None = None) -> int:
             except cl.FactError as exc:
                 return fail(f"FAIL {exc}", 5)
             print(f"F6 CLAUDE_CONFIG_DIR={cfg} launches={runs}")
+            return 0
+        if args.cmd == "pidns":  # #13697: F8, from the shim's own namespace read at each launch; any unread fails
+            try:
+                ns, runs, host = cl.pidns_fact(_abs(args.cell_dir, "cell_dir"))
+            except cl.FactError as exc:
+                return fail(f"FAIL {exc}", 5)
+            print(f"F8 pidns=wrapped launches={runs} ns={ns} host_ns={host}")
             return 0
         if args.cmd == "fixture":
             root = _abs(args.run_root, "--run-root")

@@ -672,8 +672,8 @@ class CaptureEnvTests(Base):
         self.assertEqual(list(self.root.iterdir()), [])
 
 
-class ClaudeLaunchTests(Base):
-    """#13697: F6 (the config dir tm gives claude) is read from the cell's own launch record, never another cell's."""
+class ClaudeCell(Base):
+    """#13697: a step 0 root and a tm cell whose stub tm starts `claude` through the recording shim; no tests."""
 
     # Like tm prompt: a non-print probe, then one print-mode run, each a `claude` found on PATH.
     TM = (
@@ -713,6 +713,10 @@ class ClaudeLaunchTests(Base):
         self.assertEqual(rc, 0, err)
         return self.other / "tmw1b"
 
+
+class ClaudeLaunchTests(ClaudeCell):
+    """#13697: F6 (the config dir tm gives claude) is read from the cell's own launch record, never another cell's."""
+
     def test_step0_f6_is_read_from_its_own_launch(self) -> None:
         self.run_step0()
         rc, out, err = run_main(["cfgdir", str(self.root)])
@@ -741,6 +745,86 @@ class ClaudeLaunchTests(Base):
                 own.write_text(text)
                 rc, _o, err = run_main(["cfgdir", str(self.root)])
                 self.assertEqual((rc, "FAIL F6 s0" in err), (5, True), err)
+
+
+class PidNsTests(ClaudeCell):
+    """#13697: F8 is read from the pid namespace each shim launch recorded; any unread or host launch fails."""
+
+    WRAPPED, HOST = "pid:[4026537090]", "pid:[4026531836]"
+
+    def ns_link(self, name: str, target: str | None) -> str:
+        """A stand-in for /proc/self/ns/pid: a symlink to `target`, or a path that does not exist when None."""
+        path = self.tmp / name
+        if target is not None:
+            os.symlink(target, path)
+        return str(path)
+
+    def setUp(self) -> None:
+        super().setUp()
+        host = self.ns_link("host-ns", self.HOST)
+        self.enterContext(mock.patch.object(launch_cell.cl, "HOST_PIDNS", host))
+
+    def shim_ns(self, target: str | None) -> None:
+        self.enterContext(mock.patch.object(launch_cell.cl, "SHIM_PIDNS", self.ns_link(f"shim-ns-{target}", target)))
+
+    def pidns(self, cell_dir: Path) -> tuple[int, str, str]:
+        return run_main(["pidns", str(cell_dir)])
+
+    def test_f8_wrapped_launches_pass_for_step0_and_tm_cell(self) -> None:
+        self.shim_ns(self.WRAPPED)
+        self.run_step0()
+        tm_cell = self.run_tm_cell()
+        for cell_dir in (self.root, tm_cell):
+            with self.subTest(str(cell_dir)):
+                rc, out, err = self.pidns(cell_dir)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(out.strip(), f"F8 pidns=wrapped launches=2 ns={self.WRAPPED} host_ns={self.HOST}")
+        recs = [json.loads(x) for x in (self.root / "out/claude-launch.jsonl").read_text().splitlines()]
+        self.assertEqual({(r["pidns"], r["pidns_error"]) for r in recs}, {(self.WRAPPED, None)})
+        self.assertEqual(sorted(recs[0]), ["cell", "config_dir", "pidns", "pidns_error", "print_mode"])
+
+    def test_f8_host_namespace_fails(self) -> None:
+        self.shim_ns(self.HOST)
+        self.run_step0()
+        rc, _o, err = self.pidns(self.root)
+        self.assertEqual((rc, "FAIL F8 s0: launch 1 ran in the host pid namespace" in err), (5, True), err)
+
+    def test_f8_unread_namespace_is_recorded_and_fails(self) -> None:
+        self.shim_ns(None)
+        self.run_step0()
+        recs = [json.loads(x) for x in (self.root / "out/claude-launch.jsonl").read_text().splitlines()]
+        got = [(r["pidns"], r["pidns_error"].split(":")[0]) for r in recs]
+        self.assertEqual(got, [(None, "FileNotFoundError")] * 2)
+        rc, _o, err = self.pidns(self.root)
+        self.assertEqual((rc, "FAIL F8 s0: launch 1 pid namespace not read (FileNotFoundError" in err), (5, True), err)
+
+    def test_f8_missing_record_fails(self) -> None:
+        self.stub_tm(False)
+        self.run_step0()
+        rc, _o, err = self.pidns(self.root)
+        self.assertEqual((rc, "FAIL F8 s0: no claude launch recorded" in err), (5, True), err)
+
+    def test_f8_foreign_or_partly_unread_record_fails(self) -> None:
+        self.shim_ns(self.WRAPPED)
+        self.run_step0()
+        own = self.root / "out/claude-launch.jsonl"
+        wrapped = {"cell": "s0", "print_mode": True, "config_dir": None, "pidns": self.WRAPPED, "pidns_error": None}
+        for what, recs, want in (
+            ("record of another cell", [{**wrapped, "cell": "tmw1b"}], "line 1 of"),
+            ("one wrapped, one unread", [wrapped, {**wrapped, "pidns": None, "pidns_error": "x"}], "launch 2 pid"),
+            ("record from before F8", [wrapped, {k: v for k, v in wrapped.items() if k[:5] != "pidns"}], "launch 2"),
+        ):
+            with self.subTest(what):
+                own.write_text("".join(json.dumps(r) + "\n" for r in recs))
+                rc, _o, err = self.pidns(self.root)
+                self.assertEqual((rc, f"FAIL F8 s0: {want}" in err), (5, True), err)
+
+    def test_f8_unreadable_host_namespace_fails(self) -> None:
+        self.shim_ns(self.WRAPPED)
+        self.run_step0()
+        with mock.patch.object(launch_cell.cl, "HOST_PIDNS", self.ns_link("no-host-ns", None)):
+            rc, _o, err = self.pidns(self.root)
+        self.assertEqual((rc, "FAIL F8 s0: host pid namespace not read" in err), (5, True), err)
 
 
 class RunRecordTests(Base):
