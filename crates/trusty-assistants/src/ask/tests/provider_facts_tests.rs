@@ -22,8 +22,10 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::archive_proposal_gate_tests::{call_wrapped, label_registry, records};
 use super::{bound_to, instance, unbound};
+use crate::ask::archive_eligibility::FactsCheck;
 use crate::ask::archive_eligibility::facts_records::{
     MailReader, ProviderFacts, READ_MESSAGE_TOOL, Record, RecordKey, check_record, facts_for,
+    recheck_approved,
 };
 use crate::ask::archive_eligibility::provider_facts::{
     Fact, ProviderMessage, build_facts, parse_gmail_message, preview_digest,
@@ -34,7 +36,10 @@ use crate::ask::archive_eligibility::{
 use crate::ask::bound_account::{AccountBinding, AccountError};
 use crate::ask::gw_scope::SharedBinding;
 use crate::ask::mail::GWORKSPACE_SERVER;
-use crate::ask::tools::approved_write::wrap_with_facts;
+use crate::ask::tools::approved_write::store::{ActionError, ActionStep, StoredAction};
+use crate::ask::tools::approved_write::{ActionRunner, approve_action_step, wrap_with_facts};
+use crate::assistants::AssistantHome;
+use crate::handoff::tests::TestGate;
 
 const ACCT_A: &str = "owner@example.com";
 const ACCT_B: &str = "work@example.org";
@@ -226,14 +231,25 @@ async fn facts_and_decisions_never_cross_accounts() {
     let src = Arc::new(source(Arc::clone(&switch) as SharedBinding, &mailbox));
 
     assert_eq!(decision(&*src, "msg-1").await, "archive_eligible");
+    let a_first = src.record(ACCT_A, "msg-1").expect("A record");
     *switch.0.lock().expect("switch") = ACCT_B.into();
     assert_eq!(
         decision(&*src, "msg-1").await,
         "keep",
         "A's record was reused for B"
     );
+    // #13772 fix round: B's facts sit beside A's, under their own account;
+    // a record slot without the account would have replaced A's.
+    let a_kept = src.record(ACCT_A, "msg-1").expect("A record after B");
+    assert_eq!(a_kept.key.account, ACCT_A, "B's record took A's slot");
+    assert_eq!(a_kept.built_at, a_first.built_at, "A's record was replaced");
     *switch.0.lock().expect("switch") = ACCT_A.into();
     assert_eq!(decision(&*src, "msg-1").await, "archive_eligible");
+    let a_again = src.record(ACCT_A, "msg-1").expect("A record");
+    assert_eq!(
+        a_again.built_at, a_first.built_at,
+        "A was rebuilt, not reused"
+    );
 
     let a = src.record(ACCT_A, "msg-1").expect("A record");
     let b = src.record(ACCT_B, "msg-1").expect("B record");
@@ -290,6 +306,16 @@ async fn a_changed_preview_forces_a_recheck() {
     assert_eq!(rechecked.key.preview_digest, preview_digest(&changed));
     assert_ne!(rechecked.key.preview_digest, first.key.preview_digest);
     assert_eq!(mailbox.reads.load(Ordering::SeqCst), 3, "each call reads");
+    // A label boundary moved inside the list hashes differently.
+    let split = ProviderMessage {
+        label_ids: labels(&["IN", "BOX"]),
+        ..promo()
+    };
+    let joined = ProviderMessage {
+        label_ids: labels(&["INBOX"]),
+        ..promo()
+    };
+    assert_ne!(preview_digest(&split), preview_digest(&joined));
 }
 
 /// (b) A stale or mismatched record gives Review, and a held eligible record
@@ -418,4 +444,122 @@ async fn the_ask_path_uses_provider_facts_only_with_a_bound_account() {
         1,
         "an unbound source read mail"
     );
+}
+
+/// An approve runner over the synthetic mailbox that counts its runs.
+struct MailRunner {
+    mailbox: Arc<Mailbox>,
+    runs: Mutex<Vec<Value>>,
+}
+
+#[async_trait]
+impl ActionRunner for MailRunner {
+    async fn run(&self, _home: &AssistantHome, action: &StoredAction) -> ToolResult {
+        self.runs.lock().expect("runs").push(action.args.clone());
+        ToolResult::ok("archived")
+    }
+
+    fn bound_account(&self, _home: &AssistantHome) -> Result<String, String> {
+        Ok(ACCT_A.to_string())
+    }
+
+    async fn mail_reader(&self, _home: &AssistantHome) -> Option<Arc<dyn MailReader>> {
+        Some(Arc::clone(&self.mailbox) as Arc<dyn MailReader>)
+    }
+}
+
+/// Propose an archive of `id` through the ask wrapper over `mailbox` as A;
+/// answer the pending id.
+async fn propose_archive(home: &AssistantHome, mailbox: &Arc<Mailbox>, id: &str) -> String {
+    let binding = bound_to(ACCT_A);
+    let facts = Arc::new(source(Arc::clone(&binding), mailbox));
+    let (registry, calls) = label_registry();
+    let wrapped = wrap_with_facts(registry, home, "ta-ask:test", binding, facts);
+    let args = json!({ "message_ids": [id], "remove_label_ids": ["INBOX"] });
+    let (out, ran) = call_wrapped(wrapped, calls, args).await;
+    assert!(ran.is_empty(), "the proposal ran");
+    let body: Value = serde_json::from_str(out.content()).expect("json body");
+    assert_eq!(body["status"], "pending_approval", "{body}");
+    body["id"].as_str().expect("id").to_string()
+}
+
+/// #13772 fix round: a promo proposed and approved, then changed into an
+/// important FYI before the run, is re-read and does not run; an unchanged
+/// promo approved the same way does run.
+#[tokio::test]
+async fn a_message_changed_after_approval_does_not_run() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let mailbox = Arc::new(Mailbox::default());
+    mailbox.put(ACCT_A, "msg-1", promo());
+    mailbox.put(ACCT_A, "msg-2", promo());
+    let changed = propose_archive(&home, &mailbox, "msg-1").await;
+    let kept = propose_archive(&home, &mailbox, "msg-2").await;
+    mailbox.put(ACCT_A, "msg-1", fyi());
+    let runner = MailRunner {
+        mailbox: Arc::clone(&mailbox),
+        runs: Mutex::new(Vec::new()),
+    };
+    let gate = TestGate::granted();
+
+    let step = approve_action_step(&home, &changed, true, &gate.gate(), &runner).await;
+    let Err(ActionError::ToolFailed { error, .. }) = step else {
+        panic!("the changed message ran or failed otherwise: {step:?}");
+    };
+    let body: Value = serde_json::from_str(&error).expect("json review");
+    assert_eq!(body["status"], "not_run", "{body}");
+    assert_eq!(body["messages"][0]["id"], "msg-1", "{body}");
+    assert_eq!(body["messages"][0]["decision"], "review", "{body}");
+    assert_eq!(
+        body["messages"][0]["reason"],
+        "the message changed since the proposal"
+    );
+    assert!(
+        runner.runs.lock().expect("runs").is_empty(),
+        "the archive ran"
+    );
+
+    let step = approve_action_step(&home, &kept, true, &gate.gate(), &runner).await;
+    assert!(matches!(step, Ok(ActionStep::Ran { .. })), "{step:?}");
+    assert_eq!(runner.runs.lock().expect("runs").len(), 1);
+}
+
+/// The recheck refuses a run with no recorded check, another account, no
+/// reader or a failed re-read; a call that is not a label call passes.
+#[tokio::test]
+async fn an_approved_run_with_no_recorded_check_or_reader_does_not_run() {
+    let tool = MAIL_LABEL_TOOLS[0];
+    let args = json!({ "message_ids": ["m"], "remove_label_ids": ["INBOX"] });
+    let check = FactsCheck {
+        account: ACCT_A.into(),
+        digests: [("m".to_string(), preview_digest(&promo()))].into(),
+    };
+    let mailbox = Mailbox::default();
+    mailbox.put(ACCT_A, "m", promo());
+    let ok = recheck_approved(tool, &args, Some(&check), Ok(ACCT_A.into()), Some(&mailbox));
+    assert_eq!(ok.await, Ok(()));
+    let reason = |r: Result<(), String>| -> String {
+        let body: Value = serde_json::from_str(&r.expect_err("refused")).expect("json");
+        assert_eq!(body["messages"][0]["decision"], "review", "{body}");
+        body["messages"][0]["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    let none = recheck_approved(tool, &args, None, Ok(ACCT_A.into()), Some(&mailbox)).await;
+    assert_eq!(reason(none), "no facts were recorded with the proposal");
+    let other = recheck_approved(tool, &args, Some(&check), Ok(ACCT_B.into()), Some(&mailbox));
+    assert_eq!(
+        reason(other.await),
+        "the account is not the one the proposal was checked for"
+    );
+    let unread = "the message could not be read again before the run";
+    let no_reader = recheck_approved(tool, &args, Some(&check), Ok(ACCT_A.into()), None);
+    assert_eq!(reason(no_reader.await), unread);
+    mailbox.down.store(true, Ordering::SeqCst);
+    let down = recheck_approved(tool, &args, Some(&check), Ok(ACCT_A.into()), Some(&mailbox));
+    assert_eq!(reason(down.await), unread);
+    let empty = json!({});
+    let plain = recheck_approved("own_tasks", &empty, None, Err("x".into()), None);
+    assert_eq!(plain.await, Ok(()));
 }

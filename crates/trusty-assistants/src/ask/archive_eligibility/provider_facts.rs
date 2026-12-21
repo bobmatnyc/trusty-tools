@@ -105,18 +105,22 @@ pub struct BuiltFacts {
 /// Test: `crate::ask::tests::provider_facts_tests::a_changed_preview_forces_a_recheck`.
 pub fn preview_digest(msg: &ProviderMessage) -> String {
     let mut h = Sha256::new();
+    // #13772 fix round: every field is length-prefixed, so no two field
+    // lists hash alike by moving bytes across a boundary.
+    let mut field = |tag: u8, bytes: &[u8]| {
+        h.update([tag]);
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    };
     for label in &msg.label_ids {
-        h.update(b"l\0");
-        h.update(label.as_bytes());
+        field(b'l', label.as_bytes());
     }
     for (name, value) in &msg.headers {
-        h.update(b"h\0");
-        h.update(name.as_bytes());
-        h.update(b"\0");
-        h.update(value.as_bytes());
+        field(b'n', name.as_bytes());
+        field(b'v', value.as_bytes());
     }
-    h.update(if msg.preview_complete { b"c\0" } else { b"t\0" });
-    h.update(msg.preview.as_bytes());
+    field(b'c', &[u8::from(msg.preview_complete)]);
+    field(b'p', msg.preview.as_bytes());
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 

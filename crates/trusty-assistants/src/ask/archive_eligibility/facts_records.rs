@@ -27,7 +27,10 @@ use trusty_code::tools::{ToolRegistry, ToolResult};
 use super::provider_facts::{
     BuiltFacts, ProviderMessage, build_facts, parse_gmail_message, preview_digest,
 };
-use super::{Decision, MessageFacts, MessageFactsSource, SharedFacts, no_code_facts};
+use super::{
+    Decision, Evaluated, FactsCheck, MessageFacts, MessageFactsSource, SharedFacts,
+    archive_eligibility, is_archive_or_label, message_ids, no_code_facts,
+};
 use crate::ask::bound_account::forced_account;
 use crate::ask::gw_backend::GWORKSPACE_PROVIDER;
 use crate::ask::gw_scope::SharedBinding;
@@ -135,6 +138,11 @@ impl MessageFactsSource for ProviderFacts {
     /// Test: `crate::ask::tests::provider_facts_tests::facts_and_decisions_never_cross_accounts`,
     /// `crate::ask::tests::provider_facts_tests::a_changed_preview_forces_a_recheck`.
     async fn facts(&self, id: &str) -> Option<MessageFacts> {
+        self.facts_with_digest(id).await.map(|(facts, _)| facts)
+    }
+
+    /// [`Self::facts`] with the account and digest the facts rest on.
+    async fn facts_with_digest(&self, id: &str) -> Option<(MessageFacts, Option<Evaluated>)> {
         let account = forced_account(&*self.binding, &self.assistant, GWORKSPACE_PROVIDER).ok()?;
         let msg = self.reader.read(&account, id).await.ok()?;
         let key = RecordKey {
@@ -142,11 +150,15 @@ impl MessageFactsSource for ProviderFacts {
             message_id: id.to_string(),
             preview_digest: preview_digest(&msg),
         };
+        let evaluated = Evaluated {
+            account: account.clone(),
+            digest: key.preview_digest.clone(),
+        };
         let now = Instant::now();
         if let Some(held) = self.record(&account, id)
             && let Ok(facts) = check_record(&held, &key, now, self.max_age)
         {
-            return Some(facts);
+            return Some((facts, Some(evaluated)));
         }
         let built = build_facts(&msg);
         let facts = built.facts.clone();
@@ -155,7 +167,7 @@ impl MessageFactsSource for ProviderFacts {
             built,
             built_at: now,
         });
-        Some(facts)
+        Some((facts, Some(evaluated)))
     }
 }
 
@@ -198,4 +210,79 @@ pub fn facts_for(loaded: &ToolRegistry, binding: SharedBinding, assistant: &str)
     }
     let reader = Arc::new(GworkspaceReader::from_loaded(loaded));
     Arc::new(ProviderFacts::new(binding, assistant, reader))
+}
+
+/// The refusal for an approved archive or label call whose messages are not
+/// as they were at proposal, or `Ok` to run it.
+///
+/// Why: #13772 fix round — the owner approves a proposal, not a later
+/// message; a message changed between proposal and run is rechecked.
+/// What: a call that is not an archive or label call passes. Otherwise it
+/// needs the proposal's `check`, a current account equal to its account, a
+/// `reader`, and for every named message a re-read as that account whose
+/// [`preview_digest`] equals the recorded one and whose rebuilt facts are
+/// still eligible. Anything else is a JSON body with `status: "not_run"` and
+/// the message's `decision: "review"` and reason.
+/// Test: `crate::ask::tests::provider_facts_tests::a_message_changed_after_approval_does_not_run`,
+/// `crate::ask::tests::provider_facts_tests::an_approved_run_with_no_recorded_check_or_reader_does_not_run`.
+pub async fn recheck_approved(
+    tool: &str,
+    args: &Value,
+    check: Option<&FactsCheck>,
+    account: Result<String, String>,
+    reader: Option<&dyn MailReader>,
+) -> Result<(), String> {
+    if !is_archive_or_label(tool, args) {
+        return Ok(());
+    }
+    let refuse = |id: &str, reason: &str| {
+        json!({
+            "status": "not_run",
+            "tool": tool,
+            "messages": [{ "id": id, "decision": "review", "reason": reason }],
+            "note": "Nothing was archived or labelled. The message is not as it was when \
+                     the owner approved; propose again after a new review.",
+        })
+        .to_string()
+    };
+    let Some(check) = check else {
+        return Err(refuse("", "no facts were recorded with the proposal"));
+    };
+    if account.as_deref() != Ok(check.account.as_str()) {
+        return Err(refuse(
+            "",
+            "the account is not the one the proposal was checked for",
+        ));
+    }
+    let Some(reader) = reader else {
+        return Err(refuse(
+            "",
+            "the message could not be read again before the run",
+        ));
+    };
+    let ids = message_ids(args);
+    if ids.is_empty() || ids.len() != check.digests.len() {
+        return Err(refuse(
+            "",
+            "the call does not name the messages that were checked",
+        ));
+    }
+    for id in ids {
+        let Some(was) = check.digests.get(&id) else {
+            return Err(refuse(&id, "no facts were recorded for this message"));
+        };
+        let Ok(msg) = reader.read(&check.account, &id).await else {
+            return Err(refuse(
+                &id,
+                "the message could not be read again before the run",
+            ));
+        };
+        if preview_digest(&msg) != *was {
+            return Err(refuse(&id, "the message changed since the proposal"));
+        }
+        if archive_eligibility(&build_facts(&msg).facts) != Decision::ArchiveEligible {
+            return Err(refuse(&id, "the message is no longer archive-eligible"));
+        }
+    }
+    Ok(())
 }

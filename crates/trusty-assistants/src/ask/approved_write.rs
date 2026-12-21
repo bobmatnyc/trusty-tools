@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use crate::ask::about_me::is_write_class;
-use crate::ask::archive_eligibility::{SharedFacts, no_code_facts, screen_proposal};
+use crate::ask::archive_eligibility::{FactsCheck, SharedFacts, no_code_facts, screen_call};
 use crate::ask::gw_scope::SharedBinding;
 use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
 use crate::ask::owner_turns::AskTurn;
@@ -177,7 +177,9 @@ impl ToolExecutor for ApprovedWriteTool {
     /// write, the bound account) on a blocking task and answers the pending
     /// id and the `ta approve` line. Nothing runs on the approve path.
     /// #13772: before `free` or `approve`, an archive or label call passes
-    /// [`screen_proposal`]; a failing call runs and records nothing.
+    /// [`screen_call`]; a failing call runs and records nothing. #13772 fix
+    /// round: a proposal records what it was checked against ([`FactsCheck`])
+    /// for the recheck before an approved run.
     /// Test: `crate::ask::tests::approved_write_tests::a_write_call_records_the_exact_arguments_and_runs_nothing`,
     /// `crate::ask::tests::approved_write_tests::a_config_change_flips_a_write_between_free_and_approve`,
     /// `crate::ask::tests::approved_write_tests::a_refused_class_runs_nothing_and_records_nothing`,
@@ -198,10 +200,12 @@ impl ToolExecutor for ApprovedWriteTool {
         let class = class_now_for(&self.home, &self.name, &args);
         // #13772: an archive or label call failing the eligibility rule is
         // neither run nor proposed; it answers keep or review with reasons.
-        if class != WriteClass::Refused
-            && let Some(refusal) = screen_proposal(&self.name, &args, &*self.facts).await
-        {
-            return ToolResult::err(refusal);
+        let mut check = None;
+        if class != WriteClass::Refused {
+            match screen_call(&self.name, &args, &*self.facts).await {
+                Ok(c) => check = c,
+                Err(refusal) => return ToolResult::err(refusal),
+            }
         }
         match class {
             WriteClass::Free => self.inner.dispatch(&self.name, args).await,
@@ -210,7 +214,7 @@ impl ToolExecutor for ApprovedWriteTool {
                  config.toml; nothing was run",
                 self.name
             )),
-            WriteClass::Approve => self.propose(args, account).await,
+            WriteClass::Approve => self.propose(args, account, check).await,
         }
     }
 }
@@ -218,7 +222,12 @@ impl ToolExecutor for ApprovedWriteTool {
 impl ApprovedWriteTool {
     /// The approve path of [`ToolExecutor::execute`]; `account` is the bound
     /// account of a Google write, recorded for `ta approve` (#13317).
-    async fn propose(&self, args: Value, account: Option<String>) -> ToolResult {
+    async fn propose(
+        &self,
+        args: Value,
+        account: Option<String>,
+        facts_check: Option<FactsCheck>,
+    ) -> ToolResult {
         // The turn is task-local: read it here, before `spawn_blocking`.
         let turn = AskTurn::current_or(ask_thread_id(self.home.id()));
         if !turn.from_engine() {
@@ -237,6 +246,7 @@ impl ApprovedWriteTool {
             thread_id: turn.thread_id().to_string(),
             session: self.session.clone(),
             account,
+            facts_check,
         };
         let proposed =
             tokio::task::spawn_blocking(move || store::propose_blocking(&home, request)).await;

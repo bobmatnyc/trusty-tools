@@ -14,3 +14,8 @@ Fixed
   runtime's direct `modify_gmail_messages` call now passes the same check
   before it runs; that runtime binds no account, so such a call answers
   `review` and runs nothing.
+  An approved archive or label proposal now records the account and each
+  message's preview digest it was checked against; just before the approved
+  call runs, code reads each message again as that account, and a changed
+  digest, another account or a failed read runs nothing and answers `review`
+  with the reason.
