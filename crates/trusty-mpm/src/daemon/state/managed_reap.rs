@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use super::core::DaemonState;
 use crate::core::session::{SessionHost, SessionId};
 use crate::daemon::tmux::TmuxDriver;
-use crate::session_manager::tmux_route::{LiveSet, gone_cause};
+use crate::session_manager::tmux_route::{GoneVerdict, HeldLost, LiveSet, gone_verdict};
 use crate::session_manager::{ManagedError, ManagedSessionId, SessionRecord};
 
 impl DaemonState {
@@ -121,6 +121,9 @@ impl DaemonState {
     /// before the last host boot is Unexpected ([`LiveSet::server_lost`]).
     /// #10700: so is a default-server record whose stored server identity
     /// differs from the live default server's, because a resume restarted it.
+    /// #13883: each of those server losses stops a record only when its
+    /// recorded server process is proven dead; otherwise it waits a pass
+    /// ([`gone_verdict`]).
     ///
     /// #8233 — a session whose resume is IN FLIGHT is skipped entirely. See the
     /// guard's own comment in the body for why a missing `tmux_name` proves
@@ -135,6 +138,7 @@ impl DaemonState {
     /// `reap_leaves_a_whole_server_loss_auto_resumable`,
     /// `reap_managed_against_skips_a_session_whose_resume_is_in_flight` in
     /// `super::tests`; `the_reaper_never_stops_a_live_pm_on_a_workspace_server`,
+    /// `the_reaper_holds_a_record_whose_server_process_lives_on_an_empty_listing_13883`,
     /// `the_reaper_holds_a_pm_whose_server_the_follow_could_not_probe`.
     pub(crate) async fn reap_managed_against<L: LiveSet + Sync>(&self, live: &L) {
         let mgr = self.session_manager().await;
@@ -156,46 +160,62 @@ impl DaemonState {
                 );
                 continue;
             }
+            if !matches!(r.state, crate::session_manager::ManagedSessionState::Active) {
+                continue;
+            }
             // #10101: live and lost are judged on the record's own server.
-            if matches!(r.state, crate::session_manager::ManagedSessionState::Active)
-                && let Some(cause) = gone_cause(live, &r)
-            {
-                // #8233 acceptance item 4: `resume_inner`'s recreate branch
-                // KILLS and rebuilds this tmux session, so a `live` set snapshot
-                // taken before that kill reports the name missing while the
-                // resume is still mid-flight. Stopping here kills the pane the
-                // resume just made and stamps `Deliberate`, which no automatic
-                // path ever revives. The claim is not a lock this sweep can
-                // take (it must decline, not queue), so it reads it — the same
-                // rule `mark_runtime_exited_stopped` follows.
-                if mgr.is_resume_in_flight(&r.id) {
-                    tracing::info!(
+            let cause = match gone_verdict(live, &r) {
+                GoneVerdict::Live => continue,
+                // #13883: a held record says why and names the command that
+                // clears it; no stop path is added here.
+                GoneVerdict::Unproven(reason) => {
+                    let held = HeldLost::of(&r, reason);
+                    tracing::warn!(
                         id = %r.id,
                         name = %r.tmux_name,
-                        "reaper: a resume is in flight for this session; leaving it alone (#8233)"
+                        clear = %held.clear,
+                        "reaper: {} (#13883)",
+                        held.describe()
                     );
                     continue;
                 }
-                // #8942: the Architect's pane is gone, so its record says so,
-                // but no teardown runs for it.
-                let stopped = if r.kind.is_protected() {
-                    mgr.mark_stopped_record_only(&r.id, cause).await
-                } else {
-                    mgr.stop_with_cause(&r.id, cause).await
-                };
-                match stopped {
-                    Ok(_) => tracing::info!(
-                        id = %r.id,
-                        name = %r.tmux_name,
-                        cause = ?cause,
-                        "reaper: marked managed session Stopped (tmux gone, #1744)"
-                    ),
-                    Err(e) => tracing::warn!(
-                        id = %r.id,
-                        name = %r.tmux_name,
-                        "reaper: failed to mark managed session Stopped: {e}"
-                    ),
-                }
+                GoneVerdict::Gone(cause) => cause,
+            };
+            // #8233 acceptance item 4: `resume_inner`'s recreate branch
+            // KILLS and rebuilds this tmux session, so a `live` set snapshot
+            // taken before that kill reports the name missing while the
+            // resume is still mid-flight. Stopping here kills the pane the
+            // resume just made and stamps `Deliberate`, which no automatic
+            // path ever revives. The claim is not a lock this sweep can
+            // take (it must decline, not queue), so it reads it — the same
+            // rule `mark_runtime_exited_stopped` follows.
+            if mgr.is_resume_in_flight(&r.id) {
+                tracing::info!(
+                    id = %r.id,
+                    name = %r.tmux_name,
+                    "reaper: a resume is in flight for this session; leaving it alone (#8233)"
+                );
+                continue;
+            }
+            // #8942: the Architect's pane is gone, so its record says so,
+            // but no teardown runs for it.
+            let stopped = if r.kind.is_protected() {
+                mgr.mark_stopped_record_only(&r.id, cause).await
+            } else {
+                mgr.stop_with_cause(&r.id, cause).await
+            };
+            match stopped {
+                Ok(_) => tracing::info!(
+                    id = %r.id,
+                    name = %r.tmux_name,
+                    cause = ?cause,
+                    "reaper: marked managed session Stopped (tmux gone, #1744)"
+                ),
+                Err(e) => tracing::warn!(
+                    id = %r.id,
+                    name = %r.tmux_name,
+                    "reaper: failed to mark managed session Stopped: {e}"
+                ),
             }
         }
     }

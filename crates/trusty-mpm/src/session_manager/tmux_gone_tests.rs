@@ -22,6 +22,7 @@ use crate::client::DaemonClient;
 use crate::client::http_client::launch_claim::LaunchClaim;
 use crate::core::session::{ControlModel, Session, SessionId, SessionStatus};
 use crate::daemon::state::DaemonState;
+use crate::test_support::{dead_tmux_server, live_tmux_server};
 
 /// A served daemon over a fake tmux, holding one record.
 struct Rig {
@@ -71,14 +72,6 @@ async fn rig(kind: SessionKind, state: ManagedSessionState) -> Rig {
         name,
         ws,
     }
-}
-
-/// The identity of a tmux server whose process has exited.
-pub(super) fn dead_server() -> String {
-    let mut child = std::process::Command::new("true").spawn().expect("spawn");
-    let pid = child.id();
-    child.wait().expect("reaped");
-    format!("{pid}:1")
 }
 
 impl Rig {
@@ -244,8 +237,11 @@ async fn a_failed_tmux_probe_never_frees_the_name_13708() {
 /// on macOS, so it frees the name only when the server process is dead.
 #[tokio::test]
 async fn an_empty_listing_settles_only_with_a_dead_server_process_13708() {
-    let live = format!("{}:1", std::process::id());
-    for unproven in [Some(live), None, Some("unreadable".to_owned())] {
+    for unproven in [
+        Some(live_tmux_server()),
+        None,
+        Some("unreadable".to_owned()),
+    ] {
         let rig = rig(SessionKind::Architect, ManagedSessionState::Active).await;
         rig.empty_listing(unproven.clone()).await;
         rig.assert_held(ManagedSessionState::Active).await;
@@ -255,7 +251,7 @@ async fn an_empty_listing_settles_only_with_a_dead_server_process_13708() {
     }
 
     let rig1 = rig(SessionKind::Architect, ManagedSessionState::Active).await;
-    rig1.empty_listing(Some(dead_server())).await;
+    rig1.empty_listing(Some(dead_tmux_server())).await;
     let claim = rig1.claim().await;
     assert!(matches!(claim, Ok(LaunchClaim::Resume(_))), "{claim:?}");
     let record = rig1.mgr.get(&rig1.id).await.expect("record");
@@ -263,7 +259,7 @@ async fn an_empty_listing_settles_only_with_a_dead_server_process_13708() {
     assert_eq!(record.stop_cause, Some(StopCause::Unexpected));
 
     let rig2 = rig(SessionKind::Architect, ManagedSessionState::Active).await;
-    rig2.empty_listing(Some(dead_server())).await;
+    rig2.empty_listing(Some(dead_tmux_server())).await;
     let (code, body) = rig2.stop().await;
     assert_eq!(code, 200, "{body}");
 }

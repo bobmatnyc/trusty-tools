@@ -17,8 +17,7 @@ use tracing::info;
 use super::manager::{ManagedError, SessionManager};
 use super::record::{ManagedSessionId, ManagedSessionState, SessionRecord, StopCause};
 use super::runtime_exit_guard::{active_for_runtime_exit, unchanged};
-use super::tmux_route;
-use crate::core::process::is_process_alive;
+use super::tmux_route::{self, server_process_is_dead};
 
 /// How long the tmux probes of one settle may take before the answer is
 /// unknown.
@@ -70,7 +69,8 @@ impl SessionManager {
             return Err(ManagedError::ResumeInFlight(id.to_string()));
         }
         let Some(cause) = self.tmux_gone_cause(&observed).await? else {
-            return Err(not_gone(id, "its tmux session is running"));
+            // #13883: also a lost server whose process is not proven dead.
+            return Err(not_gone(id, "its tmux session may still be running"));
         };
         // #9238: a renamed session runs on under another name.
         let (drifts, unread) = self.name_drifts_skipping().await?;
@@ -151,19 +151,6 @@ impl SessionManager {
     }
 }
 
-/// Whether the server process a record's `<pid>:<start>` identity names is
-/// proven dead (#13708). No identity, an unreadable one, and a live process
-/// (the server, or a later process with its pid) are not proof.
-/// Test: `an_empty_listing_settles_only_with_a_dead_server_process_13708`,
-/// `only_a_well_formed_identity_of_a_dead_process_is_proof_13708`.
-fn server_process_is_dead(identity: Option<&str>) -> bool {
-    identity
-        .and_then(|id| id.split_once(':'))
-        // `is_process_alive` reads a pid outside positive `pid_t` as dead.
-        .and_then(|(pid, _)| pid.parse::<i32>().ok().filter(|pid| *pid > 0))
-        .is_some_and(|pid| !is_process_alive(pid.unsigned_abs()))
-}
-
 /// The refusal for a session not proven gone.
 fn not_gone(id: &ManagedSessionId, why: impl std::fmt::Display) -> ManagedError {
     ManagedError::InvalidState(
@@ -175,13 +162,13 @@ fn not_gone(id: &ManagedSessionId, why: impl std::fmt::Display) -> ManagedError 
 #[cfg(test)]
 mod tests {
     use super::server_process_is_dead;
+    use crate::test_support::{dead_tmux_server, live_tmux_server};
 
     /// Every doubt about the identity reads as "not proven dead".
     #[test]
     fn only_a_well_formed_identity_of_a_dead_process_is_proof_13708() {
-        let dead = crate::session_manager::tmux_gone_tests::dead_server();
-        assert!(server_process_is_dead(Some(&dead)));
-        let live = format!("{}:1", std::process::id());
+        assert!(server_process_is_dead(Some(&dead_tmux_server())));
+        let live = live_tmux_server();
         for unproven in [
             None,
             Some(live.as_str()),
@@ -193,5 +180,12 @@ mod tests {
         }
         // Outside `pid_t`, where `is_process_alive` answers "dead".
         assert!(!server_process_is_dead(Some("4294967295:1")));
+        // #13883: a live pid is no alibi for a server started before the boot.
+        if crate::core::tmux_server::last_host_boot().is_some() {
+            assert!(server_process_is_dead(Some(&format!(
+                "{}:1",
+                std::process::id()
+            ))));
+        }
     }
 }
