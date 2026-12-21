@@ -248,7 +248,7 @@ jobs:
   changes:
     name: Detect Cargo-inert change set
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10 # #13998: was 5; job ran 236-288 s on main, PR runs timed out
     outputs:
       docs_only: ${{ steps.detect.outputs.docs_only }}
       embedder_cuda_relevant: ${{ steps.detect-cuda.outputs.embedder_cuda_relevant }}
