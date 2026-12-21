@@ -190,6 +190,9 @@ pub struct AppState {
     /// The trusty-secrets bridge (#9066); disabled until `run_serve` builds one.
     #[cfg(unix)]
     pub(crate) secrets: Arc<crate::secrets_uds::SecretsBridge>,
+    /// The presence page's bridge to tm (#13963); dials tm's resolved socket.
+    #[cfg(unix)]
+    pub(crate) presence: Arc<presence_uds::PresenceBridge>,
     /// When this server's state was built, which is when the console started
     /// serving (#6908).
     ///
@@ -324,6 +327,8 @@ impl AppState {
             events: Arc::new(crate::events_uds::EventsRelay::new()),
             #[cfg(unix)]
             secrets: Arc::new(crate::secrets_uds::SecretsBridge::disabled()),
+            #[cfg(unix)]
+            presence: Arc::new(presence_uds::PresenceBridge::default()),
             started_at: Instant::now(),
             request_metrics: Arc::new(crate::request_metrics::RequestMetrics::new()),
             #[cfg(feature = "architect-dashboard")]
@@ -509,6 +514,11 @@ impl AppState {
 // routes pushed this file over the 500-SLOC cap. The re-export keeps every
 // call site — `main`, `lib::run_serve`, and every test — unchanged.
 mod router;
+// #13963: the presence approval page; declared here because `lib.rs` is at
+// its SLOC budget.
+#[cfg(unix)]
+#[path = "../presence_uds/mod.rs"]
+pub mod presence_uds;
 pub use router::{
     build_router, build_router_with_self_origins, build_router_with_webhooks,
     guard_loopback_listener,
