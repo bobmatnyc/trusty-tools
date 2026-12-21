@@ -287,6 +287,17 @@ pub fn run(
                 return 3;
             }
         }
+        // #14000: `tm fleet init` runs `git init`; refuse before placement if
+        // git is still missing after the phase (which may have installed it).
+        let git_required = super::python_prereq::required(mpm_selected, service_enabled);
+        if let Some(msg) = super::git_prereq::refusal(git_required, &phase_result.still_missing) {
+            if json {
+                let _ = render_json(&serde_json::json!({"command": "install", "error": msg}));
+            } else {
+                eprintln!("{msg}");
+            }
+            return 3;
+        }
     }
 
     // Confirm the blast radius (#1316 default-safe, hardened by #2112): probe
