@@ -131,8 +131,9 @@ impl Assigned {
     pub(crate) fn of(command: &str) -> Self {
         let mut assigned = Self::default();
         assigned.scan(command, 0);
-        // #13887: emptied, split, array and looped names.
-        assigned.finish_unmodeled();
+        // #13887: emptied, split, array and looped names. #13941: names unseen
+        // code (a sourced file, glob-qualifier code) may change.
+        assigned.finish_unmodeled(command);
         // #12322 fix round: a `$TMPDIR` the command sets decides where a
         // default `mktemp` lands, and a `PATH` it sets decides which runs.
         assigned.finish_mktemp();
@@ -161,8 +162,9 @@ impl Assigned {
             ..Self::default()
         };
         assigned.scan(command, 0);
-        // #13887: emptied, split, array and looped names.
-        assigned.finish_unmodeled();
+        // #13887: emptied, split, array and looped names. #13941: names unseen
+        // code (a sourced file, glob-qualifier code) may change.
+        assigned.finish_unmodeled(command);
         assigned.finish_mktemp();
         assigned
     }
@@ -685,6 +687,10 @@ fn is_shell_name(s: &str) -> bool {
 // #13887: shell forms that change a value the readers do not follow.
 #[path = "assigned_unmodeled.rs"]
 mod unmodeled;
+
+// #13941: zsh glob-qualifier code in the raw command text.
+#[path = "assigned_qualifier.rs"]
+mod qualifier;
 
 // #13068: which shell text binds `HOME`.
 #[path = "home_binding.rs"]

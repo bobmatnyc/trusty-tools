@@ -25,7 +25,8 @@
 //! verdict.
 //! Test: `no_spelling_base_denies_is_allowed_13020`,
 //! `no_template_names_a_host_tmp_path_13020`,
-//! `a_real_command_gets_the_base_verdict_13020`.
+//! `a_real_command_gets_the_base_verdict_13020`,
+//! `the_accepted_rows_of_the_base_table_are_counted_13941`.
 
 use super::tests::{Fixture, fixture, payload, pm_env};
 use super::*;
@@ -292,8 +293,9 @@ fn layout() -> Layout {
 }
 
 impl Layout {
-    /// `template` with each placeholder not after a `$` replaced.
-    fn command(&self, template: &str) -> String {
+    /// `template` with each placeholder not after a `$` replaced; `{T}` is
+    /// read as `scratch` when it is given.
+    fn command_with(&self, template: &str, scratch: Option<&str>) -> String {
         let mut out = String::with_capacity(template.len() * 2);
         let mut rest = template;
         'scan: while let Some(open) = rest.find('{') {
@@ -302,7 +304,10 @@ impl Layout {
             if !head.ends_with('$') {
                 for (key, value) in &self.names {
                     if let Some(after) = tail.strip_prefix(key) {
-                        out.push_str(value);
+                        match scratch {
+                            Some(fixed) if *key == "{T}" => out.push_str(fixed),
+                            _ => out.push_str(value),
+                        }
                         rest = after;
                         continue 'scan;
                     }
@@ -329,7 +334,12 @@ impl Layout {
 
     /// Whether the guard refuses `row`.
     fn denies(&self, row: &Row) -> bool {
-        let command = self.command(&row.template);
+        self.denies_with_scratch(row, None)
+    }
+
+    /// [`Layout::denies`] with `{T}` read as `scratch` when it is given.
+    fn denies_with_scratch(&self, row: &Row, scratch: Option<&str>) -> bool {
+        let command = self.command_with(&row.template, scratch);
         let mut p = payload(&self.fx, "Bash", json!({ "command": command }));
         p["cwd"] = json!(self.cwd(&row.kind).display().to_string());
         evaluate(&p, &pm_env(&self.fx), MpmConfig::default).is_some()
@@ -397,8 +407,14 @@ fn is_tabled_only(id: &str) -> bool {
         .any(|prefix| id.starts_with(prefix))
 }
 
+/// #13941 Option 1 (Architect ruling): the fleet rows refused because their
+/// `grep` regex `(clos(e|es|ed)…)` reads as zsh glob-qualifier code. The
+/// over-refusal is accepted; they must be refused, not allowed.
+const QUALIFIER_OVER_REFUSALS: [&str; 3] = ["real-12", "real-13", "real-15"];
+
 /// #13020 fix round 2: a fleet command or repro gets exactly the base
 /// verdict, and a decoy base allowed is refused; the failure lists each row.
+/// #13941: a [`QUALIFIER_OVER_REFUSALS`] row is refused.
 #[test]
 fn a_real_command_gets_the_base_verdict_13020() {
     let table = table();
@@ -406,13 +422,14 @@ fn a_real_command_gets_the_base_verdict_13020() {
     let mut wrong = String::new();
     let mut checked = 0;
     for (row, base_denies) in &table {
-        let want = if row.id.starts_with("decoy-") {
-            true
-        } else if row.id.starts_with("real-") || row.id.starts_with("repro-") {
-            *base_denies
-        } else {
-            continue;
-        };
+        let want =
+            if row.id.starts_with("decoy-") || QUALIFIER_OVER_REFUSALS.contains(&row.id.as_str()) {
+                true
+            } else if row.id.starts_with("real-") || row.id.starts_with("repro-") {
+                *base_denies
+            } else {
+                continue;
+            };
         checked += 1;
         let denies = layout.denies(row);
         if denies != want {
@@ -425,6 +442,66 @@ fn a_real_command_gets_the_base_verdict_13020() {
     );
     assert!(wrong.is_empty(), "rows off their verdict:\n{wrong}");
 }
+
+/// #13941 Option 1: the base table's `ALLOW` rows the guard accepts,
+/// counted. Of the fleet rows (`real-`) and repros (`repro-`), exactly the
+/// [`QUALIFIER_OVER_REFUSALS`] rows turn refused; the count of every base
+/// `ALLOW` row the guard still allows is measured, not hoped for.
+#[test]
+fn the_accepted_rows_of_the_base_table_are_counted_13941() {
+    let table = table();
+    let layout = layout();
+    let base_allowed: Vec<&Row> = table
+        .iter()
+        .filter(|(_, deny)| !*deny)
+        .map(|(row, _)| row)
+        .collect();
+    let refused: Vec<&Row> = base_allowed
+        .iter()
+        .copied()
+        .filter(|row| {
+            // #13941: only the one row reading `({T}/e …` depends on the
+            // scratch root's text; every other row keeps the real directory.
+            let scratch = row.template.contains("({T}").then_some(COUNT_SCRATCH_ROOT);
+            layout.denies_with_scratch(row, scratch)
+        })
+        .collect();
+    let fleet: Vec<&str> = refused
+        .iter()
+        .map(|row| row.id.as_str())
+        .filter(|id| id.starts_with("real-") || id.starts_with("repro-"))
+        .collect();
+    assert_eq!(fleet, QUALIFIER_OVER_REFUSALS, "fleet rows refused");
+    for id in QUALIFIER_OVER_REFUSALS {
+        assert!(
+            refused.iter().any(|row| row.id == id),
+            "{id} must be refused"
+        );
+    }
+    let accepted = base_allowed.len() - refused.len();
+    assert_eq!(
+        (base_allowed.len(), accepted),
+        (BASE_ALLOW_ROWS, ACCEPTED_ROWS),
+        "base ALLOW rows, and the rows the guard accepts"
+    );
+}
+
+/// #13941: the `ALLOW` rows of `pm_guard_differential_13020_base.tsv`.
+const BASE_ALLOW_ROWS: usize = 423;
+
+/// #13941: the fixed `{T}` for the count of `seed-043-critic-3f`
+/// (`path=({T}/e $path); ...`). The guard reads `(` after `name=` as a
+/// zsh glob-qualifier list, and refuses it only when the text inside holds
+/// an `e` followed by a delimiter. The macOS root `/private/var/...` holds
+/// `private/` and so refused the row; a Linux root did not. This root holds
+/// no `e` before a delimiter, so seed-043 is ACCEPTED on every host. That
+/// `(` gap is tracked in #13992, the follow-up to #13941.
+const COUNT_SCRATCH_ROOT: &str = "/fx/scratch-tmp";
+
+/// #13941: the base `ALLOW` rows the guard accepts on this branch, with
+/// [`COUNT_SCRATCH_ROOT`]. The macOS-measured 287 counted seed-043 as refused;
+/// accepting it makes 288 (423 base rows, 135 refused).
+const ACCEPTED_ROWS: usize = 288;
 
 /// The host `/tmp` paths `template` names: a `/tmp/` or `/private/tmp/`
 /// prefix, or a `cd`, `pushd` or assignment of bare `/tmp`.
