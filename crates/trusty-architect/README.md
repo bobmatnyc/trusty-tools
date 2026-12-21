@@ -479,12 +479,20 @@ Architect system, one line per failure, exit 1 on any failure, and
 trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-root DIR]
 ```
 
-- The canary writes to the ledger and the dashboard, so it runs only when
-  `--canary-root DIR` names a directory that holds both stores and every file
-  its children write beside them (`owner-queue-archive/pruned.jsonl`,
-  `$ILIO_DIR`, `$IL_SYNC_LOG`, `local/cache`). Without it the canary is a
-  failure line and nothing is written. Its temporary files go to a directory
-  in `DIR` that it removes at the end.
+- The canary creates and deletes ledger and dashboard records, so it runs
+  only with `--canary-root DIR`, and only on stores under `DIR`, laid out as
+  a checkout's: `DIR/local/il`, `DIR/local/owner-queue`,
+  `DIR/local/owner-queue-archive`, `DIR/local/ilio` and `DIR/local/cache`,
+  whose `tasks.db` is the one its sync reads (#13850). The caller's
+  `DASHBOARD_ROOT`, `DATG_STATE_DIR`, `ILIO_DIR` and `IL_SYNC_LOG` do not
+  move them. Without `DIR`, with a `DIR` that is, holds or lies in a live
+  store (the checkout, the dashboard store, the inbox, or a store those
+  variables name), or with a symlink in `DIR` that leads out of it, the
+  canary is a failure line and nothing is written. Its temporary files go to
+  a directory in `DIR` that it removes at the end.
+- `DIR` needs a ledger with the goal `ar-G01` before the first run:
+  `trusty-architect-il datg --project DIR/local/il init --code ar`, then
+  `trusty-architect-il datg --project DIR/local/il add G --title "selftest canary" --maps G01`.
 - The canary item is deleted on every path; a failed delete is a failure line.
 - The poller check follows `local/meta/cutover.json`: `fleet-poll.py` while
   the marker is absent or `shadow`, the `trusty-architect-sched` daemon once

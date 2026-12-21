@@ -1,5 +1,7 @@
 //! #12087: every failure arm of the runtime selftest, and the two rules the
 //! recordings cannot show: the canary's named root and the live Rust poller.
+//! #13850: the canary's root is a directory beside the checkout; its stores
+//! lie under it, never in the checkout.
 //!
 //! Each test runs the library's command line on a temp checkout whose
 //! children are shell stubs. The stubs log their name to `calls`, so a test
@@ -21,10 +23,11 @@ mod exec_stub;
 const NOW: u64 = 1_795_784_400;
 const TITLE: &str = "selftest canary 1795784400";
 
-/// A temp checkout and its stub programs.
+/// A temp checkout, the canary's root beside it, and the stub programs.
 struct World {
     _dir: tempfile::TempDir,
     root: PathBuf,
+    canary: PathBuf,
     bin: PathBuf,
     limits: Limits,
 }
@@ -35,7 +38,8 @@ impl World {
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("tmp");
         let root = dir.path().canonicalize().expect("real path");
-        let (bin, root) = (root.join("bin"), root.join("co"));
+        let (bin, canary, root) = (root.join("bin"), root.join("canary"), root.join("co"));
+        std::fs::create_dir_all(canary.join("local")).expect("canary root");
         for d in [
             "local/il",
             "local/owner-queue",
@@ -50,6 +54,7 @@ impl World {
         let w = Self {
             _dir: dir,
             root,
+            canary,
             bin,
             limits: Limits {
                 child: Duration::from_secs(20),
@@ -139,11 +144,16 @@ impl World {
         self.run_with(&["--only", name], &[], closed_port()).stdout
     }
 
-    /// The lines of the canary with this checkout as its root.
+    /// The lines of the canary with [`World::canary`] as its root.
     fn canary(&self) -> String {
-        let root = self.root.to_string_lossy();
+        self.canary_with(&[]).stdout
+    }
+
+    /// The canary run with `env`.
+    fn canary_with(&self, env: &[(&str, &Path)]) -> Outcome {
+        let root = self.canary.to_string_lossy();
         let args = ["--only", "canary", "--canary-root", &*root];
-        self.run_with(&args, &[], closed_port()).stdout
+        self.run_with(&args, env, closed_port())
     }
 }
 
@@ -216,10 +226,10 @@ fn the_canary_writes_nothing_without_a_named_root() {
 fn the_canary_refuses_a_store_outside_the_named_root() {
     let other = tempfile::tempdir().expect("tmp");
     let elsewhere = other.path();
-    let refused = |w: &World, root: &Path, env: &[(&str, &Path)]| {
+    let refused = |w: &World, root: &Path| {
         let root = root.to_string_lossy();
         let args = ["--only", "canary", "--canary-root", &*root];
-        let out = w.run_with(&args, env, closed_port());
+        let out = w.run_with(&args, &[], closed_port());
         assert_eq!(out.code, 1);
         assert_eq!(w.calls(), "", "no child was started");
         out.stdout
@@ -227,41 +237,27 @@ fn the_canary_refuses_a_store_outside_the_named_root() {
     let il = "canary: not run: the IL store is outside --canary-root\n";
     let dash = "canary: not run: the dashboard store is outside --canary-root\n";
     let w = World::new();
-    assert_eq!(refused(&w, elsewhere, &[]), il);
     assert_eq!(
-        refused(&w, &w.root.join("none"), &[]),
+        refused(&w, &w.canary.join("none")),
         "canary: not run: the --canary-root directory does not exist\n"
     );
-    assert_eq!(refused(&w, &w.root, &[("DASHBOARD_ROOT", elsewhere)]), dash);
-    // datg obeys this variable over its project.
-    assert_eq!(refused(&w, &w.root, &[("DATG_STATE_DIR", elsewhere)]), il);
-    // The script and the system read `..` after a symlink differently.
-    for dots in ["none/../../x", "local/../local/owner-queue"] {
-        let dots = w.root.join(dots);
-        assert_eq!(
-            refused(&w, &w.root, &[("DASHBOARD_ROOT", dots.as_path())]),
-            dash
-        );
-    }
-    // A child runs in the checkout: a relative value counts from there.
-    let up = Path::new("../elsewhere");
-    assert_eq!(refused(&w, &w.root, &[("DATG_STATE_DIR", up)]), il);
     // The store itself is inside, and a directory in it leads out.
-    let items = w.root.join("local/owner-queue/items");
+    let items = w.canary.join("local/owner-queue/items");
+    std::fs::create_dir_all(items.parent().expect("parent")).expect("dirs");
     std::os::unix::fs::symlink(elsewhere, &items).expect("link");
-    assert_eq!(refused(&w, &w.root, &[]), dash);
+    assert_eq!(refused(&w, &w.canary), dash);
     std::fs::remove_file(&items).expect("unlink");
     // A link cycle inside the root ends the walk and is no refusal of its own.
-    std::os::unix::fs::symlink(w.root.join("local"), &items).expect("link");
+    std::os::unix::fs::symlink(w.canary.join("local"), &items).expect("link");
     assert_eq!(w.canary(), OK);
     let w = World::new();
     // Symlinked stores resolve to where they point; a dangling link nowhere.
-    let il_dir = w.root.join("local/il");
+    let il_dir = w.canary.join("local/il");
     for target in [elsewhere.to_path_buf(), elsewhere.join("gone")] {
         let _ = std::fs::remove_dir(&il_dir);
         let _ = std::fs::remove_file(&il_dir);
         std::os::unix::fs::symlink(&target, &il_dir).expect("link");
-        assert_eq!(refused(&w, &w.root, &[]), il, "{}", target.display());
+        assert_eq!(refused(&w, &w.canary), il, "{}", target.display());
     }
 }
 
@@ -270,24 +266,9 @@ fn the_canary_refuses_a_store_outside_the_named_root() {
 fn the_canary_refuses_each_side_file_outside_the_named_root() {
     let other = tempfile::tempdir().expect("tmp");
     let elsewhere = other.path();
-    let refused = |w: &World, env: &[(&str, &Path)], name: &str| {
-        let root = w.root.to_string_lossy();
-        let args = ["--only", "canary", "--canary-root", &*root];
-        let out = w.run_with(&args, env, closed_port());
-        let line = format!("canary: not run: the {name} is outside --canary-root\n");
-        assert_eq!((out.stdout, out.code), (line, 1), "{env:?}");
-        assert_eq!(w.calls(), "", "no child was started");
-    };
-    let w = World::new();
-    // The prune log lies beside the store: naming the store itself is too little.
     let prune = "dashboard prune log";
-    refused(&w, &[("DASHBOARD_ROOT", w.root.as_path())], prune);
-    let file = elsewhere.join("x.jsonl");
     let apply = "ilio apply record";
-    refused(&w, &[("ILIO_DIR", elsewhere)], apply);
-    refused(&w, &[("ILIO_DIR", Path::new("../x"))], apply);
-    refused(&w, &[("IL_SYNC_LOG", file.as_path())], "sync overwrite log");
-    // At their default places, by symlink; the target need not exist.
+    // At their places in the root, by symlink; the target need not exist.
     for (rel, name) in [
         ("local/owner-queue-archive", prune),
         ("local/owner-queue-archive/pruned.jsonl", prune),
@@ -303,18 +284,147 @@ fn the_canary_refuses_each_side_file_outside_the_named_root() {
     ] {
         for target in [elsewhere.to_path_buf(), elsewhere.join("gone")] {
             let w = World::new();
-            let at = w.root.join(rel);
+            let at = w.canary.join(rel);
             std::fs::create_dir_all(at.parent().expect("parent")).expect("dirs");
             std::os::unix::fs::symlink(&target, &at).expect("link");
-            refused(&w, &[], name);
+            let out = w.canary_with(&[]);
+            let line = format!("canary: not run: the {name} is outside --canary-root\n");
+            assert_eq!((out.stdout, out.code), (line, 1), "{rel}");
+            assert_eq!(w.calls(), "", "no child was started");
         }
     }
+}
+
+/// Every file under `dir`, with its bytes and mtime.
+fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>, SystemTime)> {
+    let mut all = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return all;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.is_dir() {
+            all.extend(tree(&path));
+        } else {
+            let meta = std::fs::metadata(&path).expect("meta");
+            let bytes = std::fs::read(&path).expect("bytes");
+            all.push((path, bytes, meta.modified().expect("mtime")));
+        }
+    }
+    all.sort();
+    all
+}
+
+/// #13850 AC5: with a root beside the checkout the canary passes, and every
+/// store a child writes lies under the root: the ledger, the dashboard
+/// store, the apply record, the sync log and the token push state beside the
+/// `tasks.db` the sync is given. The live stores, the checkout's own and
+/// those the caller's variables name, are untouched.
+#[test]
+fn the_canary_runs_inside_its_root_and_leaves_the_live_stores_alone() {
+    let w = World::new();
+    w.aged("local/cache/tasks.db", "live tasks", 3600);
+    let live = tempfile::tempdir().expect("tmp");
+    let vars = [
+        "DASHBOARD_ROOT",
+        "DATG_STATE_DIR",
+        "ILIO_DIR",
+        "IL_SYNC_LOG",
+    ];
+    let named: Vec<PathBuf> = vars.iter().map(|v| live.path().join(v)).collect();
+    let env: Vec<(&str, &Path)> = vars
+        .iter()
+        .copied()
+        .zip(named.iter().map(PathBuf::as_path))
+        .collect();
+    w.stub(
+        "python",
+        "case \"$*\" in *apply_block*) ;; *) exit 0;; esac\n\
+         mkdir -p \"$ILIO_DIR\" \"$DATG_STATE_DIR\" \"$DASHBOARD_ROOT/items\"\n\
+         echo x > \"$ILIO_DIR/last-apply.json\"; echo x > \"$DATG_STATE_DIR/state.json\"\n\
+         echo x > \"$DASHBOARD_ROOT/items/D01.json\"\n\
+         if grep -q '^close:'; then touch closed; else touch applied; fi",
+    );
+    w.stub(
+        "sync",
+        "while [ $# -gt 0 ]; do [ \"$1\" = --tasks-db ] && db=$2; shift; done\n\
+         echo \"$db\" >> sync-db; mkdir -p \"$(dirname \"$db\")\"\n\
+         echo x > \"$(dirname \"$db\")/task-reconcile-push.json\"\n\
+         echo x > \"$IL_SYNC_LOG\"; echo 'would_create=0 would_close=0'",
+    );
+    let before = tree(&w.root.join("local"));
+    assert_eq!(w.canary_with(&env).stdout, OK);
+    assert_eq!(tree(&w.root.join("local")), before, "the checkout's stores");
+    assert_eq!(
+        tree(live.path()),
+        Vec::new(),
+        "the stores the variables name"
+    );
+    let db = w.canary.join("local/cache/tasks.db");
+    let synced = std::fs::read_to_string(w.root.join("sync-db")).expect("sync-db");
+    assert_eq!(synced, format!("{}\n{}\n", db.display(), db.display()));
+    let written: Vec<PathBuf> = tree(&w.canary).into_iter().map(|(p, ..)| p).collect();
+    let want: Vec<PathBuf> = [
+        "local/cache/il-sync-overwrites.jsonl",
+        "local/cache/task-reconcile-push.json",
+        "local/il/.trusty-mpm/datg/state.json",
+        "local/ilio/last-apply.json",
+        "local/owner-queue/items/D01.json",
+    ]
+    .iter()
+    .map(|r| w.canary.join(r))
+    .collect();
+    assert_eq!(written, want, "all the canary wrote, and only in its root");
+}
+
+/// #13850: a root that is, holds or lies in a live store is refused before
+/// any child starts or any file is made; a symlink to one counts as it.
+#[test]
+fn the_canary_refuses_a_root_that_overlaps_a_live_store() {
+    let w = World::new();
+    w.aged("local/cache/tasks.db", "live tasks", 3600);
+    let other = tempfile::tempdir().expect("tmp");
+    let link = other.path().join("link");
+    std::os::unix::fs::symlink(w.root.join("local/cache"), &link).expect("link");
+    let co = "Architect checkout";
+    let mut cases: Vec<(PathBuf, Vec<(&str, PathBuf)>, &str)> = vec![
+        (w.root.clone(), vec![], co),
+        (w.root.join("local/cache"), vec![], co),
+        (link.clone(), vec![], co),
+        (w.root.parent().expect("parent").to_path_buf(), vec![], co),
+    ];
+    for (var, name) in [
+        ("DASHBOARD_ROOT", "dashboard store"),
+        ("SUPERVISOR_INBOX_DIR", "inbox"),
+        ("DATG_STATE_DIR", "IL store"),
+        ("ILIO_DIR", "ilio directory"),
+        ("IL_SYNC_LOG", "sync overwrite log"),
+    ] {
+        cases.push((
+            w.canary.clone(),
+            vec![(var, w.canary.join("local/x"))],
+            name,
+        ));
+    }
+    let before = tree(&w.root.join("local"));
+    for (root, env, name) in cases {
+        let env: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
+        let listed = tree(&root);
+        let text = root.to_string_lossy();
+        let args = ["--only", "canary", "--canary-root", &*text];
+        let out = w.run_with(&args, &env, closed_port());
+        let line = format!("canary: not run: --canary-root overlaps the live {name}\n");
+        assert_eq!((out.stdout, out.code), (line, 1), "{text} {env:?}");
+        assert_eq!(w.calls(), "", "no child was started");
+        assert_eq!(tree(&root), listed, "nothing made in {text}");
+    }
+    assert_eq!(tree(&w.root.join("local")), before, "the live stores");
 }
 
 #[test]
 fn the_canary_children_get_a_confined_environment() {
     let w = World::new();
-    let vars = "$TMPDIR|$DATG_CMD|$DASHBOARD_DB_CMD|$QUESTIONS_RC_KICK|$PYTHONDONTWRITEBYTECODE";
+    let vars = "$TMPDIR|$DATG_STATE_DIR|$ILIO_DIR|$IL_SYNC_LOG|$DATG_CMD|$DASHBOARD_DB_CMD|$QUESTIONS_RC_KICK|$PYTHONDONTWRITEBYTECODE";
     w.stub(
         "sync",
         &format!("[ -d \"$TMPDIR\" ] && echo x > \"$TMPDIR/f\"\necho \"{vars}\" >> seen"),
@@ -323,10 +433,19 @@ fn the_canary_children_get_a_confined_environment() {
     let seen = std::fs::read_to_string(w.root.join("seen")).expect("seen");
     let lines: Vec<&str> = seen.lines().collect();
     assert_eq!(lines.len(), 2, "{seen}");
+    let local = w.canary.join("local");
+    let ours = format!(
+        "{}|{}|{}",
+        local.join("il/.trusty-mpm/datg").display(),
+        local.join("ilio").display(),
+        local.join("cache/il-sync-overwrites.jsonl").display()
+    );
     for line in lines {
         let (tmp, rest) = line.split_once('|').expect("fields");
-        assert!(Path::new(tmp).starts_with(&w.root), "{tmp}");
+        assert!(Path::new(tmp).starts_with(&w.canary), "{tmp}");
         assert!(!Path::new(tmp).exists(), "the scratch directory is removed");
+        let rest = rest.strip_prefix(&ours).expect("the root's stores");
+        let rest = rest.strip_prefix('|').expect("fields");
         let (datg, db) = (w.bin.join("datg"), w.bin.join("db"));
         let want = format!("{}|{}|off|1", datg.display(), db.display());
         assert_eq!(rest, want);
@@ -337,7 +456,7 @@ fn the_canary_children_get_a_confined_environment() {
         "sync",
         "echo \"$QUESTIONS_RC_KICK\" > kick; echo 'would_create=0 would_close=0'",
     );
-    let root = w.root.to_string_lossy();
+    let root = w.canary.to_string_lossy();
     let args = ["--only", "canary,sync", "--canary-root", &*root];
     assert_eq!(w.run_with(&args, &[], closed_port()).stdout, OK);
     let kick = std::fs::read_to_string(w.root.join("kick")).expect("kick");
@@ -345,25 +464,29 @@ fn the_canary_children_get_a_confined_environment() {
     assert_eq!(kick.trim_end(), own);
 }
 
-// The sync child's own lock is in its scratch directory.
+// The sync child's own lock is in its scratch directory. #13850: the lock is
+// the canary store's; the live store's lock does not hold it up.
 #[test]
-fn the_canary_sync_waits_for_the_live_sync_lock() {
+fn the_canary_sync_waits_for_its_store_lock() {
     let mut w = World::new();
     let tmp = tempfile::tempdir().expect("tmp");
-    let store = w.root.join("local/owner-queue");
+    let store = w.canary.join("local/owner-queue");
     let env = |k: &str| (k == "TMPDIR").then(|| tmp.path().to_string_lossy().into_owned());
-    let canary = |w: &World| {
-        let root = w.root.to_string_lossy();
-        let args = ["--only", "canary", "--canary-root", &*root];
-        w.run_with(&args, &[("TMPDIR", tmp.path())], closed_port())
-    };
+    let canary = |w: &World| w.canary_with(&[("TMPDIR", tmp.path())]);
     assert_eq!(canary(&w).stdout, OK);
     let made = std::fs::read_dir(tmp.path()).expect("tmp").count();
     assert_eq!(made, 0, "the lock file is never made");
 
     w.limits.child = Duration::from_secs(3);
-    let held = ilsync::acquire(&store.to_string_lossy(), w.limits.child, &env);
+    let live = w.root.join("local/owner-queue");
+    let held = ilsync::acquire(&live.to_string_lossy(), w.limits.child, &env);
     assert!(matches!(held, Ok(Some(_))), "the live lock");
+    let _ = std::fs::remove_file(w.root.join("calls"));
+    canary(&w);
+    assert!(w.calls().contains("sync"), "{}", w.calls());
+    drop(held);
+    let held = ilsync::acquire(&store.to_string_lossy(), w.limits.child, &env);
+    assert!(matches!(held, Ok(Some(_))), "the canary store's lock");
     let _ = std::fs::remove_file(w.root.join("calls"));
     canary(&w);
     assert!(!w.calls().contains("sync"), "{}", w.calls());
