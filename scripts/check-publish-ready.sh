@@ -53,10 +53,6 @@ set -euo pipefail
 WORKSPACE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${WORKSPACE_ROOT}"
 
-# X.Y.Z or X.Y.Z-rc.N (N a positive integer, no leading zero): the Architect's
-# ruling on which pre-release form may publish (#13646).
-SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
-
 usage() {
   echo "Usage: scripts/check-publish-ready.sh <crate-name-or-dir>" >&2
   echo "" >&2
@@ -93,21 +89,28 @@ resolve_crate_dir() {
 }
 
 # Why: mirrors read_package_version() in scripts/bump-version.sh — anchor on
-# the FIRST `version = "..."` line so a dependency pin is never matched. A
-# release-candidate crate (e.g. 0.19.0-rc.1) must read too, or the mandatory publish
-# gate blocks it (#13646 fixed the same gap in bump-version.sh).
-# What: prints the package version from a crate's Cargo.toml, or fails. A
-# version is X.Y.Z or X.Y.Z-rc.N; anything else is refused.
+# the FIRST `version = "..."` line so a dependency pin is never matched. That
+# line is read loosely and then checked: a refused package version must be
+# reported as refused, never skipped in favour of a later dependency's version.
+# The only publishable forms are X.Y.Z and X.Y.Z-rc.N (N a positive integer, no
+# leading zero), per the Architect ruling (#13646).
+# What: prints the package version from a crate's Cargo.toml, or fails with a
+# message that says whether the version is missing or refused.
 # Test: scripts/check-publish-ready-selftest.sh
 read_package_version() {
   local manifest="$1"
   local version
+  local re='^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
   # `|| true`: no match must reach the ERROR below, not die silently under
   # pipefail + errexit.
-  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9][^"]*"' "${manifest}" \
+  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[^"]*"' "${manifest}" \
     | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/' || true)"
-  if [[ -z "${version}" ]] || ! [[ "${version}" =~ ${SEMVER_RE} ]]; then
+  if [[ -z "${version}" ]]; then
     echo "ERROR: could not find a package version (version = \"X.Y.Z[-rc.N]\") in ${manifest}" >&2
+    return 1
+  fi
+  if ! [[ "${version}" =~ ${re} ]]; then
+    echo "ERROR: package version '${version}' in ${manifest} is refused: only X.Y.Z or X.Y.Z-rc.N may publish" >&2
     return 1
   fi
   echo "${version}"
@@ -259,7 +262,4 @@ main() {
   exit 0
 }
 
-# Sourceable by the selftest without running main (CHECK_PUBLISH_READY_SOURCE_ONLY=1).
-if [[ "${CHECK_PUBLISH_READY_SOURCE_ONLY:-0}" != "1" ]]; then
-  main "$@"
-fi
+main "$@"

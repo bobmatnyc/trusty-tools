@@ -479,17 +479,20 @@ fi
 
 # The version `cargo publish` ships and check_semver.sh compares. Read even
 # when a version argument is given, so full mode can refuse a mismatch.
-# read_manifest_version <manifest> — the first `version = "X.Y.Z[-pre]"` line,
-# or empty. #13578: a prerelease (`2.0.0-rc.1`) is a publishable version; build
-# metadata is not matched. Architect ruling (#13646): the only prerelease form is
-# `-rc.N` (N a positive integer, no leading zero), the same pattern as
-# check-publish-ready.sh, so `1.2.3-beta.1`, `1.2.3-rc` and `1.2.3-rc.0` read
-# as empty.
+# read_manifest_version <manifest> — the first `version = "..."` line, if it is
+# `X.Y.Z[-rc.N]`; empty otherwise. #13578: a prerelease is a publishable version;
+# build metadata is not. Architect ruling (#13646): the only prerelease form is
+# `-rc.N` (N a positive integer, no leading zero). The first line is read loosely
+# and then checked, so a refused package version (`1.2.3-beta.1`) reads as empty
+# and is never replaced by a later dependency-table `version = "..."` line.
 # Test: preflight-check5-selftest.sh case (v).
 read_manifest_version() {
-  local re='[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?'
-  grep -m1 -E "^version[[:space:]]*=[[:space:]]*\"${re}\"" "$1" \
-    | sed -E "s/^version[[:space:]]*=[[:space:]]*\"(${re})\".*/\1/" || true
+  local raw
+  raw="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[^"]*"' "$1" \
+    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/' || true)"
+  if [[ "$raw" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+    printf '%s\n' "$raw"
+  fi
 }
 MANIFEST_VERSION="$(read_manifest_version "$MANIFEST")"
 if [ -n "$VERSION_ARG" ]; then
@@ -497,7 +500,12 @@ if [ -n "$VERSION_ARG" ]; then
 else
   VERSION="$MANIFEST_VERSION"
   if [ -z "$VERSION" ]; then
-    echo "preflight-publish: ERROR: could not find version = \"X.Y.Z[-rc.N]\" in ${MANIFEST}" >&2
+    raw_line="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[^"]*"' "$MANIFEST" || true)"
+    if [ -n "$raw_line" ]; then
+      echo "preflight-publish: ERROR: package version refused in ${MANIFEST}: ${raw_line} — only X.Y.Z or X.Y.Z-rc.N may publish" >&2
+    else
+      echo "preflight-publish: ERROR: could not find version = \"X.Y.Z[-rc.N]\" in ${MANIFEST}" >&2
+    fi
     echo "  (pass an explicit version argument instead: scripts/preflight-publish.sh ${CRATE_INPUT} <version>)" >&2
     exit 2
   fi

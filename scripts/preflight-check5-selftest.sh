@@ -837,31 +837,39 @@ check_raw "version/(v) plain manifest version is read" 0 "read=<>" "read=<1.6.4>
 raw="$(run_version_guard 0 2.0.0-rc.1 2.0.0-rc.1)"
 check_raw "version/(v) full run, prerelease argument == manifest" 0 "[FAIL]"
 # Only -rc.N (N >= 1, no leading zero) is a publishable pre-release (Architect
-# ruling, #13646). The fixture has no dependency pin: grep -m1 would otherwise
-# skip a refused package line and read the pin.
-run_bare_manifest_version() {
-  (
-    set +e
-    eval "$(awk '/^read_manifest_version\(\) \{/,/^\}/' "$UNDER_TEST")"
-    printf '[package]\nname = "trusty-mpm"\nversion = "%s"\n' "$1" > "${SCRATCH}/v-Cargo.toml"
-    out="$(read_manifest_version "${SCRATCH}/v-Cargo.toml" 2>&1)"
-    echo "$?"
-    printf 'read=<%s>\n' "$out"
-  )
-}
+# ruling, #13646). run_manifest_version's fixture has a dotted dependency table
+# after [package]: a refused package version must read empty, never the
+# dependency's 1.2.3.
 for ok in 0.19.0 0.19.0-rc.1 2.0.0-rc.12; do
-  raw="$(run_bare_manifest_version "$ok")"
+  raw="$(run_manifest_version "$ok")"
   check_raw "version/(v) manifest version '${ok}' is read" 0 "read=<>" "read=<${ok}>"
 done
 for bad in 0.19.0-beta.1 0.19.0-rc 0.19.0-rc.0 0.19.0-rc.01 0.19.0-rc.1.2 2.0.0- 2.0.0+b1 abc; do
-  raw="$(run_bare_manifest_version "$bad")"
+  raw="$(run_manifest_version "$bad")"
   check_raw "version/(v) manifest version '${bad}' reads empty" 0 "read=<${bad}>" "read=<>"
 done
+
+# Execute the script in a scratch repo holding one fake crate whose manifest has
+# a dotted dependency table after [package]. run_exec <manifest-version> [arg]
+# prints 2 when the script exits 2 with the wanted refusal text, else x(rc=N),
+# then the first lines of output.
+run_exec() {
+  local d="${SCRATCH}/refused-exec" out rc=0 want="$3"
+  rm -rf "$d"; mkdir -p "$d/scripts/lib" "$d/crates/fake"
+  cp "$UNDER_TEST" "$d/scripts/preflight-publish.sh"
+  cp "$LIB_UNDER_TEST" "$d/scripts/lib/semver_accepted_breaks.sh"
+  printf '[package]\nname = "fake"\nversion = "%s"\n\n[dependencies.dep]\nversion = "1.0.200"\n' \
+    "$1" > "$d/crates/fake/Cargo.toml"
+  git -C "$d" init -q
+  # perl alarm: a script that accepted the version would run every check.
+  out="$(cd "$d" && perl -e 'alarm 20; exec @ARGV' bash scripts/preflight-publish.sh --check-only fake ${2:+"$2"} 2>&1)" || rc=$?
+  if [[ "$rc" -eq 2 && "$out" == *"$want"* ]]; then echo 2; else echo "x(rc=${rc})"; fi
+  printf '%s\n' "$out" | head -3
+}
+raw="$(run_exec 0.19.0-beta.1 "" "refused")"
+check_raw "version/(v) refused package version exits 2 and says refused" 2 "-" "refused"
 # An explicit garbage version argument is refused before any check runs.
-bad_rc=0
-# perl alarm: a script without the guard would run every check; cap it at 60 s.
-bad_out="$(perl -e 'alarm 60; exec @ARGV' bash "$UNDER_TEST" --check-only trusty-mpm 0.19.0-beta.1 2>&1)" || bad_rc=$?
-raw="${bad_rc}"$'\n'"${bad_out}"
+raw="$(run_exec 1.0.0 0.19.0-beta.1 "is not X.Y.Z or X.Y.Z-rc.N")"
 check_raw "version/(v) garbage version argument exits 2" 2 "-" "is not X.Y.Z or X.Y.Z-rc.N"
 
 echo
