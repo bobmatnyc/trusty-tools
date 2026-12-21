@@ -5,9 +5,10 @@
 //! project directory. On a host without git the install placed every binary
 //! and then failed in that step, exit 1. The prerequisite table lists git as
 //! warn-only, so nothing stopped the run.
-//! What: [`refusal`] reads the prerequisite phase's still-missing list, so a
-//! git that phase auto-installed (`--yes` or a TTY prompt with a package
-//! manager) passes. It returns the one refusal line only on runs that reach
+//! What: [`refusal`] reads the prerequisite phase's still-missing list. The
+//! phase has no auto-install command for git (`install_hint_for("git")`
+//! returns `auto_cmd: None`), but it may have installed tmux, claude or rtk
+//! before the refusal. It returns the one refusal line only on runs that reach
 //! `tm fleet init`, the same condition as the python3 check
 //! ([`super::python_prereq::required`]).
 //! Test: `git_prereq_14000.rs` (the real binary), and `tests` here.
@@ -31,7 +32,7 @@ pub fn refusal(required: bool, still_missing: &[Missing]) -> Option<String> {
     Some(format!(
         "tctl install: {GIT} not found on PATH; trusty-mpm's Architect setup \
          (`tm fleet init`) runs `git init`; install git (e.g. `apt-get install git` or \
-         `brew install git`) and re-run `tctl install`; nothing has been installed"
+         `brew install git`) and re-run `tctl install`; no trusty binaries were installed"
     ))
 }
 
@@ -48,7 +49,7 @@ mod tests {
     }
 
     /// Why: a run that never reaches `tm fleet init`, or one where git is
-    /// present (or was just auto-installed), must not be refused.
+    /// present, must not be refused.
     /// What: the truth table of [`refusal`] over `required` and the list.
     /// Test: This is the test.
     #[test]

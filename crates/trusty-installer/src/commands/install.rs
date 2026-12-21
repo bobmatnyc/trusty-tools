@@ -288,7 +288,7 @@ pub fn run(
             }
         }
         // #14000: `tm fleet init` runs `git init`; refuse before placement if
-        // git is still missing after the phase (which may have installed it).
+        // git is still missing after the phase (it has no auto-install command).
         let git_required = super::python_prereq::required(mpm_selected, service_enabled);
         if let Some(msg) = super::git_prereq::refusal(git_required, &phase_result.still_missing) {
             if json {
