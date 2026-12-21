@@ -293,12 +293,8 @@ fn layout() -> Layout {
 }
 
 impl Layout {
-    /// `template` with each placeholder not after a `$` replaced.
-    fn command(&self, template: &str) -> String {
-        self.command_with(template, None)
-    }
-
-    /// [`Layout::command`] with `{T}` read as `scratch` when it is given.
+    /// `template` with each placeholder not after a `$` replaced; `{T}` is
+    /// read as `scratch` when it is given.
     fn command_with(&self, template: &str, scratch: Option<&str>) -> String {
         let mut out = String::with_capacity(template.len() * 2);
         let mut rest = template;
@@ -499,7 +495,7 @@ const BASE_ALLOW_ROWS: usize = 423;
 /// an `e` followed by a delimiter. The macOS root `/private/var/...` holds
 /// `private/` and so refused the row; a Linux root did not. This root holds
 /// no `e` before a delimiter, so seed-043 is ACCEPTED on every host. That
-/// `(` gap is filed separately as a follow-up to #13941.
+/// `(` gap is tracked in #13992, the follow-up to #13941.
 const COUNT_SCRATCH_ROOT: &str = "/fx/scratch-tmp";
 
 /// #13941: the base `ALLOW` rows the guard accepts on this branch, with
