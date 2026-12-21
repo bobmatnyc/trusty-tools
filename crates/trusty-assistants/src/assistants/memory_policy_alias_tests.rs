@@ -769,8 +769,36 @@ impl ToolExecutor for RacingRead {
     }
 }
 
+/// The daemon's `palace_list` over `registry`: every directory holding a
+/// `palace.json`, as the daemon lists them (#13892).
+struct DiskPalaces {
+    name: String,
+    registry: PathBuf,
+}
+
+#[async_trait]
+impl ToolExecutor for DiskPalaces {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn schema(&self) -> Value {
+        json!({ "type": "function", "function": { "name": self.name, "parameters": {} } })
+    }
+
+    async fn execute(&self, _args: Value) -> ToolResult {
+        let entries = std::fs::read_dir(&self.registry).expect("read the registry");
+        let palaces: Vec<String> = entries
+            .map(|entry| entry.expect("a registry entry").path())
+            .filter(|dir| dir.join("palace.json").is_file())
+            .filter_map(|dir| Some(dir.file_name()?.to_str()?.to_string()))
+            .collect();
+        ToolResult::ok(json!({ "palaces": palaces }).to_string())
+    }
+}
+
 /// `tool` for `home-a`, own palace `a-notes`, checked now, over a
-/// [`RacingRead`]: its result and every `palace` the daemon was sent.
+/// [`RacingRead`] and a [`DiskPalaces`]: its result and every `palace` the daemon was sent.
 async fn racing_read(tool: &str, own: Vec<&'static str>) -> (ToolResult, Vec<Value>) {
     let registry = default_palace_registry_dir().expect("registry dir");
     create_palace(&registry, "b-notes");
@@ -780,6 +808,10 @@ async fn racing_read(tool: &str, own: Vec<&'static str>) -> (ToolResult, Vec<Val
     let name = composed_name(MEMORY_SERVER, tool);
     let sent = Arc::new(Mutex::new(Vec::new()));
     let mut server = ToolRegistry::new();
+    server.register(Arc::new(DiskPalaces {
+        name: composed_name(MEMORY_SERVER, "palace_list"),
+        registry: registry.clone(),
+    }));
     server.register(Arc::new(RacingRead {
         name: name.clone(),
         registry,

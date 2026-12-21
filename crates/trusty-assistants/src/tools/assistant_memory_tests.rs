@@ -1412,6 +1412,11 @@ impl trusty_code::tools::ToolExecutor for DaemonRead {
     }
 }
 
+/// The ask's composed `palace_list`, which the read wrapper calls itself (#13892).
+fn palace_list_name() -> String {
+    trusty_code::mcp::composed_name(crate::ask::memory_read::MEMORY_SERVER, "palace_list")
+}
+
 /// The ask's `kg_query` and `kg_list_subjects` for an assistant whose own
 /// palace is `own`, wrapped by [`crate::ask::memory_read::wrap`] over the
 /// daemon at `socket`; returned as `(kg_query, kg_list_subjects)`.
@@ -1432,6 +1437,11 @@ fn graph_reads(
         }));
         kept.push(name);
     }
+    // #13892: the own-store check asks this daemon, as the ask's server would.
+    scratch.register(Arc::new(DaemonRead {
+        name: palace_list_name(),
+        socket: socket.to_path_buf(),
+    }));
     let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, kept, Ok(own.into()));
     let find = |tool: &str| {
         wrapped
@@ -1456,13 +1466,6 @@ async fn one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one() 
     const RETIRED: &str = "Favourite colour is teal";
     const FOREIGN: &str = "FOREIGN-FACT the gate code is 4471";
     let (one, two) = (policy("one"), policy("two"));
-    // #13892: the ask's list is sent only to an own palace with a store.
-    if !crate::assistants::memory_policy::alias_tests::in_isolated_child(
-        "tools::assistant_memory::m47_tests::one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one",
-        &[one.namespace.as_str()],
-    ) {
-        return;
-    }
     let rows = [
         (one.namespace.clone(), false, CURRENT),
         (one.namespace.clone(), true, RETIRED),
@@ -1470,10 +1473,17 @@ async fn one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one() 
     ];
     let calls = Arc::new(Mutex::new(0_usize));
     let seen = calls.clone();
+    let listed = json!({ "palaces": [one.namespace, two.namespace] });
     let daemon = uds_mock::spawn(move |method: &str, params: Value| {
-        let (method, rows) = (method.to_string(), rows.clone());
-        *seen.lock().expect("lock") += 1;
+        let (method, rows, listed) = (method.to_string(), rows.clone(), listed.clone());
+        // #13892: the ask's own-store check asks `palace_list`; lists are counted.
+        if method == "memory_list" {
+            *seen.lock().expect("lock") += 1;
+        }
         Box::pin(async move {
+            if method == "palace_list" {
+                return Ok(listed);
+            }
             if method != "memory_list" {
                 return Err(RpcError::method_not_found(&method, &[]));
             }
@@ -1493,10 +1503,12 @@ async fn one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one() 
     let name =
         trusty_code::mcp::composed_name(crate::ask::memory_read::MEMORY_SERVER, "memory_list");
     let mut scratch = trusty_code::tools::ToolRegistry::new();
-    scratch.register(Arc::new(DaemonRead {
-        name: name.clone(),
-        socket: daemon.socket().to_path_buf(),
-    }));
+    for tool in [name.clone(), palace_list_name()] {
+        scratch.register(Arc::new(DaemonRead {
+            name: tool,
+            socket: daemon.socket().to_path_buf(),
+        }));
+    }
     let own = Ok(one.namespace.as_str().into());
     let (_, wrapped) = crate::ask::memory_read::wrap(&scratch, vec![name], own);
     assert_eq!(wrapped.len(), 1, "the list is wrapped");
