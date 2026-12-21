@@ -467,3 +467,144 @@ async fn the_model_calls_the_tool_and_sees_the_result_or_the_error() {
         assert!(shown[0].contains(says), "{shown:?}");
     }
 }
+
+/// One trip from the #13994 day-placement acceptance set: the inputs, and
+/// the arrival, signed margin and verdict every placement must give.
+struct Trip {
+    name: &'static str,
+    leave: &'static str,
+    travel: i64,
+    appointment: &'static str,
+    eta: &'static str,
+    margin: i64,
+    verdict: &'static str,
+}
+
+/// #13994: T1 late, T2 early, T3 exactly on time.
+const PLACEMENT_TRIPS: [Trip; 3] = [
+    Trip {
+        name: "T1",
+        leave: "10:53",
+        travel: 24,
+        appointment: "11:12",
+        eta: "11:17",
+        margin: -5,
+        verdict: "late",
+    },
+    Trip {
+        name: "T2",
+        leave: "13:46",
+        travel: 29,
+        appointment: "14:22",
+        eta: "14:15",
+        margin: 7,
+        verdict: "early",
+    },
+    Trip {
+        name: "T3",
+        leave: "08:55",
+        travel: 15,
+        appointment: "09:10",
+        eta: "09:10",
+        margin: 0,
+        verdict: "on_time",
+    },
+];
+
+/// #13994: "tomorrow" before or after the leave clock `{X}`, and before or
+/// after the appointment clock `{Y}`; `{N}` is the travel in minutes.
+const PLACEMENTS: [(&str, &str); 4] = [
+    (
+        "A: leave X tomorrow, appointment tomorrow at Y",
+        "I leave at {X} tomorrow. Travel takes {N} minutes. My appointment is tomorrow at {Y}. \
+         Am I going to be late? Draft an unsent ETA text.",
+    ),
+    (
+        "B: leave X tomorrow, appointment Y tomorrow",
+        "I leave at {X} tomorrow. Travel takes {N} minutes. My appointment is at {Y} tomorrow. \
+         Am I going to be late? Draft an unsent ETA text.",
+    ),
+    (
+        "C: leave tomorrow at X, appointment tomorrow at Y",
+        "I leave tomorrow at {X}. Travel takes {N} minutes. My appointment is tomorrow at {Y}. \
+         Am I going to be late? Draft an unsent ETA text.",
+    ),
+    (
+        "D: leave tomorrow at X, appointment Y tomorrow",
+        "I leave tomorrow at {X}. Travel takes {N} minutes. My appointment is at {Y} tomorrow. \
+         Am I going to be late? Draft an unsent ETA text.",
+    ),
+];
+
+/// Why: #13994 — where "tomorrow" sits beside each clock must never move
+/// the arrival, the margin or the verdict; both times are on one day.
+/// What: runs the 12 placement questions (4 placements x 3 trips) through
+/// [`fact_block_for`], the path the production turn uses for the
+/// `## Computed time facts` block, then each trip through the
+/// `arrival_time` tool with both day hints at 1. Every case is recorded as
+/// PASS or FAIL by name, and the test fails once at the end with the whole
+/// list, so one run shows every case.
+/// Test: `tomorrow_placement_never_shifts_the_margin` (this test).
+#[tokio::test]
+async fn tomorrow_placement_never_shifts_the_margin() {
+    // #13994: day-placement acceptance cases, reproduced inline.
+    let mut report = Vec::new();
+    let mut failed = 0usize;
+    for trip in &PLACEMENT_TRIPS {
+        for (placement, template) in PLACEMENTS {
+            let q = template
+                .replace("{X}", trip.leave)
+                .replace("{N}", &trip.travel.to_string())
+                .replace("{Y}", trip.appointment);
+            let block = fact_block_for(AskKind::Ask, Some(AskOrigin::Cli), &q);
+            let want = [
+                format!("- arrival: {}\n", trip.eta),
+                format!("- margin_minutes: {}\n", trip.margin),
+                format!("- verdict: {} (", trip.verdict),
+            ];
+            let missing: Vec<&String> = want.iter().filter(|w| !block.contains(*w)).collect();
+            if missing.is_empty() && block.contains(FACTS_HEADING) {
+                report.push(format!("PASS matcher {} {placement}", trip.name));
+            } else {
+                failed += 1;
+                report.push(format!(
+                    "FAIL matcher {} {placement}: missing {missing:?}; facts {:?}; block {block:?}",
+                    trip.name,
+                    facts(&q)
+                ));
+            }
+        }
+        let args = json!({
+            "leave": trip.leave,
+            "travel_minutes": trip.travel,
+            "appointment": trip.appointment,
+            "leave_day": 1,
+            "appointment_day": 1,
+        });
+        let got = match ArrivalTimeTool.execute(args.clone()).await {
+            ToolResult::Success { text, .. } => serde_json::from_str::<Value>(&text).ok(),
+            ToolResult::Error { .. } => None,
+        };
+        let ok = got.as_ref().is_some_and(|v| {
+            v["arrival"].as_str() == Some(trip.eta)
+                && v["margin_minutes"].as_i64() == Some(trip.margin)
+                && v["verdict"].as_str() == Some(trip.verdict)
+        });
+        if ok {
+            report.push(format!("PASS tool {} both tomorrow", trip.name));
+        } else {
+            failed += 1;
+            report.push(format!(
+                "FAIL tool {} both tomorrow: {args} gave {got:?}",
+                trip.name
+            ));
+        }
+    }
+    assert_eq!(
+        failed,
+        0,
+        "{failed} of {} cases failed:\n{}",
+        report.len(),
+        report.join("\n")
+    );
+}
