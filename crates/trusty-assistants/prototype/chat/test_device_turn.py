@@ -381,6 +381,12 @@ class PartialLineTests(unittest.TestCase):
 
 
 class PromptTests(unittest.TestCase):
+    def test_the_schedule_block_says_an_edit_is_a_delete_and_an_add(self) -> None:
+        # #13920: the same two sentences as src/ask/prompt.rs `SCHEDULE_BLOCK`.
+        for sentence in ("You cannot change a scheduled task.",
+                         "An edit of a scheduled task is deleting the old task and adding a new one."):
+            self.assertIn(sentence, device_prompt.SCHEDULE_BLOCK)
+
     def test_the_time_line_matches_the_rust_format(self) -> None:
         now = dt.datetime(2026, 12, 9, 18, 59, tzinfo=dt.timezone(dt.timedelta(hours=-5)))
         self.assertEqual(device_prompt.time_line(now),

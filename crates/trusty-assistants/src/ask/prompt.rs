@@ -50,6 +50,7 @@ const MEMORY_WORDS: &str = "In your reply, describe your memory in plain words: 
 /// What: when to write the block, its JSON shape (the console's plan rule
 /// shape), one block at most and no time zone.
 /// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
+// #13920: owner ruling Dsq, an edit is a delete and an add; keep device_prompt.py in step.
 const SCHEDULE_BLOCK: &str = "When the owner asks you to schedule something (a reminder, a \
      recurring check, a task at a set time), end your reply with one fenced block whose info \
      string is `schedule`, holding one JSON object: {\"instruction\": the task in the owner's \
@@ -61,7 +62,8 @@ const SCHEDULE_BLOCK: &str = "When the owner asks you to schedule something (a r
      time; never add a time zone. A weekly rule takes one weekday; for several days, say that \
      is not supported yet and write no block. The block only proposes the task: say it is \
      scheduled only once the owner confirms it. Write no block unless the owner asked to \
-     schedule something, and never more than one.\n";
+     schedule something, and never more than one. You cannot change a scheduled task. An \
+     edit of a scheduled task is deleting the old task and adding a new one.\n";
 
 /// The prompt line that tells the model the current local date and time.
 ///
@@ -379,4 +381,26 @@ pub(super) fn prompt_offering(
     // #12981: the instructions of this home's own skills; empty when none.
     out.push_str(&skills::skills_prompt(home));
     out
+}
+
+#[cfg(test)]
+mod schedule_wording_tests {
+    use super::SCHEDULE_BLOCK;
+
+    /// Why: #13920 — owner ruling Dsq (2026-12-20): for December an edit of a scheduled
+    /// task is deleting the old task and adding a new one; the assistant cannot change one.
+    /// What: the block carries both sentences, word for word.
+    /// Test: this test.
+    #[test]
+    fn the_schedule_block_says_an_edit_is_a_delete_and_an_add() {
+        for sentence in [
+            "You cannot change a scheduled task.",
+            "An edit of a scheduled task is deleting the old task and adding a new one.",
+        ] {
+            assert!(
+                SCHEDULE_BLOCK.contains(sentence),
+                "SCHEDULE_BLOCK lacks: {sentence}"
+            );
+        }
+    }
 }
