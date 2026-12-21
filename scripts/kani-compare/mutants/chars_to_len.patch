@@ -1,0 +1,13 @@
+diff --git a/crates/trusty-delegation-guard/src/verdict.rs b/crates/trusty-delegation-guard/src/verdict.rs
+index 32fe8f57d2..9ceec95921 100644
+--- a/crates/trusty-delegation-guard/src/verdict.rs
++++ b/crates/trusty-delegation-guard/src/verdict.rs
+@@ -235,7 +235,7 @@ impl DgVerdict {
+     /// `mismatch_of_exactly_300_ascii_chars_is_ok`, `mismatch_of_301_ascii_chars_is_rejected`,
+     /// `mismatch_of_300_two_byte_chars_is_ok`, `mismatch_of_301_two_byte_chars_is_rejected`.
+     pub fn validate(&self) -> Result<()> {
+-        if self.mismatch.chars().count() > MISMATCH_MAX_CHARS {
++        if self.mismatch.len() > MISMATCH_MAX_CHARS {
+             return Err(DgError::MalformedVerdict("mismatch over 300 chars"));
+         }
+         match (self.status, &self.unavailable, self.verdict) {

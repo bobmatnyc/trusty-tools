@@ -1,0 +1,13 @@
+diff --git a/crates/trusty-delegation-guard/src/verdict.rs b/crates/trusty-delegation-guard/src/verdict.rs
+index 32fe8f57d2..a4c4b10975 100644
+--- a/crates/trusty-delegation-guard/src/verdict.rs
++++ b/crates/trusty-delegation-guard/src/verdict.rs
+@@ -241,7 +241,7 @@ impl DgVerdict {
+         match (self.status, &self.unavailable, self.verdict) {
+             (Status::Ok, None, Some(_)) => {}
+             (Status::Unavailable, Some(_), None) => {
+-                if !self.rule_refs.is_empty() || self.failure_category.is_some() {
++                if !self.rule_refs.is_empty() {
+                     return Err(DgError::MalformedVerdict(
+                         "unavailable verdict carries findings",
+                     ));

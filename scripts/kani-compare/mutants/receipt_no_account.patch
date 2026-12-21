@@ -1,0 +1,13 @@
+diff --git a/crates/trusty-delegation-guard/src/verdict.rs b/crates/trusty-delegation-guard/src/verdict.rs
+index 32fe8f57d2..8ae0ee033d 100644
+--- a/crates/trusty-delegation-guard/src/verdict.rs
++++ b/crates/trusty-delegation-guard/src/verdict.rs
+@@ -255,7 +255,7 @@ impl DgVerdict {
+             }
+         }
+         let m = &self.model;
+-        if [&m.alias, &m.provider, &m.id, &m.account]
++        if [&m.alias, &m.provider, &m.id]
+             .iter()
+             .any(|s| s.is_empty())
+         {

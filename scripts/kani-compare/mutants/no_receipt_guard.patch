@@ -1,0 +1,18 @@
+diff --git a/crates/trusty-delegation-guard/src/verdict.rs b/crates/trusty-delegation-guard/src/verdict.rs
+index 32fe8f57d2..2e058ed684 100644
+--- a/crates/trusty-delegation-guard/src/verdict.rs
++++ b/crates/trusty-delegation-guard/src/verdict.rs
+@@ -254,13 +254,6 @@ impl DgVerdict {
+                 ));
+             }
+         }
+-        let m = &self.model;
+-        if [&m.alias, &m.provider, &m.id, &m.account]
+-            .iter()
+-            .any(|s| s.is_empty())
+-        {
+-            return Err(DgError::MalformedVerdict("ok verdict without full receipt"));
+-        }
+         match self.verdict {
+             Some(Verdict::Allow) if self.failure_category.is_some() => {
+                 Err(DgError::MalformedVerdict("allow with failure_category"))

@@ -1,0 +1,13 @@
+diff --git a/crates/trusty-delegation-guard/src/verdict.rs b/crates/trusty-delegation-guard/src/verdict.rs
+index 32fe8f57d2..a5047afeed 100644
+--- a/crates/trusty-delegation-guard/src/verdict.rs
++++ b/crates/trusty-delegation-guard/src/verdict.rs
+@@ -12,7 +12,7 @@ use crate::hash::Sha256Hex;
+ pub const VERDICT_SCHEMA: &str = "dg.verdict.v1";
+ 
+ /// Maximum `mismatch` length in chars (§4.5).
+-pub const MISMATCH_MAX_CHARS: usize = 300;
++pub const MISMATCH_MAX_CHARS: usize = 301;
+ 
+ /// Who paid for the call. A1: always our account; there is no other variant,
+ /// so a recipient-funded receipt cannot parse.

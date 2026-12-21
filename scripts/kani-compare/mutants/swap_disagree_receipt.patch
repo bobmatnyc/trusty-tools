@@ -1,0 +1,22 @@
+diff --git a/crates/trusty-delegation-guard/src/verdict.rs b/crates/trusty-delegation-guard/src/verdict.rs
+index 32fe8f57d2..0e8e118c8d 100644
+--- a/crates/trusty-delegation-guard/src/verdict.rs
++++ b/crates/trusty-delegation-guard/src/verdict.rs
+@@ -250,7 +250,7 @@ impl DgVerdict {
+             }
+             _ => {
+                 return Err(DgError::MalformedVerdict(
+-                    "status, unavailable and verdict disagree",
++                    "ok verdict without full receipt",
+                 ));
+             }
+         }
+@@ -259,7 +259,7 @@ impl DgVerdict {
+             .iter()
+             .any(|s| s.is_empty())
+         {
+-            return Err(DgError::MalformedVerdict("ok verdict without full receipt"));
++            return Err(DgError::MalformedVerdict("status, unavailable and verdict disagree"));
+         }
+         match self.verdict {
+             Some(Verdict::Allow) if self.failure_category.is_some() => {

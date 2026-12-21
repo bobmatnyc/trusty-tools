@@ -1,0 +1,17 @@
+diff --git a/crates/trusty-delegation-guard/src/verdict.rs b/crates/trusty-delegation-guard/src/verdict.rs
+index 32fe8f57d2..7a94c74536 100644
+--- a/crates/trusty-delegation-guard/src/verdict.rs
++++ b/crates/trusty-delegation-guard/src/verdict.rs
+@@ -263,10 +263,10 @@ impl DgVerdict {
+         }
+         match self.verdict {
+             Some(Verdict::Allow) if self.failure_category.is_some() => {
+-                Err(DgError::MalformedVerdict("allow with failure_category"))
++                Err(DgError::MalformedVerdict("revise without rule_ref"))
+             }
+             Some(Verdict::Revise) if self.rule_refs.is_empty() => {
+-                Err(DgError::MalformedVerdict("revise without rule_ref"))
++                Err(DgError::MalformedVerdict("allow with failure_category"))
+             }
+             _ => Ok(()),
+         }
