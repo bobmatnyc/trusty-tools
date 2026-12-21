@@ -22,8 +22,10 @@
 //! 1. A new [`Request`] field has a default that means the old behaviour,
 //!    and is left off the wire at that default, so an old request line is
 //!    unchanged.
-//! 2. A worker lists each output it serves beyond plain in [`Hello`]'s
-//!    `outputs`. A host refuses, at the hello and before any document is
+//! 2. A worker lists each output it serves in [`Hello`]'s `outputs`;
+//!    plain is always implied. A host ignores an entry it does not know, so
+//!    a later worker's new output does not break an older host. A host
+//!    refuses, at the hello and before any document is
 //!    sent, a worker that does not list the output it asks for. A worker
 //!    from trusty-summarizer 0.2.2 or earlier sends no `outputs` and serves
 //!    plain text only.
@@ -119,9 +121,30 @@ pub struct Hello {
     pub protocol: u32,
     /// #13965: the outputs the worker serves. Absent (a worker from
     /// trusty-summarizer 0.2.2 or earlier) means plain only. See the module
-    /// doc, "Versioning".
-    #[serde(default)]
+    /// doc, "Versioning". Entries this build does not know are dropped
+    /// when the hello is read, so a later worker still says hello here.
+    #[serde(default, deserialize_with = "known_outputs")]
     pub outputs: Vec<OutputKind>,
+}
+
+/// Reads `outputs`, keeping the [`OutputKind`]s this build knows and
+/// dropping the rest (#13965, rule 2).
+///
+/// Test: `unknown_outputs_in_a_hello_are_ignored`
+fn known_outputs<'de, D>(de: D) -> std::result::Result<Vec<OutputKind>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::IntoDeserializer;
+    let names = Vec::<String>::deserialize(de)?;
+    Ok(names
+        .iter()
+        .filter_map(|name| {
+            let de: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
+                name.as_str().into_deserializer();
+            OutputKind::deserialize(de).ok()
+        })
+        .collect())
 }
 
 impl Hello {
@@ -369,5 +392,25 @@ mod tests {
         assert!(!old.serves(OutputKind::Markdown));
         let line = serde_json::to_string(&current).unwrap();
         assert!(line.contains(r#""outputs":["plain","markdown"]"#), "{line}");
+    }
+
+    // #13965 critic HIGH: a later worker's new output must not fail the
+    // hello; requests stay strict.
+    #[test]
+    fn unknown_outputs_in_a_hello_are_ignored() {
+        let line = r#"{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w1","protocol":1,"outputs":["plain","markdown","future"]}"#;
+        let h: Hello = serde_json::from_str(line).unwrap();
+        assert!(h.same_build(), "{h:?}");
+        assert!(h.serves(OutputKind::Plain));
+        assert!(h.serves(OutputKind::Markdown));
+        assert_eq!(h.outputs, vec![OutputKind::Plain, OutputKind::Markdown]);
+        let only_future = r#"{"hello":"trusty-summarizer-convert","converter":"xberg-1.3.10+w1","protocol":1,"outputs":["future"]}"#;
+        let h: Hello = serde_json::from_str(only_future).unwrap();
+        assert!(h.serves(OutputKind::Plain) && !h.serves(OutputKind::Markdown));
+        let req = r#"{"id":1,"format":"html","len":2,"output":"future"}"#;
+        assert!(
+            serde_json::from_str::<Request>(req).is_err(),
+            "requests stay strict"
+        );
     }
 }

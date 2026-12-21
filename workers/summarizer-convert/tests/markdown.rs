@@ -74,7 +74,7 @@ fn markdown_output_has_headings_and_plain_has_none() {
 }
 
 #[test]
-fn markdown_request_to_an_older_worker_is_a_protocol_error() {
+fn a_worker_that_lists_markdown_but_answers_plain_is_a_protocol_error() {
     let stand_in = Path::new(REAL)
         .parent()
         .unwrap()
