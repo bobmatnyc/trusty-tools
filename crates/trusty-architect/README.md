@@ -490,9 +490,9 @@ trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-r
   variables name), or with a symlink in `DIR` that leads out of it, the
   canary is a failure line and nothing is written. Its temporary files go to
   a directory in `DIR` that it removes at the end.
-- `DIR` needs a ledger with the goal `ar-G01` before the first run:
-  `trusty-architect-il datg --project DIR/local/il init --code ar`, then
-  `trusty-architect-il datg --project DIR/local/il add G --title "selftest canary" --maps G01`.
+- `DIR` needs a ledger with one goal before the first run (`<code>` is the ledger's id prefix, `<goal-id>` the goal's id):
+  `trusty-architect-il datg --project DIR/local/il init --code <code>`, then
+  `trusty-architect-il datg --project DIR/local/il add G --title "selftest canary" --maps <goal-id>`.
 - The canary item is deleted on every path; a failed delete is a failure line.
 - The poller check follows `local/meta/cutover.json`: `fleet-poll.py` while
   the marker is absent or `shadow`, the `trusty-architect-sched` daemon once
