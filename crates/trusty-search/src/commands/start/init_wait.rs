@@ -6,8 +6,9 @@
 //! `tokio::time::timeout(.., init_handle)` dropped the `JoinHandle` on the
 //! deadline, so the init finished minutes later into a dropped result and the
 //! daemon stayed in `embedder=error` until a restart.
-//! What: [`await_embedder_init`] records the deadline as a non-final error,
-//! keeps the handle, and still returns the embedder when the init finishes.
+//! What: [`await_embedder_init`] logs the deadline, keeps the handle, and
+//! still returns the embedder when the init finishes. The embedder stays
+//! `initializing` until then; only the init's own failure records an error.
 //! Test: `tests_13800.rs`.
 
 use std::fmt::Display;
@@ -21,16 +22,18 @@ use crate::service::SearchAppState;
 /// Await the embedder init task, past its deadline if need be.
 ///
 /// Why: a slow first bootstrap is not a failure; only an `Err` or a panic
-/// from the init itself is. The deadline still matters, so `/health` and
-/// `POST /indexes` say why the vector lane is not up yet.
-/// What: on the deadline, records `init timed out after Ns; still waiting`
-/// via `install_embedder_error` (readiness stays `false`), then keeps
-/// awaiting the same handle. Returns `Some(value)` when the init succeeds,
-/// before or after the deadline; the caller installs it, which clears the
-/// error. Returns `None` after recording the init's own error or panic; it
-/// never reports ready for a failed init.
+/// from the init itself is. So while the init runs, `/health` must read
+/// `initializing` and `POST /indexes` must answer the retryable
+/// "initializing" 503, not the final init-failure one.
+/// What: on the deadline, logs a warning and keeps awaiting the same handle;
+/// it records no error, so readiness stays `false` with no error set. Returns
+/// `Some(value)` when the init succeeds, before or after the deadline; the
+/// caller installs it. Returns `None` after recording the init's own error or
+/// panic; it never reports ready for a failed init.
 /// Test: `late_init_success_after_the_deadline_is_returned`,
-/// `late_init_failure_after_the_deadline_stays_an_error`.
+/// `late_init_failure_after_the_deadline_stays_an_error`,
+/// `health_reads_initializing_past_the_deadline`,
+/// `create_index_answers_initializing_past_the_deadline`.
 pub(super) async fn await_embedder_init<T, E: Display>(
     state: SearchAppState,
     timeout: Duration,
@@ -42,19 +45,16 @@ pub(super) async fn await_embedder_init<T, E: Display>(
         Err(_elapsed) => {
             // The blocking init thread cannot be cancelled (native ORT code,
             // or a venv download); keep its handle and take its result later.
-            tracing::error!(
+            tracing::warn!(
                 "embedder init timed out after {secs}s — still waiting for it \
                  to finish (a first python venv bootstrap can take minutes; \
                  TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS raises the limit, see \
                  GitHub #121)"
             );
-            state
-                .install_embedder_error(format!(
-                    "init timed out after {secs}s; still waiting for it to finish"
-                ))
-                .await;
+            // #13800: no `install_embedder_error` here — a running init is
+            // `initializing`, not a failure (AC2).
             eprintln!(
-                "{} embedder init timed out after {secs}s — see GitHub #121. \
+                "{} embedder init still running after {secs}s — see GitHub #121. \
                  Daemon is up in BM25-only mode until the init finishes.",
                 "✗".red()
             );
