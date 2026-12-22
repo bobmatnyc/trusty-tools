@@ -78,7 +78,7 @@ pub(crate) fn dispatch(st: &State, conn: Conn) -> Conn {
 /// [`origin_allowed`] admits: none or an empty one is 403 `same-origin Origin
 /// required`, a foreign one 403 `cross-origin write refused`. Departure: the
 /// Python `_guard` checks `Origin` only when the header is present.
-/// Test: `no_origin_store_add_is_refused` (one per route),
+/// Test: the per-route no-Origin tests and
 /// `an_empty_origin_is_refused_as_a_missing_one`,
 /// `every_write_route_refuses_a_foreign_origin`,
 /// `every_write_route_admits_its_own_origin` (`tests/dashboard_origin_required.rs`).
