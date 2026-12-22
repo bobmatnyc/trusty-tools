@@ -6,7 +6,9 @@ import threading
 from unittest.mock import Mock, patch
 
 import architect_chat
+import console_backend
 import owner_route
+import thread_names
 import server
 from test_threads import ChatCase
 
@@ -22,9 +24,9 @@ class ArchitectTests(ChatCase):
         env.start()
         self.addCleanup(env.stop)
         backend = Mock(origin="test")
-        backend.list_ids.return_value = ["assistant", "architect"]
+        backend.list_ids.return_value = ["assistant", "architect", "cto-assistant", "izzie", "researcher", "writing-assistant"]
         self.srv = server.make_server(port=0, delay=0, run_dir=self.run_dir, backend=backend,
-                                      allow=["assistant", "architect"])
+                                      allow=backend.list_ids.return_value)
         self.srv.allow_origins = (REMOTE_ORIGIN,)  # already-parsed form; origin_allowed reads it per request
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -92,3 +94,29 @@ class ArchitectTests(ChatCase):
             events = self.stream("architect", turn["turn_id"])
             self.assertEqual(events[0][0], "failure")
             tool.assert_not_called()
+
+    def test_code_uses_scoped_ask_for_every_assistant(self):
+        backend = self.srv.backend
+        backend.ask.return_value = console_backend.Answer("Check your owner session.", owner=False)
+        with patch.object(architect_chat, "relay") as relay:
+            for name in backend.list_ids.return_value:
+                for command in ("/code fix a test", "/code-status key1"):
+                    with self.subTest(name=name, command=command):
+                        turn = self.turn(name, command)
+                        events = self.stream(name, turn["turn_id"])
+                        self.assertIn(("no_write_tools", {}), events)
+                        ask = backend.ask.call_args
+                        self.assertEqual(ask.args[0], thread_names.ask_text(command))
+                        self.assertEqual(ask.kwargs["instance"], name)
+                        self.assertEqual(ask.kwargs["thread"], turn["thread"]["id"])
+                        self.assertNotIn("kind", ask.kwargs)
+            relay.assert_not_called()
+            self.assertEqual(backend.ask.call_count, 12)
+
+    def test_mention_is_still_advisory(self):
+        with patch.object(architect_chat, "relay", return_value=("ok", None)) as relay:
+            for text in ("Discuss /code", "/codebase overview"):
+                turn = self.turn("architect", text)
+                self.stream("architect", turn["turn_id"])
+            self.assertEqual(relay.call_count, 2)
+            self.srv.backend.ask.assert_not_called()

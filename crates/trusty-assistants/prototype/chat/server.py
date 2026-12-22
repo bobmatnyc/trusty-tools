@@ -396,7 +396,8 @@ class ChatHandler(BaseHTTPRequestHandler):
             raise BadRequest(HTTPStatus.BAD_REQUEST, "live mode needs question text; attachments are not sent")
         if "kind" in body and body["kind"] != ASK_KIND_DIGEST:  # #13525: the console takes digest alone
             raise BadRequest(HTTPStatus.BAD_REQUEST, f'kind must be "{ASK_KIND_DIGEST}" or absent')
-        if architect_chat.configured(assistant.id):
+        # A direct coding command belongs to the normal scoped ask engine, never the fleet inbox.
+        if architect_chat.configured(assistant.id) and text.split(maxsplit=1)[0] not in ("/code", "/code-status"):
             body = dict(body, kind="architect-direct")
         return thread_routes.start_turn(self.server, assistant, body, text, atts)  # #12617: every turn has a thread
 

@@ -473,9 +473,15 @@ async fn ta_decline_routes_an_action_a_handoff_and_refuses_an_ambiguous_id() {
         }
     ));
 
-    propose(&home, Target::Architect, Some("k-1"), "Export my drafts.")
-        .await
-        .expect("propose handoff");
+    propose(
+        &home,
+        None,
+        Target::Architect,
+        Some("k-1"),
+        "Export my drafts.",
+    )
+    .await
+    .expect("propose handoff");
     let report = crate::cli::decline_routed(&home, "k-1")
         .await
         .expect("decline the handoff");
@@ -487,6 +493,7 @@ async fn ta_decline_routes_an_action_a_handoff_and_refuses_an_ambiguous_id() {
     );
     propose(
         &home,
+        None,
         Target::Architect,
         Some(both.as_str()),
         "Export my notes.",
