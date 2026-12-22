@@ -53,7 +53,7 @@ lag confined to an unlinked phase newer than every linked one looks like the
 absence of such a phase, and with no linked phase at all the row is INFO —
 nothing to cross-check against.
 
-## Design first (owner ruling 2026-12-22, #14047)
+## Design first (#14047)
 
 A major architectural change is design-first. The order is fixed:
 
