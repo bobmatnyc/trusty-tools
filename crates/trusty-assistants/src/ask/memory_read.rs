@@ -237,7 +237,8 @@ fn scoped_args(palace: &OwnPalace, tool: &str, mut args: Value) -> Result<Value,
 /// fault. Any other palace's absence, or any other error, is not matched.
 /// Test: `super::tests::memory_read_tests::a_read_of_an_own_palace_not_yet_created_finds_no_memories`,
 /// `super::tests::memory_read_tests::other_memory_errors_still_reach_the_model_as_errors`.
-fn is_own_palace_missing(message: &str, own: &str) -> bool {
+// #14052: shared with the bound tools' own-palace reads.
+pub(crate) fn is_own_palace_missing(message: &str, own: &str) -> bool {
     const MARKER: &str = "palace not found: ";
     message.match_indices(MARKER).any(|(at, _)| {
         let Some(tail) = message[at + MARKER.len()..].strip_prefix(own) else {

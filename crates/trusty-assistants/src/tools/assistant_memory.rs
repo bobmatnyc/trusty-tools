@@ -391,6 +391,10 @@ async fn run_prepared(
         Err(e) if method == "memory_forget" && unaudited_removal(&e) => {
             return ToolResult::err(format!("{UNAUDITED_REMOVAL}: {e}"));
         }
+        // #14052: no own palace until the first save, so a read finds nothing.
+        Err(e) if daemon::own_palace_missing(policy, &method, &e) => {
+            return ToolResult::ok(crate::ask::memory_read::NO_MEMORIES_YET);
+        }
         Err(e) => return ToolResult::err(format!("Durable memory operation failed: {e}")),
     };
     if let Some(mut plan) = plan {

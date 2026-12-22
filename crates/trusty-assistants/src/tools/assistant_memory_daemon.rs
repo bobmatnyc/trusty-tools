@@ -1,4 +1,4 @@
-//! The daemon side of a bound memory operation (#14051).
+//! The daemon side of a bound memory operation (#14051, #14052).
 //!
 //! Why: split from `assistant_memory.rs` for the 500-SLOC cap. trusty-memory
 //! keeps the write-only `prompts` room out of recall only; its `memory_list`
@@ -8,8 +8,10 @@
 //! room's drawers looked up first, then left out of the list or refused for
 //! the forget. The pure helpers serve the ask's MCP reads
 //! (`crate::ask::memory_read`) too. [`ensure_palace`] provisions the own
-//! palace before a first write.
-//! Test: `prompts_room_tests`, `crate::ask::tests::prompts_room_tests`.
+//! palace before a first write. #14052: [`own_palace_missing`] reads a list
+//! or recall of an own palace not created yet as nothing saved.
+//! Test: `prompts_room_tests`, `crate::ask::tests::prompts_room_tests`,
+//! `missing_palace_tests`.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -158,6 +160,37 @@ pub(super) async fn rpc_outside_prompts(
     Ok(page)
 }
 
+/// Whether `e`, the error of a `method` call under `policy`, is the daemon's
+/// "palace not found" for the own palace itself.
+///
+/// Why: #14052 — the own palace is created on the first save, so a list or
+/// recall before it is "nothing saved yet", as the ask's MCP reads already
+/// answer (#13470); the bound tools reported it as a read failure.
+/// What: true only for a single-palace read (`memory_list`, `memory_recall`,
+/// `memory_recall_deep`) whose error chain holds a daemon error with code
+/// `CODE_NOT_FOUND` naming the own namespace, or the id it reached
+/// ([`crate::ask::memory_read::is_own_palace_missing`]). Another palace's
+/// absence, another code, or any other error is false.
+/// Test: `missing_palace_tests::a_read_of_an_own_palace_not_yet_created_finds_nothing_saved`,
+/// `missing_palace_tests::only_the_own_palace_not_found_reads_as_nothing_saved`.
+pub(super) fn own_palace_missing(policy: &MemoryPolicy, method: &str, e: &anyhow::Error) -> bool {
+    use crate::ask::memory_read::is_own_palace_missing;
+    use trusty_common::memory_rpc::{CODE_NOT_FOUND, MemoryRpcError};
+    let own = [Some(policy.namespace.as_str()), policy.reached.as_deref()];
+    matches!(
+        method,
+        "memory_list" | "memory_recall" | "memory_recall_deep"
+    ) && e.chain().any(|cause| {
+        cause.downcast_ref::<MemoryRpcError>().is_some_and(|rpc| {
+            rpc.code == CODE_NOT_FOUND
+                && own
+                    .iter()
+                    .flatten()
+                    .any(|own| is_own_palace_missing(&rpc.message, own))
+        })
+    })
+}
+
 /// Create `policy`'s own palace when the daemon does not list it, without
 /// resetting an existing palace's metadata.
 pub(crate) async fn ensure_palace(socket: &Path, policy: &MemoryPolicy) -> anyhow::Result<()> {
@@ -181,3 +214,8 @@ pub(crate) async fn ensure_palace(socket: &Path, policy: &MemoryPolicy) -> anyho
 #[cfg(test)]
 #[path = "assistant_memory_prompts_tests.rs"]
 mod prompts_room_tests;
+
+// #14052: an own palace not created yet reads as nothing saved.
+#[cfg(test)]
+#[path = "assistant_memory_missing_palace_tests.rs"]
+mod missing_palace_tests;
