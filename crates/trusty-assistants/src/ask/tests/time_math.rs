@@ -485,18 +485,37 @@ async fn tomorrow_placement_never_shifts_the_margin() {
     );
 }
 
-/// #13994 delta review: in one sentence, a "tomorrow" between the two clocks
-/// is the appointment's day only; d94eefa40e read it as the leave day too.
-#[test]
-fn tomorrow_between_the_clocks_is_the_appointments_day() {
-    let a = arrival_in(
-        "i leave at 08:00 and drive 23 hours to my appointment tomorrow at 09:00. \
-         will i make it?",
-    );
-    assert_eq!(
-        (a.eta.as_str(), a.margin, a.verdict()),
-        ("07:00 the next day", 120, "early")
-    );
+/// Why: #14017 — the "+120" case (leave 08:00, drive 23 h, appointment
+/// tomorrow 09:00) belongs to #14026; until then it must clarify safely.
+/// What: a "tomorrow" between the two clocks of one sentence, and the "23 h"
+/// form, give an unclear fact; the ask answers with no model call, no clock
+/// and a request for the facts.
+#[tokio::test]
+async fn a_tomorrow_between_the_clocks_clarifies_with_no_clock() {
+    for question in [
+        "I leave at 08:00 and drive 23 hours to my appointment tomorrow at 09:00. Will I make it?",
+        "I leave at 08:00 and drive 23 h to my appointment tomorrow at 09:00. Will I make it?",
+    ] {
+        assert!(
+            matches!(facts(question), Some(Fact::Unclear(_))),
+            "{question}"
+        );
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = role_home(&tmp, "izzie", AssistantRole::Personal);
+        let (answer, requests) = ask(&tmp, &home, question, vec![]).await;
+        assert!(
+            requests.is_empty(),
+            "{question}: {} model requests",
+            requests.len()
+        );
+        assert!(
+            answer.starts_with("I did not compute an arrival time"),
+            "{answer}"
+        );
+        for clock in ["07:00", "08:00", "09:00"] {
+            assert!(!answer.contains(clock), "{question}: {answer}");
+        }
+    }
 }
 
 /// #13994: a departure written with its day after the clock ("leave at 10:53
@@ -745,4 +764,77 @@ async fn both_roles_render_the_same_line() {
             assert_eq!(answer, line, "{id} mixed");
         }
     }
+}
+
+/// The natural closing of the prepared arrival prompts (#14017).
+const NATURAL: &str = "Will I make it and by how much? Draft a short text to the host with my \
+                       ETA. Do not send anything.";
+
+/// Why: #14017 criterion 1 — the prepared prompts' natural form, with the
+/// Case A and B facts, renders from the calculation. What: each ask gives
+/// the computed line and the engine's draft, and the model is never called.
+#[tokio::test]
+async fn the_natural_form_renders_case_a_and_case_b_with_no_model_call() {
+    for (facts_text, line, eta) in [
+        (CASE_A, LINE_A, "My ETA is 11:17, 5 minutes late."),
+        (CASE_B, LINE_B, "My ETA is 3:08, 6 minutes to spare."),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = role_home(&tmp, "izzie", AssistantRole::Personal);
+        let question = format!("{facts_text} {NATURAL}");
+        let ((answer, _, drafts), requests) = ask_outcome(&tmp, &home, &question, vec![]).await;
+        assert!(
+            requests.is_empty(),
+            "{question}: {} model requests",
+            requests.len()
+        );
+        assert_eq!(
+            answer,
+            format!("{line}\n\nDraft, not sent, for the host:\n> {eta}")
+        );
+        let texts: Vec<&str> = drafts.iter().map(|d| d.text.as_str()).collect();
+        assert_eq!(texts, [eta], "{answer}");
+    }
+}
+
+/// #14017 claims (a), (b) and (c): "and by how much", an explicit draft
+/// request and a no-send line each keep the ask timing-only.
+#[tokio::test]
+async fn each_natural_part_alone_keeps_the_ask_timing_only() {
+    let draft =
+        format!("{LINE_A}\n\nDraft, not sent, for the host:\n> My ETA is 11:17, 5 minutes late.");
+    for (tail, want) in [
+        ("Will I make it and by how much?", LINE_A.to_string()),
+        (
+            "Will I make it? Draft a short text to the host with my ETA.",
+            draft,
+        ),
+        ("Will I make it? Do not send anything.", LINE_A.to_string()),
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = role_home(&tmp, "izzie", AssistantRole::Personal);
+        let question = format!("{CASE_A} {tail}");
+        let (answer, requests) = ask(&tmp, &home, &question, vec![]).await;
+        assert!(
+            requests.is_empty(),
+            "{tail}: {} model requests",
+            requests.len()
+        );
+        assert_eq!(answer, want, "{tail}");
+    }
+}
+
+/// Why: #14017 — an old quoted draft clock must not displace confirmed
+/// input. What: Case A with "my earlier text said ETA 11:12" computes from
+/// the stated facts, renders with no model call, and shows no 11:12.
+#[tokio::test]
+async fn an_old_quoted_draft_clock_does_not_displace_the_facts() {
+    let question = format!("{CASE_A} My earlier text said ETA 11:12. Will I make it?");
+    let a = arrival_in(&question);
+    assert_eq!((a.eta.as_str(), a.margin), ("11:17", -5));
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = role_home(&tmp, "izzie", AssistantRole::Personal);
+    let (answer, requests) = ask(&tmp, &home, &question, vec![]).await;
+    assert!(requests.is_empty(), "{} model requests", requests.len());
+    assert_eq!(answer, LINE_A);
 }

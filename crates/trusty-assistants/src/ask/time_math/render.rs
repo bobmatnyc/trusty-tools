@@ -16,7 +16,7 @@ use regex::Regex;
 use super::super::config::AskKind;
 use super::super::owner_turns::AskOrigin;
 use super::turn::{Basis, CLOCK, TurnTime, draft_sentence};
-use super::{facts, owner_text, sentence_spans, whole_message_fact};
+use super::{facts, is_quoted_draft, owner_text, sentence_spans, whole_message_fact};
 
 /// The heading of the system-prompt slot block.
 pub(crate) const SLOTS_HEADING: &str = "## Arrival time slots";
@@ -24,17 +24,27 @@ pub(crate) const SLOTS_HEADING: &str = "## Arrival time slots";
 /// The closed list of arrival questions a timing-only ask may hold.
 static QUESTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^(?:so |and |ok,? |okay,? )?(?:(?:will|can|do|would|could) i make it(?: on time| in time)?|(?:am|will) i (?:be |going to be |gonna be )?(?:late|on time|early|in time)|(?:will|can|do) i get there(?: on time| in time)?|am i running late|how (?:late|early) (?:will|am) i(?: be)?|when (?:will|do) i (?:arrive|get there)|what(?:'s| is) my eta)$",
+        r"^(?:so |and |ok,? |okay,? )?(?:(?:will|can|do|would|could) i make it(?: on time| in time)?|(?:am|will) i (?:be |going to be |gonna be )?(?:late|on time|early|in time)|(?:will|can|do) i get there(?: on time| in time)?|am i running late|how (?:late|early) (?:will|am) i(?: be)?|when (?:will|do) i (?:arrive|get there)|what(?:'s| is) my eta)(?:,? and by how much)?$",
     )
     .expect("the arrival question pattern compiles")
 });
 
-/// The one draft template: "text|tell|message <who> <what>" or "let <who> know <what>".
+/// The draft template: "text|tell|message <who> <what>", "let <who> know
+/// <what>", or #14017 "draft a (short) text to <who> with my ETA".
 static DRAFT_ASK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^(?:(?:text|tell|message) ((?:the |my )?[a-z]+)|let ((?:the |my )?[a-z]+) know) (?:my eta|when i'll arrive|when i will arrive|i'm late|i am late|i'm running late)$",
+        r"^(?:(?:text|tell|message) ((?:the |my )?[a-z]+)|let ((?:the |my )?[a-z]+) know) (?:my eta|when i'll arrive|when i will arrive|i'm late|i am late|i'm running late)$|^draft (?:a |an )?(?:short |quick |brief )?(?:text|message|note|reply)(?: message)? (?:to|for) ((?:the |my )?[a-z]+) (?:with|giving|saying) (?:my eta|when i'll arrive|when i will arrive)$",
     )
     .expect("the draft template pattern compiles")
+});
+
+/// #14017: the closed list of no-send lines a timing-only ask may hold; the
+/// timing-only reply sends nothing.
+static NO_SEND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:do not|don't|dont) send (?:anything|it|this|that|the text|the message|it yet|anything yet)$",
+    )
+    .expect("the no-send pattern compiles")
 });
 
 /// A request word that makes a fact sentence part of a mixed turn.
@@ -58,8 +68,9 @@ static DURATION: LazyLock<Regex> = LazyLock::new(|| {
 /// What: an everyday ask ([`owner_text`]) with a [`facts`] match. A whole
 /// message clock shift or interval ([`whole_message_fact`]) renders its
 /// value. Otherwise each sentence of the owner's text must be a fact
-/// sentence (a clock or a duration, and no [`REQUEST`] word), a [`QUESTION`]
-/// or at most one [`DRAFT_ASK`]; any other sentence is a mixed turn and
+/// sentence (a clock or a duration, and no [`REQUEST`] word), a [`QUESTION`],
+/// a [`NO_SEND`] line, a quoted earlier draft ([`is_quoted_draft`]) or at
+/// most one [`DRAFT_ASK`]; any other sentence is a mixed turn and
 /// gives `None`. An arrival renders [`TurnTime::engine_line`], plus the
 /// draft when the template matched; an unclear fact renders its question.
 /// Test: `super::super::tests::time_math::timing_only_case_a_renders_with_no_model_call`,
@@ -82,7 +93,12 @@ pub(crate) fn timing_only(
     let mut draft_for: Option<String> = None;
     for span in sentence_spans(&lower) {
         let sentence = span.trim().trim_end_matches(['.', '?', '!']).trim();
-        if sentence.is_empty() || QUESTION.is_match(sentence) {
+        // #14017: a no-send line and a quoted earlier draft ask for nothing.
+        if sentence.is_empty()
+            || QUESTION.is_match(sentence)
+            || NO_SEND.is_match(sentence)
+            || is_quoted_draft(sentence)
+        {
             continue;
         }
         if CLOCK.is_match(sentence) || DURATION.is_match(sentence) {
@@ -93,7 +109,7 @@ pub(crate) fn timing_only(
         }
         let who = DRAFT_ASK
             .captures(sentence)
-            .and_then(|c| c.get(1).or_else(|| c.get(2)))?;
+            .and_then(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)))?;
         if draft_for.replace(who.as_str().to_string()).is_some() {
             return None;
         }

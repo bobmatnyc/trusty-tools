@@ -437,6 +437,15 @@ fn arrival_fact(q: &str) -> Option<Fact> {
     let leave_day = i64::from(
         q[a_from..a.start()].contains("tomorrow") || TOMORROW_NEXT.is_match(&q[a.end()..]),
     );
+    // #14017: a day word between the two clocks of one sentence, past the
+    // leave clock's own suffix, is not placed (#14026); it clarifies.
+    let between = &q[a.end()..b.start()];
+    let past_suffix = TOMORROW_NEXT
+        .find(between)
+        .map_or(between, |m| &between[m.end()..]);
+    if a_from == b_from && (past_suffix.contains("tomorrow") || past_suffix.contains("next day")) {
+        return clarify();
+    }
     let due_text = &q[a.end().max(b_from)..b_to];
     let appointment_day = if due_text.contains("next day") {
         leave_day + 1
@@ -458,7 +467,28 @@ pub(crate) fn facts(question: &str) -> Option<Fact> {
         return None;
     }
     let q = question.to_lowercase().replace('’', "'");
-    whole_message_fact(question).or_else(|| arrival_fact(&q))
+    // #14017: a quoted earlier draft's clock never displaces the stated facts.
+    let stated: String = sentence_spans(&q)
+        .into_iter()
+        .filter(|span| !is_quoted_draft(span))
+        .collect();
+    whole_message_fact(question).or_else(|| arrival_fact(&stated))
+}
+
+/// A sentence quoting an earlier draft or message: "my earlier text said ETA 11:12".
+static QUOTED_DRAFT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:earlier|previous|last|old|first|original)\s+(?:text|draft|message|note|email|reply)\b[^.?!]*\b(?:said|says|read|reads|had|gave)\b",
+    )
+    .expect("the quoted draft pattern compiles")
+});
+
+/// Whether `sentence` quotes an earlier draft or message. #14017: such a
+/// sentence is neither a fact nor a request, so the matcher and the
+/// timing-only check skip it.
+/// Test: `super::tests::time_math::an_old_quoted_draft_clock_does_not_displace_the_facts`.
+pub(crate) fn is_quoted_draft(sentence: &str) -> bool {
+    QUOTED_DRAFT.is_match(sentence)
 }
 
 /// The [`Fact`] of a question that is nothing but a clock shift, an interval
