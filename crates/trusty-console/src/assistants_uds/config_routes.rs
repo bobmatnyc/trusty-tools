@@ -53,7 +53,11 @@ const PROFILE_FLAGS: [(&str, &str); 5] = [
 /// What: the reads need a gated listener only; `PUT …/project` and `PATCH
 /// …/settings/profile` also carry [`require_plan_writer`]: the owner's whois
 /// login on the tailnet, the console's own `Origin` elsewhere.
-/// Test: `a_write_without_the_consoles_origin_is_403_and_runs_no_ta`.
+/// #14063: unrouted, these paths fell through to `/api/{service}/{*path}` and
+/// the proxy answered `400 "reserved service key"` (`proxy/routes.rs`).
+/// Test: `a_write_without_the_consoles_origin_is_403_and_runs_no_ta`,
+/// `the_native_app_paths_are_not_the_proxys_reserved_key_refusal`,
+/// `settings_profile_is_never_read_as_an_instance_id`.
 pub(crate) fn router(
     self_origins: WriteOrigins,
     owner_login: Option<Arc<str>>,

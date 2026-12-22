@@ -431,3 +431,67 @@ async fn a_malformed_patch_is_400_before_ta_runs() {
         "ta must not run on a malformed body"
     );
 }
+
+/// Status, content type and body of `GET uri`, with no JSON parse, so a
+/// text/plain proxy refusal is a failed assertion, not a panic.
+async fn raw_get(state: AppState, uri: &str) -> (StatusCode, String, String) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let host = listener.local_addr().expect("addr").to_string();
+    let router = guard_loopback_listener(build_router(state), &listener).expect("loopback guard");
+    let req = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header("host", host)
+        .body(Body::empty())
+        .expect("request");
+    let resp = router.oneshot(req).await.expect("router response");
+    let status = resp.status();
+    let kind = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let bytes = resp.into_body().collect().await.expect("body").to_bytes();
+    (status, kind, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// #14063 acceptance case: on 0.14.4 these paths had no route, so matchit fell
+/// through to `/api/{service}/{*path}` with `service = "console"` and the
+/// proxy answered `400 text/plain "reserved service key"`. Each must now reach
+/// its `ta settings` verb and answer JSON.
+#[tokio::test]
+async fn the_native_app_paths_are_not_the_proxys_reserved_key_refusal() {
+    let answer = json!({"instance": "izzie", "marker": "fixture"});
+    for (uri, expected) in [
+        (PROFILE, words(&["settings", "profile", "get"])),
+        (
+            "/api/console/assistants/izzie/sign-ins",
+            words(&["settings", "sign-ins", "get", "--assistant", "izzie"]),
+        ),
+        // A second assistant, named like a proxied service key.
+        (
+            "/api/console/assistants/search/sign-ins",
+            words(&["settings", "sign-ins", "get", "--assistant", "search"]),
+        ),
+    ] {
+        let case = Case::new(&["izzie", "search"], &respond(&answer));
+        let (status, kind, body) = raw_get(case.state(), uri).await;
+        assert!(!body.contains("reserved service key"), "{uri}: {body}");
+        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+        assert!(kind.starts_with("application/json"), "{uri}: {kind}");
+        assert_eq!(case.calls(), vec![expected], "{uri}");
+    }
+}
+
+/// `settings/profile` is a global route, never an instance: even with a home
+/// named `settings`, it runs `ta settings profile get` with no `--assistant`.
+#[tokio::test]
+async fn settings_profile_is_never_read_as_an_instance_id() {
+    let case = Case::new(&["settings"], &respond(&json!({"revision": "p1"})));
+    let (status, _, body) = raw_get(case.state(), PROFILE).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(case.calls(), vec![words(&["settings", "profile", "get"])]);
+}
