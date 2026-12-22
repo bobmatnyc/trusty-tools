@@ -280,6 +280,8 @@ fn with_project(home: &AssistantHome) -> tempfile::TempDir {
 /// Test: itself.
 #[tokio::test]
 async fn propose_handoff_writes_only_a_pending_proposal() {
+    // #12453: the ask path reads $HOME through isolation::user_home; hold the lock.
+    let _home_lock = crate::test_env::lock_home();
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let _project = with_project(&home);
