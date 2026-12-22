@@ -62,7 +62,7 @@ body { background: var(--trusty-content-bg); color: var(--trusty-text-primary); 
 #ab-current svg { flex: none; }
 #assistant { position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 16; box-sizing: border-box; width: min(18rem, calc(100vw - 24px)); max-height: min(65dvh, calc(100dvh - 64px)); overflow-y: auto; padding: 6px; background: var(--trusty-card-bg); color: var(--trusty-text-primary); border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius-lg); box-shadow: var(--trusty-shadow-lg); }
 #assistant[hidden], .ab-state[hidden] { display: none; }
-.ab-item { all: unset; box-sizing: border-box; display: flex; width: 100%; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border-radius: var(--trusty-radius-md); cursor: pointer; font-size: 15px; transition: box-shadow .2s ease; }
+.ab-item { all: unset; box-sizing: border-box; display: flex; width: 100%; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border-radius: var(--trusty-radius); --tab-color: var(--trusty-surface-raised); --tab-ink: var(--trusty-text-primary); cursor: pointer; font-size: 15px; transition: box-shadow .2s ease; }
 .ab-item .ab-icon { width: 26px; height: 26px; font-size: 13px; background: var(--tab-color); color: var(--tab-ink); }
 .ab-item:hover { box-shadow: inset 0 0 0 1px var(--trusty-border); }
 .ab-item:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
@@ -328,7 +328,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .delete-thread { all: unset; cursor: pointer; flex: none; display: grid; place-items: center; width: 44px; height: 44px; color: var(--trusty-text-muted); border-radius: 50%; }
 .delete-thread:hover, .delete-thread:focus-visible { color: var(--trusty-danger); background: var(--trusty-danger-soft); }
 #delete-dialog { box-sizing: border-box; width: min(25rem, calc(100vw - 32px)); border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius-lg); background: var(--trusty-card-bg); color: var(--trusty-text-primary); padding: 22px; box-shadow: var(--trusty-shadow-lg); }
-#delete-dialog::backdrop { background: rgb(0 0 0 / 38%); }
+#delete-dialog::backdrop { background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
 #delete-dialog h2 { margin: 0; font-size: 20px; }
 #delete-target { overflow-wrap: anywhere; font-weight: 600; }
 #delete-error, #delete-confirm { color: var(--trusty-danger); }
