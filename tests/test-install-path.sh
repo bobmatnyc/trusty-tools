@@ -681,6 +681,8 @@ test_no_zsh_falls_back_to_adding() {
     for tool in sh basename mktemp sed tail grep rm env sleep dirname; do
         ln -s "$(command -v "$tool")" "$bin/$tool"
     done
+    # #13997: and the shell INSTALL_SH_SHELL names, when it is not `sh`.
+    ln -sf "$(command -v "$SH_SITE_SH")" "$bin/$(basename "$SH_SITE_SH")"
 
     out=$(run_curl_pipe "$home" /nonexistent/zsh "$dir" "PATH=$bin")
 
