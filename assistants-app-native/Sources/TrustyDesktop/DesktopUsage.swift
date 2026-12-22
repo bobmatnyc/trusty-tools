@@ -7,6 +7,14 @@ struct UsageReport: Decodable {
     let zone: String
     let excluded: Int
     let missing: [String]
+    // See #12453: lost meter writes; optional so the older shape still decodes.
+    let unmetered: Int?
+
+    /// The usage.html notice for lost meter writes, or nil when none were lost.
+    var unmeteredNotice: String? {
+        guard let count = unmetered, count > 0 else { return nil }
+        return "\(count.formatted()) \(count == 1 ? "request was" : "requests were") not recorded, so costs are incomplete."
+    }
 
     struct Row: Decodable {
         let day, assistant, thread, title: String
@@ -65,6 +73,8 @@ struct DesktopUsage: View {
             if let error { Text(error).foregroundStyle(.red) }
             if let report {
                 results(report)
+                // See #12453: totals are low when meter writes were lost.
+                if let notice = report.unmeteredNotice { Text(notice).foregroundStyle(.orange) }
                 Text("Estimated USD · \(report.zone) · Weeks start Monday. Only recorded model calls are included.\(report.excluded == 0 ? "" : " \(report.excluded) invalid records excluded.")")
                     .font(.caption).foregroundStyle(Foundry.secondary)
             } else if loading { ProgressView() }
