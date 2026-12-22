@@ -13,6 +13,7 @@ use trusty_code::mcp::{McpToolSet, composed_name};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{bound_to, empty_servers, grant_send_email, instance, owner_turn, tool_names, unbound};
+use crate::ask::availability_tool::AVAILABILITY_TOOLS;
 use crate::ask::bound_account::{AccountBinding, AccountError, AccountSet};
 use crate::ask::calendar::CALENDAR_TOOLS;
 use crate::ask::conflicts::CONFLICTS_TOOLS;
@@ -330,7 +331,8 @@ async fn workspace_edit_is_not_in_the_ask_registry() {
     {
         assert!(!registry.contains(name), "{name} is registered");
     }
-    for name in CONFLICTS_TOOLS {
+    // #13773: the free-slot read is registered beside the conflict read.
+    for name in CONFLICTS_TOOLS.iter().chain(AVAILABILITY_TOOLS) {
         assert!(registry.contains(name), "{name} is missing");
     }
 }

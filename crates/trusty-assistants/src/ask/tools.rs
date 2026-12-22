@@ -65,6 +65,7 @@ use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
 use super::archive_eligibility::facts_records::facts_for;
+use super::availability_tool::register_availability;
 use super::bound_account::forced_account;
 use super::calendar::{CALENDAR_TOOL_NAME, register_calendar};
 use super::config::AskKind;
@@ -503,6 +504,8 @@ pub(crate) fn build_registry_with(
     registry.register(Arc::new(WebSearchTool::live()));
     // See #12453: the conflict read; `workspace_edit` only by `register_google_writes`.
     register_conflicts(&mut registry, home);
+    // #13773: the free-slot read; unconditional, never behind `grants.allows`.
+    register_availability(&mut registry, home);
     // #12974: `meeting_invite_find` and the approval-gated private copy.
     register_invite_tools(&mut registry, home);
     // #12921: the own-write tools only where this instance's `[grants]` opts in.

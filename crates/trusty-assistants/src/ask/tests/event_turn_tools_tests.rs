@@ -22,6 +22,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_names, unbound, without_turn_lines};
 use crate::ask::about_me::{AboutTurn, is_read_class};
+use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
@@ -43,6 +44,8 @@ use crate::tasks::TASK_LISTS_TOOL_NAME;
 /// The tools a full registry holds with no `[grants]` row.
 pub(super) const UNGRANTED: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13773: read class, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,
@@ -80,6 +83,8 @@ const NEVER_ON_EVENT: &[&str] = &[
 /// #12453 F2: `web_search` is not one; its query text leaves the machine.
 pub(super) const READS: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13773: read class, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
