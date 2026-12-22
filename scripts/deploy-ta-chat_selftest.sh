@@ -6,21 +6,27 @@
 #   restarts its LaunchAgent; a wrong exclusion deletes the server's state and
 #   a loose sha check deploys the wrong tree. Neither may be found on the live
 #   deploy.
-# What: builds a temp git repo holding a fake chat folder (one commit, then a
-#   dirty working tree), a temp destination seeded with the server's state,
+# What: builds a temp git repo holding a fake chat folder with the real
+#   design_assets.py and one file in each tree it serves (one commit, a second
+#   commit missing the last tree, then a dirty working tree), a temp src-root
+#   seeded with the server's state and stale served trees,
 #   and a stub `launchctl` first on PATH that records its argv. TMPDIR points
 #   into the test dir, so a leftover temp dir is seen. Cases:
 #     usage      no --git-rev, a short sha, an uppercase sha and an unknown
 #                argument exit 2
 #     refusals   a 40-hex sha not in the repo, a destination with no
-#                server.py and a missing destination exit 1; nothing changed
-#     dry-run    prints the plan; the destination and SOURCE_SHA unchanged;
-#                launchctl not called
+#                server.py, a missing destination, a destination not ending
+#                in the chat path and a commit missing a served tree exit 1;
+#                nothing changed
+#     dry-run    prints the plan, naming each served tree; the destination
+#                and SOURCE_SHA unchanged; launchctl not called
 #     deploy     the commit's files copied, not the dirty working tree; a
 #                stale file deleted; test_*.py and __pycache__ not copied;
 #                .run/, __pycache__/, SOURCE_SHA backups and other *.bak-*
 #                files kept; SOURCE_SHA is the sha and a newline; kickstart
-#                called once with -k gui/<uid>/com.bobmatnyc.ta-chat
+#                called once with -k gui/<uid>/com.bobmatnyc.ta-chat; every
+#                tree design_assets.served_trees() names is refreshed and its
+#                stale file deleted (#13227)
 #     no-restart SOURCE_SHA written, launchctl not called
 #     cleanup    no deploy-ta-chat.* temp dir left
 #
@@ -35,6 +41,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY="$SCRIPT_DIR/deploy-ta-chat.sh"
 CHAT="crates/trusty-assistants/prototype/chat"
+# #13227: the trees ta-chat serves, read from the allow-list the deploy reads.
+SERVED="$(python3 -I "$SCRIPT_DIR/../$CHAT/design_assets.py" --served-trees)"
+[ -n "$SERVED" ] || { echo "FAIL setup: design_assets.py names no served tree"; exit 1; }
 
 PASSED=0
 FAILED=0
@@ -59,14 +68,27 @@ echo "print('v1')" > "$REPO/$CHAT/server.py"
 echo "page v1" > "$REPO/$CHAT/static/index.html"
 echo "test" > "$REPO/$CHAT/test_server.py"
 echo "bytecode" > "$REPO/$CHAT/__pycache__/server.cpython.pyc"
-git -C "$REPO" add -f .
-git -C "$REPO" -c user.name=t -c user.email=t@example.com commit -q -m v1
+cp "$SCRIPT_DIR/../$CHAT/design_assets.py" "$REPO/$CHAT/design_assets.py"
+LAST_TREE=""
+while IFS= read -r tree; do
+  mkdir -p "$REPO/$tree"
+  echo "asset v1" > "$REPO/$tree/asset.txt"
+  LAST_TREE="$tree"
+done <<< "$SERVED"
+GIT=(git -C "$REPO" -c user.name=t -c user.email=t@example.com)
+"${GIT[@]}" add -f .
+"${GIT[@]}" commit -q -m v1
 SHA="$(git -C "$REPO" rev-parse HEAD)"
+"${GIT[@]}" rm -r -q --cached "$LAST_TREE"
+"${GIT[@]}" commit -q -m "no $LAST_TREE"
+SHA_NOTREE="$(git -C "$REPO" rev-parse HEAD)"
+"${GIT[@]}" reset -q "$SHA"   # index back to v1; the working tree keeps every file
 echo "print('dirty')" > "$REPO/$CHAT/server.py"   # uncommitted: must never deploy
 
-DEST="$T/dest"
+ROOTD="$T/srcroot"
+DEST="$ROOTD/$CHAT"
 seed_dest() {
-  rm -rf "$DEST"
+  rm -rf "$ROOTD"
   mkdir -p "$DEST/.run/attachments" "$DEST/__pycache__" "$DEST/static"
   echo "print('old')" > "$DEST/server.py"
   echo "stale" > "$DEST/stale.py"
@@ -77,6 +99,11 @@ seed_dest() {
   printf '%s\n' "0000000000000000000000000000000000000000" > "$DEST/SOURCE_SHA"
   echo "bak" > "$DEST/SOURCE_SHA.bak-20261204T1658Z"
   echo "bak" > "$DEST/static/index.html.bak-20261204T1655Z"
+  while IFS= read -r tree; do
+    mkdir -p "$ROOTD/$tree"
+    echo "asset old" > "$ROOTD/$tree/asset.txt"
+    echo "stale" > "$ROOTD/$tree/stale.txt"
+  done <<< "$SERVED"
 }
 
 STUB="$T/bin"
@@ -97,7 +124,7 @@ run() {
   (PATH="$STUB:$PATH" TMPDIR="$T/tmp" bash "$DEPLOY" "$@") > "$T/$name.out" 2>&1 && RC=0 || RC=$?
 }
 calls() { if [ -f "$CALLS" ]; then wc -l < "$CALLS" | tr -d ' '; else echo 0; fi; }
-listing() { (cd "$DEST" && find . -type f | sort | xargs cksum); }
+listing() { (cd "$ROOTD" && find . -type f | sort | xargs cksum); }
 
 # ── usage ────────────────────────────────────────────────────────────────
 seed_dest
@@ -115,11 +142,20 @@ expect_eq "usage: an unknown argument exits 2" "$RC" 2
 BEFORE="$(listing)"
 run absent --git-rev "$(printf 'a%.0s' $(seq 40))" --repo "$REPO" --dest "$DEST"
 expect_eq "refusal: a sha not in the repo exits 1" "$RC" 1
-mkdir -p "$T/empty"
-run noserver --git-rev "$SHA" --repo "$REPO" --dest "$T/empty"
+mkdir -p "$T/empty/$CHAT"
+run noserver --git-rev "$SHA" --repo "$REPO" --dest "$T/empty/$CHAT"
 expect_eq "refusal: a destination with no server.py exits 1" "$RC" 1
 run nodest --git-rev "$SHA" --repo "$REPO" --dest "$T/missing"
 expect_eq "refusal: a missing destination exits 1" "$RC" 1
+mkdir -p "$T/flat"
+echo "print('old')" > "$T/flat/server.py"
+run flat --git-rev "$SHA" --repo "$REPO" --dest "$T/flat"
+expect_eq "refusal: a destination not ending in the chat path exits 1" "$RC" 1
+expect_eq "refusal: a destination not ending in the chat path names the reason" "$(grep -c "does not end in" "$T/flat.out")" 1
+expect_eq "refusal: the flat destination is unchanged" "$(ls "$T/flat")" "server.py"
+run notree --git-rev "$SHA_NOTREE" --repo "$REPO" --dest "$DEST"
+expect_eq "refusal: a commit missing a served tree exits 1" "$RC" 1
+expect_eq "refusal: a commit missing a served tree names the reason" "$(grep -c "has no served tree" "$T/notree.out")" 1
 expect_eq "refusal: the destination is unchanged" "$(listing)" "$BEFORE"
 expect_eq "refusal: launchctl not called" "$(calls)" 0
 
@@ -133,6 +169,9 @@ if grep -q 'stale.py' "$T/dry.out" && grep -q "would run: launchctl kickstart -k
 else
   fail "dry-run: prints the rsync plan and the restart" "$(cat "$T/dry.out")"
 fi
+while IFS= read -r tree; do
+  if grep -qx "tree $tree:" "$T/dry.out"; then pass "dry-run: plans served tree $tree"; else fail "dry-run: plans served tree $tree" "not in the plan"; fi
+done <<< "$SERVED"
 
 # ── deploy ───────────────────────────────────────────────────────────────
 run deploy --git-rev "$SHA" --repo "$REPO" --dest "$DEST"
@@ -152,6 +191,10 @@ expect_eq "deploy: SOURCE_SHA is the sha" "$(cat "$DEST/SOURCE_SHA")" "$SHA"
 expect_eq "deploy: SOURCE_SHA is 41 bytes (sha and newline)" "$(wc -c < "$DEST/SOURCE_SHA" | tr -d ' ')" 41
 expect_gone "deploy: no SOURCE_SHA temp file left" "$DEST/.SOURCE_SHA.tmp"
 expect_eq "deploy: kickstart called once" "$(cat "$CALLS" 2>/dev/null)" "kickstart -k gui/$(id -u)/com.bobmatnyc.ta-chat"
+while IFS= read -r tree; do
+  expect_eq "deploy: served tree $tree refreshed" "$(cat "$ROOTD/$tree/asset.txt")" "asset v1"
+  expect_gone "deploy: a stale file in $tree is deleted" "$ROOTD/$tree/stale.txt"
+done <<< "$SERVED"
 
 # ── no restart ───────────────────────────────────────────────────────────
 seed_dest

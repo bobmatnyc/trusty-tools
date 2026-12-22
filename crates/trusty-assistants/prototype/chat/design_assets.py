@@ -29,6 +29,9 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 DESIGN_DIR = "docs/design/UI/design-system"
 FONT_DIR = "crates/trusty-code-gui/ui/public/fonts"
 MD_EDITOR = f"{DESIGN_DIR}/components/md-editor/bundle/md-editor.js"
+# #13227: the repo trees ASSETS reads from; scripts/deploy-ta-chat.sh copies each
+# with the chat folder, at one commit, so a deployed src-root serves them all.
+SERVED_TREES = (DESIGN_DIR, FONT_DIR)
 # #13102: these may be absent from a deployed tree; the page then degrades (404, not 500).
 OPTIONAL_TYPES = ("font/woff2", "text/javascript; charset=utf-8")
 
@@ -97,3 +100,27 @@ def versioned_page(html: bytes) -> bytes:
                 continue
             html = html.replace(f'"{url}"'.encode(), f'"{url}?v={v}"'.encode())
     return html
+
+
+def served_trees() -> tuple[str, ...]:
+    """Return the repo-relative trees, besides the chat folder, that ``ASSETS`` reads.
+
+    Why: a deploy that copied only the chat folder left these trees at an older
+    commit while ``SOURCE_SHA`` named the new one (#13227).
+    What: ``SERVED_TREES``, after checking that every ``ASSETS`` path lies under
+    exactly one of them; an asset outside them raises ``ValueError``, so the
+    deploy refuses instead of shipping a tree it does not copy.
+    Test: ``test_design.ServedTreeTests``, ``scripts/deploy-ta-chat_selftest.sh``.
+    """
+    for rel, _ in ASSETS.values():
+        owners = [t for t in SERVED_TREES if rel.startswith(f"{t}/")]
+        if len(owners) != 1:
+            raise ValueError(f"asset {rel} lies under {len(owners)} of SERVED_TREES, want 1")
+    return SERVED_TREES
+
+
+if __name__ == "__main__":
+    # #13227: `python3 -I design_assets.py --served-trees` is how the deploy reads the list.
+    if sys.argv[1:] != ["--served-trees"]:
+        sys.exit("usage: design_assets.py --served-trees")
+    print("\n".join(served_trees()))
