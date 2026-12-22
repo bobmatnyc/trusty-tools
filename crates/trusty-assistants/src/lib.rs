@@ -45,6 +45,8 @@ pub mod channels;
 pub mod cli;
 // #12453: `ta stop`, `ta agenda` and `ta handoff --resolve`.
 mod cli_lifecycle;
+// #13064: `ta status`, the build each running daemon reports.
+mod cli_status;
 // #11742: per-verb help and `ta list`.
 mod cli_verbs;
 // #12453: `ta okg ingest`, a model-free doc-store ingest.
