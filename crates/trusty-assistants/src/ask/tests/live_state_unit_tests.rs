@@ -5,7 +5,7 @@
 use crate::ask::live_question::is_live_task_question;
 use crate::ask::live_state::{
     READ_RENDER_CAP, ToolCallRecord, Turn, UNVERIFIED, backed, claims, engine_read_for,
-    guard_answer, named_read, render_read,
+    guard_answer, named_read, render_read, tool_call_detail_line,
 };
 
 const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
@@ -157,5 +157,24 @@ fn claims_are_found_at_their_spans_outside_code() {
     assert!(
         guarded.starts_with(&format!("Its ID is {UNVERIFIED}.")),
         "a failed call backs nothing: {guarded}"
+    );
+}
+
+/// #13773: only a detail-logged tool gets a detail line; arguments only on
+/// success, and a multi-line result is flattened to one line.
+#[test]
+fn only_a_detail_logged_tool_gets_a_detail_line() {
+    let args = serde_json::json!({"candidate": {"start": "a", "end": "b"}});
+    assert_eq!(tool_call_detail_line(LIST_TASKS, &args, true, "{}"), None);
+    assert_eq!(tool_call_detail_line("send_email", &args, true, "{}"), None);
+    assert_eq!(
+        tool_call_detail_line("time_overlap", &args, true, "{\"x\":1}\nmore").as_deref(),
+        Some(
+            "ask: tool call detail name=time_overlap args={\"candidate\":{\"end\":\"b\",\"start\":\"a\"}} result={\"x\":1} more"
+        )
+    );
+    assert_eq!(
+        tool_call_detail_line("time_overlap", &args, false, "time_overlap: refused").as_deref(),
+        Some("ask: tool call detail name=time_overlap result=time_overlap: refused")
     );
 }

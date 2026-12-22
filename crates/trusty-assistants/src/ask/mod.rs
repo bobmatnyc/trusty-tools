@@ -179,6 +179,8 @@ mod step_timing;
 pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
+// #13773: overlap and duration minutes for typed times; pure, reads nothing.
+pub mod time_overlap;
 // #13322: outside tool results reach the model inside the untrusted fence.
 pub mod tool_fence;
 pub mod tools;

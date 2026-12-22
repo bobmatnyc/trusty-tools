@@ -743,6 +743,60 @@ async fn each_tool_call_is_logged_with_name_server_and_outcome() {
     );
 }
 
+/// #13773: a `time_overlap` call logs a detail line with its arguments and
+/// result; a refused call logs its error and never its unvalidated text.
+#[tokio::test]
+async fn a_time_overlap_call_logs_its_arguments_and_result() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, _calls) = fixture(tmp.path(), false);
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+    let candidate = json!({"start": "2026-12-22T11:20:00Z", "end": "2026-12-22T11:35:00Z"});
+    let answer = || text(&format!("The first open task is {FIXTURE_ID}."));
+    // The second ask's call is refused: its typed text is never logged.
+    let refused =
+        json!({ "candidate": {"start": "Saffron ledger memo", "end": "2026-12-22T11:35:00Z"} });
+    for args in [json!({ "candidate": candidate }), refused] {
+        let llm = Arc::new(Scripted::new(vec![
+            tool_call("time_overlap", args),
+            answer(),
+        ]));
+        ready(&home, &llm, &toml)
+            .await
+            .ask(QUESTION)
+            .await
+            .expect("the ask answers");
+    }
+
+    let out = capture.contents();
+    for line in [
+        "ask: tool call name=time_overlap server=ta result=ok\n",
+        "ask: tool call detail name=time_overlap args={\"candidate\":{\"end\":\"2026-12-22T11:35:00Z\",\"start\":\"2026-12-22T11:20:00Z\"}} result={",
+        "\"duration_minutes\":15",
+        "ask: tool call name=time_overlap server=ta result=error\n",
+        "ask: tool call detail name=time_overlap result=time_overlap: `candidate.start` is not a time",
+    ] {
+        assert!(out.contains(line), "missing `{line}` in: {out}");
+    }
+    assert!(
+        !out.contains("Saffron ledger memo"),
+        "a refused call's text was logged: {out}"
+    );
+    // No other tool gets a detail line.
+    assert!(
+        !out.contains("tool call detail name=mcp__"),
+        "a connector call logged a detail line: {out}"
+    );
+}
+
 /// REGRESSION (#12830 review): an engine read whose `tools/call` never
 /// answers is bounded by the ask's `timeout_secs`; the ask returns the
 /// failed reply with no model request. The test bounds itself at 20 s so a
