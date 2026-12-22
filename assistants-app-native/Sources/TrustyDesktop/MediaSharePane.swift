@@ -4,17 +4,10 @@ struct MediaSharePane: View {
     let store: ChatStore
     let file: WorkspaceFile
     let close: () -> Void
-    let refreshed: () -> Void
     let openChat: (ThreadKey) -> Void
     @State private var destination: String?
-    @State private var channelMode = false
-    @State private var channels: AssistantResourcesResponse?
-    @State private var selected: ResourceEntry?
     @State private var issue: String?
-    @State private var viewerID = UUID()
     @State private var working = false
-    @State private var receipt: String?
-    @State private var requestID = UUID()
     private var agent: String? { destination ?? file.thread?.assistant ?? store.activeAssistant }
 
     var body: some View {
@@ -22,77 +15,27 @@ struct MediaSharePane: View {
             WorkspaceHeader(title: "Share media", subtitle: file.name, close: close) { EmptyView() }
             Divider()
             Form {
-                if let receipt {
-                    Label(receipt, systemImage: "checkmark.circle")
-                } else if let agent {
-                    Section {
-                        Picker("Assistant", selection: Binding(get: { agent }, set: { destination = $0 })) {
-                            ForEach(store.assistants.sorted(), id: \.self) { Text($0).tag($0) }
-                        }
-                        Picker("Destination", selection: $channelMode) {
-                            Text("Internal").tag(false)
-                            Text("Registered channel").tag(true)
-                        }.pickerStyle(.segmented)
+                if let agent {
+                    Picker("Assistant", selection: Binding(get: { agent }, set: { destination = $0 })) {
+                        ForEach(store.assistants.sorted(), id: \.self) { Text($0).tag($0) }
                     }
+                    LabeledContent("Media viewer sharing", value: "Not available")
+                    LabeledContent("Registered channels", value: "Not available")
                     if let issue { Text(issue).foregroundStyle(Foundry.secondary) }
-                    if channelMode {
-                        Section("Send from " + agent) {
-                            if let channels, channels.instance == agent {
-                                let targets = channels.entries.filter { $0.enabled == true && $0.send_enabled == true }
-                                if targets.isEmpty { Text("No registered channels allow sending.") }
-                                ForEach(targets) { channel in
-                                    Button { selected = channel; requestID = UUID() } label: {
-                                        AssetRow(title: channel.title, subtitle: channel.detail, icon: "paperplane", disclosure: true)
-                                    }.buttonStyle(.plain)
-                                }
-                                if let selected, targets.contains(where: { $0.id == selected.id }) {
-                                    Text("Send “\(file.name)” to \(selected.title) via \(agent)?")
-                                    Button("Send file") { send(agent, selected, channels.revision) }
-                                }
-                            } else if issue == nil { ProgressView() }
-                        }
-                    } else {
-                        Section("Media viewer") {
-                            Text("Share a copy with " + agent + " without starting a conversation.")
-                            Button("Share with " + agent) { shareInternally(agent) }
-                        }
-                        Section("Attach to a draft in " + agent) {
-                            let rows = store.threads.filter { $0.assistant == agent }.sorted(by: ThreadOrder.modified.precedes)
-                            if rows.isEmpty { Text("Create a conversation with this assistant first.") }
-                            ForEach(rows, id: \.key) { row in
-                                Button { attach(row.key) } label: {
-                                    AssetRow(title: row.name, subtitle: row.project, icon: "paperclip", disclosure: true)
-                                }.buttonStyle(.plain).disabled(store.busy.contains(row.key))
-                            }
+                    Section("Attach to a draft in " + agent) {
+                        let rows = store.threads.filter { $0.assistant == agent }.sorted(by: ThreadOrder.modified.precedes)
+                        if rows.isEmpty { Text("Create a conversation with this assistant first.") }
+                        ForEach(rows, id: \.key) { row in
+                            Button { attach(row.key) } label: {
+                                AssetRow(title: row.name, subtitle: row.project, icon: "paperclip", disclosure: true)
+                            }.buttonStyle(.plain).disabled(store.busy.contains(row.key))
                         }
                     }
                 }
             }.formStyle(.grouped).scrollContentBackground(.hidden)
             if working { ProgressView().padding() }
         }.disabled(working)
-        .onChange(of: agent) { _, _ in viewerID = UUID(); issue = nil }
-        .task(id: channelMode ? agent : nil) {
-            channels = nil; issue = nil; selected = nil
-            guard channelMode, let agent else { return }
-            do {
-                let snapshot = try await store.api.resources(agent, .channels)
-                try Task.checkCancellation()
-                channels = snapshot
-            } catch { if !Task.isCancelled { issue = error.localizedDescription } }
-        }
-    }
-
-    private func shareInternally(_ name: String) {
-        guard !working else { return }
-        working = true
-        Task {
-            defer { working = false }
-            do {
-                try await store.api.shareInViewer(file, with: name, requestID: viewerID)
-                receipt = "Shared with " + name + " in Media."
-                refreshed()
-            } catch { issue = error.localizedDescription }
-        }
+        .onChange(of: agent) { _, _ in issue = nil }
     }
 
     private func attach(_ key: ThreadKey) {
@@ -114,18 +57,6 @@ struct MediaSharePane: View {
                     throw ChatError(store.errors[key] ?? "Couldn’t attach the file.")
                 }
                 openChat(key)
-            } catch { issue = error.localizedDescription }
-        }
-    }
-
-    private func send(_ name: String, _ channel: ResourceEntry, _ revision: String) {
-        guard !working else { return }
-        working = true
-        Task {
-            defer { working = false }
-            do {
-                try await store.api.sendMedia(file, from: name, channel: channel, revision: revision, requestID: requestID)
-                receipt = "Sent to " + channel.title
             } catch { issue = error.localizedDescription }
         }
     }

@@ -154,15 +154,8 @@ class SessionRequests(unittest.TestCase):
                 ("GET", "writer/project", b""), ("GET", "writer/search-indexes", b""),
                 ("GET", "writer/skills", b""), ("GET", "writer/sign-ins", b""),
                 ("GET", "settings/profile", b""), ("GET", "settings/projects", b""),
-                *(("GET", "writer/" + route, b"") for route in
-                  ("channels", "assistant-skills", "instructions", "connectors", "memory")),
-                ("POST", "writer/instructions/suggest", b'{"goal":"Be concise"}'),
-                ("PUT", "writer/instructions", b'{"text":"Be concise"}'),
                 ("POST", "settings/projects", b'{"id":"demo"}'),
                 ("PATCH", "settings/projects", b'{"id":"demo","action":"link","assistant":"writer","revision":"v1"}'),
-                ("PATCH", "writer/assistant-skills", b'{"id":"demo","action":"disable","revision":"v1"}'),
-                ("PATCH", "writer/connectors", b'{"id":"demo","action":"grant"}'),
-                ("POST", "writer/media/share", b'{"channel":"demo"}'),
                 ("PUT", "writer/project", b'{"project_dir":"/tmp/test"}'),
                 ("PATCH", "settings/profile", b'{"name":"Test"}'),
             ):
@@ -214,14 +207,14 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
         self.upstream.assert_not_called()
 
-    def test_skill_selection_does_not_accept_executable_content(self):
+    def test_unavailable_settings_do_not_reach_console_even_for_owner(self):
         self.server.owner_admin = True
-        path = "/api/console/assistants/writer/assistant-skills"
-        for value in ({"action": "enable", "command": "example"}, {"action": "create"}, {"revision": ""}):
-            body = json.dumps({"id": "demo", "action": "enable", "revision": "v1", **value}).encode()
-            headers = self.headers("PATCH", path, body)
-            headers["Origin"] = "http://127.0.0.1:12345"
-            self.assertEqual(self.request("PATCH", path, headers, body), 400)
+        for route in ("instructions", "instructions/suggest", "channels", "connectors",
+                      "assistant-skills", "memory", "media/share"):
+            path = "/api/console/assistants/writer/" + route
+            for method in ("GET", "POST", "PUT", "PATCH"):
+                with self.subTest(route=route, method=method):
+                    self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
         self.upstream.assert_not_called()
 
     def test_console_discovery_requires_advertised_ipv4_loopback(self):

@@ -161,11 +161,7 @@ struct AssetsWorkspace: View {
             if showAccount {
                 WorkspaceSettings(store: store, close: { showAccount = false }, lock: lock)
             } else if let editingSection, let name = editingAssistant {
-                if editingSection == .instructions {
-                    InstructionEditor(api: store.api, name: name) { self.editingSection = nil }
-                } else {
-                    AssistantResources(api: store.api, name: name, page: editingSection) { self.editingSection = nil }
-                }
+                LocalAssistantPage(name: name, page: editingSection) { self.editingSection = nil }
             } else if let filing {
                 ThreadProjectPicker(store: store, item: filing) { self.filing = nil }
             } else if creatingProject {
@@ -199,7 +195,7 @@ struct AssetsWorkspace: View {
                         .allowsHitTesting(sharing == nil).accessibilityHidden(sharing != nil)
                     if let sharing {
                         MediaSharePane(store: store, file: sharing, close: { self.sharing = nil },
-                                       refreshed: { revision += 1 }, openChat: openChat)
+                                       openChat: openChat)
                     }
                 }
             }
@@ -253,7 +249,7 @@ struct AssetsWorkspace: View {
                             editingAssistant = selectedName
                             editingSection = section
                         } label: {
-                            AssetRow(title: section.rawValue, subtitle: section.presentation.1,
+                            AssetRow(title: section.rawValue, subtitle: section.subtitle,
                                      icon: section.presentation.0, disclosure: true)
                             .padding(.horizontal, 15).padding(.vertical, 7)
                             .background(Foundry.card).contentShape(Rectangle())

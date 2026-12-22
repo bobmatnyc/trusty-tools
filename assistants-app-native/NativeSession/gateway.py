@@ -126,10 +126,10 @@ routes = {
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
 config_prefix = "/api/console/assistants/"
 config_routes = {
-    "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins|instructions|channels|connectors|assistant-skills|memory))"),
-    "PUT": re.compile(config_prefix + config_instance + "/(project|instructions)"),
-    "POST": re.compile(config_prefix + rf"(settings/projects|{config_instance}/(instructions/suggest|media/share))"),
-    "PATCH": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(connectors|assistant-skills))"),
+    "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins))"),
+    "PUT": re.compile(config_prefix + config_instance + "/project"),
+    "POST": re.compile(config_prefix + "settings/projects"),
+    "PATCH": re.compile(config_prefix + r"settings/(profile|projects)"),
 }
 
 
@@ -284,7 +284,7 @@ class Gateway(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             limit = self.speech_limit if speech else (5 * 1024 * 1024 if upload else 1024 * 1024)
             if config:
-                limit = 512 * 1024 if "/instructions" in self.path else 65536
+                limit = 65536
                 if length > limit:
                     return self.send_error(413)
                 if self.command == "GET" and length:
@@ -302,17 +302,6 @@ class Gateway(BaseHTTPRequestHandler):
         except (TypeError, ValueError, InvalidSignature):
             return self.send_error(401)
 
-        if config and self.command == "PATCH" and self.path.endswith("/assistant-skills"):
-            try:
-                toggle = json.loads(body)
-                if (not isinstance(toggle, dict) or set(toggle) != {"id", "action", "revision"}
-                        or not all(isinstance(v, str) and v.strip() for v in toggle.values())
-                        or toggle["action"] not in ("enable", "disable")):
-                    raise ValueError
-                # Forward only the parsed selection. The service resolves the registered ID.
-                body = json.dumps(toggle, separators=(",", ":")).encode()
-            except (ValueError, RecursionError):
-                return self.send_error(400, "Choose an existing skill")
         if devices:
             try:
                 result = administer_device(devices.group(1), body)
