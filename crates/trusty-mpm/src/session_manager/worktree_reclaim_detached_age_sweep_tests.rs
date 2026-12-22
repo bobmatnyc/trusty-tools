@@ -9,7 +9,9 @@
 //! What: a fresh tree survives `Remove` mode on both routes that admit a
 //! detached HEAD (#7771 (f)'s published route and #8721's landed-content
 //! route), and the refusal reaches the sweep's decision line; the same tree,
-//! backdated past the window, is still reclaimed (#8721 behaviour kept). These
+//! backdated past the window, is still reclaimed (#8721 behaviour kept). A
+//! fresh detached tree under `Merged` is refused by the survey and by the
+//! pre-delete re-check, and an idle one is still admitted. These
 //! tests use only interfaces that predate the fix, so the same file runs
 //! against `a80ae987e2`, where the fresh-tree cases reclaim.
 //! Test: this file IS the test module.
@@ -178,4 +180,104 @@ fn worktree_13959_the_sweep_log_line_names_the_age_refusal() {
     assert!(line.contains("refused at gate 5"), "{line}");
     assert!(line.contains("idle window"), "{line}");
     assert!(line.contains("(#13959)"), "{line}");
+}
+
+/// The survey's gate ladder for `wt` under `pr`, with the real dirt probe.
+fn survey_classify(wt: &Path, pr: &BranchPrState) -> ReclaimVerdict {
+    use crate::session_manager::worktree_reclaim::{ClaimState, SessionOwners, classify};
+    use crate::session_manager::worktree_registry::Admission;
+    classify(
+        wt,
+        Admission::Admitted,
+        &ClaimState::Unclaimed,
+        pr,
+        &crate::session_manager::worktree_safety::inspect_dirt,
+        &no_agents,
+        &SessionOwners::default(),
+        &KeepList::default(),
+    )
+}
+
+/// The delete loop's pre-delete re-check for `wt` under `pr`.
+fn recheck(wt: &Path, pr: &BranchPrState) -> Option<String> {
+    use crate::session_manager::worktree_reclaim_sweep::recheck_before_delete;
+    let claims = LiveClaims::default();
+    let offered: &dyn Fn(&Path) -> _ = &reclaim_landed_content;
+    recheck_before_delete(
+        wt,
+        &KeepList::default(),
+        Some(&claims),
+        pr,
+        &no_agents,
+        Some(offered),
+    )
+}
+
+/// A merged pull request's answer — what rung 3 gives a detached HEAD at a
+/// merged head, or at a merge-commit main tip.
+const MERGED: BranchPrState = BranchPrState::Merged { pr: 41 };
+
+/// 🔴 REGRESSION (#13959 critic HIGH): a fresh detached tree whose state is
+/// `Merged` is refused at the survey's gate 5, not admitted at gate 6.
+///
+/// Fails at `555703941a`, whose gate skipped `Merged`: `Reclaimable { pr: 41 }`.
+#[test]
+fn worktree_13959_a_fresh_detached_merged_tree_is_refused_by_the_survey() {
+    let (_fx, wt) = fresh_tree("merged-survey-13959");
+    let verdict = survey_classify(&wt, &MERGED);
+    assert!(!verdict.is_reclaimable(), "{verdict:?}");
+    let shown = verdict.decision();
+    assert!(shown.starts_with("refused at gate 5"), "{shown}");
+    assert!(shown.contains("idle window"), "{shown}");
+}
+
+/// 🔴 REGRESSION (#13959 critic HIGH): the pre-delete re-check refuses a
+/// fresh detached tree whose state is `Merged`.
+///
+/// Fails at `555703941a`: the `Merged` arm finds the tree clean and permits.
+#[test]
+fn worktree_13959_the_recheck_refuses_a_fresh_detached_merged_tree() {
+    let (_fx, wt) = fresh_tree("merged-recheck-13959");
+    let reason = recheck(&wt, &MERGED).unwrap_or_else(|| panic!("permitted {}", wt.display()));
+    assert!(reason.contains("idle window"), "{reason}");
+}
+
+/// 🔴 REGRESSION (#13959 critic HIGH, item e): a branch tree that is detached
+/// after the survey admitted it is refused by the re-check, which gates every
+/// detached HEAD.
+///
+/// Fails at `555703941a`: the `Merged` arm finds the tree clean and permits.
+#[test]
+fn worktree_13959_a_tree_detached_after_the_survey_is_refused_by_the_recheck() {
+    let fx = GitWorktreeFixture::new();
+    let wt = fx.add_worktree_at(&fx.repo.join(".claude").join("worktrees"), "late-13959");
+    std::fs::write(wt.join("landed.rs"), "// landed\n").expect("write");
+    GitWorktreeFixture::commit_all_and_push(&wt, "landed");
+    GitWorktreeFixture::age_git_dir(&wt, IDLE);
+    assert!(
+        survey_classify(&wt, &MERGED).is_reclaimable(),
+        "CONTROL: the branch tree is admitted"
+    );
+    let detached = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&wt)
+        .args(["checkout", "-q", "--detach"])
+        .status()
+        .expect("git");
+    assert!(detached.success(), "fixture: detach");
+    let reason = recheck(&wt, &MERGED).unwrap_or_else(|| panic!("permitted {}", wt.display()));
+    assert!(reason.contains("idle window"), "{reason}");
+}
+
+/// 🔴 #13959 critic item c: an idle detached tree whose state is `Merged` is
+/// still admitted by the survey and permitted by the re-check.
+#[test]
+fn worktree_13959_an_idle_detached_merged_tree_is_still_reclaimed() {
+    let (_fx, wt) = fresh_tree("merged-idle-13959");
+    GitWorktreeFixture::age_git_dir(&wt, IDLE);
+    assert_eq!(
+        survey_classify(&wt, &MERGED),
+        ReclaimVerdict::Reclaimable { pr: 41 }
+    );
+    assert_eq!(recheck(&wt, &MERGED), None);
 }

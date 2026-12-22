@@ -722,9 +722,9 @@ pub(crate) fn classify_with_lock(
     // out" — refuses. #7771 (f): with no PR found, every commit on an origin
     // ref is landing evidence too.
     // #8721: a detached HEAD's failed search is `LookupFailed`; still asked.
-    // #13959: a detached HEAD at `origin/main`'s tip is landed the moment it is
-    // created, so its git dir must first have sat idle for the window.
-    if let Some(reason) = super::worktree_reclaim_detached_age::detached_age_refusal(path, pr) {
+    // #13959: a detached HEAD, whatever its pull-request state, can be landed or
+    // merged the moment it is created, so its git dir must first sit idle.
+    if let Some(reason) = super::worktree_reclaim_detached_age::detached_age_refusal(path) {
         return ReclaimVerdict::blocked(ReclaimGate::PrState, reason);
     }
     if published_route_applies(path, pr)

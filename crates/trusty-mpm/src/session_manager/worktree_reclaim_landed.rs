@@ -432,8 +432,8 @@ fn first_unreachable_session_commit(path: &Path) -> Option<(String, String)> {
 /// dirt re-asks the offered probe, as [`merged_pr_verdict`] did. No pull
 /// request re-asks the offered probe, which covers both dirt outside `HEAD` and
 /// both routes. #8721: `Unknown` on a detached HEAD re-asks it too. No probe
-/// offered, or any other pull-request state, refuses. #13959: a detached HEAD
-/// inside the idle window, or of unreadable age, refuses first.
+/// offered, or any other pull-request state, refuses. #13959: a detached HEAD in
+/// any state, inside the idle window or of unreadable age, refuses first.
 /// `Some(reason)` refuses; `None` permits.
 /// Test: `recheck_refuses_when_the_pr_is_no_longer_merged`,
 /// `worktree_8721_the_recheck_admits_a_detached_head_whose_content_landed`,
@@ -454,7 +454,7 @@ pub(super) fn landing_recheck(
         None => Some(refusal),
     };
     // #13959: the survey's idle-window refusal, re-read immediately before delete.
-    if let Some(reason) = super::worktree_reclaim_detached_age::detached_age_refusal(path, pr_now) {
+    if let Some(reason) = super::worktree_reclaim_detached_age::detached_age_refusal(path) {
         return Some(reason);
     }
     // #7771 (f): a published, clean tree needs no pull request.

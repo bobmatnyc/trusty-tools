@@ -28,17 +28,15 @@ fn lookup_failed() -> BranchPrState {
     }
 }
 
-/// 🔴 #13959: a detached tree created now is refused on both states a
-/// detached HEAD resolves to, and the reason names the age and window.
+/// 🔴 #13959: a detached tree created now is refused, and the reason names
+/// the age and the window.
 #[test]
 fn worktree_13959_a_fresh_detached_tree_is_refused_at_gate_5() {
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_detached_at_origin_main("fresh-unit-13959");
-    for pr in [BranchPrState::Unknown, lookup_failed()] {
-        let reason = detached_age_refusal(&wt, &pr).unwrap_or_else(|| panic!("{pr:?} passed"));
-        assert!(reason.contains("last active 0h0"), "{reason}");
-        assert!(reason.contains("inside the 24h00m idle window"), "{reason}");
-    }
+    let reason = detached_age_refusal(&wt).expect("a fresh detached tree passed");
+    assert!(reason.contains("last active 0h0"), "{reason}");
+    assert!(reason.contains("inside the 24h00m idle window"), "{reason}");
 }
 
 /// 🔴 #13959 criterion 2: a tree idle past the window passes the gate.
@@ -47,12 +45,9 @@ fn worktree_13959_an_idle_detached_tree_passes_the_age_gate() {
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_detached_at_origin_main("idle-unit-13959");
     let later = SystemTime::now() + DETACHED_IDLE_WINDOW + Duration::from_secs(60);
-    assert_eq!(
-        detached_age_refusal_at(&wt, &BranchPrState::Unknown, later),
-        None
-    );
+    assert_eq!(detached_age_refusal_at(&wt, later), None);
     GitWorktreeFixture::age_git_dir(&wt, IDLE);
-    assert_eq!(detached_age_refusal(&wt, &BranchPrState::Unknown), None);
+    assert_eq!(detached_age_refusal(&wt), None);
 }
 
 /// 🔴 FAIL-OPEN CHECK (#13959, criterion 3): a detached tree whose activity
@@ -72,7 +67,7 @@ fn worktree_13959_an_unreadable_age_keeps_the_tree() {
     let index = Path::new(String::from_utf8_lossy(&git_dir.stdout).trim()).join("index");
     std::fs::remove_file(&index).expect("fixture: remove index");
 
-    let reason = detached_age_refusal(&wt, &BranchPrState::Unknown).expect("kept");
+    let reason = detached_age_refusal(&wt).expect("kept");
     assert!(reason.contains("age could not be read"), "{reason}");
     assert!(reason.contains("index"), "{reason}");
 
@@ -108,7 +103,7 @@ fn worktree_13959_an_unreadable_age_keeps_the_tree() {
 #[test]
 fn worktree_13959_a_failed_git_command_keeps_the_tree() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let reason = detached_age_refusal(dir.path(), &BranchPrState::Unknown).expect("kept");
+    let reason = detached_age_refusal(dir.path()).expect("kept");
     assert!(reason.contains("age could not be read"), "{reason}");
     assert!(reason.contains("HEAD could not be classified"), "{reason}");
 }
@@ -120,28 +115,53 @@ fn worktree_13959_a_future_mtime_keeps_the_tree() {
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_detached_at_origin_main("future-13959");
     let earlier = SystemTime::now() - Duration::from_secs(3600);
-    let reason = detached_age_refusal_at(&wt, &BranchPrState::Unknown, earlier).expect("kept");
+    let reason = detached_age_refusal_at(&wt, earlier).expect("kept");
     assert!(reason.contains("is in the future"), "{reason}");
 }
 
-/// 🔴 #13959: branch trees are unchanged, and a detached HEAD that IS a
-/// merged pull request's head, or any state no detached HEAD resolves to,
-/// skips the gate.
+/// 🔴 #13959: a branch tree skips the gate, whatever its state.
 #[test]
-fn worktree_13959_branch_trees_and_merged_heads_skip_the_age_gate() {
+fn worktree_13959_branch_trees_skip_the_age_gate() {
     let fx = GitWorktreeFixture::new();
     let branch = fx.add_worktree("branch-13959");
-    for pr in [BranchPrState::NoPr, BranchPrState::Unknown, lookup_failed()] {
-        assert_eq!(detached_age_refusal(&branch, &pr), None, "{pr:?}");
-    }
-    let detached = fx.add_detached_at_origin_main("merged-head-13959");
+    assert_eq!(detached_age_refusal(&branch), None);
+}
+
+/// 🔴 #13959 critic HIGH: a fresh detached tree is refused at gate 5 under
+/// EVERY pull-request state — `Merged` included, which rung 3 gives a HEAD at
+/// a merged head or at a merge-commit main tip.
+#[test]
+fn worktree_13959_every_pr_state_of_a_fresh_detached_tree_is_refused_at_gate_5() {
+    use crate::session_manager::worktree_reclaim::{ClaimState, SessionOwners, classify};
+    use crate::session_manager::worktree_registry::Admission;
+    let fx = GitWorktreeFixture::new();
+    let detached = fx.add_detached_at_origin_main("every-state-13959");
+    let agents = |_: &AgentWorktreeOwner| AgentDelegationState::Unknown;
     for pr in [
         BranchPrState::NoPr,
+        BranchPrState::Unknown,
+        lookup_failed(),
         BranchPrState::Merged { pr: 7 },
         BranchPrState::Open { pr: 8 },
         BranchPrState::ClosedUnmerged { pr: 9 },
     ] {
-        assert_eq!(detached_age_refusal(&detached, &pr), None, "{pr:?}");
+        let v = classify(
+            &detached,
+            Admission::Admitted,
+            &ClaimState::Unclaimed,
+            &pr,
+            &crate::session_manager::worktree_safety::inspect_dirt,
+            &agents,
+            &SessionOwners::default(),
+            &KeepList::default(),
+        );
+        match &v {
+            ReclaimVerdict::Blocked { gate, reason } => {
+                assert_eq!(*gate, ReclaimGate::PrState, "{pr:?}: {v:?}");
+                assert!(reason.contains("idle window"), "{pr:?}: {reason}");
+            }
+            other => panic!("{pr:?}: a fresh detached tree must refuse at gate 5: {other:?}"),
+        }
     }
 }
 
