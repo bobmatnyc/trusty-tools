@@ -273,7 +273,15 @@ def test_a_link_edge_survives_an_editor_that_keeps_links_on_paste_only(editors, 
     assert html(editors, "Keeps links on paste") == after
 
 
-ICON, IMAGE = '<i class="icon"></i>', '<img alt="">'
+PARTS = {"ICON": '<i class="icon"></i>', "IMAGE": '<img alt="">', "SVG": "<svg><path></path></svg>",
+         "BUTTON": "<button>k</button>"}
+ICON, IMAGE = PARTS["ICON"], PARTS["IMAGE"]
+
+
+def filled(markup):
+    for name, part in PARTS.items():
+        markup = markup.replace(name, part)
+    return markup
 
 
 def holding(tab, markup, on_input=None):
@@ -293,13 +301,13 @@ def holding(tab, markup, on_input=None):
     ("See [the guideICON] now.", "the guide", ""), ("See ICON[the guide] now.", "guide", "docs"),
     ("See [the guide]ICON now.", "guide", "docs"), ("See [the ICONguide] now.", "the guide", "docs"),
     ("See [the guideIMAGE] now.", "guide", "docs"), ("See [IMAGEthe guide] now.", "guide", "docs"),
-    ("See [the guide]ICON now.", "guide", ""),
+    ("See [the guide]ICON now.", "guide", ""), ("See SVG[the guide] now.", "guide", "docs"),
+    ("See [the guide]SVG now.", "guide", "docs"), ("See [the guide]BUTTON now.", "guide", "docs"),
 ])
 def test_an_icon_or_image_at_the_edit_is_refused_unchanged(editors, wrap, markup, find, replace):
     head, _, rest = markup.partition("[")
     inner, _, tail = rest.partition("]")
-    full = (head + wrap.format(inner) + tail).replace("ICON", ICON).replace("IMAGE", IMAGE)
-    before = holding(editors, full)
+    before = holding(editors, filled(head + wrap.format(inner) + tail))
     assert ask(editors, "Links", find, replace) == {"error": "EmbeddedContent", "matches": 1}
     assert html(editors, "Links") == before
 
@@ -308,9 +316,10 @@ def test_an_icon_or_image_at_the_edit_is_refused_unchanged(editors, wrap, markup
 @pytest.mark.parametrize("markup, find, replace", [
     ("SeeICON {} now.", "guide", "docs"), ("SICONee {} now, thenIMAGE.", "the guide", "docs"),
     ("See {} now ICONIMAGE", "guide", "docs"), ("SICONee {} now.", "now", "then"), ("See {} now, thenICON.", "the guide", ""),
+    ("SeeSVG {} now.", "guide", "docs"), ("See {} now, thenBUTTON.", "guide", "docs"),
 ])
 def test_an_icon_or_image_away_from_the_edit_does_not_block_it(editors, wrap, markup, find, replace):
-    before = holding(editors, markup.replace("ICON", ICON).replace("IMAGE", IMAGE).format(wrap.format("the guide")))
+    before = holding(editors, filled(markup).format(wrap.format("the guide")))
     assert ask(editors, "Links", find, replace)["ok"] is True
     gone = before.replace(wrap.format("the guide"), "") if not replace else before.replace(find, replace)
     assert html(editors, "Links").replace("&nbsp;", " ") == gone

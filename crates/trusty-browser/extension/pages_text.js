@@ -15,8 +15,8 @@ globalThis.TrustyPageText = (() => {
   //   Before the edit it answers, with nothing changed: StaleElement; NotEditable (not contenteditable);
   //   NotTypable (a secret editor, whose text a match would reveal, or one that does not keep the focus or the
   //   selection); TextNotFound, AmbiguousText, LinkInRange (the text would replace all of a link it does not
-  //   go into) or EmbeddedContent (an element with no text is in or touches what would be replaced, or the link or
-  //   mark to rebuild holds an image), each with `matches`.
+  //   go into) or EmbeddedContent (an element with no text, an SVG or a button is in or touches what would be
+  //   replaced, or the link or mark to rebuild holds an image), each with `matches`.
   //   After the edit it watches until 500 ms pass with no change, at most 3 s, and compares the whole editor (text, links and `href`,
   //   inline elements, blocks, attributes) with the text before plus the replacement in the format of the
   //   range's first character. Equal answers ok; no change seen answers TextDropped (a later one is possible); anything else answers
@@ -222,11 +222,13 @@ globalThis.TrustyPageText = (() => {
       if (within(items[to])) while (within(items[hi + 1])) hi++;
       return items.slice(lo, hi + 1).every(item => item.t === "char" && !item.hidden) && [lo, hi];
     }
-    // True when the edit would take or split something that is no text: an empty element in the range or touching
-    // what is replaced, which Chrome deletes with it, or anything but text in a link or mark that has to be rebuilt.
+    // True when the edit would take or split something that is no text: an empty element, an SVG or a button in the
+    // range or touching what is replaced, which Chrome deletes or breaks with it, or anything but text in a link or
+    // mark that has to be rebuilt.
     function blocked(items, from, to) {
       const whole = widen(items, from, to), [lo, hi] = whole || [from, to];
-      return whole === false || items.slice(Math.max(0, lo - 1), hi + 2).some(item => item.t === "empty");
+      return whole === false || items.slice(Math.max(0, lo - 1), hi + 2)
+        .some(item => item.t === "empty" || item.tag === "svg" || item.tag === "button");
     }
     // Why: beside a deleted range Chrome turns a space into a no-break space, and puts the new content inside an
     //   inline element that follows. What: [lo, hi] grown over spaces and whole inline elements up to and with one

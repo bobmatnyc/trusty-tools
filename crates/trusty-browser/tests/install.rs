@@ -58,7 +58,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// read-op exception names `worker_exception` and a capture always ends its debugger turn;
 /// #14034: an idle capture skips filtered and over-cap requests, and a `worker_exception` names its class;
 /// #14053: pages_text.js holds page_replace_text, which pages.js wires in.
-const EMBEDDED_SIGNATURE: &str = "8102a820c61d72fc1e33d11f7077b5e1bc7b251a38576cbe1cb083a7007d9965";
+const EMBEDDED_SIGNATURE: &str = "279e7b67802e31f2473db4688532f2e9da1fcaa166a1dec2eac966a153d8443f";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
