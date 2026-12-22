@@ -26,7 +26,12 @@ const ROUTES: [(&str, &str, &str, bool); 15] = [
     ("POST", "/api/media-archive/B0001", "{}", false),
     ("POST", "/api/attach/D01?name=n.txt", "0123456789", false),
     ("POST", "/api/updates/check", r#"{"id": "D01"}"#, false),
-    ("POST", "/api/batch", r#"{"ops": []}"#, false),
+    (
+        "POST",
+        "/api/batch",
+        r#"{"ops": [{"op": "set", "collection": "notes", "id": "n1", "data": {"t": 1}}]}"#,
+        false,
+    ),
     ("POST", "/api/notes", r#"{"data": {"t": 2}}"#, false),
     ("PUT", "/api/notes/n9", r#"{"data": {"t": 1}}"#, false),
     (
