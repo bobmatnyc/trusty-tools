@@ -73,6 +73,7 @@ STUB="$TMP_ROOT/stub-tmem"
 cat > "$STUB" <<'STUB_EOF'
 #!/bin/sh
 env | cut -d= -f1 | sort > "$HOME/stub-env-names"
+env | cut -d= -f1 | sort > "${0%/*}/stub-env-names-bin"
 printf '%s\n' "$0" > "$HOME/stub-argv0"
 printf '%s\n' "$@" > "$HOME/stub-args"
 pwd -P > "$HOME/stub-pwd"
@@ -154,7 +155,7 @@ else
 fi
 DIR2B="$TMP_ROOT/case2b"
 mkdir -p "$DIR2B"
-ENV2B="$DIR2B/h""ome/stub-env-names"
+ENV2B="$DIR2B/bin/stub-env-names-bin"
 set +e
 EXTRA_ENV=TRUSTY_MEMORY_RULINGS_PALACES=supervisor run_launcher --bin "$STUB" --dir "$DIR2B" >/dev/null 2>&1
 set -e
