@@ -195,7 +195,7 @@ fn every_write_route_admits_its_own_origin() {
         let (status, text) = send(&dash, m, t, b, Some(ORIGIN), tok);
         assert_ne!(status, 403, "{m} {t}: {text}");
     }
-    let (status, text) = send(&dash, "POST", "/api/notes", "{}", Some(ORIGIN), None);
+    let (status, text) = send(&dash, "POST", "/api/notes", ROUTES[4].2, Some(ORIGIN), None);
     assert_eq!(status, 201, "store add: {text}");
     let (status, text) = send(&dash, "POST", "/api/batch", ROUTES[3].2, Some(ORIGIN), None);
     assert_eq!(status, 200, "batch: {text}");
