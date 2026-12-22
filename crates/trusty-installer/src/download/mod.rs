@@ -289,18 +289,19 @@ pub(crate) async fn try_install_prebuilt_at(
 ///
 /// Why (#10584): `tctl install` must never replace a newer dev build with an
 /// older `latest`.
-/// What: production endpoints; `installed` is the build already at the
-/// destination (`None` when nothing is installed).
+/// What: `endpoints` (#14016: injected so a test drives `install_one_in`);
+/// `installed` is the build already at the destination (`None` when nothing
+/// is installed).
 /// Test: `mod_tests::a_release_older_than_the_installed_build_is_refused_before_download`.
 pub(crate) async fn try_install_prebuilt_no_downgrade(
+    endpoints: &pinned::Endpoints<'_>,
     crate_name: &str,
     install_dir: &std::path::Path,
     installed: Option<&version_guard::InstalledBuild>,
 ) -> Outcome {
-    let endpoints = pinned::Endpoints::for_crate(crate_name);
     try_install_prebuilt_guarded_at(
         &http_client(),
-        &endpoints,
+        endpoints,
         crate_name,
         install_dir,
         None,

@@ -109,6 +109,8 @@ pub mod health_str {
     pub const NOT_INSTALLED: &str = "not_installed";
     /// Daemon health is not probeable via the standard contract (e.g. mpm).
     pub const UNKNOWN: &str = "unknown";
+    /// #14016: not checked, because the check cannot run on this host.
+    pub const SKIPPED: &str = "skipped";
 }
 
 /// Map a [`MemberHealth`] to the rollup commands' coarse string.

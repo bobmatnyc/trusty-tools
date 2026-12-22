@@ -66,6 +66,9 @@ use install_report::{
 mod install_member;
 #[path = "install_start.rs"]
 mod install_start;
+// #14016: the running installer keeps itself in a bulk install.
+#[path = "install_self.rs"]
+mod install_self;
 pub(super) use install_member::{binary_size, select_prebuilt_bin_path};
 use install_member::{install_one, is_integrity_failure};
 
