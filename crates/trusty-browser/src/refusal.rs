@@ -57,6 +57,7 @@ pub const MUTATING: &[&str] = &[
     "page_click",
     "page_hover",
     "page_type",
+    "page_replace_text",
     "page_press",
     "page_select",
     "page_scroll",
@@ -78,9 +79,10 @@ pub const MUTATING: &[&str] = &[
 // #12244: `holder`, `cause` and `next` name who refused the debugger and the next step.
 // #12438: `stage` names the click step a refusal was reached at.
 // #12446: `fallback` says why the script click did not run after a refused attach.
+// #14053: `matches` counts what page_replace_text found; `before` and `after` are the damaged blocks.
 pub const REFUSAL_FIELDS: &[&str] = &[
     "tab", "origin", "access", "document", "typed", "accepted", "entered", "holder", "cause",
-    "next", "stage", "fallback",
+    "next", "stage", "fallback", "matches", "before", "after",
 ];
 
 /// The `next` step of a tab without access, the same text as `pages.js` `ACCESS_NEXT`.
@@ -132,6 +134,21 @@ pub fn with_url_policy(refusal: Refusal) -> Refusal {
         refusal
     } else {
         refusal.with("next", URL_NEXT)
+    }
+}
+
+/// The `next` step when the extension predates an op the broker sends.
+pub const RELOAD_NEXT: &str = "The loaded Trusty Browser extension is older than this operation and changed nothing. Reload the extension in chrome://extensions, then browser_select the tab and try again";
+
+/// Add `next` = [`RELOAD_NEXT`] to an `InvalidOperation` answer to `page_replace_text`.
+///
+/// Why: an extension without the op answers a bare `InvalidOperation`, which names no remedy (#14053).
+/// Test: `page_replace_text_on_an_older_extension_names_the_reload` in `tests/parity_pages.rs`.
+pub fn with_reload_next(op: &str, refusal: Refusal) -> Refusal {
+    if op == "page_replace_text" && refusal.code == "InvalidOperation" {
+        refusal.with("next", RELOAD_NEXT)
+    } else {
+        refusal
     }
 }
 
@@ -301,6 +318,10 @@ pub const PAGE_ERRORS: &[&str] = &[
     "CaptureTooLarge",
     // #12246, #12437: focus no key can reach (an unreadable frame owner, or not the clicked element).
     "NotTypable",
+    // #14053: page_replace_text found no match or several (nothing changed), or damaged the editor.
+    "TextNotFound",
+    "AmbiguousText",
+    "TextDamaged",
     // #13486: a document page_timing's observer cannot read.
     crate::pages_timing::OBSERVE_UNSUPPORTED,
     // #13580: a capture whose file could not be written; no file is left.

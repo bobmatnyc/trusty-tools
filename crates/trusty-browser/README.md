@@ -169,6 +169,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |
 | `page_drag` | Drags one element ref onto another. |
 | `page_type` | Replaces the text of an editable element, one keystroke per character. |
+| `page_replace_text` | Replaces one range of text inside a rich-text (contenteditable) editor in one edit, keeping links, formatting and the content around it. `find` names the range by its visible text within one block; `occurrence` (1-based) chooses among several matches. `AmbiguousText` and `TextNotFound` change nothing. `TextDamaged` means the editor changed something else: `cause`, `before` and `after` say what, and nothing is undone. A secret editor is refused with `NotTypable`. |
 | `page_scroll` | Scrolls the tab, then waits up to `wait_ms` for new content. |
 | `page_press` | Presses one key, with optional modifiers, on an element or the focused element. |
 | `page_select` | Chooses an option of a native `<select>` by value or label. |

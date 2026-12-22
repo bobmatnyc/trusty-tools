@@ -6,9 +6,16 @@ What: loads fixtures/rich_text.html, a plain contenteditable, injects the shippe
 and pages.js, takes the editor's ref from page_read and replaces a range by its text. Each test checks the
 edited block's text, marks and `href`, and that every other block's markup is unchanged. `replace_text` is
 the only place that names the operation, its arguments and its result.
+The later tests (#14053) use fixtures/rich_text_editors.html, whose editors damage, cancel or hide content,
+and check that such an edit is never reported ok.
 Run: python3 -m pytest crates/trusty-browser/tests/extension/test_replace_text.py
 Test: `test_replace_across_bold_and_italic`, `test_replace_link_middle_word_keeps_href`,
-`test_replace_whole_link_text_keeps_href`, `test_replace_link_suffix_keeps_href`.
+`test_replace_whole_link_text_keeps_href`, `test_replace_link_suffix_keeps_href`,
+`test_a_plain_word_changes_and_other_blocks_do_not`, `test_ambiguous_or_missing_text_is_refused_unchanged`,
+`test_occurrence_chooses_a_match`, `test_damage_is_an_error_naming_the_content_now`,
+`test_an_editor_that_cancels_or_applies_the_input`, `test_replace_inside_an_iframe`,
+`test_stale_non_editable_and_secret_refs_are_refused`, `test_the_edit_is_one_input_and_keeps_a_marked_link`,
+`test_a_replacement_with_a_space_keeps_its_mark_or_link`, `test_markup_shows_nothing_page_read_withholds`, `test_an_empty_replacement_deletes_the_range`.
 """
 
 from pathlib import Path
@@ -67,7 +74,8 @@ def tab(browser):
 
 def replace_text(tab, ref, find, replace):
     """Replace the only occurrence of `find` inside the element `ref`; the one place that calls the operation."""
-    result = tab.evaluate("([ref, find, replace]) => TrustyPages.pageReplaceText(ref, find, replace)",
+    tab.add_script_tag(path=str(EXTENSION / "pages_text.js"))
+    result = tab.evaluate("([ref, find, replace]) => TrustyPageText.pageReplaceText(ref, find, replace)",
                           [ref, find, replace])
     assert result.get("ok") is True, result
 
@@ -109,3 +117,136 @@ def test_replace_whole_link_text_keeps_href(tab):
 def test_replace_link_suffix_keeps_href(tab):
     assert replaced(tab, LINKED, "handbook", "wiki") == [
         ["See ", []], ["the project wiki", [LINK]], [" for details.", []]]
+
+
+# #14053: the refusals and the damage report, on the synthetic editors.
+EDITORS = HERE / "fixtures" / "rich_text_editors.html"
+WORD = 0  # block position in rich_text.html
+
+
+@pytest.fixture
+def editors(tab):
+    tab.goto(EDITORS.as_uri())
+    tab.wait_for_function("frames[0].document.querySelector('[contenteditable]')")
+    for script in ("pages_read.js", "pages.js", "pages_text.js"):
+        tab.add_script_tag(path=str(EXTENSION / script))
+    return tab
+
+
+def ask(tab, name, find, replace, occurrence=None):
+    """The operation's raw reply for the element `name`."""
+    if not tab.evaluate("() => !!globalThis.TrustyPageText"):
+        tab.add_script_tag(path=str(EXTENSION / "pages_text.js"))
+    read = tab.evaluate("() => TrustyPageRead.pageRead(512, {})")
+    [el] = [e for e in read["elements"] if e["name"] == name]
+    return tab.evaluate("args => TrustyPageText.pageReplaceText(...args)", [el["ref"], find, replace, occurrence])
+
+
+def html(tab, name):
+    return tab.evaluate("name => document.querySelector(`[aria-label=\"${name}\"]`).innerHTML", name)
+
+
+def test_a_plain_word_changes_and_other_blocks_do_not(tab):
+    assert replaced(tab, WORD, "brown", "red") == [["The quick red fox jumps over the lazy dog.", []]]
+
+
+@pytest.mark.parametrize("find, occurrence, refusal", [
+    ("words", None, {"error": "AmbiguousText", "matches": 2}),
+    ("walrus", None, {"error": "TextNotFound", "matches": 0}),
+    ("words", 3, {"error": "TextNotFound", "matches": 2}),
+    # Text of two blocks is not one range.
+    ("dog.Alpha", None, {"error": "TextNotFound", "matches": 0}),
+])
+def test_ambiguous_or_missing_text_is_refused_unchanged(tab, find, occurrence, refusal):
+    before = html(tab, "Post body")
+    assert ask(tab, "Post body", find, "X", occurrence) == refusal
+    assert html(tab, "Post body") == before
+
+
+def test_occurrence_chooses_a_match(tab):
+    before = tab.evaluate(BLOCKS)
+    reply = ask(tab, "Post body", "words", "letters", 2)
+    assert reply == {"ok": True, "view": {
+        "matches": 2, "before": "<p>Alpha plain <b>bold words</b> <i>italic words</i> omega.</p>",
+        "after": "<p>Alpha plain <b>bold words</b> <i>italic letters</i> omega.</p>"}}
+    after = tab.evaluate(BLOCKS)
+    assert after[MIXED]["runs"][3] == ["italic letters", ["i"]]
+    assert [after[WORD], after[LINKED]] == [before[WORD], before[LINKED]]
+
+
+@pytest.mark.parametrize("name, find, replace, cause, before, after", [
+    ("Drops links", "guide", "manual", "A link was lost, split or changed",
+     '<p>Read <a href="https://example.test/a">the guide</a> first.</p>', "<p>Read the manual first.</p>"),
+    # The text asked for is right; the block after it is not.
+    ("Edits elsewhere", "word", "line", "The formatting changed",
+     "<p>One word here.</p><p>Neighbour <b>text</b>.</p>", "<p>One line here.</p><p>Neighbour text.</p>"),
+    ("Drops marks late", "word", "text", "The formatting changed",
+     "<p>One <b>bold word</b> here.</p>", "<p>One bold text here.</p>"),
+])
+def test_damage_is_an_error_naming_the_content_now(editors, name, find, replace, cause, before, after):
+    reply = ask(editors, name, find, replace)
+    assert reply == {"error": "TextDamaged", "cause": cause, "matches": 1, "before": before, "after": after}
+    assert html(editors, name).startswith(after)  # What it reports is what the page holds; nothing was undone.
+
+
+def test_an_editor_that_cancels_or_applies_the_input(editors):
+    assert ask(editors, "Cancels", "this", "that") == {"error": "TextDropped", "typed": 4, "accepted": 0, "entered": ""}
+    assert html(editors, "Cancels") == "<p>Keep this text.</p>"
+    assert ask(editors, "Applies itself", "this", "that")["ok"] is True
+    assert html(editors, "Applies itself") == "<p>Keep that text.</p>"
+    # An editor that left the document cannot be compared, so the outcome is unknown.
+    assert ask(editors, "Replaces itself", "this", "that") == {"error": "EditorReplaced"}
+
+
+def test_replace_inside_an_iframe(editors):
+    reply = ask(editors, "Framed", "framed page", "inner page")
+    after = '<p>Go to <a href="https://example.test/f">the inner page</a> now.</p>'
+    assert reply == {"ok": True, "view": {"matches": 1, "after": after,
+                                          "before": after.replace("inner", "framed")}}
+    assert editors.frames[1].evaluate("document.querySelector('[contenteditable]').innerHTML") == after + "<p>Other.</p>"
+
+
+def test_stale_non_editable_and_secret_refs_are_refused(editors):
+    gone = editors.evaluate("() => TrustyPageText.pageReplaceText('1.999', 'a', 'b')")
+    assert gone == {"error": "StaleElement"}
+    assert ask(editors, "Plain field", "this", "that") == {"error": "NotEditable"}
+    assert ask(editors, "Sheds focus", "this", "that") == {"error": "NotTypable"}
+    # A match, a miss and a count would each tell what the field holds, so all answer the same.
+    for find in ("135791", "1", "absent"):
+        assert ask(editors, "Secret", find, "x") == {"error": "NotTypable"}
+    assert html(editors, "Secret") == "135791"
+    # A secret field inside an editor is no part of its text.
+    assert ask(editors, "Withholds", "246810", "x") == {"error": "TextNotFound", "matches": 0}
+
+
+def test_the_edit_is_one_input_and_keeps_a_marked_link(editors):
+    # Chrome's own insertText drops the link for both: a whole link with a mark inside, and a range that starts
+    # in the link and ends after it.
+    link = '<a href="https://example.test/b">'
+    assert ask(editors, "Counts edits", "bold link", "docs page")["ok"] is True
+    assert html(editors, "Counts edits") == f"<p>Start {link}<b>docs page</b></a> tail words.</p>"
+    assert ask(editors, "Counts edits", "page tail", "site end")["ok"] is True
+    assert html(editors, "Counts edits") == f"<p>Start {link}<b>docs site end</b></a> words.</p>"
+    assert ask(editors, "Counts edits", "words", "text")["ok"] is True
+    assert editors.evaluate("() => edits") == [
+        [kind, "insertText", data] for data in ("docs page", "site end", "text") for kind in ("beforeinput", "input")]
+
+
+@pytest.mark.parametrize("find, block, runs", [
+    # Chrome's own insertText puts text that holds a space outside a mark or a link's end.
+    ("bold", MIXED, [["Alpha plain ", []], ["two words words", ["b"]], [" ", []], ["italic words", ["i"]], [" omega.", []]]),
+    ("the project handbook", LINKED, [["See ", []], ["two words", [LINK]], [" for details.", []]]),
+])
+def test_a_replacement_with_a_space_keeps_its_mark_or_link(tab, find, block, runs):
+    assert replaced(tab, block, find, "two words") == runs
+
+
+def test_markup_shows_nothing_page_read_withholds(editors):
+    reply = ask(editors, "Withholds", "Shown", "Seen")
+    assert reply["view"] == {"matches": 1, "before": "<p>Shown word <span> end.</p>",
+                             "after": "<p>Seen word <span> end.</p>"}
+
+
+def test_an_empty_replacement_deletes_the_range(tab):
+    assert replaced(tab, LINKED, "project ", "") == [
+        ["See ", []], ["the handbook", [LINK]], [" for details.", []]]

@@ -480,3 +480,41 @@ test("a read whose frame capture hangs reads after the bound and detaches", asyn
   await settle();
   assert.deepEqual(cdpSteps(f), ["attach", "Page.captureScreenshot", "detach"]);
 });
+
+// #14053: page_replace_text's fields, its result and its refusals through the worker.
+const RANGE = {tab:7, document:"doc-7", ref:"1.0", find:"a", replace:"b", occurrence:null};
+test("page_replace_text checks its fields before the page runs", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  for (const bad of [{find:""}, {find:"x".repeat(8193)}, {replace:"a\nb"}, {replace:null}, {occurrence:0},
+    {occurrence:"1"}, {occurrence:1.5}, {ref:null}, {extra:1}]) {
+    const r = await f.command("page_replace_text", {grant, ...RANGE, ...bad});
+    assert.equal(r.error, "InvalidRequest", JSON.stringify(bad).slice(0, 60));
+  }
+  assert.ok(!f.ran.some(r => r.func === "pageReplaceText"));
+});
+
+test("page_replace_text relays a refusal with its own fields only", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const t = f.tabs.get(7);
+  const reply = async result => {
+    t.byFunc = {pageReplaceText:result};
+    const {id, email:_, ...rest} = await f.command("page_replace_text", {grant, ...RANGE, occurrence:2});
+    return plain(rest);
+  };
+  const view = {matches:2, before:"<p>a</p>", after:"<p>b</p>"};
+  assert.deepEqual(await reply({ok:true, view}), {ok:true, result:{document:"doc-7", ...view}, tab:7});
+  assert.deepEqual(plain(f.ran.find(r => r.func === "pageReplaceText").args), ["1.0", "a", "b", 2]);
+  assert.deepEqual(await reply({error:"TextNotFound", matches:1, before:"stray"}),
+    {ok:false, error:"TextNotFound", tab:7, matches:1});
+  const damaged = await reply({error:"TextDamaged", cause:"A link was lost, split or changed", ...view, stray:1});
+  assert.match(damaged.next, /nothing was undone/);
+  delete damaged.next;
+  assert.deepEqual(damaged, {ok:false, error:"TextDamaged", tab:7, cause:"A link was lost, split or changed", ...view});
+  assert.deepEqual(await reply({error:"EditorReplaced"}),
+    {ok:false, error:"OutcomeUnknown", reason:"editor_replaced", site:"inject.text"});
+  // An injected function that answered nothing is never a success.
+  t.byFunc = {pageReplaceText:() => null};
+  assert.equal((await f.command("page_replace_text", {grant, ...RANGE})).error, "OutcomeUnknown");
+});
