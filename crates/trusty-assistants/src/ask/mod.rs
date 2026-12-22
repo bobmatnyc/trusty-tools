@@ -92,6 +92,7 @@ pub mod bound_account;
 pub mod calendar;
 // #12831: a cited file that does not exist is not presented as a source.
 pub mod cited_sources;
+mod code_command;
 pub mod config;
 pub mod conflicts;
 // #12881: a coverage total ("3 of 3 sources") stands only when a source states it.
@@ -710,6 +711,24 @@ impl AskEngine {
             "{system}\n{}",
             store_claims::write_tools_line(&tools.registry)
         );
+        // #12832 crit 7: the record `save_markdown` already holds.
+        let calls = tools.calls;
+        // #13526: whether the turn offered a Slack tool, for the no-Slack line.
+        let slack_offered = store_claims::slack_offered(&tools.registry);
+        // #13322: fenced outside the call log, so recorded call text stays raw.
+        let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
+        if let Some(answer) =
+            code_command::answer(question, self.origin, self.kind, &registry).await
+        {
+            return Ok((
+                answer,
+                live_state::Turn {
+                    engine_read: None,
+                    calls: calls.snapshot(),
+                    slack_offered,
+                },
+            ));
+        }
         let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
         let llm = self.llm_for(&limits)?;
@@ -734,12 +753,6 @@ impl AskEngine {
             model: limits.model,
             ..AgentLoopConfig::default()
         };
-        // #12832 crit 7: the record `save_markdown` already holds.
-        let calls = tools.calls;
-        // #13526: whether the turn offered a Slack tool, for the no-Slack line.
-        let slack_offered = store_claims::slack_offered(&tools.registry);
-        // #13322: fenced outside the call log, so recorded call text stays raw.
-        let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #12830: the engine reads a named connector itself, before the model.
         let bound = std::time::Duration::from_secs(loop_config.timeout_secs);
         let engine_read =

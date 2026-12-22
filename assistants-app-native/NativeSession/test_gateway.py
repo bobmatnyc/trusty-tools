@@ -124,6 +124,22 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request("POST", path, {}, b"{}"), 401)
             self.upstream.assert_not_called()
 
+    def test_signed_mac_stream_proof_stays_on_exact_chat_route(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "test"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            stream = "/api/assistants/cto-assistant/chat/stream/turn_1234567890abcdef"
+            for path, owner in [(stream, True), (stream, False), (stream + "x", True), ("/api/threads", True)]:
+                self.server.owner_admin = owner
+                headers = self.headers("GET", path)
+                headers["X-TA-Owner-Token"] = "untrusted"
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.assertEqual(self.request("GET", path, headers), 200)
+                sent = self.upstream.return_value.request.call_args.kwargs["headers"]
+                self.assertEqual(sent.get("X-TA-Owner-Token"), "a" * 40 if owner and path == stream else None)
+
     def test_valid_request_only_forwarded_once(self):
         path = "/api/assistants"
         headers = self.headers("GET", path)

@@ -411,13 +411,14 @@ async fn propose_handoff_to_the_architect_needs_no_project_dir() {
 
 /// Why: #12453 M22 item 4 — the assistant says it did not do the work
 /// (#12832: the request is proposed, awaiting approval, not handed off),
-/// coding requests go to the Architect, and the shipped templates
+/// coding requests default to Trusty Code, and the shipped templates
 /// still say the assistant is not a coder.
 /// Test: itself.
 #[test]
 fn the_system_prompt_says_a_handoff_is_not_doing_the_work() {
     let tmp = tempfile::tempdir().unwrap();
     let prompt = crate::ask::system_prompt(&instance(&tmp), "be brief");
+    assert!(prompt.contains("target `tc` for Trusty Code"), "{prompt}");
     assert!(prompt.contains("target `architect`"), "{prompt}");
     // #12832: proposed and awaiting approval, never "handed off".
     assert!(
@@ -573,4 +574,62 @@ async fn okg_search_stops_at_the_scan_budget() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn code_command_proposes_once_and_status_only_reads() {
+    use crate::ask::owner_turns::{WINDOW_FORMAT_NOTE, WINDOW_NAME_REQUEST};
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let _project = with_project(&home);
+    let llm = Arc::new(Scripted::new(vec![]));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::ChatOwner));
+    let question = format!("/code add retry\nwith tests{WINDOW_FORMAT_NOTE}{WINDOW_NAME_REQUEST}");
+    let answer = engine.ask(&question).await.unwrap();
+    let path = Approvals::path_for(&home);
+    let proposals = Approvals::open(&path).await.unwrap().proposals();
+    assert_eq!(proposals.len(), 1);
+    let (key, proposal) = proposals.iter().next().unwrap();
+    assert_eq!(proposal.target, crate::handoff::Target::Tc);
+    assert_eq!(proposal.task, "add retry\nwith tests");
+    assert_eq!(proposal.decision, None);
+    assert!(
+        answer.contains(&format!("ta approve {} {key}", home.id())),
+        "{answer}"
+    );
+    let before = std::fs::read(&path).unwrap();
+    let status = engine.ask(&format!("/code-status {key}")).await.unwrap();
+    assert!(status.contains("awaiting your approval"), "{status}");
+    assert_eq!(before, std::fs::read(&path).unwrap());
+    assert!(llm.requests().is_empty());
+    assert!(!Ledger::path_for(&home).exists());
+}
+
+#[tokio::test]
+async fn code_command_refuses_indirect_or_unverified_turns() {
+    use crate::ask::AskKind;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let _project = with_project(&home);
+    let llm = Arc::new(Scripted::new(vec![]));
+    for (origin, kind) in [
+        (AskOrigin::Chat, AskKind::Ask),
+        (AskOrigin::Event, AskKind::Ask),
+        (AskOrigin::Plan, AskKind::Ask),
+        (AskOrigin::ChatOwner, AskKind::Digest),
+    ] {
+        let engine = AskEngine::new(home.clone(), llm.clone())
+            .with_mcp_config(empty_servers(&tmp))
+            .with_origin(Some(origin))
+            .with_kind(kind);
+        for command in ["/code fix this", "/code-status test"] {
+            let answer = engine.ask(command).await.unwrap();
+            assert!(answer.contains("verified owner"), "{answer}");
+        }
+    }
+    assert!(llm.requests().is_empty());
+    assert!(!Approvals::path_for(&home).exists());
+    assert!(!Ledger::path_for(&home).exists());
 }

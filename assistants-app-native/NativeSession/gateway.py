@@ -388,7 +388,10 @@ class Gateway(BaseHTTPRequestHandler):
                 headers["Origin"] = config_origin
             # Only a verified Mac session may authenticate writes to local TA.
             # Never relay caller credentials or attach these to console/config routes.
-            if (method == "POST" and not config and port == 47617
+            # The ask runs on the signed stream GET, after the turn POST.
+            stream = method == "GET" and re.fullmatch(
+                r"/api/assistants/[A-Za-z0-9_-]{1,64}/chat/stream/turn_[0-9a-f]{16}", path)
+            if ((method == "POST" or stream) and not config and port == 47617
                     and getattr(self.server, "owner_admin", False)
                     and self.client_address[0] == self.server.server_address[0] == "127.0.0.1"):
                 token = owner_token(getattr(self.server, "mac_owner_file", None))

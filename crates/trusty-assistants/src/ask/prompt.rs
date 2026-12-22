@@ -119,8 +119,7 @@ pub fn profile_time_line() -> String {
 
 /// The system prompt: the shared rules (#12453 M66), the instance's
 /// instructions under their own heading, then a note naming its primary OKG
-/// and the read-only tool scope. #12453 M22: it steers coding requests to the
-/// Architect. #12832: the reply says the request is proposed
+/// and the read-only tool scope. #12453 M22: it routes coding requests to Trusty Code. #12832: the reply says the request is proposed
 /// and awaiting approval, with the approve command, never "handed off".
 /// #12830: it says replayed turns are not live state and a live-state answer
 /// needs a tool call in this turn. #12832: it names `save_markdown`, the one
@@ -324,8 +323,8 @@ pub(super) fn prompt_offering(
     }
     if offers(PROPOSE_HANDOFF_TOOL_NAME) {
         out.push_str(&format!(
-            "To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
-             Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
+            "For coding tasks call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `tc` for Trusty Code. \
+             Use target `architect` only when asked to route through the Architect. The call only records a proposal the owner \
              reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
              the call, tell the user the request is proposed and awaiting their approval, give the \
              `approve_command` it returned, and say you did not do the work yourself. Never say it \
