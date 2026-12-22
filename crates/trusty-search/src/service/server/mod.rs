@@ -98,9 +98,10 @@ mod residency_sweep;
 // #14094: query-idle eviction and the resident byte budget.
 mod budget_admit;
 // #14094 review: warm boot and timeout recovery load through the budget too.
-pub use budget_admit::gate_eager_on_budget;
+// #14094: the eager warm-boot restore (binary crate) checks at register too.
+pub use budget_admit::{admit_at_register, gate_eager_on_budget};
 // #14094 review: the chat context read stamps the query clock too.
-pub(crate) use budget_admit::{admit_at_register, admit_cold_load, LoadAdmission};
+pub(crate) use budget_admit::{admit_cold_load, LoadAdmission};
 pub(crate) use query_stamp::record_query_stamp;
 mod idle_budget_sweep;
 mod query_activity;

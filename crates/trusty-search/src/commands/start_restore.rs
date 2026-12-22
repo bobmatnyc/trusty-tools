@@ -515,6 +515,20 @@ pub(crate) async fn restore_one_index(
     // #8922: a persisted glob that does not parse is skipped, never applied
     // to every path; say so with the index id, and GET config reports it.
     crate::core::repo_config::report_invalid_restored_globs(&entry.id, &entry.exclude_globs);
+    // #14094: charge the index at its measured size before it registers. The
+    // eager cut measured it from disk or a stale count; one that does not fit
+    // is parked cold instead, and a later lazy load retries through admission.
+    if let Err(e) = crate::service::server::admit_at_register(state, &id, chunk_count as u64).await
+    {
+        tracing::info!(
+            index_id = %id.0,
+            "warm-boot: index '{}' not registered, parked cold: {e}",
+            id.0
+        );
+        drop(indexer);
+        state.cold_store.register_cold_entries(vec![entry]);
+        return;
+    }
     let handle = IndexHandle {
         id: id.clone(),
         indexer: Arc::new(tokio::sync::RwLock::new(indexer)),
@@ -558,6 +572,8 @@ pub(crate) async fn restore_one_index(
         ),
     };
     let registered = state.registry.register(handle);
+    // #14094: the charge follows residency again now the index is registered.
+    state.resident_budget.registered(&id.0);
     // #4390: an embed pass interrupted before it committed leaves the corpus
     // silently short its most recent vectors, and warm boot reports `Ready`
     // regardless because an older HNSW snapshot exists on disk. Re-arm it.

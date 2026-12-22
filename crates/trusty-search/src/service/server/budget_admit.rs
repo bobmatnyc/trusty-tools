@@ -194,18 +194,23 @@ pub(crate) async fn admit_cold_load(
 ///
 /// Why (#14094 N1): the pre-load estimate can be low, and a restore that
 /// outlives its caller's wait (or a recovery's deadline) registers with no
-/// caller left to check it. Checking here, just before the registry insert,
-/// covers every restore path, so an over-budget load is never resident.
+/// caller left to check it. Every restore path calls this just before its
+/// registry insert: the lazy restore (requests, pre-wakes, timeout recovery)
+/// and the eager warm-boot restore, whose eager cut measured from disk or a
+/// stale count. So an over-budget load is never resident.
 /// What: the charge formula over `chunks`, committed under one lock
 /// ([`super::resident_budget::ResidentBudget::commit_at_register`]). A
-/// deficit evicts LRQ indexes only when a request holds the load's
-/// reservation; a pre-wake, a recovery or an orphaned restore fits only into
-/// free budget. A refusal is recorded for the next caller of `id`
-/// (`take_refusal`) and returned; the caller must not register. Evictions
-/// run inline: every restore path already runs detached from its request.
+/// deficit evicts LRQ indexes only while a request's reservation still holds
+/// leave to evict; a lazy restore that outlives its caller keeps that
+/// reservation until it ends, so it may evict too. A pre-wake, a timeout
+/// recovery or a warm-boot restore fits only into free budget. A refusal is
+/// recorded for the next caller of `id` (`take_refusal`) and returned; the
+/// caller must not register. Evictions run inline: no restore path runs on a
+/// request's own future.
 /// Test: `a_restore_over_the_budget_is_never_registered`,
-/// `a_restore_that_outlasts_its_wait_is_never_resident_over_the_budget`.
-pub(crate) async fn admit_at_register(
+/// `a_restore_that_outlasts_its_wait_is_never_resident_over_the_budget`,
+/// `an_eager_warm_boot_index_over_the_free_budget_stays_cold`.
+pub async fn admit_at_register(
     state: &SearchAppState,
     id: &IndexId,
     chunks: u64,
