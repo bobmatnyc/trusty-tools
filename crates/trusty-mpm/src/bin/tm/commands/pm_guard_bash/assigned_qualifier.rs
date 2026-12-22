@@ -201,4 +201,46 @@ mod tests {
             assert!(!runs_qualifier_code(text), "{text:?}");
         }
     }
+
+    /// #13992: `name=(…)` in command position is a zsh array assignment,
+    /// so its `(` opens no list, whatever the elements' text. zsh 5.9 runs
+    /// no code for any of these.
+    #[test]
+    fn an_array_assignment_in_command_position_opens_no_list_13992() {
+        for text in [
+            "path=(/private/var/folders/xx/T/e $path); F=$(mktemp)",
+            "a=(e:'y':)",
+            "  a=(e:'y':)",
+            "print x; a=(e:'y':)",
+            "print x|a=(e:'y':)",
+            "print x && _a1=(e:'y':)",
+            "print x &a=(e:'y':)",
+            "print x\na=(e:'y':)",
+        ] {
+            assert!(!runs_qualifier_code(text), "{text:?}");
+        }
+    }
+
+    /// #13992: a qualifier inside the elements, and a `name=(` that is not in
+    /// command position, still count. Each runs its code in zsh 5.9.
+    #[test]
+    fn a_qualifier_in_or_beside_an_array_assignment_still_counts_13992() {
+        for text in [
+            "a=( *(e:'y':) )",
+            "a=(*(e:'a)b':))",
+            "a=(x f*(+g))",
+            "a=((e:'y':))",
+            "print a=(e:'y':)",
+            "print x\\;a=(e:'y':)",
+            "print x >&a=(e:'y':)",
+            "print x >|a=(e:'y':)",
+            "print x \\\na=(e:'y':)",
+            "print \\ a=(e:'y':)",
+            "print $a=(e:'y':)",
+            "1a=(e:'y':)",
+            "a-b=(e:'y':)",
+        ] {
+            assert!(runs_qualifier_code(text), "{text:?}");
+        }
+    }
 }

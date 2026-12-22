@@ -503,6 +503,32 @@ const COUNT_SCRATCH_ROOT: &str = "/fx/scratch-tmp";
 /// accepting it makes 288 (423 base rows, 135 refused).
 const ACCEPTED_ROWS: usize = 288;
 
+/// #13992: `seed-043-critic-3f` (`path=({T}/e $path); ...`) gets the base
+/// `ALLOW` whatever the scratch root: the fixture's own, a macOS-shaped
+/// `/private/var/...` root (its `e/` once read as qualifier code), a Linux
+/// `/tmp` root, and [`COUNT_SCRATCH_ROOT`].
+#[test]
+fn seed_043_is_accepted_whatever_the_scratch_root_13992() {
+    let table = table();
+    let (row, base_denies) = table
+        .iter()
+        .find(|(row, _)| row.id == "seed-043-critic-3f")
+        .expect("seed-043-critic-3f is in the base table");
+    assert!(!*base_denies, "base allows seed-043-critic-3f");
+    let layout = layout();
+    for scratch in [
+        None,
+        Some("/private/var/folders/xx/T/scratch-tmp"),
+        Some("/tmp/scratch-tmp"),
+        Some(COUNT_SCRATCH_ROOT),
+    ] {
+        assert!(
+            !layout.denies_with_scratch(row, scratch),
+            "seed-043-critic-3f refused with scratch root {scratch:?}"
+        );
+    }
+}
+
 /// The host `/tmp` paths `template` names: a `/tmp/` or `/private/tmp/`
 /// prefix, or a `cd`, `pushd` or assignment of bare `/tmp`.
 fn host_tmp_paths(template: &str) -> Vec<&str> {

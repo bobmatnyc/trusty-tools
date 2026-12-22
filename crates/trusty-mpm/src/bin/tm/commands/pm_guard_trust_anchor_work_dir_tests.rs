@@ -774,6 +774,33 @@ fn zsh_glob_qualifier_code_leaves_every_assigned_name_unread_13941() {
     );
 }
 
+/// #13992: a zsh array assignment in command position is not qualifier
+/// code, so an `e` and a delimiter in its elements leave `D` read.
+#[test]
+fn an_array_assignment_keeps_the_assigned_names_read_13992() {
+    let fx = fixture();
+    all_allowed(
+        &fx,
+        &["D=@P; path=(/private/var/e $path); env -C $D tee config.toml"],
+    );
+}
+
+/// #13992: qualifier code inside array elements, or a `name=(` word that is
+/// not in command position, still leaves every assigned name unread.
+#[test]
+fn qualifier_code_in_or_beside_an_array_assignment_is_refused_13992() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; a=( *(e:'D=@H':) ); env -C $D tee config.toml",
+            "D=@P; print x\\;a=(e:'D=@H':); env -C $D tee config.toml",
+            "D=@P; print x >&a=(e:'D=@H':); env -C $D tee config.toml",
+            "D=@P; print x \\\na=(e:'D=@H':); env -C $D tee config.toml",
+        ],
+    );
+}
+
 /// #13941 Option 1: a qualifier-code refusal says how to rephrase, and a
 /// `mktemp` name is refused too, since qualifier code can reassign it.
 #[test]
