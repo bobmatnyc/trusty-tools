@@ -24,6 +24,8 @@ use super::state::SearchAppState;
 /// failed write is logged at debug.
 pub(super) async fn record_query_stamp(state: &SearchAppState, index_id: &IndexId) {
     let now_unix = crate::core::project_map::now_unix();
+    // #14094 C1: the query-idle clock, unthrottled; only real reads reach here.
+    state.query_activity.stamp(index_id, now_unix);
     let stale = state
         .last_queried_write_cache
         .get(index_id)

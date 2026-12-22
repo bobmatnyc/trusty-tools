@@ -180,19 +180,17 @@ pub(super) fn spawn_idle_chunk_eviction_ticker(state: Arc<SearchAppState>) {
             // pattern this file uses for other blocking work — see
             // `spawn_disk_size_ticker` and the orphan-reaper walk below)
             // moves it to the blocking-pool instead.
+            // #14094 C3: the RSS read straight after the trim always equalled
+            // the read before it (the allocator returns pages 30-100 s later),
+            // so `rss_after_mb` is dropped here and a settled sample is logged
+            // after `RSS_SETTLE_SECS` by `purge_allocator_then_sample`.
             if total_evicted > 0 {
-                let rss_after = tokio::task::spawn_blocking(|| {
-                    crate::core::memguard::trim_heap();
-                    crate::core::memguard::current_rss_mb()
-                })
-                .await
-                .unwrap_or(None);
                 tracing::info!(
                     total_evicted,
                     rss_before_mb = rss_before,
-                    rss_after_mb = rss_after,
                     "idle-eviction sweep complete"
                 );
+                super::idle_budget_sweep::purge_allocator_then_sample("idle-eviction", rss_before);
             }
         }
     });

@@ -121,8 +121,18 @@ pub(super) async fn apply_pull(
         return;
     };
     let cap = crate::service::lazy_loader::resolve_max_resident_indexes_for(state.machine_tier).cap;
+    let now_unix = crate::core::project_map::now_unix();
+    let window = super::query_activity::query_idle_evict_secs();
     for id in prewake_targets(state, &members, cap) {
-        match super::index_resolve::resolve_or_load_index(state, &id).await {
+        // #14094 C1: a pin lapses on query idle; do not reload what the
+        // idle sweep evicted, or the two would cycle.
+        if pin_lapsed(state, &id, now_unix, window) {
+            tracing::debug!("residency-pull: '{}' is query-idle; not pre-woken", id.0);
+            continue;
+        }
+        // #14094 C2: a pre-wake loads only into free budget and evicts nothing.
+        let admission = super::budget_admit::LoadAdmission::Prewake;
+        match super::index_resolve::resolve_or_load_index_with(state, &id, admission).await {
             Ok(handle) => {
                 resume_watcher(state, &handle).await;
                 tracing::info!("residency-pull: pre-woke active-set index '{}'", id.0);
@@ -167,6 +177,33 @@ pub(super) fn prewake_targets(
         ids.truncate(cap.saturating_sub(1).saturating_sub(resident_members));
     }
     ids
+}
+
+/// Has the active-set pin of cold `id` lapsed on query idle?
+///
+/// Why (#14094 C1): pins lapse on idle. A cold member with no real query in
+/// the query-idle window, or none ever, is not pre-woken; its next real query
+/// loads it.
+/// What: the latest of the persisted `last_queried_unix` and the live query
+/// clock, against `window_secs`; `0` disables the rule.
+/// Test: `a_lapsed_pin_is_not_pre_woken`.
+pub(super) fn pin_lapsed(
+    state: &SearchAppState,
+    id: &IndexId,
+    now_unix: u64,
+    window_secs: u64,
+) -> bool {
+    if window_secs == 0 {
+        return false;
+    }
+    let persisted = state
+        .cold_store
+        .get_persisted(id)
+        .and_then(|e| e.last_queried_unix);
+    match persisted.max(state.query_activity.last_query_unix(&id.0)) {
+        Some(last) => super::query_activity::query_idle_expired(last, now_unix, window_secs),
+        None => true,
+    }
 }
 
 /// Resume the watcher of a handle served without one, and reconcile.

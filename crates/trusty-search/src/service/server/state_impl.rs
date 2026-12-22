@@ -137,6 +137,9 @@ impl SearchAppState {
             warm: Arc::new(super::warm_all::WarmTracker::default()),
             // #10533: nothing observed yet, so the sweep runs as before.
             residency_pins: Arc::new(super::residency_pins::ResidencyPins::from_env()),
+            // #14094: no query seen yet; budget from TRUSTY_RESIDENT_INDEX_BUDGET_MB.
+            query_activity: Arc::new(super::query_activity::QueryActivity::default()),
+            resident_budget: Arc::new(super::resident_budget::ResidentBudget::from_env()),
         }
     }
 

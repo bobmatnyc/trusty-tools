@@ -404,9 +404,11 @@ pub fn over_memory_limit() -> bool {
 /// asks glibc to walk those free lists and hand back whatever it can via
 /// `sbrk`/`madvise(MADV_DONTNEED)` right after a bulk free, closing exactly
 /// that gap.
-/// What: `libc::malloc_trim(0)` on Linux; a no-op everywhere else (macOS's
-/// allocator already returns freed pages promptly and does not expose
-/// `malloc_trim`; the function doesn't exist there). Safe to call at any
+/// What: `libc::malloc_trim(0)` on Linux. On macOS (#14094 C3),
+/// `malloc_zone_pressure_relief(NULL, 0)`, which asks every malloc zone to
+/// return its free pages now; without it the magazine allocator returned them
+/// on its own schedule, 30-100 s after an eviction (brief
+/// ts-memory-growth-2026-12-22, section 3). A no-op elsewhere. Safe to call at any
 /// time — it never invalidates a live allocation, only walks already-freed
 /// regions, so callers do not need to hold any particular lock. Cheap
 /// relative to the bulk clear it follows (a single heap-free-list walk, not a
@@ -428,6 +430,22 @@ pub fn trim_heap() {
             libc::malloc_trim(0);
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: `malloc_zone_pressure_relief` (<malloc/malloc.h>) with a
+        // NULL zone walks every registered zone and releases only pages that
+        // are already free; `goal == 0` means "as much as possible". It never
+        // touches a live allocation, so no pointer the caller holds changes.
+        unsafe {
+            malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+    }
+}
+
+// #14094 C3: the macOS purge; declared here, as `libc` does not bind it.
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
 }
 
 // ---------------------------------------------------------------------------

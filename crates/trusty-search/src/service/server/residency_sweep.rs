@@ -67,7 +67,8 @@ use crate::service::reindex::ReindexStatus;
 /// Test: `sweep_never_parks_index_with_running_reindex` (the early read),
 /// `sweep_aborts_park_when_a_reindex_starts_inside_the_park_window` (the late
 /// read).
-fn reindex_running(state: &SearchAppState, id: &IndexId) -> bool {
+// #14094: shared with the idle/budget eviction's never-evict rule.
+pub(super) fn reindex_running(state: &SearchAppState, id: &IndexId) -> bool {
     state
         .reindex_progress
         .get(id)

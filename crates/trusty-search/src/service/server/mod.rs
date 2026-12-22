@@ -95,6 +95,15 @@ mod remove_path;
 mod residency_pins;
 mod residency_pull;
 mod residency_sweep;
+// #14094: query-idle eviction and the resident byte budget.
+mod budget_admit;
+mod idle_budget_sweep;
+mod query_activity;
+#[cfg(test)]
+mod query_idle_14094_tests;
+mod resident_budget;
+#[cfg(test)]
+mod resident_budget_14094_tests;
 // #10534: 30-day evict of idle duplicate and unregistered indexes.
 mod retention;
 #[cfg(test)]
@@ -451,6 +460,8 @@ pub fn spawn_daemon_tickers(state_arc: &Arc<SearchAppState>) {
     spawn_residency_sweep_ticker(Arc::clone(state_arc));
     // #10533: pull tm's active-project set; pin, pre-wake, and feed the sweep.
     residency_pull::spawn_residency_pull_ticker(Arc::clone(state_arc));
+    // #14094: evict query-idle indexes and hold the resident byte budget.
+    idle_budget_sweep::spawn_idle_budget_ticker(Arc::clone(state_arc));
     spawn_memory_pressure_ticker(Arc::clone(state_arc));
     graph_refresh_ticker::spawn_graph_refresh_ticker(Arc::clone(state_arc));
     // #4250: drive indexes parked by a warm-boot restore timeout back into the

@@ -35,6 +35,7 @@ use crate::service::warm_boot::{
     restore_one_index_bounded, volume_probe_timeout, warmboot_index_timeout,
 };
 
+use super::budget_admit::LoadAdmission;
 use super::state::SearchAppState;
 
 /// Resolve `index_id` to a live handle, restoring it from the cold store if it
@@ -75,6 +76,26 @@ use super::state::SearchAppState;
 pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
+) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
+    resolve_or_load_index_with(state, index_id, LoadAdmission::Request).await
+}
+
+/// [`resolve_or_load_index`] with an explicit budget admission mode.
+///
+/// Why (#14094 C2): a cold load claims resident-budget bytes before it runs.
+/// A request may evict least-recently-queried indexes to fit; an active-set
+/// pre-wake may not, since a pin is not a query.
+/// What: as [`resolve_or_load_index`], plus the admission step just before
+/// the load. A capacity refusal is the retryable `503 index_capacity` and the
+/// load never starts. The reservation moves into the restore and is committed
+/// as the index's charge only when the restore registered the index;
+/// otherwise it drops and releases its bytes.
+/// Test: `an_index_larger_than_the_budget_is_refused_as_too_large`,
+/// `a_prewake_never_evicts_to_fit`, `capacity_error_renders_a_retryable_503`.
+pub(super) async fn resolve_or_load_index_with(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+    admission: LoadAdmission,
 ) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
     // #9169: a parked id is refused even while still resident, never redirected.
     if let Some(refusal) = super::project_park::parked_refusal_json(state, &index_id.0).await {
@@ -133,6 +154,13 @@ pub(super) async fn resolve_or_load_index(
             ));
         }
     }
+    // #14094 C2: claim budget bytes before the load; a refusal never loads.
+    let admitted = super::budget_admit::admit_cold_load(state, index_id, admission)
+        .await
+        .map_err(|e| {
+            tracing::info!(index_id = %index_id.0, "budget-admit: load refused: {e}");
+            super::budget_admit::capacity_response(&e)
+        })?;
     let s = Arc::clone(state);
     // #13392: inside a query the gate wait shares that budget; a write or
     // reload (no query deadline) keeps the unbounded gate wait.
@@ -166,7 +194,15 @@ pub(super) async fn resolve_or_load_index(
                     let _in_flight = in_flight;
                     #[cfg(test)]
                     test_detached_restore_delay(&en.id);
+                    let loaded_id = IndexId::new(en.id.clone());
                     restore_index_on_demand(&s, &e, en).await;
+                    // #14094 C2: charge only a load that registered the index;
+                    // a failed one drops the reservation and frees its bytes.
+                    if let Some(admitted) = admitted {
+                        if s.registry.get(&loaded_id).is_some() {
+                            admitted.reservation.commit(admitted.needed_bytes);
+                        }
+                    }
                 })
                 .await,
             )
