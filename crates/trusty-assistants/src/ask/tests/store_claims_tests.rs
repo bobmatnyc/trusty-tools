@@ -23,7 +23,7 @@ use crate::ask::invite::COPY_TOOL_NAME;
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME, TEST_SOCKET};
-use crate::ask::store_claims::{checked, checked_for, qualified};
+use crate::ask::store_claims::{NOT_REPLACED, checked, checked_for, qualified};
 use crate::ask::web_search::WEB_SEARCH_TOOL_NAME;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
@@ -138,8 +138,14 @@ async fn a_save_claim_with_no_write_call_gets_the_not_saved_line() {
 #[tokio::test]
 async fn a_save_claim_after_a_failed_write_gets_the_not_saved_line() {
     let reply = "I've saved that your meeting room is Room J2-A.";
-    let call = ("memory_remember", json!({"text": "Meeting room is J2-A"}));
-    let (answer, _) = ask(Some(AskOrigin::Cli), false, None, &[call], reply).await;
+    // #13543: the save quotes the owner, so it fails at the daemon, not the guard.
+    let call = (
+        "memory_remember",
+        json!({"text": "my meeting room is J2-A"}),
+    );
+    let question = "Remember that my meeting room is J2-A.";
+    let origin = Some(AskOrigin::Cli);
+    let (answer, _) = ask_to(question, origin, false, None, &[call], reply).await;
     assert!(answer.ends_with(NOT_SAVED), "{answer}");
 }
 
@@ -179,8 +185,14 @@ async fn a_save_claim_after_a_successful_memory_write_is_unchanged() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
     let reply = "Stored! I've saved that your meeting room is Room J2-A.";
-    let call = ("memory_remember", json!({"text": "Meeting room is J2-A"}));
-    let (answer, _) = ask(
+    // #13543: the save quotes the owner's words of this turn.
+    let call = (
+        "memory_remember",
+        json!({"text": "my meeting room is J2-A"}),
+    );
+    let question = "Remember that my meeting room is J2-A.";
+    let (answer, _) = ask_to(
+        question,
         Some(AskOrigin::Cli),
         false,
         Some(daemon.socket()),
@@ -363,7 +375,8 @@ async fn an_ordinary_question_is_not_flagged() {
 async fn a_remember_request_after_a_successful_memory_write_is_unchanged() {
     let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
     let daemon = slot_daemon(drawers.clone()).await;
-    let call = ("memory_remember", json!({"text": "Locker code is 4417"}));
+    // #13543: the save quotes the owner's words of this turn.
+    let call = ("memory_remember", json!({"text": "my locker code is 4417"}));
     let question = "Remember that my locker code is 4417.";
     let origin = Some(AskOrigin::Cli);
     let socket = Some(daemon.socket());
@@ -1155,4 +1168,30 @@ fn an_acknowledgement_after_a_failed_send_or_only_a_read_gets_the_not_saved_line
     for read in [recall(), CONFLICTS_TOOL_NAME.to_string()] {
         assert_eq!(checked("Done.", &[succeeded(&read)]), want, "{read}");
     }
+}
+
+/// Why: #13617 (Architect ruling, option B) — a turn that both kept an older
+/// memory and stated an unbacked Slack result owes the owner both lines.
+/// What: the replaced-whole answer is the no-Slack line, then the
+/// not-replaced line; a search count gets the search line, then the
+/// not-replaced line.
+#[test]
+fn a_kept_older_memory_line_follows_the_no_slack_line() {
+    let kept = remember(
+        true,
+        r#"{"result":{"status":"stored"},"not_replaced":["d0"]}"#,
+    );
+    let replaced = checked_for(SLACK_COUNT_A, SLACK_COUNT_Q, std::slice::from_ref(&kept));
+    assert_eq!(replaced, format!("{NO_SLACK}\n\n{NOT_REPLACED}"));
+    let calls = [
+        kept,
+        slack_search(false),
+        slack_call("slack_list_channels", true),
+    ];
+    let reply = "Slack search returned 5 messages.";
+    let answer = checked_for(reply, SLACK_COUNT_Q, &calls);
+    assert_eq!(
+        answer,
+        format!("{reply}\n\n{NO_SLACK_SEARCH}\n\n{NOT_REPLACED}")
+    );
 }

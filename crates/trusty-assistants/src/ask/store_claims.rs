@@ -43,8 +43,9 @@ use super::SAVE_MARKDOWN_TOOL_NAME;
 use super::about_me::{is_acting_class, is_write_class};
 use super::count_claims;
 use super::live_state::{ToolCallRecord, fenced};
-use super::memory_write::MEMORY_REMEMBER_TOOL_NAME;
+use super::memory_write::{MEMORY_REMEMBER_TOOL_NAME, MEMORY_WRITE_TOOLS, NOT_REPLACED_IDS};
 use super::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
+use crate::tools::assistant_memory::REPLACES_PENDING;
 
 /// The start of the system-message line naming the turn's write tools.
 pub(crate) const WRITE_LINE_PREFIX: &str = "Write tools in this turn: ";
@@ -57,6 +58,11 @@ pub const NOT_SAVED: &str =
 /// The line a store claim gets when a write other than `memory_remember`
 /// succeeded in the turn.
 pub const NOT_REMEMBERED: &str = "Not stored: I didn't actually remember any fact from this reply.";
+
+/// The line appended to an answer after a save whose `replaces` was not
+/// allowed, so no wording of it passes as a replacement (#13543).
+pub const NOT_REPLACED: &str =
+    "Not replaced: I saved the new fact, but I didn't change or remove the older memory.";
 
 /// The whole answer in place of one stating a Slack result no Slack call
 /// backs (#13309).
@@ -354,6 +360,33 @@ fn stored(call: &ToolCallRecord) -> bool {
             .is_ok_and(|v| v["result"]["status"] == "stored")
 }
 
+/// Whether a save of `calls` left a drawer in place that its `replaces` named
+/// and that no other call of the turn left to be removed.
+///
+/// Why: #13543 — the save itself succeeded, so it backs "updated" and
+/// "replaced"; the record, not the reply's wording, says the old fact stays.
+/// Test: `super::tests::remember_source_tests::a_reply_never_passes_a_kept_memory_as_replaced`.
+fn left_in_place(calls: &[ToolCallRecord]) -> bool {
+    let ids = |keys: &[&str]| -> Vec<String> {
+        calls
+            .iter()
+            .filter(|call| call.ok && MEMORY_WRITE_TOOLS.contains(&call.name.as_str()))
+            .filter_map(|call| serde_json::from_str::<serde_json::Value>(&call.text).ok())
+            .flat_map(|record| {
+                keys.iter()
+                    .filter_map(|key| record[*key].as_array())
+                    .flatten()
+                    .filter_map(|id| id.as_str().map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let removed = ids(&[REPLACES_PENDING, "drawer_ids"]);
+    ids(&[NOT_REPLACED_IDS])
+        .iter()
+        .any(|id| !removed.contains(id))
+}
+
 /// Inline code and quoted text: not the assistant's own words.
 static QUOTED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"`[^`\n]*`|"[^"\n]*"|“[^”\n]*”"#).expect("static regex"));
@@ -521,14 +554,18 @@ pub(crate) fn slack_offered(registry: &ToolRegistry) -> bool {
 /// does not name (`web_search`), backs no acknowledgement.
 /// #13309: an answer stating a Slack result or failure with no successful
 /// `slack-mcp` call ([`unbacked_slack_result`]) is replaced, whole, by
-/// [`NO_SLACK_CALL`]; no other line is added, so no part of it, its closing
-/// thread-name line included, reaches the owner. One stating a search count
+/// [`NO_SLACK_CALL`]; no part of it, its closing thread-name line included,
+/// reaches the owner. One stating a search count
 /// with only other Slack calls succeeding keeps its text and gets
 /// [`NO_SLACK_SEARCH`] before any save line, so a save line still ends the
 /// answer; an answer already holding a no-Slack line gets no second one. The
 /// Slack check runs before the early return for an answer already ending in
 /// a save line; such an answer gets the search line after it.
+/// #13543: after a save that left an older memory its `replaces` named
+/// ([`left_in_place`]), the answer gets [`NOT_REPLACED`], whatever it says,
+/// after any no-Slack line, the replaced-whole answer included (#13617).
 /// Test: `super::tests::store_claims_tests::a_slack_result_with_no_slack_call_gets_the_no_slack_line`,
+/// `super::tests::store_claims_tests::a_kept_older_memory_line_follows_the_no_slack_line`,
 /// `super::tests::store_claims_tests::a_mixed_reply_with_an_unbacked_slack_claim_is_replaced_whole`,
 /// `super::tests::store_claims_tests::a_slack_claim_before_a_copied_save_line_is_still_replaced`,
 /// `super::tests::store_claims_tests::a_slack_claim_beside_a_copied_no_slack_line_is_still_replaced`,
@@ -626,6 +663,11 @@ pub(crate) fn qualified_with_state<'a>(
     let unbacked = unbacked_slack_result(answer, &own, question, calls, slack_offered);
     // #13309: a Slack claim with no Slack call behind it is replaced whole.
     if unbacked == Some(NO_SLACK_CALL) {
+        // #13617: the no-Slack line comes first, then the kept-memory line.
+        if left_in_place(calls) {
+            let out = super::writing::with_note(NO_SLACK_CALL, NOT_REPLACED);
+            return (Cow::Owned(out), true);
+        }
         return (Cow::Borrowed(NO_SLACK_CALL), true);
     }
     // #13309: so is a match or count no tool result backs, whatever it names.
@@ -668,11 +710,13 @@ pub(crate) fn qualified_with_state<'a>(
     } else {
         None
     };
-    if line.is_none() && slack.is_none() {
+    // #13543: whatever the reply says, a kept older memory is stated once.
+    let kept_older = (!kept.contains(NOT_REPLACED) && left_in_place(calls)).then_some(NOT_REPLACED);
+    if line.is_none() && slack.is_none() && kept_older.is_none() {
         return (Cow::Borrowed(answer), unbacked.is_some());
     }
     let mut out = answer.to_string();
-    for note in [slack, line].into_iter().flatten() {
+    for note in [slack, line, kept_older].into_iter().flatten() {
         super::writing::append_note(&mut out, note);
     }
     (Cow::Owned(out), unbacked.is_some())

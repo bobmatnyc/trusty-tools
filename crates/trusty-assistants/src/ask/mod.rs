@@ -140,6 +140,10 @@ pub mod memory_read;
 pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
+// #13543: where a saved memory's words come from, and its labels.
+mod remember_labels;
+mod remember_refusal;
+mod remember_source;
 // #13152: forget queued per turn; several drawers ask first.
 mod memory_forget;
 // #12881: a relayed task's status comes only from the source.
@@ -849,6 +853,13 @@ pub(crate) fn turn_for(
             owner_turns::plain_thread_id(instance, key),
             Some(question.to_string()),
         ),
+    };
+    // #13543: the owner's words of this turn, a thread ask's included.
+    // An approval word alone holds none: it carries no fact a save may quote.
+    let turn = if owner_turns::is_approval_word(owner_turns::owner_part(question)) {
+        turn
+    } else {
+        turn.with_current_text(question)
     };
     // #12453 control 5: kept for the audit line only.
     let turn = turn.with_origin(origin);

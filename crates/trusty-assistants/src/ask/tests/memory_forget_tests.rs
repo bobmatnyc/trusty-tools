@@ -101,7 +101,9 @@ async fn store(
         .iter()
         .map(|t| ("memory_remember", json!({ "text": t })))
         .collect();
-    ask(tmp, home, "remember these", socket, &calls).await;
+    // #13543: the owner's message holds each saved text verbatim.
+    let question = format!("remember these: {}", texts.join(". "));
+    ask(tmp, home, &question, socket, &calls).await;
     let rows = drawers.lock().expect("lock");
     texts
         .iter()
@@ -821,15 +823,21 @@ async fn a_replaces_of_two_drawers_deletes_nothing_and_asks() {
     let daemon = slot_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
 
+    // #13543: the owner typed both markers, and the turn read them.
+    let question =
+        format!("Forget my test marker. It is {CURRENT}, or {OLDER}. Test marker cleared.");
     let (_, answer) = ask(
         &tmp,
         &a,
-        "Forget my test marker",
+        &question,
         daemon.socket(),
-        &[(
-            "memory_remember",
-            json!({"text": "Test marker cleared", "replaces": ids}),
-        )],
+        &[
+            ("memory_list", json!({})),
+            (
+                "memory_remember",
+                json!({"text": "Test marker cleared", "replaces": ids}),
+            ),
+        ],
     )
     .await;
 
@@ -861,13 +869,16 @@ async fn a_queued_forget_plus_a_replaces_deletes_nothing_and_asks() {
     let daemon = slot_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
 
+    // #13543: the owner typed the older marker, and the turn read it.
+    let question = format!("Forget my test marker. It is {OLDER}. Test marker cleared.");
     let (_, answer) = ask(
         &tmp,
         &a,
-        "Forget my test marker",
+        &question,
         daemon.socket(),
         &[
             ("memory_forget", json!({"drawer_id": ids[0]})),
+            ("memory_list", json!({})),
             (
                 "memory_remember",
                 json!({"text": "Test marker cleared", "replaces": [ids[1]]}),
@@ -913,15 +924,21 @@ async fn a_confirmed_correction_states_its_completion_once() {
     let daemon = slot_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &[OLDER]).await;
 
+    // #13543: the owner typed the old and the new marker, and the turn read it.
+    let question =
+        format!("Correction: it used to be {OLDER}. Now it is {CURRENT}. Please update it.");
     let (_, answer) = ask_saying(
         &tmp,
         &a,
-        "Correction: my test marker is now CEDAR-OTTER-1209-B. Please update it.",
+        &question,
         daemon.socket(),
-        &[(
-            "memory_remember",
-            json!({"text": CURRENT, "replaces": [ids[0]]}),
-        )],
+        &[
+            ("memory_list", json!({})),
+            (
+                "memory_remember",
+                json!({"text": CURRENT, "replaces": [ids[0]]}),
+            ),
+        ],
         UPDATED,
     )
     .await;

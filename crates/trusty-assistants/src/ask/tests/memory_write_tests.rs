@@ -51,12 +51,34 @@ pub(super) fn home(tmp: &tempfile::TempDir, id: &str) -> AssistantHome {
 /// One ask of `home` from `origin` (in an event thread when `event`) whose
 /// model makes each of `calls`, against the daemon at `socket`. Returns the
 /// tool names offered and the tool results, in call order.
+///
+/// #13543: the owner's message holds each saved `text` verbatim, as a save
+/// must quote the owner's words of the turn.
 async fn ask(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
     origin: Option<AskOrigin>,
     event: bool,
     socket: &Path,
+    calls: &[(&str, Value)],
+) -> (Vec<String>, Vec<String>) {
+    let saying: Vec<&str> = calls
+        .iter()
+        .filter(|(name, _)| *name == "memory_remember")
+        .filter_map(|(_, args)| args["text"].as_str())
+        .collect();
+    let question = format!("Remember this: {}", saying.join(". "));
+    ask_to(tmp, home, origin, event, socket, &question, calls).await
+}
+
+/// [`ask`] with the owner's message `question` as given.
+async fn ask_to(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    origin: Option<AskOrigin>,
+    event: bool,
+    socket: &Path,
+    question: &str,
     calls: &[(&str, Value)],
 ) -> (Vec<String>, Vec<String>) {
     let mut script: Vec<_> = calls
@@ -74,7 +96,7 @@ async fn ask(
         .with_thread(thread)
         .with_origin(origin);
     TEST_SOCKET
-        .scope(socket.to_path_buf(), engine.ask("remember this"))
+        .scope(socket.to_path_buf(), engine.ask(question))
         .await
         .expect("the ask answers");
     let requests = llm.requests();
@@ -527,14 +549,19 @@ async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
     ask(&tmp, &a, cli, false, daemon.socket(), &old).await;
     let old_id = drawers.lock().expect("lock")[0].1.clone();
 
+    // #13543: the owner typed the old fact, and the turn read it, so it is the
+    // drawer he points at; the new text is a span of his message.
     let correction = json!({"text": "Test marker is CEDAR-OTTER-1209-B", "replaces": [old_id]});
-    let (_, results) = ask(
+    let question = "Update it: it was Test marker is CEDAR-OTTER-1209-A. Now it is \
+                    Test marker is CEDAR-OTTER-1209-B.";
+    let (_, results) = ask_to(
         &tmp,
         &a,
         cli,
         false,
         daemon.socket(),
-        &[("memory_remember", correction)],
+        question,
+        &[("memory_list", json!({})), ("memory_remember", correction)],
     )
     .await;
 
@@ -545,7 +572,7 @@ async fn a_correction_naming_the_old_drawer_leaves_one_fact() {
     // #13152: on the ask path the turn's end removes the one drawer named.
     // #13439: said plainly; the id stays in its own field.
     // #13322: the model reads the result inside the untrusted-text fence.
-    let result: Value = serde_json::from_str(fenced_body(&results[0])).expect("a JSON result");
+    let result: Value = serde_json::from_str(fenced_body(&results[1])).expect("a JSON result");
     let outcome = result["outcome"].as_str().expect("an outcome");
     assert!(
         outcome.contains("The earlier version is removed after your reply"),
