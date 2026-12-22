@@ -159,3 +159,44 @@ fn register_availability_adds_exactly_the_named_tools() {
     }
     assert_eq!(registry.schemas().len(), AVAILABILITY_TOOLS.len());
 }
+
+/// #13773: with the own read failed and no `time_zone`, times use the owner
+/// calendar's zone, never a silent UTC.
+#[tokio::test]
+async fn a_failed_own_read_takes_the_owner_calendars_zone() {
+    let owner = json!({"timeZone": "America/New_York", "items": []});
+    let (_dir, _fake, tool) = tool(
+        true,
+        HashMap::from([
+            ("primary".to_string(), Err(BackendError::Request)),
+            (OWNER_CAL.to_string(), Ok(owner)),
+        ]),
+    );
+    let result = tool.execute(fixture_a_args()).await;
+    assert!(!result.is_error(), "{result:?}");
+    let body: Value = serde_json::from_str(result.content()).expect("json");
+    assert_eq!(body["time_zone"], "America/New_York");
+    assert_eq!(body["window_start"], "2026-12-07T04:00:00-05:00");
+    assert_eq!(body["complete"], false);
+    assert_eq!(body["missing"][0]["calendar"], "own");
+}
+
+/// #13773: no zone from the argument or any calendar refuses, asking for
+/// `time_zone`, rather than answering in UTC.
+#[tokio::test]
+async fn no_zone_anywhere_refuses_and_asks_for_time_zone() {
+    let (_dir, _fake, tool) = tool(
+        true,
+        HashMap::from([
+            ("primary".to_string(), Err(BackendError::Request)),
+            (OWNER_CAL.to_string(), Ok(json!({"items": []}))),
+        ]),
+    );
+    let result = tool.execute(fixture_a_args()).await;
+    assert!(result.is_error(), "{result:?}");
+    assert!(result.content().contains("give `time_zone`"), "{result:?}");
+    let mut args = fixture_a_args();
+    args["time_zone"] = json!("Europe/Berlin");
+    let result = tool.execute(args).await;
+    assert!(!result.is_error(), "{result:?}");
+}

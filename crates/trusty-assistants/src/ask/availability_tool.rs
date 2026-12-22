@@ -145,13 +145,20 @@ impl AvailabilityTool {
             })
             .collect();
         let found = free_slots(req, &reads).map_err(|e| e.to_string())?;
-        let own_zone = listings
-            .first()
-            .and_then(|(_, l)| l.as_ref().ok())
-            .and_then(|body| body.get("timeZone"))
-            .and_then(Value::as_str)
-            .and_then(|z| z.parse::<Tz>().ok());
-        let zone = args.zone.or(own_zone).unwrap_or(Tz::UTC);
+        // #13773: the argument, then the own calendar's zone, then the owner's;
+        // never a silent UTC.
+        let listed_zone = listings.iter().find_map(|(_, listing)| {
+            listing
+                .as_ref()
+                .ok()
+                .and_then(|body| body.get("timeZone"))
+                .and_then(Value::as_str)
+                .and_then(|z| z.parse::<Tz>().ok())
+        });
+        let zone = args
+            .zone
+            .or(listed_zone)
+            .ok_or("no calendar reports a time zone; give `time_zone`")?;
         let local = |t: DateTime<Utc>| t.with_timezone(&zone).to_rfc3339();
         let slots: Vec<Value> = found
             .slots
@@ -214,7 +221,7 @@ impl ToolExecutor for AvailabilityTool {
                         "duration_minutes": minutes("Meeting length in minutes."),
                         "buffer_before_minutes": minutes("Clear minutes required after the previous event; default 0."),
                         "buffer_after_minutes": minutes("Clear minutes required before the next event; default 0."),
-                        "time_zone": {"type": "string", "description": "IANA zone for the times returned; default: the own calendar's zone."}
+                        "time_zone": {"type": "string", "description": "IANA zone for the times returned; default: the own calendar's zone, else the owner calendar's."}
                     },
                     "required": ["start", "end", "duration_minutes"]
                 }
