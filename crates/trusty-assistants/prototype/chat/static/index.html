@@ -2767,6 +2767,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   function start() {
     loadAssistants().then(() => {
+      // A Telegram link can select an existing assistant and thread, never perform an action.
+      const target = /^#thread\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
+      if (target && views.has(target[1])) {
+        openThread(target[1], target[2], false);
+        return;
+      }
       const v = restored && views.get(last.aid); // #12453: the snapshot is always re-read; only a later open replaces it
       if (v && v.threadId === last.tid && !v.openRequest) openThread(last.aid, last.tid, true);
     });

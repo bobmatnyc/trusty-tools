@@ -1,0 +1,256 @@
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+from channel import Channel
+from transport import Chat
+from setup_bot import key
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chat"))
+from test_requests import RequestCase, fence
+
+
+class Bot:
+    def __init__(self, num=12):
+        self.num = num
+        self.messages = []
+        self.voices = []
+
+    def call(self, method, **params):
+        if method == "getMe":
+            return dict(id=self.num, username="fixture_bot", is_bot=True)
+        if method == "sendMessage":
+            self.messages.append(params)
+            return {"message_id": len(self.messages)}
+        assert method == "answerCallbackQuery"
+
+    def speak(self, owner, text):
+        self.voices.append((owner, text))
+
+    def audio(self, note):
+        return b"fixture"
+
+
+def message(n, **kw):
+    return {
+        "update_id": n,
+        "message": {"chat": {"id": 42, "type": "private"}, "from": {"id": 42}, **kw},
+    }
+
+
+def click(bot, i, n, index=0):
+    data = bot.messages[i - 1]["reply_markup"]["inline_keyboard"][0][index][
+        "callback_data"
+    ]
+    return {
+        "update_id": n,
+        "callback_query": {
+            "id": str(n),
+            "from": {"id": 42},
+            "data": data,
+            "message": {"chat": {"id": 42, "type": "private"}, "message_id": i},
+        },
+    }
+
+
+class Telegram(RequestCase):
+    def setUp(self):
+        super().setUp()
+        self.db = self.run_dir.parent / "bot.db"
+        self.bot = Bot()
+        self.chat = Chat(self.aid, self.srv.server_address[1], "https://example.org/")
+        self.now = 123
+        self.c = self.channel()
+
+    def channel(self):
+        c = Channel(self.db, self.bot, self.chat, "fixture_bot", 42, lambda: self.now)
+        self.addCleanup(c.db.close)
+        return c
+
+    def test_bot_and_assistant_are_unique(self):
+        self.assertNotEqual(key("izzie"), key("home-assistant"))
+        with self.assertRaises(ValueError):
+            Channel(self.db, self.bot, Chat("mock-b"), "fixture_bot", 42)
+        with self.assertRaises(ValueError):
+            Channel(self.db, Bot(20), self.chat, "fixture_bot", 42)
+        with self.assertRaises(ValueError):
+            Channel(self.db, self.bot, self.chat, "wrong_bot", 42)
+
+    def test_private_chat_and_resume(self):
+        self.say("fixture reply")
+        self.c.handle(message(1, text="not me", **{"from": {"id": 44}}))
+        self.c.handle(message(2, text="group", chat={"type": "group", "id": 42}))
+        self.assertEqual([], self.bot.messages)
+        self.c.handle(message(3, text="hello"))
+        self.assertEqual("fixture reply", self.bot.messages[0]["text"])
+        tid = self.c.state()[0]
+        c = self.channel()
+        c.handle(message(3, text="duplicate"))
+        c.handle(message(4, text="next"))
+        self.assertEqual(2, len(self.thread(tid)["turns"]))
+        c.handle(message(5, text="/new"))
+        c.handle(message(6, text="different"))
+        self.assertNotEqual(tid, c.state()[0])
+
+    def test_voice_review(self):
+        self.say("Thursday")
+        with patch("voice.transcribe", return_value="When is the meeting?"):
+            self.c.handle(message(1, voice={"duration": 1}))
+            self.assertIsNone(self.c.state()[0])
+            self.c.handle(click(self.bot, 1, 2, 1))
+            self.c.handle(click(self.bot, 1, 3))
+            self.assertFalse(self.bot.voices)
+            self.c.handle(message(4, voice={"duration": 1}))
+            self.c.handle(click(self.bot, 2, 5))
+            self.assertEqual([(42, "Thursday")], self.bot.voices)
+
+    def test_approve_decline_and_snooze(self):
+        req = dict(
+            id="test",
+            question="Accept this draft?",
+            fields=[
+                dict(
+                    name="decision",
+                    label="Draft",
+                    kind="choice",
+                    choices=["Approve", "Decline"],
+                    required=True,
+                )
+            ],
+        )
+        for i, expected in enumerate(["Approve", "Decline"]):
+            tid, turn = self.asked(fence(req))
+            self.c.check()
+            k = len(self.bot.messages)
+            self.c.handle(click(self.bot, k, i * 10 + 1, 2))
+            self.now += 3601
+            self.channel().check()
+            self.assertEqual(k + 1, len(self.bot.messages))
+            self.say("Answer received")
+            self.c.handle(click(self.bot, k + 1, i * 10 + 2, i))
+            self.c.handle(click(self.bot, k + 1, i * 10 + 3, 1 - i))
+            self.assertEqual(
+                expected, self.turn_of(tid, turn)["request"]["values"]["decision"]
+            )
+            self.assertEqual(2, len(self.thread(tid)["turns"]))
+
+    def test_private_alert(self):
+        self.c.handle(message(1, text="/silent"))
+        tid, _ = self.asked()
+        self.c.check()
+        self.channel().check()
+        self.assertEqual(2, len(self.bot.messages))
+        msg = self.bot.messages[-1]
+        self.assertTrue(msg["disable_notification"])
+        self.assertNotIn("fixture", msg["text"])
+        self.assertTrue(
+            msg["reply_markup"]["inline_keyboard"][-1][0]["url"].endswith(tid)
+        )
+
+    def test_pending_action_never_becomes_an_approval(self):
+        self.say("Pending action pa-example (reply yes to approve):\nprivate details")
+        self.c.handle(message(1, text="example"))
+        out = self.bot.messages[0]
+        self.assertNotIn("private details", out["text"])
+        self.assertNotIn("callback_data", str(out))
+
+    def test_stale_or_wrong_message_callback(self):
+        self.say("Not sent")
+        with patch("voice.transcribe", return_value="sample"):
+            self.c.handle(message(1, voice={"duration": 1}))
+        forged = click(self.bot, 1, 2)
+        forged["callback_query"]["message"]["message_id"] = 1234
+        self.c.handle(forged)
+        self.now += 901
+        self.c.handle(click(self.bot, 1, 3))
+        self.assertIsNone(self.c.state()[0])
+        self.assertEqual([], self.bot.voices)
+
+    def test_separate_bots_route_same_user(self):
+        bot = Bot(88)
+        other = Channel(self.db, bot, Chat("mock-b", self.chat.port), "fixture_bot", 42)
+        self.addCleanup(other.db.close)
+        self.c.handle(message(1, text="personal"))
+        other.handle(message(1, text="work"))
+        self.assertNotEqual(self.c.state()[0], other.state()[0])
+        self.assertEqual("personal", self.thread(self.c.state()[0])["turns"][0]["text"])
+        self.assertEqual(
+            "work", other.chat.thread(other.state()[0])["turns"][0]["text"]
+        )
+
+    def test_open_in_ta_is_read_only(self):
+        import json
+        import subprocess
+        import tempfile
+        from test_threads_client import HARNESS, PAGE
+
+        script = (
+            HARNESS.split("  out.before =")[0]
+            .replace(
+                "new Function(code)();",
+                'location.hash = "#thread/uat/" + THREAD.id; new Function(code)();',
+            )
+            .replace(
+                "  return { ok: true,",
+                "  if (url.endsWith(THREAD.id)) body = {...THREAD, turns: []};\n  return { ok: true,",
+            )
+        )
+        script += "  await tick(); console.log(JSON.stringify(calls));})();"
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "links.js"
+            file.write_text(script)
+            calls = json.loads(
+                subprocess.check_output(["node", str(file), str(PAGE)], timeout=10)
+            )
+        self.assertTrue(all(c["method"] == "GET" for c in calls))
+        self.assertIn(
+            "/api/assistants/uat/threads/thr_" + "1" * 16, [c["url"] for c in calls]
+        )
+
+    def test_setup_routes_only_to_named_vault_entry(self):
+        import setup_bot
+        from unittest.mock import Mock
+
+        sample = "123456:" + "x" * 35
+        with (
+            patch("sys.stdin.isatty", return_value=True),
+            patch("getpass.getpass", return_value=sample),
+            patch("subprocess.run", return_value=Mock(returncode=0)) as proc,
+            patch("builtins.print") as printed,
+        ):
+            setup_bot.main("izzie", "ta_izzie_bot")
+            self.assertEqual(
+                ["tm", "secrets", "set", "TA_TELEGRAM_IZZIE_TOKEN", "--value", "-"],
+                proc.call_args.args[0],
+            )
+            self.assertEqual(sample.encode(), proc.call_args.kwargs["input"])
+            self.assertNotIn(sample, str(printed.call_args_list))
+
+    def test_pairing_consumes_only_private_start(self):
+        import run
+        from unittest.mock import mock_open
+
+        batch = [
+            message(1, text="/start wrong", date=555),
+            message(2, text="/start challenge", date=555),
+        ]
+        with (
+            patch("sys.stdout.isatty", return_value=True),
+            patch("time.time", return_value=555),
+            patch("secrets.token_urlsafe", return_value="challenge"),
+            patch("run.updates", return_value=batch),
+            patch("builtins.open", mock_open(read_data="42\n")),
+            patch("builtins.print"),
+        ):
+            self.assertEqual(run.pair(self.bot, "fixture_bot"), (42, 3))
+
+    def test_reply_targets_original_thread_after_switch(self):
+        self.say("First")
+        self.c.handle(message(1, text="first"))
+        first = self.c.state()[0]
+        self.c.handle(message(2, text="/new"))
+        self.c.handle(message(3, text="second"))
+        self.assertNotEqual(first, self.c.state()[0])
+        self.c.handle(message(4, text="follow up", reply_to_message={"message_id": 1}))
+        self.assertEqual(first, self.c.state()[0])
+        self.assertEqual("follow up", self.thread(first)["turns"][-1]["text"])

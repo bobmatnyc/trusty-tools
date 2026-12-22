@@ -1,0 +1,13 @@
+[package]
+name = "ta-telegram-transport"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+trusty-channels = { path = "../../../trusty-channels" }
+tokio = { version = "1", features = ["macros","rt"] }
+serde_json = "1"
+base64 = "0.22"

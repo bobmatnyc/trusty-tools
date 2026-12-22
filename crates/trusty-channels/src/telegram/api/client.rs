@@ -19,6 +19,8 @@
 
 use std::time::Duration;
 
+mod voice;
+
 use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use reqwest::StatusCode;
@@ -180,6 +182,7 @@ impl BaseClient {
 /// Test: covered implicitly by `new_succeeds_without_token`.
 fn build_http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!(
             "trusty-channels-telegram/",
             env!("CARGO_PKG_VERSION")
