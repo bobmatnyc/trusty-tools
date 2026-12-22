@@ -53,6 +53,12 @@ test("a new reply scrolls into view when the list is at the bottom", {timeout:90
     await shows(page, "near the bottom");
     assert.equal((await page.run(VIEW)).endShown, true, "a reply near the bottom");
 
+    // A status poll that changes nothing does not move a reader near the end.
+    const near = (await page.run(VIEW)).end - 30;
+    await page.run(SCROLL, near);
+    await page.run("() => poll()");
+    assert.equal((await page.run(VIEW)).top, near);
+
     // A reader who scrolled up stays where they are, for a reply to this thread and to another.
     await page.run(SCROLL, 200);
     await run(PUSH, {thread:"t-1", reply_id:"while reading"});
@@ -102,8 +108,12 @@ test("selection and unread marks survive a real reload beside concurrent replies
     await page.run(CLICK, "Thread 2");
     await until(page, "Thread 2 did not open", v => v.selected === "Thread 2");
     await run(PUSH, {thread:"t-1", reply_id:"last"});
+    // The pushes queue behind the selection writes; the last one stored means every one before it is done.
+    let stored;
+    for (let i = 0; i < 100 && !(stored = await run(STORED)).seen.includes("last"); i++) await sleep(50);
+    assert.deepEqual(stored.seen, [...ids, "last"], "every reply is stored");
+    assert.deepEqual(stored.threads[0].messages.map(m => m.reply_id).filter(Boolean), [...ids, "last"]);
     await until(page, "Thread 1 was not marked", v => v.threads[0] === "Thread 1 · new reply");
-    assert.deepEqual((await run(STORED)).seen, [...ids, "last"], "every reply is stored");
     await page.reload();
     const after = await until(page, "the selection was lost", v => v.selected === "Thread 2");
     assert.deepEqual(after.threads, ["Thread 1 · new reply", "Thread 2"]);
