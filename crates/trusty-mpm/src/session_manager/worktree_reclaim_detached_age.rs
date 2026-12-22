@@ -28,9 +28,10 @@ const ACTIVITY_FILES: [&str; 2] = ["HEAD", "index"];
 /// Gate 5's refusal for a detached HEAD still inside the idle window, or `None`
 /// when the age gate does not apply or is satisfied (#13959).
 ///
-/// Why: see the module doc. Every state that can reach the detached admission
-/// — `NoPr` and `Unknown` (landed content and the published route) and
-/// `LookupFailed` (the published route, #8721) — must ask this first.
+/// Why: see the module doc. Both states a detached HEAD resolves to —
+/// `Unknown` (landed content and the published route) and `LookupFailed` (the
+/// published route, #8721) — must ask this first. `NoPr` is a by-name answer,
+/// so only a branch has it.
 /// What: `None` for any other pull-request state, and for a HEAD on a branch.
 /// Otherwise `None` only when the newest of the git dir's `HEAD` and `index`
 /// mtimes is at least [`DETACHED_IDLE_WINDOW`] old. A failed HEAD read, a
@@ -52,18 +53,22 @@ pub(super) fn detached_age_refusal_at(
     pr: &BranchPrState,
     now: SystemTime,
 ) -> Option<String> {
-    let admissible = matches!(
+    if !matches!(
         pr,
-        BranchPrState::NoPr | BranchPrState::Unknown | BranchPrState::LookupFailed { .. }
-    );
-    if !admissible {
+        BranchPrState::Unknown | BranchPrState::LookupFailed { .. }
+    ) {
         return None;
     }
     // #13959: fail closed — a HEAD git cannot classify is never assumed a branch.
     match git_stdout(path, &["rev-parse", "--abbrev-ref", "HEAD"]) {
         Ok(name) if name.trim() != "HEAD" => return None,
         Ok(_) => {}
-        Err(e) => return Some(unreadable(&format!("HEAD could not be classified: {e}"))),
+        Err(e) => {
+            return Some(unreadable(&format!(
+                "pull-request state could not be determined and HEAD could not be classified: \
+                 {e}"
+            )));
+        }
     }
     let window = hours(DETACHED_IDLE_WINDOW);
     match idle_for(path, now) {

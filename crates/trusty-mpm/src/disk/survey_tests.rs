@@ -696,6 +696,8 @@ fn a_branchless_worktree_contained_in_a_remote_is_stale() {
         String::from_utf8_lossy(&out.stderr)
     );
 
+    // #13959: idle past the window, so the delete path's age gate is satisfied.
+    GitWorktreeFixture::age_git_dir(&wt, std::time::Duration::from_secs(48 * 3600));
     // The pull-request index cannot answer for a worktree with no branch.
     let survey = survey_fixture(&fx, &Fixed::new(BranchPrState::Unknown), &[], None);
     let row = row_for(&survey, &wt);

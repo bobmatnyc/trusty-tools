@@ -28,13 +28,13 @@ fn lookup_failed() -> BranchPrState {
     }
 }
 
-/// 🔴 #13959: a detached tree created now is refused on every state that can
-/// reach the detached admission, and the reason names the age and window.
+/// 🔴 #13959: a detached tree created now is refused on both states a
+/// detached HEAD resolves to, and the reason names the age and window.
 #[test]
 fn worktree_13959_a_fresh_detached_tree_is_refused_at_gate_5() {
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_detached_at_origin_main("fresh-unit-13959");
-    for pr in [BranchPrState::Unknown, BranchPrState::NoPr, lookup_failed()] {
+    for pr in [BranchPrState::Unknown, lookup_failed()] {
         let reason = detached_age_refusal(&wt, &pr).unwrap_or_else(|| panic!("{pr:?} passed"));
         assert!(reason.contains("last active 0h0"), "{reason}");
         assert!(reason.contains("inside the 24h00m idle window"), "{reason}");
@@ -125,7 +125,8 @@ fn worktree_13959_a_future_mtime_keeps_the_tree() {
 }
 
 /// 🔴 #13959: branch trees are unchanged, and a detached HEAD that IS a
-/// merged pull request's head, or any state that cannot admit, skips the gate.
+/// merged pull request's head, or any state no detached HEAD resolves to,
+/// skips the gate.
 #[test]
 fn worktree_13959_branch_trees_and_merged_heads_skip_the_age_gate() {
     let fx = GitWorktreeFixture::new();
@@ -135,6 +136,7 @@ fn worktree_13959_branch_trees_and_merged_heads_skip_the_age_gate() {
     }
     let detached = fx.add_detached_at_origin_main("merged-head-13959");
     for pr in [
+        BranchPrState::NoPr,
         BranchPrState::Merged { pr: 7 },
         BranchPrState::Open { pr: 8 },
         BranchPrState::ClosedUnmerged { pr: 9 },
