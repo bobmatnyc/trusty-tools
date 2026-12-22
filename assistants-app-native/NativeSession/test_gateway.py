@@ -63,6 +63,32 @@ class SessionRequests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_usage_requires_local_signed_owner(self):
+        path = "/api/usage"
+        body = b'{"zone":"America/New_York"}'
+        self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 404)
+        self.server.owner_admin = True
+        self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 200)
+        args = self.upstream.return_value.request.call_args
+        self.assertEqual(args.args, ("GET", "/api/usage?zone=America%2FNew_York"))
+        self.assertNotIn("X-TA-Owner-Token", args.kwargs["headers"])
+
+    def test_signed_mac_delete_uses_only_local_owner_proof(self):
+        path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "test"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            for owner in (False, True):
+                self.server.owner_admin = owner
+                headers = self.headers("POST", path, b"{}")
+                headers["X-TA-Owner-Token"] = "untrusted"
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.assertEqual(self.request("POST", path, headers, b"{}"), 200)
+                sent = self.upstream.return_value.request.call_args.kwargs["headers"]
+                self.assertEqual(sent.get("X-TA-Owner-Token"), "a" * 40 if owner else None)
+
     def test_valid_request_only_forwarded_once(self):
         path = "/api/assistants"
         headers = self.headers("GET", path)
