@@ -104,12 +104,16 @@ pub(crate) fn clock_spans(text: &str) -> Vec<Range<usize>> {
 }
 
 /// The closed list of arrival words that make a turn without facts unclear.
-/// #14017 (A4): "be there", "get in", "get to" and "reach" too.
 static ARRIVAL_WORDS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\b(arrive|arrives|arriving|arrival|eta|late|on time|make it|get there|be there|get in|get to|reach|reaching)\b",
-    )
-    .expect("the arrival words pattern compiles")
+    Regex::new(r"\b(arrive|arrives|arriving|arrival|eta|late|on time|make it|get there)\b")
+        .expect("the arrival words pattern compiles")
+});
+
+/// #14017 (N3, N4): trip words that count only beside a stated clock and a
+/// duration; alone they are ordinary words ("reach out", "get to the gym").
+static TRIP_WORDS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(be there|get in|get to|reach|reaching|be early|in time)\b")
+        .expect("the trip words pattern compiles")
 });
 
 /// What a turn's time result is.
@@ -144,7 +148,10 @@ impl TurnTime {
     /// with another ETA or margin give [`Basis::Unclear`]; so does a failed
     /// `arrival_time` call. With no fact and no call, an arrival word in the
     /// owner's text gives [`Basis::Unclear`]: words-only unless the text also
-    /// states a clock and a duration. Otherwise the turn has no basis.
+    /// states a clock and a duration, when a trip word ("be early") counts
+    /// too. Otherwise the turn has no basis.
+    /// Test: `super::super::tests::time_math_gate::an_ordinary_reach_or_get_to_turn_is_not_gated`,
+    /// `super::super::tests::time_math_gate::be_early_or_in_time_with_stated_times_is_gated`.
     /// Test: `super::super::tests::time_math_gate::conflicting_arrival_tool_results_withhold_every_clock`,
     /// `super::super::tests::time_math_gate::late_question_with_no_facts_and_no_tool_call_withholds_every_clock`,
     /// `super::super::tests::time_math_gate::a_failed_arrival_call_makes_the_turn_unclear`,
@@ -183,17 +190,20 @@ impl TurnTime {
             Some(Fact::Arrival(a)) => agreed(a, &arrivals),
             None => match arrivals.split_first() {
                 Some((first, rest)) => agreed(first.clone(), rest),
-                None if ARRIVAL_WORDS.is_match(&lower) => {
-                    // #14017 (A4): stated clocks and a duration the matcher
-                    // did not read are unclear, never words only.
-                    if !clock_spans(&lower).is_empty() && DURATION.is_match(&lower) {
+                None => {
+                    // #14017 (A4, N3): stated clocks and a duration the
+                    // matcher did not read are unclear, never words only.
+                    let stated = !clock_spans(&lower).is_empty() && DURATION.is_match(&lower);
+                    let arrival = ARRIVAL_WORDS.is_match(&lower);
+                    if stated && (arrival || TRIP_WORDS.is_match(&lower)) {
                         unclear(UNREAD)
-                    } else {
+                    } else if arrival {
                         words_only = true;
                         unclear(NO_FACTS)
+                    } else {
+                        None
                     }
                 }
-                None => None,
             },
         };
         Self { basis, words_only }

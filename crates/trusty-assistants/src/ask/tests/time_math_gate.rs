@@ -643,3 +643,44 @@ fn a_slot_joined_to_a_word_is_withheld() {
     let out = settle("You arrive at {{ETA}}.", &case_a());
     assert!(out.contains("at 11:17."), "{out}");
 }
+
+/// Why: #14017 (N3) — "reach", "get in" and "get to" are ordinary words on a
+/// turn with no stated trip. What: "Reach out to Sam tomorrow at 3pm" has no
+/// time basis, so a write holding "3pm" is dispatched and the reply's "3pm"
+/// is kept; "get in touch" and "get to the gym" turns are unchanged too.
+#[tokio::test]
+async fn an_ordinary_reach_or_get_to_turn_is_not_gated() {
+    let reach = "Reach out to Sam tomorrow at 3pm.";
+    let (registry, seen) = guarded_fake(SAVE_MARKDOWN_TOOL_NAME, reach);
+    let note = json!({ "content": "Remind me to reach out to Sam at 3pm" });
+    let result = registry
+        .dispatch(SAVE_MARKDOWN_TOOL_NAME, note.clone())
+        .await;
+    assert!(matches!(result, ToolResult::Success { .. }), "{result:?}");
+    assert_eq!(seen.lock().expect("lock").as_slice(), [note]);
+    for question in [
+        reach,
+        "Help me get in touch with Sam.",
+        "When should I get to the gym?",
+    ] {
+        let time = TurnTime::of(AskKind::Ask, Some(AskOrigin::Cli), question, &[]);
+        assert!(!time.is_active(), "{question}: {time:?}");
+        let reply = "Set for 3pm.";
+        assert_eq!(settle(reply, &time), reply, "{question}");
+    }
+}
+
+/// Why: #14017 (N4) criterion 3 — "be early" and "in time" beside stated
+/// times are an arrival question. What: both critic questions are gated, and
+/// the reply "11:09, 3 minutes early." is withheld.
+#[test]
+fn be_early_or_in_time_with_stated_times_is_gated() {
+    for ask_line in ["Will I be early?", "Will I be in time?"] {
+        let q = format!("I leave at 10:53 and walk 24 minutes to an 11:12 appointment. {ask_line}");
+        let time = TurnTime::of(AskKind::Ask, Some(AskOrigin::Cli), &q, &[]);
+        assert!(time.is_active(), "{q}: {time:?}");
+        let out = settle("11:09, 3 minutes early.", &time);
+        assert!(!out.contains("11:09"), "{q}: {out}");
+        assert!(!out.contains("3 minutes early"), "{q}: {out}");
+    }
+}

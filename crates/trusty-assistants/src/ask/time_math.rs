@@ -502,7 +502,7 @@ pub(crate) fn facts(question: &str) -> Option<Fact> {
 /// A sentence quoting an earlier draft or message: "my earlier text said ETA 11:12".
 static QUOTED_DRAFT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(?:earlier|previous|last|old|first|original)\s+(?:text|draft|message|note|email|reply)\b[^.?!]*\b(?:said|says|read|reads|had|gave)\b",
+        r"(?i)\b(?:earlier|previous|last|old|first|original)\s+(text|draft|message|note|email|reply)\b[^.?!]*\b(?:said|says|read|reads|had|gave)\b",
     )
     .expect("the quoted draft pattern compiles")
 });
@@ -514,10 +514,11 @@ static QUOTED_DRAFT: LazyLock<Regex> = LazyLock::new(|| {
 /// Test: `super::tests::time_math::an_old_quoted_draft_clock_does_not_displace_the_facts`,
 /// `super::tests::time_math::a_quoted_draft_sentence_with_a_request_is_mixed`.
 pub(crate) fn is_quoted_draft(sentence: &str) -> bool {
-    let Some(quote) = QUOTED_DRAFT.find(sentence) else {
+    // #14017 (N2): blank only the quoted noun; the greedy match can span a request.
+    let Some(noun) = QUOTED_DRAFT.captures(sentence).and_then(|c| c.get(1)) else {
         return false;
     };
-    let rest = [&sentence[..quote.start()], &sentence[quote.end()..]].concat();
+    let rest = [&sentence[..noun.start()], " ", &sentence[noun.end()..]].concat();
     !ACTION.is_match(&rest) && !REQUEST.is_match(&rest)
 }
 

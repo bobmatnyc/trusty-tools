@@ -56,10 +56,16 @@ const FACT_WORDS: &str = "a an the i i'm i'll my it it's is was will be and but 
                           appointment meeting starts start tomorrow today next day station there h hr hrs min \
                           mins";
 
+/// #14017 (N1): fact phrases of the live prompts, removed before the word check.
+static FACT_PHRASES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:same time ?zone|work shuttle)\b").expect("the fact phrase pattern compiles")
+});
+
 /// Whether `sentence` is only a fact: every clock is a strict [`CLOCK`] the
-/// matcher reads, and with the clocks and durations removed every word left
-/// is a number or in [`FACT_WORDS`].
-/// Test: `super::super::tests::time_math::a_fact_sentence_with_another_request_is_mixed`.
+/// matcher reads, and with the clocks, durations and [`FACT_PHRASES`]
+/// removed every word left is a number or in [`FACT_WORDS`].
+/// Test: `super::super::tests::time_math::a_fact_sentence_with_another_request_is_mixed`,
+/// `super::super::tests::time_math::the_live_arrival_prompts_render_with_no_model_call`.
 fn is_fact_sentence(sentence: &str) -> bool {
     let spans = clock_spans(sentence);
     if spans.len() != CLOCK.find_iter(sentence).count() {
@@ -69,7 +75,8 @@ fn is_fact_sentence(sentence: &str) -> bool {
     for span in spans.into_iter().rev() {
         rest.replace_range(span, " ");
     }
-    DURATION
+    let rest = DURATION.replace_all(&rest, " ");
+    FACT_PHRASES
         .replace_all(&rest, " ")
         .split(|c: char| !(c.is_alphanumeric() || c == '\''))
         .filter(|word| !word.is_empty())

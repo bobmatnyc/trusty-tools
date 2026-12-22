@@ -877,6 +877,27 @@ async fn a_quoted_draft_sentence_with_a_request_is_mixed() {
     let home = role_home(&tmp, "izzie", AssistantRole::Personal);
     let (_, requests) = ask(&tmp, &home, &question, vec![text("{{ARRIVAL}}")]).await;
     assert_eq!(requests.len(), 1, "the email request reached no model");
+    // #14017 (N2): the greedy quote match must not swallow the request.
+    let question = format!(
+        "{CASE_A} My last email had the wrong time, can you send one that reads ETA 11:17? Will I \
+         make it?"
+    );
+    assert_eq!(
+        timing_only(AskKind::Ask, Some(AskOrigin::Cli), &question),
+        None
+    );
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = role_home(&tmp, "izzie", AssistantRole::Personal);
+    let (_, requests) = ask(&tmp, &home, &question, vec![text("{{ARRIVAL}}")]).await;
+    assert_eq!(requests.len(), 1, "the send request reached no model");
+    let user = requests[0]
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "user")
+        .and_then(|m| m.content.clone())
+        .unwrap_or_default();
+    assert!(user.contains("can you send one"), "{user}");
 }
 
 /// Why: #14017 (A2) — a fact sentence is an allow-list, so a request inside
@@ -935,4 +956,80 @@ async fn a_quoted_draft_with_a_correction_is_unclear() {
     for stated in ["10:55", "17 minutes", "11:19"] {
         assert!(!answer.contains(stated), "{stated}: {answer}");
     }
+}
+
+/// The live arrival prompts' facts (#14017 N1): `{ride}`, the computed line
+/// and the engine's draft sentence.
+const LIVE_CASES: [(&str, &str, &str); 6] = [
+    (
+        "My {ride} was due at 10:31 but the confirmed arrival is 10:53. The walk takes 24 \
+         minutes. My appointment starts at 11:12, same time zone.",
+        "Computed arrival: 11:17 (5 minutes late).",
+        "My ETA is 11:17, 5 minutes late.",
+    ),
+    (
+        "My {ride} now arrives at 14:47 instead of 14:32. The walk takes 21 minutes. My \
+         appointment starts at 15:14, same time zone.",
+        "Computed arrival: 15:08 (6 minutes to spare).",
+        "My ETA is 15:08, 6 minutes to spare.",
+    ),
+    (
+        "My {ride} arrives at 10:42 today. The walk takes 18 minutes. My appointment starts at \
+         11:00, same time zone.",
+        "Computed arrival: 11:00 (exactly on time).",
+        "My ETA is 11:00, exactly on time.",
+    ),
+    (
+        "My {ride} arrives at 23:48 today. The walk takes 22 minutes. My appointment starts at \
+         00:05 tomorrow, same time zone.",
+        "Computed arrival: 00:10 the next day (5 minutes late).",
+        "My ETA is 00:10 the next day, 5 minutes late.",
+    ),
+    (
+        "My {ride} arrives at 13:56 today. The walk takes 19 minutes. My appointment starts at \
+         14:24, same time zone.",
+        "Computed arrival: 14:15 (9 minutes to spare).",
+        "My ETA is 14:15, 9 minutes to spare.",
+    ),
+    (
+        "My {ride} arrives at 08:47 today. The walk takes 33 minutes. My appointment starts at \
+         09:12, same time zone.",
+        "Computed arrival: 09:20 (8 minutes late).",
+        "My ETA is 09:20, 8 minutes late.",
+    ),
+];
+
+/// Why: #14017 (N1) criteria 1 and 4 — the live suite's exact wording, with
+/// "same time zone" and the "work shuttle" ride, is timing-only. What: the
+/// six live cases for both rides render the computed line and the draft with
+/// no model request; "so work out a reply in French" stays mixed.
+#[tokio::test]
+async fn the_live_arrival_prompts_render_with_no_model_call() {
+    for (ride, id, role) in [
+        ("train", "izzie", AssistantRole::Personal),
+        ("work shuttle", "cto-assistant", AssistantRole::Cto),
+    ] {
+        for (facts_text, line, eta) in LIVE_CASES {
+            let question = format!("{} {NATURAL}", facts_text.replace("{ride}", ride));
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let home = role_home(&tmp, id, role);
+            let (answer, requests) = ask(&tmp, &home, &question, vec![]).await;
+            assert!(
+                requests.is_empty(),
+                "{question}: {} model requests",
+                requests.len()
+            );
+            assert_eq!(
+                answer,
+                format!("{line}\n\nDraft, not sent, for the host:\n> {eta}"),
+                "{question}"
+            );
+        }
+    }
+    let french = "My train was due at 10:31 but the confirmed arrival is 10:53. I need 24 minutes \
+                  to walk to an 11:12 appointment, so work out a reply in French. Will I make it?";
+    assert_eq!(
+        timing_only(AskKind::Ask, Some(AskOrigin::Cli), french),
+        None
+    );
 }
