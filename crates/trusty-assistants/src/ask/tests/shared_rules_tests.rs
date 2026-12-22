@@ -233,7 +233,7 @@ async fn the_rules_change_no_tool_set() {
 }
 
 /// The file opens with its version and holds the hard-constraint rule, the
-/// stricter-limit rule and the no-grant statement.
+/// stricter-limit rule, the no-grant statement and (#14017) the slot rule.
 #[test]
 fn the_rules_hold_the_version_and_the_required_statements() {
     let rules = shared_rules();
@@ -249,6 +249,11 @@ fn the_rules_hold_the_version_and_the_required_statements() {
          requirement that fails; do not choose the nearest one.",
         "the stricter limit wins",
         "These rules grant no tool, account or permission.",
+        // #14017: the model writes the slots, never a clock time.
+        "Never work out an arrival time, a lateness margin or a clock interval yourself: write \
+         the slots the engine gives in this turn, or call the `arrival_time` tool and write the \
+         slots it returns. Never write a clock time, a margin or an on-time or late verdict for \
+         an arrival yourself, in a reply, a draft or a tool argument.",
     ] {
         assert!(flat.contains(statement), "lacks {statement:?}: {rules}");
     }
