@@ -259,6 +259,9 @@ mod tests {
             "print x|a=(e:'y':)",
             "print x && _a1=(e:'y':)",
             "print x &a=(e:'y':)",
+            "print x |&a=(e:'y':)",
+            "print x || a=(e:'y':)",
+            "print x 2>&1|a=(e:'y':)",
             "print x\na=(e:'y':)",
         ] {
             assert!(!runs_qualifier_code(text), "{text:?}");
@@ -278,6 +281,14 @@ mod tests {
             "print x\\;a=(e:'y':)",
             "print x >&a=(e:'y':)",
             "print x >|a=(e:'y':)",
+            "print x >| a=(e:'y':)",
+            "print x >& a=(e:'y':)",
+            "print x &>|a=(e:'y':)",
+            "print x &>>|a=(e:'y':)",
+            // Round 1: a redirect ending `&|` once read as a separator.
+            "print x >&|a=(e:'y':)",
+            "print x >>&|a=(e:'y':)",
+            "print x 2>&| a=(e:'y':)",
             "print x \\\na=(e:'y':)",
             "print \\ a=(e:'y':)",
             "print $a=(e:'y':)",

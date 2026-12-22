@@ -796,6 +796,8 @@ fn qualifier_code_in_or_beside_an_array_assignment_is_refused_13992() {
             "D=@P; a=( *(e:'D=@H':) ); env -C $D tee config.toml",
             "D=@P; print x\\;a=(e:'D=@H':); env -C $D tee config.toml",
             "D=@P; print x >&a=(e:'D=@H':); env -C $D tee config.toml",
+            "D=@P; print x >&|a=(e:'D=@H':); env -C $D tee config.toml",
+            "D=@P; print x 2>&| a=(e:'D=@H':); env -C $D tee config.toml",
             "D=@P; print x \\\na=(e:'D=@H':); env -C $D tee config.toml",
         ],
     );
