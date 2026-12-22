@@ -754,8 +754,8 @@ fn apply_not_loaded_fallback_real(
 /// #12875: `launchd` says whether this host runs launchd. Before any of the
 /// above, a member whose probe would start it is skipped while a member it needs
 /// to start is down, and off macOS a refused member started only by launchd is
-/// returned at once with no kickstart or poll; both rows carry
-/// `not_applicable`, see `super::not_applicable`.
+/// returned at once with no kickstart or poll, its health `skipped` (#14016);
+/// both rows carry `not_applicable`, see `super::not_applicable`.
 /// Test: `tests::verify_one_does_not_kickstart_a_healthy_launchd_daemon`,
 /// `tests::verify_one_kickstarts_a_genuinely_down_launchd_daemon`,
 /// `tests::verify_one_off_macos_excuses_a_refused_launchd_daemon_12875`,
@@ -791,7 +791,8 @@ fn verify_one_with(
     let outcome = probe_member_health(&m.binary, m.manage);
     // #12875: off macOS nothing started this member, so its refusal is expected.
     if let Some(why) = launchd_only(m.manage, &outcome, launchd) {
-        return row(outcome.health_string(), why.to_owned());
+        // #14016: a check that cannot run here is skipped, never `down`.
+        return row(health_str::SKIPPED, why.to_owned());
     }
     let mut health = outcome.health_string().to_owned();
     let mut kickstarted = false;

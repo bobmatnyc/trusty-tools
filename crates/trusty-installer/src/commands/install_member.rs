@@ -200,6 +200,10 @@ pub(super) fn existed_before_at_both(
 /// binary whose version cannot be read, is a `DowngradeRefusal` — see
 /// `crate::download::version_guard`.
 ///
+///
+/// #14016: the running installer, as its own member, is kept rather than
+/// refused or replaced — see `super::install_self::SelfPin`.
+///
 /// Test: Side-effecting; the fallback routing and shaping are unit-tested in
 /// `crate::download::tests`. The #3554 shape (health gate immune to a
 /// PATH-shadowing stale binary) is covered at the `verify_installed_binary_at_path`
@@ -207,19 +211,51 @@ pub(super) fn existed_before_at_both(
 /// path-selection glue specifically is covered by `select_prebuilt_bin_path`'s
 /// and `cargo_fallback_bin_path`'s own tests (see above).
 pub(super) async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
-    use crate::download::{self, version_guard as vg, Outcome};
-
     // Resolve the install directory — the canonical cargo bin dir (#5777:
     // `default_install_dir()` delegates to the shared `canonical_bin_dir()`,
     // so prebuilt and cargo-fallback branches write ONE directory).
-    let install_dir = download::install_dir_or_fallback();
+    let install_dir = crate::download::install_dir_or_fallback();
+    let cargo_bin_path = cargo_fallback_bin_path(&m.binary, &install_dir);
+    let place = MemberPlace {
+        install_dir: &install_dir,
+        cargo_bin_path: &cargo_bin_path,
+        endpoints: crate::download::pinned::EndpointSource::PerCrate,
+    };
+    install_one_in(m, &place, &super::install_self::SelfPin::from_env()).await
+}
+
+/// Where [`install_one_in`] writes and which release endpoints it reads (#14016).
+pub(super) struct MemberPlace<'a> {
+    /// The prebuilt destination directory.
+    pub(super) install_dir: &'a Path,
+    /// The path `cargo install` would write the member's binary to.
+    pub(super) cargo_bin_path: &'a Path,
+    /// The release endpoints; tests pass a loopback fixture.
+    pub(super) endpoints: crate::download::pinned::EndpointSource<'a>,
+}
+
+/// [`install_one`] with its destinations, endpoints and installer pin injected.
+///
+/// Why (#14016): the self-member decision sits between the probe of the
+/// installed build and the guard's refusal; a test drives both through here.
+/// What: see [`install_one`]; `self_pin` keeps the running installer before
+/// any fetch when pinned, and settles a refusal to replace it.
+/// Test: `install_self_tests::an_rc_installer_keeps_itself_over_an_older_stable_release`,
+/// `install_self_tests::a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`.
+pub(super) async fn install_one_in(
+    m: &StableMember,
+    place: &MemberPlace<'_>,
+    self_pin: &super::install_self::SelfPin,
+) -> anyhow::Result<InstalledBinary> {
+    use crate::download::{self, version_guard as vg, Outcome};
+    let install_dir = place.install_dir.to_owned();
 
     // #3846 code-critic MEDIUM fix: capture "did a binary already exist" at
     // BOTH candidate destinations before EITHER write path below can run —
     // see `existed_before_at_both`'s doc for why a single fixed directory
     // guessed wrong whenever the cargo-install fallback fired.
     let preferred_bin_path = install_dir.join(&m.binary);
-    let cargo_bin_path = cargo_fallback_bin_path(&m.binary, &install_dir);
+    let cargo_bin_path = place.cargo_bin_path.to_owned();
     let (existed_at_preferred, existed_at_cargo_bin) =
         existed_before_at_both(&preferred_bin_path, &cargo_bin_path);
 
@@ -227,10 +263,20 @@ pub(super) async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBin
     // newer one is never replaced, and an unreadable one is refused.
     let dests = [preferred_bin_path.as_path(), cargo_bin_path.as_path()];
     let have = vg::probe_installed_build(&m.crate_name, &dests).await?;
-    let outcome =
-        download::try_install_prebuilt_no_downgrade(&m.crate_name, &install_dir, have.as_ref())
-            .await;
-    match outcome {
+    // #14016: a pinned install keeps the running installer; nothing is fetched.
+    if let Some(kept) = self_pin.keep_pinned(&m.crate_name, have.as_ref()) {
+        return Ok(kept);
+    }
+    let seen = have.clone();
+    let endpoints = place.endpoints.for_crate(&m.crate_name);
+    let outcome = download::try_install_prebuilt_no_downgrade(
+        &endpoints,
+        &m.crate_name,
+        &install_dir,
+        have.as_ref(),
+    )
+    .await;
+    let result: anyhow::Result<InstalledBinary> = async { match outcome {
         Outcome::Installed { paths, version } => {
             tracing::info!(crate_name = %m.crate_name, %version, "installed from prebuilt");
             // #3554: health-gate the CONCRETE just-placed binary — the exact
@@ -316,7 +362,10 @@ pub(super) async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBin
                 })
                 .map_err(|e| fallback_error(&outcome, e))
         }
-    }
+    } }
+    .await;
+    // #14016: a refusal to replace the running installer keeps it.
+    self_pin.settle(&m.crate_name, seen.as_ref(), result)
 }
 
 /// The cargo-fallback branch of [`install_one`]: run `cargo_step`, then gate

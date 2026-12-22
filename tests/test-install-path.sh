@@ -877,6 +877,7 @@ make_release_fixture() {
 #!/bin/sh
 if [ -t 0 ]; then t=yes; else t=no; fi
 printf 'args=%s stdin_tty=%s\n' "\$*" "\$t" >>"$fx/stub.log"
+printf '%s\n' "\${TRUSTY_VERSION-unset}" >>"$fx/pin.log"
 case " \$* " in *" -y "*) exit 0 ;; esac
 if [ "\$t" = no ]; then
     echo "tctl install: refusing to install without confirmation in a non-interactive context" >&2
@@ -1027,6 +1028,27 @@ test_yes_bootstraps_with_yes_flag() {
     done
 }
 
+# #14016: the bootstrap sees the pin install.sh placed, with a pasted tag
+# prefix stripped, so `trusty-installer install` keeps that installer.
+test_bootstrap_receives_the_normalised_pin() {
+    echo "--- test_bootstrap_receives_the_normalised_pin ---"
+    skip_without_no_ctty || return
+    local home fx st
+    home=$(new_home)
+    fx=$(new_home)
+    make_release_fixture "$fx"
+    EXTRA_ENV=(TRUSTY_VERSION="trusty-installer-v${FIXTURE_VERSION}")
+    curl_pipe_main_cmd "$home" "$fx" -y
+    unset EXTRA_ENV
+
+    no_ctty "${CMD[@]}" </dev/null >/dev/null 2>&1
+    st=$?
+
+    assert_eq "$(cat "$fx/pin.log" 2>/dev/null)" "$FIXTURE_VERSION" "bootstrap gets the bare pinned version"
+    assert_eq "$st" "0" "install.sh exits 0"
+    rm -rf "$home" "$fx"
+}
+
 # confirm() under `curl | sh` asks on the terminal: bash's PATH prompt is
 # answered "y" there, so the export line is written.
 test_curl_pipe_confirm_reads_tty() {
@@ -1087,6 +1109,7 @@ test_curl_pipe_with_terminal_bootstraps_from_tty
 test_curl_pipe_without_terminal_stops_before_bootstrap
 test_ci_with_terminal_stops_before_bootstrap
 test_yes_bootstraps_with_yes_flag
+test_bootstrap_receives_the_normalised_pin
 test_curl_pipe_confirm_reads_tty
 
 echo "==========================================================="

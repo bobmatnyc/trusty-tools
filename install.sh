@@ -26,6 +26,8 @@
 #   TRUSTY_VERSION         Pin trusty-installer version (e.g. "0.2.0"). The
 #                          only way to install a prerelease ("0.3.0-rc.1");
 #                          unset, the newest stable X.Y.Z release is used.
+#                          Exported, normalised, to `trusty-installer install`,
+#                          which then keeps that installer (#14016).
 #   TRUSTY_INSTALL_DIR     Install dir (default: ${CARGO_HOME:-$HOME/.cargo}/bin)
 #   TRUSTY_YES             Set to 1 to skip all prompts (same as -y)
 #   TRUSTY_NO_MODIFY_PATH  Set to 1 to skip PATH modification (no shell-file
@@ -1124,6 +1126,12 @@ main() {
     _install_dir="${TRUSTY_INSTALL_DIR:-${DEFAULT_INSTALL_DIR}}"
 
     _version="$(resolve_version)"
+    # #14016: hand the pin, normalised, to `trusty-installer install`, so the
+    # installer placed here is kept as its own member, not refused or replaced.
+    if [ -n "${TRUSTY_VERSION:-}" ]; then
+        TRUSTY_VERSION="${_version}"
+        export TRUSTY_VERSION
+    fi
     say "Target:      ${_target}"
     say "Version:     ${_version}"
     say "Install dir: ${_install_dir}"
