@@ -1,6 +1,6 @@
 // #13420: the Architect panel page and the worker behind it, in real Chromium with a temporary profile.
 // Why: the fake DOM has no layout, so it cannot show whether a reply is on screen; the fake storage cannot show
-//   that Chrome's own storage.local keeps a reply written beside a selection.
+//   that Chrome's own local storage area keeps a reply written beside a selection.
 // What: seeds the stored threads, opens architect_panel.html at a side panel's size and hands the worker's panel
 //   link `panel_reply` pushes, as the native port would. No native host is connected.
 // Run: node --test crates/trusty-browser/tests/extension/test_architect_panel.mjs

@@ -177,7 +177,8 @@ const pageSource = await readFile(new URL("../../extension/architect_panel.js", 
 //   hears its writes and sends it every message but panel_status.
 async function panelPage({data, state = "online", clock = {now:0}, f} = {}) {
   const dom = fakeDom(), sent = [], intervals = [], ticks = [], heard = [];
-  const local = f ? {...f.chrome.storage.local} : {get:async () => ({architect_panel:structuredClone(data)})};
+  const {local:store} = f?.chrome.storage ?? {};
+  const local = f ? {...store} : {get:async () => ({architect_panel:structuredClone(data)})};
   if (f) {
     const set = f.chrome.storage.local.set;
     f.chrome.storage.local.set = async change => {
@@ -382,9 +383,9 @@ test("saving the selection and read marks never overwrites a reply stored at the
   const f = await withOldState();
   const page = await panelPage({f});
   // Each read-modify-write now spans several turns, so an unserialized second writer would lose an update.
-  const {get, set} = f.chrome.storage.local;
+  const {local:store} = f.chrome.storage, {get, set} = store;
   const slow = fn => async arg => { await new Promise(r => setImmediate(r)); const out = await fn(arg); await new Promise(r => setImmediate(r)); return out; };
-  Object.assign(f.chrome.storage.local, {get:slow(get), set:slow(set)});
+  Object.assign(store, {get:slow(get), set:slow(set)});
   const ids = Array.from({length:12}, (_, i) => "rep-c" + i);
   for (const [i, reply_id] of ids.entries()) {
     page.open(i % 2 ? "Thread 1" : "Thread 2");
