@@ -14,6 +14,9 @@
 #                    TRUSTY_DATA_DIR_OVERRIDE, TRUSTY_SANDBOX and RUST_LOG; no
 #                    fake secret value reaches the stub or the output
 #     rust-log       RUST_LOG passes through when exported and is absent when not
+#     rulings-knob   (#13551) TRUSTY_MEMORY_RULINGS_PALACES reaches the stub when
+#                    exported (dry run and stubbed run), alongside the base env
+#                    and RUST_LOG and nothing else; absent when not exported
 #     argv           argv is `<dir>/bin/trusty-memory serve --foreground`, the
 #                    data-dir override is <dir>/data, the cwd is <dir>/home
 #     envlocal-red   a --dir under an ancestor `.env.local`, and a
@@ -88,7 +91,7 @@ chmod +x "$HOLD"
 # The launcher, run from a cleared environment carrying fake secrets, RUST_LOG
 # and a lookalike name. A 1 s socket wait keeps stubbed runs fast.
 run_launcher() {
-  env -i PATH="$PATH" RUST_LOG=warn SANDBOX_SOCKET_WAIT_SECS=1 \
+  env -i PATH="$PATH" RUST_LOG=warn SANDBOX_SOCKET_WAIT_SECS=1 ${EXTRA_ENV:+"$EXTRA_ENV"} \
     GITHUB_TOKEN="$FAKE_TOKEN" OPENROUTER_API_KEY="$FAKE_KEY" ANTHROPIC_API_KEY="$FAKE_KEY" \
     SLACK_BOT_TOKEN="$FAKE_TOKEN" TELEGRAM_BOT_TOKEN="$FAKE_TOKEN" \
     SELFTEST_SECRET_KEY="$FAKE_KEY" bash "$LAUNCHER" "$@"
@@ -133,6 +136,39 @@ if printf '%s' "$OUT2" | grep -q 'RUST_LOG'; then
   fail rust-log-unset "RUST_LOG appeared without being exported"
 else
   pass rust-log-unset
+fi
+
+# 2b. rulings knob (#13551): exported -> forwarded, nothing else added.
+set +e
+OUT2B="$(EXTRA_ENV=TRUSTY_MEMORY_RULINGS_PALACES=supervisor run_launcher --bin "$STUB" --dir "$DIR1" --dry-run 2>&1)"
+set -e
+GOT2B="$(printf '%s\n' "$OUT2B" | sed -n 's/^  \([A-Z_]*\)=.*/\1/p' | tr '\n' ' ')"
+if [ "$GOT2B" != "HOME PATH TRUSTY_DATA_DIR_OVERRIDE TRUSTY_SANDBOX RUST_LOG TRUSTY_MEMORY_RULINGS_PALACES " ]; then
+  fail rulings-knob-set "env [$GOT2B]"
+elif ! printf '%s\n' "$OUT2B" | grep -qx '  TRUSTY_MEMORY_RULINGS_PALACES=supervisor'; then
+  fail rulings-knob-set "value supervisor not passed"
+elif leaks "$OUT2B"; then
+  fail rulings-knob-set "a fake secret value reached the output"
+else
+  pass rulings-knob-set
+fi
+DIR2B="$TMP_ROOT/case2b"
+mkdir -p "$DIR2B"
+set +e
+EXTRA_ENV=TRUSTY_MEMORY_RULINGS_PALACES=supervisor run_launcher --bin "$STUB" --dir "$DIR2B" >/dev/null 2>&1
+set -e
+if [ ! -f "$DIR2B/home/stub-env-names" ]; then
+  fail rulings-knob-stub "the stub never ran"
+elif [ "$(grep -vxE 'PWD|OLDPWD|SHLVL|_' "$DIR2B/home/stub-env-names" | tr '\n' ' ')" != "HOME PATH RUST_LOG TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_RULINGS_PALACES TRUSTY_SANDBOX " ]; then
+  fail rulings-knob-stub "stub env: $(tr '\n' ' ' < "$DIR2B/home/stub-env-names")"
+else
+  pass rulings-knob-stub
+fi
+# Unset: neither dry run (cases 1, 2) nor the stubbed run (case 3) shows it.
+if printf '%s' "$OUT1$OUT2" | grep -q 'TRUSTY_MEMORY_RULINGS_PALACES'; then
+  fail rulings-knob-unset "appeared without being exported"
+else
+  pass rulings-knob-unset
 fi
 
 # 3. allowlist (real run) + argv + data dir + cwd.
