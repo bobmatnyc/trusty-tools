@@ -162,7 +162,11 @@ export async function withChromium(t, fixture, body) {
         throw new Error(file + " never loaded");
       };
       await loaded();
-      return {run:inPage, reload:async () => {
+      // `onLoad` runs `source` before the page's own scripts at each later load.
+      return {run:inPage, onLoad:async source => {
+        await send("Page.enable", {}, page);
+        await send("Page.addScriptToEvaluateOnNewDocument", {source}, page);
+      }, reload:async () => {
         await inPage("() => { window.__left = true; }");
         await send("Page.reload", {}, page);
         await loaded();

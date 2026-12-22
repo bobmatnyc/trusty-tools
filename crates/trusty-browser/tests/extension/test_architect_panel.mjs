@@ -152,6 +152,84 @@ test("a scroll up beside a new reply is the reader's", {timeout:90000}, t =>
     }
   }));
 
+const ZOOM = `async factor => { await chrome.tabs.setZoom((await chrome.tabs.getCurrent()).id, factor); }`;
+test("a zoom is not the reader's scroll, and a slow scroll is", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    await run(SEED, 20);
+    const page = await openPage("architect_panel.html", 360, 700);
+    await until(page, "opening did not show the latest message", v => v.endShown);
+    const replied = async reply_id => { await run(PUSH, {thread:"t-1", reply_id}); return shows(page, reply_id); };
+    const zoom = async factor => {
+      const ratio = await page.run("() => devicePixelRatio");
+      await page.run(ZOOM, factor);
+      for (let i = 0; i < 60 && await page.run("() => devicePixelRatio") === ratio; i++) await sleep(50);
+      await page.run(FRAMES);
+      return page.run(VIEW);
+    };
+    const before = await page.run(VIEW), zoomed = await zoom(1.1);
+    assert.ok(zoomed.top !== before.top && Math.abs(zoomed.top - before.top) < 1, "the zoom rounded the position: " + zoomed.top);
+    assert.equal((await replied("after zooming in")).endShown, true, "zoomed in");
+    await zoom(0.9);
+    assert.equal((await replied("after zooming out")).endShown, true, "zoomed out");
+    // At 110% one device pixel is under 1 CSS px. Every step is its own scroll event.
+    await zoom(1.1);
+    await page.run(SCROLL, 100000);
+    const steps = await page.run(`async () => {
+      const main = document.querySelector("main"), sizes = [];
+      for (let i = 0; i < 90; i++) {
+        const from = main.scrollTop;
+        main.scrollTop = from - 1 / devicePixelRatio;
+        sizes.push(from - main.scrollTop);
+        await new Promise(r => requestAnimationFrame(r));
+      }
+      await (${FRAMES})();
+      return sizes;
+    }`);
+    assert.ok(steps.every(s => s > 0 && s < 1), "every step is under 1 px: " + Math.max(...steps));
+    const { top } = await page.run(VIEW);
+    const reading = await replied("after a slow scroll");
+    assert.deepEqual([reading.top, reading.endShown], [top, false], "a slow scroll up");
+    // The rounding of a zoom does not make a reader who scrolled up follow.
+    const held = await zoom(1);
+    assert.deepEqual([(await replied("while reading")).top, held.endShown], [held.top, false], "zoomed while reading");
+  }));
+
+test("a refresh that changes the height of the list keeps the reader's place", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    await run(`() => chrome.storage.local.set({architect_panel:{seen:[], threads:[{id:"t-1", title:"Thread 1", created:1,
+      messages:Array.from({length:20}, (_, i) => ({key:"m-" + i, role:"owner", text:"message " + i, state:"sent", task_id:"pn-T01@0101", at:0}))}]}})`);
+    const page = await openPage("architect_panel.html", 360, 700);
+    // The page's clock and its periodic refresh are the test's.
+    await page.onLoad(`window.clock = 59 * 60000; Date.now = () => window.clock; window.ticks = []; window.setInterval = fn => window.ticks.push(fn);`);
+    await page.reload();
+    await until(page, "opening did not show the latest message", v => v.endShown);
+    const refreshAt = async minutes => {
+      const height = `() => document.getElementById("messages").offsetHeight`, before = await page.run(height);
+      await page.run(`async minutes => { window.clock = minutes * 60000; for (const fn of window.ticks) fn(); await (${FRAMES})(); }`, minutes);
+      assert.ok(Math.abs(await page.run(height) - before) > 48, "the refresh changed the height");
+      return page.run(VIEW);
+    };
+    assert.equal((await refreshAt(7 * 60 + 59)).endShown, true, "the list grew");
+    await run(PUSH, {thread:"t-1", reply_id:"after a refresh", task_id:"pn-T02@0101"});
+    assert.equal((await shows(page, "after a refresh")).endShown, true, "a reply after the list grew");
+    assert.equal((await refreshAt(59)).endShown, true, "the list shrank");
+    // At the end of a reply taller than the list.
+    const tall = Array.from({length:80}, (_, i) => "line " + i).join("\n");
+    await run(PUSH, {thread:"t-1", reply_id:"tall", text:tall, task_id:"pn-T02@0101"});
+    await shows(page, tall);
+    await page.run(SCROLL, 100000);
+    assert.equal((await refreshAt(7 * 60 + 59)).endShown, true, "the end of a tall reply");
+    // The text at the top of the view of a reader who scrolled up stays there; the waits above it change height.
+    const line = "() => document.querySelectorAll('.body')[8].getBoundingClientRect().top - document.querySelector('main').getBoundingClientRect().top";
+    await page.run(SCROLL, (await page.run(VIEW)).top + await page.run(line) + 4);
+    const before = await page.run(line);
+    assert.ok(before < 0 && before > -8, "message 8 is at the top of the view: " + before);
+    const reading = await refreshAt(59);
+    const after = await page.run(line);
+    assert.ok(Math.abs(after - before) <= 1, "the reader's line moved from " + before + " to " + after);
+    assert.equal(reading.endShown, false);
+  }));
+
 test("selection and unread marks survive a real reload beside concurrent replies", {timeout:90000}, t =>
   withChromium(t, UNUSED, async ({run, openPage}) => {
     await run(SEED, 3);

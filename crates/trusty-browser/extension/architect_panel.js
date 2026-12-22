@@ -111,7 +111,8 @@ function follow() {
 // Test: `a reader who has not scrolled keeps following when the list changes size`, `a scroll up beside a new reply
 //   is the reader's`.
 function readScroll() {
-  if ($("scroller").scrollTop === listTop) return;
+  // A zoom rounds the position by a fraction of a pixel. `listTop` stays, so a slow scroll adds up and counts.
+  if (Math.abs($("scroller").scrollTop - listTop) < 1) return;
   listTop = $("scroller").scrollTop;
   setFollowing();
 }
@@ -119,6 +120,17 @@ function setFollowing() {
   const {scrollHeight, scrollTop, clientHeight, style} = $("scroller");
   following = scrollHeight - scrollTop - clientHeight <= NEAR_END_PX;
   style.overflowAnchor = following ? "none" : "auto";
+}
+// The waits can rewrap and change the list's height; a follower keeps the same distance from its end, and the
+//   browser holds the place of any other reader. Test: `a refresh that changes the height of the list keeps the
+//   reader's place`.
+function refreshWaits() {
+  readScroll();
+  const list = $("scroller"), {scrollTop, scrollHeight} = list;
+  renderWaits();
+  if (!following) return;
+  list.scrollTop = scrollTop + list.scrollHeight - scrollHeight;
+  listTop = list.scrollTop;
 }
 // Tells the worker the open thread's unread reply is on screen; a hidden panel has shown it to nobody.
 function markRead() {
@@ -207,4 +219,4 @@ $("composer").addEventListener("submit", event => {
 });
 void load();
 void poll();
-setInterval(() => { renderWaits(); void poll(); }, POLL_MS);
+setInterval(() => { refreshWaits(); void poll(); }, POLL_MS);
