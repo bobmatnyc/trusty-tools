@@ -159,7 +159,7 @@ test("Open Architect groups the panel's tab under Architect and reuses the group
 function fakeDom() {
   const created = [], byId = new Map();
   const make = tag => {
-    const el = {tagName:tag.toUpperCase(), children:[], className:"", hidden:false, disabled:false, value:"", on:{}, own:"",
+    const el = {tagName:tag.toUpperCase(), children:[], className:"", hidden:false, disabled:false, value:"", style:{}, on:{}, own:"",
       get textContent() { return this.own + this.children.map(c => c.textContent).join(""); },
       set textContent(v) { this.own = String(v); this.children = []; },
       set innerHTML(_) { throw new Error("innerHTML used"); },
@@ -192,7 +192,7 @@ async function panelPage({data, state = "online", clock = {now:0}, f} = {}) {
   const chrome = {storage:{local, onChanged:{addListener(fn) { heard.push(fn); }}},
     runtime:{sendMessage:async msg => { sent.push(plain(msg));
       return msg.type === "panel_status" ? {ok:true, state} : f ? ask(f, plain(msg)) : {ok:true}; }}};
-  vm.runInNewContext(pageSource, {document:dom.document, chrome, Date:{now:() => clock.now},
+  vm.runInNewContext(pageSource, {document:dom.document, chrome, Date:{now:() => clock.now}, ResizeObserver:class { observe() {} },
     setInterval:(fn, ms) => { intervals.push(ms); ticks.push(fn); return 0; }});
   await settle();
   const tabs = () => dom.el("threads").children.map(li => li.children[0]);

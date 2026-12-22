@@ -59,7 +59,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #14034: an idle capture skips filtered and over-cap requests, and a `worker_exception` names its class;
 /// #13420: the Architect panel shows a sent message's wait, scrolls to a new reply, keeps its selected thread
 /// and labels an unread one, which panel_link.js stores.
-const EMBEDDED_SIGNATURE: &str = "25763db18646c880c98000d43e2fed0293c5cdb5a7a1976733f5093e358f6c59";
+const EMBEDDED_SIGNATURE: &str = "ca1bcc3a2a261143bf91963d470922bc88f805de7ca21111e51343179200bb2d";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

@@ -24,7 +24,8 @@ const wellFormed = data => !!data && Array.isArray(data.threads) && Array.isArra
 let data = {threads:[], seen:[]}, selected = null, state = "disconnected", busy = false;
 // #13420: `shown` is the thread and messages on screen, `following` whether the reader is at or near the end,
 //   `waits` the elements whose figure advances.
-let shown = "", shownThread = null, following = true, waits = [];
+//   `listTop` the last scroll position the panel knows.
+let shown = "", shownThread = null, following = true, waits = [], listTop = 0;
 
 function node(tag, className, text) {
   const el = document.createElement(tag);
@@ -58,6 +59,7 @@ function renderComposer() {
 }
 function renderStatus() {
   const s = STATES[state] ?? STATES.disconnected;
+  readScroll();
   const box = $("status"), height = $("scroller").clientHeight;
   box.className = "status " + (STATES[state] ? state : "disconnected");
   box.replaceChildren(node("strong", "", s.label), node("span", "", s.detail));
@@ -86,6 +88,7 @@ function renderMessages(thread) {
   const messages = thread?.messages ?? [], next = JSON.stringify([selected, messages]);
   if (next === shown) return;
   shown = next;
+  readScroll();
   waits = [];
   $("messages").replaceChildren(...messages.map(messageItem));
   if (shownThread !== selected) {
@@ -96,7 +99,26 @@ function renderMessages(thread) {
   follow();
 }
 function follow() {
-  if (following) $("messages").lastElementChild?.scrollIntoView({block:"nearest"});
+  if (!following) return;
+  $("messages").lastElementChild?.scrollIntoView({block:"nearest"});
+  listTop = $("scroller").scrollTop;
+  setFollowing();
+}
+// Why: only the reader may end `following`. A scroll event arrives a frame late, after the list may have shrunk, and
+//   Chromium also moves the list to hold its place when a new width rewraps the text (#13420).
+// What: a position the panel already knows is its own scroll, not the reader's. The browser holds the place only of
+//   a reader who is not following. Read before each change too, so a scroll whose event is still due counts.
+// Test: `a reader who has not scrolled keeps following when the list changes size`, `a scroll up beside a new reply
+//   is the reader's`.
+function readScroll() {
+  if ($("scroller").scrollTop === listTop) return;
+  listTop = $("scroller").scrollTop;
+  setFollowing();
+}
+function setFollowing() {
+  const {scrollHeight, scrollTop, clientHeight, style} = $("scroller");
+  following = scrollHeight - scrollTop - clientHeight <= NEAR_END_PX;
+  style.overflowAnchor = following ? "none" : "auto";
 }
 // Tells the worker the open thread's unread reply is on screen; a hidden panel has shown it to nobody.
 function markRead() {
@@ -138,11 +160,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
   render();
 });
 document.addEventListener("visibilitychange", markRead);
-// Only a scroll changes `following`: a resize that hides the end leaves the reader following it.
-$("scroller").addEventListener("scroll", () => {
-  const {scrollHeight, scrollTop, clientHeight} = $("scroller");
-  following = scrollHeight - scrollTop - clientHeight <= NEAR_END_PX;
-});
+$("scroller").addEventListener("scroll", readScroll);
+// A list that grew has clamped its position; read it before a second change, which can precede the scroll event.
+new ResizeObserver(readScroll).observe($("scroller"));
 async function poll() {
   try {
     const reply = await chrome.runtime.sendMessage({type:"panel_status"});

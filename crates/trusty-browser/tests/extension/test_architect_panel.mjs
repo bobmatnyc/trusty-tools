@@ -28,7 +28,9 @@ const VIEW = `() => {
     threads:[...document.querySelectorAll(".thread")].map(b => b.textContent),
     selected:document.querySelector(".thread.selected")?.textContent};
 }`;
-const SCROLL = `async top => { document.querySelector("main").scrollTop = top; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); }`;
+// Long enough for a pending scroll event and a size change to reach the page.
+const FRAMES = `() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`;
+const SCROLL = `async top => { document.querySelector("main").scrollTop = top; await (${FRAMES})(); }`;
 const CLICK = `title => [...document.querySelectorAll(".thread")].find(b => b.textContent.startsWith(title)).click()`;
 async function until(page, what, ok) {
   let view;
@@ -94,6 +96,60 @@ test("opening a thread shows its latest message and follows it", {timeout:90000}
     await page.run(CLICK, "Thread 1");
     await shows(page, "after a resize");
     assert.equal((await page.run(VIEW)).endShown, true);
+  }));
+
+test("a reader who has not scrolled keeps following when the list changes size", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    await run(SEED, 20);
+    const page = await openPage("architect_panel.html", 360, 700);
+    await until(page, "opening did not show the latest message", v => v.endShown);
+    const replied = async reply_id => { await run(PUSH, {thread:"t-1", reply_id}); return shows(page, reply_id); };
+    // Opening scrolls the list; it shrinks in the same task, so the scroll event finds it already smaller.
+    await page.run(CLICK, "Thread 2");
+    await page.run(FRAMES);
+    await page.run(`async () => { (${CLICK})("Thread 1"); document.getElementById("text").rows = 12; await (${FRAMES})(); }`);
+    assert.equal((await replied("after a late scroll event")).endShown, true, "a late scroll event");
+    // A narrower panel rewraps the messages, and Chromium moves the list to keep the text in place.
+    await page.run(`async () => { document.body.style.width = "120px"; await (${FRAMES})(); }`);
+    assert.equal((await replied("after a narrower panel")).endShown, true, "a narrower panel");
+    // The list grows, which clamps its position, and shrinks again before the scroll event of the clamp arrives.
+    await page.run(`async () => {
+      const text = document.getElementById("text"), laidOut = () => new Promise(done => {
+        const seen = new ResizeObserver(() => { seen.disconnect(); done(); });
+        seen.observe(document.querySelector("main"));
+      });
+      text.hidden = true;
+      await laidOut();
+      text.hidden = false;
+      await (${FRAMES})();
+    }`);
+    assert.equal((await replied("after a clamp")).endShown, true, "grown, then shrunk");
+    // The same changes do not make a reader who scrolled up follow.
+    await page.run(SCROLL, 200);
+    await page.run(`async () => { document.getElementById("text").rows = 3; await (${FRAMES})(); }`);
+    const reading = await replied("while reading");
+    assert.deepEqual([reading.top, reading.endShown], [200, false]);
+  }));
+
+test("a scroll up beside a new reply is the reader's", {timeout:90000}, t =>
+  withChromium(t, UNUSED, async ({run, openPage}) => {
+    await run(SEED, 20);
+    const page = await openPage("architect_panel.html", 360, 700);
+    await until(page, "opening did not show the latest message", v => v.endShown);
+    // The reply is rendered in the same task as the scroll, so no scroll event separates them.
+    const beside = order => page.run(`async before => {
+      const main = document.querySelector("main");
+      const reply = () => { data.threads[0].messages.push({key:"k" + before, role:"architect", text:"beside", task_id:"pn-T01@1"}); render(); };
+      if (before) { main.scrollTop = 200; reply(); } else { reply(); main.scrollTop = 200; }
+      await (${FRAMES})();
+    }`, order);
+    for (const before of [true, false]) {
+      await page.run(SCROLL, 100000);
+      await beside(before);
+      await run(PUSH, {thread:"t-1", reply_id:"next " + before});
+      const view = await shows(page, "next " + before);
+      assert.deepEqual([view.top, view.endShown], [200, false], before ? "scrolled, then a reply" : "a reply, then scrolled");
+    }
   }));
 
 test("selection and unread marks survive a real reload beside concurrent replies", {timeout:90000}, t =>
