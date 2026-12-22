@@ -12,7 +12,9 @@
 //! build is the running one. Nothing is written in either case. Every other
 //! member, every other refusal and every other installed build keeps its
 //! existing path, so the guard still refuses everything else.
-//! Test: `install_self_tests` (sibling file).
+//! Test: `an_rc_installer_keeps_itself_over_an_older_stable_release`,
+//! `a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`,
+//! `settle_keeps_every_other_refusal` (sibling `install_self_tests.rs`).
 
 use crate::download::version_guard::{DowngradeRefusal, InstalledBuild};
 
@@ -72,7 +74,7 @@ impl SelfPin {
     /// read, so a newer stable release cannot replace the pinned installer.
     /// What: `Some` iff `crate_name` is trusty-installer, the destination holds
     /// the running version, and the pin names that same version.
-    /// Test: `install_self_tests::a_pinned_install_keeps_the_running_installer_without_a_fetch`,
+    /// Test: `install_self_tests::a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`,
     /// `install_self_tests::keep_pinned_needs_the_installer_its_version_and_a_matching_pin`.
     pub(super) fn keep_pinned(
         &self,

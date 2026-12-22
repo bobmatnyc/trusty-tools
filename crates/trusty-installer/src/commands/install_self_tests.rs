@@ -86,15 +86,48 @@ async fn an_rc_installer_keeps_itself_over_an_older_stable_release() {
     assert_kept(result, RC);
 }
 
+/// The newer stable release a pin must not move to.
+const NEWER_STABLE: &str = "0.19.0";
+
+/// A loopback release list publishing `NEWER_STABLE` with a valid archive.
+///
+/// Why: unpinned, this release installs over the rc, so the file changes;
+/// only the pinned keep leaves it in place. No request reaches crates.io.
+async fn release_list_with_newer_stable() -> String {
+    use crate::download::{
+        glibc, release,
+        test_fixture::{fake_tarball, sha256_hex},
+    };
+    let target = crate::download::platform::current_target().expect("a Tier-1 host");
+    let suffix = glibc::select_asset_suffix(SELF_CRATE, target, glibc::host_glibc_version()).suffix;
+    let archive = release::asset_filename(SELF_CRATE, NEWER_STABLE, &suffix);
+    let tarball = fake_tarball(SELF_CRATE, &format!("{SELF_CRATE} {NEWER_STABLE}"));
+    let digest = sha256_hex(&tarball);
+    let body = format!(r#"[{{"tag_name":"{SELF_CRATE}-v{NEWER_STABLE}","prerelease":false}}]"#);
+    let key = format!("/dl/{SELF_CRATE}-v{NEWER_STABLE}/{archive}");
+    let routes: Routes = [
+        ("/releases".to_owned(), (200, body.into_bytes())),
+        (
+            format!("{key}.sha256"),
+            (200, format!("{digest}  {archive}\n").into_bytes()),
+        ),
+        (key, (200, tarball)),
+    ]
+    .into_iter()
+    .collect();
+    serve_fixture(routes).await
+}
+
 /// Why: #14016 — with a pin, a stable release newer than it must not replace
-/// the pinned installer either, so the pinned path decides before any fetch.
-/// What: the release list answers 404; a pinned run still keeps the rc, which
-/// proves no release was read.
+/// the pinned installer, so the pinned path decides before any fetch.
+/// What: the release list publishes `NEWER_STABLE` with a valid archive; a
+/// pinned run keeps the rc and leaves the file as it was. Without the pinned
+/// keep, the run installs `NEWER_STABLE` over it and `install_over` fails.
 /// Test: This is the test.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_pinned_install_keeps_the_running_installer_without_a_fetch() {
-    let base = serve_fixture(Routes::new()).await;
+async fn a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release() {
+    let base = release_list_with_newer_stable().await;
     let pin = SelfPin::new(RC, Some(&format!("trusty-installer-v{RC}")));
     let result = install_over(&base, RC, &pin).await;
     assert_kept(result, RC);

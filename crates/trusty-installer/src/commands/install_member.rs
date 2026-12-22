@@ -241,7 +241,7 @@ pub(super) struct MemberPlace<'a> {
 /// What: see [`install_one`]; `self_pin` keeps the running installer before
 /// any fetch when pinned, and settles a refusal to replace it.
 /// Test: `install_self_tests::an_rc_installer_keeps_itself_over_an_older_stable_release`,
-/// `install_self_tests::a_pinned_install_keeps_the_running_installer_without_a_fetch`.
+/// `install_self_tests::a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`.
 pub(super) async fn install_one_in(
     m: &StableMember,
     place: &MemberPlace<'_>,
