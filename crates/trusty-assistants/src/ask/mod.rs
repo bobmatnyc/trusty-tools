@@ -713,6 +713,16 @@ impl AskEngine {
         let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
         let llm = self.llm_for(&limits)?;
+        // One ledger per assistant. A window key is the chat UI's thread ID.
+        let thread = match &self.thread {
+            Some(t) => threads::thread_id(t.origin, &t.key),
+            None => self
+                .thread_key
+                .clone()
+                .unwrap_or_else(|| self.file_session()),
+        };
+        let llm =
+            request_usage::metered(llm, self.home.stores_dir().join("ask-usage.jsonl"), thread);
         // #12453 M48: each model request marks request_sent, first_byte, first_token.
         let llm = ask_timing::wrap(llm, Arc::clone(clock));
         let loop_config = AgentLoopConfig {
