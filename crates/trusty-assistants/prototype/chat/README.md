@@ -210,13 +210,19 @@ scripts/deploy-ta-chat.sh --git-rev <full 40-hex sha>              # copy, write
 scripts/deploy-ta-chat.sh --git-rev <full 40-hex sha> --dry-run    # print the plan only
 ```
 
-It copies that commit's folder (`git archive`, never the working tree) with
-`rsync -a --delete`, leaving out the `test_*.py` files and keeping the
-server's `.run/` state, `__pycache__/` and `*.bak-*` backups in place. Then it
-writes the sha to `SOURCE_SHA` and runs `launchctl kickstart -k` on the agent;
-`--no-restart` skips the restart. The fonts and design-system folders (see
-"Design system") are not copied by it. Self-test:
-`scripts/deploy-ta-chat_selftest.sh`.
+It copies that commit's folder, and each repo tree the page's design assets
+come from (`design_assets.served_trees()`: the design-system and fonts
+folders, see "Design system"; #13227), from the same commit (`git archive`,
+never the working tree) with `rsync -a --delete`, leaving out the `test_*.py`
+files and keeping the server's `.run/` state, `__pycache__/` and `*.bak-*`
+backups in place. Only then does it write the sha to `SOURCE_SHA`, so the sha
+names every tree under `src-root/` that the server reads, and run
+`launchctl kickstart -k` on the agent; `--no-restart` skips the restart.
+A rollback to a commit from before #13227 is refused, because its
+`design_assets.py` names no served trees; to deploy one anyway, run that
+commit's own script, which copies its chat folder only:
+`git show <sha>:scripts/deploy-ta-chat.sh > /tmp/deploy-old.sh && bash /tmp/deploy-old.sh --git-rev <sha> --repo .`.
+Self-test: `scripts/deploy-ta-chat_selftest.sh`.
 
 ### New build bar (#12453)
 
