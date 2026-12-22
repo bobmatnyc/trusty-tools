@@ -490,18 +490,42 @@ fn the_accepted_rows_of_the_base_table_are_counted_13941() {
 const BASE_ALLOW_ROWS: usize = 423;
 
 /// #13941: the fixed `{T}` for the count of `seed-043-critic-3f`
-/// (`path=({T}/e $path); ...`). The guard reads `(` after `name=` as a
-/// zsh glob-qualifier list, and refuses it only when the text inside holds
-/// an `e` followed by a delimiter. The macOS root `/private/var/...` holds
-/// `private/` and so refused the row; a Linux root did not. This root holds
-/// no `e` before a delimiter, so seed-043 is ACCEPTED on every host. That
-/// `(` gap is tracked in #13992, the follow-up to #13941.
+/// (`path=({T}/e $path); ...`), so the count reads no host path. #13992:
+/// the `(` of that array assignment opens no qualifier list, so the row is
+/// accepted whatever the root
+/// (`seed_043_is_accepted_whatever_the_scratch_root_13992`).
 const COUNT_SCRATCH_ROOT: &str = "/fx/scratch-tmp";
 
 /// #13941: the base `ALLOW` rows the guard accepts on this branch, with
 /// [`COUNT_SCRATCH_ROOT`]. The macOS-measured 287 counted seed-043 as refused;
 /// accepting it makes 288 (423 base rows, 135 refused).
 const ACCEPTED_ROWS: usize = 288;
+
+/// #13992: `seed-043-critic-3f` (`path=({T}/e $path); ...`) gets the base
+/// `ALLOW` whatever the scratch root: the fixture's own, a macOS-shaped
+/// `/private/var/...` root (its `e/` once read as qualifier code), a Linux
+/// `/tmp` root, and [`COUNT_SCRATCH_ROOT`].
+#[test]
+fn seed_043_is_accepted_whatever_the_scratch_root_13992() {
+    let table = table();
+    let (row, base_denies) = table
+        .iter()
+        .find(|(row, _)| row.id == "seed-043-critic-3f")
+        .expect("seed-043-critic-3f is in the base table");
+    assert!(!*base_denies, "base allows seed-043-critic-3f");
+    let layout = layout();
+    for scratch in [
+        None,
+        Some("/private/var/folders/xx/T/scratch-tmp"),
+        Some("/tmp/scratch-tmp"),
+        Some(COUNT_SCRATCH_ROOT),
+    ] {
+        assert!(
+            !layout.denies_with_scratch(row, scratch),
+            "seed-043-critic-3f refused with scratch root {scratch:?}"
+        );
+    }
+}
 
 /// The host `/tmp` paths `template` names: a `/tmp/` or `/private/tmp/`
 /// prefix, or a `cd`, `pushd` or assignment of bare `/tmp`.
