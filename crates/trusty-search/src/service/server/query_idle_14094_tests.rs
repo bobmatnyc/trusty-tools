@@ -242,31 +242,133 @@ async fn a_running_reindex_blocks_query_idle_eviction() {
     clear_env();
 }
 
-/// A warm-all pin (the operator's durable hold) keeps an idle index resident,
-/// and a live query stamp resets the clock where the persisted one is stale.
+/// A live query stamp resets the clock where the persisted one is stale.
 #[tokio::test]
 #[serial_test::serial]
-async fn a_warm_pin_and_a_live_query_keep_an_index_resident() {
+async fn a_live_query_keeps_an_index_resident() {
     clear_env();
-    let entries = vec![
-        entry("warm", Some(QUERIED_AT), None),
-        entry("live", Some(QUERIED_AT), None),
-    ];
+    let entries = vec![entry("live", Some(QUERIED_AT), None)];
     let _tmp = isolate(&entries);
     let state = state_with(&entries);
-    state
-        .warm
-        .pin_for_test("warm", std::time::Duration::from_secs(3600));
     state
         .query_activity
         .stamp(&IndexId::new("live".to_string()), QUERIED_AT + H12 - 5);
 
     run_idle_budget_tick_at(&state, QUERIED_AT + H12, H12).await;
-    assert!(resident(&state, "warm"), "a warm-all pin is never evicted");
     assert!(
         resident(&state, "live"),
         "a live query 5 s ago resets the clock"
     );
+    clear_env();
+}
+
+/// #14094: a warm-all pin is not durable. It lapses on
+/// query idle like any other pin: kept just before 12 h, evicted at 12 h.
+/// Fails before the fix: `never_evict` answered `warm_pinned`.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_warm_all_pinned_index_is_evicted_after_12h_without_a_query() {
+    clear_env();
+    let entries = vec![entry("warm", Some(QUERIED_AT), None)];
+    let _tmp = isolate(&entries);
+    let state = state_with(&entries);
+    state
+        .warm
+        .pin_for_test("warm", std::time::Duration::from_secs(10 * H12));
+    assert!(state.warm.is_pinned("warm"));
+
+    run_idle_budget_tick_at(&state, QUERIED_AT + H12 - 1, H12).await;
+    assert!(resident(&state, "warm"), "inside the window");
+    run_idle_budget_tick_at(&state, QUERIED_AT + H12, H12).await;
+    assert!(
+        !resident(&state, "warm"),
+        "a warm-all pin lapses on query idle"
+    );
+    clear_env();
+}
+
+/// #14094: a config pin (`resident_pin = true`) is
+/// durable. It is never idle-evicted, and its bytes are charged.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_config_pinned_index_is_never_idle_evicted_but_is_charged() {
+    clear_env();
+    let mut pinned = entry("cfg", Some(QUERIED_AT), None);
+    pinned.resident_pin = true;
+    let entries = vec![pinned, entry("plain", Some(QUERIED_AT), None)];
+    let _tmp = isolate(&entries);
+    let mut state = SearchAppState::new(IndexRegistry::new());
+    state.resident_budget = Arc::new(super::resident_budget::ResidentBudget::new(Some(
+        u64::MAX / 2,
+    )));
+    for e in &entries {
+        state.registry.register(bare_handle(&e.id));
+    }
+    let state = Arc::new(state);
+
+    let outcome = run_idle_budget_tick_at(&state, QUERIED_AT + 10 * H12, H12).await;
+    assert_eq!(outcome.idle_evicted, 1, "only the unpinned index");
+    assert!(resident(&state, "cfg"), "a config pin has no time limit");
+    assert!(!resident(&state, "plain"));
+    assert_eq!(
+        state.resident_budget.charged_bytes("cfg"),
+        Some(super::resident_budget::estimate_resident_bytes(0)),
+        "a config-pinned index still counts against the budget"
+    );
+    clear_env();
+}
+
+/// #14094 review: a typeahead read holds an in-flight guard, so the idle
+/// tick never parks its index mid-read, even far past the query-idle window.
+/// Fails before the fix: typeahead took no guard, `in_flight` stayed false.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_typeahead_read_in_flight_blocks_query_idle_eviction() {
+    clear_env();
+    let entries = vec![entry("ta", Some(QUERIED_AT), None)];
+    let _tmp = isolate(&entries);
+    let state = state_with(&entries);
+    let handle = state
+        .registry
+        .get(&IndexId::new("ta".to_string()))
+        .expect("resident");
+    // Hold the indexer so the typeahead parks mid-read, guard held.
+    let write = handle.indexer.write().await;
+    let s = Arc::clone(&state);
+    let read = tokio::spawn(async move {
+        let params = super::typeahead::TypeaheadParams {
+            q: "fn".to_string(),
+            limit: None,
+            mode: None,
+        };
+        super::typeahead::typeahead_report(&s, "ta", params)
+            .await
+            .is_ok()
+    });
+    for _ in 0..400 {
+        if state.query_activity.in_flight("ta") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(
+        state.query_activity.in_flight("ta"),
+        "a typeahead read holds an in-flight guard"
+    );
+
+    let later = crate::core::project_map::now_unix() + 2 * H12;
+    let tick = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        run_idle_budget_tick_at(&state, later, H12),
+    )
+    .await;
+    assert!(tick.is_ok(), "the tick does not wait on the reader");
+    assert!(
+        resident(&state, "ta"),
+        "never evict under an in-flight typeahead"
+    );
+    drop(write);
+    let _ = read.await;
     clear_env();
 }
 

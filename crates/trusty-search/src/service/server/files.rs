@@ -701,12 +701,15 @@ pub(crate) async fn call_chain_report(
     })?;
 
     let index_id = IndexId::new(id);
+    // #14094 C1: a real read; hold it in flight so no eviction parks it mid-read.
+    let _in_flight = state.query_activity.begin(&index_id);
     let handle = state.registry.get(&index_id).ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
             serde_json::json!({ "error": format!("unknown index: {}", index_id.0) }),
         )
     })?;
+    super::query_stamp::record_query_stamp(state, &index_id).await;
 
     // Issue #313: skip_kg indexes have no symbol graph — return a structured
     // 503 so callers can distinguish "KG disabled" from "no symbols found".

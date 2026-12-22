@@ -204,6 +204,25 @@ pub async fn recover_timed_out_indexes(
                 );
             }
             RecoveryAction::Retry { attempt } => {
+                // #14094 review: a recovery is not a query; it loads only into
+                // free resident budget and never evicts to make room.
+                let admitted = match crate::service::server::admit_cold_load(
+                    state,
+                    &id,
+                    crate::service::server::LoadAdmission::Prewake,
+                )
+                .await
+                {
+                    Ok(admitted) => admitted,
+                    Err(e) => {
+                        tally.still_timing_out += 1;
+                        tracing::info!(
+                            index_id = %id.0,
+                            "timeout-recovery: retry deferred, no resident budget free: {e}"
+                        );
+                        continue;
+                    }
+                };
                 attempts.insert(id.clone(), attempt);
                 let s = Arc::clone(state);
                 let e = Arc::clone(&embedder);
@@ -211,8 +230,29 @@ pub async fn recover_timed_out_indexes(
                     crate::service::lazy_restore::restore_index_on_demand(&s, &e, en).await;
                 })
                 .await;
-                if outcome.is_complete() && state.registry.get(&id).is_some() {
+                let loaded = state.registry.get(&id).filter(|_| outcome.is_complete());
+                if let Some(handle) = loaded {
                     state.cold_store.mark_loaded(&id);
+                    // #14094 review: charge the load; one measured over the
+                    // budget is parked again and counts as not recovered.
+                    if let Err(e) = crate::service::server::settle_loaded(
+                        state,
+                        &id,
+                        &handle,
+                        admitted,
+                        crate::service::server::LoadAdmission::Prewake,
+                    )
+                    .await
+                    {
+                        tally.still_timing_out += 1;
+                        tracing::info!(
+                            index_id = %id.0,
+                            "timeout-recovery: '{}' restored over the resident budget and \
+                             was parked again: {e}",
+                            id.0,
+                        );
+                        continue;
+                    }
                     attempts.remove(&id);
                     tally.recovered += 1;
                     tracing::info!(

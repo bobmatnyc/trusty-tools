@@ -12,7 +12,8 @@
 //! the query-idle window, (3) evicts LRQ indexes while over budget, then
 //! (4) purges the allocator and samples RSS after a settle delay. Eviction is
 //! a cold park ([`evict_index`]); an in-flight query, a running reindex or a
-//! warm-all pin blocks it ([`never_evict`]).
+//! config pin (`resident_pin`) blocks it ([`never_evict`]). A warm-all pin
+//! is not durable and lapses on query idle like any other pin (#14094).
 //! Test: `query_idle_14094_tests`, `resident_budget_14094_tests`.
 
 use std::collections::HashSet;
@@ -20,9 +21,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::query_activity::{idle_since_unix, query_idle_evict_secs, query_idle_expired};
-use super::resident_budget::estimate_resident_bytes;
+use super::resident_budget::{estimate_resident_bytes, BYTES_PER_INDEX};
 use super::state::SearchAppState;
-use crate::core::registry::IndexId;
+use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::persistence::PersistedIndex;
 
 /// Cadence of the idle/budget tick. The query-idle window is hours by default,
@@ -45,6 +46,8 @@ pub(super) enum EvictReason {
     BudgetSweep,
     /// A load needed room under the budget.
     BudgetAdmission,
+    /// A load was measured over the budget and is taken back out.
+    BudgetOvershoot,
 }
 
 impl EvictReason {
@@ -53,25 +56,37 @@ impl EvictReason {
             EvictReason::QueryIdle => "query_idle",
             EvictReason::BudgetSweep => "budget_sweep",
             EvictReason::BudgetAdmission => "budget_admission",
+            EvictReason::BudgetOvershoot => "budget_overshoot",
         }
     }
 }
 
-/// Why `id` must stay resident now, or `None` when it may be evicted.
+/// Why `entry` must stay resident now, or `None` when it may be evicted.
 ///
-/// What: an in-flight query, a `Running` reindex, or a warm-all pin (the
-/// operator's explicit hold, the durable class of #14094 C1). An index whose
-/// unsaved vector writes cannot be persisted is refused later by the park
-/// itself (#6870).
+/// What: a `Running` reindex always blocks. An in-flight query or a config pin
+/// (`resident_pin`, durable class (a) of #14094)
+/// blocks every reason except [`EvictReason::BudgetOvershoot`]: an index a
+/// load just put over the budget comes back out even under its own request,
+/// whose readers finish on the handle they hold. Durable class (b), an index
+/// whose unsaved vectors cannot be persisted, is refused by the park itself
+/// (#6870). A warm-all pin does not block.
 /// Test: `an_in_flight_query_blocks_query_idle_eviction`,
-/// `a_running_reindex_blocks_query_idle_eviction`.
-pub(super) fn never_evict(state: &SearchAppState, id: &IndexId) -> Option<&'static str> {
-    if state.query_activity.in_flight(&id.0) {
-        Some("query_in_flight")
-    } else if super::residency_sweep::reindex_running(state, id) {
+/// `a_running_reindex_blocks_query_idle_eviction`,
+/// `a_config_pinned_index_is_never_idle_evicted_but_is_charged`,
+/// `a_warm_all_pinned_index_is_evicted_after_12h_without_a_query`.
+pub(super) fn never_evict(
+    state: &SearchAppState,
+    entry: &PersistedIndex,
+    reason: EvictReason,
+) -> Option<&'static str> {
+    let id = IndexId::new(entry.id.clone());
+    let overshoot = reason == EvictReason::BudgetOvershoot;
+    if super::residency_sweep::reindex_running(state, &id) {
         Some("reindex_running")
-    } else if state.warm.is_pinned(&id.0) {
-        Some("warm_pinned")
+    } else if !overshoot && state.query_activity.in_flight(&id.0) {
+        Some("query_in_flight")
+    } else if !overshoot && entry.resident_pin {
+        Some("resident_pin")
     } else {
         None
     }
@@ -113,7 +128,7 @@ pub(super) async fn evict_index(
     idle_secs: Option<u64>,
 ) -> bool {
     let id = IndexId::new(entry.id.clone());
-    if let Some(why) = never_evict(state, &id) {
+    if let Some(why) = never_evict(state, &entry, reason) {
         tracing::debug!(
             "evict: '{}' kept resident for {} ({why})",
             id.0,
@@ -121,12 +136,13 @@ pub(super) async fn evict_index(
         );
         return false;
     }
+    let recheck = entry.clone();
     let parked = crate::service::lazy_loader::cold_park_index_inner(
         &id,
         &state.registry,
         &state.cold_store,
         entry,
-        || never_evict(state, &id).is_some(),
+        || never_evict(state, &recheck, reason).is_some(),
         || {},
     )
     .await;
@@ -151,6 +167,33 @@ pub(super) async fn evict_index(
     true
 }
 
+/// [`evict_index`] on its own task, awaited.
+///
+/// Why (#14094 review): an admission eviction ran inside the request future;
+/// a client that dropped the request mid-park could leave the index parked
+/// with its charge held and its watcher running. A spawned task runs to the
+/// end whatever happens to the caller. A task that panics answers `false`.
+pub(super) async fn evict_detached(
+    state: &Arc<SearchAppState>,
+    entry: PersistedIndex,
+    reason: EvictReason,
+    idle_secs: Option<u64>,
+) -> bool {
+    let s = Arc::clone(state);
+    let id = entry.id.clone();
+    match tokio::spawn(async move { evict_index(&s, entry, reason, idle_secs).await }).await {
+        Ok(parked) => parked,
+        Err(e) => {
+            tracing::warn!(
+                index_id = %id,
+                reason = reason.label(),
+                "evict: the eviction task failed ({e}); the index is treated as not evicted"
+            );
+            false
+        }
+    }
+}
+
 /// Resident registered entries, LRQ first (never-queried first of all).
 pub(super) fn resident_entries_lrq(state: &SearchAppState) -> Vec<PersistedIndex> {
     let resident: HashSet<String> = state.registry.list().into_iter().map(|id| id.0).collect();
@@ -169,28 +212,84 @@ pub(super) fn resident_entries_lrq(state: &SearchAppState) -> Vec<PersistedIndex
     entries
 }
 
-/// Charge every resident index at its hydrated ceiling; drop gone ids.
+/// The durable chunk count of a loaded index, without waiting on its lock.
 ///
-/// What: reads the durable chunk count under a non-blocking indexer read; a
-/// contended lock keeps the previous charge for one tick.
-pub(super) fn refresh_charges(state: &SearchAppState) {
+/// What: `None` when the indexer is write-locked or its corpus failed to open.
+pub(super) fn measured_chunks(handle: &IndexHandle) -> Option<u64> {
+    let indexer = handle.indexer.try_read().ok()?;
+    super::vector_health::corpus_chunk_count(&indexer).map(|c| c as u64)
+}
+
+/// Drop the charge of every id no longer resident (#14094 review).
+///
+/// Why: the cap sweep (#2161/#10533), a project park and a delete unload an
+/// index without [`evict_index`]; a charge left behind reads as a false
+/// `budget_full` and drives phantom evictions.
+pub(super) fn drop_stale_charges(state: &SearchAppState) {
     let resident: HashSet<String> = state.registry.list().into_iter().map(|id| id.0).collect();
-    for id in &resident {
-        let Some(handle) = state.registry.get(&IndexId::new(id.clone())) else {
-            continue;
-        };
-        let Ok(indexer) = handle.indexer.try_read() else {
-            continue;
-        };
-        if let Some(chunks) = super::vector_health::corpus_chunk_count(&indexer) {
-            state
-                .resident_budget
-                .charge(id, estimate_resident_bytes(chunks as u64));
-        }
-    }
     state
         .resident_budget
         .retain_charged(|id| resident.contains(id));
+}
+
+/// Charge every resident index at its hydrated ceiling; drop gone ids.
+///
+/// What: the formula over the durable chunk count, read under a non-blocking
+/// indexer read. A busy indexer keeps its charge; one with no charge yet gets
+/// the estimate (the last known charge, else its persisted `resident_chunks`,
+/// else [`BYTES_PER_INDEX`]) rather than none. A measured count that differs
+/// from `entries`' `resident_chunks` is persisted.
+/// Test: `a_warm_booted_set_over_budget_then_a_cold_load_never_overshoots`.
+pub(super) async fn refresh_charges(state: &SearchAppState, entries: &[PersistedIndex]) {
+    drop_stale_charges(state);
+    let budget = &state.resident_budget;
+    let mut changed = Vec::new();
+    for id in state.registry.list() {
+        let Some(handle) = state.registry.get(&id) else {
+            continue;
+        };
+        let persisted = entries.iter().find(|e| e.id == id.0);
+        match measured_chunks(&handle) {
+            Some(chunks) => {
+                budget.charge(&id.0, estimate_resident_bytes(chunks));
+                if persisted.is_some_and(|e| e.resident_chunks != Some(chunks)) {
+                    changed.push((id.0.clone(), chunks));
+                }
+            }
+            None => {
+                let estimate = budget
+                    .known_bytes(&id.0)
+                    .or_else(|| {
+                        persisted
+                            .and_then(|e| e.resident_chunks)
+                            .map(estimate_resident_bytes)
+                    })
+                    .unwrap_or(BYTES_PER_INDEX);
+                budget.charge_if_absent(&id.0, estimate);
+            }
+        }
+    }
+    persist_resident_chunks(changed).await;
+}
+
+/// Write each `(id, chunks)` into `indexes.toml` `resident_chunks`.
+///
+/// What: one blocking task, awaited; a failed write is logged at debug and
+/// the next tick retries it.
+pub(super) async fn persist_resident_chunks(changed: Vec<(String, u64)>) {
+    if changed.is_empty() {
+        return;
+    }
+    let task = tokio::task::spawn_blocking(move || {
+        for (id, chunks) in changed {
+            if let Err(e) = crate::service::persistence::update_resident_chunks(&id, chunks) {
+                tracing::debug!("idle-budget: could not persist resident_chunks for '{id}': {e}");
+            }
+        }
+    });
+    if let Err(e) = task.await {
+        tracing::debug!("idle-budget: resident_chunks write task failed: {e}");
+    }
 }
 
 /// What one tick did.
@@ -213,9 +312,10 @@ pub(super) async fn run_idle_budget_tick_at(
     idle_window_secs: u64,
 ) -> TickOutcome {
     let mut outcome = TickOutcome::default();
-    refresh_charges(state);
+    let entries = resident_entries_lrq(state);
+    refresh_charges(state, &entries).await;
     let mut remaining = Vec::new();
-    for entry in resident_entries_lrq(state) {
+    for entry in entries {
         let since = idle_since(state, &entry, now_unix);
         if query_idle_expired(since, now_unix, idle_window_secs) {
             let idle = now_unix.saturating_sub(since);
@@ -226,6 +326,8 @@ pub(super) async fn run_idle_budget_tick_at(
         }
         remaining.push(entry);
     }
+    // #14094 review: an index unloaded outside `evict_index` holds no bytes.
+    drop_stale_charges(state);
     for entry in remaining {
         if state.resident_budget.over_by() == 0 {
             break;
@@ -237,12 +339,13 @@ pub(super) async fn run_idle_budget_tick_at(
             outcome.budget_evicted += 1;
         }
     }
+    drop_stale_charges(state);
     outcome.over_budget_bytes = state.resident_budget.over_by();
     if outcome.over_budget_bytes > 0 {
         tracing::warn!(
             over_budget_bytes = outcome.over_budget_bytes,
             "idle-budget: resident indexes exceed the byte budget and nothing more is \
-             evictable now (in-flight queries, reindexes or warm pins)"
+             evictable now (in-flight queries, reindexes or config pins)"
         );
     }
     outcome
@@ -251,12 +354,15 @@ pub(super) async fn run_idle_budget_tick_at(
 /// Spawn the idle/budget ticker; it stops when the state drops.
 ///
 /// What: `TRUSTY_QUERY_IDLE_EVICT_SECS` is re-read each tick; with the window
-/// off and the budget off the tick only refreshes charges.
+/// off and the budget off the tick only refreshes charges. The ledger is
+/// filled once at start (#14094 review), so the indexes warm boot loaded are
+/// charged before the first full tick a minute later.
 /// Test: thin wrapper over [`run_idle_budget_tick_at`].
 pub(super) fn spawn_idle_budget_ticker(state: Arc<SearchAppState>) {
     let weak = Arc::downgrade(&state);
-    drop(state);
     tokio::spawn(async move {
+        refresh_charges(&state, &resident_entries_lrq(&state)).await;
+        drop(state);
         let mut interval = tokio::time::interval(Duration::from_secs(IDLE_BUDGET_SWEEP_SECS));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         interval.tick().await;

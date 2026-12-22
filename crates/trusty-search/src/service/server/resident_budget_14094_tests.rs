@@ -9,7 +9,10 @@ use std::sync::{Arc, Barrier};
 
 use tokio::sync::RwLock as TokioRwLock;
 
-use super::budget_admit::{admit_cold_load, capacity_response, pre_load_estimate, LoadAdmission};
+use super::budget_admit::{
+    admit_cold_load, capacity_response, gate_eager_on_budget, pre_load_estimate, settle_loaded,
+    Admitted, LoadAdmission,
+};
 use super::idle_budget_sweep::run_idle_budget_tick_at;
 use super::resident_budget::{
     estimate_resident_bytes, parse_budget_bytes, CapacityError, Reserve, ResidentBudget,
@@ -349,4 +352,190 @@ async fn health_reports_the_resident_budget_totals() {
     assert_eq!(resp["resident_budget"]["budget_bytes"], 100 * MIB);
     assert_eq!(resp["resident_budget"]["charged_bytes"], 7);
     assert_eq!(resp["resident_budget"]["reserved_bytes"], 0);
+}
+
+fn admitted(res: Result<Option<Admitted>, CapacityError>) -> Admitted {
+    match res {
+        Ok(Some(a)) => a,
+        Ok(None) => panic!("expected a reservation, got a shared load"),
+        Err(e) => panic!("expected admission, got {e:?}"),
+    }
+}
+
+/// The bytes resident indexes really hold (the formula over each resident
+/// bare handle) plus every reservation: what "no overshoot" bounds.
+fn real_resident_bytes(state: &SearchAppState) -> u64 {
+    let resident = state.registry.list().len() as u64;
+    resident * estimate_resident_bytes(0) + state.resident_budget.totals().reserved_bytes
+}
+
+/// #14094 review: warm boot loads with no admission, so the ledger starts
+/// empty. A cold load then must still see the warm-booted bytes and evict to
+/// fit. Fails before the fix: the empty ledger admitted the load with no
+/// eviction, leaving 228 MiB resident against a 200 MiB budget.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_warm_booted_set_over_budget_then_a_cold_load_never_overshoots() {
+    clear_env();
+    let entries = [
+        entry("w1", Some(10)),
+        entry("w2", Some(20)),
+        entry("cold", None),
+    ];
+    let _tmp = isolate(&entries);
+    let state = state_with(Some(200 * MIB), &["w1", "w2"]);
+    assert_eq!(state.resident_budget.totals().charged_bytes, 0, "uncharged");
+    seed_known(&state.resident_budget, "cold", 100 * MIB);
+
+    let claim = admitted(admit_cold_load(&state, &id("cold"), LoadAdmission::Request).await);
+    assert!(
+        real_resident_bytes(&state) <= 200 * MIB,
+        "no overshoot: {} bytes",
+        real_resident_bytes(&state)
+    );
+    assert!(state.registry.get(&id("w1")).is_none(), "LRQ evicted");
+    assert!(state.registry.get(&id("w2")).is_some());
+    drop(claim);
+    clear_env();
+}
+
+/// #14094 review: after a restart the admission estimate comes from the
+/// persisted chunk count, the same formula the charge uses. Fails before the
+/// fix: the estimate was the on-disk size (absent here) plus 64 MiB.
+#[tokio::test]
+async fn pre_load_estimate_uses_the_persisted_chunk_count() {
+    let state = state_with(Some(u64::MAX), &[]);
+    let mut big = entry("big", None);
+    big.resident_chunks = Some(20_000);
+    let _cold = state.cold_store.register_cold_entries(vec![big]);
+    assert_eq!(
+        pre_load_estimate(&state, &id("big")).await,
+        estimate_resident_bytes(20_000)
+    );
+}
+
+/// The tick persists each resident index's measured chunk count, so the
+/// next process estimates with the formula.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_tick_persists_the_measured_chunk_count() {
+    clear_env();
+    let _tmp = isolate(&[entry("r", Some(1))]);
+    let state = state_with(Some(u64::MAX), &["r"]);
+    run_idle_budget_tick_at(&state, NOW, NO_IDLE).await;
+    let entries = crate::service::persistence::load_index_registry().expect("registry");
+    assert_eq!(entries[0].resident_chunks, Some(0));
+    clear_env();
+}
+
+/// #14094 review: a restart where the admission estimate (here a 10 MiB
+/// disk-size guess) is below the formula charge (64 MiB) over a 50 MiB
+/// budget. The load is re-measured, unloaded and refused `too_large`; it is
+/// never left resident over the budget. Fails before the fix: the
+/// reservation was committed at the 10 MiB guess and the load answered Ok.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_load_measured_over_the_budget_is_unloaded_and_refused() {
+    clear_env();
+    let _tmp = isolate(&[entry("big", None)]);
+    let state = state_with(Some(50 * MIB), &[]);
+    seed_known(&state.resident_budget, "big", 10 * MIB);
+    let claim = admitted(admit_cold_load(&state, &id("big"), LoadAdmission::Request).await);
+
+    // The load lands: a 64 MiB index registers.
+    state.registry.register(bare_handle("big"));
+    let handle = state.registry.get(&id("big")).expect("loaded");
+    let res = settle_loaded(
+        &state,
+        &id("big"),
+        &handle,
+        Some(claim),
+        LoadAdmission::Request,
+    )
+    .await;
+
+    assert!(
+        matches!(res, Err(CapacityError::TooLarge { .. })),
+        "{res:?}"
+    );
+    assert!(state.registry.get(&id("big")).is_none(), "unloaded");
+    assert_eq!(state.resident_budget.charged_bytes("big"), None);
+    let totals = state.resident_budget.totals();
+    assert_eq!(totals.charged_bytes + totals.reserved_bytes, 0);
+    clear_env();
+}
+
+/// A load measured over the FREE budget: a request evicts LRQ others to
+/// fit; a pre-wake evicts nothing and is unloaded itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_load_measured_over_the_free_budget_evicts_or_is_unloaded() {
+    for mode in [LoadAdmission::Request, LoadAdmission::Prewake] {
+        clear_env();
+        let _tmp = isolate(&[entry("old", Some(10)), entry("new", None)]);
+        let state = state_with(Some(120 * MIB), &["old"]);
+        run_idle_budget_tick_at(&state, NOW, NO_IDLE).await;
+        seed_known(&state.resident_budget, "new", 10 * MIB);
+        let claim = admitted(admit_cold_load(&state, &id("new"), mode).await);
+        state.registry.register(bare_handle("new"));
+        let handle = state.registry.get(&id("new")).expect("loaded");
+
+        let res = settle_loaded(&state, &id("new"), &handle, Some(claim), mode).await;
+        let totals = state.resident_budget.totals();
+        assert!(totals.charged_bytes + totals.reserved_bytes <= 120 * MIB);
+        assert!(real_resident_bytes(&state) <= 120 * MIB, "{mode:?}");
+        match mode {
+            LoadAdmission::Request => {
+                assert!(res.is_ok(), "{res:?}");
+                assert!(state.registry.get(&id("old")).is_none(), "LRQ evicted");
+                assert!(state.registry.get(&id("new")).is_some());
+            }
+            LoadAdmission::Prewake => {
+                assert!(matches!(res, Err(CapacityError::Full { .. })), "{res:?}");
+                assert!(state.registry.get(&id("old")).is_some(), "nothing evicted");
+                assert!(state.registry.get(&id("new")).is_none(), "unloaded");
+            }
+        }
+    }
+    clear_env();
+}
+
+/// #14094 review: warm boot keeps only the eager entries that fit the
+/// budget; the rest go cold and lazy-load through admission.
+#[tokio::test]
+async fn warm_boot_defers_the_eager_entries_over_the_budget() {
+    let state = state_with(Some(150 * MIB), &[]);
+    let eager: Vec<PersistedIndex> = ["a", "b", "c"]
+        .into_iter()
+        .map(|name| {
+            let mut e = entry(name, None);
+            e.resident_chunks = Some(0);
+            e
+        })
+        .collect();
+    let (keep, defer) = gate_eager_on_budget(&state, eager.clone()).await;
+    assert_eq!(keep.len(), 2, "two 64 MiB indexes fit 150 MiB");
+    assert_eq!(defer.len(), 1);
+    assert_eq!(defer[0].id, "c");
+
+    let off = state_with(None, &[]);
+    let (keep, defer) = gate_eager_on_budget(&off, eager).await;
+    assert_eq!((keep.len(), defer.len()), (3, 0), "budget off");
+}
+
+/// Fail-open check: a stale charge from an index unloaded outside the
+/// eviction path is dropped before admission, so it never reads as a full
+/// budget. Fails before the fix: the stale 90 MiB refused the load.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_stale_charge_never_refuses_a_load() {
+    clear_env();
+    let _tmp = isolate(&[entry("gone", None), entry("next", None)]);
+    let state = state_with(Some(100 * MIB), &[]);
+    state.resident_budget.charge("gone", 90 * MIB);
+    seed_known(&state.resident_budget, "next", 64 * MIB);
+    let res = admit_cold_load(&state, &id("next"), LoadAdmission::Prewake).await;
+    assert!(matches!(res, Ok(Some(_))), "stale charge dropped");
+    assert_eq!(state.resident_budget.charged_bytes("gone"), None);
+    clear_env();
 }

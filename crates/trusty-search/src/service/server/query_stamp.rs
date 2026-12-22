@@ -22,7 +22,7 @@ use super::state::SearchAppState;
 /// spawn one write. The write runs on the blocking pool: it takes the
 /// registry `std::sync::Mutex` (#4871) and does synchronous file I/O. A
 /// failed write is logged at debug.
-pub(super) async fn record_query_stamp(state: &SearchAppState, index_id: &IndexId) {
+pub(crate) async fn record_query_stamp(state: &SearchAppState, index_id: &IndexId) {
     let now_unix = crate::core::project_map::now_unix();
     // #14094 C1: the query-idle clock, unthrottled; only real reads reach here.
     state.query_activity.stamp(index_id, now_unix);

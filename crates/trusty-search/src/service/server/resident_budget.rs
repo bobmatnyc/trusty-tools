@@ -18,9 +18,12 @@
 //! Basis: 8.8-8.9 KB/chunk hydrated, measured on the Studio host, plus
 //! ~1.4 KB/chunk of floor ((3.5 GB floor - 24 x 64 MiB redb caches) / 1.44 M
 //! chunks), and the 64 MiB redb page cache per corpus
-//! (`core/corpus/tables.rs` `DEFAULT_REDB_CACHE_MB`). A cold index with no
-//! charge seen in this process is estimated from its on-disk store size
-//! (see `budget_admit::pre_load_estimate`).
+//! (`core/corpus/tables.rs` `DEFAULT_REDB_CACHE_MB`). Admission, the
+//! too-large refusal and the post-load charge all use this one formula; a
+//! cold index's chunk count comes from `indexes.toml` `resident_chunks`
+//! across restarts. Only an index never charged anywhere falls back to its
+//! on-disk store size (see `budget_admit::pre_load_estimate`), and the load
+//! itself is then re-measured with the formula (`budget_admit::settle_loaded`).
 //! Test: `resident_budget_14094_tests`.
 
 use std::collections::HashMap;
@@ -240,11 +243,27 @@ impl ResidentBudget {
         })
     }
 
-    /// Record `bytes` as the charge of resident `id`.
-    pub fn charge(&self, id: &str, bytes: u64) {
+    /// Record `bytes` as the charge of resident `id`; answers whether the
+    /// charge differs from the last one known.
+    pub fn charge(&self, id: &str, bytes: u64) -> bool {
         let mut ledger = self.lock();
         ledger.charged.insert(id.to_string(), bytes);
-        ledger.known.insert(id.to_string(), bytes);
+        ledger.known.insert(id.to_string(), bytes) != Some(bytes)
+    }
+
+    /// Charge `bytes` for resident `id` only when it holds no charge yet.
+    /// Test: `a_warm_booted_set_over_budget_then_a_cold_load_never_overshoots`.
+    pub fn charge_if_absent(&self, id: &str, bytes: u64) {
+        let mut ledger = self.lock();
+        if !ledger.charged.contains_key(id) {
+            ledger.charged.insert(id.to_string(), bytes);
+            ledger.known.entry(id.to_string()).or_insert(bytes);
+        }
+    }
+
+    /// Remember `bytes` as the estimate for `id` without charging it.
+    pub fn note_known(&self, id: &str, bytes: u64) {
+        self.lock().known.insert(id.to_string(), bytes);
     }
 
     /// Drop the charge of an evicted `id`; answers the bytes released. The
