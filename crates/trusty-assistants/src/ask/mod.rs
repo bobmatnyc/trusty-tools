@@ -81,6 +81,8 @@ pub mod archive_eligibility;
 pub mod artifact_claims;
 // #12453 M48: timing spans for cold-start measurement.
 pub mod ask_timing;
+// #13773: deterministic free slots with buffers; reads only.
+pub mod availability;
 pub mod bound_account;
 pub mod calendar;
 // #12831: a cited file that does not exist is not presented as a source.
