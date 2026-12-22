@@ -22,6 +22,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_names, unbound, without_turn_lines};
 use crate::ask::about_me::{AboutTurn, is_read_class};
+use crate::ask::agenda_tool::AGENDA_TOOL_NAME;
 use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
@@ -57,6 +58,8 @@ pub(super) const UNGRANTED: &[&str] = &[
     // #12832 crit 7: the saved-file read, offered beside `save_markdown`.
     "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
+    // #13783: read class, registered with no grant.
+    AGENDA_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: the read-only native task lists.
     TASK_LISTS_TOOL_NAME,
@@ -87,6 +90,8 @@ pub(super) const READS: &[&str] = &[
     AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
+    // #13783: read class, registered with no grant.
+    AGENDA_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: read class, so an event turn keeps it.
     TASK_LISTS_TOOL_NAME,

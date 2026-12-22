@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::agenda_tool::AGENDA_TOOL_NAME;
 use super::archive_eligibility::MAIL_LABEL_TOOLS;
 use super::availability_tool::AVAILABILITY_TOOL_NAME;
 use super::calendar::CALENDAR_TOOL_NAME;
@@ -488,6 +489,8 @@ fn listed_class(name: &str) -> Option<&'static str> {
         | CONFLICTS_TOOL_NAME
         // #13773: free slots, read-only.
         | AVAILABILITY_TOOL_NAME
+        // #13783: the joined agenda, read-only.
+        | AGENDA_TOOL_NAME
         | MEMORY_LIST_TOOL_NAME
         // #13437: the native task lists, read-only.
         | TASK_LISTS_TOOL_NAME => Some("read"),
