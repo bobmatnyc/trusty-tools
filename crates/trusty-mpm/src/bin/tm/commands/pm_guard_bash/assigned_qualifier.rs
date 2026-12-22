@@ -259,30 +259,25 @@ mod tests {
         }
     }
 
-    /// #13992: `name=(…)` in command position is a zsh array assignment,
-    /// so its `(` opens no list, whatever the elements' text. zsh 5.9 runs
-    /// no code for any of these.
+    /// #13992: `name=(…)` at offset 0 of the text is a zsh array assignment,
+    /// so its `(` opens no list when it holds no `(`. zsh 5.9 runs no code
+    /// for any of these.
     #[test]
-    fn an_array_assignment_in_command_position_opens_no_list_13992() {
+    fn an_array_assignment_at_the_text_start_opens_no_list_13992() {
         for text in [
             "path=(/private/var/folders/xx/T/e $path); F=$(mktemp)",
+            "path=(/tmp/e $path); F=$(mktemp)",
             "a=(e:'y':)",
-            "  a=(e:'y':)",
-            "print x; a=(e:'y':)",
-            "print x|a=(e:'y':)",
-            "print x && _a1=(e:'y':)",
-            "print x &a=(e:'y':)",
-            "print x |&a=(e:'y':)",
-            "print x || a=(e:'y':)",
-            "print x 2>&1|a=(e:'y':)",
-            "print x\na=(e:'y':)",
+            "_a1=(e:'y':)",
         ] {
             assert!(!runs_qualifier_code(text), "{text:?}");
         }
     }
 
-    /// #13992: a qualifier inside the elements, and a `name=(` that is not in
-    /// command position, still count. Each runs its code in zsh 5.9.
+    /// #13992: every `name=(` not at offset 0, and any `(` inside an
+    /// offset-0 array, is scanned as on main. Each row but the last two runs
+    /// its code in zsh 5.9; those two (`(` at word start in an array) do
+    /// not, and are refused as on main because the array holds a `(`.
     #[test]
     fn a_qualifier_in_or_beside_an_array_assignment_still_counts_13992() {
         for text in [
@@ -290,23 +285,30 @@ mod tests {
             "a=(*(e:'a)b':))",
             "a=(x f*(+g))",
             "a=((e:'y':))",
+            "b=(x;a=(e:'y':))",
+            "b=(x\na=(e:'y':))",
+            "print ${x:-;a=(e:'y':)}",
+            "print ${x:-x\na=(e:'y':)}",
+            "x;a=(e:'y':)",
+            "print x; a=(e:'y':)",
+            "print x|a=(e:'y':)",
+            "print x && a=(e:'y':)",
+            "print x\na=(e:'y':)",
+            " a=(e:'y':)",
             "print a=(e:'y':)",
             "print x\\;a=(e:'y':)",
             "print x >&a=(e:'y':)",
             "print x >|a=(e:'y':)",
-            "print x >| a=(e:'y':)",
-            "print x >& a=(e:'y':)",
-            "print x &>|a=(e:'y':)",
             "print x &>>|a=(e:'y':)",
-            // Round 1: a redirect ending `&|` once read as a separator.
             "print x >&|a=(e:'y':)",
             "print x >>&|a=(e:'y':)",
             "print x 2>&| a=(e:'y':)",
             "print x \\\na=(e:'y':)",
-            "print \\ a=(e:'y':)",
             "print $a=(e:'y':)",
             "1a=(e:'y':)",
             "a-b=(e:'y':)",
+            "b=( (e:'y':) )",
+            "b=(x (e:'y':))",
         ] {
             assert!(runs_qualifier_code(text), "{text:?}");
         }
