@@ -9,6 +9,7 @@
 use trusty_code::mcp::McpToolSet;
 
 use super::{instance, owner_turn, tool_names, unbound};
+use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::mail::SEND_EMAIL_TOOL_NAME;
@@ -64,6 +65,8 @@ async fn an_instance_with_no_grant_gets_no_own_write_tool() {
         assert!(!has(&names, TASKS_TOOL_NAME), "{tail:?}: {names:?}");
         assert!(!has(&names, CALENDAR_TOOL_NAME), "{tail:?}: {names:?}");
         assert!(has(&names, CONFLICTS_TOOL_NAME), "{tail:?}: {names:?}");
+        // #13773: availability reads need no calendar write grant.
+        assert!(has(&names, AVAILABILITY_TOOL_NAME), "{tail:?}: {names:?}");
     }
 }
 
@@ -207,4 +210,49 @@ async fn workspace_edit_stays_unregistered_with_every_grant() {
     for tool in WORKSPACE_EDIT_TOOLS {
         assert!(!has(&names, tool), "{tool} is registered: {names:?}");
     }
+}
+
+/// #13773: registering the free-slot read leaves the write-tool set as it
+/// was, ungranted and fully granted, and the tool itself is a read.
+#[tokio::test]
+async fn the_availability_read_leaves_the_write_tool_set_unchanged() {
+    use crate::ask::about_me::{is_acting_class, is_read_class};
+    use crate::ask::invite::COPY_TOOL_NAME;
+    use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
+    use crate::ask::{PROPOSE_HANDOFF_TOOL_NAME, SAVE_MARKDOWN_TOOL_NAME};
+    let ungranted = [
+        COPY_TOOL_NAME,
+        MEMORY_FORGET_TOOL_NAME,
+        MEMORY_REMEMBER_TOOL_NAME,
+        PROPOSE_HANDOFF_TOOL_NAME,
+        SAVE_MARKDOWN_TOOL_NAME,
+    ];
+    let granted = [CALENDAR_TOOL_NAME, TASKS_TOOL_NAME, SEND_EMAIL_TOOL_NAME];
+    for grants in [None, Some(&granted)] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        if grants.is_some() {
+            grant(
+                &home,
+                "[grants]\nown_tasks = \"free\"\nown_calendar = \"free\"\nsend_email = \"approve\"",
+            );
+        }
+        let names = registered(&home);
+        assert!(has(&names, AVAILABILITY_TOOL_NAME), "{names:?}");
+        let mut acting: Vec<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|n| is_acting_class(n))
+            .collect();
+        acting.sort();
+        let mut want: Vec<&str> = ungranted
+            .iter()
+            .chain(grants.into_iter().flatten())
+            .copied()
+            .collect();
+        want.sort();
+        assert_eq!(acting, want);
+    }
+    assert!(is_read_class(AVAILABILITY_TOOL_NAME));
+    assert!(!is_acting_class(AVAILABILITY_TOOL_NAME));
 }

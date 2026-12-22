@@ -11,6 +11,7 @@ use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
+use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
 use crate::ask::memory_write::MEMORY_WRITE_TOOLS;
@@ -186,6 +187,8 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
 const ASK_NATIVE_TOOLS: &[&str] = &[
     // #12945: the read-only `about_me`, registered inside the gate.
     ABOUT_ME_TOOL_NAME,
+    // #13773: the free-slot read, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,

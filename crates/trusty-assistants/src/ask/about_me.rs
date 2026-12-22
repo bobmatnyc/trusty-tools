@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::archive_eligibility::MAIL_LABEL_TOOLS;
+use super::availability_tool::AVAILABILITY_TOOL_NAME;
 use super::calendar::CALENDAR_TOOL_NAME;
 use super::config::{
     AskKind, AskLimits, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS, DEFAULT_MAX_TURNS,
@@ -485,6 +486,8 @@ fn listed_class(name: &str) -> Option<&'static str> {
         | SERVICE_DIRECTORY_TOOL_NAME
         | OKG_SEARCH_TOOL_NAME
         | CONFLICTS_TOOL_NAME
+        // #13773: free slots, read-only.
+        | AVAILABILITY_TOOL_NAME
         | MEMORY_LIST_TOOL_NAME
         // #13437: the native task lists, read-only.
         | TASK_LISTS_TOOL_NAME => Some("read"),

@@ -83,6 +83,8 @@ pub mod artifact_claims;
 pub mod ask_timing;
 // #13773: deterministic free slots with buffers; reads only.
 pub mod availability;
+// #13773: the free-slot read as a tool, registered with no `[grants]` row.
+pub mod availability_tool;
 pub mod bound_account;
 pub mod calendar;
 // #12831: a cited file that does not exist is not presented as a source.
