@@ -19,7 +19,8 @@
 //! [`build_registry`] registers the loaded set into a scratch registry, keeps
 //! only the allowlisted tools and [`ASK_WRITE_TOOL`], and adds [`OkgSearchTool`],
 //! [`ProposeHandoffTool`], [`SendEmailTool`] and the read-only [`WebSearchTool`] (#12453). No trusty-code coding tool (bash, file edit,
-//! delegate, finish) is ever registered.
+//! delegate, finish) is ever registered. #13994: the read-only
+//! `arrival_time` clock calculation is registered for every turn.
 //! #12453: every gworkspace path of the registry (the wrapped reads, the own
 //! calendar, conflict and task tools, and `send_email`) acts as the account
 //! bound in the home's `config.toml`; `workspace_edit` is not registered (#13317: see below).
@@ -501,6 +502,8 @@ pub(crate) fn build_registry_with(
     // #12453: read-only trusty-websearch; adds Brave when a `brave` key resolves.
     // #12453 F2: unlisted in the class table, so `reads_only` cuts it.
     registry.register(Arc::new(WebSearchTool::live()));
+    // #13994: pure clock arithmetic the model calls instead of doing it; a read.
+    registry.register(Arc::new(super::time_math::tool::ArrivalTimeTool));
     // See #12453: the conflict read; `workspace_edit` only by `register_google_writes`.
     register_conflicts(&mut registry, home);
     // #12974: `meeting_invite_find` and the approval-gated private copy.

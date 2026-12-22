@@ -30,8 +30,8 @@ use super::{
     AskEngine, AskError, AskLimits, AskOutcome, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef,
     ThreadStore, TurnLog, TurnRecord, approval, artifact_claims, cited_sources, coverage_totals,
     live_state, memory_forget, owner_turns, relayed_status, replay_window, reply_drafts,
-    save_markdown, source_labels, source_lookup, step_timing, store_claims, threads, turn_for,
-    writing, writing_flow,
+    save_markdown, source_labels, source_lookup, step_timing, store_claims, threads, time_math,
+    turn_for, writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -263,6 +263,8 @@ impl AskEngine {
                 step_timing::timed("pending_action", pending)
                     .await
                     .map(|answer| {
+                        // #14017: the final pass, so the drafts and thread file are gated.
+                        let answer = self.arrival_final_pass(&answer, &text, &turn.calls);
                         // #13525: the settled answer's drafts, over this turn's sources.
                         let drafts = step_timing::sync("reply_drafts", || {
                             reply_drafts::for_answer(&answer, &turn.calls)
@@ -329,14 +331,31 @@ impl AskEngine {
         });
         let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
         let answer = step_timing::timed("pending_action", pending).await?;
-        Ok((answer, slack))
+        // #14017: last, so the turn log and the drafts see only gated text.
+        Ok((
+            self.arrival_final_pass(&answer, question, &turn.calls),
+            slack,
+        ))
+    }
+
+    /// [`time_math::gate::final_pass`] over `answer` for the turn asking
+    /// `question` with `calls`, as one timed step (#14017).
+    /// Test: `super::tests::time_math_gate::a_thread_ask_gets_the_same_gate`,
+    /// `super::tests::time_math_gate::drafts_are_built_from_the_gated_reply`.
+    fn arrival_final_pass(&self, answer: &str, question: &str, calls: &[ToolCallRecord]) -> String {
+        let time = time_math::TurnTime::of(self.kind, self.origin, question, calls);
+        step_timing::sync("arrival_final_pass", || {
+            time_math::gate::final_pass(answer, &time)
+        })
     }
 
     /// The post-model checks of [`Self::run_turns`] over the model's `content`,
     /// in order; [`AskError::EmptyAnswer`] when nothing is left before the
     /// source-lookup settle. #13419: moved out of `mod.rs` for the SLOC cap,
-    /// unchanged but for each check being a [`step_timing`] step.
-    /// Test: `super::tests::step_timing_tests::a_slow_thread_ask_with_a_save_logs_its_slowest_step_once`.
+    /// unchanged but for each check being a [`step_timing`] step. #14017:
+    /// [`time_math::gate::settle`] runs first, on the raw model text.
+    /// Test: `super::tests::step_timing_tests::a_slow_thread_ask_with_a_save_logs_its_slowest_step_once`,
+    /// `super::tests::time_math_gate::the_opposing_reply_states_no_impossible_time`.
     pub(super) async fn checked_answer(
         &self,
         content: &str,
@@ -345,9 +364,12 @@ impl AskEngine {
         lookup: &source_lookup::Lookup,
         calls: &[ToolCallRecord],
     ) -> Result<String, AskError> {
+        // #14017: an arrival figure comes from the calculation, never the model's text.
+        let time = time_math::TurnTime::of(self.kind, self.origin, question, calls);
+        let content = step_timing::sync("arrival_gate", || time_math::gate::settle(content, &time));
         // #12831: a cited file this ask could not read is not a source.
         let answer = step_timing::sync("cited_sources", || {
-            cited_sources::checked(content, &self.home, question, calls)
+            cited_sources::checked(&content, &self.home, question, calls)
         });
         // #12860: a source label naming no document is credited to the conversation.
         let labels = source_labels::checked(&answer, &self.home, question, window, calls);

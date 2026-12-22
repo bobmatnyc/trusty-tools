@@ -1,0 +1,147 @@
+//! The timing-only reply and the prompt's slot block (#14017).
+//!
+//! Why: #14017 criterion 1 — a request that is only about timing, or only a
+//! timing draft, is answered from the calculation with no model call; a mixed
+//! request reaches the model with slots, never with a computed clock.
+//! What: [`timing_only`] renders the reply when every sentence of the owner's
+//! text is a fact the calculation used, a closed-list arrival question or the
+//! one draft template; anything else is a mixed turn, so no request is
+//! dropped. [`slot_block`] is the system-prompt block naming the slots.
+//! Test: `super::super::tests::time_math` — the timing-only tests there.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use super::super::config::AskKind;
+use super::super::owner_turns::AskOrigin;
+use super::turn::{Basis, CLOCK, TurnTime, draft_sentence};
+use super::{facts, owner_text, sentence_spans, whole_message_fact};
+
+/// The heading of the system-prompt slot block.
+pub(crate) const SLOTS_HEADING: &str = "## Arrival time slots";
+
+/// The closed list of arrival questions a timing-only ask may hold.
+static QUESTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:so |and |ok,? |okay,? )?(?:(?:will|can|do|would|could) i make it(?: on time| in time)?|(?:am|will) i (?:be |going to be |gonna be )?(?:late|on time|early|in time)|(?:will|can|do) i get there(?: on time| in time)?|am i running late|how (?:late|early) (?:will|am) i(?: be)?|when (?:will|do) i (?:arrive|get there)|what(?:'s| is) my eta)$",
+    )
+    .expect("the arrival question pattern compiles")
+});
+
+/// The one draft template: "text|tell|message <who> <what>" or "let <who> know <what>".
+static DRAFT_ASK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:(?:text|tell|message) ((?:the |my )?[a-z]+)|let ((?:the |my )?[a-z]+) know) (?:my eta|when i'll arrive|when i will arrive|i'm late|i am late|i'm running late)$",
+    )
+    .expect("the draft template pattern compiles")
+});
+
+/// A request word that makes a fact sentence part of a mixed turn.
+static REQUEST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(what|who|where|why|which|please|can you|could you|would you|draft|text|tell|send|email|message|remind|know|weather|also|book|call|schedule)\b",
+    )
+    .expect("the request pattern compiles")
+});
+
+/// A travel duration in a fact sentence.
+static DURATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b[0-9]+[ -]*(?:minutes?|mins?|hours?|hrs?)\b")
+        .expect("the duration pattern compiles")
+});
+
+/// The reply to a timing-only ask, or `None` for every other turn.
+///
+/// Why: #14017 criterion 1 — a timing-only request is rendered straight from
+/// the computed result, with no model call.
+/// What: an everyday ask ([`owner_text`]) with a [`facts`] match. A whole
+/// message clock shift or interval ([`whole_message_fact`]) renders its
+/// value. Otherwise each sentence of the owner's text must be a fact
+/// sentence (a clock or a duration, and no [`REQUEST`] word), a [`QUESTION`]
+/// or at most one [`DRAFT_ASK`]; any other sentence is a mixed turn and
+/// gives `None`. An arrival renders [`TurnTime::engine_line`], plus the
+/// draft when the template matched; an unclear fact renders its question.
+/// Test: `super::super::tests::time_math::timing_only_case_a_renders_with_no_model_call`,
+/// `super::super::tests::time_math::timing_only_case_b_renders_with_no_model_call`,
+/// `super::super::tests::time_math::timing_only_draft_request_renders_the_draft_with_no_model_call`,
+/// `super::super::tests::time_math::a_value_question_renders_the_computed_value`,
+/// `super::super::tests::time_math::an_unclear_timing_question_asks_for_facts_with_no_model_call`.
+pub(crate) fn timing_only(
+    kind: AskKind,
+    origin: Option<AskOrigin>,
+    question: &str,
+) -> Option<String> {
+    let owner = owner_text(kind, origin, question)?;
+    let time = TurnTime::of(kind, origin, question, &[]);
+    if whole_message_fact(owner).is_some() {
+        return time.engine_line();
+    }
+    facts(owner)?;
+    let lower = owner.to_lowercase().replace('’', "'");
+    let mut draft_for: Option<String> = None;
+    for span in sentence_spans(&lower) {
+        let sentence = span.trim().trim_end_matches(['.', '?', '!']).trim();
+        if sentence.is_empty() || QUESTION.is_match(sentence) {
+            continue;
+        }
+        if CLOCK.is_match(sentence) || DURATION.is_match(sentence) {
+            if REQUEST.is_match(sentence) {
+                return None;
+            }
+            continue;
+        }
+        let who = DRAFT_ASK
+            .captures(sentence)
+            .and_then(|c| c.get(1).or_else(|| c.get(2)))?;
+        if draft_for.replace(who.as_str().to_string()).is_some() {
+            return None;
+        }
+    }
+    let line = time.engine_line()?;
+    Some(match (time.basis(), draft_for) {
+        (Some(Basis::Arrival(a)), Some(who)) => format!(
+            "{line}\n\nDraft, not sent, for {who}:\n> {}",
+            draft_sentence(a)
+        ),
+        _ => line,
+    })
+}
+
+/// The slot block for an arrival turn the model answers.
+const ARRIVAL_SLOTS: &str = "The engine computed this message's arrival; you do not see the \
+result. Write these slots where the reply needs them, exactly as shown, and the engine fills \
+them:\n- {{ARRIVAL}}: the computed arrival line\n- {{ETA}}: the arrival time; {{MARGIN}}: the \
+margin in words; {{VERDICT}}: late, early or on time\n- {{ARRIVAL_DRAFT}}: the ETA sentence for \
+a message or a draft\n- {{APPOINTMENT}} and {{LEAVE}}: the owner's stated times, in the reply \
+only, never in a draft or a tool argument\nNever write a clock time, a margin or an on-time or \
+late verdict yourself, in the reply or in a tool argument.";
+
+/// The slot block for a clock shift or interval the model answers.
+const VALUE_SLOTS: &str = "The engine computed this message's time result; you do not see it. \
+Write {{ARRIVAL}} where the reply needs it. Never write the result or any clock time yourself.";
+
+/// The system-prompt block naming this turn's slots, or an empty string.
+///
+/// Why: #14017 design 2 — the model never receives a computed clock, so any
+/// clock it writes literally did not come from the calculation.
+/// What: from [`TurnTime::of`] over the owner's text with no calls: an
+/// arrival or a value gets its slot list under [`SLOTS_HEADING`]; an unclear
+/// fact gets the reason and the order to ask for the missing facts; a
+/// words-only turn or a turn with no basis gets nothing. Holds no clock.
+/// Test: `super::super::tests::time_math::the_model_never_sees_a_computed_clock`,
+/// `super::super::tests::time_math::both_roles_render_the_same_line`.
+pub(crate) fn slot_block(kind: AskKind, origin: Option<AskOrigin>, question: &str) -> String {
+    let time = TurnTime::of(kind, origin, question, &[]);
+    let body = match time.basis() {
+        Some(Basis::Arrival(_)) => ARRIVAL_SLOTS.to_string(),
+        Some(Basis::Value(_)) => VALUE_SLOTS.to_string(),
+        Some(Basis::Unclear(why)) if !time.words_only() => format!(
+            "The engine could not compute this message's timing: {why}. Ask for the missing \
+             facts. Never state an arrival time, a margin or an on-time or late verdict, and \
+             never write a clock time."
+        ),
+        _ => return String::new(),
+    };
+    format!("\n\n{SLOTS_HEADING}\n{body}\nHandle every other request in the message as usual.")
+}

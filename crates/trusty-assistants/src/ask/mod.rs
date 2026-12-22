@@ -172,6 +172,8 @@ mod step_timing;
 pub mod tasks;
 // #12453 M23: origin-labelled threads.
 pub mod threads;
+// #14017: arrival replies, drafts and tool calls come only from the calculation.
+mod time_math;
 // #13322: outside tool results reach the model inside the untrusted fence.
 pub mod tool_fence;
 pub mod tools;
@@ -662,6 +664,9 @@ impl AskEngine {
     /// #12881: then [`coverage_totals::checked`] and [`relayed_status::checked`].
     /// A loop timeout logs [`timeout_log_line`] (#12832). #12453 M48: the
     /// adapter is wrapped in [`ask_timing::wrap`], so each request logs its phases.
+    /// #14017: a timing-only ask returns [`time_math::render::timing_only`]
+    /// with no model call; the system message gets the slot block, and the
+    /// registry the arrival guard ([`time_math::args_guard::guarded`]).
     /// Test: `tests::live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`,
     /// `tests::ask_timing_tests::a_mocked_ask_logs_each_phase_in_order`,
     /// `tests::engine_tests::a_timed_out_ask_logs_one_line_with_rounds_and_calls`,
@@ -669,7 +674,8 @@ impl AskEngine {
     /// `tests::relayed_status_tests::h1_a_not_started_status_for_a_relayed_task_is_dropped_whole`,
     /// `tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
     /// `tests::live_state_tests::an_unavailable_or_failing_connector_is_reported_plainly`,
-    /// `tests::artifact_claims_tests::a_thread_ask_gets_the_same_check` (#12841).
+    /// `tests::artifact_claims_tests::a_thread_ask_gets_the_same_check` (#12841),
+    /// `tests::time_math::timing_only_case_a_renders_with_no_model_call` (#14017).
     #[allow(clippy::too_many_arguments)] // #12453 M48: the ask clock.
     async fn run_turns(
         &self,
@@ -681,6 +687,10 @@ impl AskEngine {
         cancel: Arc<AtomicBool>,
         clock: &Arc<ask_timing::AskClock>,
     ) -> Result<(String, live_state::Turn), AskError> {
+        // #14017: a timing-only ask is rendered from the calculation, no model call.
+        if let Some(reply) = time_math::render::timing_only(self.kind, self.origin, question) {
+            return Ok((reply, live_state::Turn::default()));
+        }
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
         // #12453 M39: an unresolvable MCP scope refuses the ask here.
@@ -699,9 +709,11 @@ impl AskEngine {
             );
         }
         // #13178: the write tools named from the registry the model is given.
+        // #14017: then the arrival slots; the model never sees a computed clock.
         let system = format!(
-            "{system}\n{}",
-            store_claims::write_tools_line(&tools.registry)
+            "{system}\n{}{}",
+            store_claims::write_tools_line(&tools.registry),
+            time_math::render::slot_block(self.kind, self.origin, question)
         );
         let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
@@ -722,7 +734,9 @@ impl AskEngine {
         // #13526: whether the turn offered a Slack tool, for the no-Slack line.
         let slack_offered = store_claims::slack_offered(&tools.registry);
         // #13322: fenced outside the call log, so recorded call text stays raw.
-        let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
+        // #14017: the arrival guard inside the log, so a refusal is a failed call.
+        let registry = self.arrival_guarded(tools.registry, question, &calls);
+        let registry = tool_fence::fenced(live_state::logged_into(registry, calls.clone()));
         // #12830: the engine reads a named connector itself, before the model.
         let bound = std::time::Duration::from_secs(loop_config.timeout_secs);
         let engine_read =

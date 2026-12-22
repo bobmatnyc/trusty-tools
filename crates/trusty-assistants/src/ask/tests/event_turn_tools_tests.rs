@@ -30,6 +30,7 @@ use crate::ask::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use crate::ask::skills::catalog::{TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL};
 use crate::ask::skills::{INSTRUCTIONS_FILE, MANIFEST_FILE, SKILLS_DIR};
 use crate::ask::tasks::TASKS_TOOL_NAME;
+use crate::ask::time_math::tool::ARRIVAL_TIME_TOOL_NAME;
 use crate::ask::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
 use crate::ask::tools::{ToolScope, build_registry_bound, reads_only, scope_for, scope_for_turn};
 use crate::ask::{
@@ -43,6 +44,8 @@ use crate::tasks::TASK_LISTS_TOOL_NAME;
 /// The tools a full registry holds with no `[grants]` row.
 pub(super) const UNGRANTED: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13994: pure clock arithmetic, offered on every turn.
+    ARRIVAL_TIME_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,
@@ -80,6 +83,8 @@ const NEVER_ON_EVENT: &[&str] = &[
 /// #12453 F2: `web_search` is not one; its query text leaves the machine.
 pub(super) const READS: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13994: read class, so an event turn keeps it.
+    ARRIVAL_TIME_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
