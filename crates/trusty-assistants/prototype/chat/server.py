@@ -86,6 +86,7 @@ import thread_names
 import thread_routes
 import turn_files
 import turn_stream
+import usage_report
 from assistants import Assistant, Registry
 from console_backend import ASK_KIND_DIGEST, CONSOLE_PORT, BackendError, ConsoleBackend, check_port
 from origin_guard import check_origin, host_allowed, origin_allowed
@@ -269,6 +270,8 @@ class ChatHandler(BaseHTTPRequestHandler):
             page = design_assets.versioned_page(INDEX_HTML.read_bytes())  # #12453: ?v= on CSS URLs
             page = build_id.stamp(page, self.server.build_id)  # #12453: the build this page came from
             self._send_bytes(HTTPStatus.OK, page, "text/html; charset=utf-8")
+            return
+        if usage_report.serve(self):
             return
         if self.path.startswith("/design/"):
             self._design()

@@ -50,9 +50,44 @@ pub fn cost_usd(
         + to_usd(cache_creation, rate_cache_w)
 }
 
+/// The report omits unknown prices instead of charging the legacy default.
+/// Zeroed provider usage may mean no counters were returned.
+pub(crate) fn metered_cost_usd(model: &str, tokens: [u32; 4]) -> Option<f64> {
+    let m = model.to_ascii_lowercase();
+    let supported = [
+        "claude-sonnet-4",
+        "claude-opus-4",
+        "claude-haiku-4",
+        "claude-3-5-haiku",
+    ];
+    if tokens == [0; 4] || !supported.iter().any(|name| m.contains(name)) {
+        return None;
+    }
+    let [input, output, reads, writes] = tokens.map(u64::from);
+    Some(cost_usd(model, input, output, reads, writes))
+}
+
 /// Returns (input, output, cache_read, cache_creation) rates per token.
 fn pricing_for(model: &str) -> (f64, f64, f64, f64) {
     let m = model.to_ascii_lowercase();
+    // Standard list rates, five-minute prompt cache. See
+    // https://platform.claude.com/docs/en/about-claude/pricing
+    if m.contains("opus-4-5") || m.contains("opus-4-6") {
+        return (
+            per_million(5.0),
+            per_million(25.0),
+            per_million(0.50),
+            per_million(6.25),
+        );
+    }
+    if m.contains("haiku-4-5") {
+        return (
+            per_million(1.0),
+            per_million(5.0),
+            per_million(0.10),
+            per_million(1.25),
+        );
+    }
     // Claude Sonnet 4.x — $3 in, $15 out, $0.30 cache read, $3.75 cache write
     if m.contains("sonnet-4") || m.contains("claude-sonnet-4") {
         return (
@@ -97,6 +132,19 @@ fn per_million(usd: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_prices_all_four_counters_and_preserves_unknowns() {
+        for (model, expected) in [
+            ("bedrock/us.anthropic.claude-sonnet-4-6", 0.0075),
+            ("bedrock/global.anthropic.claude-opus-4-6-v1", 0.0125),
+        ] {
+            let price = metered_cost_usd(model, [100, 50, 9000, 1000]).unwrap();
+            assert!((price - expected).abs() < 1e-9);
+            assert_eq!(metered_cost_usd(model, [0; 4]), None);
+        }
+        assert_eq!(metered_cost_usd("unknown", [100; 4]), None);
+    }
 
     #[test]
     fn cost_usd_known_sonnet() {

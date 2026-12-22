@@ -1119,3 +1119,20 @@ the files are written only. No route serves it.
 - `test_turn_recovery_browser.py`: a reload while a live turn runs, and a reload over a turn never streamed, in headless Chrome.
 - `test_assistant_bar.py`: the assistant bar, dropdown, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
+
+## Usage costs
+
+The $ link opens /usage. The page groups model calls by day, Monday-based
+week or calendar month in the browser time zone. Select a period or assistant,
+then expand an assistant to see its threads. The report includes the assistants
+available to this chat server. Each assistant's stores/ask-usage.jsonl records
+one event per model response in the ask loop, including calls between tools.
+The optional TA_ASK_USAGE_LOG remains a separate study log.
+
+The shared pricing table estimates USD at request completion from fresh
+input, output, cache reads and five-minute cache writes. It does not include
+contract discounts, regional adjustments or charges outside the ask loop.
+Unknown rates and missing counts are unpriced. A missing ledger does not
+establish zero spend. Thread titles come from the current chat store. Only
+the thread identifier is available for a thread outside that store.
+Run python3 -m unittest test_usage_report for the offline report tests.

@@ -110,6 +110,7 @@ pub fn wrap(inner: Arc<dyn InferenceAdapter>, path: Option<PathBuf>) -> Arc<dyn 
             inner,
             log: Arc::new(UsageLog {
                 path,
+                thread: None,
                 next_index: AtomicU32::new(0),
             }),
         }),
@@ -117,8 +118,25 @@ pub fn wrap(inner: Arc<dyn InferenceAdapter>, path: Option<PathBuf>) -> Arc<dyn 
     }
 }
 
-/// The log file and the next request index of one ask.
+/// Always meter the model loop, independently of the optional study log.
+/// The enclosing assistant home scopes the file. Only opaque keys are stored.
+pub(super) fn metered(
+    inner: Arc<dyn InferenceAdapter>,
+    path: PathBuf,
+    thread: String,
+) -> Arc<dyn InferenceAdapter> {
+    Arc::new(RequestUsageAdapter {
+        inner,
+        log: Arc::new(UsageLog {
+            path,
+            thread: Some(thread),
+            next_index: AtomicU32::new(0),
+        }),
+    })
+}
+
 struct UsageLog {
+    thread: Option<String>,
     path: PathBuf,
     next_index: AtomicU32,
 }
@@ -134,16 +152,37 @@ impl UsageLog {
     fn record(&self, model: &str, usage: &Usage) {
         let index = self.next_index.fetch_add(1, Ordering::SeqCst);
         let line = RequestUsageLine::new(index, model, usage);
-        let written = serde_json::to_string(&line)
-            .map_err(std::io::Error::other)
-            .and_then(|mut text| {
-                text.push('\n');
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&self.path)?
-                    .write_all(text.as_bytes())
-            });
+        let encoded = if let Some(thread) = &self.thread {
+            let tokens = [
+                line.input_tokens,
+                line.output_tokens,
+                line.cache_read_tokens,
+                line.cache_write_tokens,
+            ];
+            let cost = crate::usage::pricing::metered_cost_usd(model, tokens);
+            serde_json::to_string(&serde_json::json!({
+                "id": uuid::Uuid::new_v4(),
+                "at": chrono::Utc::now(),
+                "thread": thread,
+                "usage": line,
+                "estimated_usd": cost,
+            }))
+        } else {
+            serde_json::to_string(&line)
+        };
+        let written = encoded.map_err(std::io::Error::other).and_then(|mut text| {
+            text.push('\n');
+            let mut opts = std::fs::OpenOptions::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                opts.mode(0o600);
+            }
+            opts.create(true)
+                .append(true)
+                .open(&self.path)?
+                .write_all(text.as_bytes())
+        });
         if let Err(error) = written {
             tracing::warn!(path = %self.path.display(), %error, "ask: usage line not written");
         }

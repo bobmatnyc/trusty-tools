@@ -49,7 +49,9 @@ body { background: var(--trusty-content-bg); color: var(--trusty-text-primary); 
    thread header with a 3 px line in the same colour. Outside bar 1 the colour is only that line. */
 #chrome { flex: none; --ta-color: var(--trusty-surface-raised); --ta-ink: var(--trusty-text-primary); }
 #assistant-bar { position: relative; display: flex; justify-content: center; align-items: center; gap: var(--trusty-space-3); min-height: 44px; box-sizing: border-box; padding: env(safe-area-inset-top) var(--side-r) 0 var(--side-l); background: var(--ta-color); color: var(--ta-ink); transition: background-color .2s ease, color .2s ease; }
-#ab-current { all: unset; cursor: pointer; min-height: 44px; max-width: 100%; flex: 0 1 auto; display: flex; align-items: center; gap: var(--trusty-space-2); min-width: 0; }
+#usage-link { position: absolute; right: var(--side-r); display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: inherit; text-decoration: none; font-weight: 600; font-size: 21px; }
+#usage-link:hover, #usage-link:focus-visible { outline: 1px solid currentColor; outline-offset: -4px; }
+#ab-current { all: unset; cursor: pointer; min-height: 44px; max-width: calc(100% - 88px); flex: 0 1 auto; display: flex; align-items: center; gap: var(--trusty-space-2); min-width: 0; }
 .ab-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; font-family: var(--trusty-font); font-size: 15px; font-weight: 700; line-height: 1; }
 /* issue 12453: glyphs in bar 1 sit on the assistant colour itself (a ring, never a tint), so ink keeps its 4.5:1. */
 #ab-current .ab-icon { box-shadow: inset 0 0 0 1.5px currentColor; }
@@ -361,6 +363,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg>
     <span id="ab-notice" hidden aria-hidden="true"></span>
   </button>
+  <a id="usage-link" href="/usage" title="Usage costs" aria-label="Usage costs">$</a>
   <div id="assistant" role="menu" aria-label="Choose assistant" hidden></div>
 </div>
 <header>

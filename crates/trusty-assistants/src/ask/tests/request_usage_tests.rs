@@ -156,6 +156,7 @@ fn the_env_value_is_made_absolute_in_the_client() {
 async fn an_ask_with_a_usage_log_writes_one_line_per_request() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
+    let ledger = home.stores_dir().join("ask-usage.jsonl");
     let log = tmp.path().join("usage.jsonl");
     let llm = Arc::new(Scripted::new(vec![
         with_usage(
@@ -181,10 +182,19 @@ async fn an_ask_with_a_usage_log_writes_one_line_per_request() {
     );
     let raw = std::fs::read_to_string(&log).unwrap();
     assert!(!raw.contains("Find x"), "{raw}");
+    let metered = std::fs::read_to_string(ledger).unwrap();
+    let rows: Vec<serde_json::Value> = metered
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["id"], rows[1]["id"]);
+    assert_eq!(rows[0]["thread"], rows[1]["thread"]);
+    assert!(!metered.contains("Find x"));
 }
 
 #[tokio::test]
-async fn an_ask_without_a_usage_log_writes_no_file() {
+async fn no_study_log_still_meters_the_assistant_thread() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let llm = Arc::new(Scripted::new(vec![with_usage(
@@ -192,6 +202,7 @@ async fn an_ask_without_a_usage_log_writes_no_file() {
         bedrock_usage(),
         ERGO,
     )]));
+    let ledger = home.stores_dir().join("ask-usage.jsonl");
     let servers = empty_servers(&tmp);
     let names = || -> Vec<_> {
         let mut names: Vec<_> = std::fs::read_dir(tmp.path())
@@ -204,12 +215,20 @@ async fn an_ask_without_a_usage_log_writes_no_file() {
     let before = names();
     let answer = AskEngine::new(home, llm)
         .with_mcp_config(servers)
+        .with_thread_key(Some("thr_1234567890abcdef".into()))
         .with_request_usage_log(None)
         .ask("Anything")
         .await
         .unwrap();
     assert_eq!(answer, "Here it is.");
-    assert_eq!(names(), before, "no usage file is created");
+    assert_eq!(names(), before, "no study file is created");
+    let raw = std::fs::read_to_string(ledger).unwrap();
+    let row: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(row["thread"], "thr_1234567890abcdef");
+    assert_eq!(row["usage"]["cache_read_tokens"], 1536);
+    assert!(row["estimated_usd"].is_null());
+    assert!(!raw.contains("Anything"));
+    assert!(!raw.contains("Here it is."));
 }
 
 #[tokio::test]
