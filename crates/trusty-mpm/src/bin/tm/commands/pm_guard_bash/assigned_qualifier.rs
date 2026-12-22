@@ -24,9 +24,9 @@ use crate::commands::pm_guard_bash::heredoc::{blank_spans, data_bodies};
 /// shapes [`shape_at`] names. A list is the text from a `(` to its matching
 /// `)` by depth, quotes ignored, or to the end when none matches. What
 /// follows the `)` does not matter: a `)` inside the code can end the list
-/// early, so a list with a shape always counts. A `(` that starts a word,
-/// opens a substitution, or (#13992) opens an array assignment in command
-/// position opens no list ([`opens_no_list`]).
+/// early, so a list with a shape always counts. A `(` that starts a word, or
+/// opens a substitution, opens no list ([`opens_no_list`]); nor (#13992)
+/// does the array of a `name=(` at offset 0 ([`opens_text_start_array`]).
 /// Work is linear in the text: one stack pass pairs the parentheses, and a
 /// prefix count answers each list.
 ///
@@ -78,6 +78,8 @@ pub(super) fn runs_qualifier_code(command: &str) -> bool {
     lists.into_iter().any(|(start, end)| {
         let list = &chars[start + 1..end.min(chars.len())];
         !opens_no_list(&chars[..start])
+            // #13992: `name=(…)` at offset 0 is an array, not a glob.
+            && !opens_text_start_array(&chars[..start], list)
             && (opens_with_parameter(list)
                 // A shape must end inside the list: its start sits before
                 // the list's last character.
@@ -117,8 +119,7 @@ fn opens_with_parameter(list: &[char]) -> bool {
 /// Whether the `(` after `before` opens no qualifier list: it starts the
 /// text, or follows an unescaped blank, newline, `;`, `&` or `|` (a subshell
 /// or a word of its own; zsh 5.9 runs no qualifier there), or an unescaped
-/// `$`, `<` or `>` (a substitution), or it is the second `(` of `$((`, or it
-/// opens an array assignment ([`opens_array_assignment`]).
+/// `$`, `<` or `>` (a substitution), or it is the second `(` of `$((`.
 fn opens_no_list(before: &[char]) -> bool {
     let mut chars = before.iter().rev();
     match chars.next() {
@@ -126,64 +127,34 @@ fn opens_no_list(before: &[char]) -> bool {
         // #13941: `x\ (e:…:)` is one word, so the escape keeps the list.
         Some(' ' | '\t' | '\n' | ';' | '&' | '|' | '$' | '<' | '>') => chars.next() != Some(&'\\'),
         Some('(') => chars.next() == Some(&'$'),
-        Some('=') => opens_array_assignment(&before[..before.len() - 1]),
         _ => false,
     }
 }
 
-/// #13992: whether `before` then `=(` starts a zsh array assignment.
+/// #13992: whether the list `list`, opened by the `(` after `before`, is the
+/// array of a `name=(…)` word at offset 0 of the text.
 ///
-/// Why: zsh reads `name=(…)` as an array assignment only where a simple
-/// command's assignment words sit, before its command word (zshparam(1),
-/// "Array Parameters"; zshmisc(1), "Simple Commands"). There the `(` opens
-/// no glob-qualifier list; anywhere else (`print a=(…)`) it does.
-/// What: `before` ends with a name (a letter or `_`, then letters, digits or
-/// `_`), and the token before it, past blanks, is the text's start, a
-/// newline, or a whole run of `;`, `&`, `|`, `<` and `>` that is exactly one
-/// command separator in [`SEPARATORS`]. The newline or the run must not
-/// follow a `\` (a literal or a line continuation). A run holding `<` or `>`
-/// is a redirect (`>&|`, `2>&|`, `&>>|`), whose target zsh globs, so it never
-/// matches. Any other case keeps the list, so an assignment after another
-/// (`x=1 a=(…)`) or after `&|` is still scanned: reading too much only
-/// refuses more. The elements' own `(` lists are scanned as before.
-/// Test: `an_array_assignment_in_command_position_opens_no_list_13992`,
+/// Why: zsh reads `name=(…)` before a command word as an array assignment,
+/// not a glob (zshparam(1), "Array Parameters"; zshmisc(1), "Simple
+/// Commands"), so an `e` and a delimiter in a path element is no code.
+/// Architect ruling, option (b): only offset 0 is exempt. Finding command
+/// position past a separator let redirects (`>&|a=(`), `${x:-;a=(`, and
+/// `;` or a newline inside an array through.
+/// What: `before` is exactly a name (a letter or `_`, then letters, digits
+/// or `_`) then `=`, and `list` holds no `(`, so qualifier code nested in
+/// the array (`b=(x;a=(e:…:))`, `b=( *(e:…:) )`) keeps the whole list
+/// scanned as before.
+/// Test: `an_array_assignment_at_the_text_start_opens_no_list_13992`,
 /// `a_qualifier_in_or_beside_an_array_assignment_still_counts_13992`.
-fn opens_array_assignment(before: &[char]) -> bool {
-    let name = before
-        .iter()
-        .rev()
-        .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
-        .count();
-    let start = before.len() - name;
-    if name == 0 || before[start].is_ascii_digit() {
+fn opens_text_start_array(before: &[char], list: &[char]) -> bool {
+    let Some((&'=', name)) = before.split_last() else {
         return false;
-    }
-    let mut prior = before[..start]
-        .iter()
-        .rev()
-        .skip_while(|c| matches!(**c, ' ' | '\t'))
-        .peekable();
-    // #13992 round 1: read the whole operator token, not one character, so a
-    // redirect such as `>&|` is never taken for the separator `|`.
-    let mut token = String::new();
-    while let Some(&&c) = prior.peek() {
-        if !matches!(c, ';' | '&' | '|' | '<' | '>') {
-            break;
-        }
-        token.insert(0, c);
-        prior.next();
-    }
-    match (token.as_str(), prior.next()) {
-        ("", None) => true,
-        ("", Some('\n')) => prior.next() != Some(&'\\'),
-        ("", _) => false,
-        (token, escape) => escape != Some(&'\\') && SEPARATORS.contains(&token),
-    }
+    };
+    name.first()
+        .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_')
+        && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == '_')
+        && !list.contains(&'(')
 }
-
-/// #13992: the command separators after which the next word is in command
-/// position: `;`, `&`, `&&`, `|`, `||` and zsh's `|&`.
-const SEPARATORS: [&str; 6] = [";", "&", "&&", "|", "||", "|&"];
 
 #[cfg(test)]
 mod tests {
@@ -274,10 +245,11 @@ mod tests {
         }
     }
 
-    /// #13992: every `name=(` not at offset 0, and any `(` inside an
-    /// offset-0 array, is scanned as on main. Each row but the last two runs
-    /// its code in zsh 5.9; those two (`(` at word start in an array) do
-    /// not, and are refused as on main because the array holds a `(`.
+    /// #13992: every `name=(` not at offset 0, and any offset-0 array that
+    /// holds a `(`, is scanned as on main. The rows from the critic rounds
+    /// (`b=(x;a=(`, `${x:-;a=(`, `>&|a=(` and kin) ran their code in zsh 5.9;
+    /// a command-position row such as `print x; a=(` runs none and is the
+    /// over-refusal the offset-0 ruling accepts.
     #[test]
     fn a_qualifier_in_or_beside_an_array_assignment_still_counts_13992() {
         for text in [
