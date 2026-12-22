@@ -360,19 +360,10 @@ class ChatHandler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, ws.store_attachment(name, data, root))
             elif path == "/api/chat/turn":
                 body = self._read_json()
-                if architect_chat.configured(assistant.id):
-                    local = (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
-                    if origin not in local and not owner_route.has_owner_token(self.headers, self.server.owner_route.token_file):
-                        raise BadRequest(HTTPStatus.FORBIDDEN, "Open Architect on the local Mac or a paired owner device.")
-                    if "device_inference" in body or "kind" in body or body.get("attachments"):
-                        raise BadRequest(HTTPStatus.BAD_REQUEST, "Architect accepts direct text messages only.")
-                    text = body.get("text")
-                    if not isinstance(text, str) or len(text) > 3700:
-                        raise BadRequest(HTTPStatus.BAD_REQUEST, "Please keep Architect messages within 3,700 characters.")
-                if "device_inference" in body:  # a Mac-signed device turn (device_turn.py)
-                    self._json(HTTPStatus.OK, self.server.device_turns.begin(self, assistant, body))
-                else:
-                    self._json(HTTPStatus.OK, self._post_turn(assistant, body))
+                architect_chat.check_turn(self, assistant.id, body)  # See #12453: raises WorkspaceError
+                device = "device_inference" in body  # a Mac-signed device turn (device_turn.py)
+                begin = self.server.device_turns.begin(self, assistant, body) if device else self._post_turn(assistant, body)
+                self._json(HTTPStatus.OK, begin)
             elif path == "/api/clips":
                 body = self._read_json()
                 turn_id = str(body.get("turn_id", ""))

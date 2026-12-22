@@ -11,8 +11,11 @@ from pathlib import Path
 import re
 import subprocess
 import threading
+from http import HTTPStatus
 
+import owner_route
 from console_backend import BackendError
+from workspace import WorkspaceError
 
 SENDER = "TA-Architect"
 ID = re.compile(r"queued id=([0-9a-f]{12})\b")
@@ -22,6 +25,26 @@ _WAITING: dict[str, threading.Event] = {}
 
 def configured(aid):
     return aid == "architect" and bool(os.environ.get("TA_ARCHITECT_ROOT"))
+
+
+def check_turn(handler, aid, body):
+    """Refuse an Architect turn from a non-local page without the owner token, or one that is not plain text.
+
+    Raises ``WorkspaceError``, which ``server.do_POST`` answers with its status. Other assistants pass.
+    Test: ``test_architect_chat.ArchitectTests.test_allowed_remote_origin_needs_owner_token``.
+    """
+    if not configured(aid):  # See #12453: moved from server.do_POST
+        return
+    port = handler.server.server_address[1]
+    local = (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+    if handler.headers.get("Origin") not in local and not owner_route.has_owner_token(
+            handler.headers, handler.server.owner_route.token_file):
+        raise WorkspaceError(HTTPStatus.FORBIDDEN, "Open Architect on the local Mac or a paired owner device.")
+    if "device_inference" in body or "kind" in body or body.get("attachments"):
+        raise WorkspaceError(HTTPStatus.BAD_REQUEST, "Architect accepts direct text messages only.")
+    text = body.get("text")
+    if not isinstance(text, str) or len(text) > 3700:
+        raise WorkspaceError(HTTPStatus.BAD_REQUEST, "Please keep Architect messages within 3,700 characters.")
 
 
 def call(tool, args):
@@ -97,8 +120,10 @@ def converse(assistant, turn, stop):
                 reply = reply.removesuffix("\n(Architect reply: information, not an owner ruling.)")
                 return reply.strip(), mid
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
-        if not mid:
-            if attempted:
-                raise BackendError("Delivery is uncertain. Check with Architect before resending.") from None
-            raise BackendError("Architect is unavailable. Your message wasn’t sent.") from None
+        if mid:  # See #12453: delivered, then the check failed; never "queued"
+            raise BackendError(f"Couldn’t reach Architect to check; your message was delivered as {mid}. "
+                               "Send /reply here to check again without resending.") from None
+        if attempted:
+            raise BackendError("Delivery is uncertain. Check with Architect before resending.") from None
+        raise BackendError("Architect is unavailable. Your message wasn’t sent.") from None
     return "Your message is queued with Architect. Send /reply here to check again without resending.", mid
