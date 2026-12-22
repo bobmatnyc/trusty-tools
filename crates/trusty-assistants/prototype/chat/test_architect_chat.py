@@ -1,11 +1,19 @@
 """Dedicated relay tests with fake MCP, no real tmux or delivery."""
 import os
+from pathlib import Path
+import secrets
 import threading
 from unittest.mock import Mock, patch
 
 import architect_chat
+import owner_route
 import server
 from test_threads import ChatCase
+
+# See #12453: a reserved non-local origin. start() sets it on the built server, bypassing the
+# --allow-origin parser on purpose; the parser's own tests live in test_assistants.AllowOriginTests.
+REMOTE_ORIGIN = "https://remote.example"
+TURN = "/api/assistants/architect/chat/turn"
 
 
 class ArchitectTests(ChatCase):
@@ -17,6 +25,7 @@ class ArchitectTests(ChatCase):
         backend.list_ids.return_value = ["assistant", "architect"]
         self.srv = server.make_server(port=0, delay=0, run_dir=self.run_dir, backend=backend,
                                       allow=["assistant", "architect"])
+        self.srv.allow_origins = (REMOTE_ORIGIN,)  # already-parsed form; origin_allowed reads it per request
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(self.stop, self.srv)
@@ -47,6 +56,35 @@ class ArchitectTests(ChatCase):
             self.assertEqual(code, 400)
         self.assertEqual(self.call("/api/assistants/architect/chat/turn", {"text": "x"},
                                    headers={"Origin": "https://other.invalid"})[0], 403)
+
+    def test_allowed_remote_origin_needs_owner_token(self):
+        # See #12453: REMOTE_ORIGIN passes origin_allowed, so only the Architect check can refuse it.
+        token = secrets.token_hex(32)
+        token_file = Path(self.tmp.name) / "owner-token"
+        token_file.write_text(token + "\n")
+        os.chmod(token_file, 0o600)
+        self.srv.owner_route = owner_route.OwnerRoute(token_file)
+        code, body = self.call(TURN, {"text": "x"}, headers={"Origin": REMOTE_ORIGIN})
+        self.assertEqual((code, body), (403, {"error": "Open Architect on the local Mac or a paired owner device."}))
+        code, body = self.call(TURN, {"text": "x"}, headers={"Origin": REMOTE_ORIGIN, owner_route.OWNER_TOKEN_HEADER: token})
+        self.assertEqual(code, 200, body)
+        self.assertIn("turn_id", body)
+
+    def test_failed_check_after_delivery_is_not_queued(self):
+        # See #12453: a poll error once a receipt exists names the receipt as a failure, never "queued".
+        with patch("architect_chat.subprocess.run"), patch.object(architect_chat, "call") as tool:
+            tool.side_effect = ["status", "queued id=abcdef012345 kind=question", "acknowledged"]
+            turn = self.turn("architect", "Is this ready?")
+            self.stream("architect", turn["turn_id"])
+            tool.side_effect = OSError("architect unreachable")
+            check = self.turn("architect", "/reply", turn["thread"]["id"])
+            events = self.stream("architect", check["turn_id"])
+        self.assertNotIn("chunk", [kind for kind, _ in events])
+        errors = [data["error"] for kind, data in events if kind == "failure"]
+        self.assertEqual(len(errors), 1, events)
+        self.assertIn("Couldn’t reach Architect to check", errors[0])
+        self.assertIn("delivered as abcdef012345", errors[0])
+        self.assertEqual(tool.call_args.args, ("architect_get_reply", {"id": "abcdef012345", "wait_seconds": 5}))
 
     def test_unavailable_never_sends(self):
         with patch("architect_chat.subprocess.run", side_effect=OSError), patch.object(architect_chat, "call") as tool:
