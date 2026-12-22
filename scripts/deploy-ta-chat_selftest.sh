@@ -16,8 +16,9 @@
 #                argument exit 2
 #     refusals   a 40-hex sha not in the repo, a destination with no
 #                server.py, a missing destination, a destination not ending
-#                in the chat path and a commit missing a served tree exit 1;
-#                nothing changed
+#                in the chat path, a commit missing a served tree, a commit
+#                from before #13227 (no served-trees header) and a src-root
+#                inside a git work tree exit 1; nothing changed
 #     dry-run    prints the plan, naming each served tree; the destination
 #                and SOURCE_SHA unchanged; launchctl not called
 #     deploy     the commit's files copied, not the dirty working tree; a
@@ -42,7 +43,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY="$SCRIPT_DIR/deploy-ta-chat.sh"
 CHAT="crates/trusty-assistants/prototype/chat"
 # #13227: the trees ta-chat serves, read from the allow-list the deploy reads.
-SERVED="$(python3 -I "$SCRIPT_DIR/../$CHAT/design_assets.py" --served-trees)"
+SERVED="$(python3 -I "$SCRIPT_DIR/../$CHAT/design_assets.py" --served-trees | sed 1d)"
 [ -n "$SERVED" ] || { echo "FAIL setup: design_assets.py names no served tree"; exit 1; }
 
 PASSED=0
@@ -83,6 +84,12 @@ SHA="$(git -C "$REPO" rev-parse HEAD)"
 "${GIT[@]}" commit -q -m "no $LAST_TREE"
 SHA_NOTREE="$(git -C "$REPO" rev-parse HEAD)"
 "${GIT[@]}" reset -q "$SHA"   # index back to v1; the working tree keeps every file
+# #13227: a pre-#13227 design_assets.py is the module with no __main__ block; it prints nothing.
+sed '/^if __name__ == "__main__":/,$d' "$SCRIPT_DIR/../$CHAT/design_assets.py" > "$REPO/$CHAT/design_assets.py"
+"${GIT[@]}" commit -q -m "pre-13227 design_assets" -- "$CHAT/design_assets.py"
+SHA_OLD="$(git -C "$REPO" rev-parse HEAD)"
+"${GIT[@]}" reset -q "$SHA"
+cp "$SCRIPT_DIR/../$CHAT/design_assets.py" "$REPO/$CHAT/design_assets.py"
 echo "print('dirty')" > "$REPO/$CHAT/server.py"   # uncommitted: must never deploy
 
 ROOTD="$T/srcroot"
@@ -153,6 +160,15 @@ run flat --git-rev "$SHA" --repo "$REPO" --dest "$T/flat"
 expect_eq "refusal: a destination not ending in the chat path exits 1" "$RC" 1
 expect_eq "refusal: a destination not ending in the chat path names the reason" "$(grep -c "does not end in" "$T/flat.out")" 1
 expect_eq "refusal: the flat destination is unchanged" "$(ls "$T/flat")" "server.py"
+run old --git-rev "$SHA_OLD" --repo "$REPO" --dest "$DEST"
+expect_eq "refusal: a commit from before #13227 exits 1" "$RC" 1
+expect_eq "refusal: a commit from before #13227 names the reason" "$(grep -c "predates #13227" "$T/old.out")" 1
+expect_eq "refusal: a commit from before #13227 leaves SOURCE_SHA" "$(cat "$DEST/SOURCE_SHA")" "0000000000000000000000000000000000000000"
+REPO_BEFORE="$( (cd "$REPO" && find . -path ./.git -prune -o -type f -print | sort | xargs cksum) )"
+run checkout --git-rev "$SHA" --repo "$REPO" --dest "$REPO/$CHAT"
+expect_eq "refusal: a src-root inside a git work tree exits 1" "$RC" 1
+expect_eq "refusal: a src-root inside a git work tree names the reason" "$(grep -c "inside a git work tree" "$T/checkout.out")" 1
+expect_eq "refusal: the checkout is unchanged" "$( (cd "$REPO" && find . -path ./.git -prune -o -type f -print | sort | xargs cksum) )" "$REPO_BEFORE"
 run notree --git-rev "$SHA_NOTREE" --repo "$REPO" --dest "$DEST"
 expect_eq "refusal: a commit missing a served tree exits 1" "$RC" 1
 expect_eq "refusal: a commit missing a served tree names the reason" "$(grep -c "has no served tree" "$T/notree.out")" 1

@@ -13,7 +13,10 @@
 #   src-root. It extracts that commit's chat folder with `git archive` into a
 #   mktemp dir, so the working tree, clean or dirty, is never read, and reads
 #   the served trees from the commit's own design_assets.py
-#   (`python3 -I design_assets.py --served-trees`, #13227). It extracts those
+#   (`python3 -I design_assets.py --served-trees`, #13227): a header line
+#   `served-trees v1`, then one tree per line. No header (a commit before
+#   #13227), no tree, or a src-root inside a git work tree is refused before
+#   anything is copied. It extracts those
 #   trees from the same commit and, for the chat folder and each tree T,
 #     rsync -a --delete <tmp>/T/ <src-root>/T/
 #   with these excluded, so they are not copied and --delete never removes
@@ -87,6 +90,10 @@ git -C "$REPO" cat-file -e "$SHA:$CHAT_PATH/server.py" 2>/dev/null \
 DEST="${DEST%/}"
 ROOT="${DEST%/"$CHAT_PATH"}"
 [ "$ROOT" != "$DEST" ] && [ -n "$ROOT" ] || die "destination does not end in /$CHAT_PATH, so it has no src-root: $DEST"
+# #13227: a src-root inside a checkout would lose its gitignored files (node_modules) to --delete.
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  die "src-root is inside a git work tree, refusing to sync into it: $ROOT"
+fi
 command -v python3 >/dev/null 2>&1 || die "python3 is needed to read the served trees"
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/deploy-ta-chat.XXXXXX")"
@@ -101,7 +108,12 @@ SRC="$TMP/$CHAT_PATH"
 
 # #13227: the served-tree list is the commit's own allow-list, never a copy kept here.
 TREES_OUT="$(python3 -I "$SRC/design_assets.py" --served-trees)" \
-  || die "commit $SHA: design_assets.py --served-trees failed; it predates #13227 or lists an asset outside its trees"
+  || die "commit $SHA: design_assets.py --served-trees failed; it lists an asset outside its trees"
+# #13227: a pre-#13227 design_assets.py prints nothing and exits 0; refuse it, and an empty list.
+[ "$(printf '%s\n' "$TREES_OUT" | sed -n 1p)" = "served-trees v1" ] \
+  || die "commit $SHA: design_assets.py --served-trees printed no 'served-trees v1' header; it predates #13227"
+TREES_OUT="$(printf '%s\n' "$TREES_OUT" | sed 1d)"
+[ -n "$(printf '%s' "$TREES_OUT" | tr -d '[:space:]')" ] || die "commit $SHA: design_assets.py names no served tree"
 TREES=("$CHAT_PATH")
 while IFS= read -r tree; do
   [ -n "$tree" ] || continue

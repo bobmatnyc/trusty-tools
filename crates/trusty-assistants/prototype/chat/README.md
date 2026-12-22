@@ -218,6 +218,10 @@ files and keeping the server's `.run/` state, `__pycache__/` and `*.bak-*`
 backups in place. Only then does it write the sha to `SOURCE_SHA`, so the sha
 names every tree under `src-root/` that the server reads, and run
 `launchctl kickstart -k` on the agent; `--no-restart` skips the restart.
+A rollback to a commit from before #13227 is refused, because its
+`design_assets.py` names no served trees; to deploy one anyway, run that
+commit's own script, which copies its chat folder only:
+`git show <sha>:scripts/deploy-ta-chat.sh > /tmp/deploy-old.sh && bash /tmp/deploy-old.sh --git-rev <sha> --repo .`.
 Self-test: `scripts/deploy-ta-chat_selftest.sh`.
 
 ### New build bar (#12453)

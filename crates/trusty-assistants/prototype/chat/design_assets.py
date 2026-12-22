@@ -32,6 +32,8 @@ MD_EDITOR = f"{DESIGN_DIR}/components/md-editor/bundle/md-editor.js"
 # #13227: the repo trees ASSETS reads from; scripts/deploy-ta-chat.sh copies each
 # with the chat folder, at one commit, so a deployed src-root serves them all.
 SERVED_TREES = (DESIGN_DIR, FONT_DIR)
+# #13227: first line of `--served-trees`; a file with no such output (pre-#13227) is refused.
+SERVED_TREES_HEADER = "served-trees v1"
 # #13102: these may be absent from a deployed tree; the page then degrades (404, not 500).
 OPTIONAL_TYPES = ("font/woff2", "text/javascript; charset=utf-8")
 
@@ -123,4 +125,4 @@ if __name__ == "__main__":
     # #13227: `python3 -I design_assets.py --served-trees` is how the deploy reads the list.
     if sys.argv[1:] != ["--served-trees"]:
         sys.exit("usage: design_assets.py --served-trees")
-    print("\n".join(served_trees()))
+    print("\n".join((SERVED_TREES_HEADER, *served_trees())))
