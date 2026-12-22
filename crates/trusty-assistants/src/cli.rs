@@ -7,7 +7,7 @@
 //! dispatched ahead of the old startup path.
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
-//! `approve` (#12453), `list` (#11742), `stop` or `agenda` (#12453), `tui` (#12453 I6), `okg ingest`
+//! `approve` (#12453), `list` (#11742), `status` (#13064), `stop` or `agenda` (#12453), `tui` (#12453 I6), `okg ingest`
 //! (#12453), `plan` (#12835), `tasks` (#13437), `contacts` (#13436) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
 //! here opens a network listener; `tui` is an HTTP client of the chat server
 //! only.
@@ -51,6 +51,8 @@ const USAGE: &str = concat!(
     " mcp-serve             Serve chat and dispatch_task as a stdio MCP server\n  ",
     env!("TA_BIN_NAME"),
     " list                  List the assistant instances `ask` accepts\n  ",
+    env!("TA_BIN_NAME"),
+    " status [--all] [<instance>]\n                        The running ask daemons and the build each reports\n  ",
     env!("TA_BIN_NAME"),
     " ask <instance> <question…>\n                        Ask an assistant instance (starts its daemon on demand)\n  ",
     env!("TA_BIN_NAME"),
@@ -199,6 +201,8 @@ enum Command {
     Decline,
     /// #11742: `list`, the instance homes.
     List,
+    /// #13064: `status [--all] [<instance>]`, the running daemons' builds.
+    Status,
     /// #12453: `stop <instance> [--confirm <nonce>]`.
     Stop,
     /// #12453: `agenda <instance> list|add|done …`.
@@ -243,6 +247,7 @@ fn classify(args: &[String]) -> Command {
         Some("approve") => Command::Approve,
         Some("decline") => Command::Decline,
         Some("list") => Command::List,
+        Some("status") => Command::Status,
         Some("stop") => Command::Stop,
         Some("agenda") => Command::Agenda,
         Some("tui") => Command::Tui,
@@ -302,6 +307,7 @@ pub async fn run() -> Result<()> {
         Command::Approve => crate::handoff::shown_result(run_approve(&args[2..]).await),
         Command::Decline => crate::handoff::shown_result(run_decline(&args[2..]).await),
         Command::List => run_list(),
+        Command::Status => crate::cli_status::run_status(&args[2..]).await,
         Command::Stop => crate::cli_lifecycle::run_stop(&args[2..]).await,
         Command::Agenda => crate::cli_lifecycle::run_agenda(&args[2..]),
         Command::Tui => Ok(crate::tui::run(&args[2..]).await?),
@@ -329,6 +335,7 @@ fn hand_parsed_verb(command: &Command) -> Option<Verb> {
         Command::Approve => Some(Verb::Approve),
         Command::Decline => Some(Verb::Decline),
         Command::List => Some(Verb::List),
+        Command::Status => Some(Verb::Status),
         Command::McpServe => Some(Verb::McpServe),
         Command::Stop => Some(Verb::Stop),
         Command::Agenda => Some(Verb::Agenda),
@@ -783,6 +790,7 @@ mod tests {
             Command::Handoff
         );
         assert_eq!(classify(&argv(&["list"])), Command::List);
+        assert_eq!(classify(&argv(&["status", "--all"])), Command::Status);
         assert_eq!(classify(&argv(&["stop", "izzie"])), Command::Stop);
         assert_eq!(
             classify(&argv(&["agenda", "izzie", "list"])),

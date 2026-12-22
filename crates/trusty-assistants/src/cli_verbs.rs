@@ -155,6 +155,8 @@ pub(crate) enum Verb {
     // #13350
     Decline,
     List,
+    /// #13064.
+    Status,
     McpServe,
     /// #12453.
     Stop,
@@ -173,6 +175,7 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
         Verb::Approve => APPROVE_USAGE,
         Verb::Decline => DECLINE_USAGE,
         Verb::List => LIST_USAGE,
+        Verb::Status => crate::cli_status::STATUS_USAGE,
         Verb::McpServe => MCP_SERVE_USAGE,
         Verb::Stop => crate::cli_lifecycle::STOP_USAGE,
         Verb::Agenda => crate::cli_lifecycle::AGENDA_USAGE,
@@ -221,6 +224,7 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
         | Verb::Approve
         | Verb::Decline
         | Verb::List
+        | Verb::Status
         | Verb::McpServe
         | Verb::Tui => tail.iter().take_while(|w| w.as_str() != "--").any(is_help),
     }
