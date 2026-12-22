@@ -121,6 +121,11 @@ async fn slot_mock(drawers: Drawers, forget: Forget, lists: Lists) -> uds_mock::
                     let tier = if key.is_some() { "C" } else { "E" };
                     Ok(json!({"status":"stored","id":id,"tier":tier}))
                 }
+                // #14051: the mock holds no prompts-room drawer, so the bound
+                // tools' prompts lookup lists none; it is not a model list.
+                "memory_list" if params["room"] == json!("prompts") => {
+                    Ok(json!({ "palace": palace, "drawers": [] }))
+                }
                 "memory_recall" | "memory_list" => {
                     let hits: Vec<_> = rows
                         .iter()
@@ -1518,13 +1523,18 @@ async fn one_list_call_hides_an_own_retired_drawer_and_returns_no_foreign_one() 
     let listed = json!({ "palaces": [one.namespace, two.namespace] });
     let daemon = uds_mock::spawn(move |method: &str, params: Value| {
         let (method, rows, listed) = (method.to_string(), rows.clone(), listed.clone());
+        // #14051: the prompts-room lookup finds none and is not a model list.
+        let lookup = params["room"] == json!("prompts");
         // #13892: the ask's own-store check asks `palace_list`; lists are counted.
-        if method == "memory_list" {
+        if method == "memory_list" && !lookup {
             *seen.lock().expect("lock") += 1;
         }
         Box::pin(async move {
             if method == "palace_list" {
                 return Ok(listed);
+            }
+            if lookup {
+                return Ok(json!({ "drawers": [] }));
             }
             if method != "memory_list" {
                 return Err(RpcError::method_not_found(&method, &[]));
