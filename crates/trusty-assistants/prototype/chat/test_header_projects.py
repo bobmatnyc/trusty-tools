@@ -247,7 +247,7 @@ class HeaderClientTests(unittest.TestCase):
 
     def test_an_unnamed_thread_shows_as_untitled(self) -> None:
         self.assertEqual(self.got["other"], {"value": "other", "title": "Untitled thread"})
-        self.assertIn("Untitled thread", self.got["rows"])
+        self.assertEqual(self.got["rows"], ["Newest plan", "Older plan"])
         self.assertNotIn("New thread", self.got["rows"])
 
     def test_an_assistant_with_no_thread_opens_a_new_untitled_one(self) -> None:

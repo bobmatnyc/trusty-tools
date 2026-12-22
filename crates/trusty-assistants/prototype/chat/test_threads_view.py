@@ -179,7 +179,7 @@ VIEW_STEPS = r"""
   byId["threads-back"].onclick(); await tick();
   out.back_hidden = byId["threads-screen"].hidden;
   byId["menu-btn"].onclick(); await tick();
-  byId["threads-assistant"].value = ""; byId["threads-assistant"].onchange(); await tick();
+  byId["threads-assistant"].value = "uat"; byId["threads-assistant"].onchange(); await tick();
   byId["tab-threads"].onclick(); await tick();
   const rowFor = (id) => { let hit = null; const w = (n) => { if (n.dataset && n.dataset.threadId === id) hit = n; (n.children || []).forEach(w); }; w(byId["threads-list"]); return hit; };
   rowFor("thr_p").onclick(); await tick();
@@ -254,22 +254,22 @@ class ThreadsViewClientTests(unittest.TestCase):
         self.assertTrue(self.got["back_hidden"])
 
     def test_projects_view_groups_threads_newest_first(self) -> None:
-        self.assertEqual(self.got["projects_view"], ["notes: thr_p,thr_c", "Unsorted: thr_o"])
+        self.assertEqual(self.got["projects_view"], ["notes: thr_p,thr_c"])
 
     def test_threads_view_nests_children_under_their_parent(self) -> None:
-        self.assertEqual(self.got["threads_view"], ["  thr_o", "  thr_p", "    thr_c"])
+        self.assertEqual(self.got["threads_view"], ["  thr_p", "    thr_c"])
 
     def test_both_views_indent_a_child_under_its_parent(self) -> None:
         # #12616 AC2: a root row sits in one list, a child in a list inside it (the indented, bordered
         # "#threads-list ul ul"), directly after its parent, in the Threads and the Projects view.
-        self.assertEqual(self.got["threads_rows"], ["thr_o@1", "thr_p@1", "thr_c@2"])
-        self.assertEqual(self.got["projects_rows"], [["notes", ["thr_p@1", "thr_c@2"]], ["Unsorted", ["thr_o@1"]]])
+        self.assertEqual(self.got["threads_rows"], ["thr_p@1", "thr_c@2"])
+        self.assertEqual(self.got["projects_rows"], [["notes", ["thr_p@1", "thr_c@2"]]])
         # a child in another project than its parent is still shown under the parent
-        self.assertEqual(self.got["projects_rows_cross"], [["notes", ["thr_p@1", "thr_c@2"]], ["Unsorted", ["thr_o@1"]]])
+        self.assertEqual(self.got["projects_rows_cross"], [["notes", ["thr_p@1", "thr_c@2"]]])
         self.assertRegex(PAGE.read_text(encoding="utf-8"), r"#threads-list ul ul \{ padding-left: [^;]+; border-left: ")
 
     def test_the_view_spans_assistants_with_a_filter(self) -> None:
-        self.assertEqual(self.got["filter_options"], ["", "uat", "other"])
+        self.assertEqual(self.got["filter_options"], ["uat", "other"])
         self.assertEqual(self.got["filter_url"], "/api/threads?assistant=other")
 
     def test_selecting_a_thread_opens_its_transcript(self) -> None:

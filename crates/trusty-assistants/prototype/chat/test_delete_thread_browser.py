@@ -20,6 +20,34 @@ class DeleteThreadTests(MockCase):
                         self.skipTest("Browser unavailable")
                     self.exercise(engine)
 
+    def test_sorted_rows_are_scoped_to_the_selected_assistant(self):
+        store = self.srv.assistant(A).threads
+        for title, project in [("A2", "Delta"), ("B", "Zulu"), ("A10", "Alpha")]:
+            tid = store.create()["id"]
+            store.set_name(tid, title)
+            store.set_project(tid, project)
+        other = self.srv.assistant(B).threads
+        other.set_name(other.create()["id"], "Other only")
+        with sync_playwright() as pw:
+            browser = pw.webkit.launch()
+            page = browser.new_page()
+            page.set_default_timeout(4000)
+            page.goto(self.base + "/")
+            page.locator("#menu-btn").click()
+            page.locator("#tab-threads").click()
+            page.locator(".tname").first.wait_for()
+            names = page.locator(".tname")
+            for order, expected in [("date", ["A10", "B", "A2"]), ("name", ["A2", "A10", "B"]),
+                                    ("project", ["A10", "A2", "B"])]:
+                page.locator("#threads-sort").select_option(order)
+                self.assertEqual(names.all_text_contents(), expected)
+            page.locator("#threads-assistant").select_option(B)
+            page.get_by_text("Other only", exact=True).last.wait_for()
+            self.assertEqual(names.all_text_contents(), ["Other only"])
+            page.locator("#threads-back").click()
+            self.assertEqual(page.locator("#ab-name").inner_text(), "Mock B")
+            browser.close()
+
     def exercise(self, engine):
         store = self.srv.assistant(A).threads
         tid = store.create()["id"]
@@ -53,13 +81,14 @@ class DeleteThreadTests(MockCase):
         store.finish_turn(tid, "pending", "done", None)
         page.locator("#delete-confirm").click()
         row.wait_for(state="detached")
-        self.assertTrue(page.locator(f'[data-thread-id="{kept}"]').is_visible())
+        self.assertEqual(page.locator(f'[data-thread-id="{kept}"]').count(), 0)
         page.locator("#threads-back").click()
         self.assertEqual(page.locator("#text").input_value(), "keep draft")
         self.assertEqual(page.locator("#thread-title").inner_text(), "Untitled thread")
         self.assertNotIn(tid, page.evaluate("sessionStorage.getItem('trusty.chat.session.v1')"))
         page.reload()
         page.locator("#menu-btn").click()
+        page.locator("#threads-assistant").select_option(B)
         page.locator(f'[data-thread-id="{kept}"]').wait_for()
         self.assertEqual(row.count(), 0)
         self.assertEqual(other.get(kept)["id"], kept)
