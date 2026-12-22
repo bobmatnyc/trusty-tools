@@ -91,6 +91,7 @@ pub(crate) fn router(
                     .route_layer(write()),
             ),
         )
+        .merge(super::project_routes::routes(guard.clone())) // #14069
         .route_layer(from_fn(require_gated_listener))
 }
 
@@ -228,22 +229,29 @@ pub async fn sign_ins_get(
     instance_verb(&state, &raw_id, "sign-ins", "get", &[]).await
 }
 
+/// Run one instance-free `ta settings <family>` verb; its JSON object.
+// #14069: shared by the profile and the owner project routes.
+pub(super) async fn global_verb(
+    state: &AppState,
+    family: &str,
+    verb: &str,
+    rest: &[(&str, &str)],
+) -> Result<Value, Response> {
+    let root = state
+        .assistants_root()
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let bin = state.assistants_ta_bin();
+    let args = settings_args(family, verb, None, rest);
+    run_ta(bin.as_deref(), &root, &args)
+        .await
+        .map_err(|failure| failure_response(None, family, failure))
+}
+
 /// Run one `ta settings profile` verb and serve its JSON object.
 async fn profile_verb(state: &AppState, verb: &str, rest: &[(&str, &str)]) -> Response {
-    let root = match state.assistants_root() {
-        Ok(root) => root,
-        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
-    };
-    let bin = state.assistants_ta_bin();
-    match run_ta(
-        bin.as_deref(),
-        &root,
-        &settings_args("profile", verb, None, rest),
-    )
-    .await
-    {
+    match global_verb(state, "profile", verb, rest).await {
         Ok(value) => Json(value).into_response(),
-        Err(failure) => failure_response(None, "profile", failure),
+        Err(response) => response,
     }
 }
 
@@ -317,7 +325,7 @@ fn text<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<Result<&'a str,
 /// The status of a refusal whose message leads with `kind: `, and the
 /// message without it.
 ///
-/// What: `stale_revision` and `claimed` are `409`, `not_found` `404`,
+/// What: `stale_revision`, `claimed` and `duplicate` are `409`, `not_found` `404`,
 /// `unavailable` `503`; `invalid`, and a message with no known kind, `400`
 /// (`trusty-assistants/src/settings/mod.rs` `SettingsError`).
 /// Test: `a_stale_revision_is_409`, `a_claimed_folder_is_409`.
@@ -326,6 +334,7 @@ fn refusal_status(message: &str) -> (StatusCode, &'static str, &str) {
     match kind {
         "stale_revision" => (StatusCode::CONFLICT, "stale_revision", rest),
         "claimed" => (StatusCode::CONFLICT, "claimed", rest),
+        "duplicate" => (StatusCode::CONFLICT, "duplicate", rest), // #14069
         "not_found" => (StatusCode::NOT_FOUND, "not_found", rest),
         "unavailable" => (StatusCode::SERVICE_UNAVAILABLE, "unavailable", rest),
         "invalid" => (StatusCode::BAD_REQUEST, "invalid", rest),
@@ -373,7 +382,7 @@ fn failure_response(id: Option<&InstanceId>, family: &str, failure: TaFailure) -
 }
 
 /// One `info!` line per config write: instance, family, status. Never a value.
-fn log_write(raw_id: Option<&str>, family: &str, response: &Response) {
+pub(super) fn log_write(raw_id: Option<&str>, family: &str, response: &Response) {
     info!(
         instance = raw_id.unwrap_or("-"),
         family,

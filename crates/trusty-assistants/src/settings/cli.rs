@@ -15,10 +15,10 @@ use anyhow::Result;
 use serde_json::Value;
 
 use super::profile::ProfileField;
-use super::{SettingsError, indexes, instance_home, profile, project, sign_ins, skills};
+use super::{SettingsError, indexes, instance_home, profile, project, projects, sign_ins, skills};
 
 /// The one-line usage a refused command line prints after its reason.
-pub const SETTINGS_USAGE_SHORT: &str = "usage: ta settings project|profile|search-indexes|skills|sign-ins get|set …; `ta settings --help` prints the details";
+pub const SETTINGS_USAGE_SHORT: &str = "usage: ta settings project|profile|search-indexes|skills|sign-ins get|set …, or projects list|get|set; `ta settings --help` prints the details";
 
 /// `ta settings --help`.
 pub const SETTINGS_USAGE: &str = concat!(
@@ -39,11 +39,11 @@ pub const SETTINGS_USAGE: &str = concat!(
     " settings profile set --revision <rev> [--name|--email|--timezone|--location|--preferred-model <v>]…\n\n\
 Each verb prints one JSON object. A set takes the revision its get printed;\n\
 a stale one is refused. A refused request exits 2 with `Error: <kind>: <reason>`\n\
-on stderr, kind one of invalid, not_found, stale_revision, claimed, unavailable.\n",
+on stderr, kind one of invalid, not_found, stale_revision, claimed, duplicate, unavailable.\n",
 );
 
 /// The flags of one command line, by name.
-type Flags = BTreeMap<String, String>;
+pub(crate) type Flags = BTreeMap<String, String>;
 
 /// `--flag value` pairs; a repeated or valueless flag is a usage error.
 /// Test: `super::tests::cli_tests::flags_take_one_verbatim_value_each`.
@@ -65,14 +65,14 @@ pub(crate) fn parse_flags(words: &[String]) -> Result<Flags, SettingsError> {
 }
 
 /// Take `flag` out of `flags`, or refuse its absence.
-fn required(flags: &mut Flags, flag: &str) -> Result<String, SettingsError> {
+pub(crate) fn required(flags: &mut Flags, flag: &str) -> Result<String, SettingsError> {
     flags
         .remove(flag)
         .ok_or_else(|| SettingsError::Usage(format!("`{flag}` is required")))
 }
 
 /// Refuse any flag left after the verb took its own.
-fn no_more(flags: &Flags) -> Result<(), SettingsError> {
+pub(crate) fn no_more(flags: &Flags) -> Result<(), SettingsError> {
     match flags.keys().next() {
         Some(flag) => Err(SettingsError::Usage(format!("unknown flag `{flag}`"))),
         None => Ok(()),
@@ -91,7 +91,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         args.first().map(String::as_str),
         None | Some("--help" | "-h")
     ) {
-        print!("{SETTINGS_USAGE}");
+        print!("{SETTINGS_USAGE}{}", projects::USAGE); // #14069
         return Ok(());
     }
     let value = dispatch(args).await?;
@@ -105,8 +105,10 @@ pub(crate) async fn dispatch(args: &[String]) -> Result<Value, SettingsError> {
         return Err(SettingsError::Usage("give a family and get or set".into()));
     };
     let mut flags = parse_flags(words)?;
-    if family == "profile" {
-        return run_profile(verb, &mut flags);
+    match family.as_str() {
+        "profile" => return run_profile(verb, &mut flags),
+        "projects" => return projects::run(verb, &mut flags), // #14069
+        _ => {}
     }
     if !matches!(
         family.as_str(),
