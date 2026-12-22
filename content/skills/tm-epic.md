@@ -53,6 +53,21 @@ lag confined to an unlinked phase newer than every linked one looks like the
 absence of such a phase, and with no linked phase at all the row is INFO —
 nothing to cross-check against.
 
+## Design first (owner ruling 2026-12-22, #14047)
+
+A major architectural change is design-first. The order is fixed:
+
+1. A high-level design under `docs/research/<topic>/`.
+2. Human ratification of that design.
+3. ADRs, with an explicit check between phases.
+4. Epics derived from the accepted design.
+5. Execution.
+
+File an epic or a phase ticket only from a ratified design. Never file one
+from an unratified proposal, a PRD or a draft plan; the closed #14019–#14025
+(an epic and six phases filed from a PRD) are the case this rule prevents.
+An unratified proposal goes to the owner for ratification first.
+
 ## The gate test
 
 Use a tracker with phases only when a **gate** sits between stages: one stage
