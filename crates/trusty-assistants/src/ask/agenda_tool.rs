@@ -9,7 +9,9 @@
 //! `calendar_availability` uses), the native task lists as the turn's fixed
 //! viewer, and the plan store; joins them with [`super::agenda`]. Each
 //! source that fails, or is read only in part, is listed under `missing`
-//! and `complete` is false. Task lists and plans are read only on the owner
+//! and `complete` is false. Times are shown in the `time_zone` argument,
+//! else the own calendar's zone, else the owner calendar's; with none known
+//! the call is refused, never answered in UTC. Task lists and plans are read only on the owner
 //! channel, like `task_lists`. Registered for every instance with no
 //! `[grants]` row: it writes nothing.
 //! Test: `crate::ask::agenda_tool::tests` — the whole module.
@@ -124,9 +126,15 @@ pub fn parse_args(args: &Value) -> Result<AgendaArgs, String> {
 }
 
 impl AgendaTool {
-    /// Read every source over `[start, end)` and join them; never fails: a
-    /// source that cannot be read is named under `missing`.
-    async fn report(&self, start: DateTime<Utc>, end: DateTime<Utc>, zone: Option<Tz>) -> Value {
+    /// Read every source over `[start, end)` and join them; a source that
+    /// cannot be read is named under `missing`. Refuses only when no zone is
+    /// known: not given, and reported by neither calendar.
+    async fn report(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        zone: Option<Tz>,
+    ) -> Result<Value, String> {
         let mut missing: Vec<Value> = Vec::new();
         let mut read: Vec<&str> = Vec::new();
         let mut note =
@@ -154,17 +162,20 @@ impl AgendaTool {
                 &mut read,
             ),
         }
-        let own_zone = listings
-            .first()
-            .and_then(|(_, l)| l.as_ref().ok())
-            .and_then(|body| body.get("timeZone"))
-            .and_then(Value::as_str)
-            .and_then(|z| z.parse::<Tz>().ok());
-        let window = Window {
-            start,
-            end,
-            zone: zone.or(own_zone).unwrap_or(Tz::UTC),
-        };
+        // #13783: the argument, then the own calendar's zone, then the owner's;
+        // never a silent UTC, which would put date-only items on the wrong day.
+        let listed_zone = listings.iter().find_map(|(_, listing)| {
+            listing
+                .as_ref()
+                .ok()
+                .and_then(|body| body.get("timeZone"))
+                .and_then(Value::as_str)
+                .and_then(|z| z.parse::<Tz>().ok())
+        });
+        let zone = zone
+            .or(listed_zone)
+            .ok_or("no calendar reports a time zone; give `time_zone`")?;
+        let window = Window { start, end, zone };
         let mut items: Vec<AgendaItem> = Vec::new();
         for (source, listing) in &listings {
             let (rows, reason) = calendar_items(*source, listing, &window);
@@ -186,7 +197,7 @@ impl AgendaTool {
         items.truncate(MAX_ITEMS);
         let complete = missing.is_empty() && dropped == 0;
         let local = |t: DateTime<Utc>| t.with_timezone(&window.zone).to_rfc3339();
-        json!({
+        Ok(json!({
             "time_zone": window.zone.name(),
             "window_start": local(start), "window_end": local(end),
             "complete": complete,
@@ -200,7 +211,7 @@ impl AgendaTool {
                 "the agenda is NOT complete: name each source under `missing` as not read, \
                  never as empty; give each time exactly as listed"
             },
-        })
+        }))
     }
 
     /// The live tasks due in the window, or why the lists were not read.
@@ -261,7 +272,7 @@ impl ToolExecutor for AgendaTool {
                     "properties": {
                         "start": {"type": "string", "description": "Window start, RFC 3339 with offset (included)."},
                         "end": {"type": "string", "description": "Window end, RFC 3339 with offset (excluded); at most 14 days after start."},
-                        "time_zone": {"type": "string", "description": "IANA zone for the times returned; default: the own calendar's zone."}
+                        "time_zone": {"type": "string", "description": "IANA zone for the times returned; default: the own calendar's zone, else the owner calendar's."}
                     },
                     "required": ["start", "end"]
                 }
@@ -271,9 +282,10 @@ impl ToolExecutor for AgendaTool {
 
     async fn execute(&self, args: Value) -> ToolResult {
         match parse_args(&args) {
-            Ok((start, end, zone)) => {
-                ToolResult::ok(self.report(start, end, zone).await.to_string())
-            }
+            Ok((start, end, zone)) => match self.report(start, end, zone).await {
+                Ok(report) => ToolResult::ok(report.to_string()),
+                Err(cause) => ToolResult::err(format!("{AGENDA_TOOL_NAME}: {cause}")),
+            },
             Err(cause) => ToolResult::err(format!("{AGENDA_TOOL_NAME}: {cause}")),
         }
     }

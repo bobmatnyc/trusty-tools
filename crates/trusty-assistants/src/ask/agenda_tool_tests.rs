@@ -182,7 +182,9 @@ async fn a_failed_calendar_is_missing_and_the_rest_still_read() {
 #[tokio::test]
 async fn an_unusable_account_is_a_missing_calendar_not_an_empty_one() {
     let f = fixture(own_events(), Ok(false)).await;
-    let body = run(&f.tool, args()).await;
+    let mut zoned = args();
+    zoned["time_zone"] = json!("UTC");
+    let body = run(&f.tool, zoned).await;
     assert_eq!(body["complete"], false);
     assert_eq!(missing_sources(&body), ["calendar"]);
     assert_eq!(item_titles(&body), ["Q", "report"]);
@@ -225,6 +227,54 @@ async fn a_turn_with_no_viewer_names_tasks_and_plans_as_missing() {
     assert_eq!(body["complete"], false);
     assert_eq!(missing_sources(&body), ["tasks", "plans"]);
     assert_eq!(item_titles(&body), ["A"]);
+}
+
+/// #13783: the own read fails and no `time_zone` is given: the owner
+/// calendar's zone is used, so a date-only task due the next local day stays
+/// out of an evening window (a UTC fallback would let it in).
+#[tokio::test]
+async fn a_failed_own_read_takes_the_owner_zone_never_utc() {
+    let lists = HashMap::from([
+        ("primary".to_string(), Err(BackendError::Request)),
+        (
+            OWNER_CAL.to_string(),
+            Ok(json!({"timeZone": "America/New_York", "items": []})),
+        ),
+    ]);
+    let f = fixture(lists, Ok(true)).await;
+    let next_day = NewTask {
+        list: "Work".to_string(),
+        title: "tomorrow".to_string(),
+        due: Some("2026-12-08".to_string()),
+        ..NewTask::default()
+    };
+    let created = at("2026-12-06T12:00:00Z");
+    f.tool
+        .tasks
+        .add_task(&Principal::owner(), next_day, created)
+        .await
+        .expect("task");
+    // 20:00-23:30 New York on Dec 7 is 01:00-04:30 UTC on Dec 8.
+    let evening = json!({"start": "2026-12-07T20:00:00-05:00", "end": "2026-12-07T23:30:00-05:00"});
+    let body = run(&f.tool, evening).await;
+    assert_eq!(body["time_zone"], "America/New_York", "{body}");
+    assert_eq!(body["window_start"], "2026-12-07T20:00:00-05:00");
+    assert_eq!(missing_sources(&body), ["calendar:own"]);
+    assert!(!item_titles(&body).contains(&"tomorrow"), "{body}");
+}
+
+/// #13783: no zone given and none reported by any calendar: refused, asking
+/// for `time_zone`, rather than answered in UTC.
+#[tokio::test]
+async fn no_known_zone_is_refused_asking_for_time_zone() {
+    let lists = HashMap::from([
+        ("primary".to_string(), Err(BackendError::Request)),
+        (OWNER_CAL.to_string(), Ok(json!({"items": []}))),
+    ]);
+    let f = fixture(lists, Ok(true)).await;
+    let result = f.tool.execute(args()).await;
+    assert!(result.is_error(), "{result:?}");
+    assert!(result.content().contains("time_zone"), "{result:?}");
 }
 
 /// A window with nothing in it, every source read, is complete and empty.
