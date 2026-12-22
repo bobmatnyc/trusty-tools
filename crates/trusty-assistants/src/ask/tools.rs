@@ -91,7 +91,7 @@ use super::threads::Origin;
 use super::web_search::WebSearchTool;
 use super::workspace_edit::{WORKSPACE_EDIT_TOOL_NAME, register_workspace_edit_approved};
 use super::write_grants::WriteGrants;
-use crate::assistants::AssistantHome;
+use crate::assistants::{AssistantHome, AssistantInstanceId};
 use crate::channels::accounts::ConfigAccountBinding;
 
 /// Known read-only MCP tools, by the server name in `servers.toml`.
@@ -351,6 +351,24 @@ pub struct AskTools {
     /// The turn's tool-call record, held by `save_markdown`; the ask logs
     /// into it ([`super::live_state::logged_into`], #12832 crit 7).
     pub calls: ToolCalls,
+}
+
+impl AskTools {
+    /// Log the MCP loader's findings, and how many tools were left out.
+    ///
+    /// Why: #11650 — a dead or broken MCP server must not be silent. See
+    /// #12453: moved here from `AskEngine::run_turns` for the SLOC cap.
+    /// Test: none asserts on these log lines; it only logs.
+    pub fn log(&self, instance: &AssistantInstanceId) {
+        self.diagnostics.log();
+        if !self.excluded.is_empty() {
+            tracing::debug!(
+                instance = %instance,
+                excluded = self.excluded.len(),
+                "ask: MCP tools off the read-only allowlist were not registered",
+            );
+        }
+    }
 }
 
 /// Build the ask registry from a loaded MCP set for the instance at `home`,

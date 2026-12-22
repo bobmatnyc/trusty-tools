@@ -4,9 +4,47 @@
 use serde_json::{Value, json};
 use trusty_code::tools::{ToolRegistry, ToolResult};
 
+use super::live_state::{self, ToolCalls};
 use super::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
-use super::{AskKind, AskOrigin, PROPOSE_HANDOFF_TOOL_NAME, owner_turns, tool_fence};
+use super::{AskEngine, AskKind, AskOrigin, PROPOSE_HANDOFF_TOOL_NAME, owner_turns, tool_fence};
 
+/// The `/code` early return of `AskEngine::run_turns`: the answer and its turn.
+///
+/// Why: #12453 — moved out of `ask/mod.rs` for the 500-SLOC cap.
+/// What: `None` when [`answer`] does not take the question, so the model
+/// runs; otherwise the reply with a turn that read nothing before the model
+/// and records `calls` as they stand.
+/// Test: `super::tests::tools_tests::code_command_proposes_once_and_status_only_reads`.
+pub(super) async fn turn(
+    engine: &AskEngine,
+    question: &str,
+    registry: &ToolRegistry,
+    calls: &ToolCalls,
+    slack_offered: bool,
+) -> Option<(String, live_state::Turn)> {
+    // See #12453
+    let reply = answer(question, engine.origin, engine.kind, registry).await?;
+    let turn = live_state::Turn {
+        engine_read: None,
+        calls: calls.snapshot(),
+        slack_offered,
+    };
+    Some((reply, turn))
+}
+
+/// The reply to a `/code <task>` or `/code-status <key>` question.
+///
+/// Why: #12453 — the owner ruled that every assistant reaches Trusty Code for
+/// coding tasks, through the same scoped and logged tools a model turn uses,
+/// so the command proposes or reads and never approves or dispatches.
+/// What: `None` for any other question. For an origin other than the owner's
+/// two channels, a non-`Ask` kind, or a registry without the tool, a refusal.
+/// Otherwise `/code` calls `propose_handoff` with target `tc` and replies
+/// with the approve command; `/code-status` calls the read-only status tool.
+/// A refused proposal names its reason; no model request is made.
+/// Test: `super::tests::tools_tests::code_command_proposes_once_and_status_only_reads`,
+/// `super::tests::tools_tests::code_command_refuses_indirect_or_unverified_turns`,
+/// `super::tests::tools_tests::code_command_names_a_project_dir_that_is_not_isolated`.
 pub(super) async fn answer(
     question: &str,
     origin: Option<AskOrigin>,

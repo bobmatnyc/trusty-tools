@@ -698,14 +698,8 @@ impl AskEngine {
         // #12832: `save_markdown` writes into this thread's own file store.
         let tools = self.ask_tools(&mcp, &limits);
         // #11650: a dead or broken MCP server must not be silent.
-        tools.diagnostics.log();
-        if !tools.excluded.is_empty() {
-            tracing::debug!(
-                instance = %self.home.id(),
-                excluded = tools.excluded.len(),
-                "ask: MCP tools off the read-only allowlist were not registered",
-            );
-        }
+        // See #12453: moved into `AskTools::log` for the SLOC cap.
+        tools.log(self.home.id());
         // #13178: the write tools named from the registry the model is given.
         let system = format!(
             "{system}\n{}",
@@ -717,17 +711,11 @@ impl AskEngine {
         let slack_offered = store_claims::slack_offered(&tools.registry);
         // #13322: fenced outside the call log, so recorded call text stays raw.
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
-        if let Some(answer) =
-            code_command::answer(question, self.origin, self.kind, &registry).await
+        // See #12453: `/code` and `/code-status` answer without the model.
+        if let Some(done) =
+            code_command::turn(self, question, &registry, &calls, slack_offered).await
         {
-            return Ok((
-                answer,
-                live_state::Turn {
-                    engine_read: None,
-                    calls: calls.snapshot(),
-                    slack_offered,
-                },
-            ));
+            return Ok(done);
         }
         let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
