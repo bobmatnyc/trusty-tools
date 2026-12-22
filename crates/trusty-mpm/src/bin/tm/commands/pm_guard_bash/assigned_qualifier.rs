@@ -138,14 +138,14 @@ fn opens_no_list(before: &[char]) -> bool {
 /// "Array Parameters"; zshmisc(1), "Simple Commands"). There the `(` opens
 /// no glob-qualifier list; anywhere else (`print a=(…)`) it does.
 /// What: `before` ends with a name (a letter or `_`, then letters, digits or
-/// `_`), with only blanks before it back to the text's start, a newline, `;`,
-/// `&` or `|`. That character must not follow a `\` (a literal or a line
-/// continuation), `&` must not follow `>` or `<`, and `|` must not follow
-/// `>` (a redirect such as `>&` or `>|`, whose target zsh globs). Any other
-/// case keeps the list,
-/// so an assignment after another (`x=1 a=(…)`) is still scanned: reading
-/// too much only refuses more. The elements' own `(` lists are scanned as
-/// before.
+/// `_`), and the token before it, past blanks, is the text's start, a
+/// newline, or a whole run of `;`, `&`, `|`, `<` and `>` that is exactly one
+/// command separator in [`SEPARATORS`]. The newline or the run must not
+/// follow a `\` (a literal or a line continuation). A run holding `<` or `>`
+/// is a redirect (`>&|`, `2>&|`, `&>>|`), whose target zsh globs, so it never
+/// matches. Any other case keeps the list, so an assignment after another
+/// (`x=1 a=(…)`) or after `&|` is still scanned: reading too much only
+/// refuses more. The elements' own `(` lists are scanned as before.
 /// Test: `an_array_assignment_in_command_position_opens_no_list_13992`,
 /// `a_qualifier_in_or_beside_an_array_assignment_still_counts_13992`.
 fn opens_array_assignment(before: &[char]) -> bool {
@@ -161,16 +161,29 @@ fn opens_array_assignment(before: &[char]) -> bool {
     let mut prior = before[..start]
         .iter()
         .rev()
-        .skip_while(|c| matches!(**c, ' ' | '\t'));
-    let (end, escape) = (prior.next(), prior.next());
-    match end {
-        None => true,
-        Some('\n' | ';') => escape != Some(&'\\'),
-        Some('&') => !matches!(escape, Some('\\' | '>' | '<')),
-        Some('|') => !matches!(escape, Some('\\' | '>')),
-        _ => false,
+        .skip_while(|c| matches!(**c, ' ' | '\t'))
+        .peekable();
+    // #13992 round 1: read the whole operator token, not one character, so a
+    // redirect such as `>&|` is never taken for the separator `|`.
+    let mut token = String::new();
+    while let Some(&&c) = prior.peek() {
+        if !matches!(c, ';' | '&' | '|' | '<' | '>') {
+            break;
+        }
+        token.insert(0, c);
+        prior.next();
+    }
+    match (token.as_str(), prior.next()) {
+        ("", None) => true,
+        ("", Some('\n')) => prior.next() != Some(&'\\'),
+        ("", _) => false,
+        (token, escape) => escape != Some(&'\\') && SEPARATORS.contains(&token),
     }
 }
+
+/// #13992: the command separators after which the next word is in command
+/// position: `;`, `&`, `&&`, `|`, `||` and zsh's `|&`.
+const SEPARATORS: [&str; 6] = [";", "&", "&&", "|", "||", "|&"];
 
 #[cfg(test)]
 mod tests {
