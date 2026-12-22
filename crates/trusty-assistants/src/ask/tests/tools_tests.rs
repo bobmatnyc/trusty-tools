@@ -11,6 +11,7 @@ use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
+use crate::ask::agenda_tool::AGENDA_TOOL_NAME;
 use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
@@ -200,6 +201,8 @@ const ASK_NATIVE_TOOLS: &[&str] = &[
     // #12832 crit 7: the read of a saved file, offered beside `save_markdown`.
     "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
+    // #13783: the agenda read, registered with no grant.
+    AGENDA_TOOL_NAME,
     // #12453: the read-only `service_directory`, registered inside the gate.
     "service_directory",
     // #13437: the read-only native task lists.

@@ -64,6 +64,7 @@ use self::approved_write::WriteClasses;
 use self::google_create::{GMAIL_DRAFT_TOOL_NAME, register_google_creates};
 use self::handoff_status_tool::HandoffStatusTool;
 use super::about_me::{AboutMe, AboutTurn, is_read_class};
+use super::agenda_tool::register_agenda;
 use super::archive_eligibility::facts_records::facts_for;
 use super::availability_tool::register_availability;
 use super::bound_account::forced_account;
@@ -489,7 +490,12 @@ pub(crate) fn build_registry_with(
     // #13437: read-only native task lists; the viewer is fixed here, never by the
     // model, and a turn off the owner channel has none, so every call is refused.
     let viewer = crate::tasks::viewer_for(turn.origin, turn.thread_origin);
-    registry.register(Arc::new(crate::tasks::TaskListsTool::new(home, viewer)));
+    registry.register(Arc::new(crate::tasks::TaskListsTool::new(
+        home,
+        viewer.clone(),
+    )));
+    // #13783: the agenda read; unconditional, never behind `grants.allows`.
+    register_agenda(&mut registry, home, viewer);
     // #13461: neither is registered for a read-only turn (see `store_tools`).
     if store_tools {
         // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.

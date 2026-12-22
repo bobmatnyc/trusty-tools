@@ -9,6 +9,7 @@
 use trusty_code::mcp::McpToolSet;
 
 use super::{instance, owner_turn, tool_names, unbound};
+use crate::ask::agenda_tool::AGENDA_TOOL_NAME;
 use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
@@ -67,6 +68,8 @@ async fn an_instance_with_no_grant_gets_no_own_write_tool() {
         assert!(has(&names, CONFLICTS_TOOL_NAME), "{tail:?}: {names:?}");
         // #13773: availability reads need no calendar write grant.
         assert!(has(&names, AVAILABILITY_TOOL_NAME), "{tail:?}: {names:?}");
+        // #13783: the agenda read needs no grant either.
+        assert!(has(&names, AGENDA_TOOL_NAME), "{tail:?}: {names:?}");
     }
 }
 
@@ -216,6 +219,18 @@ async fn workspace_edit_stays_unregistered_with_every_grant() {
 /// was, ungranted and fully granted, and the tool itself is a read.
 #[tokio::test]
 async fn the_availability_read_leaves_the_write_tool_set_unchanged() {
+    read_leaves_the_write_tool_set_unchanged(AVAILABILITY_TOOL_NAME);
+}
+
+/// #13783: the same for the agenda read: the acting tools are exactly the
+/// ones registered without it, ungranted and fully granted.
+#[tokio::test]
+async fn the_agenda_read_leaves_the_write_tool_set_unchanged() {
+    read_leaves_the_write_tool_set_unchanged(AGENDA_TOOL_NAME);
+}
+
+/// `read` is registered, is a read, and the acting set is the fixed one.
+fn read_leaves_the_write_tool_set_unchanged(read: &str) {
     use crate::ask::about_me::{is_acting_class, is_read_class};
     use crate::ask::invite::COPY_TOOL_NAME;
     use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
@@ -238,7 +253,7 @@ async fn the_availability_read_leaves_the_write_tool_set_unchanged() {
             );
         }
         let names = registered(&home);
-        assert!(has(&names, AVAILABILITY_TOOL_NAME), "{names:?}");
+        assert!(has(&names, read), "{read}: {names:?}");
         let mut acting: Vec<&str> = names
             .iter()
             .map(String::as_str)
@@ -253,6 +268,6 @@ async fn the_availability_read_leaves_the_write_tool_set_unchanged() {
         want.sort();
         assert_eq!(acting, want);
     }
-    assert!(is_read_class(AVAILABILITY_TOOL_NAME));
-    assert!(!is_acting_class(AVAILABILITY_TOOL_NAME));
+    assert!(is_read_class(read), "{read}");
+    assert!(!is_acting_class(read), "{read}");
 }
