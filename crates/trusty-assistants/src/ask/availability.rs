@@ -7,10 +7,11 @@
 //! Reads only: nothing here needs a calendar write grant.
 //! Test: `crate::ask::availability::tests` — the whole module.
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono_tz::Tz;
 use serde_json::Value;
 
-use super::conflicts::{Classified, Source, classify};
+use super::conflicts::{Classified, Source, classify, day_bounds};
 use super::gw_backend::BackendError;
 
 /// What to find: a slot of `duration` inside `[window_start, window_end)`,
@@ -56,7 +57,7 @@ pub struct Availability {
     pub missing: Vec<MissingSource>,
     /// Busy intervals as read, before buffers, sorted and merged.
     pub busy: Vec<(DateTime<Utc>, DateTime<Utc>)>,
-    /// All-day events in the window; listed, never blocking (as conflicts).
+    /// Busy all-day events reaching the window; each blocks its whole days.
     pub all_day_events: usize,
 }
 
@@ -85,7 +86,9 @@ pub enum AvailabilityError {
 /// Why: #13773 — slot finding with buffers must be computed, not left to the
 /// model, and an unread calendar must never read as free time.
 /// What: classifies each row with [`classify`]: cancelled, declined and free
-/// rows do not block; all-day rows are counted, never blocking. Each timed
+/// rows do not block. A busy all-day row blocks its whole days, from local
+/// midnight of its first date to local midnight of its end date, in the
+/// listing's `timeZone`. Each timed
 /// row blocks `[start - buffer_after, end + buffer_before)`, so the slot keeps
 /// `buffer_before` after the event before it and `buffer_after` before the
 /// next one. Buffers separate a slot from events, not from the window edges:
@@ -94,8 +97,12 @@ pub enum AvailabilityError {
 /// `gw_backend` lists them). A source is missing, and all slots withheld,
 /// when its read failed, its body has no `items`, it carries a
 /// `nextPageToken` (a partial list), it holds an unexpanded series row
-/// (`recurrence`), or a row is unreadable.
-/// Test: `fixture_a_buffers_on_both_sides_leave_one_slot`,
+/// (`recurrence`), a row is unreadable, or a busy all-day row has no day
+/// bounds (no `timeZone`, or an end not after its start).
+/// Test: `a_busy_all_day_row_blocks_its_whole_days`,
+/// `a_free_all_day_row_does_not_block`,
+/// `an_all_day_row_without_a_time_zone_marks_the_source_missing`,
+/// `fixture_a_buffers_on_both_sides_leave_one_slot`,
 /// `fixture_b_one_minute_more_leaves_no_slot`,
 /// `buffer_before_is_kept_after_the_previous_event`,
 /// `buffer_after_is_kept_before_the_next_event`,
@@ -229,11 +236,40 @@ fn busy_of(
                 busy.push((e.start, e.end));
             }
             Classified::Timed(_) | Classified::Excluded => {}
-            Classified::AllDay { .. } => all_day += 1,
+            // #13773: a busy all-day row (vacation, offsite) blocks its days;
+            // free ones were already excluded by `classify`.
+            Classified::AllDay { start, end } => {
+                let (from, to) = all_day_span(body, start, end)?;
+                if from < reach_end && reach_start < to {
+                    busy.push((from, to));
+                    all_day += 1;
+                }
+            }
             Classified::Unreadable => return Err("an event has no readable start and end".into()),
         }
     }
     Ok((busy, all_day))
+}
+
+/// The UTC span of all-day dates `[start, end)` in the listing's `timeZone`,
+/// or why it has none.
+fn all_day_span(
+    body: &Value,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> Result<(DateTime<Utc>, DateTime<Utc>), String> {
+    let no_bounds = || "an all-day event has no day bounds in this calendar".to_string();
+    let zone = body
+        .get("timeZone")
+        .and_then(Value::as_str)
+        .and_then(|z| z.parse::<Tz>().ok())
+        .ok_or_else(no_bounds)?;
+    if end <= start {
+        return Err(no_bounds());
+    }
+    let (from, _) = day_bounds(start, zone).ok_or_else(no_bounds)?;
+    let (to, _) = day_bounds(end, zone).ok_or_else(no_bounds)?;
+    Ok((from, to))
 }
 
 /// Sort and merge overlapping or touching intervals.

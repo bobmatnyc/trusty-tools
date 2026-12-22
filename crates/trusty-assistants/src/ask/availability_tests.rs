@@ -221,3 +221,69 @@ fn a_candidate_with_a_missing_source_is_unknown() {
         CandidateVerdict::Unknown
     );
 }
+
+fn all_day(id: &str, start: &str, end: &str, extra: Value) -> Value {
+    let mut row = json!({"id": id, "start": {"date": start}, "end": {"date": end}});
+    if let (Some(row), Some(extra)) = (row.as_object_mut(), extra.as_object()) {
+        row.extend(extra.clone());
+    }
+    row
+}
+
+fn zoned(zone: &str, rows: Vec<Value>) -> Result<Value, BackendError> {
+    Ok(json!({"timeZone": zone, "items": rows}))
+}
+
+#[test]
+fn a_busy_all_day_row_blocks_its_whole_days() {
+    // One day, in the calendar's zone: 2026-12-07 in Berlin is 23:00Z on the
+    // 6th to 23:00Z on the 7th, so only the evening hour after it is free.
+    let req = request(("09:00", "23:59"), 30, 0, 0);
+    let one_day = vec![all_day("offsite", "2026-12-07", "2026-12-08", json!({}))];
+    let a = slots_of(&req, &zoned("Europe/Berlin", one_day));
+    assert!(a.complete());
+    assert_eq!(spans(&a), vec![(at("23:00"), at("23:59"))]);
+    assert_eq!(a.all_day_events, 1);
+    // A multi-day vacation that began days before blocks the whole window.
+    let multi = vec![all_day("vacation", "2026-12-04", "2026-12-09", json!({}))];
+    let a = slots_of(&req, &zoned("UTC", multi));
+    assert_eq!(spans(&a), vec![]);
+    // One that ends on the window's day (end date exclusive) touches it only
+    // partly: the 6th blocks until 00:00Z on the 7th, before a 00:00 window,
+    // and its buffer reaches into the window.
+    let req = request(("00:00", "02:00"), 30, 60, 0);
+    let ending = vec![all_day("trip", "2026-12-05", "2026-12-07", json!({}))];
+    let a = slots_of(&req, &zoned("UTC", ending));
+    assert_eq!(spans(&a), vec![(at("01:00"), at("02:00"))]);
+}
+
+#[test]
+fn a_free_all_day_row_does_not_block() {
+    let req = request(("09:00", "10:00"), 30, 0, 0);
+    let free = vec![all_day(
+        "holiday",
+        "2026-12-07",
+        "2026-12-08",
+        json!({"transparency": "transparent"}),
+    )];
+    let a = slots_of(&req, &zoned("UTC", free));
+    assert_eq!(spans(&a), vec![(at("09:00"), at("10:00"))]);
+    assert_eq!(a.all_day_events, 0);
+}
+
+#[test]
+fn an_all_day_row_without_a_time_zone_marks_the_source_missing() {
+    let req = request(("09:00", "10:00"), 30, 0, 0);
+    let cases = [
+        Ok(json!({"items": [all_day("offsite", "2026-12-07", "2026-12-08", json!({}))]})),
+        zoned(
+            "UTC",
+            vec![all_day("backwards", "2026-12-08", "2026-12-07", json!({}))],
+        ),
+    ];
+    for body in cases {
+        let a = slots_of(&req, &body);
+        assert!(!a.complete(), "{body:?}");
+        assert_eq!(a.slots, vec![]);
+    }
+}

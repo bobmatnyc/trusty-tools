@@ -200,7 +200,7 @@ impl ToolExecutor for AvailabilityTool {
                 "name": AVAILABILITY_TOOL_NAME,
                 "description": "Free slots in a time window on this assistant's own calendar and \
                                 the owner's calendar (when the owner set one), computed exactly, \
-                                with recurring events expanded. Use it for any free-time or \
+                                with recurring events expanded and busy all-day events blocking their whole days. Use it for any free-time or \
                                 scheduling answer instead of working times out by hand. Buffers \
                                 keep a slot clear of events before and after it; they do not apply \
                                 at the window's start or end, so a slot may start exactly at \
