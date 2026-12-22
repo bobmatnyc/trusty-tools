@@ -11,3 +11,9 @@ Fixed
   commit as `unknown` instead of the SHA and dirty flag of a repository it
   happens to sit inside. The git values are read only when that repository
   tracks the package's `Cargo.toml`.
+- Upgrade note: a shared `CARGO_TARGET_DIR` that already holds a build from
+  before this fix keeps the old stamp on the first manual install, because
+  cargo still checks the old build's rerun rules. Run
+  `cargo clean -p trusty-assistants --release` once in that directory before
+  the install. The signed install script does not use a shared target
+  directory and needs no step.
