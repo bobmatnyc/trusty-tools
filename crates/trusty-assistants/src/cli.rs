@@ -578,7 +578,9 @@ async fn run_approve(rest: &[String]) -> Result<()> {
             return Ok(());
         }
     }
-    match approve_step(&home, key, yes, clients, &gate).await? {
+    // See #12453: the user home is read once here and passed to the project check.
+    let user_home = crate::handoff::isolation::user_home();
+    match approve_step(&home, user_home.as_deref(), key, yes, clients, &gate).await? {
         ApproveStep::Review(text) => print!("{text}"),
         ApproveStep::Dispatched(report) => {
             if report.replayed {

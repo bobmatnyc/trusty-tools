@@ -519,7 +519,9 @@ pub(crate) fn build_registry_with(
         // #12832 crit 7: reads this session's saved files; cut where `save_markdown` is.
         registry.register(Arc::new(ReadSavedMarkdownTool::new(home, session)));
         // #12453 M10: proposes only; `ta approve` dispatches.
-        registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
+        // See #12453: the ask path reads the user home once, here.
+        let user_home = crate::handoff::isolation::user_home();
+        registry.register(Arc::new(ProposeHandoffTool::new(home.clone(), user_home)));
         // #12797: reads a keyed handoff's state; owner turns only, like the proposal.
         registry.register(Arc::new(HandoffStatusTool::new(home.clone())));
     }

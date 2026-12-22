@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use super::super::Target;
-use super::super::approvals::{Approvals, propose};
+use super::super::approvals::{ApprovalError, Approvals, propose};
 use super::super::isolation::{ProjectDirRefusal, check_isolated_under};
 use super::home;
 use crate::assistants::{AssistantHome, AssistantInstanceId};
@@ -29,7 +29,8 @@ fn sibling_with_project(home: &AssistantHome, dir: &Path) {
 
 /// `propose` is refused as not isolated, naming `want`, and records nothing.
 async fn refused_as_not_isolated(home: &AssistantHome, want: &str) {
-    let err = propose(home, Target::Tc, Some("k"), "build it")
+    // See #12453: the instance home stands in for the user home.
+    let err = propose(home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect_err("a project_dir that is not isolated is refused");
     let text = err.to_string();
@@ -84,10 +85,37 @@ async fn isolated_accepts_a_distinct_existing_directory() {
     );
     set_project(&home, project.path());
     sibling_with_project(&home, other.path());
-    let report = propose(&home, Target::Tc, Some("k"), "build it")
+    let report = propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect("an isolated project_dir is accepted");
     assert_eq!(report.project_dir.as_deref(), Some(project.path()));
+}
+
+/// Why: #12453 — the user home is the caller's argument; one that is not
+/// known, or does not resolve, refuses the check instead of passing it.
+/// Test: itself.
+#[tokio::test]
+async fn an_unresolvable_user_home_is_refused() {
+    let (root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, project.path());
+    let missing = root.path().join("no-such-home");
+    for user_home in [None, Some(missing.as_path())] {
+        let err = propose(&home, user_home, Target::Tc, Some("k"), "build it")
+            .await
+            .expect_err("an unresolvable user home is refused");
+        assert!(
+            matches!(
+                err,
+                ApprovalError::ProjectDirNotIsolated {
+                    reason: ProjectDirRefusal::Unchecked { .. },
+                    ..
+                }
+            ),
+            "{user_home:?}: {err:?}"
+        );
+        assert!(!Approvals::path_for(&home).exists());
+    }
 }
 
 /// Why: #12453 — the user's home is not a coding directory. A temp

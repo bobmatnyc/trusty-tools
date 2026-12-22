@@ -4,14 +4,17 @@
 //! through one isolated project directory. A directory that is missing, the
 //! user's home, a parent of it, or one another assistant also uses would let
 //! a coding run reach work that is not this assistant's.
-//! What: [`check_isolated`] refuses those cases with a [`ProjectDirRefusal`].
-//! It never picks another directory.
+//! What: [`check_isolated_under`] refuses those cases with a
+//! [`ProjectDirRefusal`]. It never picks another directory. See #12453: the
+//! user home is always the caller's argument, read once by [`user_home`].
 //! Test: `super::tests::isolation_tests` — the whole module.
 
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use super::approvals::ApprovalError;
+use super::project_dir;
 use crate::assistants::{AssistantError, AssistantHome, canonical_project_dir, project_claims};
 
 /// Why a configured `project_dir` is not an isolated coding directory.
@@ -32,14 +35,41 @@ pub enum ProjectDirRefusal {
     Unchecked { dir: PathBuf, reason: String },
 }
 
-/// [`check_isolated_under`] with the process user's home directory.
+/// The process user's home directory, read once by an entry point.
 ///
-/// Why: #12453 — the production entry point; tests inject the user home.
-/// What: reads the home from [`dirs::home_dir`]; none known is
+/// Why: #12453 — `ta approve` and the ask path's `propose_handoff` read it
+/// here and pass it down; nothing under [`required_project_dir`] reads `$HOME`,
+/// so the check cannot race a test that changes it.
+/// What: [`dirs::home_dir`]. `None` is refused later as
 /// [`ProjectDirRefusal::Unchecked`], never a pass.
-/// Test: `super::tests::isolation_tests::isolated_accepts_a_distinct_existing_directory`.
-pub(crate) fn check_isolated(home: &AssistantHome, dir: &Path) -> Result<(), ProjectDirRefusal> {
-    check_isolated_under(home, dir, dirs::home_dir().as_deref())
+/// Test: `super::tests::isolation_tests::an_unresolvable_user_home_is_refused`.
+// See #12453: the one production reader of the user home for this check.
+pub(crate) fn user_home() -> Option<PathBuf> {
+    dirs::home_dir()
+}
+
+/// The instance's project dir as configured, or [`ApprovalError::ProjectDirUnset`];
+/// [`ApprovalError::ProjectDirNotIsolated`] unless [`check_isolated_under`]
+/// passes against the caller's `user_home`.
+/// Test: `super::tests::isolation_tests::isolated_refuses_a_missing_project_dir`,
+/// `super::tests::isolation_tests::an_unresolvable_user_home_is_refused`.
+// See #12453: moved from approvals.rs; the user home is a parameter.
+pub(super) fn required_project_dir(
+    home: &AssistantHome,
+    user_home: Option<&Path>,
+) -> Result<PathBuf, ApprovalError> {
+    let instance = || home.id().to_string();
+    let dir = project_dir(home)?.ok_or_else(|| ApprovalError::ProjectDirUnset {
+        instance: instance(),
+    })?;
+    // See #12453: checked on the resolved path; the configured one is recorded.
+    check_isolated_under(home, &dir, user_home).map_err(|reason| {
+        ApprovalError::ProjectDirNotIsolated {
+            instance: instance(),
+            reason,
+        }
+    })?;
+    Ok(dir)
 }
 
 /// Refuse `dir` unless it is an isolated coding directory for `home`.

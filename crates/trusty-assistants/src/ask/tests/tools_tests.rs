@@ -333,7 +333,8 @@ async fn propose_handoff_writes_only_a_pending_proposal() {
 async fn propose_handoff_refuses_an_unset_project_dir() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let tool = ProposeHandoffTool::new(home.clone());
+    // See #12453: a temp user home, never `$HOME`.
+    let tool = ProposeHandoffTool::new(home.clone(), Some(tmp.path().to_path_buf()));
     match tool
         .execute(json!({ "task": "do it", "target": "tm" }))
         .await
@@ -356,7 +357,7 @@ async fn propose_handoff_refuses_an_unset_project_dir() {
 async fn propose_handoff_refuses_an_approved_run() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let tool = ProposeHandoffTool::new(home.clone());
+    let tool = ProposeHandoffTool::new(home.clone(), None);
     let args = json!({ "task": "add a retry", "target": "architect", "key": "a-1" });
     let turn = engine_turn(&format!("ta-ask:{}", home.id()), None)
         .with_origin(Some(AskOrigin::Cli))
@@ -379,7 +380,7 @@ async fn propose_handoff_refuses_an_approved_run() {
 async fn propose_handoff_to_the_architect_needs_no_project_dir() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let tool = ProposeHandoffTool::new(home.clone());
+    let tool = ProposeHandoffTool::new(home.clone(), None);
     let args = json!({ "task": "add a retry", "target": "architect", "key": "a-1" });
     let body = |result: ToolResult| match result {
         ToolResult::Success { text, .. } => serde_json::from_str::<Value>(&text).unwrap(),
