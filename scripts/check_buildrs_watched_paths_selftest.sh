@@ -10,7 +10,7 @@
 #   working (#4618). Each case drives the real script over a synthetic
 #   workspace in a throwaway git repository, so no cargo and no build.
 #
-# What: nine cases, then the live repository scan must pass.
+# What: ten cases, then the live repository scan must pass.
 #   1. an unguarded literal watch of a missing path fails, naming the path;
 #   2. the same watch passes once the path is committed;
 #   3. an unguarded array loop with a missing entry fails;
@@ -22,7 +22,9 @@
 #      (#8306-critic: a discarded process-substitution exit status used to
 #      turn this into a silent pass);
 #   9. perl missing from PATH fails before any build.rs is scanned, instead
-#      of the same silent-EOF pass (#8306-critic).
+#      of the same silent-EOF pass (#8306-critic);
+#  10. a missing watch printed from an `include!`d sibling file fails, and
+#      passes once committed (#13064).
 #
 # Usage: bash scripts/check_buildrs_watched_paths_selftest.sh
 # Exit: 0 when every case behaves; 1 otherwise.
@@ -154,6 +156,18 @@ printf 'fn main() {\n    // println!("cargo:rerun-if-changed=gone.txt");\n}\n' \
 track "${ws}"
 expect 0 "commented directive" "${ws}"
 
+# Case 10 (#13064): a watch printed from an `include!`d sibling file is
+# checked too — missing fails, committed passes.
+ws="$(new_ws included)"
+printf 'include!("build_list.rs");\nfn main() {}\n' > "${ws}/crates/pkg/build.rs"
+printf 'const L: &[&str] = &["cargo:rerun-if-changed=ui/src"];\n' \
+    > "${ws}/crates/pkg/build_list.rs"
+track "${ws}"
+expect 1 "missing watch in an included file" "${ws}" 'watches `ui/src`'
+mkdir -p "${ws}/crates/pkg/ui/src" && echo x > "${ws}/crates/pkg/ui/src/main.js"
+track "${ws}"
+expect 0 "committed watch in an included file" "${ws}"
+
 # Case 7: scan floor.
 ws="$(new_ws empty)"
 track "${ws}"
@@ -193,4 +207,4 @@ if [[ "${failures}" -gt 0 ]]; then
     echo "check_buildrs_watched_paths selftest: ${failures} case(s) failed." >&2
     exit 1
 fi
-echo "check_buildrs_watched_paths selftest: all 9 cases and the live scan pass."
+echo "check_buildrs_watched_paths selftest: all 10 cases and the live scan pass."
