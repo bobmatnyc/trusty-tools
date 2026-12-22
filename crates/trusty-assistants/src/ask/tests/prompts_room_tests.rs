@@ -159,3 +159,17 @@ async fn a_wrapped_list_with_an_unreadable_lookup_lists_nothing() {
         assert_eq!(calls.len(), 1, "the list was sent: {calls:?}");
     }
 }
+
+/// Why: #14051 — a prompts room past the old 10,000-drawer lookup cap still
+/// lets the wrapped list run, and its prompts stay out of the page.
+#[tokio::test]
+async fn a_wrapped_list_of_a_prompts_room_past_ten_thousand_still_lists() {
+    let mut rows: Vec<Value> = (0..10_000)
+        .map(|n| json!({ "drawer_id": format!("bulk-{n}") }))
+        .collect();
+    rows.extend([json!({ "drawer_id": "p-1" }), json!({ "drawer_id": "p-2" })]);
+    let (result, calls) = list(json!({}), Some(json!({ "drawers": rows }))).await;
+    assert!(!result.is_error(), "{}", result.content());
+    assert_eq!(listed(result.content()), [FACT]);
+    assert_eq!(calls.len(), 2, "{} calls", calls.len());
+}

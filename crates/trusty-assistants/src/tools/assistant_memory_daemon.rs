@@ -35,10 +35,6 @@ pub(crate) const PROMPTS_NOT_LISTED: &str = r#"{"results":[],"note":"Nothing is 
 /// (`handle_memory_list` in crates/trusty-memory/src/tools/memory_ops.rs).
 const DAEMON_LIST_LIMIT: u64 = 50;
 
-/// Most prompts-room drawers one lookup reads; a lookup that fills it fails
-/// closed, since a drawer past it could not be left out.
-const LOOKUP_LIMIT: u64 = 10_000;
-
 /// Whether `args` names [`PROMPTS_ROOM`], in any case or padding, as
 /// trusty-memory's own room label check reads it.
 /// Test: `prompts_room_tests::a_list_naming_the_prompts_room_returns_nothing_and_calls_no_daemon`.
@@ -50,8 +46,11 @@ pub(crate) fn names_prompts_room(args: &Value) -> bool {
 
 /// The `memory_list` arguments that read every [`PROMPTS_ROOM`] drawer of
 /// `palace`, retired ones included.
+/// Test: `prompts_room_tests::a_prompts_room_of_ten_thousand_drawers_still_lists_and_forgets`.
 pub(crate) fn lookup_args(palace: &Value) -> Value {
-    json!({ "palace": palace, "room": PROMPTS_ROOM, "limit": LOOKUP_LIMIT })
+    // #14051: no ceiling; a 10,000 cap failed every list and forget once the
+    // room held that many. The daemon only truncates to `limit`.
+    json!({ "palace": palace, "room": PROMPTS_ROOM, "limit": u64::MAX })
 }
 
 /// The drawer rows of a `memory_list` reply: under `drawers`, as the daemon
@@ -70,14 +69,11 @@ fn drawer_key(id: &str) -> String {
 
 /// The drawer ids a [`lookup_args`] `reply` lists.
 ///
-/// What: an error, never an empty set, when the reply has no row list, a row
-/// has no string `drawer_id`, or the rows fill [`LOOKUP_LIMIT`].
+/// What: an error, never an empty set, when the reply has no row list or a
+/// row has no string `drawer_id`.
 /// Test: `prompts_room_tests::an_unreadable_prompts_lookup_lists_nothing`.
 pub(crate) fn prompt_ids(reply: &Value) -> Result<HashSet<String>, String> {
     let rows = rows(reply).ok_or("refused: the prompts-room lookup has no drawer list")?;
-    if rows.len() as u64 >= LOOKUP_LIMIT {
-        return Err("refused: the prompts room holds too many drawers to leave out".into());
-    }
     rows.iter()
         .map(|row| {
             row["drawer_id"]

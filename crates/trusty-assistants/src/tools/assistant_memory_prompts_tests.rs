@@ -276,8 +276,77 @@ async fn an_unreadable_prompts_lookup_lists_nothing() {
             );
         }
     }
-    let full: Vec<Value> = (0..LOOKUP_LIMIT)
-        .map(|n| json!({ "drawer_id": format!("d{n}") }))
-        .collect();
-    assert!(prompt_ids(&json!({ "drawers": full })).is_err());
+}
+
+/// Why: #14051 — the prompts room grows with every captured prompt. Once it
+/// held 10,000 drawers the capped lookup failed every list and forget. With
+/// 10,002 prompts, the two fixed ones sorting past the old cap, a list on both
+/// paths still shows the own fact only, those prompts stay unforgettable, and
+/// the own fact is still forgotten.
+#[tokio::test]
+async fn a_prompts_room_of_ten_thousand_drawers_still_lists_and_forgets() {
+    let rows = rows();
+    let bulk = (0..10_000u64).map(|n| {
+        let id = format!("7b0c1f2e-0000-4000-9000-{n:012x}");
+        let tags = vec!["prompt-capture".to_string()];
+        (id, "prompts".to_string(), tags, format!("bulk {n}"))
+    });
+    rows.lock().expect("rows").splice(0..0, bulk);
+    let calls = Arc::default();
+    let daemon = daemon(Arc::clone(&rows), Arc::clone(&calls)).await;
+    for args in [json!({}), json!({ "limit": 1 })] {
+        let bound = run_in_policy(
+            daemon.socket(),
+            &policy(),
+            "memory_list",
+            args.clone(),
+            Replaces::Refused,
+        )
+        .await;
+        let ask = execute_in_palace(
+            daemon.socket(),
+            "assistant",
+            PALACE,
+            "memory_list",
+            args.clone(),
+        )
+        .await;
+        for (path, result) in [("bound", bound), ("ask", ask)] {
+            let text = match result {
+                ToolResult::Success(text) => text,
+                ToolResult::Error { message, .. } => panic!("{path} {args}: {message}"),
+            };
+            assert_eq!(listed(&text), [FACT], "{path} {args}");
+        }
+    }
+    for id in PROMPT_IDS {
+        let args = json!({ "drawer_id": id });
+        let bound = run_in_policy(
+            daemon.socket(),
+            &policy(),
+            "memory_forget",
+            args.clone(),
+            Replaces::Refused,
+        )
+        .await;
+        let ask =
+            execute_in_palace(daemon.socket(), "assistant", PALACE, "memory_forget", args).await;
+        for result in [bound, ask] {
+            assert!(
+                matches!(&result, ToolResult::Error { message, .. } if message.contains(NOT_IN_PALACE)),
+                "{id}: {result:?}"
+            );
+        }
+    }
+    assert!(!methods(&calls).contains(&"memory_forget".to_string()));
+    let forgot = run_in_policy(
+        daemon.socket(),
+        &policy(),
+        "memory_forget",
+        json!({ "drawer_id": FACT_ID }),
+        Replaces::Refused,
+    )
+    .await;
+    assert!(matches!(forgot, ToolResult::Success(_)), "{forgot:?}");
+    assert_eq!(rows.lock().expect("rows").len(), 10_002);
 }
