@@ -39,4 +39,19 @@ final class DesktopParityTests: XCTestCase {
         XCTAssertTrue(result.contains("2 calls · 50 tokens"))
         XCTAssertTrue(result.contains("1.00"))
     }
+
+    // See #12453: `unmetered` is optional, so the older /api/usage shape still decodes.
+    func testUsageDecodesWithAndWithoutUnmetered() throws {
+        let base = #"{"assistants":{"a":"Alpha"},"rows":[],"zone":"UTC","excluded":0,"missing":[]"#
+        let older = try JSONDecoder().decode(UsageReport.self, from: Data((base + "}").utf8))
+        XCTAssertNil(older.unmetered)
+        XCTAssertNil(older.unmeteredNotice)
+        let none = try JSONDecoder().decode(UsageReport.self, from: Data((base + #","unmetered":0}"#).utf8))
+        XCTAssertNil(none.unmeteredNotice)
+        let one = try JSONDecoder().decode(UsageReport.self, from: Data((base + #","unmetered":1}"#).utf8))
+        XCTAssertEqual(one.unmeteredNotice, "1 request was not recorded, so costs are incomplete.")
+        let newer = try JSONDecoder().decode(UsageReport.self, from: Data((base + #","unmetered":3}"#).utf8))
+        XCTAssertEqual(newer.unmetered, 3)
+        XCTAssertEqual(newer.unmeteredNotice, "3 requests were not recorded, so costs are incomplete.")
+    }
 }

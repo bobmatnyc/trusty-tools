@@ -89,6 +89,41 @@ class SessionRequests(unittest.TestCase):
                 sent = self.upstream.return_value.request.call_args.kwargs["headers"]
                 self.assertEqual(sent.get("X-TA-Owner-Token"), "a" * 40 if owner else None)
 
+    def test_refused_owner_token_file_forwards_without_header(self):
+        # See #12453: each refusal in owner_token() still forwards, with no owner header.
+        path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
+        self.server.owner_admin = True
+        cases = (("group_other_bits", b"a" * 40, 0o644), ("directory", None, 0o700),
+                 ("31_bytes", b"a" * 31, 0o600), ("4097_bytes", b"a" * 4097, 0o600),
+                 ("outside_33_126", b"a" * 20 + b"\x7f" + b"a" * 20, 0o600))
+        with tempfile.TemporaryDirectory() as temp:
+            for name, content, mode in cases:
+                with self.subTest(case=name):
+                    proof = Path(temp) / name
+                    if content is None:
+                        proof.mkdir()
+                    else:
+                        proof.write_bytes(content)
+                    proof.chmod(mode)
+                    self.server.mac_owner_file = proof
+                    self.upstream.return_value.request.reset_mock()
+                    self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                    self.assertEqual(self.request("POST", path, self.headers("POST", path, b"{}"), b"{}"), 200)
+                    sent = self.upstream.return_value.request.call_args.kwargs["headers"]
+                    self.assertNotIn("X-TA-Owner-Token", sent)
+
+    def test_unsigned_post_with_valid_owner_file_is_refused(self):
+        # See #12453: a valid token file never stands in for a signature.
+        path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
+        self.server.owner_admin = True
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "owner-token"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            self.assertEqual(self.request("POST", path, {}, b"{}"), 401)
+            self.upstream.assert_not_called()
+
     def test_valid_request_only_forwarded_once(self):
         path = "/api/assistants"
         headers = self.headers("GET", path)
