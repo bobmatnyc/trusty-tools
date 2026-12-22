@@ -37,6 +37,8 @@ use crate::service::SearchAppState;
 /// in `state.registry`. Idempotent if the index is already registered. After
 /// registering it clears the id's failed mark and consumes its cold entry
 /// (#12810). The handle registers with its activity clock stamped (#13265).
+/// #14094 N1: an index that does not fit the resident byte budget at its
+/// measured size is not registered; the caller reads the refusal.
 /// Test: exercised via `get_or_load_index_loads_cold_index` (mock restore),
 /// `on_demand_registration_clears_a_stale_failed_mark`,
 /// `a_just_restored_non_member_is_not_parked_by_the_next_sweep`, and the
@@ -282,6 +284,19 @@ pub(crate) async fn restore_index_on_demand(
     // #13265: a finished restore is activity; the grace period starts here,
     // not when the indexer was built before a minutes-long corpus open.
     indexer.touch_activity();
+    // #14094 N1: charge the index at its measured size BEFORE it is
+    // registered; one that does not fit the resident budget is never
+    // registered. The refusal is kept for the caller (`take_refusal`); the
+    // cold entry stays, so a later load retries through admission.
+    if let Err(e) = crate::service::server::admit_at_register(state, &id, chunk_count as u64).await
+    {
+        tracing::info!(
+            index_id = %id.0,
+            "lazy-load: index '{}' not registered: {e}",
+            id.0
+        );
+        return;
+    }
     let handle = IndexHandle {
         id: id.clone(),
         indexer: Arc::new(tokio::sync::RwLock::new(indexer)),
@@ -325,6 +340,8 @@ pub(crate) async fn restore_index_on_demand(
         ),
     };
     let registered = state.registry.register(handle);
+    // #14094 N1: registered; its charge follows residency again.
+    state.resident_budget.registered(&id.0);
     // #12810: registration settles the id. Drop any stale failed mark, and
     // consume the cold entry here: a restore detached past its deadline has no
     // `get_or_load_index` caller left to do it, and a lingering entry blocks

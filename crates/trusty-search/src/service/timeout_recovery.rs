@@ -230,29 +230,22 @@ pub async fn recover_timed_out_indexes(
                     crate::service::lazy_restore::restore_index_on_demand(&s, &e, en).await;
                 })
                 .await;
-                let loaded = state.registry.get(&id).filter(|_| outcome.is_complete());
-                if let Some(handle) = loaded {
+                // #14094 N1: the restore charges the index at registration and
+                // refuses it there when it does not fit; the claim ends here.
+                drop(admitted);
+                if let Some(e) = state.resident_budget.take_refusal(&id.0) {
+                    // A capacity refusal is not a failed attempt.
+                    attempts.insert(id.clone(), so_far);
+                    tally.still_timing_out += 1;
+                    tracing::info!(
+                        index_id = %id.0,
+                        "timeout-recovery: retry deferred, the restore did not fit the \
+                         resident budget: {e}"
+                    );
+                    continue;
+                }
+                if outcome.is_complete() && state.registry.get(&id).is_some() {
                     state.cold_store.mark_loaded(&id);
-                    // #14094 review: charge the load; one measured over the
-                    // budget is parked again and counts as not recovered.
-                    if let Err(e) = crate::service::server::settle_loaded(
-                        state,
-                        &id,
-                        &handle,
-                        admitted,
-                        crate::service::server::LoadAdmission::Prewake,
-                    )
-                    .await
-                    {
-                        tally.still_timing_out += 1;
-                        tracing::info!(
-                            index_id = %id.0,
-                            "timeout-recovery: '{}' restored over the resident budget and \
-                             was parked again: {e}",
-                            id.0,
-                        );
-                        continue;
-                    }
                     attempts.remove(&id);
                     tally.recovered += 1;
                     tracing::info!(

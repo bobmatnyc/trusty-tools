@@ -89,12 +89,13 @@ pub(super) async fn resolve_or_load_index(
 /// the load. A capacity refusal is the retryable `503 index_capacity` and the
 /// load never starts. The reservation moves into the restore and is committed
 /// as the index's charge only when the restore registered the index;
-/// otherwise it drops and releases its bytes. After the load,
-/// `budget_admit::settle_loaded` re-measures it and unloads it with the same
-/// retryable 503 if it landed over the budget.
+/// otherwise it drops and releases its bytes. The restore re-checks the
+/// load at its measured size before registering it
+/// (`budget_admit::admit_at_register`); a refusal there answers the same
+/// retryable 503 and the index is never registered.
 /// Test: `an_index_larger_than_the_budget_is_refused_as_too_large`,
 /// `a_prewake_never_evicts_to_fit`, `capacity_error_renders_a_retryable_503`,
-/// `a_load_measured_over_the_budget_is_unloaded_and_refused`.
+/// `a_restore_that_outlasts_its_wait_is_never_resident_over_the_budget`.
 pub(super) async fn resolve_or_load_index_with(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
@@ -197,21 +198,11 @@ pub(super) async fn resolve_or_load_index_with(
                     let _in_flight = in_flight;
                     #[cfg(test)]
                     test_detached_restore_delay(&en.id);
-                    let loaded_id = IndexId::new(en.id.clone());
+                    // #14094 N1: the reservation (and a request's leave to
+                    // evict) lives until the restore ends; the restore itself
+                    // charges the index at registration, or refuses it.
+                    let _admitted = admitted;
                     restore_index_on_demand(&s, &e, en).await;
-                    // #14094 C2: charge only a load that registered the index,
-                    // at the charge formula over its loaded chunk count; a
-                    // failed one drops the reservation and frees its bytes.
-                    // Committed here, in the detached restore, so a dropped
-                    // request still leaves the load charged.
-                    if let Some(admitted) = admitted {
-                        if let Some(loaded) = s.registry.get(&loaded_id) {
-                            let bytes = super::idle_budget_sweep::measured_chunks(&loaded)
-                                .map(super::resident_budget::estimate_resident_bytes)
-                                .unwrap_or(admitted.needed_bytes);
-                            admitted.reservation.commit(bytes);
-                        }
-                    }
                 })
                 .await,
             )
@@ -219,20 +210,7 @@ pub(super) async fn resolve_or_load_index_with(
     )
     .await;
     match load_result {
-        // #14094 review: re-measure every load this call waited on, its own or
-        // a shared one, and take it back out if it landed over the budget.
-        Ok(handle) => {
-            super::budget_admit::settle_loaded(state, index_id, &handle, None, admission)
-                .await
-                .map_err(|e| {
-                    tracing::info!(
-                        index_id = %index_id.0,
-                        "budget-admit: loaded index over the budget, unloaded: {e}"
-                    );
-                    super::budget_admit::capacity_response(&e)
-                })?;
-            Ok(handle)
-        }
+        Ok(handle) => Ok(handle),
         // #5061: both terminal load outcomes are residency verdicts and go
         // through the shared builder. `RestoreFailed` lands on its
         // `index_restore_failed` arm rather than a 404 because BOTH paths that
@@ -245,8 +223,13 @@ pub(super) async fn resolve_or_load_index_with(
         // A load in flight is not a residency miss — the index is neither
         // absent nor failed, it is arriving. Its own body carries the same
         // `retryable` / `index_id` contract.
+        // #14094 N1: a restore refused at registration for capacity answers
+        // that refusal, not `index_loading`.
         Err(LazyLoadError::Loading { retry_after_secs }) => {
-            Err(index_loading_response(index_id, retry_after_secs))
+            match state.resident_budget.take_refusal(&index_id.0) {
+                Some(e) => Err(super::budget_admit::capacity_response(&e)),
+                None => Err(index_loading_response(index_id, retry_after_secs)),
+            }
         }
     }
 }

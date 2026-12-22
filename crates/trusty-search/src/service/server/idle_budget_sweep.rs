@@ -46,8 +46,6 @@ pub(super) enum EvictReason {
     BudgetSweep,
     /// A load needed room under the budget.
     BudgetAdmission,
-    /// A load was measured over the budget and is taken back out.
-    BudgetOvershoot,
 }
 
 impl EvictReason {
@@ -56,36 +54,31 @@ impl EvictReason {
             EvictReason::QueryIdle => "query_idle",
             EvictReason::BudgetSweep => "budget_sweep",
             EvictReason::BudgetAdmission => "budget_admission",
-            EvictReason::BudgetOvershoot => "budget_overshoot",
         }
     }
 }
 
 /// Why `entry` must stay resident now, or `None` when it may be evicted.
 ///
-/// What: a `Running` reindex always blocks. An in-flight query or a config pin
-/// (`resident_pin`, durable class (a) of #14094)
-/// blocks every reason except [`EvictReason::BudgetOvershoot`]: an index a
-/// load just put over the budget comes back out even under its own request,
-/// whose readers finish on the handle they hold. Durable class (b), an index
-/// whose unsaved vectors cannot be persisted, is refused by the park itself
-/// (#6870). A warm-all pin does not block.
+/// What: a `Running` reindex, an in-flight query, or a config pin
+/// (`resident_pin`, the durable class (a) of #14094). Every eviction reason
+/// honours all three: an over-budget load is refused before it registers
+/// (`budget_admit::admit_at_register`), so no eviction ever needs to override
+/// a reader. Durable class (b), an index whose unsaved vectors cannot be
+/// persisted, is refused by the park itself (#6870). A warm-all pin does not
+/// block.
 /// Test: `an_in_flight_query_blocks_query_idle_eviction`,
 /// `a_running_reindex_blocks_query_idle_eviction`,
 /// `a_config_pinned_index_is_never_idle_evicted_but_is_charged`,
-/// `a_warm_all_pinned_index_is_evicted_after_12h_without_a_query`.
-pub(super) fn never_evict(
-    state: &SearchAppState,
-    entry: &PersistedIndex,
-    reason: EvictReason,
-) -> Option<&'static str> {
+/// `a_warm_all_pinned_index_is_evicted_after_12h_without_a_query`,
+/// `an_over_budget_restore_never_parks_an_index_with_a_reader_in_flight`.
+pub(super) fn never_evict(state: &SearchAppState, entry: &PersistedIndex) -> Option<&'static str> {
     let id = IndexId::new(entry.id.clone());
-    let overshoot = reason == EvictReason::BudgetOvershoot;
     if super::residency_sweep::reindex_running(state, &id) {
         Some("reindex_running")
-    } else if !overshoot && state.query_activity.in_flight(&id.0) {
+    } else if state.query_activity.in_flight(&id.0) {
         Some("query_in_flight")
-    } else if !overshoot && entry.resident_pin {
+    } else if entry.resident_pin {
         Some("resident_pin")
     } else {
         None
@@ -122,13 +115,13 @@ pub(super) fn last_query_key(state: &SearchAppState, entry: &PersistedIndex) -> 
 /// Test: `query_idle_eviction_parks_and_releases_the_charge`,
 /// `an_in_flight_query_blocks_query_idle_eviction`.
 pub(super) async fn evict_index(
-    state: &Arc<SearchAppState>,
+    state: &SearchAppState,
     entry: PersistedIndex,
     reason: EvictReason,
     idle_secs: Option<u64>,
 ) -> bool {
     let id = IndexId::new(entry.id.clone());
-    if let Some(why) = never_evict(state, &entry, reason) {
+    if let Some(why) = never_evict(state, &entry) {
         tracing::debug!(
             "evict: '{}' kept resident for {} ({why})",
             id.0,
@@ -142,7 +135,7 @@ pub(super) async fn evict_index(
         &state.registry,
         &state.cold_store,
         entry,
-        || never_evict(state, &recheck, reason).is_some(),
+        || never_evict(state, &recheck).is_some(),
         || {},
     )
     .await;

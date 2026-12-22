@@ -333,3 +333,36 @@ async fn sweep_never_parks_a_warm_pinned_index() {
     );
     clear_env();
 }
+
+/// #14094: a config pin (`resident_pin = true`) is durable. The tier-default
+/// cap above, with the coldest index config-pinned: it ranks beyond the cap
+/// and is still not parked. Fails before the fix: the cap filtered only
+/// warm-all pins and parked `coldest`.
+#[tokio::test]
+#[serial_test::serial]
+async fn sweep_never_parks_a_resident_pin_index() {
+    clear_env();
+    let mut coldest = entry("coldest", Some(100));
+    coldest.resident_pin = true;
+    let entries = vec![
+        coldest,
+        entry("mid", Some(200)),
+        entry("hottest", Some(300)),
+    ];
+    let _tmp = isolate_and_seed_toml(&entries);
+    let state = state_on_tier(trusty_common::machine_tier::MemoryTier::Degraded);
+    for e in &entries {
+        state.registry.register(bare_handle(&e.id));
+    }
+
+    run_residency_sweep_tick(&Arc::new(state.clone())).await;
+
+    assert!(
+        state
+            .registry
+            .get(&IndexId::new("coldest".to_string()))
+            .is_some(),
+        "a config-pinned index stays resident past the cap"
+    );
+    clear_env();
+}

@@ -23,10 +23,11 @@
 //! cold index's chunk count comes from `indexes.toml` `resident_chunks`
 //! across restarts. Only an index never charged anywhere falls back to its
 //! on-disk store size (see `budget_admit::pre_load_estimate`), and the load
-//! itself is then re-measured with the formula (`budget_admit::settle_loaded`).
+//! itself is re-checked with the formula before it registers
+//! (`budget_admit::admit_at_register`).
 //! Test: `resident_budget_14094_tests`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
@@ -112,11 +113,29 @@ pub enum Reserve {
     TooLarge,
 }
 
+/// The answer of [`ResidentBudget::commit_at_register`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    /// Charged; register the index, then call [`ResidentBudget::registered`].
+    Committed,
+    /// The charge would exceed the budget by this many bytes.
+    Deficit(u64),
+    /// The charge alone exceeds the whole budget.
+    TooLarge,
+}
+
 #[derive(Default)]
 struct Ledger {
     charged: HashMap<String, u64>,
     reserved: HashMap<String, u64>,
     known: HashMap<String, u64>,
+    /// Reservations a request made: their load may evict LRQ indexes.
+    evict_ok: HashSet<String>,
+    /// Charged at registration, not yet in the registry: kept by
+    /// [`ResidentBudget::retain_charged`].
+    registering: HashSet<String>,
+    /// The last refusal at registration, for the next caller to report.
+    refused: HashMap<String, CapacityError>,
 }
 
 impl Ledger {
@@ -128,6 +147,17 @@ impl Ledger {
             .map(|(_, v)| *v)
             .sum();
         charged.saturating_add(self.reserved.values().sum())
+    }
+
+    /// Charges and reservations of every id but `id`.
+    fn used_by_others(&self, id: &str) -> u64 {
+        let others = |m: &HashMap<String, u64>| -> u64 {
+            m.iter()
+                .filter(|(k, _)| k.as_str() != id)
+                .map(|(_, v)| *v)
+                .sum()
+        };
+        others(&self.charged).saturating_add(others(&self.reserved))
     }
 }
 
@@ -152,6 +182,7 @@ impl Reservation {
         if let Some((budget, id)) = self.claim.take() {
             let mut ledger = budget.lock();
             ledger.reserved.remove(&id);
+            ledger.evict_ok.remove(&id);
             ledger.charged.insert(id.clone(), bytes);
             ledger.known.insert(id, bytes);
         }
@@ -161,7 +192,9 @@ impl Reservation {
 impl Drop for Reservation {
     fn drop(&mut self) {
         if let Some((budget, id)) = self.claim.take() {
-            budget.lock().reserved.remove(&id);
+            let mut ledger = budget.lock();
+            ledger.reserved.remove(&id);
+            ledger.evict_ok.remove(&id);
         }
     }
 }
@@ -272,9 +305,72 @@ impl ResidentBudget {
         self.lock().charged.remove(id)
     }
 
-    /// Drop the charge of every id `resident` rejects.
+    /// Drop the charge of every id `resident` rejects, except an id being
+    /// registered now.
     pub fn retain_charged(&self, resident: impl Fn(&str) -> bool) {
-        self.lock().charged.retain(|id, _| resident(id));
+        let mut ledger = self.lock();
+        let Ledger {
+            charged,
+            registering,
+            ..
+        } = &mut *ledger;
+        charged.retain(|id, _| registering.contains(id) || resident(id));
+    }
+
+    /// Let the load holding `id`'s reservation evict LRQ indexes to fit.
+    pub fn allow_evict(&self, id: &str) {
+        let mut ledger = self.lock();
+        if ledger.reserved.contains_key(id) {
+            ledger.evict_ok.insert(id.to_string());
+        }
+    }
+
+    /// Whether the load of `id` may evict LRQ indexes (a request holds it).
+    pub fn may_evict(&self, id: &str) -> bool {
+        self.lock().evict_ok.contains(id)
+    }
+
+    /// Charge `bytes` for `id` just before it is registered, if they fit.
+    ///
+    /// What (#14094 N1): one lock. Fits when the charges and reservations of
+    /// every OTHER id plus `bytes` stay within the budget; `id`'s own
+    /// reservation is replaced by the charge. A disabled budget always
+    /// commits. On `Committed` the id is marked registering, so a stale-charge
+    /// sweep before the registry insert cannot drop the charge; the caller
+    /// clears the mark with [`ResidentBudget::registered`].
+    /// Test: `a_restore_over_the_budget_is_never_registered`.
+    pub fn commit_at_register(&self, id: &str, bytes: u64) -> Fit {
+        let mut ledger = self.lock();
+        if let Some(budget) = self.budget_bytes {
+            if bytes > budget {
+                return Fit::TooLarge;
+            }
+            let total = ledger.used_by_others(id).saturating_add(bytes);
+            if total > budget {
+                return Fit::Deficit(total - budget);
+            }
+        }
+        ledger.reserved.remove(id);
+        ledger.charged.insert(id.to_string(), bytes);
+        ledger.known.insert(id.to_string(), bytes);
+        ledger.registering.insert(id.to_string());
+        ledger.refused.remove(id);
+        Fit::Committed
+    }
+
+    /// `id` is in the registry now; its charge follows residency again.
+    pub fn registered(&self, id: &str) {
+        self.lock().registering.remove(id);
+    }
+
+    /// Record a refusal at registration for the next caller of `id`.
+    pub fn note_refusal(&self, id: &str, err: CapacityError) {
+        self.lock().refused.insert(id.to_string(), err);
+    }
+
+    /// Take the refusal recorded for `id`, if any.
+    pub fn take_refusal(&self, id: &str) -> Option<CapacityError> {
+        self.lock().refused.remove(id)
     }
 
     /// The current charge of `id`, if resident.

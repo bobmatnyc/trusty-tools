@@ -10,10 +10,10 @@ use std::sync::{Arc, Barrier};
 use tokio::sync::RwLock as TokioRwLock;
 
 use super::budget_admit::{
-    admit_cold_load, capacity_response, gate_eager_on_budget, pre_load_estimate, settle_loaded,
+    admit_at_register, admit_cold_load, capacity_response, gate_eager_on_budget, pre_load_estimate,
     Admitted, LoadAdmission,
 };
-use super::idle_budget_sweep::run_idle_budget_tick_at;
+use super::idle_budget_sweep::{evict_index, run_idle_budget_tick_at, EvictReason};
 use super::resident_budget::{
     estimate_resident_bytes, parse_budget_bytes, CapacityError, Reserve, ResidentBudget,
     BYTES_PER_CHUNK, BYTES_PER_INDEX, DEFAULT_RESIDENT_INDEX_BUDGET_MB,
@@ -428,75 +428,83 @@ async fn the_tick_persists_the_measured_chunk_count() {
     clear_env();
 }
 
-/// #14094 review: a restart where the admission estimate (here a 10 MiB
-/// disk-size guess) is below the formula charge (64 MiB) over a 50 MiB
-/// budget. The load is re-measured, unloaded and refused `too_large`; it is
-/// never left resident over the budget. Fails before the fix: the
-/// reservation was committed at the 10 MiB guess and the load answered Ok.
+/// #14094 N1: the registration check refuses a restore whose measured
+/// charge does not fit, so it is never registered. Over the whole budget it
+/// is `too_large`; over the free budget with no request behind it (a
+/// pre-wake, a recovery, an orphaned restore) it is `budget_full` and
+/// evicts nothing; a request's restore evicts LRQ indexes to fit. Fails
+/// before the fix: no check existed at registration, and the restore
+/// committed its reservation at the low pre-load estimate.
 #[tokio::test]
 #[serial_test::serial]
-async fn a_load_measured_over_the_budget_is_unloaded_and_refused() {
+async fn a_restore_over_the_budget_is_never_registered() {
     clear_env();
-    let _tmp = isolate(&[entry("big", None)]);
-    let state = state_with(Some(50 * MIB), &[]);
-    seed_known(&state.resident_budget, "big", 10 * MIB);
-    let claim = admitted(admit_cold_load(&state, &id("big"), LoadAdmission::Request).await);
+    let _tmp = isolate(&[entry("old", Some(10)), entry("new", None)]);
 
-    // The load lands: a 64 MiB index registers.
-    state.registry.register(bare_handle("big"));
-    let handle = state.registry.get(&id("big")).expect("loaded");
-    let res = settle_loaded(
-        &state,
-        &id("big"),
-        &handle,
-        Some(claim),
-        LoadAdmission::Request,
-    )
-    .await;
-
+    let small = state_with(Some(50 * MIB), &[]);
+    let res = admit_at_register(&small, &id("new"), 0).await;
     assert!(
         matches!(res, Err(CapacityError::TooLarge { .. })),
         "{res:?}"
     );
-    assert!(state.registry.get(&id("big")).is_none(), "unloaded");
-    assert_eq!(state.resident_budget.charged_bytes("big"), None);
+    assert!(matches!(
+        small.resident_budget.take_refusal("new"),
+        Some(CapacityError::TooLarge { .. })
+    ));
+    assert_eq!(small.resident_budget.totals().charged_bytes, 0);
+
+    let state = state_with(Some(120 * MIB), &["old"]);
+    run_idle_budget_tick_at(&state, NOW, NO_IDLE).await;
+    let res = admit_at_register(&state, &id("new"), 0).await;
+    assert!(matches!(res, Err(CapacityError::Full { .. })), "{res:?}");
+    assert!(state.registry.get(&id("old")).is_some(), "nothing evicted");
+    assert_eq!(state.resident_budget.charged_bytes("new"), None);
+
+    seed_known(&state.resident_budget, "new", 10 * MIB);
+    let claim = admitted(admit_cold_load(&state, &id("new"), LoadAdmission::Request).await);
+    let res = admit_at_register(&state, &id("new"), 0).await;
+    assert!(res.is_ok(), "{res:?}");
+    assert!(state.registry.get(&id("old")).is_none(), "LRQ evicted");
+    assert_eq!(
+        state.resident_budget.charged_bytes("new"),
+        Some(estimate_resident_bytes(0)),
+        "charged at registration"
+    );
     let totals = state.resident_budget.totals();
-    assert_eq!(totals.charged_bytes + totals.reserved_bytes, 0);
+    assert!(totals.charged_bytes + totals.reserved_bytes <= 120 * MIB);
+    drop(claim);
     clear_env();
 }
 
-/// A load measured over the FREE budget: a request evicts LRQ others to
-/// fit; a pre-wake evicts nothing and is unloaded itself.
+/// #14094 N3: no eviction parks an index with a reader in flight, including
+/// the eviction a restore runs to fit at registration. Fails before the fix:
+/// the over-budget unload (`BudgetOvershoot`) skipped the in-flight check and
+/// cold-parked the index under its other readers.
 #[tokio::test]
 #[serial_test::serial]
-async fn a_load_measured_over_the_free_budget_evicts_or_is_unloaded() {
-    for mode in [LoadAdmission::Request, LoadAdmission::Prewake] {
-        clear_env();
-        let _tmp = isolate(&[entry("old", Some(10)), entry("new", None)]);
-        let state = state_with(Some(120 * MIB), &["old"]);
-        run_idle_budget_tick_at(&state, NOW, NO_IDLE).await;
-        seed_known(&state.resident_budget, "new", 10 * MIB);
-        let claim = admitted(admit_cold_load(&state, &id("new"), mode).await);
-        state.registry.register(bare_handle("new"));
-        let handle = state.registry.get(&id("new")).expect("loaded");
+async fn an_over_budget_restore_never_parks_an_index_with_a_reader_in_flight() {
+    clear_env();
+    let _tmp = isolate(&[entry("busy", Some(10)), entry("new", None)]);
+    let state = state_with(Some(120 * MIB), &["busy"]);
+    run_idle_budget_tick_at(&state, NOW, NO_IDLE).await;
+    let _reader = state.query_activity.begin(&id("busy"));
 
-        let res = settle_loaded(&state, &id("new"), &handle, Some(claim), mode).await;
-        let totals = state.resident_budget.totals();
-        assert!(totals.charged_bytes + totals.reserved_bytes <= 120 * MIB);
-        assert!(real_resident_bytes(&state) <= 120 * MIB, "{mode:?}");
-        match mode {
-            LoadAdmission::Request => {
-                assert!(res.is_ok(), "{res:?}");
-                assert!(state.registry.get(&id("old")).is_none(), "LRQ evicted");
-                assert!(state.registry.get(&id("new")).is_some());
-            }
-            LoadAdmission::Prewake => {
-                assert!(matches!(res, Err(CapacityError::Full { .. })), "{res:?}");
-                assert!(state.registry.get(&id("old")).is_some(), "nothing evicted");
-                assert!(state.registry.get(&id("new")).is_none(), "unloaded");
-            }
-        }
+    seed_known(&state.resident_budget, "new", 10 * MIB);
+    let claim = admitted(admit_cold_load(&state, &id("new"), LoadAdmission::Request).await);
+    let res = admit_at_register(&state, &id("new"), 0).await;
+    assert!(matches!(res, Err(CapacityError::Full { .. })), "{res:?}");
+    assert!(state.registry.get(&id("busy")).is_some(), "reader kept");
+
+    let busy = entry("busy", Some(10));
+    for reason in [
+        EvictReason::QueryIdle,
+        EvictReason::BudgetSweep,
+        EvictReason::BudgetAdmission,
+    ] {
+        assert!(!evict_index(&state, busy.clone(), reason, None).await);
+        assert!(state.registry.get(&id("busy")).is_some(), "{reason:?}");
     }
+    drop(claim);
     clear_env();
 }
 

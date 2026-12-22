@@ -13,6 +13,8 @@
 //! is `CapacityError::Full`. A pre-wake ([`LoadAdmission::Prewake`]) never
 //! evicts: a pin is not a query. [`capacity_response`] renders the error as
 //! the retryable `503 index_capacity` both transports carry.
+//! [`admit_at_register`] re-checks every restore at its measured size just
+//! before the registry insert, so a low estimate never lands over the cap.
 //! Test: `resident_budget_14094_tests`.
 
 use std::sync::Arc;
@@ -22,15 +24,15 @@ use axum::http::StatusCode;
 use axum::Json;
 
 use super::idle_budget_sweep::{
-    drop_stale_charges, evict_detached, measured_chunks, never_evict, persist_resident_chunks,
-    refresh_charges, resident_entries_lrq, EvictReason,
+    drop_stale_charges, evict_detached, evict_index, never_evict, refresh_charges,
+    resident_entries_lrq, EvictReason,
 };
 use super::resident_budget::{
-    estimate_resident_bytes, CapacityError, Reservation, Reserve, BYTES_PER_INDEX,
+    estimate_resident_bytes, CapacityError, Fit, Reservation, Reserve, BYTES_PER_INDEX,
     CAPACITY_RETRY_AFTER_SECS,
 };
 use super::state::SearchAppState;
-use crate::core::registry::{IndexHandle, IndexId};
+use crate::core::registry::IndexId;
 use crate::service::persistence::PersistedIndex;
 
 /// Rounds of evict-then-retry before a load is refused as `Full`.
@@ -81,7 +83,7 @@ pub(super) async fn pre_load_estimate(state: &SearchAppState, id: &IndexId) -> u
 /// for an index never charged anywhere, its on-disk store size plus
 /// [`BYTES_PER_INDEX`], walked under [`DISK_MEASURE_TIMEOUT`]. A walk that
 /// fails or times out counts [`BYTES_PER_INDEX`] alone. The answer is cached
-/// as the id's known estimate; [`settle_loaded`] re-measures after the load.
+/// as the id's known estimate; [`admit_at_register`] re-measures the load.
 /// Test: `pre_load_estimate_uses_the_persisted_chunk_count`.
 pub(super) async fn measure_entry(state: &SearchAppState, entry: &PersistedIndex) -> u64 {
     let budget = &state.resident_budget;
@@ -147,11 +149,17 @@ pub(crate) async fn admit_cold_load(
     };
     // #14094 review: charge uncharged residents before deciding.
     refresh_charges(state, &registry_entries()).await;
+    // #14094 N1: a refusal from an earlier, orphaned restore is stale now.
+    budget.take_refusal(&id.0);
     let needed = pre_load_estimate(state, id).await;
     for _ in 0..MAX_ADMIT_ROUNDS {
         drop_stale_charges(state);
         match budget.try_reserve(&id.0, needed) {
             Reserve::Admitted(reservation) => {
+                // #14094 N1: the registration check may evict for a request.
+                if mode == LoadAdmission::Request {
+                    budget.allow_evict(&id.0);
+                }
                 return Ok(Some(Admitted {
                     reservation,
                     needed_bytes: needed,
@@ -166,7 +174,9 @@ pub(crate) async fn admit_cold_load(
                 });
             }
             Reserve::Deficit(deficit) => {
-                if mode == LoadAdmission::Prewake || evict_for(state, id, deficit).await == 0 {
+                if mode == LoadAdmission::Prewake
+                    || evict_for(state, Some(state), id, deficit).await == 0
+                {
                     break;
                 }
             }
@@ -180,92 +190,60 @@ pub(crate) async fn admit_cold_load(
     })
 }
 
-/// Re-measure a load that just registered `id` and keep it under the budget.
+/// Charge a restored index at its measured size, before it is registered.
 ///
-/// Why (#14094 review): the pre-load estimate can be low (a disk-size guess
-/// for a never-charged index), and a load that skipped or shared admission
-/// was never charged. Whatever the estimate, a loaded index must never stay
-/// resident over the budget.
-/// What: commits `admitted` (or charges `id`) at the charge formula over the
-/// loaded chunk count, and persists the count. A charge over the whole budget
-/// unloads `id` and answers `TooLarge`. Still over with others resident, a
-/// `Request` evicts LRQ others first; if that is not enough, or for a
-/// `Prewake`, `id` is unloaded and the answer is `Full`. Both are retryable.
-/// An unload that cannot complete is logged; the error is still returned and
-/// the idle/budget tick retries the eviction.
-/// Test: `a_load_measured_over_the_budget_is_unloaded_and_refused`,
-/// `a_load_measured_over_the_free_budget_evicts_or_is_unloaded`.
-pub(crate) async fn settle_loaded(
-    state: &Arc<SearchAppState>,
+/// Why (#14094 N1): the pre-load estimate can be low, and a restore that
+/// outlives its caller's wait (or a recovery's deadline) registers with no
+/// caller left to check it. Checking here, just before the registry insert,
+/// covers every restore path, so an over-budget load is never resident.
+/// What: the charge formula over `chunks`, committed under one lock
+/// ([`super::resident_budget::ResidentBudget::commit_at_register`]). A
+/// deficit evicts LRQ indexes only when a request holds the load's
+/// reservation; a pre-wake, a recovery or an orphaned restore fits only into
+/// free budget. A refusal is recorded for the next caller of `id`
+/// (`take_refusal`) and returned; the caller must not register. Evictions
+/// run inline: every restore path already runs detached from its request.
+/// Test: `a_restore_over_the_budget_is_never_registered`,
+/// `a_restore_that_outlasts_its_wait_is_never_resident_over_the_budget`.
+pub(crate) async fn admit_at_register(
+    state: &SearchAppState,
     id: &IndexId,
-    handle: &IndexHandle,
-    admitted: Option<Admitted>,
-    mode: LoadAdmission,
+    chunks: u64,
 ) -> Result<(), CapacityError> {
     let budget = Arc::clone(&state.resident_budget);
-    let measured = measured_chunks(handle);
-    let bytes = match (measured, budget.charged_bytes(&id.0), &admitted) {
-        (Some(chunks), _, _) => estimate_resident_bytes(chunks),
-        (None, Some(charged), _) => charged,
-        (None, None, Some(a)) => a.needed_bytes,
-        (None, None, None) => budget.known_bytes(&id.0).unwrap_or(BYTES_PER_INDEX),
-    };
-    match admitted {
-        Some(a) => a.reservation.commit(bytes),
-        None => {
-            budget.charge(&id.0, bytes);
+    let bytes = estimate_resident_bytes(chunks);
+    budget.note_known(&id.0, bytes);
+    let may_evict = budget.may_evict(&id.0);
+    let mut over = Fit::Deficit(0);
+    for _ in 0..MAX_ADMIT_ROUNDS {
+        drop_stale_charges(state);
+        over = budget.commit_at_register(&id.0, bytes);
+        match over {
+            Fit::Committed => return Ok(()),
+            Fit::TooLarge => break,
+            Fit::Deficit(deficit) => {
+                if !may_evict || evict_for(state, None, id, deficit).await == 0 {
+                    break;
+                }
+            }
         }
     }
-    if let Some(chunks) = measured {
-        persist_resident_chunks(vec![(id.0.clone(), chunks)]).await;
-    }
-    let Some(budget_bytes) = budget.budget_bytes() else {
-        return Ok(());
-    };
-    if bytes > budget_bytes {
-        unload_over_budget(state, id).await;
-        return Err(CapacityError::TooLarge {
+    let budget_bytes = budget.budget_bytes().unwrap_or(0);
+    let err = match over {
+        Fit::TooLarge => CapacityError::TooLarge {
             index_id: id.0.clone(),
             needed_bytes: bytes,
             budget_bytes,
-        });
-    }
-    drop_stale_charges(state);
-    let over = budget.over_by();
-    if over > 0 && mode == LoadAdmission::Request {
-        evict_for(state, id, over).await;
-    }
-    if budget.over_by() > 0 {
-        unload_over_budget(state, id).await;
-        return Err(CapacityError::Full {
+        },
+        Fit::Deficit(_) | Fit::Committed => CapacityError::Full {
             index_id: id.0.clone(),
             needed_bytes: bytes,
             available_bytes: budget.available(),
             budget_bytes,
-        });
-    }
-    Ok(())
-}
-
-/// Cold-park `id`, which a load just put over the budget.
-async fn unload_over_budget(state: &Arc<SearchAppState>, id: &IndexId) {
-    let Some(entry) = registry_entries().into_iter().find(|e| e.id == id.0) else {
-        tracing::warn!(
-            index_id = %id.0,
-            "budget-admit: '{}' is over the budget but has no indexes.toml entry to park \
-             with; it stays resident until the idle/budget tick evicts it",
-            id.0
-        );
-        return;
+        },
     };
-    if !evict_detached(state, entry, EvictReason::BudgetOvershoot, None).await {
-        tracing::warn!(
-            index_id = %id.0,
-            "budget-admit: '{}' is over the budget and could not be parked now; the \
-             idle/budget tick retries",
-            id.0
-        );
-    }
+    budget.note_refusal(&id.0, err.clone());
+    Err(err)
 }
 
 /// The eager warm-boot set, cut to what fits the budget (#14094 review).
@@ -317,23 +295,32 @@ fn registry_entries() -> Vec<PersistedIndex> {
 /// Evict LRQ resident indexes other than `target` until `deficit` bytes are
 /// released; answers the charged bytes actually released.
 ///
-/// What: each eviction runs on its own task ([`evict_detached`]), so a
-/// request dropped mid-eviction cannot leave a half-done park behind.
-async fn evict_for(state: &Arc<SearchAppState>, target: &IndexId, deficit: u64) -> u64 {
+/// What: with `detach`, each eviction runs on its own task
+/// ([`evict_detached`]), so a request dropped mid-eviction cannot leave a
+/// half-done park behind. Without it (a restore, already detached from any
+/// request) the eviction runs inline.
+async fn evict_for(
+    state: &SearchAppState,
+    detach: Option<&Arc<SearchAppState>>,
+    target: &IndexId,
+    deficit: u64,
+) -> u64 {
     let mut freed = 0u64;
     for entry in resident_entries_lrq(state) {
         if freed >= deficit {
             break;
         }
-        if entry.id == target.0
-            || never_evict(state, &entry, EvictReason::BudgetAdmission).is_some()
-        {
+        if entry.id == target.0 || never_evict(state, &entry).is_some() {
             continue;
         }
         let Some(charge) = state.resident_budget.charged_bytes(&entry.id) else {
             continue;
         };
-        if evict_detached(state, entry, EvictReason::BudgetAdmission, None).await {
+        let parked = match detach {
+            Some(arc) => evict_detached(arc, entry, EvictReason::BudgetAdmission, None).await,
+            None => evict_index(state, entry, EvictReason::BudgetAdmission, None).await,
+        };
+        if parked {
             freed = freed.saturating_add(charge);
         }
     }
