@@ -21,7 +21,7 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -66,8 +66,24 @@ pub struct Project {
     pub roots: Vec<String>,
     #[serde(default)]
     pub assistants: Vec<String>,
+    #[serde(serialize_with = "whole_seconds")]
     pub created_at: DateTime<Utc>,
+    #[serde(serialize_with = "whole_seconds")]
     pub updated_at: DateTime<Utc>,
+}
+
+/// `t` as RFC 3339 UTC at whole seconds, `YYYY-MM-DDTHH:MM:SSZ`.
+///
+/// Why: #14069 — Swift's default `.iso8601` date decoder refuses a
+/// fractional second, which chrono's default form carries.
+/// Test: `tests::timestamps_are_whole_seconds_utc`.
+pub fn stamp(t: &DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+/// Serialize a timestamp as [`stamp`] does.
+fn whole_seconds<S: serde::Serializer>(t: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&stamp(t))
 }
 
 impl Project {
@@ -81,8 +97,8 @@ impl Project {
             "roots": self.roots,
             "assistants": self.assistants,
             "revision": revision,
-            "created_at": self.created_at,
-            "updated_at": self.updated_at,
+            "created_at": stamp(&self.created_at),
+            "updated_at": stamp(&self.updated_at),
         })
     }
 }

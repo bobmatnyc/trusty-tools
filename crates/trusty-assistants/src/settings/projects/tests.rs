@@ -87,6 +87,25 @@ fn create_returns_a_random_id_and_the_full_project() {
     assert_eq!(get_at(&f.path, id).expect("get")["title"], "Trusty");
 }
 
+/// #14069: `YYYY-MM-DDTHH:MM:SSZ`, no fractional second, in the answer and the file.
+#[test]
+fn timestamps_are_whole_seconds_utc() {
+    let f = fixture(&[]);
+    let made = f.one();
+    let at = made["created_at"].as_str().expect("created_at");
+    let shape =
+        at.len() == 20 && at.ends_with('Z') && at.as_bytes()[10] == b'T' && !at.contains('.');
+    assert!(shape, "{at}");
+    assert_eq!(made["updated_at"], made["created_at"]);
+    assert!(
+        f.file().contains(&format!("\"created_at\": \"{at}\"")),
+        "{}",
+        f.file()
+    );
+    let parsed = DateTime::parse_from_rfc3339(at).expect("RFC 3339");
+    assert_eq!(parsed.timestamp_subsec_nanos(), 0);
+}
+
 #[test]
 fn list_includes_hidden_projects_flagged() {
     let f = fixture(&[]);
@@ -227,8 +246,9 @@ fn bad_roots_are_invalid() {
     let f = fixture(&[]);
     let file = f.work.join("a/file.txt");
     std::fs::write(&file, "x").expect("write");
-    let home = dirs::home_dir().expect("a home directory");
-    let mut bad: Vec<String> = vec!["/".into(), text(&home), text(&std::env::temp_dir())];
+    let mut bad: Vec<String> = vec!["/".into(), text(&std::env::temp_dir())];
+    // #14069: with no home directory (no `HOME`), only the home case is skipped.
+    bad.extend(dirs::home_dir().map(|home| text(&home)));
     bad.extend([
         "relative/dir".into(),
         text(&f.work.join("gone")),

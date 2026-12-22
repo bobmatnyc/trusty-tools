@@ -213,27 +213,31 @@ async fn a_bad_root_is_400() {
 }
 
 #[tokio::test]
-async fn a_malformed_body_is_400_before_ta_runs() {
+async fn a_malformed_body_is_400_invalid_before_ta_runs() {
     let case = Case::new(&[], &respond(&project("prj_1", "r1")));
     for bad in [
         "not json",
         "{}",
         r#"{"id": 5}"#,
+        r#"{"id": null}"#,
         r#"{"id": "p", "extra": 1}"#,
     ] {
         let (status, body) = call(case.state(), "POST", PROJECTS, Some(bad), Some(SELF)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "POST {bad}: {body}");
+        assert_eq!(body["kind"], "invalid", "POST {bad}: {body}");
     }
     for bad in [
         "[]",
         r#"{"id": "prj_1"}"#,
         r#"{"action": 1}"#,
+        r#"{"action": null, "id": "prj_1"}"#,
         r#"{"action": "create", "title": "T", "roots": "/a"}"#,
         r#"{"action": "create", "title": "T", "roots": [1]}"#,
         r#"{"action": "hide", "id": "prj_1", "revision": "r", "delete": true}"#,
     ] {
         let (status, body) = call(case.state(), "PATCH", PROJECTS, Some(bad), Some(SELF)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "PATCH {bad}: {body}");
+        assert_eq!(body["kind"], "invalid", "PATCH {bad}: {body}");
     }
     assert!(
         case.calls().is_empty(),

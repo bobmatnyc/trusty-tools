@@ -22,11 +22,10 @@ use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use tracing::warn;
 
 use super::config_routes::{MAX_CONFIG_BODY_BYTES, global_verb, log_write};
-use super::routes::error;
 use super::write_guard::{PlanWriteGuard, require_plan_writer};
 use crate::server::AppState;
 
@@ -73,7 +72,7 @@ pub async fn list(State(state): State<AppState>) -> Response {
             warn!("assistants: ta settings projects list answered no projects array");
             (
                 StatusCode::BAD_GATEWAY,
-                Json(serde_json::json!({
+                Json(json!({
                     "error": "ta settings projects failed; see the console log",
                     "kind": "ta_failed",
                     "instance": null,
@@ -97,16 +96,11 @@ struct OneBody {
 /// What: a body other than `{"id": "<text>"}` is `400` before `ta` runs; an
 /// unknown id is `404`.
 /// Test: `one_project_is_read_by_id`, `an_unknown_id_is_404`,
-/// `a_malformed_body_is_400_before_ta_runs`.
+/// `a_malformed_body_is_400_invalid_before_ta_runs`.
 pub async fn one(State(state): State<AppState>, body: Bytes) -> Response {
     let parsed: OneBody = match serde_json::from_slice(&body) {
         Ok(parsed) => parsed,
-        Err(e) => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                format!("the body must be {{\"id\"}}: {e}"),
-            );
-        }
+        Err(e) => return invalid(format!("the body must be {{\"id\": \"<text>\"}}: {e}")),
     };
     serve(global_verb(&state, "projects", "get", &[("--id", parsed.id.as_str())]).await)
 }
@@ -119,20 +113,15 @@ pub async fn one(State(state): State<AppState>, body: Bytes) -> Response {
 /// before `ta` runs. `ta` checks the action and its fields.
 /// Test: `each_action_passes_its_flags`, `a_stale_revision_is_409`,
 /// `a_duplicate_root_is_409`, `a_bad_root_is_400`,
-/// `a_malformed_body_is_400_before_ta_runs`.
+/// `a_malformed_body_is_400_invalid_before_ta_runs`.
 pub async fn update(State(state): State<AppState>, body: Bytes) -> Response {
     let fields: Map<String, Value> = match serde_json::from_slice(&body) {
         Ok(fields) => fields,
-        Err(e) => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                format!("the body must be a JSON object: {e}"),
-            );
-        }
+        Err(e) => return invalid(format!("the body must be a JSON object: {e}")),
     };
     let (texts, roots) = match patch_flags(&fields) {
         Ok(found) => found,
-        Err(reason) => return error(StatusCode::BAD_REQUEST, reason),
+        Err(reason) => return invalid(reason),
     };
     let mut rest: Vec<(&str, &str)> = texts;
     if let Some(roots) = roots.as_deref() {
@@ -152,8 +141,8 @@ pub async fn update(State(state): State<AppState>, body: Bytes) -> Response {
 fn patch_flags(
     fields: &Map<String, Value>,
 ) -> Result<(Vec<(&'static str, &str)>, Option<String>), String> {
-    if !fields.contains_key("action") {
-        return Err("the body needs an `action`".into());
+    if !fields.get("action").is_some_and(Value::is_string) {
+        return Err("the body needs an `action` string".into());
     }
     for key in fields.keys() {
         if key != "roots" && !TEXT_FIELDS.iter().any(|(k, _)| *k == key.as_str()) {
@@ -177,6 +166,14 @@ fn patch_flags(
         Some(_) => return Err("`roots` must be an array of path strings".into()),
     };
     Ok((rest, roots))
+}
+
+/// #14069: the `400` for a body refused before `ta` runs, with the
+/// `{error, kind, instance}` shape every other refusal carries.
+/// Test: `a_malformed_body_is_400_invalid_before_ta_runs`.
+fn invalid(message: impl Into<String>) -> Response {
+    let body = json!({ "error": message.into(), "kind": "invalid", "instance": null });
+    (StatusCode::BAD_REQUEST, Json(body)).into_response()
 }
 
 /// Serve a verb's object, or its error response.
