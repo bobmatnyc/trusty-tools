@@ -2633,3 +2633,41 @@ async fn page_capture_network_leaves_no_file_when_the_worker_refuses() {
     assert!(quiet.is_err(), "a refused capture reached the worker");
     broker.close().await;
 }
+
+/// #14034: a capture's `worker_exception` reaches the agent with its
+/// `exception` class token beside `reason` and `site`; an `exception` that is
+/// not a short token (a message, a URL) is dropped. Each case runs on its own
+/// broker and lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_exception_names_its_class_and_drops_free_text() {
+    let cases = [
+        (r#""type_error""#, Some("type_error")),
+        (r#""TypeError: e is null at https://a.test/x""#, None),
+    ];
+    for (exception, want) in cases {
+        let dir = state_dir();
+        let state = dir.path();
+        let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+        let mut conns = replay(state, Some("select-reply")).await;
+        let mut a = conns.remove("a").expect("a");
+        let mut worker = conns.remove("worker").expect("worker");
+        send_json(&mut a, &net_request(&state.join("x.jsonl"), "")).await;
+        let fields = format!(
+            r#","tab":7,"reason":"worker_exception","site":"netcapture.record","exception":{exception}"#
+        );
+        refuse_next(&mut worker, "BrowserDisconnected", &fields).await;
+        let reply = recv_json(&mut a).await;
+        let text = |k: &str| reply.get(k).and_then(Json::as_str).map(str::to_owned);
+        let shown = wire(&reply);
+        let kept = [
+            ("error", Some("BrowserDisconnected")),
+            ("reason", Some("worker_exception")),
+            ("site", Some("netcapture.record")),
+            ("exception", want),
+        ];
+        for (key, value) in kept {
+            assert_eq!(text(key).as_deref(), value, "{key}: {shown}");
+        }
+        broker.close().await;
+    }
+}

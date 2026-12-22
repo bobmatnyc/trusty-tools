@@ -722,7 +722,7 @@ TrustyPages.commands = deps => {
   // #12438: `stage` says which step of a click was reached when it was refused or its outcome was lost.
   // #12446: `fallback` says why the script click could not run after a refused trusted click.
   const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next",
-    "reason","site","landed","stage","fallback"];
+    "reason","site","landed","stage","fallback","exception"]; // #14034: `exception` names a worker_exception's class.
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -1670,7 +1670,9 @@ TrustyPages.commands = deps => {
       // #12255: the unexpected exception is named by its site, never by Chrome's text.
       return acting ? {id:req.id, ok:false, error:"OutcomeUnknown", reason:"exception", site:"failure"}
         : {id:req.id, ok:false, error:"BrowserDisconnected", reason:"worker_exception",
-          site:Object.hasOwn(SPECS, req.op) ? req.op : "failure"};
+          site:Object.hasOwn(SPECS, req.op) ? req.op : "failure",
+          // #14034: the class token only; absent where netcapture.js is not loaded (some unit tests).
+          ...(netcap?.exceptionClass ? {exception:netcap.exceptionClass(error)} : {})};
     }
     const fields = Object.fromEntries(Object.entries(error.fields || {}).filter(([k]) => RELAYED.includes(k)));
     return {id:req.id, ok:false, error:error.message, ...fields};

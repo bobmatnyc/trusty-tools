@@ -164,7 +164,9 @@ pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
 // #12255: `reason` and `site` name the check that could not confirm the outcome;
 // `landed` says where the top document saw a click a child frame missed.
 // #12438: `stage` names the click step reached when the outcome was lost.
-pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage"];
+// #14034: `exception` names a `worker_exception`'s class (`type_error`), never its message.
+// Test: `a_worker_exception_names_its_class_and_drops_free_text` in `tests/parity_pages.rs`.
+pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage", "exception"];
 
 /// #12660: the `reason` of a command whose reply the broker stopped waiting for (`PAGE_WAIT`).
 pub const REPLY_TIMEOUT: &str = "reply_timeout";
