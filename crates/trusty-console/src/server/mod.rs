@@ -533,15 +533,26 @@ pub use router::{
 /// is up and which version is running. #6908 added `uptime_secs` because the
 /// console's own details pane reports how long the console has been up, and
 /// this is the route the SPA already reads for the version beside it.
-/// What: Returns `{"status":"ok","version":"<v>","uptime_secs":<n>}`, where the
-/// uptime is whole seconds since [`AppState::new`] built this state. Additive:
-/// a caller that only reads `status` and `version` is unaffected.
-/// Test: Tested by `test_health_route` and `health_uptime_is_monotonic` below.
+/// #13064 added `commit`, `commit_full` and `dirty`, so a running console
+/// names the build behind it; the route stays a safe `GET`, so the origin
+/// guard never asks for a page origin.
+/// What: Returns `{"status":"ok","version":"<v>","uptime_secs":<n>,
+/// "commit":"<short>","commit_full":"<sha>","dirty":<bool>}`, where the
+/// uptime is whole seconds since [`AppState::new`] built this state and the
+/// commit fields come from [`crate::build_info`] (`"unknown"` and `false`
+/// for a build with no git repository of its own). Additive: a caller that
+/// only reads `status` and `version` is unaffected.
+/// Test: `test_health_route`, `health_uptime_is_monotonic`,
+/// `health_reports_commit_without_an_origin_header_13064`.
 async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
     axum::Json(json!({
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
         "uptime_secs": state.started_at.elapsed().as_secs(),
+        // #13064: the build provenance, additive to the fields above.
+        "commit": crate::build_info::GIT_HASH,
+        "commit_full": crate::build_info::GIT_HASH_FULL,
+        "dirty": crate::build_info::is_dirty(),
     }))
 }
 

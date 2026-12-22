@@ -36,12 +36,25 @@
 //! pnpm; a normal `cargo build` populates `ui/dist/index.html`,
 //! `ui-search-dist/index.html`, `ui-memory-dist/index.html` and
 //! `ui-analyze-dist/index.html`.
+//!
+//! #13064: also stamps `GIT_COMMIT_HASH`, `GIT_COMMIT_HASH_FULL` and
+//! `GIT_DIRTY` for `GET /health`, from `build_provenance.rs`. That code sits
+//! outside the canonical block.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// #13064: the git provenance policy, shared with `tests/build_provenance.rs`.
+include!("build_provenance.rs");
+
 fn main() {
     let crate_root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+
+    // #13064: the commit `GET /health` reports. A cargo-managed source gets no
+    // rerun rule from here (#11733).
+    for line in provenance_lines(&crate_root) {
+        println!("{line}");
+    }
 
     println!("cargo:rerun-if-env-changed=SKIP_UI_BUILD");
     println!("cargo:rerun-if-env-changed=FORCE_UI_BUILD");

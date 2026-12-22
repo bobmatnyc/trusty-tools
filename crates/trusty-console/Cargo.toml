@@ -51,6 +51,9 @@ build       = "build.rs"
 include = [
     "src/**/*",
     "build.rs",
+    # #13064: `build.rs` `include!`s this, so a published crate without it
+    # would not build at all.
+    "build_provenance.rs",
     "ui/dist/**/*",
     # #6155: the trusty-search SPA the console serves at /tools/search/.
     "ui-search-dist/**/*",
