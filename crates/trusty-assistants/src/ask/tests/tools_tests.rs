@@ -614,15 +614,20 @@ async fn code_command_refuses_indirect_or_unverified_turns() {
     let home = instance(&tmp);
     let _project = with_project(&home);
     let llm = Arc::new(Scripted::new(vec![]));
+    // See #12453: every origin but the owner's two channels, and no origin at all.
     for (origin, kind) in [
-        (AskOrigin::Chat, AskKind::Ask),
-        (AskOrigin::Event, AskKind::Ask),
-        (AskOrigin::Plan, AskKind::Ask),
-        (AskOrigin::ChatOwner, AskKind::Digest),
+        (Some(AskOrigin::Chat), AskKind::Ask),
+        (Some(AskOrigin::Event), AskKind::Ask),
+        (Some(AskOrigin::Plan), AskKind::Ask),
+        (Some(AskOrigin::Mcp), AskKind::Ask),
+        (Some(AskOrigin::HandoffFinished), AskKind::Ask),
+        (Some(AskOrigin::Unknown), AskKind::Ask),
+        (None, AskKind::Ask),
+        (Some(AskOrigin::ChatOwner), AskKind::Digest),
     ] {
         let engine = AskEngine::new(home.clone(), llm.clone())
             .with_mcp_config(empty_servers(&tmp))
-            .with_origin(Some(origin))
+            .with_origin(origin)
             .with_kind(kind);
         for command in ["/code fix this", "/code-status test"] {
             let answer = engine.ask(command).await.unwrap();
@@ -632,4 +637,28 @@ async fn code_command_refuses_indirect_or_unverified_turns() {
     assert!(llm.requests().is_empty());
     assert!(!Approvals::path_for(&home).exists());
     assert!(!Ledger::path_for(&home).exists());
+}
+
+/// Why: #12453 — `/code` from the owner names why a project_dir that is not
+/// an isolated coding directory gets no proposal.
+/// Test: itself.
+#[tokio::test]
+async fn code_command_names_a_project_dir_that_is_not_isolated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let gone = tmp.path().join("gone");
+    std::fs::write(
+        home.config_path(),
+        format!("id = \"assistant\"\nproject_dir = \"{}\"\n", gone.display()),
+    )
+    .unwrap();
+    let llm = Arc::new(Scripted::new(vec![]));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::ChatOwner));
+    let answer = engine.ask("/code fix this").await.unwrap();
+    assert!(answer.contains("Nothing was proposed"), "{answer}");
+    assert!(answer.contains("is not usable"), "{answer}");
+    assert!(llm.requests().is_empty());
+    assert!(!Approvals::path_for(&home).exists());
 }
