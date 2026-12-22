@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DesktopView: View {
     @Bindable var store: ChatStore
+    let openSettings: () -> Void
     @AppStorage("conversationTextStep") private var textStep = 0
     @State private var voiceMuted = false
     @State private var queuedVoice: (key: ThreadKey, text: String, conversational: Bool)?
@@ -73,6 +74,15 @@ struct DesktopView: View {
                 } label: { Label("New thread", systemImage: "square.and.pencil") }
                 .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
+                .help("Settings (⌘,)")
+            }
             ToolbarItem(placement: .navigation) {
                 Button {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
@@ -86,6 +96,7 @@ struct DesktopView: View {
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
+        .focusedSceneValue(\.openTrustySettings, showUsage ? nil : openSettings)
         .sheet(isPresented: $showUsage) { DesktopUsage(api: store.api) }
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
@@ -164,7 +175,7 @@ struct DesktopView: View {
                     }
                     .font(DesktopText.font(step: textStep).bold())
                     .id(thread.key)
-                    Text(thread.assistant + " · " + thread.project).font(DesktopText.font(step: 0, base: 13)).foregroundStyle(Foundry.secondary)
+                    Text(thread.assistant + " · " + store.projectTitle(thread.project)).font(DesktopText.font(step: 0, base: 13)).foregroundStyle(Foundry.secondary)
                 }.padding(.horizontal, 16).padding(.vertical, 12)
                 Divider().overlay(Foundry.border)
                 if let messages = store.messages[thread.key] {
@@ -413,11 +424,36 @@ private struct ConversationTextCommands: Commands {
     }
 }
 
+private struct OpenSettingsKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private extension FocusedValues {
+    var openTrustySettings: (() -> Void)? {
+        get { self[OpenSettingsKey.self] }
+        set { self[OpenSettingsKey.self] = newValue }
+    }
+}
+
+private struct DesktopSettingsCommands: Commands {
+    @FocusedValue(\.openTrustySettings) private var openSettings
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { openSettings?() }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(openSettings == nil)
+        }
+    }
+}
+
 @main
 struct TrustyDesktopApp: App {
     var body: some Scene {
         Window("Trusty Native", id: "main") { SessionView() }.defaultSize(width: 960, height: 650)
-            .commands { ConversationTextCommands() }
+            .commands {
+                DesktopSettingsCommands()
+                ConversationTextCommands()
+            }
     }
 }
 
@@ -436,7 +472,7 @@ private struct ThreadSidebarRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(thread.name).lineLimit(2)
                 HStack {
-                    Text(thread.project).lineLimit(1)
+                    Text(store.projectTitle(thread.project)).lineLimit(1)
                     if let date = thread.updated ?? thread.created {
                         Text(Date(timeIntervalSince1970: date), style: .date).fixedSize()
                     }
@@ -467,8 +503,8 @@ private struct ThreadSidebarRow: View {
                                     catch { store.directoryError = error.localizedDescription }
                                 }
                             } label: {
-                                if project == thread.project { Label(project, systemImage: "checkmark") }
-                                else { Text(project) }
+                                if project == thread.project { Label(store.projectTitle(project), systemImage: "checkmark") }
+                                else { Text(store.projectTitle(project)) }
                             }
                         }
                     }.disabled(busy || projects.isEmpty)

@@ -22,6 +22,11 @@ targets:
       - Sources/TrustyDesktop/WorkspaceEditors.swift
       - Sources/TrustyDesktop/WorkspaceSettings.swift
       - Sources/TrustyDesktop/WorkspaceMedia.swift
+      - Sources/TrustyDesktop/AssistantPane.swift
+      - Sources/TrustyDesktop/ConfigurationAPI.swift
+      - Sources/TrustyDesktop/ProjectPane.swift
+      - Sources/TrustyDesktop/MediaSharePane.swift
+      - Sources/TrustyDesktop/InlineMediaPreview.swift
     info:
       path: iPhone/Info.plist
       properties:
