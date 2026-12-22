@@ -8,6 +8,7 @@ use std::path::Path;
 
 use super::super::Target;
 use super::super::approvals::{Approvals, propose};
+use super::super::isolation::{ProjectDirRefusal, check_isolated_under};
 use super::home;
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
@@ -87,4 +88,40 @@ async fn isolated_accepts_a_distinct_existing_directory() {
         .await
         .expect("an isolated project_dir is accepted");
     assert_eq!(report.project_dir.as_deref(), Some(project.path()));
+}
+
+/// Why: #12453 — the user's home is not a coding directory. A temp
+/// directory stands in for `$HOME`.
+/// Test: itself.
+#[test]
+fn isolated_refuses_the_users_home() {
+    let (_root, home) = home();
+    let user = tempfile::tempdir().expect("user home");
+    let err = check_isolated_under(&home, user.path(), Some(user.path())).expect_err("home");
+    assert!(matches!(err, ProjectDirRefusal::HomeOrParent(_)), "{err:?}");
+}
+
+/// Why: #12453 — a directory that contains the user's home is refused too.
+/// Test: itself.
+#[test]
+fn isolated_refuses_a_parent_of_the_users_home() {
+    let (_root, home) = home();
+    let parent = tempfile::tempdir().expect("parent");
+    let user = parent.path().join("owner");
+    std::fs::create_dir(&user).expect("user home");
+    let err = check_isolated_under(&home, parent.path(), Some(&user)).expect_err("parent");
+    assert!(matches!(err, ProjectDirRefusal::HomeOrParent(_)), "{err:?}");
+    check_isolated_under(&home, &user.join(".."), Some(&user)).expect_err("parent via ..");
+}
+
+/// Why: #12453 — a directory inside the user's home, used by no other
+/// assistant, is accepted.
+/// Test: itself.
+#[test]
+fn isolated_accepts_a_directory_inside_the_users_home() {
+    let (_root, home) = home();
+    let user = tempfile::tempdir().expect("user home");
+    let project = user.path().join("code");
+    std::fs::create_dir(&project).expect("project");
+    check_isolated_under(&home, &project, Some(user.path())).expect("isolated");
 }

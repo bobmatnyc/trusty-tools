@@ -38,6 +38,12 @@ pub(super) async fn answer(
             ToolResult::Error { message, .. } if message.contains("no project_dir") => {
                 "This assistant needs a coding workspace before it can propose a task.".into()
             }
+            // See #12453: the approvals ledger's own reason, without the tool prefix.
+            ToolResult::Error { message, .. } if message.contains("cannot hand work off") => {
+                let prefix = format!("{PROPOSE_HANDOFF_TOOL_NAME}: ");
+                let reason = message.strip_prefix(&prefix).unwrap_or(&message);
+                format!("Nothing was proposed. {reason}")
+            }
             _ => {
                 "I couldn't confirm that request. Check the handoff records before retrying.".into()
             }

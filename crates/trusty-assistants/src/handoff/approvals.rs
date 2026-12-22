@@ -39,6 +39,7 @@ use thiserror::Error;
 use super::approval_gate::{GateError, PresenceGate, needs_escape, shown};
 use super::architect::{self, ArchitectEnvelope, HandoffOrigin};
 use super::decline::Declined;
+use super::isolation::{ProjectDirRefusal, check_isolated};
 use super::ledger::{JsonlRecord, LockedJsonl, now};
 use super::proof::{ApprovalProof, Binding};
 use super::{
@@ -165,6 +166,15 @@ pub enum ApprovalError {
         "instance `{instance}` has no project_dir set; set one before handing work off (nothing was proposed or dispatched)"
     )]
     ProjectDirUnset { instance: String },
+    /// See #12453: the `project_dir` is not an isolated coding directory.
+    #[error(
+        "instance `{instance}` cannot hand work off: {reason}; give it its own existing project directory (nothing was proposed or dispatched)"
+    )]
+    ProjectDirNotIsolated {
+        instance: String,
+        #[source]
+        reason: ProjectDirRefusal,
+    },
     /// No proposal carries this key.
     #[error("no proposal with key `{key}`")]
     UnknownProposal { key: String },
@@ -309,11 +319,20 @@ pub fn task_hash(task: &str) -> String {
     format!("{:x}", Sha256::digest(task.as_bytes()))
 }
 
-/// The instance's project dir, or [`ApprovalError::ProjectDirUnset`].
+/// The instance's project dir as configured, or [`ApprovalError::ProjectDirUnset`];
+/// #12453: [`ApprovalError::ProjectDirNotIsolated`] unless [`check_isolated`] passes.
+/// Test: `super::tests::isolation_tests::isolated_refuses_a_missing_project_dir`.
 fn required_project_dir(home: &AssistantHome) -> Result<PathBuf, ApprovalError> {
-    project_dir(home)?.ok_or_else(|| ApprovalError::ProjectDirUnset {
-        instance: home.id().to_string(),
-    })
+    let instance = || home.id().to_string();
+    let dir = project_dir(home)?.ok_or_else(|| ApprovalError::ProjectDirUnset {
+        instance: instance(),
+    })?;
+    // See #12453: checked on the resolved path; the configured one is recorded.
+    check_isolated(home, &dir).map_err(|reason| ApprovalError::ProjectDirNotIsolated {
+        instance: instance(),
+        reason,
+    })?;
+    Ok(dir)
 }
 
 /// The instance's frozen Architect envelope: the ask origin and the
