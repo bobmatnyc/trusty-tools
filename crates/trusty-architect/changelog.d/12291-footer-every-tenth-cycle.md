@@ -1,2 +1,0 @@
-Added
-- The `dash-footer-stop` hook delivers the dashboard footer line to the owner on every tenth non-owner turn that ends in an il block, as a Stop-hook `systemMessage` (shown to the user, no forced second turn). The count lives in `local/meta/footer-cycle.json` (`{"n": <int>}`; the shadow dir for a named verb), so it survives a restart. A missing counter starts at 0, a corrupt one resets to 0 with a stderr warning, and neither blocks. Owner turns, `stop_hook_active` and subagent stops are unchanged and never counted.

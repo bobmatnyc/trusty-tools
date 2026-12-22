@@ -1,2 +1,0 @@
-Fixed
-- The pm-guard no longer reads the `(` of a zsh array assignment that opens the command (`path=(… $path); …`, the `name=` at offset 0) as a glob-qualifier list, so an `e` and a delimiter in the host's temp path (`/private/var/…`) no longer refuse it. Only offset 0 is exempt, and only when the array holds no `(`: a `name=(` anywhere else (`x; a=(…)`, `print a=(…)`, `>&|a=(…)`, `${x:-;a=(…)}`) and an array holding a nested list (`b=(x;a=(e:'…':))`, `a=( *(e:'…':) )`) are read as before (#13992).
