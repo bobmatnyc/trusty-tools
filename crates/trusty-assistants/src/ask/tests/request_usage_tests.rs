@@ -10,7 +10,7 @@ use serde_json::json;
 use trusty_code::llm::{ChatMessage, ChatRequest, ChatResponse, InferenceAdapter, UsageBlock};
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
-use crate::ask::request_usage::{RequestUsageLine, usage_log_from, wrap};
+use crate::ask::request_usage::{RequestUsageLine, metered, usage_log_from, wrap};
 use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME};
 
 /// The usage block trusty-common builds from a recorded Bedrock Converse
@@ -254,4 +254,72 @@ async fn a_failed_write_answers_and_leaves_an_index_gap() {
     std::fs::create_dir(&dir).unwrap();
     llm.chat(&request(ERGO)).await.unwrap();
     assert_eq!(lines(&log), [line(1, ERGO, [1834, 212, 1536, 298])]);
+}
+
+const THREAD: &str = "thr_1234567890abcdef";
+
+/// Every row of a metered ledger, parsed.
+fn ledger_rows(path: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .expect("ledger")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("one ledger row"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_metered_row_stamps_at_with_six_fraction_digits() {
+    // See #12453: Python 3.9 `fromisoformat` reads at most 6 fraction digits.
+    let tmp = tempfile::tempdir().unwrap();
+    let ledger = tmp.path().join("ask-usage.jsonl");
+    let inner = Arc::new(Scripted::new(vec![with_usage(
+        text("one"),
+        bedrock_usage(),
+        ERGO,
+    )]));
+    let llm = metered(inner, ledger.clone(), THREAD.into());
+
+    llm.chat(&request(ERGO)).await.unwrap();
+
+    let rows = ledger_rows(&ledger);
+    let at = rows[0]["at"].as_str().expect("at is a string");
+    let fraction = at
+        .strip_suffix('Z')
+        .and_then(|s| s.rsplit_once('.'))
+        .map(|(_, f)| f)
+        .unwrap_or_else(|| panic!("no UTC fraction in {at}"));
+    assert_eq!(fraction.len(), 6, "{at}");
+    assert!(fraction.bytes().all(|b| b.is_ascii_digit()), "{at}");
+}
+
+#[tokio::test]
+async fn a_lost_metered_write_is_counted_on_the_next_good_write() {
+    // See #12453: the ask still answers, and the next ask's good write to the
+    // same ledger records how many rows were lost.
+    let tmp = tempfile::tempdir().unwrap();
+    let stores = tmp.path().join("stores");
+    let ledger = stores.join("ask-usage.jsonl");
+    let inner: Arc<dyn InferenceAdapter> = Arc::new(Scripted::new(vec![
+        with_usage(text("one"), bedrock_usage(), ERGO),
+        with_usage(text("two"), bedrock_usage(), ERGO),
+        with_usage(text("three"), bedrock_usage(), ERGO),
+    ]));
+
+    let first_ask = metered(Arc::clone(&inner), ledger.clone(), THREAD.into());
+    let first = first_ask.chat(&request(ERGO)).await;
+    assert_eq!(first.unwrap().first_text().as_deref(), Some("one"));
+    assert!(!ledger.exists(), "the stores dir is missing");
+
+    std::fs::create_dir(&stores).unwrap();
+    let next_ask = metered(inner, ledger.clone(), THREAD.into());
+    next_ask.chat(&request(ERGO)).await.unwrap();
+    next_ask.chat(&request(ERGO)).await.unwrap();
+
+    let rows = ledger_rows(&ledger);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[0]["lost"], 1, "{rows:?}");
+    assert_eq!(rows[0]["thread"], THREAD);
+    assert!(rows[1].get("lost").is_none(), "{rows:?}");
+    assert_eq!(rows[1]["usage"]["request_index"], 0);
+    assert!(rows[2].get("lost").is_none(), "the count resets: {rows:?}");
 }

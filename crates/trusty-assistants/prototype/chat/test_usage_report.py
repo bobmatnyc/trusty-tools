@@ -58,6 +58,17 @@ class ReportTests(MockCase):
         self.assertEqual(cm.exception.code, 400)
         cm.exception.close()
 
+    def test_nanosecond_stamp_and_lost_writes(self):
+        # See #12453: rows already written carry 9 fraction digits; Python 3.9
+        # fromisoformat reads at most 6. A `lost` row counts unrecorded requests.
+        lost = dict(lost=2, at="2026-12-01T05:00:01.000000Z", thread="thr_1234567890abcdef")
+        write(self.root, A, event("1", at="2026-12-01T05:00:00.123456789Z"), lost)
+        data = json.loads(self.fetch())
+        self.assertEqual(data["excluded"], 0)
+        self.assertEqual([(r["day"], r["requests"]) for r in data["rows"]], [("2026-12-01", 1)])
+        self.assertEqual(data["unmetered"], 2)
+        self.assertIn(b"data.unmetered", self.fetch("/usage"))
+
     def test_thread_name_scoped_and_no_message_text(self):
         store = self.srv.assistant(A).threads
         tid = store.create()["id"]

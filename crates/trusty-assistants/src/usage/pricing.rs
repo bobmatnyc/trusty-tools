@@ -147,6 +147,37 @@ mod tests {
     }
 
     #[test]
+    fn every_supported_family_is_priced_at_its_own_rate() {
+        // See #12453: a supported model never falls to the Sonnet default.
+        for (model, rate_in, rate_out) in [
+            ("bedrock/us.anthropic.claude-sonnet-4-6", 3.0, 15.0),
+            ("bedrock/global.anthropic.claude-opus-4-6-v1", 5.0, 25.0),
+            ("anthropic/claude-opus-4-1", 15.0, 75.0),
+            (
+                "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+                1.0,
+                5.0,
+            ),
+            (
+                "bedrock/us.anthropic.claude-3-5-haiku-20241022-v1:0",
+                0.80,
+                4.0,
+            ),
+        ] {
+            let got_in = metered_cost_usd(model, [1_000_000, 0, 0, 0]);
+            let got_out = metered_cost_usd(model, [0, 1_000_000, 0, 0]);
+            assert!(
+                got_in.is_some_and(|c| (c - rate_in).abs() < 1e-9),
+                "{model}: input {got_in:?}, want {rate_in}"
+            );
+            assert!(
+                got_out.is_some_and(|c| (c - rate_out).abs() < 1e-9),
+                "{model}: output {got_out:?}, want {rate_out}"
+            );
+        }
+    }
+
+    #[test]
     fn cost_usd_known_sonnet() {
         // 1M prompt tokens of sonnet = $3.00
         let c = cost_usd("anthropic/claude-sonnet-4-5", 1_000_000, 0, 0, 0);
