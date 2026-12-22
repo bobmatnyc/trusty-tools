@@ -63,14 +63,16 @@ pub fn profile_path() -> Result<PathBuf, SettingsError> {
     Ok(crate::assistants::app_dir(&home).join("user.toml"))
 }
 
-/// The raw text and the parsed profile at `path`.
-fn load(path: &Path) -> Result<(String, UserProfile), SettingsError> {
-    let raw = read_optional(path)?.ok_or_else(|| {
-        SettingsError::NotFound(
-            "no user profile is set; run `ta config profile set --name <name>`".into(),
-        )
-    })?;
-    let profile: UserProfile = toml::from_str(&raw).map_err(|e| {
+/// The `NotFound` refusal for a profile file that does not exist.
+fn no_profile() -> SettingsError {
+    SettingsError::NotFound(
+        "no user profile is set; run `ta config profile set --name <name>`".into(),
+    )
+}
+
+/// Parse a profile file's text.
+fn parse(raw: &str) -> Result<UserProfile, SettingsError> {
+    toml::from_str(raw).map_err(|e| {
         // The parser's first line names the position, never the values.
         let first = e
             .to_string()
@@ -79,7 +81,13 @@ fn load(path: &Path) -> Result<(String, UserProfile), SettingsError> {
             .unwrap_or("invalid TOML")
             .to_owned();
         SettingsError::Failed(format!("the user profile does not parse: {first}"))
-    })?;
+    })
+}
+
+/// The raw text and the parsed profile at `path`.
+fn load(path: &Path) -> Result<(String, UserProfile), SettingsError> {
+    let raw = read_optional(path)?.ok_or_else(no_profile)?;
+    let profile = parse(&raw)?;
     Ok((raw, profile))
 }
 
@@ -113,7 +121,8 @@ pub fn view_at(path: &Path) -> Result<Value, SettingsError> {
 /// Returns [`view_at`] after the write.
 /// Test: `super::tests::profile_tests::patch_changes_only_the_given_fields`,
 /// `super::tests::profile_tests::a_stale_profile_revision_is_refused_and_writes_nothing`,
-/// `super::tests::profile_tests::blank_values_and_bad_zones_are_refused`.
+/// `super::tests::profile_tests::blank_values_and_bad_zones_are_refused`,
+/// `super::tests::profile_tests::a_lost_profile_race_is_stale_and_keeps_the_winner`.
 pub fn patch_at(
     path: &Path,
     revision: &str,
@@ -122,10 +131,35 @@ pub fn patch_at(
     if changes.is_empty() {
         return Err(SettingsError::Invalid("the patch changes no field".into()));
     }
-    let (raw, mut profile) = load(path)?;
-    if revision_of(&raw) != revision {
-        return Err(SettingsError::StaleRevision("profile"));
-    }
+    // #14063: read, compare the revision and write under one file lock.
+    crate::state_writer::atomic_update(path, |existing| {
+        let raw = std::str::from_utf8(existing.ok_or_else(no_profile)?)
+            .map_err(|_| SettingsError::Failed("the user profile is not UTF-8 text".into()))?;
+        if revision_of(raw) != revision {
+            return Err(SettingsError::StaleRevision("profile").into());
+        }
+        let mut profile = parse(raw)?;
+        apply(&mut profile, changes)?;
+        let text = toml::to_string_pretty(&profile).map_err(|e| {
+            SettingsError::Failed(format!("the user profile cannot be written: {e}"))
+        })?;
+        Ok(Some(text.into_bytes()))
+    })
+    .map_err(|e| match e.downcast::<SettingsError>() {
+        Ok(typed) => typed,
+        Err(other) => SettingsError::Failed(format!(
+            "`{}` could not be written: {other}",
+            path.display()
+        )),
+    })?;
+    view_at(path)
+}
+
+/// Apply `changes` to `profile`; a blank value or a bad zone refuses.
+fn apply(
+    profile: &mut UserProfile,
+    changes: &[(ProfileField, String)],
+) -> Result<(), SettingsError> {
     for (field, value) in changes {
         let value = value.trim();
         if value.is_empty() {
@@ -146,10 +180,5 @@ pub fn patch_at(
             ProfileField::PreferredModel => profile.preferred_model = Some(value),
         }
     }
-    let text = toml::to_string_pretty(&profile)
-        .map_err(|e| SettingsError::Failed(format!("the user profile cannot be written: {e}")))?;
-    crate::state_writer::atomic_write(path, text.as_bytes()).map_err(|e| {
-        SettingsError::Failed(format!("`{}` could not be written: {e}", path.display()))
-    })?;
-    view_at(path)
+    Ok(())
 }

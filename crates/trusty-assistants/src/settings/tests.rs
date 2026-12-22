@@ -74,6 +74,34 @@ fn an_unknown_instance_is_not_found() {
     assert_eq!(err.kind(), Some("invalid"), "{err}");
 }
 
+/// Hold `path`'s write lock while `race` runs on another thread, write
+/// `winner` to `path` under that lock, then release it; `race`'s result.
+///
+/// Why: #14063 — a writer that compared the revision outside the lock has
+/// done so by the time the lock is released, so it overwrites the winner; a
+/// writer that compares under the lock reads the winner and refuses.
+fn lose_a_race<T: Send + 'static>(
+    path: &Path,
+    winner: &str,
+    race: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(PathBuf::from(lock))
+        .expect("open the lock file");
+    fs4::FileExt::lock(&file).expect("take the lock");
+    let racer = std::thread::spawn(race);
+    // Long enough for the racer to reach the lock; a check outside it is done.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::fs::write(path, winner).expect("the winner writes");
+    fs4::FileExt::unlock(&file).expect("release the lock");
+    racer.join().expect("the racer finishes")
+}
+
 mod project_tests {
     use super::*;
 
@@ -160,6 +188,25 @@ mod project_tests {
         let err = skills::view(&izzie).expect_err("a read needing the dir refuses");
         assert_eq!(err.kind(), Some("invalid"), "{err}");
     }
+
+    #[test]
+    fn a_lost_race_is_stale_and_keeps_the_winner() {
+        let (_dir, root) = root_with(&["izzie"]);
+        let (_p, dir) = project_dir();
+        let izzie = home(&root, "izzie");
+        let read = revision_of("");
+        let winner = "id = \"izzie\"\ndisplay_name = \"Winner\"\n";
+        let (r, h) = (root.clone(), izzie.clone());
+        let result = lose_a_race(&izzie.config_path(), winner, move || {
+            project::set(&r, &h, &dir, &read)
+        });
+        let err = result.expect_err("the loser must not write");
+        assert_eq!(err.kind(), Some("stale_revision"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(izzie.config_path()).expect("read"),
+            winner
+        );
+    }
 }
 
 mod profile_tests {
@@ -233,6 +280,20 @@ mod profile_tests {
             assert_eq!(err.kind(), Some("invalid"), "{changes:?}: {err}");
         }
         assert_eq!(std::fs::read_to_string(&path).expect("read"), BODY);
+    }
+
+    #[test]
+    fn a_lost_profile_race_is_stale_and_keeps_the_winner() {
+        let (_dir, path) = profile_file(BODY);
+        let read = revision_of(BODY);
+        let winner = "name = \"Winner\"\ncreated_at = \"2026-01-01\"\n";
+        let target = path.clone();
+        let result = lose_a_race(&path, winner, move || {
+            patch_at(&target, &read, &[(ProfileField::Name, "Loser".into())])
+        });
+        let err = result.expect_err("the loser must not write");
+        assert_eq!(err.kind(), Some("stale_revision"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), winner);
     }
 }
 

@@ -3,9 +3,9 @@
 //! Why: the native app shows and changes the folder an instance serves.
 //! What: [`view`] reads `project_dir` from the instance's `config.toml` with
 //! [`read_home_config`], with the file's revision, its state and any other
-//! instance claiming the same directory. [`set`] checks the revision, then
-//! writes through [`set_project_dir`], which refuses a directory another
-//! instance claims.
+//! instance claiming the same directory. [`set`] writes through
+//! [`set_project_dir_if`], which compares the revision and writes under one
+//! file lock and refuses a directory another instance claims.
 //! Test: `super::tests::project_tests`.
 
 use std::path::{Path, PathBuf};
@@ -13,10 +13,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::{SettingsError, read_optional, revision_of};
-use crate::assistants::project::read_home_config;
+use crate::assistants::project::{read_home_config, set_project_dir_if};
 use crate::assistants::{
     AssistantError, AssistantHome, AssistantInstanceId, ProjectClaim, project_claims,
-    set_project_dir,
 };
 
 /// The revision of `home`'s `config.toml`.
@@ -125,21 +124,23 @@ pub fn view(root: &Path, home: &AssistantHome) -> Result<Value, SettingsError> {
 /// [`SettingsError::Invalid`]. Returns [`view`] after the write.
 /// Test: `super::tests::project_tests::set_writes_the_dir_and_returns_a_new_revision`,
 /// `super::tests::project_tests::a_stale_revision_is_refused_and_writes_nothing`,
-/// `super::tests::project_tests::a_dir_another_instance_claims_is_refused`.
+/// `super::tests::project_tests::a_dir_another_instance_claims_is_refused`,
+/// `super::tests::project_tests::a_lost_race_is_stale_and_keeps_the_winner`.
 pub fn set(
     root: &Path,
     home: &AssistantHome,
     raw: &Path,
     revision: &str,
 ) -> Result<Value, SettingsError> {
-    // #14063: compare before the write; `set_project_dir` takes the file lock.
-    if current_revision(home)? != revision {
+    // #14063: the revision is compared and written under one file lock.
+    let written = set_project_dir_if(root, home, raw, |text| revision_of(text) == revision)
+        .map_err(|e| match e {
+            AssistantError::ProjectDirConflict { .. } => SettingsError::Claimed(e.to_string()),
+            AssistantError::InvalidProjectDir { .. } => SettingsError::Invalid(e.to_string()),
+            other => failed(other),
+        })?;
+    if written.is_none() {
         return Err(SettingsError::StaleRevision("project"));
     }
-    set_project_dir(root, home, raw).map_err(|e| match e {
-        AssistantError::ProjectDirConflict { .. } => SettingsError::Claimed(e.to_string()),
-        AssistantError::InvalidProjectDir { .. } => SettingsError::Invalid(e.to_string()),
-        other => failed(other),
-    })?;
     view(root, home)
 }
