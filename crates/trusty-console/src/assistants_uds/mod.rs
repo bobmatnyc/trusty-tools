@@ -17,6 +17,8 @@
 //! - `scheduled`, the finished plan turns in `<home>/stores/threads/` (#13112);
 //! - `handoffs`, the tolerant fold of `<home>/stores/handoffs.jsonl` (#12453);
 //! - `plans` and `plans_cli`, the plan routes that run `ta plan` (#12865);
+//! - `config_routes`, the project, index, skill, sign-in and profile routes
+//!   that run `ta settings` (#14063);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
@@ -24,6 +26,8 @@
 
 pub mod ask;
 pub mod ask_route;
+// #14063: the configuration routes the native app calls, run through `ta settings`.
+pub mod config_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
 // #13070: the owner login and owner token file, from config.yaml.
