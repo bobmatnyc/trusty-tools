@@ -172,7 +172,8 @@ fn row_b_duration_is_fifteen_minutes() {
     .expect("row B measures");
     assert_eq!(report["candidate"]["duration_minutes"], json!(15));
     assert_eq!(report["bookings"], json!([]));
-    assert_eq!(report["fits"], json!(true));
+    // #13773: no bookings, so no fit was checked.
+    assert_eq!(report["fits"], Value::Null);
     assert_eq!(span("11:20", "11:35").duration_minutes(), 15);
     // Across midnight, with dates given.
     let late = measure(&json!({"candidate": {"start": "2026-12-22T23:30:00Z",
@@ -207,4 +208,113 @@ async fn the_tool_answers_through_its_executor() {
     let err = TimeOverlapTool.execute(json!({})).await;
     assert!(err.is_error(), "{err:?}");
     assert_eq!(err.content(), "time_overlap: `candidate` is required");
+}
+
+/// #13773 fix round: with no bookings (absent or empty) `fits` is null and
+/// the note says why; it is never `true` for an unchecked fit.
+#[test]
+fn no_bookings_checks_no_fit() {
+    let candidate = json!({"start": "2026-12-22T11:20:00Z", "end": "2026-12-22T11:35:00Z"});
+    for args in [
+        json!({"candidate": candidate}),
+        json!({"candidate": candidate, "bookings": []}),
+    ] {
+        let report = measure(&args).expect("measures");
+        assert_eq!(report["fits"], Value::Null, "{args}");
+        let note = report["note"].as_str().expect("a note");
+        assert!(
+            note.contains("not checked because no bookings were given"),
+            "{note}"
+        );
+    }
+    let schema = TimeOverlapTool.schema();
+    let about = schema["function"]["description"]
+        .as_str()
+        .expect("description");
+    assert!(
+        about.contains("`fits` covers only the bookings passed in"),
+        "{about}"
+    );
+    assert!(about.contains("calendar_availability"), "{about}");
+}
+
+/// #13773 fix round: a model-chosen key that is free text never reaches the
+/// error, so never the refused call's detail log line; an identifier does.
+#[tokio::test]
+async fn a_free_text_key_is_never_echoed() {
+    let ok = json!({"start": "2026-12-07T10:00:00Z", "end": "2026-12-07T11:00:00Z"});
+    let long = "x".repeat(33);
+    let mut long_key = json!({"candidate": ok});
+    long_key[long.as_str()] = json!(1);
+    for (args, want) in [
+        (
+            json!({"candidate": ok, "Saffron ledger memo": 1}),
+            "`arguments` has an unknown key",
+        ),
+        (
+            json!({"candidate": {"start": "2026-12-07T10:00:00Z", "end": "2026-12-07T11:00:00Z",
+                                 "Saffron ledger memo": "x"}}),
+            "`candidate` has an unknown key",
+        ),
+        (
+            json!({"candidate": ok, "a_b": 1}),
+            "`arguments` has an unknown key `a_b`",
+        ),
+        (long_key, "`arguments` has an unknown key"),
+    ] {
+        let result = TimeOverlapTool.execute(args).await;
+        assert!(result.is_error(), "{result:?}");
+        assert_eq!(result.content(), format!("time_overlap: {want}"));
+        let line = crate::ask::live_state::tool_call_detail_line(
+            TIME_OVERLAP_TOOL_NAME,
+            &json!({}),
+            false,
+            result.content(),
+        )
+        .expect("a detail line");
+        assert!(!line.contains("Saffron ledger memo"), "{line}");
+        assert!(!line.contains(&long), "{line}");
+    }
+}
+
+/// #13773 fix round: a range across the spring-forward gap is real minutes.
+#[test]
+fn a_range_across_a_clock_change_counts_real_minutes() {
+    let report = measure(&json!({"time_zone": "America/New_York",
+        "candidate": {"start": "2026-03-08T01:30", "end": "2026-03-08T03:30"}}))
+    .expect("measures");
+    assert_eq!(report["candidate"]["duration_minutes"], json!(60));
+}
+
+/// #13773 fix round: offsets are compared as instants; mixed -05:00 and Z.
+#[test]
+fn mixed_offsets_compare_as_instants() {
+    let report = measure(&json!({
+        "candidate": {"start": "2026-12-22T10:00:00-05:00", "end": "2026-12-22T11:00:00-05:00"},
+        "bookings": [{"start": "2026-12-22T15:45:00Z", "end": "2026-12-22T17:00:00Z"}]}))
+    .expect("measures");
+    assert_eq!(report["bookings"][0]["overlap_minutes"], json!(15));
+    assert_eq!(report["fits"], json!(false));
+}
+
+/// #13773 fix round: several bookings overlapping the candidate and each other.
+#[test]
+fn several_overlapping_bookings_are_each_measured() {
+    let report = measure(&json!({
+        "candidate": {"start": "2026-12-22T10:00:00Z", "end": "2026-12-22T11:00:00Z"},
+        "bookings": [
+            {"start": "2026-12-22T09:30:00Z", "end": "2026-12-22T10:20:00Z"},
+            {"start": "2026-12-22T10:10:00Z", "end": "2026-12-22T10:40:00Z"},
+            {"start": "2026-12-22T10:50:00Z", "end": "2026-12-22T12:00:00Z"},
+            {"start": "2026-12-22T11:00:00Z", "end": "2026-12-22T11:30:00Z"}]}))
+    .expect("measures");
+    let overlaps: Vec<i64> = report["bookings"]
+        .as_array()
+        .expect("bookings")
+        .iter()
+        .map(|b| b["overlap_minutes"].as_i64().expect("minutes"))
+        .collect();
+    assert_eq!(overlaps, vec![20, 30, 10, 0]);
+    assert_eq!(report["overlapping_bookings"], json!(3));
+    assert_eq!(report["fits"], json!(false));
 }
