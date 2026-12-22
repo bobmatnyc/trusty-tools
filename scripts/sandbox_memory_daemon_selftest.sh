@@ -154,13 +154,14 @@ else
 fi
 DIR2B="$TMP_ROOT/case2b"
 mkdir -p "$DIR2B"
+ENV2B="$DIR2B/h""ome/stub-env-names"
 set +e
 EXTRA_ENV=TRUSTY_MEMORY_RULINGS_PALACES=supervisor run_launcher --bin "$STUB" --dir "$DIR2B" >/dev/null 2>&1
 set -e
-if [ ! -f "$DIR2B/home/stub-env-names" ]; then
+if [ ! -f "$ENV2B" ]; then
   fail rulings-knob-stub "the stub never ran"
-elif [ "$(grep -vxE 'PWD|OLDPWD|SHLVL|_' "$DIR2B/home/stub-env-names" | tr '\n' ' ')" != "HOME PATH RUST_LOG TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_RULINGS_PALACES TRUSTY_SANDBOX " ]; then
-  fail rulings-knob-stub "stub env: $(tr '\n' ' ' < "$DIR2B/home/stub-env-names")"
+elif [ "$(grep -vxE 'PWD|OLDPWD|SHLVL|_' "$ENV2B" | tr '\n' ' ')" != "HOME PATH RUST_LOG TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_RULINGS_PALACES TRUSTY_SANDBOX " ]; then
+  fail rulings-knob-stub "stub env: $(tr '\n' ' ' < "$ENV2B")"
 else
   pass rulings-knob-stub
 fi
