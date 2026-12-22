@@ -6,16 +6,19 @@ globalThis.TrustyPageText = (() => {
   // Why: no other operation can name a range inside an editor, and an editor can lose a link or a mark while
   //   the call that caused it answers ok (#14053). The result is therefore compared with what was expected.
   // What: finds `find` in the visible text of the editable element `ref`, inside one block, and replaces it with
-  //   `replace` ("" deletes it) as one edit: one beforeinput, then one execCommand (or, for a range that starts in a
-  //   link or a mark, which that can drop, one change of the text nodes), unless the editor cancelled the beforeinput to apply
-  //   the text itself. A no-break space matches a space, and collapsed white space
-  //   counts as one space. `occurrence` (1-based, or null) chooses among several matches.
+  //   `replace` ("" deletes it, links in it included) as one edit. A range that starts at the edge of a link or
+  //   mark is offered as a paste of that whole link or mark, which editors that keep a document of their own
+  //   take with its href; the event carries its own data and the system clipboard is not used. Any other range,
+  //   and a paste nobody took, is one beforeinput and one execCommand, which the native undo covers.
+  //   A no-break space matches a space, and collapsed white space counts as one space. `occurrence` (1-based, or
+  //   null) chooses among several matches.
   //   Before the edit it answers, with nothing changed: StaleElement; NotEditable (not contenteditable);
   //   NotTypable (a secret editor, whose text a match would reveal, or one that does not keep the focus or the
-  //   selection); TextNotFound or AmbiguousText with `matches`.
-  //   After the edit it waits for the page to settle and compares the whole editor (text, links and `href`,
+  //   selection); TextNotFound, AmbiguousText or LinkInRange (the text would replace all of a link it does not
+  //   go into) with `matches`.
+  //   After the edit it watches until 500 ms pass with no change, at most 3 s, and compares the whole editor (text, links and `href`,
   //   inline elements, blocks, attributes) with the text before plus the replacement in the format of the
-  //   range's first character. Equal answers ok; unchanged answers TextDropped; anything else answers
+  //   range's first character. Equal answers ok; no change seen answers TextDropped (a later one is possible); anything else answers
   //   TextDamaged with `cause`. Nothing is undone. EditorReplaced means the editor left the document, so the
   //   result could not be read.
   //   `before` and `after` are the touched blocks as markup built here, not the page's own: visible text, tag
@@ -29,7 +32,7 @@ globalThis.TrustyPageText = (() => {
     let host = el;
     while (host.parentElement?.isContentEditable) host = host.parentElement;
     const doc = host.ownerDocument, view = doc.defaultView, root = host.getRootNode();
-    const NBSP = String.fromCharCode(160), MARKUP = 4096;
+    const NBSP = String.fromCharCode(160), MARKUP = 4096, QUIET = 500, LIMIT = 3000;
     // The secret-field tokens of pages.js pageKeys, on one element.
     const SECRET = ["current-password","new-password","one-time-code"];
     const secret = node => (node.localName === "input" && node.type === "password") ||
@@ -73,9 +76,15 @@ globalThis.TrustyPageText = (() => {
           if (ATOMS.includes(tag) || !node.isContentEditable || secret(node)) {
             if (tag === "br") edge(); else open = false;
             items.push({t:"atom", tag, path, hidden:unseen,
-              sig:[tag, attrs, node.textContent, ...path.map(p => p.sig)].join("\r")});
+              link:path.findLast(p => p.tag === "a")?.el ?? null,
+              sig:[tag, node.outerHTML, ...path.map(p => p.sig)].join("\r")});
           } else if (css.display.startsWith("inline") || css.display === "contents" || css.display === "none") {
+            const count = items.length;
             children(node, [...path, {el:node, tag, sig:tag + "\n" + attrs}], unseen);
+            // A link with no text is still a link an edit can drop.
+            if (tag === "a" && items.length === count) {
+              items.push({t:"atom", tag, path, link:node, hidden:unseen, sig:[tag, attrs, ...path.map(p => p.sig)].join("\r")});
+            }
           } else {
             edge();
             items.push({t:"<", tag, sig:tag + "\n" + attrs});
@@ -153,7 +162,10 @@ globalThis.TrustyPageText = (() => {
         return {refusal:{error:"TextNotFound", matches:found.length}};
       }
       if (occurrence === null && found.length > 1) return {refusal:{error:"AmbiguousText", matches:found.length}};
-      return {span:found[(occurrence ?? 1) - 1], count:found.length};
+      const span = found[(occurrence ?? 1) - 1];
+      // "" asks for the range to go, links included.
+      if (replace && drops(items, ...span)) return {refusal:{error:"LinkInRange", matches:found.length}};
+      return {span, count:found.length};
     }
     const selection = () => root.getSelection?.() ?? doc.getSelection();
     const focused = () => root.activeElement !== null && host.contains(root.activeElement);
@@ -169,22 +181,63 @@ globalThis.TrustyPageText = (() => {
         flat(range.toString()) === flat(own.toString());
     }
 
-    // The same edit on the text nodes themselves, then its input event. The page's own undo does not cover it.
-    function direct(first, last) {
-      const data = start.folds ? typed.replace(/^ | $/g, NBSP) : typed;
-      const end = first.at + data.length, rest = doc.createRange();
-      const alone = first.node === last.node;
-      first.node.replaceData(first.at, (alone ? last.at + 1 : first.node.length) - first.at, data);
-      if (!alone) {
-        rest.setStart(first.node, end);
-        rest.setEnd(last.node, last.at + 1);
-        rest.deleteContents();
-        // Inline elements the deletion left empty.
-        for (let node = last.node, up; node !== host && !node.contains(first.node) && !node.textContent &&
-             !node.firstElementChild; node = up) { up = node.parentNode; node.remove(); }
-      }
-      selection().collapse(first.node, end);
-      host.dispatchEvent(new view.InputEvent("input", {bubbles:true, composed:true, inputType:"insertText", data:replace}));
+    // Items [lo, hi] as HTML and as text, with `replace` in place of from..to. Elements are cloned bare, so a
+    // link and a mark keep every attribute.
+    function rich(items, lo, hi, from, to) {
+      const out = doc.createElement("div"), chars = [];
+      items.slice(lo, hi + 1).forEach((item, i) => {
+        if (lo + i === from) for (const raw of typed) chars.push({raw, path:start.path});
+        if (lo + i < from || lo + i > to) chars.push(item);
+      });
+      let path = [], at = [out];
+      chars.forEach(({raw, path:next}, i) => {
+        let keep = 0;
+        while (keep < path.length && path[keep].el === next[keep]?.el) keep++;
+        at.length = keep + 1;
+        for (const {el:from} of next.slice(keep)) at.push(at.at(-1).appendChild(from.cloneNode(false)));
+        path = next;
+        // HTML folds a run of spaces and drops one at either end, so those go as no-break spaces, as a copy does.
+        at.at(-1).append(raw === " " && [undefined, " "].includes(chars[i + 1]?.raw) || !i && raw === " " ? NBSP : raw);
+      });
+      return {html:out.innerHTML, text:chars.map(c => c.raw).join("")};
+    }
+    // Why: insertText puts text at the edge of a link or mark outside it, in Chrome and in ProseMirror alike.
+    // What: null when the range is plain text there, or strictly inside one text node. Else the range widened to
+    //   the whole outermost inline element it starts in, which is what gets replaced; not widened past
+    //   something that is no plain character.
+    function widen(items, from, to) {
+      const [first, last] = [items[from], items[to]], outer = first.path[0]?.el;
+      const near = i => items[i]?.t === "char" && items[i].node === first.node;
+      if (!replace || !outer || (first.node === last.node && near(from - 1) && near(to + 1))) return null;
+      const within = item => item?.path?.[0]?.el === outer;
+      let lo = from, hi = to;
+      while (within(items[lo - 1])) lo--;
+      if (within(items[to])) while (within(items[hi + 1])) hi++;
+      return items.slice(lo, hi + 1).every(item => item.t === "char" && !item.hidden) ? [lo, hi] : [from, to];
+    }
+    // Why: beside a deleted range Chrome turns a space into a no-break space, and puts the new content inside an
+    //   inline element that follows. What: [lo, hi] grown over spaces and whole inline elements up to and with one
+    //   plain character, or to the block's edge; not grown on a side where anything else is in the way.
+    function spaced(items, [lo, hi]) {
+      const char = item => item?.t === "char" && !item.hidden && !/[\ud800-\udfff]/.test(item.ch);
+      const outer = item => item.path[0]?.el;
+      const reach = (i, step) => {
+        for (let end = i + step; ; end += step) {
+          const item = items[end];
+          if (!item || item.t === "<" || item.t === ">") return end - step;
+          if (!char(item)) return i;
+          if (!outer(item) && item.ch !== " ") return end === i + step ? i : end;
+        }
+      };
+      return [reach(lo, -1), reach(hi, 1)];
+    }
+    // True when from..to holds all of a link other than the one the replacement goes into. Neighbouring elements
+    // with the same attributes are one link: some editors draw a link once per format.
+    function drops(items, from, to) {
+      const outside = new Set(items.filter((item, i) => (i < from || i > to) && !item.hidden).map(item => item.link));
+      const range = items.slice(from, to + 1), own = item => item.link && attributes(item.link);
+      const after = own(range[0]) ? range.findIndex(item => own(item) !== own(range[0])) : 0;
+      return after >= 0 && range.slice(after).some(item => item.link && item.link !== range[0].link && !outside.has(item.link));
     }
 
     if (withheld()) return {error:"NotTypable"};
@@ -193,13 +246,17 @@ globalThis.TrustyPageText = (() => {
     host.focus();
     // Editors read the selection from a later selectionchange event, and may redraw on focus; the range is
     // found again until one selection holds.
-    let items = null, first, last;
+    let items = null, whole, start, typed, first, last;
+    const select = (list, [lo, hi]) => {
+      [first, last] = [list[lo], list[hi]];
+      selection().setBaseAndExtent(first.node, first.at, last.node, last.at + 1);
+    };
     for (let tries = 0; tries < 3 && !items; tries++) {
       const seen = scan();
       picked = choose(seen);
       if (picked.refusal) return picked.refusal;
-      [first, last] = picked.span.map(i => seen[i]);
-      selection().setBaseAndExtent(first.node, first.at, last.node, last.at + 1);
+      whole = widen(seen, ...picked.span);
+      select(seen, whole ?? picked.span);
       await new Promise(done => setTimeout(done, 30));
       if (!host.isConnected) return {error:"StaleElement"};
       const now = scan();
@@ -208,30 +265,41 @@ globalThis.TrustyPageText = (() => {
     // The page ran since the first checks.
     if (withheld() || !items || !host.isContentEditable) return {error:"NotTypable"};
 
-    const [from, to] = picked.span, start = items[from], old = keys(items);
+    const [from, to] = picked.span, old = keys(items);
+    start = items[from];
     const wanted = keys([...items.slice(0, from),
       ...[...replace.replaceAll(NBSP, " ")].flatMap(c => c.split("")).map(ch => ({...start, ch})),
       ...items.slice(to + 1)]);
     // Where the page collapses white space, a run of spaces needs no-break spaces, as typing it gives.
-    const typed = start.folds ? replace.replace(/ (?= )/g, NBSP) : replace;
-    const inputType = replace ? "insertText" : "deleteContentBackward";
-    // Settled: 100 ms with no change, at most 1 s.
+    typed = start.folds ? replace.replace(/ (?= )/g, NBSP) : replace;
+    // Settled: QUIET ms with no change, at most LIMIT ms.
     const settled = new Promise(done => {
-      let quiet = setTimeout(finish, 100);
-      const limit = setTimeout(finish, 1000);
-      const observer = new view.MutationObserver(() => { clearTimeout(quiet); quiet = setTimeout(finish, 100); });
+      let quiet = setTimeout(finish, QUIET);
+      const limit = setTimeout(finish, LIMIT);
+      const observer = new view.MutationObserver(() => { clearTimeout(quiet); quiet = setTimeout(finish, QUIET); });
       observer.observe(root, {childList:true, subtree:true, characterData:true, attributes:true});
       function finish() { observer.disconnect(); clearTimeout(quiet); clearTimeout(limit); done(); }
     });
-    // execCommand fires no beforeinput, so a handler that owns the edit is given one, as pageKeys does for fields.
-    const go = host.dispatchEvent(new view.InputEvent("beforeinput", {bubbles:true, cancelable:true, composed:true,
-      inputType, data:replace || null, targetRanges:[new view.StaticRange({startContainer:first.node,
-        startOffset:first.at, endContainer:last.node, endOffset:last.at + 1})]}));
-    if (go && !withheld() && first.node.isConnected && last.node.isConnected && holds(first, last)) {
-      // Chrome's insertText can put text that holds a space outside the link or mark it starts in, and can
-      // drop a link that holds a mark.
-      if (replace && start.path.length) direct(first, last);
-      else doc.execCommand(replace ? "insertText" : "delete", false, typed);
+    const ready = () => !withheld() && first.node.isConnected && last.node.isConnected && holds(first, last);
+    // execCommand fires no paste and no beforeinput, so a handler that owns the edit is given one, as pageKeys
+    // does for fields. False when the page took the edit over or moved the selection.
+    const offer = (inputType, more) => host.dispatchEvent(new view.InputEvent("beforeinput", {bubbles:true,
+      cancelable:true, composed:true, inputType, ...more, targetRanges:[new view.StaticRange({
+        startContainer:first.node, startOffset:first.at, endContainer:last.node, endOffset:last.at + 1})]})) && ready();
+    if (whole) {
+      // A paste is how every editor takes text with its link and marks. The event carries its own data; the
+      // system clipboard is neither read nor written.
+      const clip = rich(items, ...whole, from, to), data = new view.DataTransfer();
+      data.setData("text/html", clip.html);
+      data.setData("text/plain", clip.text);
+      if (host.dispatchEvent(new view.ClipboardEvent("paste", {bubbles:true, cancelable:true, composed:true,
+        clipboardData:data})) && ready() && offer("insertFromPaste", {dataTransfer:data})) {
+        const wide = spaced(items, whole);
+        select(items, wide);
+        doc.execCommand("insertHTML", false, rich(items, ...wide, from, to).html);
+      }
+    } else if (offer(replace ? "insertText" : "deleteContentBackward", {data:replace || null})) {
+      doc.execCommand(replace ? "insertText" : "delete", false, typed);
     }
     await settled;
     if (!host.isConnected || !el.ownerDocument.defaultView) return {error:"EditorReplaced"};

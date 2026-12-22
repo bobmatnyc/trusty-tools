@@ -82,6 +82,7 @@ const KEEP_LEASE: &[&str] = &[
     // #14053: the tab still shows the lease's document, changed or not.
     "TextNotFound",
     "AmbiguousText",
+    "LinkInRange",
     "TextDamaged",
 ];
 

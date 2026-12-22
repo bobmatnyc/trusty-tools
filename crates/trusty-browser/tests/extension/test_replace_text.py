@@ -15,7 +15,11 @@ Test: `test_replace_across_bold_and_italic`, `test_replace_link_middle_word_keep
 `test_occurrence_chooses_a_match`, `test_damage_is_an_error_naming_the_content_now`,
 `test_an_editor_that_cancels_or_applies_the_input`, `test_replace_inside_an_iframe`,
 `test_stale_non_editable_and_secret_refs_are_refused`, `test_the_edit_is_one_input_and_keeps_a_marked_link`,
-`test_a_replacement_with_a_space_keeps_its_mark_or_link`, `test_markup_shows_nothing_page_read_withholds`, `test_an_empty_replacement_deletes_the_range`.
+`test_a_range_that_would_remove_a_link_is_refused_unchanged`, `test_an_empty_replacement_deletes_a_link_in_its_range`,
+`test_a_link_edge_survives_an_editor_that_keeps_links_on_paste_only`, `test_an_editor_that_pastes_plain_text_is_reported`,
+`test_a_changed_card_and_a_late_change_are_seen`,
+`test_a_replacement_with_a_space_keeps_its_mark_or_link`, `test_markup_shows_nothing_page_read_withholds`,
+`test_an_empty_replacement_deletes_the_range`.
 """
 
 from pathlib import Path
@@ -223,13 +227,63 @@ def test_the_edit_is_one_input_and_keeps_a_marked_link(editors):
     # Chrome's own insertText drops the link for both: a whole link with a mark inside, and a range that starts
     # in the link and ends after it.
     link = '<a href="https://example.test/b">'
+    start = html(editors, "Counts edits")
     assert ask(editors, "Counts edits", "bold link", "docs page")["ok"] is True
     assert html(editors, "Counts edits") == f"<p>Start {link}<b>docs page</b></a> tail words.</p>"
-    assert ask(editors, "Counts edits", "page tail", "site end")["ok"] is True
-    assert html(editors, "Counts edits") == f"<p>Start {link}<b>docs site end</b></a> words.</p>"
+    editors.evaluate("() => document.execCommand('undo')")
+    assert html(editors, "Counts edits") == start
+    assert editors.evaluate("() => edits.map(e => e[0])") == ["beforeinput", "input", "input"]  # The last is the undo.
+    assert ask(editors, "Counts edits", "link tail", "site end")["ok"] is True
+    assert html(editors, "Counts edits") == f"<p>Start {link}<b>bold</b> site end</a> words.</p>"
     assert ask(editors, "Counts edits", "words", "text")["ok"] is True
-    assert editors.evaluate("() => edits") == [
-        [kind, "insertText", data] for data in ("docs page", "site end", "text") for kind in ("beforeinput", "input")]
+    assert editors.evaluate("() => edits.map(e => e.slice(0, 2))")[3:] == [
+        ["beforeinput", "insertFromPaste"], ["input", ""], ["beforeinput", "insertText"], ["input", "insertText"]]
+
+
+@pytest.mark.parametrize("find, replace", [
+    ("the docs page", "the guide page"), ("docs page", None), ("the docs", "x"),
+    # Starts in one link and holds all of the next.
+    ("onesecond", "x"),
+])
+def test_a_range_that_would_remove_a_link_is_refused_unchanged(editors, find, replace):
+    before = html(editors, "Links")
+    if replace is None:  # The text goes into the link it starts in, so that link stays.
+        assert ask(editors, "Links", find, "guide")["ok"] is True
+        assert '<a href="https://example.test/docs">guide</a> now.' in html(editors, "Links")
+        return
+    assert ask(editors, "Links", find, replace) == {"error": "LinkInRange", "matches": 1}
+    assert html(editors, "Links") == before
+
+
+def test_an_empty_replacement_deletes_a_link_in_its_range(editors):
+    assert ask(editors, "Links", "the docs page ", "")["ok"] is True
+    assert html(editors, "Links").startswith("<p>See now.</p>")
+    # A link with no text is content of its own, so no range crosses it.
+    assert ask(editors, "Links", "Gap here", "x") == {"error": "TextNotFound", "matches": 0}
+
+
+@pytest.mark.parametrize("find, replace, text", [
+    ("the project handbook", "docs", "docs"), ("handbook", "wiki", "the project wiki"),
+])
+def test_a_link_edge_survives_an_editor_that_keeps_links_on_paste_only(editors, find, replace, text):
+    assert ask(editors, "Keeps links on paste", find, replace)["ok"] is True
+    after = f'<p>See <a href="https://example.test/docs">{text}</a> for details.</p>'
+    assert html(editors, "Keeps links on paste") == after
+
+
+def test_an_editor_that_pastes_plain_text_is_reported(editors):
+    reply = ask(editors, "Pastes plain text", "the project handbook", "the docs")
+    assert (reply["error"], reply["cause"]) == ("TextDamaged", "A link was lost, split or changed")
+    assert reply["after"] == "<p>See the docs&nbsp;for details.</p>"
+
+
+def test_a_changed_card_and_a_late_change_are_seen(editors):
+    card = ask(editors, "Changes its card", "word", "line")
+    assert (card["error"], card["cause"]) == ("TextDamaged", "The blocks or embedded content changed")
+    late = ask(editors, "Unwraps at 150", "guide", "manual")
+    assert (late["error"], late["after"]) == ("TextDamaged", "<p>Read the manual first.</p>")
+    # Cancelled, then applied by the editor itself: a done edit, never TextDropped.
+    assert ask(editors, "Applies at 200", "this", "that")["ok"] is True
 
 
 @pytest.mark.parametrize("find, block, runs", [

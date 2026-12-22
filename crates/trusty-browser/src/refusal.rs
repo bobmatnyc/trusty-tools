@@ -318,9 +318,10 @@ pub const PAGE_ERRORS: &[&str] = &[
     "CaptureTooLarge",
     // #12246, #12437: focus no key can reach (an unreadable frame owner, or not the clicked element).
     "NotTypable",
-    // #14053: page_replace_text found no match or several (nothing changed), or damaged the editor.
+    // #14053: page_replace_text found no match, several, or a link it would remove (nothing changed), or damaged the editor.
     "TextNotFound",
     "AmbiguousText",
+    "LinkInRange",
     "TextDamaged",
     // #13486: a document page_timing's observer cannot read.
     crate::pages_timing::OBSERVE_UNSUPPORTED,

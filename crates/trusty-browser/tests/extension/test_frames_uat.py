@@ -104,7 +104,8 @@ probe.addEventListener("click", e => { trust.textContent = "clicked trusted=" + 
 </script>"""
 
 EDITOR = """<title>Child</title><button>B</button><div contenteditable="true" aria-label="Child editor">\
-<p>See <a href="https://example.test/docs">the project handbook</a> today.</p><p>Last.</p></div>"""
+<p>See <a href="https://example.test/docs">the project handbook</a> today.</p><p>Last.</p></div>\
+<script>addEventListener("paste", e => { pasted = e.clipboardData.getData("text/html"); });</script>"""
 
 
 @pytest.fixture(scope="module")
@@ -377,4 +378,6 @@ def test_replace_text_through_the_worker_in_the_top_page_and_a_child_frame(site,
             assert done.get("result") == {"document": top, "matches": 1, "after": after,
                                           "before": after.replace("wiki", "handbook"), **where}, done
             assert frame.evaluate(editor) == after + "<p>Last.</p>"
+            # The page's own paste handler reads what the isolated world sent.
+            assert frame.evaluate("pasted") == '<a href="https://example.test/docs">the project wiki</a>'
     browse(tmp_path, site, ["a.test", "b.test"], body, "/editor")
