@@ -9,6 +9,9 @@ use std::sync::Arc;
 #[path = "assistant_memory_args.rs"]
 pub(crate) mod args;
 use args::{NOT_IN_PALACE, arguments, hid_retired};
+// #14051: the daemon calls, split out for the SLOC cap; holds the prompts-room guard.
+#[path = "assistant_memory_daemon.rs"]
+pub(crate) mod daemon;
 
 fn operation(name: &str) -> &str {
     name.rsplit("__").next().unwrap_or(name)
@@ -378,6 +381,10 @@ async fn run_prepared(
     replaces: Replaces,
 ) -> ToolResult {
     let Prepared { method, args, plan } = prepared;
+    // #14051: the write-only prompts room is never listed; no daemon call.
+    if method == "memory_list" && daemon::names_prompts_room(&args) {
+        return ToolResult::ok(daemon::PROMPTS_NOT_LISTED);
+    }
     let mut result = match call(socket, policy, &method, args).await {
         Ok(result) => result,
         // #13235: removed, but its audit record was lost; never a plain failure.
@@ -504,10 +511,9 @@ async fn call(
     method: &str,
     args: Value,
 ) -> anyhow::Result<Value> {
-    use crate::memory::checked_rpc::call_with_timeout as rpc;
     let timeout = std::time::Duration::from_secs(30);
     if method == "memory_remember" {
-        ensure_palace(socket, policy).await?;
+        daemon::ensure_palace(socket, policy).await?;
     }
     let namespace = if method == "memory_recall_all" {
         json!("multiple; each result identifies palace_id")
@@ -517,7 +523,8 @@ async fn call(
             .unwrap_or(json!(policy.namespace))
     };
     let slot = args.get("fact_key").is_some();
-    let result = rpc(socket, method, args, timeout).await?;
+    // #14051: a list leaves out, and a forget refuses, the prompts room's drawers.
+    let result = daemon::rpc_outside_prompts(socket, method, args, timeout).await?;
     if method == "memory_remember" {
         anyhow::ensure!(
             result.get("status").and_then(Value::as_str) == Some("stored"),
@@ -550,27 +557,6 @@ async fn call(
     let held = args::held_palace(policy, method, &namespace);
     let result = crate::ask::own_hits::held_page(method, held, result)?;
     Ok(json!({"namespace":namespace,"assistant":policy.assistant_id,"result":result}))
-}
-
-pub(crate) async fn ensure_palace(
-    socket: &std::path::Path,
-    policy: &MemoryPolicy,
-) -> anyhow::Result<()> {
-    use crate::memory::checked_rpc::call_with_timeout as rpc;
-    let timeout = std::time::Duration::from_secs(30);
-    // Serialize first-write provision within this assistant, without resetting existing metadata.
-    let list = rpc(socket, "palace_list", json!({}), timeout).await?;
-    let palaces = list
-        .get("palaces")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow::anyhow!("Invalid memory palace catalogue"))?;
-    if !palaces
-        .iter()
-        .any(|p| p.as_str() == Some(&policy.namespace))
-    {
-        rpc(socket,"palace_create",json!({"name":policy.namespace,"description":format!("Durable memory for assistant {}",policy.assistant_id),"force":true}),timeout).await?;
-    }
-    Ok(())
 }
 
 /// Automatic recall shares the explicit tool namespace; unavailable ownership disables only memory.

@@ -48,6 +48,8 @@ mod memory_read_tests;
 mod memory_write_tests;
 // #13152: a forget matching several drawers asks first.
 mod memory_forget_tests;
+// #14051: the write-only prompts room is never listed on the ask's reads.
+mod prompts_room_tests;
 // #13178: no save claim stands without a successful write tool call.
 mod store_claims_tests;
 // #12453: the instance's `[mcp]` table in an ask.
