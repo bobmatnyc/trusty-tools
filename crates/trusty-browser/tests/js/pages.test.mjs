@@ -510,6 +510,8 @@ test("page_replace_text relays a refusal with its own fields only", async () => 
     {ok:false, error:"TextNotFound", tab:7, matches:1});
   assert.deepEqual(await reply({error:"LinkInRange", matches:2, after:"stray"}),
     {ok:false, error:"LinkInRange", tab:7, matches:2});
+  assert.deepEqual(await reply({error:"EmbeddedContent", matches:1}),
+    {ok:false, error:"EmbeddedContent", tab:7, matches:1});
   const damaged = await reply({error:"TextDamaged", cause:"A link was lost, split or changed", ...view, stray:1});
   assert.match(damaged.next, /nothing was undone/);
   delete damaged.next;

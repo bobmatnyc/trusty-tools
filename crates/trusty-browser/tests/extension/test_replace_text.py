@@ -18,6 +18,8 @@ Test: `test_replace_across_bold_and_italic`, `test_replace_link_middle_word_keep
 `test_a_range_that_would_remove_a_link_is_refused_unchanged`, `test_an_empty_replacement_deletes_a_link_in_its_range`,
 `test_a_link_edge_survives_an_editor_that_keeps_links_on_paste_only`, `test_an_editor_that_pastes_plain_text_is_reported`,
 `test_a_changed_card_and_a_late_change_are_seen`,
+`test_an_icon_or_image_at_the_edit_is_refused_unchanged`, `test_an_icon_or_image_away_from_the_edit_does_not_block_it`,
+`test_a_lost_icon_or_a_link_split_at_an_image_is_reported`,
 `test_a_replacement_with_a_space_keeps_its_mark_or_link`, `test_markup_shows_nothing_page_read_withholds`,
 `test_an_empty_replacement_deletes_the_range`.
 """
@@ -258,8 +260,8 @@ def test_a_range_that_would_remove_a_link_is_refused_unchanged(editors, find, re
 def test_an_empty_replacement_deletes_a_link_in_its_range(editors):
     assert ask(editors, "Links", "the docs page ", "")["ok"] is True
     assert html(editors, "Links").startswith("<p>See now.</p>")
-    # A link with no text is content of its own, so no range crosses it.
-    assert ask(editors, "Links", "Gap here", "x") == {"error": "TextNotFound", "matches": 0}
+    # A link with no text is not named by the text around it, so it is not replaced with it.
+    assert ask(editors, "Links", "Gap here", "x") == {"error": "LinkInRange", "matches": 1}
 
 
 @pytest.mark.parametrize("find, replace, text", [
@@ -269,6 +271,61 @@ def test_a_link_edge_survives_an_editor_that_keeps_links_on_paste_only(editors, 
     assert ask(editors, "Keeps links on paste", find, replace)["ok"] is True
     after = f'<p>See <a href="https://example.test/docs">{text}</a> for details.</p>'
     assert html(editors, "Keeps links on paste") == after
+
+
+ICON, IMAGE = '<i class="icon"></i>', '<img alt="">'
+
+
+def holding(tab, markup, on_input=None):
+    """Give the "Links" editor one paragraph, and run `on_input` in the page after each input."""
+    tab.evaluate("""([markup, code]) => {
+      const el = document.querySelector('[aria-label="Links"]');
+      el.innerHTML = `<p>${markup}</p>`;
+      if (code) el.addEventListener("input", new Function(code));
+    }""", [markup, on_input])
+    return f"<p>{markup}</p>"
+
+
+# Each lost or split something with ok, or was damaged, when the link or mark was rebuilt.
+@pytest.mark.parametrize("wrap", ['<a href="https://example.test/g">{}</a>', "<b>{}</b>", "<i>{}</i>"])
+@pytest.mark.parametrize("markup, find, replace", [
+    ("See [ICONthe guide] now.", "guide", "docs"), ("See [the<span id=\"bm\"></span> guide] now.", "guide", "docs"),
+    ("See [the guideICON] now.", "the guide", ""), ("See ICON[the guide] now.", "guide", "docs"),
+    ("See [the guide]ICON now.", "guide", "docs"), ("See [the ICONguide] now.", "the guide", "docs"),
+    ("See [the guideIMAGE] now.", "guide", "docs"), ("See [IMAGEthe guide] now.", "guide", "docs"),
+    ("See [the guide]ICON now.", "guide", ""),
+])
+def test_an_icon_or_image_at_the_edit_is_refused_unchanged(editors, wrap, markup, find, replace):
+    head, _, rest = markup.partition("[")
+    inner, _, tail = rest.partition("]")
+    full = (head + wrap.format(inner) + tail).replace("ICON", ICON).replace("IMAGE", IMAGE)
+    before = holding(editors, full)
+    assert ask(editors, "Links", find, replace) == {"error": "EmbeddedContent", "matches": 1}
+    assert html(editors, "Links") == before
+
+
+@pytest.mark.parametrize("wrap", ['<a href="https://example.test/g">{}</a>', "<b>{}</b>", "<i>{}</i>"])
+@pytest.mark.parametrize("markup, find, replace", [
+    ("SeeICON {} now.", "guide", "docs"), ("SICONee {} now, thenIMAGE.", "the guide", "docs"),
+    ("See {} now ICONIMAGE", "guide", "docs"), ("SICONee {} now.", "now", "then"), ("See {} now, thenICON.", "the guide", ""),
+])
+def test_an_icon_or_image_away_from_the_edit_does_not_block_it(editors, wrap, markup, find, replace):
+    before = holding(editors, markup.replace("ICON", ICON).replace("IMAGE", IMAGE).format(wrap.format("the guide")))
+    assert ask(editors, "Links", find, replace)["ok"] is True
+    gone = before.replace(wrap.format("the guide"), "") if not replace else before.replace(find, replace)
+    assert html(editors, "Links").replace("&nbsp;", " ") == gone
+
+
+def test_a_lost_icon_or_a_link_split_at_an_image_is_reported(editors):
+    cause = "The blocks or embedded content changed"
+    holding(editors, f"One word here.{ICON} End.", "document.querySelector('.icon')?.remove()")
+    lost = ask(editors, "Links", "word", "line")
+    assert (lost["error"], lost["cause"], lost["after"]) == ("TextDamaged", cause, "<p>One line here. End.</p>")
+    holding(editors, f'One word, <a href="https://example.test/g">guide{IMAGE}</a>.', """
+      const a = document.querySelector('[aria-label="Links"] a'), b = a.cloneNode(false);
+      if (a.childNodes.length > 1) { b.append(a.lastChild); a.after(b); }""")
+    split = ask(editors, "Links", "word", "line")
+    assert (split["error"], split["cause"]) == ("TextDamaged", cause)
 
 
 def test_an_editor_that_pastes_plain_text_is_reported(editors):

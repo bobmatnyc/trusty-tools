@@ -2718,13 +2718,15 @@ async fn page_replace_text_relays_its_result_and_its_damage_report() {
         wire(&recv_json(&mut a).await),
         r#"{"ok":false,"error":"AmbiguousText","tab":7,"matches":2}"#
     );
-    // So does this one, and the lease holds.
-    send_json(&mut a, &replace_text("t5")).await;
-    refuse_next(&mut worker, "LinkInRange", r#","tab":7,"matches":1"#).await;
-    assert_eq!(
-        wire(&recv_json(&mut a).await),
-        r#"{"ok":false,"error":"LinkInRange","tab":7,"matches":1}"#
-    );
+    // So do these, and the lease holds.
+    for (id, error) in [("t5", "LinkInRange"), ("t6", "EmbeddedContent")] {
+        send_json(&mut a, &replace_text(id)).await;
+        refuse_next(&mut worker, error, r#","tab":7,"matches":1"#).await;
+        assert_eq!(
+            wire(&recv_json(&mut a).await),
+            format!(r#"{{"ok":false,"error":"{error}","tab":7,"matches":1}}"#)
+        );
+    }
     // A result without the comparison fields is not a success.
     send_json(&mut a, &replace_text("t4")).await;
     answer(&mut worker, r#"{"document":"d"}"#).await;

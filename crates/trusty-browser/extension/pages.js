@@ -1061,7 +1061,7 @@ TrustyPages.commands = deps => {
       throw refuse(error, {tab:req.tab});
     }
     // #14053: nothing was changed, or the editor changed something else; `cause`, `before` and `after` say what.
-    if (["TextNotFound","AmbiguousText","LinkInRange","TextDamaged"].includes(error)) {
+    if (["TextNotFound","AmbiguousText","LinkInRange","EmbeddedContent","TextDamaged"].includes(error)) {
       throw refuse(error, {tab:req.tab, matches:result.matches, ...(error === "TextDamaged" ? {cause:result.cause,
         next:DAMAGE_NEXT, before:result.before, after:result.after} : {})});
     }

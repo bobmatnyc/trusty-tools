@@ -14,8 +14,9 @@ globalThis.TrustyPageText = (() => {
   //   null) chooses among several matches.
   //   Before the edit it answers, with nothing changed: StaleElement; NotEditable (not contenteditable);
   //   NotTypable (a secret editor, whose text a match would reveal, or one that does not keep the focus or the
-  //   selection); TextNotFound, AmbiguousText or LinkInRange (the text would replace all of a link it does not
-  //   go into) with `matches`.
+  //   selection); TextNotFound, AmbiguousText, LinkInRange (the text would replace all of a link it does not
+  //   go into) or EmbeddedContent (an element with no text is in or touches what would be replaced, or the link or
+  //   mark to rebuild holds an image), each with `matches`.
   //   After the edit it watches until 500 ms pass with no change, at most 3 s, and compares the whole editor (text, links and `href`,
   //   inline elements, blocks, attributes) with the text before plus the replacement in the format of the
   //   range's first character. Equal answers ok; no change seen answers TextDropped (a later one is possible); anything else answers
@@ -47,12 +48,19 @@ globalThis.TrustyPageText = (() => {
     const attributes = node => [...node.attributes].map(a => a.name + "=" + a.value).sort().join("\n");
 
     // The editor as a flat list: {t:"char", ch, raw, node, at, hidden, path, sig, link}, {t:"atom"} for an
-    // element that is not text, and {t:"<"} / {t:">"} around each block. `sig` names every inline element
+    // element that is not text, {t:"empty"} for an inline element with none, and {t:"<"} / {t:">"} around each block. `sig` names every inline element
     // around the character. White space the page collapses is one space, or absent at a block's edge.
     function scan() {
       const items = [];
       let open = true; // The next collapsible space would not be drawn.
-      const edge = () => { if (items.at(-1)?.soft) items.pop(); open = true; };
+      // An inline element with no text: an icon or a bookmark, which an edit can drop unseen.
+      const bare = (own, path, hidden) => ({t:"empty", tag:own.tag, path, hidden,
+        link:[...path, own].findLast(p => p.tag === "a")?.el ?? null, sig:[own, ...path].map(p => p.sig).join("\r")});
+      const edge = () => {
+        const cut = items.at(-1)?.soft && items.pop(), own = cut && cut.path.at(-1);
+        if (own && !items.at(-1)?.path?.some(p => p.el === own.el)) items.push(bare(own, cut.path.slice(0, -1), cut.hidden));
+        open = true;
+      };
       // A last <br> only keeps an empty line open; browsers and editors add and drop it freely.
       const close = () => { edge(); if (items.at(-1)?.tag === "br") items.pop(); };
       function text(node, path, hidden) {
@@ -81,10 +89,7 @@ globalThis.TrustyPageText = (() => {
           } else if (css.display.startsWith("inline") || css.display === "contents" || css.display === "none") {
             const count = items.length;
             children(node, [...path, {el:node, tag, sig:tag + "\n" + attrs}], unseen);
-            // A link with no text is still a link an edit can drop.
-            if (tag === "a" && items.length === count) {
-              items.push({t:"atom", tag, path, link:node, hidden:unseen, sig:[tag, attrs, ...path.map(p => p.sig)].join("\r")});
-            }
+            if (items.length === count) items.push(bare({el:node, tag, sig:tag + "\n" + attrs}, path, unseen));
           } else {
             edge();
             items.push({t:"<", tag, sig:tag + "\n" + attrs});
@@ -104,22 +109,22 @@ globalThis.TrustyPageText = (() => {
     function matches(items) {
       const want = find.replaceAll(NBSP, " "), out = [];
       for (let i = 0; i + want.length <= items.length; i++) {
-        let n = 0;
+        let n = 0, at = i;
         while (n < want.length) {
-          const item = items[i + n];
-          if (item.t !== "char" || item.hidden || item.ch !== want[n] || !el.contains(item.node)) break;
-          n++;
+          const item = items[at];
+          if (n && item?.t === "empty") { at++; continue; }
+          if (item?.t !== "char" || item.hidden || item.ch !== want[n] || !el.contains(item.node)) break;
+          n++; at++;
         }
-        if (n === want.length) out.push([i, i + n - 1]);
+        if (n === want.length) out.push([i, at - 1]);
       }
       return out;
     }
 
-    // Comparable keys. A character also says whether it shares its link element with the one before it, so a
-    // link split in two shows.
-    const keys = items => items.map((item, i) => item.t === "char"
-      ? ["char", item.ch, item.sig, item.link !== null && items[i - 1]?.link === item.link].join("\0")
-      : item.t + "\0" + item.sig);
+    // Comparable keys. Each also says whether the item shares its link element with the one before it, so a link
+    // split in two shows, at an image too.
+    const keys = items => items.map((item, i) => [item.t, item.ch, item.sig,
+      !!item.link && items[i - 1]?.link === item.link].join("\0"));
     const same = (a, b) => a.length === b.length && a.every((key, i) => key === b[i]);
 
     // Items [from, to], widened to whole blocks, as markup.
@@ -146,6 +151,7 @@ globalThis.TrustyPageText = (() => {
         if (item.hidden) continue;
         enter(item.path ?? []);
         if (item.t === "char") out += escape(item.raw);
+        else if (item.t === "empty") out += `<${item.tag}></${item.tag}>`;
         else if (item.t === "atom") out += `<${item.tag}>`;
         else if (item.t === "<") { blocks.push(item.tag); out += `<${item.tag}>`; }
         else if (blocks.length) out += `</${blocks.pop()}>`;
@@ -165,6 +171,7 @@ globalThis.TrustyPageText = (() => {
       const span = found[(occurrence ?? 1) - 1];
       // "" asks for the range to go, links included.
       if (replace && drops(items, ...span)) return {refusal:{error:"LinkInRange", matches:found.length}};
+      if (blocked(items, ...span)) return {refusal:{error:"EmbeddedContent", matches:found.length}};
       return {span, count:found.length};
     }
     const selection = () => root.getSelection?.() ?? doc.getSelection();
@@ -203,8 +210,8 @@ globalThis.TrustyPageText = (() => {
     }
     // Why: insertText puts text at the edge of a link or mark outside it, in Chrome and in ProseMirror alike.
     // What: null when the range is plain text there, or strictly inside one text node. Else the range widened to
-    //   the whole outermost inline element it starts in, which is what gets replaced; not widened past
-    //   something that is no plain character.
+    //   the whole outermost inline element it starts in, which is what gets replaced; false when that
+    //   element holds anything but visible text.
     function widen(items, from, to) {
       const [first, last] = [items[from], items[to]], outer = first.path[0]?.el;
       const near = i => items[i]?.t === "char" && items[i].node === first.node;
@@ -213,7 +220,13 @@ globalThis.TrustyPageText = (() => {
       let lo = from, hi = to;
       while (within(items[lo - 1])) lo--;
       if (within(items[to])) while (within(items[hi + 1])) hi++;
-      return items.slice(lo, hi + 1).every(item => item.t === "char" && !item.hidden) ? [lo, hi] : [from, to];
+      return items.slice(lo, hi + 1).every(item => item.t === "char" && !item.hidden) && [lo, hi];
+    }
+    // True when the edit would take or split something that is no text: an empty element in the range or touching
+    // what is replaced, which Chrome deletes with it, or anything but text in a link or mark that has to be rebuilt.
+    function blocked(items, from, to) {
+      const whole = widen(items, from, to), [lo, hi] = whole || [from, to];
+      return whole === false || items.slice(Math.max(0, lo - 1), hi + 2).some(item => item.t === "empty");
     }
     // Why: beside a deleted range Chrome turns a space into a no-break space, and puts the new content inside an
     //   inline element that follows. What: [lo, hi] grown over spaces and whole inline elements up to and with one
@@ -234,7 +247,7 @@ globalThis.TrustyPageText = (() => {
     // True when from..to holds all of a link other than the one the replacement goes into. Neighbouring elements
     // with the same attributes are one link: some editors draw a link once per format.
     function drops(items, from, to) {
-      const outside = new Set(items.filter((item, i) => (i < from || i > to) && !item.hidden).map(item => item.link));
+      const outside = new Set(items.filter((item, i) => (i < from || i > to) && !item.hidden && item.t !== "empty").map(item => item.link));
       const range = items.slice(from, to + 1), own = item => item.link && attributes(item.link);
       const after = own(range[0]) ? range.findIndex(item => own(item) !== own(range[0])) : 0;
       return after >= 0 && range.slice(after).some(item => item.link && item.link !== range[0].link && !outside.has(item.link));

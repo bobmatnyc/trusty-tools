@@ -83,6 +83,7 @@ const KEEP_LEASE: &[&str] = &[
     "TextNotFound",
     "AmbiguousText",
     "LinkInRange",
+    "EmbeddedContent",
     "TextDamaged",
 ];
 
