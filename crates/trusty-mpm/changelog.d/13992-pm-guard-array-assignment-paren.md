@@ -1,0 +1,2 @@
+Fixed
+- The pm-guard no longer reads the `(` of a zsh array assignment in command position (`path=(… $path)`, after the text's start, a newline, `;`, `&` or `|`) as a glob-qualifier list, so an `e` and a delimiter in the host's temp path (`/private/var/…`) no longer refuse the command. A qualifier inside the elements (`a=( *(e:'…':) )`) and a `name=(` word that is not an assignment (`print a=(…)`, `x\;a=(…)`, `>&a=(…)`, a line continuation) are still read as code (#13992).

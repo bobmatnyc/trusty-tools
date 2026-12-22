@@ -24,8 +24,9 @@ use crate::commands::pm_guard_bash::heredoc::{blank_spans, data_bodies};
 /// shapes [`shape_at`] names. A list is the text from a `(` to its matching
 /// `)` by depth, quotes ignored, or to the end when none matches. What
 /// follows the `)` does not matter: a `)` inside the code can end the list
-/// early, so a list with a shape always counts. A `(` that starts a word, or
-/// opens a substitution, opens no list ([`opens_no_list`]).
+/// early, so a list with a shape always counts. A `(` that starts a word,
+/// opens a substitution, or (#13992) opens an array assignment in command
+/// position opens no list ([`opens_no_list`]).
 /// Work is linear in the text: one stack pass pairs the parentheses, and a
 /// prefix count answers each list.
 ///
@@ -116,7 +117,8 @@ fn opens_with_parameter(list: &[char]) -> bool {
 /// Whether the `(` after `before` opens no qualifier list: it starts the
 /// text, or follows an unescaped blank, newline, `;`, `&` or `|` (a subshell
 /// or a word of its own; zsh 5.9 runs no qualifier there), or an unescaped
-/// `$`, `<` or `>` (a substitution), or it is the second `(` of `$((`.
+/// `$`, `<` or `>` (a substitution), or it is the second `(` of `$((`, or it
+/// opens an array assignment ([`opens_array_assignment`]).
 fn opens_no_list(before: &[char]) -> bool {
     let mut chars = before.iter().rev();
     match chars.next() {
@@ -124,6 +126,48 @@ fn opens_no_list(before: &[char]) -> bool {
         // #13941: `x\ (e:…:)` is one word, so the escape keeps the list.
         Some(' ' | '\t' | '\n' | ';' | '&' | '|' | '$' | '<' | '>') => chars.next() != Some(&'\\'),
         Some('(') => chars.next() == Some(&'$'),
+        Some('=') => opens_array_assignment(&before[..before.len() - 1]),
+        _ => false,
+    }
+}
+
+/// #13992: whether `before` then `=(` starts a zsh array assignment.
+///
+/// Why: zsh reads `name=(…)` as an array assignment only where a simple
+/// command's assignment words sit, before its command word (zshparam(1),
+/// "Array Parameters"; zshmisc(1), "Simple Commands"). There the `(` opens
+/// no glob-qualifier list; anywhere else (`print a=(…)`) it does.
+/// What: `before` ends with a name (a letter or `_`, then letters, digits or
+/// `_`), with only blanks before it back to the text's start, a newline, `;`,
+/// `&` or `|`. That character must not follow a `\` (a literal or a line
+/// continuation), `&` must not follow `>` or `<`, and `|` must not follow
+/// `>` (a redirect such as `>&` or `>|`, whose target zsh globs). Any other
+/// case keeps the list,
+/// so an assignment after another (`x=1 a=(…)`) is still scanned: reading
+/// too much only refuses more. The elements' own `(` lists are scanned as
+/// before.
+/// Test: `an_array_assignment_in_command_position_opens_no_list_13992`,
+/// `a_qualifier_in_or_beside_an_array_assignment_still_counts_13992`.
+fn opens_array_assignment(before: &[char]) -> bool {
+    let name = before
+        .iter()
+        .rev()
+        .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+        .count();
+    let start = before.len() - name;
+    if name == 0 || before[start].is_ascii_digit() {
+        return false;
+    }
+    let mut prior = before[..start]
+        .iter()
+        .rev()
+        .skip_while(|c| matches!(**c, ' ' | '\t'));
+    let (end, escape) = (prior.next(), prior.next());
+    match end {
+        None => true,
+        Some('\n' | ';') => escape != Some(&'\\'),
+        Some('&') => !matches!(escape, Some('\\' | '>' | '<')),
+        Some('|') => !matches!(escape, Some('\\' | '>')),
         _ => false,
     }
 }

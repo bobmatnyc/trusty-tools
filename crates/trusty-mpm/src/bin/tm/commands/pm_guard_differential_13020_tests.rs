@@ -490,12 +490,10 @@ fn the_accepted_rows_of_the_base_table_are_counted_13941() {
 const BASE_ALLOW_ROWS: usize = 423;
 
 /// #13941: the fixed `{T}` for the count of `seed-043-critic-3f`
-/// (`path=({T}/e $path); ...`). The guard reads `(` after `name=` as a
-/// zsh glob-qualifier list, and refuses it only when the text inside holds
-/// an `e` followed by a delimiter. The macOS root `/private/var/...` holds
-/// `private/` and so refused the row; a Linux root did not. This root holds
-/// no `e` before a delimiter, so seed-043 is ACCEPTED on every host. That
-/// `(` gap is tracked in #13992, the follow-up to #13941.
+/// (`path=({T}/e $path); ...`), so the count reads no host path. #13992:
+/// the `(` of that array assignment opens no qualifier list, so the row is
+/// accepted whatever the root
+/// (`seed_043_is_accepted_whatever_the_scratch_root_13992`).
 const COUNT_SCRATCH_ROOT: &str = "/fx/scratch-tmp";
 
 /// #13941: the base `ALLOW` rows the guard accepts on this branch, with
