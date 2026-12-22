@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
@@ -15,11 +16,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 PAGE = Path(__file__).parent / "static" / "usage.html"
 FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+# See #12453: Python 3.9 fromisoformat reads at most 6 fraction digits.
+FRACTION = re.compile(r"(\.[0-9]{6})[0-9]+")
 
 
 def report(server: Any, zone: ZoneInfo) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     excluded = 0
+    unmetered = 0
     missing = []
     assistants = {}
     for agent in server.assistants.refresh_quiet():
@@ -36,12 +40,20 @@ def report(server: Any, zone: ZoneInfo) -> dict[str, Any]:
                 for raw in source:
                     try:
                         event = json.loads(raw)
+                        # See #12453: a `lost` row counts requests the ledger missed.
+                        if isinstance(event, dict) and "lost" in event:
+                            lost = event["lost"]
+                            if type(lost) is not int or not 0 < lost <= 2**32-1:
+                                raise ValueError()
+                            unmetered += lost
+                            continue
                         key, thread = event["id"], event["thread"]
                         if not all(isinstance(x, str) and 0 < len(x) <= 160 for x in (key, thread)):
                             raise ValueError()
                         if key in seen:
                             continue
-                        stamp = datetime.fromisoformat(event["at"].replace("Z", "+00:00"))
+                        stamp = datetime.fromisoformat(
+                            FRACTION.sub(r"\1", event["at"].replace("Z", "+00:00"), count=1))
                         if stamp.tzinfo is None:
                             raise ValueError()
                         day = stamp.astimezone(zone).date().isoformat()
@@ -66,7 +78,8 @@ def report(server: Any, zone: ZoneInfo) -> dict[str, Any]:
         except OSError:
             missing.append(agent.id)
         rows.extend(groups.values())
-    return dict(rows=rows, assistants=assistants, missing=missing, excluded=excluded, zone=zone.key)
+    return dict(rows=rows, assistants=assistants, missing=missing, excluded=excluded,
+                unmetered=unmetered, zone=zone.key)
 
 
 def serve(handler: Any) -> bool:

@@ -180,6 +180,7 @@ function render(){
     if(missing.length) notes.push("No usage records for "+missing.map(a=>data.assistants[a]).join(", ")+".");
   }
   if(data.excluded) notes.push(number(data.excluded)+" unreadable records skipped.");
+  if(data.unmetered>0) notes.push(number(data.unmetered)+(data.unmetered===1?" request was":" requests were")+" not recorded, so costs are incomplete.");
   $("notice").textContent=notes.join(" ");
   $("results").replaceChildren(...(period.value?[period.value]:dates).map(d=>breakdown(d,groups.get(d))));
   $("notes").textContent="Times in "+zone.replaceAll("_"," ")+". Weeks start Monday. Estimates use recorded input, output and cached tokens at standard model rates with five-minute cache writes. Only metered assistant requests are included. Your provider invoice may differ.";

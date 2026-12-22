@@ -98,7 +98,12 @@ fn pricing_for(model: &str) -> (f64, f64, f64, f64) {
         );
     }
     // Claude Haiku 3/4 — $0.80 in, $4 out, $0.08 cache read, $1 cache write
-    if m.contains("haiku-3") || m.contains("haiku-4") || m.contains("claude-haiku") {
+    // See #12453: Bedrock and Anthropic spell Haiku 3.5 `claude-3-5-haiku`.
+    if m.contains("haiku-3")
+        || m.contains("haiku-4")
+        || m.contains("claude-haiku")
+        || m.contains("3-5-haiku")
+    {
         return (
             per_million(0.80),
             per_million(4.0),
