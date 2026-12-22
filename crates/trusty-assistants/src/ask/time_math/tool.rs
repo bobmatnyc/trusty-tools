@@ -55,26 +55,28 @@ pub(crate) const SLOT_NOTE: &str = "The engine computed the arrival and fills th
                                     never write a clock time, a margin or an on-time or late \
                                     verdict yourself.";
 
-/// The JSON result for one call, or the error text the model sees.
-/// #14017: the result holds the inputs and the slots, never a computed value.
-fn run(args: &Value) -> Result<Value, String> {
+/// The arrival one call's `args` compute, or the error text the model sees.
+/// #14017: the one reading of the arguments, shared by the tool and the
+/// engine's read-back of its record ([`super::turn::recorded_arrival`]).
+pub(crate) fn computed(args: &Value) -> Result<super::Arrival, String> {
     let leave = text_arg(args, "leave")?;
     let appointment = text_arg(args, "appointment")?;
     let travel = int_arg(args, "travel_minutes", None)?;
     // #13994: an absent day hint is day 0 (today), as the schema states.
     let leave_day = int_arg(args, "leave_day", Some(0))?;
     let appointment_day = int_arg(args, "appointment_day", Some(0))?;
-    let result = arrival(leave, travel, appointment, leave_day, appointment_day)
-        .map_err(|e| e.to_string())?;
+    arrival(leave, travel, appointment, leave_day, appointment_day).map_err(|e| e.to_string())
+}
+
+/// The JSON result for one call, or the error text the model sees.
+/// #14017: the result holds the slots and, as `inputs`, the model's own
+/// arguments exactly as sent, so the engine can recompute the result from
+/// the call record; no value the engine computed or formatted is in it.
+fn run(args: &Value) -> Result<Value, String> {
+    let result = computed(args)?;
     tracing::debug!(verdict = %result.verdict(), "ask: arrival_time");
     Ok(json!({
-        "inputs": {
-            "leave": leave,
-            "travel_minutes": travel,
-            "appointment": appointment,
-            "leave_day": leave_day,
-            "appointment_day": appointment_day,
-        },
+        "inputs": args,
         "arrival_line": "{{ARRIVAL}}",
         "arrival": "{{ETA}}",
         "margin": "{{MARGIN}}",

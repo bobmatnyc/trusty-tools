@@ -283,11 +283,22 @@ async fn the_tool_returns_slots_and_echoes_its_inputs() {
         let shown: Value = serde_json::from_str(&text).expect("json");
         assert_eq!(shown["arrival"], "{{ETA}}", "{text}");
         assert_eq!(shown["draft_sentence"], "{{ARRIVAL_DRAFT}}", "{text}");
-        assert_eq!(shown["inputs"]["leave"], args["leave"], "{text}");
+        // #14017: `inputs` is the model's own arguments, byte for byte; the
+        // rest of the result holds no computed clock or margin.
+        assert_eq!(shown["inputs"], args, "{text}");
+        let mut rest = shown.clone();
+        if let Some(fields) = rest.as_object_mut() {
+            fields.remove("inputs");
+        }
+        let rest = rest.to_string();
         let clock = eta.split(" the ").next().unwrap_or(eta);
         assert!(
-            !text.contains(clock),
+            !rest.contains(clock),
             "a computed clock reached the model: {text}"
+        );
+        assert!(
+            !rest.contains("minute"),
+            "a computed margin reached the model: {text}"
         );
         let back = recorded_arrival(&text).expect("the record reads back");
         assert_eq!((back.eta.as_str(), back.margin), (eta, margin), "{text}");

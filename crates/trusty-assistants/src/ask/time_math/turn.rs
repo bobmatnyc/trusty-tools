@@ -18,8 +18,8 @@ use serde_json::Value;
 use super::super::config::AskKind;
 use super::super::live_state::ToolCallRecord;
 use super::super::owner_turns::AskOrigin;
-use super::tool::ARRIVAL_TIME_TOOL_NAME;
-use super::{Arrival, Fact, arrival, owner_text, turn_fact};
+use super::tool::{ARRIVAL_TIME_TOOL_NAME, computed};
+use super::{Arrival, Fact, owner_text, turn_fact};
 
 /// The arrival line slot: the engine's whole computed line.
 pub(crate) const ARRIVAL: &str = "ARRIVAL";
@@ -255,20 +255,11 @@ pub(crate) fn normalized_clock(clock: &str) -> String {
         .collect()
 }
 
-/// The arrival an `arrival_time` call record computes: its `inputs` run
-/// through [`arrival`] again; `None` when the record does not read back.
+/// The arrival an `arrival_time` call record computes: the model's own
+/// arguments, echoed as `inputs`, read by the tool's own [`computed`];
+/// `None` when the record does not read back.
 /// Test: `super::super::tests::time_math::the_tool_returns_slots_and_echoes_its_inputs`.
 pub(crate) fn recorded_arrival(text: &str) -> Option<Arrival> {
     let value: Value = serde_json::from_str(text).ok()?;
-    let inputs = value.get("inputs")?;
-    let text_of = |key: &str| inputs.get(key).and_then(Value::as_str);
-    let int_of = |key: &str| inputs.get(key).and_then(Value::as_i64);
-    arrival(
-        text_of("leave")?,
-        int_of("travel_minutes")?,
-        text_of("appointment")?,
-        int_of("leave_day").unwrap_or(0),
-        int_of("appointment_day").unwrap_or(0),
-    )
-    .ok()
+    computed(value.get("inputs")?).ok()
 }
