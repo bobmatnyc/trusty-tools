@@ -709,7 +709,7 @@ impl AskEngine {
             );
         }
         // #13178: the write tools named from the registry the model is given.
-        // #14017: then the arrival slots; the model never sees a computed clock.
+        // #14017: then the arrival slots; the model gets no computed value.
         let system = format!(
             "{system}\n{}{}",
             store_claims::write_tools_line(&tools.registry),

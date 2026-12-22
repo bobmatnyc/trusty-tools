@@ -7,8 +7,8 @@
 //! What: [`arrival`] is the one arrival calculation: one signed margin drives
 //! the verdict and the ETA. [`facts`] matches the owner's message; the
 //! model-callable [`tool::ArrivalTimeTool`] (`arrival_time`) runs the same
-//! calculation on the model's arguments. The model never sees a computed
-//! clock: [`render::slot_block`] and the tool give it slots only, and
+//! calculation on the model's arguments. The engine gives the model no
+//! computed value: [`render::slot_block`] and the tool give it slots only, and
 //! [`turn::TurnTime`] holds the turn's one result. A timing-only ask is
 //! answered by [`render::timing_only`] with no model call; a mixed reply goes
 //! through [`gate::settle`] and [`gate::final_pass`], and a write tool's
@@ -223,6 +223,27 @@ pub(crate) enum Fact {
     Unclear(String),
 }
 
+/// An action word: a question holding one is not a pure timing question.
+static ACTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(send|book|cancel|move|schedule|reschedule|delete|create|remind|call|email|post|save|look up|check my|search|translate|rewrite|summarize|proofread|update|forward|invite|accept|decline|notify|remember|forget|archive|pay)\b")
+        .expect("the action pattern compiles")
+});
+
+/// A request word in lower-case owner text: a sentence holding one asks for
+/// something beyond the timing facts.
+static REQUEST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(what|who|where|why|which|please|can you|could you|would you|draft|text|tell|send|email|message|remind|know|weather|also|book|call|schedule|reply|add|note|correction)\b",
+    )
+    .expect("the request pattern compiles")
+});
+
+/// #14017 (A3): a word that corrects a time inside a quoted draft.
+static CORRECTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:but|now|confirmed|actually|instead)\b")
+        .expect("the correction pattern compiles")
+});
+
 /// The reason given when an arrival question's facts do not settle.
 const CLARIFY: &str = "the departure or arrival time, travel duration or appointment time is \
                        missing or ambiguous; dates and time zones are needed if they differ";
@@ -356,10 +377,6 @@ fn arrival_fact(q: &str) -> Option<Fact> {
         Regex::new(r"\b([0-9]{1,4})[ -]*(?:minutes?|mins?)\b")
             .expect("the minutes pattern compiles")
     });
-    static ACTION: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(send|book|cancel|move|schedule|reschedule|delete|create|remind|call|email|post|save|look up|check my|search|translate|rewrite|summarize|proofread|update|forward|invite|accept|decline|notify|remember|forget|archive|pay)\b")
-            .expect("the action pattern compiles")
-    });
     static COMPLEX: LazyLock<Regex> = LazyLock::new(|| {
         // #13994: a bare "or", a weekday or a price no longer counts; an
         // "or" between two figures, or a date, still does.
@@ -461,17 +478,24 @@ fn arrival_fact(q: &str) -> Option<Fact> {
 }
 
 /// The [`Fact`] in `question`, if it asks a supported timing question.
-/// Test: `super::tests::time_math::clock_shifts_and_intervals`.
+/// #14017: a quoted earlier draft that asks for nothing is left out, so its
+/// clock never displaces the stated facts; one that corrects a time or holds
+/// two clocks (A3) makes the facts unclear.
+/// Test: `super::tests::time_math::clock_shifts_and_intervals`,
+/// `super::tests::time_math::a_quoted_draft_with_a_correction_is_unclear`.
 pub(crate) fn facts(question: &str) -> Option<Fact> {
     if question.len() > 2048 || !question.contains(':') {
         return None;
     }
     let q = question.to_lowercase().replace('’', "'");
-    // #14017: a quoted earlier draft's clock never displaces the stated facts.
-    let stated: String = sentence_spans(&q)
-        .into_iter()
-        .filter(|span| !is_quoted_draft(span))
-        .collect();
+    let mut stated = String::with_capacity(q.len());
+    for span in sentence_spans(&q) {
+        if !is_quoted_draft(span) {
+            stated.push_str(span);
+        } else if CORRECTION.is_match(span) || turn::clock_spans(span).len() > 1 {
+            return Some(Fact::Unclear(CLARIFY.to_string()));
+        }
+    }
     whole_message_fact(question).or_else(|| arrival_fact(&stated))
 }
 
@@ -483,12 +507,18 @@ static QUOTED_DRAFT: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the quoted draft pattern compiles")
 });
 
-/// Whether `sentence` quotes an earlier draft or message. #14017: such a
-/// sentence is neither a fact nor a request, so the matcher and the
-/// timing-only check skip it.
-/// Test: `super::tests::time_math::an_old_quoted_draft_clock_does_not_displace_the_facts`.
+/// Whether lower-case `sentence` quotes an earlier draft or message and asks
+/// for nothing else. #14017: such a sentence is neither a fact nor a
+/// request, so the matcher and the timing-only check skip it; one with an
+/// action or a request word (A1) is kept.
+/// Test: `super::tests::time_math::an_old_quoted_draft_clock_does_not_displace_the_facts`,
+/// `super::tests::time_math::a_quoted_draft_sentence_with_a_request_is_mixed`.
 pub(crate) fn is_quoted_draft(sentence: &str) -> bool {
-    QUOTED_DRAFT.is_match(sentence)
+    let Some(quote) = QUOTED_DRAFT.find(sentence) else {
+        return false;
+    };
+    let rest = [&sentence[..quote.start()], &sentence[quote.end()..]].concat();
+    !ACTION.is_match(&rest) && !REQUEST.is_match(&rest)
 }
 
 /// The [`Fact`] of a question that is nothing but a clock shift, an interval

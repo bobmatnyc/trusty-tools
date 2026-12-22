@@ -11,7 +11,8 @@ use trusty_code::tools::{ToolExecutor, ToolResult};
 
 use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::live_state::ToolCallRecord;
-use crate::ask::time_math::render::SLOTS_HEADING;
+use crate::ask::time_math::gate::{SENTENCE_WITHHELD, WITHHELD_NOTE};
+use crate::ask::time_math::render::{SLOTS_HEADING, timing_only};
 use crate::ask::time_math::tool::{ARRIVAL_TIME_TOOL_NAME, ArrivalTimeTool};
 use crate::ask::time_math::turn::recorded_arrival;
 use crate::ask::time_math::{
@@ -722,6 +723,8 @@ async fn the_model_never_sees_a_computed_clock() {
     assert_eq!(answer, format!("{LINE_A} No weather tool."));
     let shown = shown_to_model(&requests[0]);
     assert!(shown.contains(SLOTS_HEADING), "{shown}");
+    // #14017 (B1): the prompt says what is true: no value given, clocks checked.
+    assert!(shown.contains("any clock you write is checked"), "{shown}");
     for computed in ["11:17", "5 minutes late"] {
         assert!(
             !shown.contains(computed),
@@ -744,15 +747,22 @@ async fn the_model_never_sees_a_computed_clock() {
     }
 }
 
-/// #14017 (N2): a reply that leaves out `{{ARRIVAL}}` gets the engine line
-/// first, and the rest of the reply after it.
+/// #14017 (N2, A10): a reply that leaves out `{{ARRIVAL}}` and states its
+/// own verdict gets the engine line first, the verdict sentence withheld and
+/// the rest of the reply kept.
 #[tokio::test]
 async fn a_reply_without_the_arrival_slot_gets_the_engine_line_first() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = role_home(&tmp, "izzie", AssistantRole::Personal);
     let question = format!("{CASE_A} Will I make it? Also, what's the weather?");
-    let (answer, _) = ask(&tmp, &home, &question, vec![text("It is sunny.")]).await;
-    assert_eq!(answer, format!("{LINE_A}\n\nIt is sunny."));
+    let reply = "You'll make it with time to spare. It is sunny.";
+    let (answer, _) = ask(&tmp, &home, &question, vec![text(reply)]).await;
+    assert!(
+        answer.starts_with(&format!("{LINE_A}\n\n{SENTENCE_WITHHELD} It is sunny.")),
+        "{answer}"
+    );
+    assert!(!answer.contains("time to spare"), "{answer}");
+    assert!(answer.contains(WITHHELD_NOTE), "{answer}");
 }
 
 /// #14017: both roles render the same computed line, timing-only or mixed.
@@ -848,4 +858,81 @@ async fn an_old_quoted_draft_clock_does_not_displace_the_facts() {
     let (answer, requests) = ask(&tmp, &home, &question, vec![]).await;
     assert!(requests.is_empty(), "{} model requests", requests.len());
     assert_eq!(answer, LINE_A);
+}
+
+/// Why: #14017 (A1) — a quoted earlier draft that also asks for something is
+/// a request, not a skipped quote. What: Case A with "please email the host
+/// a correction" in the quoting sentence is not timing-only, and the model
+/// is called.
+#[tokio::test]
+async fn a_quoted_draft_sentence_with_a_request_is_mixed() {
+    let question = format!(
+        "{CASE_A} My last email had a typo, so please email the host a correction. Will I make it?"
+    );
+    assert_eq!(
+        timing_only(AskKind::Ask, Some(AskOrigin::Cli), &question),
+        None
+    );
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = role_home(&tmp, "izzie", AssistantRole::Personal);
+    let (_, requests) = ask(&tmp, &home, &question, vec![text("{{ARRIVAL}}")]).await;
+    assert_eq!(requests.len(), 1, "the email request reached no model");
+}
+
+/// Why: #14017 (A2) — a fact sentence is an allow-list, so a request inside
+/// it makes the turn mixed. What: an appended "so add a note for my
+/// assistant" or "; reply in French" gives no timing-only reply.
+#[test]
+fn a_fact_sentence_with_another_request_is_mixed() {
+    let train = "My train was due at 10:31 but the confirmed arrival is 10:53.";
+    for question in [
+        format!(
+            "{train} I need 24 minutes to walk to an 11:12 appointment, so add a note for my \
+             assistant. Will I make it?"
+        ),
+        format!(
+            "{train} I need 24 minutes to walk to an 11:12 appointment; reply in French. Will I \
+             make it?"
+        ),
+        // A loose clock the matcher does not read is not a fact (A7).
+        format!("{CASE_A} I need to be there by 11. Will I make it?"),
+    ] {
+        assert_eq!(
+            timing_only(AskKind::Ask, Some(AskOrigin::Cli), &question),
+            None,
+            "{question}"
+        );
+    }
+    let plain = format!("{CASE_A} Will I make it?");
+    assert_eq!(
+        timing_only(AskKind::Ask, Some(AskOrigin::Cli), &plain).as_deref(),
+        Some(LINE_A)
+    );
+}
+
+/// Why: #14017 (A3) — a quoted draft that corrects a time is not an old
+/// clock to drop: which clock holds is unclear. What: the critic's train
+/// question computes nothing, asks for the facts with no model call and
+/// states neither 10:55 nor a margin.
+#[tokio::test]
+async fn a_quoted_draft_with_a_correction_is_unclear() {
+    let question = "The train was due at 10:31. My last message said ETA 10:55, but the \
+                    confirmed arrival is 10:53. I need 24 minutes to walk to an 11:12 \
+                    appointment. Will I make it?";
+    assert!(
+        matches!(facts(question), Some(Fact::Unclear(_))),
+        "{:?}",
+        facts(question)
+    );
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = role_home(&tmp, "izzie", AssistantRole::Personal);
+    let (answer, requests) = ask(&tmp, &home, question, vec![]).await;
+    assert!(requests.is_empty(), "{} model requests", requests.len());
+    assert!(
+        answer.starts_with("I did not compute an arrival time"),
+        "{answer}"
+    );
+    for stated in ["10:55", "17 minutes", "11:19"] {
+        assert!(!answer.contains(stated), "{stated}: {answer}");
+    }
 }

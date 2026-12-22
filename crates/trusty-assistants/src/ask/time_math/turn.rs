@@ -10,6 +10,7 @@
 //! an unclear fact make the turn [`Basis::Unclear`].
 //! Test: `super::super::tests::time_math_gate` — the gate and guard tests.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -42,6 +43,9 @@ const CONFLICT: &str = "two arrival calculations in this turn disagree, or one c
 /// The reason a turn is unclear when the owner asked about arrival with no facts.
 const NO_FACTS: &str = "the departure time, the travel time or the appointment time is missing";
 
+/// The reason a turn is unclear when the owner stated times the matcher could not read.
+const UNREAD: &str = "the stated times and travel time could not be read as one trip";
+
 /// The closed list of clock shapes: `H:MM`, `H.MM`, either with am/pm,
 /// `H am/pm`, noon and midnight.
 /// Test: `super::super::tests::time_math_gate::every_clock_shape_is_withheld`.
@@ -52,10 +56,60 @@ pub(crate) static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
     .expect("the clock pattern compiles")
 });
 
+/// The clock shapes [`CLOCK`] cannot anchor; group `n` is the clock. #14017
+/// (A7): a bare hour after a time word, `o'clock`, `half past`/`quarter to`,
+/// word hours ("eleven fifteen") and the ISO `T` form.
+static LOOSE_CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    let hour = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
+    let unit = "(?:one|two|three|four|five|six|seven|eight|nine)";
+    let minutes = format!(
+        "(?:oh[ -]?{unit}|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|\
+         eighteen|nineteen|(?:twenty|thirty|forty|fifty)(?:[ -]{unit})?)"
+    );
+    Regex::new(&format!(
+        r"(?i)\b(?:at|by|around|about|before|after|until|till)\s+([01]?[0-9]|2[0-3])\b|\b((?:[0-9]{{1,2}}|{hour})\s*o['’]?\s?clock)\b|\b((?:half|quarter)\s+(?:past|to)\s+(?:[0-9]{{1,2}}|{hour}))\b|\b({hour}\s+{minutes})\b|\b([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T[0-9]{{2}}:[0-9]{{2}}(?::[0-9]{{2}})?)"
+    ))
+    .expect("the loose clock pattern compiles")
+});
+
+/// A unit after a bare hour: "about 10 minutes" is a duration, not a clock.
+static UNIT_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^[ -]*(?:minutes?|mins?|hours?|hrs?)\b").expect("the unit pattern compiles")
+});
+
+/// A travel duration in digits: `24 minutes`, `21-minute`, `2 hours`.
+pub(crate) static DURATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b[0-9]+[ -]*(?:minutes?|mins?|hours?|hrs?)\b")
+        .expect("the duration pattern compiles")
+});
+
+/// The byte ranges of every clock in `text`, in order: each [`CLOCK`] match,
+/// then each [`LOOSE_CLOCK`] clock that overlaps none of them.
+/// Test: `super::super::tests::time_math_gate::every_loose_clock_shape_is_withheld`.
+pub(crate) fn clock_spans(text: &str) -> Vec<Range<usize>> {
+    let mut spans: Vec<Range<usize>> = CLOCK.find_iter(text).map(|m| m.range()).collect();
+    for c in LOOSE_CLOCK.captures_iter(text) {
+        let Some(m) = c.iter().skip(1).flatten().next() else {
+            continue;
+        };
+        let apart = spans
+            .iter()
+            .all(|s| m.end() <= s.start || m.start() >= s.end);
+        if apart && !UNIT_AFTER.is_match(&text[m.end()..]) {
+            spans.push(m.range());
+        }
+    }
+    spans.sort_by_key(|s| s.start);
+    spans
+}
+
 /// The closed list of arrival words that make a turn without facts unclear.
+/// #14017 (A4): "be there", "get in", "get to" and "reach" too.
 static ARRIVAL_WORDS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(arrive|arrives|arriving|arrival|eta|late|on time|make it|get there)\b")
-        .expect("the arrival words pattern compiles")
+    Regex::new(
+        r"\b(arrive|arrives|arriving|arrival|eta|late|on time|make it|get there|be there|get in|get to|reach|reaching)\b",
+    )
+    .expect("the arrival words pattern compiles")
 });
 
 /// What a turn's time result is.
@@ -87,11 +141,14 @@ impl TurnTime {
     /// owner's fact ([`turn_fact`]) and each successful `arrival_time` record
     /// ([`recorded_arrival`]) are compared: an unclear fact, a record that
     /// does not read back, a value fact beside a tool call or two arrivals
-    /// with another ETA or margin give [`Basis::Unclear`]. With no fact and
-    /// no call, an arrival word in the owner's text gives [`Basis::Unclear`]
-    /// and marks the turn words-only; otherwise the turn has no basis.
+    /// with another ETA or margin give [`Basis::Unclear`]; so does a failed
+    /// `arrival_time` call. With no fact and no call, an arrival word in the
+    /// owner's text gives [`Basis::Unclear`]: words-only unless the text also
+    /// states a clock and a duration. Otherwise the turn has no basis.
     /// Test: `super::super::tests::time_math_gate::conflicting_arrival_tool_results_withhold_every_clock`,
-    /// `super::super::tests::time_math_gate::late_question_with_no_facts_and_no_tool_call_withholds_every_clock`.
+    /// `super::super::tests::time_math_gate::late_question_with_no_facts_and_no_tool_call_withholds_every_clock`,
+    /// `super::super::tests::time_math_gate::a_failed_arrival_call_makes_the_turn_unclear`,
+    /// `super::super::tests::time_math_gate::unread_clocks_and_a_duration_are_unclear_not_words_only`.
     pub(crate) fn of(
         kind: AskKind,
         origin: Option<AskOrigin>,
@@ -103,16 +160,20 @@ impl TurnTime {
         };
         let mut arrivals = Vec::new();
         let mut unreadable = false;
-        for call in calls
-            .iter()
-            .filter(|c| c.ok && c.name == ARRIVAL_TIME_TOOL_NAME)
-        {
-            match recorded_arrival(&call.text) {
+        for call in calls.iter().filter(|c| c.name == ARRIVAL_TIME_TOOL_NAME) {
+            // #14017 (A5): a failed call is unreadable, so the turn is unclear.
+            let read = if call.ok {
+                recorded_arrival(&call.text)
+            } else {
+                None
+            };
+            match read {
                 Some(a) => arrivals.push(a),
                 None => unreadable = true,
             }
         }
         let unclear = |why: &str| Some(Basis::Unclear(why.to_string()));
+        let lower = owner.to_lowercase().replace('’', "'");
         let mut words_only = false;
         let basis = match turn_fact(kind, origin, question) {
             Some(Fact::Unclear(why)) => Some(Basis::Unclear(why)),
@@ -122,9 +183,15 @@ impl TurnTime {
             Some(Fact::Arrival(a)) => agreed(a, &arrivals),
             None => match arrivals.split_first() {
                 Some((first, rest)) => agreed(first.clone(), rest),
-                None if ARRIVAL_WORDS.is_match(&owner.to_lowercase()) => {
-                    words_only = true;
-                    unclear(NO_FACTS)
+                None if ARRIVAL_WORDS.is_match(&lower) => {
+                    // #14017 (A4): stated clocks and a duration the matcher
+                    // did not read are unclear, never words only.
+                    if !clock_spans(&lower).is_empty() && DURATION.is_match(&lower) {
+                        unclear(UNREAD)
+                    } else {
+                        words_only = true;
+                        unclear(NO_FACTS)
+                    }
                 }
                 None => None,
             },

@@ -19,7 +19,7 @@ use crate::ask::time_math::gate::{
     SENTENCE_WITHHELD, TIME_WITHHELD, WITHHELD_NOTE, final_pass, settle,
 };
 use crate::ask::time_math::tool::ArrivalTimeTool;
-use crate::ask::time_math::turn::{Basis, CLOCK};
+use crate::ask::time_math::turn::{Basis, CLOCK, clock_spans};
 use crate::ask::{AskEngine, AskKind, AskOrigin, Origin, SAVE_MARKDOWN_TOOL_NAME, ThreadRef};
 use crate::assistants::AssistantRole;
 
@@ -516,4 +516,130 @@ async fn a_refused_write_saves_nothing() {
     );
     assert!(!crate::ask::approval::store_path(home.path()).exists());
     assert!(!answer.contains("11:09"), "{answer}");
+}
+
+/// A turn about something other than an arrival: the gate is off.
+fn not_arrival() -> TurnTime {
+    TurnTime::of(
+        AskKind::Ask,
+        Some(AskOrigin::Cli),
+        "Summarize my inbox.",
+        &[],
+    )
+}
+
+/// Why: #14017 (A4) — stated clocks and a duration the matcher cannot read
+/// are not "an arrival word alone". What: the critic's "be there" question is
+/// gated as unclear, not words-only, and the model's clock is withheld.
+#[test]
+fn unread_clocks_and_a_duration_are_unclear_not_words_only() {
+    let q = "I leave at 10:53 and walk 24 minutes to an 11:12 appointment. Will I be there \
+             before it starts?";
+    let time = TurnTime::of(AskKind::Ask, Some(AskOrigin::Cli), q, &[]);
+    assert!(time.is_active(), "{time:?}");
+    assert!(!time.words_only(), "{time:?}");
+    let out = settle("Yes, you will be there at 11:15.", &time);
+    assert!(!out.contains("11:15"), "{out}");
+}
+
+/// Why: #14017 (A5) — a failed `arrival_time` call is a result that could
+/// not be read. What: Case A with one failed call is unclear, and every
+/// clock in the reply is withheld.
+#[test]
+fn a_failed_arrival_call_makes_the_turn_unclear() {
+    let mut failed = tool_record("Refused: the leave time is ambiguous.".into());
+    failed.ok = false;
+    let q = format!("{CASE_A} Will I make it?");
+    let time = TurnTime::of(AskKind::Ask, Some(AskOrigin::Cli), &q, &[failed]);
+    assert!(matches!(time.basis(), Some(Basis::Unclear(_))), "{time:?}");
+    let out = settle("You arrive at 11:17. {{ETA}}", &time);
+    assert!(clocks_in(&out).is_empty(), "{out}");
+}
+
+/// Why: #14017 (A6) — a margin in words or in hours, or a slack word, is a
+/// margin. What: each critic sentence on Case A is withheld whole; on a turn
+/// that is not about an arrival it is kept.
+#[test]
+fn margins_in_words_and_hours_are_withheld() {
+    for reply in [
+        "You have about ten minutes of slack.",
+        "You will be 2 hours ahead.",
+        "That leaves half an hour.",
+        "You lose a quarter of an hour.",
+    ] {
+        let out = settle(reply, &case_a());
+        assert!(out.contains(SENTENCE_WITHHELD), "{reply}: {out}");
+        assert!(!out.contains(reply), "{reply}: {out}");
+        assert_eq!(settle(reply, &not_arrival()), reply);
+    }
+}
+
+/// Why: #14017 (A7) — the clock shapes the strict pattern misses are clocks
+/// too. What: each critic shape in a Case A reply is withheld by the gate and
+/// by the final pass; "about 10 minutes" is a duration, and a turn that is
+/// not about an arrival keeps every shape.
+#[test]
+fn every_loose_clock_shape_is_withheld() {
+    for shape in [
+        "around 11",
+        "11 o'clock",
+        "quarter past eleven",
+        "eleven fifteen",
+        "2026-12-22T11:16",
+    ] {
+        let reply = format!("See you {shape}.");
+        for out in [settle(&reply, &case_a()), final_pass(&reply, &case_a())] {
+            assert!(out.contains(TIME_WITHHELD), "{shape}: {out}");
+            assert!(!out.contains(shape), "{shape}: {out}");
+        }
+        assert_eq!(settle(&reply, &not_arrival()), reply);
+    }
+    assert!(clock_spans("about 10 minutes").is_empty());
+}
+
+/// Why: #14017 (A8) — a draft runs on after its first line, so the owner's
+/// clocks stay barred on the lines below it. What: the critic's draft with
+/// `{{APPOINTMENT}}` two lines down is withheld by the gate, and a literal
+/// 11:12 there by the final pass.
+#[test]
+fn a_barred_slot_after_the_draft_line_is_withheld() {
+    let out = settle(
+        "Draft, not sent:\n\nHi Sam, see you at {{APPOINTMENT}}.",
+        &case_a(),
+    );
+    assert!(!out.contains("11:12"), "{out}");
+    assert!(out.contains("in a draft or message"), "{out}");
+    let out = final_pass("Draft, not sent:\n\nHi Sam, see you at 11:12.", &case_a());
+    assert!(!out.contains("11:12"), "{out}");
+}
+
+/// Why: #14017 (A11) — a words-only turn whose reply writes a slot is not
+/// "an arrival word alone". What: `{{ARRIVAL}}` on "Is it late?" is filled
+/// with the ask for facts, never passed through raw.
+#[test]
+fn a_words_only_turn_with_a_slot_is_gated() {
+    let time = TurnTime::of(AskKind::Ask, Some(AskOrigin::Cli), "Is it late?", &[]);
+    assert!(time.words_only());
+    let out = settle("{{ARRIVAL}}", &time);
+    assert!(!out.contains("{{"), "{out}");
+    assert!(
+        out.starts_with("I did not compute an arrival time"),
+        "{out}"
+    );
+}
+
+/// Why: #14017 (A12) — a slot joined to a letter or digit would make a new
+/// clock ("11:17pm"). What: such a slot is withheld; a free one is filled.
+#[test]
+fn a_slot_joined_to_a_word_is_withheld() {
+    for (reply, joined) in [
+        ("You arrive at {{ETA}}pm.", "11:17pm"),
+        ("Your ETA{{ETA}} stands.", "ETA11:17"),
+    ] {
+        let out = settle(reply, &case_a());
+        assert!(out.contains(TIME_WITHHELD), "{reply}: {out}");
+        assert!(!out.contains(joined), "{reply}: {out}");
+    }
+    let out = settle("You arrive at {{ETA}}.", &case_a());
+    assert!(out.contains("at 11:17."), "{out}");
 }

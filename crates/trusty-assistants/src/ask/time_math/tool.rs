@@ -2,8 +2,8 @@
 //!
 //! Why: #13994 — the model must never do arrival or lateness arithmetic
 //! itself, including for a phrasing the owner-text matcher does not catch.
-//! #14017: the model must not see the computed clock either, so no clock it
-//! writes can be the calculation's.
+//! #14017: the tool gives no computed value, and any clock the model writes
+//! is checked against the calculation.
 //! What: [`ArrivalTimeTool`] reads `leave`, `travel_minutes`, `appointment`
 //! and the optional `leave_day` and `appointment_day`, runs
 //! [`super::arrival`], and answers JSON holding the `inputs` it was given and

@@ -25,7 +25,7 @@ use super::super::config::AskKind;
 use super::super::live_state::ToolCalls;
 use super::super::owner_turns::AskOrigin;
 use super::gate::{SLOT, TERMS};
-use super::turn::{Basis, CLOCK, TurnTime};
+use super::turn::{Basis, TurnTime, clock_spans};
 use crate::ask::AskEngine;
 
 /// What the model writes instead of a clock time.
@@ -102,12 +102,12 @@ fn checked(value: Value, time: &TurnTime) -> Result<Value, String> {
 
 /// `text` with its slots filled, or the refusal the model sees.
 fn checked_text(text: &str, time: &TurnTime) -> Result<String, String> {
-    let bare = SLOT.replace_all(text, " ");
-    if let Some(m) = CLOCK.find(&bare) {
+    let bare = SLOT.replace_all(text, " ").into_owned();
+    if let Some(span) = clock_spans(&bare).into_iter().next() {
         return Err(format!(
             "Refused before dispatch: the clock time `{}` did not come from the arrival \
              calculation. {USE_TIME_SLOTS}",
-            m.as_str()
+            &bare[span]
         ));
     }
     if let Some(m) = TERMS.find(&bare) {
