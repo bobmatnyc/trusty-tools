@@ -13,11 +13,21 @@ What: for each arm, in sequence, on one fresh sandbox directory per arm:
   3. warm phase: runs the query set REPS times, records latency and the
      reference top-k;
   4. CYCLES eviction cycles: no queries until the arm's eviction log line
-     appears, waits SETTLE seconds (~100 s), reads RSS, then runs the first
-     query after eviction (timed) and the rest of the set (top-k compared);
+     appears, waits SETTLE seconds (~100 s), reads RSS, then probes the first
+     query after eviction until its results are complete (see below) and
+     runs the rest of the set (top-k compared);
   5. stops the daemon by pid through the launcher's --stop.
 A sampler thread reads /proc every 2 s for the daemon and its
 trusty-embedderd children. Output is one JSON object on stdout and in --out.
+
+First-query probe: during a rehydrate the daemon answers rc=0 with an empty
+lexical lane (`meta.bm25_lane_degraded`). The probe re-queries every
+--probe-interval seconds, up to --probe-timeout, and reports two times from
+the probe's start: time to first result (the first response with any
+results) and time to complete results (the first response with no degraded
+lane and the pre-eviction top-k). Each degraded response is kept verbatim;
+`degraded_as_complete` counts responses that carried results with a degraded
+lane: rc=0 answers a client taking the first answer would have accepted.
 
 Both arms get the same knobs: the idle window (TRUSTY_QUERY_IDLE_EVICT_SECS
 for the candidate's query-idle park, TRUSTY_CHUNKS_IDLE_EVICT_SECS with cost
@@ -197,20 +207,25 @@ class Arm:
         with open(self.log_path, encoding="utf-8", errors="replace") as fh:
             return fh.read().count(EVICT_MARKER[self.name])
 
-    def search(self, query):
-        """(latency_ms, top-k ids, server latency_ms or None)."""
+    def search_body(self, query):
+        """(latency_ms, top-k ids or None, server latency_ms or None, body or None)."""
         started = time.monotonic()
         out = self.cli("--index", INDEX_ID, "search", query, "--json", "-k", str(self.args.top_k))
         wall_ms = (time.monotonic() - started) * 1000.0
         if out.returncode != 0:
-            return wall_ms, None, None
+            return wall_ms, None, None, None
         try:
             body = json.loads(out.stdout)
         except json.JSONDecodeError:
-            return wall_ms, None, None
+            return wall_ms, None, None, None
         results = body.get("results", body) if isinstance(body, dict) else body
         ids = [r.get("id") or f"{r.get('file')}:{r.get('start_line')}" for r in results or []]
         server = body.get("latency_ms") if isinstance(body, dict) else None
+        return wall_ms, ids, server, body
+
+    def search(self, query):
+        """(latency_ms, top-k ids, server latency_ms or None)."""
+        wall_ms, ids, server, _ = self.search_body(query)
         return wall_ms, ids, server
 
     def health(self):
@@ -219,6 +234,53 @@ class Arm:
             return json.loads(out.stdout)
         except json.JSONDecodeError:
             return {}
+
+
+# `meta` flags that mark a lane as not populated. Absent reads as populated.
+DEGRADED_FLAGS = ("bm25_lane_degraded", "vector_unavailable", "exact_match_degraded")
+
+
+def degraded_lanes(body):
+    """The `meta` flags set on a search response (empty when every lane ran)."""
+    meta = body.get("meta") if isinstance(body, dict) else None
+    meta = meta if isinstance(meta, dict) else {}
+    return [flag for flag in DEGRADED_FLAGS if meta.get(flag) is True]
+
+
+def probe_first_query(arm, query, reference, args):
+    """Re-query `query` until its results are complete or the probe times out.
+
+    Returns time to first result and time to complete results (ms from the
+    probe start, None when never reached), every incomplete response seen,
+    and the count of responses with results and a degraded lane.
+    """
+    started = time.monotonic()
+    first_result_ms = complete_ms = None
+    degraded, degraded_as_complete, attempts, ids = [], 0, 0, None
+    while True:
+        attempts += 1
+        _, ids, _, body = arm.search_body(query)
+        elapsed = (time.monotonic() - started) * 1000.0
+        has_results = bool(ids)
+        lanes = degraded_lanes(body) if body is not None else ["no_response"]
+        if has_results and first_result_ms is None:
+            first_result_ms = elapsed
+        if has_results and not lanes and ids == reference:
+            complete_ms = elapsed
+            break
+        if has_results and lanes:
+            degraded_as_complete += 1
+        if lanes or not has_results or ids != reference:
+            degraded.append({"elapsed_ms": round(elapsed, 1), "degraded_lanes": lanes,
+                             "topk_matches_reference": ids == reference, "response": body})
+        if elapsed >= args.probe_timeout * 1000.0:
+            break
+        time.sleep(args.probe_interval)
+    return {"query": query, "attempts": attempts,
+            "time_to_first_result_ms": None if first_result_ms is None else round(first_result_ms, 1),
+            "time_to_complete_results_ms": None if complete_ms is None else round(complete_ms, 1),
+            "degraded_as_complete": degraded_as_complete,
+            "degraded_responses": degraded, "final_ids": ids}
 
 
 def prepare_corpus(work_dir, sha):
@@ -265,7 +327,8 @@ def run_arm(name, binary, corpus, args):
                     reference[q] = ids
         warm_end = time.time()
         steady_health = arm.health()
-        cycles, first, mismatches, reclaimed = [], [], 0, []
+        cycles, first, complete, mismatches, reclaimed = [], [], [], 0, []
+        degraded_as_complete, never_complete = 0, 0
         for c in range(args.cycles):
             before = sampler.read()
             seen = arm.marker_count()
@@ -278,9 +341,15 @@ def run_arm(name, binary, corpus, args):
             time.sleep(args.settle_secs)
             settled = sampler.read()
             q = QUERIES[c % len(QUERIES)]
-            ms, ids, server_ms = arm.search(q)
-            first.append(ms)
-            mismatches += int(ids != reference[q])
+            probe = probe_first_query(arm, q, reference[q], args)
+            if probe["time_to_first_result_ms"] is not None:
+                first.append(probe["time_to_first_result_ms"])
+            if probe["time_to_complete_results_ms"] is not None:
+                complete.append(probe["time_to_complete_results_ms"])
+            else:
+                never_complete += 1
+            degraded_as_complete += probe["degraded_as_complete"]
+            mismatches += int(probe["final_ids"] != reference[q])
             for other in QUERIES:
                 if other != q:
                     _, oids, _ = arm.search(other)
@@ -290,8 +359,7 @@ def run_arm(name, binary, corpus, args):
             cycles.append({"evict_after_secs": round(evicted_at - idle_start, 1),
                            "rss_before": before["daemon"].get("rss"),
                            "rss_settled": settled["daemon"].get("rss"),
-                           "reclaimed_bytes": freed, "first_query_ms": round(ms, 1),
-                           "first_query_server_ms": server_ms})
+                           "reclaimed_bytes": freed, "first_query_probe": probe})
         final = sampler.read()
     finally:
         sampler.stop.set()
@@ -326,7 +394,14 @@ def run_arm(name, binary, corpus, args):
                               "health_embedderd_rss_mb": steady_health.get("embedderd_rss_mb")},
         "reclaimed_after_idle_bytes": {"median": statistics.median(reclaimed) if reclaimed else None,
                                        "settle_secs": args.settle_secs},
-        "first_query_after_eviction_ms": {"p50": pct(first, 50), "p95": pct(first, 95), "n": len(first)},
+        "first_query_after_eviction_ms": {
+            "time_to_first_result": {"p50": pct(first, 50), "p95": pct(first, 95), "n": len(first)},
+            "time_to_complete_results": {"p50": pct(complete, 50), "p95": pct(complete, 95),
+                                         "n": len(complete), "never_complete": never_complete},
+            "degraded_as_complete": degraded_as_complete,
+            "probe_interval_secs": args.probe_interval,
+            "probe_timeout_secs": args.probe_timeout,
+        },
         "warm_query_ms": {"p50": pct(warm, 50), "p95": pct(warm, 95), "n": len(warm)},
         "correctness": {"topk_mismatches": mismatches,
                         "compared": args.cycles * len(QUERIES), "ok": mismatches == 0},
@@ -351,6 +426,10 @@ def main():
     ap.add_argument("--budget-mb", type=int, default=None)
     ap.add_argument("--model-cache", default=None)
     ap.add_argument("--index-timeout", type=int, default=3600)
+    ap.add_argument("--probe-interval", type=float, default=0.5,
+                    help="seconds between first-query probe attempts")
+    ap.add_argument("--probe-timeout", type=float, default=120.0,
+                    help="seconds a first-query probe waits for complete results")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     if not sys.platform.startswith("linux"):
