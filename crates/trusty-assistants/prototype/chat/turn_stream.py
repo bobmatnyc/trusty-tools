@@ -154,6 +154,27 @@ def _ask_with_keepalive(out: _Out, period: float, ask: Callable[[], Any]) -> Any
     return result["reply"]
 
 
+def emit_architect(handler: Any, assistant: Any, turn_id: str) -> None:
+    """Stream a direct inbox reply only as text, never as a request, action or tool result."""
+    import architect_chat
+
+    out, work = _Out(handler), Work()
+    try:
+        text, mid = _ask_with_keepalive(out, KEEPALIVE_SECS, lambda: architect_chat.relay(assistant, turn_id))
+    except (BackendError, ThreadError) as exc:
+        error = str(exc) if isinstance(exc, BackendError) else "Could not save the delivery receipt. Check before resending."
+        _try_store(assistant, turn_id, "", None, state="failed", error=error, **work.record())
+        out._send_event("failure", {"error": error})
+    else:
+        assistant.set_reply(turn_id, text, None)
+        work.segment.append(text)
+        saved = _try_store(assistant, turn_id, text, None, architect_receipt=mid,
+                           architect_thread=assistant.thread_of(turn_id), **work.record())
+        out._send_event("chunk", {"text": text})
+        _settle(out, *saved)
+    out._send_event("done", {})
+
+
 def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBackend) -> None:
     """One console ask; its final answer as one chunk, or one failure event.
 

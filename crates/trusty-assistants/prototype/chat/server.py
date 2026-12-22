@@ -83,6 +83,7 @@ import owner_route
 import pending_action
 import request_routes
 import thread_names
+import architect_chat
 import thread_routes
 import turn_files
 import turn_stream
@@ -359,6 +360,15 @@ class ChatHandler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, ws.store_attachment(name, data, root))
             elif path == "/api/chat/turn":
                 body = self._read_json()
+                if architect_chat.configured(assistant.id):
+                    local = (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+                    if origin not in local and not owner_route.has_owner_token(self.headers, self.server.owner_route.token_file):
+                        raise BadRequest(HTTPStatus.FORBIDDEN, "Open Architect on the local Mac or a paired owner device.")
+                    if "device_inference" in body or "kind" in body or body.get("attachments"):
+                        raise BadRequest(HTTPStatus.BAD_REQUEST, "Architect accepts direct text messages only.")
+                    text = body.get("text")
+                    if not isinstance(text, str) or len(text) > 3700:
+                        raise BadRequest(HTTPStatus.BAD_REQUEST, "Please keep Architect messages within 3,700 characters.")
                 if "device_inference" in body:  # a Mac-signed device turn (device_turn.py)
                     self._json(HTTPStatus.OK, self.server.device_turns.begin(self, assistant, body))
                 else:
@@ -395,6 +405,8 @@ class ChatHandler(BaseHTTPRequestHandler):
             raise BadRequest(HTTPStatus.BAD_REQUEST, "live mode needs question text; attachments are not sent")
         if "kind" in body and body["kind"] != ASK_KIND_DIGEST:  # #13525: the console takes digest alone
             raise BadRequest(HTTPStatus.BAD_REQUEST, f'kind must be "{ASK_KIND_DIGEST}" or absent')
+        if architect_chat.configured(assistant.id):
+            body = dict(body, kind="architect-direct")
         return thread_routes.start_turn(self.server, assistant, body, text, atts)  # #12617: every turn has a thread
 
     def _post_brief(self, assistant: Assistant, body: dict[str, Any]) -> dict[str, Any]:
@@ -426,6 +438,8 @@ class ChatHandler(BaseHTTPRequestHandler):
         try:
             if self.server.backend is None:  # #12617: both emitters strip the thread-name line
                 turn_stream.emit_script(self, assistant, turn_id)
+            elif architect_chat.configured(assistant.id) and assistant.kind_of(turn_id) == "architect-direct":
+                turn_stream.emit_architect(self, assistant, turn_id)
             else:  # #13070: a valid owner token picks the console's tailnet listener
                 backend = self.server.owner_route.pick(self.headers, self.server.backend, turn_id)
                 turn_stream.emit_live(self, assistant, turn_id, backend)

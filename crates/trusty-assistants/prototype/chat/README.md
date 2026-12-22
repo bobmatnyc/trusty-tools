@@ -1136,3 +1136,21 @@ Unknown rates and missing counts are unpriced. A missing ledger does not
 establish zero spend. Thread titles come from the current chat store. Only
 the thread identifier is available for a thread outside that store.
 Run python3 -m unittest test_usage_report for the offline report tests.
+
+### Dedicated Architect chat
+
+Enable only on the local Architect host. Create an isolated TA instance named
+`architect`, include it in the explicit chat assistant list and set
+`TA_ARCHITECT_ROOT` to the absolute Architect checkout in the chat service.
+The local MCP executable lives at `~/.cargo/bin/trusty-architect-mcp`.
+Set `TA_ARCHITECT_TMUX` if tmux is outside /opt/homebrew/bin.
+
+In Architect, a direct text submission goes to the running tm-architect
+session through the advisory MCP inbox. The assistant checks the exact
+session, reads status, sends only the current question with an opaque thread
+reference, then waits for a reply. No pane input, model handoff, digest,
+attachments, delegated approvals or history replay. A pending reply can be
+checked with `/reply` in the original thread. Stopping the wait does not
+withdraw a delivered message. Delivery receipts are saved in that thread.
+Only local same-origin or authenticated owner requests can start a relay.
+The bridge itself does not call a model or bill an additional TA inference.
