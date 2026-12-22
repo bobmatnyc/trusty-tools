@@ -54,10 +54,10 @@ pub(crate) enum LoadAdmission {
     Prewake,
 }
 
-/// An admitted load: the claim, and the bytes it claimed.
+/// An admitted load's claim on budget bytes; dropping it releases them.
 pub(crate) struct Admitted {
-    pub(crate) reservation: Reservation,
-    pub(crate) needed_bytes: u64,
+    // #14094: held only for its `Drop`, which releases the reservation.
+    _reservation: Reservation,
 }
 
 /// The bytes a cold load of `id` is expected to need.
@@ -161,8 +161,7 @@ pub(crate) async fn admit_cold_load(
                     budget.allow_evict(&id.0);
                 }
                 return Ok(Some(Admitted {
-                    reservation,
-                    needed_bytes: needed,
+                    _reservation: reservation,
                 }));
             }
             Reserve::Shared => return Ok(None),

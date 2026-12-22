@@ -154,9 +154,10 @@ async fn two_simultaneous_loads_over_budget_admit_one_and_refuse_the_other() {
     seed_known(&state.resident_budget, "a", 60);
     seed_known(&state.resident_budget, "b", 60);
 
+    let (id_a, id_b) = (id("a"), id("b"));
     let (ra, rb) = tokio::join!(
-        admit_cold_load(&state, &id("a"), LoadAdmission::Request),
-        admit_cold_load(&state, &id("b"), LoadAdmission::Request),
+        admit_cold_load(&state, &id_a, LoadAdmission::Request),
+        admit_cold_load(&state, &id_b, LoadAdmission::Request),
     );
     let (admitted, refused) = match (ra, rb) {
         (Ok(Some(adm)), Err(e)) | (Err(e), Ok(Some(adm))) => (adm, e),
