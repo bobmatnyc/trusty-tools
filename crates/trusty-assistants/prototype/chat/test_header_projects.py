@@ -170,11 +170,11 @@ global.fetch = async (url, opts) => {
   return { ok: true, status: 200, json: async () => body };
 };
 const tick = () => new Promise((r) => setTimeout(r, 30));
-// #12453 (MB183c): the switch is a tab strip in bar 1; the selected tab is the one with aria-selected.
+// #12453 (MB183c): the switch is a menu in bar 1; the selected item is the one with aria-checked.
 const sel = document.getElementById("assistant");
 const tabOf = (aid) => sel.children.find((t) => t.dataset.aid === aid);
 const pick = async (aid) => { sel.onclick({ target: { closest: () => tabOf(aid) } }); await tick(); await tick(); };
-const selected = () => (sel.children.find((t) => t.attrs["aria-selected"] === "true") || { dataset: {} }).dataset.aid;
+const selected = () => (sel.children.find((t) => t.attrs["aria-checked"] === "true") || { dataset: {} }).dataset.aid;
 const snap = () => ({ value: selected(), title: byId["thread-title"].textContent });
 const threadOf = (aid) => byId.events.children.find((t) => t.dataset.assistant === aid);
 const out = {};
@@ -211,10 +211,10 @@ const out = {};
 
 class HeaderMarkupTests(unittest.TestCase):
     def test_the_assistant_switch_heads_the_page_outside_the_thread_header(self) -> None:
-        # #12453 (MB183c): the switch is a tablist in bar 1, above the thread header, not in it or in More.
+        # #12453 (MB183c): the switch is a menu in bar 1, above the thread header, not in it or in More.
         page = PAGE.read_text(encoding="utf-8")
         bar = re.search(r'<div id="assistant-bar">.*?</div>\s*</div>', page, re.S).group(0)
-        self.assertIn('<div id="assistant" role="tablist"', bar)
+        self.assertIn('<div id="assistant" role="menu"', bar)
         self.assertLess(page.index('id="assistant-bar"'), page.index("<header>"))
         header = re.search(r"<header>.*?</header>", page, re.S).group(0)
         self.assertNotIn('id="assistant"', header)

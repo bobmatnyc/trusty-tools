@@ -6,8 +6,7 @@ replies, and (mock mode only) a marker while a tool call runs. The marker
 never shows the tool's name, arguments or result.
 
 The assistant on screen heads the page: the topmost bar, full width, shows
-its icon and name in its colour, and holds one tab per assistant the backend
-serves; a tab switches to that assistant (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
+its icon and name in its colour, with a centered dropdown. Open it to choose another assistant or see which ones have new replies (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
 clips, files and briefs: the server keys all of it by assistant id
 (`assistants.py`), and every per-assistant route sits under
 `/api/assistants/<id>/`. A reply that arrives after the owner switched
@@ -408,29 +407,21 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   The header shows the thread title and, beneath it, "host • project".
 - Assistant bar (#12453, MB183c): bar 1, about 44 px high and the full
   window width, is filled with the selected assistant's colour and shows its
-  icon and name at the left and the switch at the right: a tab list
-  (`role="tablist"`, one `role="tab"` button per assistant, each with its
-  icon). A click, or Enter or Space on a focused tab, does what the old
-  dropdown did; arrows, Home and End move focus without switching. A tab
-  marks "answering" and "new reply" with a dot. At 820 px and below a tab
-  shows its icon only; its name stays for assistive tech, and the strip
-  scrolls inside itself when it is too long. A switch recolours bar 1, the
-  thread header's 3 px top line and the selected tab's underline in 200 ms,
+  icon, name and chevron centered at every width. Open the menu to see
+  all assistants. A checkmark indicates the current assistant. Use Up,
+  Down, Home or End to move focus, Enter or Space to choose, and Escape
+  to cancel. A dot indicates activity. The menu identifies answering
+  assistants and new replies. A switch recolours the bar and the
+  thread header's 3 px top line in 200 ms,
   with no transition under reduced motion. The look of an assistant comes
   from `"look": {"icon": ..., "color": "#rrggbb"}` on its `/api/assistants`
   entry when present: an icon of 1-2 letters or one emoji, set as text only,
   and a colour matching `^#[0-9a-fA-F]{6}$`. Anything else falls back to the
   default: the first letter of its name, upper case, and one of 8 palette
   colours picked by a hash of its id. Text and icons on the colour are black
-  or white, whichever has the higher WCAG contrast. Every glyph in bar 1 and
-  in a tab sits on an untinted colour: bar 1's icon has a ring in the ink,
-  a hovered tab a 1 px ring, a selected tab the card colour. The lowest
-  ratio is 4.58:1 (the bound of the black-or-white rule, reached by
-  `#73785f`); over the 8 palette colours it is 5.14:1 (`#1f7a72`). An
-  assistant that a thread names but `/api/assistants` does not list gets a
-  neutral bar 1: the default surface colour, a `?` icon and its id, with no
-  tab selected. Outside bar 1 the colour appears only as the 3 px line and
-  the selected tab's underline; no body text sits on it.
+  or white, whichever has the higher WCAG contrast. An unlisted assistant
+  gets a neutral bar showing a question mark and its id. The menu
+  remains available without a checkmark.
 - Reading layout (#12453): bar 2 is the thread header, one line (menu, back
   to the threads screen, title, then New chat and More). More
   holds the Artifacts entry (`/docs`), the state, mode, connection, build label,
@@ -827,7 +818,7 @@ Client side, the page keeps one thread element per assistant (hidden when
 not selected) and a `turnOwner` map from turn id to assistant id, set when
 the owner presses send. The stream URL, the reply bubble and every later
 write resolve through `turnOwner`, never through the assistant on screen. A
-reply for a hidden assistant goes into its hidden thread, its tab marks
+reply for a hidden assistant goes into its hidden thread, the menu marks
 that assistant "new reply", and the status line says where it landed.
 
 ## Inline visualization
@@ -903,7 +894,7 @@ header, and a saved turn's fold.
 `test_header_projects.py` checks project titles and home folders from a
 fixture registry (joined, unjoined, removed, missing, malformed, never
 written) and on `/api/projects` and `/api/threads`, and, under Node, the
-assistant tabs in bar 1, a switch to the last used thread, an
+assistant menu in bar 1, a switch to the last used thread, an
 untitled thread, an assistant with no thread, and the project labels
 (every registry project in the Projects view, threadless ones too, and no
 path line for `Unsorted`).
@@ -967,12 +958,12 @@ preview or `copy_text` holds tool content.
 
 `test_assistant_bar.py` checks, under Node, the default letter icon and
 palette colour per id, the `look` contract with a hostile icon and colour,
-the black-or-white ink rule against 13 colours, the tab semantics and the
+the black-or-white ink rule against 13 colours, the menu semantics and the
 neutral bar 1 for an assistant missing from the list; it composites each
-bar and tab state's background over 12 colours and checks every glyph at
+bar and menu item's background over 12 colours and checks every glyph at
 4.5:1. In headless Chrome at 2560, 1728, 1440, 820, 768, 390 and 320 px, with a
 stand-in `fetch` of five assistants and IBM Plex Sans inlined in the frame,
-it measures bar 1 and bar 2, the tabs, keyboard focus and a switch, the
+it measures bar 1 and bar 2, the menu, keyboard focus and a switch, the
 gutters, characters per line of an answer and a long owner message,
 a turn streamed, failed and closed early through the page's own stream
 path, a code block at full column, and the page width with a long URL,
@@ -1126,5 +1117,5 @@ the files are written only. No route serves it.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `test_stop_browser.py`: the Stop control in headless Chrome (live and mock), plus a Stop that reaches a finished turn (Node).
 - `test_turn_recovery_browser.py`: a reload while a live turn runs, and a reload over a turn never streamed, in headless Chrome.
-- `test_assistant_bar.py`: the assistant bar, tab switch, looks and full-width column (Node; Chrome parts skipped without Chrome).
+- `test_assistant_bar.py`: the assistant bar, dropdown, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
