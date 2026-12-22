@@ -1507,6 +1507,8 @@ fn worktree_7771_a_published_tree_with_no_pr_is_reclaimed() {
     assert!(v.is_reclaimable(), "{v:?}");
     let detached = agent_store_worktree(&fx, "published-7771-detached");
     detach(&detached);
+    // #13959: a detached tree must sit idle past the window first.
+    GitWorktreeFixture::age_git_dir(&detached, std::time::Duration::from_secs(48 * 3600));
     let v = classify_no_agent(
         &detached,
         Admission::Admitted,
@@ -1594,6 +1596,8 @@ fn worktree_7771_a_detached_unknown_state_does_not_blame_gh() {
     let path = agent_store_worktree(&fx, "detached-unpublished-7771");
     detach(&path);
     GitWorktreeFixture::commit_unpushed(&path);
+    // #13959: idle past the window, so the residue refusal is what is tested.
+    GitWorktreeFixture::age_git_dir(&path, std::time::Duration::from_secs(48 * 3600));
     let v = classify_no_agent(
         &path,
         Admission::Admitted,
