@@ -322,6 +322,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #threads-list h3 { font-family: var(--trusty-display); font-size: 13px; margin: var(--trusty-space-3) 0 var(--trusty-space-1); }
 #threads-list ul { list-style: none; margin: 0; padding-left: 0; }
 #threads-list ul ul { padding-left: var(--trusty-space-4); border-left: 1.5px solid var(--trusty-border); }
+.thread-line { display: flex; align-items: center; gap: 8px; }
+.thread-line .trow { flex: 1; min-width: 0; }
+.trow:focus-visible, .delete-thread:focus-visible { outline: 2px solid var(--trusty-accent); outline-offset: 2px; }
+.delete-thread { all: unset; cursor: pointer; flex: none; display: grid; place-items: center; width: 44px; height: 44px; color: var(--trusty-text-muted); border-radius: 50%; }
+.delete-thread:hover, .delete-thread:focus-visible { color: var(--trusty-danger); background: var(--trusty-danger-soft); }
+#delete-dialog { box-sizing: border-box; width: min(25rem, calc(100vw - 32px)); border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius-lg); background: var(--trusty-card-bg); color: var(--trusty-text-primary); padding: 22px; box-shadow: var(--trusty-shadow-lg); }
+#delete-dialog::backdrop { background: rgb(0 0 0 / 38%); }
+#delete-dialog h2 { margin: 0; font-size: 20px; }
+#delete-target { overflow-wrap: anywhere; font-weight: 600; }
+#delete-error, #delete-confirm { color: var(--trusty-danger); }
+#delete-confirm { border-color: currentColor; }
+.delete-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .trow { all: unset; cursor: pointer; display: block; padding: 6px 0; overflow-wrap: anywhere; }
 .trow .tname { color: var(--trusty-text-primary); }
 .trow .tsub { display: block; font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-muted); }
@@ -430,6 +442,16 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   </div>
   <div id="threads-list"></div>
 </section>
+<dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-target delete-description">
+  <h2 id="delete-title">Delete thread?</h2>
+  <p id="delete-target"></p>
+  <p id="delete-description">This removes the thread from your list. A local recovery copy remains. Branches, files and scheduled tasks are kept.</p>
+  <p id="delete-error" role="alert" hidden></p>
+  <div class="delete-actions">
+    <button type="button" class="btn" id="delete-cancel" autofocus>Cancel</button>
+    <button type="button" class="btn" id="delete-confirm">Delete thread</button>
+  </div>
+</dialog>
 <dialog id="project-dialog" aria-labelledby="project-title">
   <h2 id="project-title">Move this thread to a project</h2>
   <ul id="project-list" aria-label="Projects"></ul>
@@ -531,6 +553,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const restorable = (t, aid, tid) => !!t && t.id === tid && t.assistant === aid && Array.isArray(t.turns) &&
     !t.turns.some((x) => x && x.state === "open");
   let listRequest = 0;
+  // Ignore late reads of a thread removed in this window.
+  const removedThreads = new Set();
 
   function view(aid) {
     let v = views.get(aid);
@@ -1126,6 +1150,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     let t;
     try { t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(tid))); }
     catch (e) { say("request refresh failed: " + e.message, aid); return; }
+    if (removedThreads.has(threadURL(aid, tid))) return;
     const saved = snapshots.get(threadURL(aid, tid)); // #12453: the finished turn into the snapshot, never an older read
     if (t && t.id === tid && t.assistant === aid && Array.isArray(t.turns) && !(saved && saved.updated > t.updated)) {
       remember(threadURL(aid, tid), t);
@@ -1466,9 +1491,69 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     sub.textContent = [t.assistant, t.project, when(t.updated)].filter(Boolean).join(" \u00b7 ");
     b.append(name, ...(waitingOf(t) ? [waitBadge(waitingOf(t))] : []), sub); // #12453: nothing at 0
     b.onclick = () => openThread(t.assistant, t.id);
-    const li = document.createElement("li"); li.append(b);
+    const remove = el("button", "delete-thread");
+    remove.type = "button"; remove.title = "Delete thread";
+    remove.setAttribute("aria-label", "Delete " + threadName(t) + " · " + t.assistant);
+    remove.setAttribute("aria-haspopup", "dialog");
+    const icon = svgEl("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+      "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+    icon.append(svgEl("path", { d: "M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7" }));
+    remove.append(icon);
+    remove.onclick = () => {
+      deleteTarget = t;
+      $("delete-target").textContent = threadName(t) + " · " + t.assistant;
+      $("delete-error").hidden = true;
+      $("delete-dialog").showModal();
+    };
+    const row = el("div", "thread-line"); row.append(b, remove);
+    const li = document.createElement("li"); li.append(row);
     return li;
   }
+
+  let deleteTarget = null;
+  const deleteDialog = $("delete-dialog"), confirmDelete = $("delete-confirm");
+  deleteDialog.oncancel = (event) => { if (confirmDelete.disabled) event.preventDefault(); };
+  deleteDialog.onclose = () => { deleteTarget = null; };
+  $("delete-cancel").onclick = () => deleteDialog.close();
+  confirmDelete.onclick = async () => {
+    if (!deleteTarget || confirmDelete.disabled) return;
+    const { assistant: aid, id: tid } = deleteTarget;
+    confirmDelete.disabled = $("delete-cancel").disabled = true;
+    $("delete-error").hidden = true;
+    try {
+      const result = await api(aid, "/api/threads/" + encodeURIComponent(tid) + "/delete", {});
+      if (result.deleted !== tid) throw new Error("Deletion was not confirmed.");
+    } catch (error) {
+      $("delete-error").textContent = error.message.startsWith("409 ")
+        ? "Finish or stop the active reply before deleting this thread."
+        : "Couldn’t confirm deletion. Reopen the list to check before trying again.";
+      $("delete-error").hidden = false;
+      return;
+    } finally {
+      confirmDelete.disabled = $("delete-cancel").disabled = false;
+    }
+    deleteDialog.close();
+    ++listRequest;
+    removedThreads.add(threadURL(aid, tid));
+    const selected = snapshots.get("selected");
+    if (selected?.aid === aid && selected.tid === tid) snapshots.delete("selected");
+    snapshots.delete("/api/threads");
+    snapshots.delete("/api/threads?assistant=" + encodeURIComponent(aid));
+    remember(threadURL(aid, tid), undefined);
+    tv.items = tv.items.filter(t => t.assistant !== aid || t.id !== tid);
+    const v = views.get(aid);
+    if (v && v.threadId === tid) {
+      v.openRequest = (v.openRequest || 0) + 1;
+      v.opening = v.unconfirmed = false;
+      v.thread.replaceChildren(); v.threadInfo = v.threadId = null; v.bubbles.clear();
+      v.status = ""; v.unread = false;
+      if (aid === current) { refreshHeader(); paintStatus(); }
+      renderSelector();
+    }
+    paintThreads();
+    $("tab-" + tv.tab).focus();
+  };
+
   function paintThreads() {
     const list = $("threads-list"), items = tv.items;
     $("tab-projects").setAttribute("aria-selected", String(tv.tab === "projects"));
@@ -1628,6 +1713,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try { fresh = await getJson(url); } catch (e) { failed = e; }
     if (v.openRequest !== request) return;
     v.opening = false;
+    if (removedThreads.has(url)) { refreshHeader(); return; }
     const confirmed = !failed && fresh.id === tid && fresh.assistant === aid;
     if (confirmed) v.unconfirmed = false; // the composer frees before the thread draws, as a plain open leaves it
     if (failed && failed.status === 404) { // #12453: the thread is gone; its snapshot goes with it
@@ -1686,7 +1772,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     v.loaded = true;
     let items = [];
     const url = "/api/threads?assistant=" + encodeURIComponent(aid);
-    try { const d = await getJson(url); remember(url, d); items = Array.isArray(d.threads) ? d.threads : []; }
+    try {
+      const d = await getJson(url);
+      items = (Array.isArray(d.threads) ? d.threads : []).filter(t => !removedThreads.has(threadURL(aid, t.id)));
+      remember(url, { ...d, threads: items });
+    }
     catch (e) { items = []; }
     if (v.openRequest !== request || v.inflight || aid !== current) { if (!v.threadId) v.loaded = false; return; } // #12453
     const newest = items.find((t) => t.assistant === aid);
