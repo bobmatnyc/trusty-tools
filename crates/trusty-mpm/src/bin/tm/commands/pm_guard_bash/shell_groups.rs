@@ -37,6 +37,8 @@
 //! Test: `shell_groups::tests`, and the `#9127` rows in `main_checkout`'s
 //! suite.
 
+use super::body_reading::{self, Reading};
+use super::brace_bodies;
 use super::credential_print::{COMPOUND_OPENERS, KEYWORDS, is_identifier};
 use super::heredoc::HeredocBodies;
 use super::shell_lex::{self, QuoteScan, Scope};
@@ -206,7 +208,9 @@ fn steps_into(
     // #12429: split a copy whose data-body quotes are blanked, so an
     // apostrophe there cannot open a quote; each cut maps back by offset.
     let unquoted = heredocs.blank_frame_quotes(command);
-    for cut in split_shell_segments_raw(&unquoted) {
+    // #14108: a body with no separator before it is a brace group of its own.
+    let cuts = brace_bodies::split_bodies(&unquoted, split_shell_segments_raw(&unquoted));
+    for (n, cut) in cuts.iter().enumerate() {
         let at = cut.as_ptr() as usize - unquoted.as_ptr() as usize;
         let raw = &command[at..at + cut.len()];
         // #9146: a blank or comment-only segment (`false &&⏎cd <wt>` has one
@@ -229,6 +233,7 @@ fn steps_into(
             shell_body_end = Some(end);
         }
         let peeled = peel_segment(raw, &mut open, out, opaque)?;
+        let function = peeled.command.as_deref().is_some_and(cannot_place);
         if let Some(text) = peeled.command {
             let (wrapped, scope) = shell_lex::wrapped_command_scoped(&text);
             // #9127 critic r3: bash and zsh disagree on where `command eval`
@@ -259,9 +264,27 @@ fn steps_into(
             if peeled.coproc {
                 out.push(Step::Leave);
             }
+        } else if peeled.negated && body_reading::current() != Reading::Separators {
+            // #14108: `! {cd x}` is cut after its `{`; the `!` still applies.
+            out.push(Step::Not);
         }
         out.extend(std::iter::repeat_with(|| Step::Leave).take(peeled.leaves));
-        out.extend(sep_after(command, raw).map(Step::Then));
+        let sep = sep_after(command, raw);
+        out.extend(sep.map(Step::Then));
+        if body_reading::current() != Reading::Separators
+            && sep.is_none()
+            && cuts
+                .get(n + 1)
+                .is_some_and(|next| !next.trim_start().starts_with('}'))
+            && !text.ends_with('{')
+        {
+            // #14108: a function's body runs where the function is called.
+            if function {
+                return Err(Unbalanced);
+            }
+            // The body may not run, as a command behind `||` may not.
+            out.push(Step::Then(Sep::Or));
+        }
     }
     if shell_body_end.is_some() {
         out.push(Step::Leave);

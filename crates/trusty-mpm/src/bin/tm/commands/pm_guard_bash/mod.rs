@@ -49,6 +49,10 @@
 // sibling rules ask, replacing the per-guard lexing and redirect/program-text
 // splitting that disagreed with the shell four different ways.
 mod bash_tokens;
+// #14108: the rules that read a compound command's body, and how.
+pub(crate) mod body_reading;
+// #14108: bodies that start or end with no separator.
+mod brace_bodies;
 // #8261: heavy builds rewritten to run under `tm build-lease`.
 // #8969: build_lease_cwd carries the build's directory into the lease.
 pub(crate) mod build_lease_cwd;
@@ -317,7 +321,8 @@ fn unclassifiable_at(command: &str, depth: usize) -> Option<&'static str> {
     if let Some(reason) = continuation::joined(command).and_then(|j| unclassifiable_at(&j, depth)) {
         return Some(reason);
     }
-    for raw in split_shell_segments_raw(command) {
+    // #14108: a body behind `repeat 2 {`, `f() {` and the like is judged too.
+    for raw in brace_bodies::with_bodies(command, split_shell_segments_raw(command)) {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             continue;
@@ -359,7 +364,9 @@ fn unclassifiable_at(command: &str, depth: usize) -> Option<&'static str> {
 pub(crate) fn evaluate_bash_command(command: &str) -> Option<&'static str> {
     // #13887: the rule's text work counts on the deadline's text clock.
     let _text = crate::commands::pm_guard_text_clock::stretch();
-    evaluate_bash_command_inner(command, Walk::new(&std::cell::Cell::new(0)))
+    let judge = || evaluate_bash_command_inner(command, Walk::new(&std::cell::Cell::new(0)));
+    // #14108: refused as 2.0.0 reads it, or with its bodies read.
+    judge().or_else(|| body_reading::in_bodies(command, judge))
 }
 
 /// Depth-aware core of [`evaluate_bash_command`].
@@ -472,7 +479,8 @@ pub(crate) fn split_shell_segments(command: &str) -> Vec<String> {
 /// instead.
 /// Test: `wrappers_do_not_hide_the_inner_command_from_the_git_verb_rules`.
 fn expand_shell_segments(command: &str, depth: usize, out: &mut Vec<String>) {
-    for raw in split_shell_segments_raw(command) {
+    // #14108: each body's commands are additional segments, as a wrapper's are.
+    for raw in brace_bodies::with_bodies(command, split_shell_segments_raw(command)) {
         out.push(raw.to_string());
         if depth >= MAX_WRAPPER_DEPTH {
             continue;
@@ -583,7 +591,7 @@ fn classify_bash_segment(segment: &str, walk: Walk<'_>) -> Option<&'static str> 
     if let Some(program) = first_command_token(trimmed) {
         match program.as_str() {
             "patch" => return Some(SHELL_EDIT_REASON),
-            "sed" if !sed_awk::sed_is_readonly(trimmed) => return Some(SHELL_EDIT_REASON),
+            "sed" if sed_awk::sed_is_refused(trimmed) => return Some(SHELL_EDIT_REASON),
             "awk" | "gawk" | "nawk" | "mawk" if !sed_awk::awk_is_readonly(trimmed) => {
                 return Some(SHELL_EDIT_REASON);
             }

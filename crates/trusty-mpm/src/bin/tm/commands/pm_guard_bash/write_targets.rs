@@ -47,6 +47,7 @@ use super::write_verbs;
 use super::{
     MAX_SUBSTITUTION_DEPTH, scan_file_write_redirects, shell_lex, split_shell_segments_raw,
 };
+use super::{body_reading, brace_bodies};
 use crate::commands::hook_rewrite::{first_command_token, strip_wrapper_prefix};
 
 /// What about a write kept the guard from placing its target (#8730).
@@ -172,6 +173,14 @@ fn targets_at<T>(
     } else {
         split_shell_segments_raw(&outer)
     };
+    // #14108: a body behind `repeat 2 {`, `f() {` and the like is judged too.
+    let segments = brace_bodies::with_bodies(&outer, segments);
+    // #14108: a write a body reading cannot place refuses nothing, and hides
+    // no other write.
+    let keep = |found: Result<Vec<T>, UnplaceableWrite>| match found {
+        Err(_) if body_reading::reads_bodies() => Ok(Vec::new()),
+        found => found,
+    };
     for raw in segments {
         // #12419: bash removes a `\`-newline before it splits words.
         // #13057: join before trimming, so a segment that ends in `\`-newline
@@ -180,17 +189,20 @@ fn targets_at<T>(
         let joined = writes.then(|| continuation::joined(raw)).flatten();
         let joined = joined.as_deref().map(str::trim);
         let segment = joined.unwrap_or(raw.trim());
-        out.extend(per_segment(segment)?);
+        out.extend(keep(per_segment(segment))?);
         match shell_lex::wrapped_command(segment) {
             shell_lex::WrappedCommand::Inner(mut inner) => {
                 // An `env -S` string opens with more of `env`'s own options.
                 if writes && inner.trim_start().starts_with('-') {
                     inner.insert_str(0, "env ");
                 }
-                out.extend(targets_at(&inner, depth + 1, per_segment, writes, judged)?);
+                let found = targets_at(&inner, depth + 1, per_segment, writes, judged);
+                out.extend(keep(found)?);
             }
-            shell_lex::WrappedCommand::Unlexable => return Err(UNLEXABLE_WRAPPER),
-            shell_lex::WrappedCommand::None => {}
+            shell_lex::WrappedCommand::Unlexable if !body_reading::reads_bodies() => {
+                return Err(UNLEXABLE_WRAPPER);
+            }
+            shell_lex::WrappedCommand::Unlexable | shell_lex::WrappedCommand::None => {}
         }
     }
     for body in bodies {
@@ -199,7 +211,8 @@ fn targets_at<T>(
         if !judged.insert(body.clone()) {
             continue;
         }
-        out.extend(targets_at(&body, depth + 1, per_segment, writes, judged)?);
+        let found = targets_at(&body, depth + 1, per_segment, writes, judged);
+        out.extend(keep(found)?);
     }
     Ok(out)
 }

@@ -121,6 +121,7 @@ use super::{
     MAX_WRAPPER_DEPTH, PathEnv, resolve_target_path, shell_lex, split_shell_segments,
     split_shell_segments_raw,
 };
+use super::{body_reading, brace_bodies};
 use crate::commands::hook_rewrite::first_command_token;
 use crate::commands::program_word::resolve_program_word;
 
@@ -185,7 +186,9 @@ pub(crate) fn evaluate_destructive_delete_command(
     command: &str,
     cwd: &Path,
 ) -> Option<DeleteTarget> {
-    classify_destructive_delete_in(command, cwd, &PathEnv::from_process())
+    let judge = || classify_destructive_delete_in(command, cwd, &PathEnv::from_process());
+    // #14108: the worse of what 2.0.0 reads and what the bodies hold.
+    judge().max(body_reading::in_bodies(command, judge))
 }
 
 /// What a denied delete would destroy, least severe first (#8878).
@@ -558,7 +561,8 @@ fn classify_at_depth(
 /// Test: `denies_a_heredoc_nested_in_a_shell_run_body_or_wrapper_9155`.
 fn nested_commands(command: &str) -> Vec<String> {
     let mut found = shell_run_heredoc_bodies(command);
-    for raw in split_shell_segments_raw(command) {
+    // #14108: a wrapper in a brace body runs too.
+    for raw in brace_bodies::with_bodies(command, split_shell_segments_raw(command)) {
         if let shell_lex::WrappedCommand::Inner(inner) = shell_lex::wrapped_command(raw.trim()) {
             found.push(inner);
         }

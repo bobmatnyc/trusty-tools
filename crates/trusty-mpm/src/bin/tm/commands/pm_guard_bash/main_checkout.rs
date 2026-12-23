@@ -144,7 +144,8 @@ use trusty_mpm::daemon::services::delegation_records::DelegationRecordView;
 
 use super::shell_groups::{self, Step};
 use super::{
-    PathEnv, git_dash_c_override, operator_checkouts, resolve_target_path, unresolved_target,
+    PathEnv, body_reading, git_dash_c_override, operator_checkouts, resolve_target_path,
+    unresolved_target,
 };
 use crate::commands::hook_rewrite::first_command_token;
 use crate::commands::pm_guard::is_source_code_path;
@@ -205,7 +206,10 @@ pub(crate) fn evaluate_main_checkout_destructive_command(
 ) -> Option<String> {
     // #13887: the rule's text work counts on the deadline's text clock.
     let _text = crate::commands::pm_guard_text_clock::stretch();
-    evaluate_main_checkout_destructive_command_in(command, cwd, &PathEnv::from_process())
+    let judge =
+        || evaluate_main_checkout_destructive_command_in(command, cwd, &PathEnv::from_process());
+    // #14108: refused as 2.0.0 reads it, or with its bodies read.
+    judge().or_else(|| body_reading::in_bodies(command, judge))
 }
 
 /// [`evaluate_main_checkout_destructive_command`] against an explicit
@@ -360,7 +364,15 @@ pub(crate) fn evaluate_main_checkout_commit_command(
 ) -> Option<CommitVerdict> {
     // #13887: the rule's text work counts on the deadline's text clock.
     let _text = crate::commands::pm_guard_text_clock::stretch();
-    evaluate_main_checkout_commit_command_in(command, cwd, &PathEnv::from_process())
+    let judge = || evaluate_main_checkout_commit_command_in(command, cwd, &PathEnv::from_process());
+    // #14108: a refusal in either reading, 2.0.0's or the bodies', wins.
+    match judge() {
+        Some(CommitVerdict::Deny(reason)) => Some(CommitVerdict::Deny(reason)),
+        plain => match body_reading::in_bodies(command, judge) {
+            Some(CommitVerdict::Deny(reason)) => Some(CommitVerdict::Deny(reason)),
+            body => plain.or(body),
+        },
+    }
 }
 
 /// [`evaluate_main_checkout_commit_command`] against an explicit environment.
@@ -678,6 +690,22 @@ pub(crate) fn main_checkout_head_move(
 ) -> Option<Result<(String, PathBuf, PathBuf), String>> {
     // #13887: the rule's text work counts on the deadline's text clock.
     let _text = crate::commands::pm_guard_text_clock::stretch();
+    let judge = || head_move_as_read(command, cwd);
+    // #14108: a refusal in either reading, 2.0.0's or the bodies', wins.
+    match judge() {
+        Some(Err(reason)) => Some(Err(reason)),
+        plain => match body_reading::in_bodies(command, judge) {
+            Some(Err(reason)) => Some(Err(reason)),
+            body => plain.or(body),
+        },
+    }
+}
+
+/// [`main_checkout_head_move`] in the reading in force (#14108).
+fn head_move_as_read(
+    command: &str,
+    cwd: &Path,
+) -> Option<Result<(String, PathBuf, PathBuf), String>> {
     // #9127 critic r4 HIGH: an unplaced `eval "cd <wt>"` must not place it.
     if let Some(reason) = shell_groups::unplaced_git_verb_reason(command, starts_a_head_move) {
         return Some(Err(reason));
