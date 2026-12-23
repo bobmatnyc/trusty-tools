@@ -1067,7 +1067,7 @@ async fn upgrade_installer(
         std::ffi::OsStr::new(""),
         &mut Signer::default(),
         &fixture.place(dir, running),
-        fake_cargo_install(dir, cargo_version, &ran),
+        |_| fake_cargo_install(dir, cargo_version, &ran),
     )
     .await;
     (result, ran.get())

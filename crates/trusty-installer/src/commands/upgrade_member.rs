@@ -21,13 +21,16 @@ use crate::download::{self, version_guard, Outcome};
 /// Test: `tests::an_upgrade_never_replaces_a_newer_installer_at_tctl`,
 /// `tests::an_upgrade_that_cannot_prove_the_version_writes_nothing`,
 /// `tests::a_final_release_still_upgrades_its_own_candidate_at_tctl`.
-pub(super) async fn upgrade_one_in(
+pub(super) async fn upgrade_one_in<F>(
     c: &UpdateCandidate,
     path_env: &std::ffi::OsStr,
     signer: &mut Signer,
     place: &InstallPlace<'_>,
-    cargo_step: impl std::future::Future<Output = anyhow::Result<()>>,
-) -> anyhow::Result<UpgradeDetail> {
+    cargo_step: impl FnOnce(Option<String>) -> F,
+) -> anyhow::Result<UpgradeDetail>
+where
+    F: std::future::Future<Output = anyhow::Result<()>>,
+{
     let install_dir = place.install_dir;
     // #14085: the listing's version can come from another copy, so the floor is
     // read at the paths this upgrade writes to.
@@ -99,7 +102,7 @@ pub(super) async fn upgrade_one_in(
                 .map_err(|e| floor.explain(e))?;
             }
             let bin_path = place.cargo_bin_dir.join(&c.binary);
-            let applied = upgrade_via_cargo(c, &bin_path, cargo_step).await?;
+            let applied = upgrade_via_cargo(c, &bin_path, cargo_step(None)).await?;
             finish_member(c, applied, bin_path, path_env, signer).await
         }
     }

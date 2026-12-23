@@ -256,7 +256,7 @@ pub(super) async fn install_one_in(
         crates_io_api: crate::download::version_guard::CRATES_IO_API,
         running: self_pin.running(),
     };
-    let cargo_step = async {
+    let cargo_step = |_approved: Option<String>| async {
         // Verify cargo is available before attempting the fallback.
         which::which("cargo").map_err(|_| {
             anyhow::anyhow!(
@@ -286,12 +286,15 @@ pub(super) async fn install_one_in(
 /// installer, both branches are guarded by [`InstallerFloor`].
 /// Test: `install_self_tests::an_rc_installer_keeps_itself_over_an_older_stable_release`,
 /// `install_self_tests::a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`.
-pub(super) async fn install_one_with(
+pub(super) async fn install_one_with<F>(
     m: &StableMember,
     place: &InstallPlace<'_>,
     self_pin: &super::install_self::SelfPin,
-    cargo_step: impl std::future::Future<Output = anyhow::Result<()>>,
-) -> anyhow::Result<InstalledBinary> {
+    cargo_step: impl FnOnce(Option<String>) -> F,
+) -> anyhow::Result<InstalledBinary>
+where
+    F: std::future::Future<Output = anyhow::Result<()>>,
+{
     use crate::download::{self, version_guard as vg, Outcome};
     let install_dir = place.install_dir.to_owned();
 
@@ -396,7 +399,7 @@ pub(super) async fn install_one_with(
                 vg::guard_cargo_fallback(place.crates_io_api, &m.crate_name, least.as_ref())
                     .await
                     .map_err(explain)?;
-                cargo_step.await
+                cargo_step(None).await
             };
             // #3554: `cargo install` always lands in the cargo bin dir
             // (`$CARGO_HOME/bin`, falling back to `~/.cargo/bin`) — resolve

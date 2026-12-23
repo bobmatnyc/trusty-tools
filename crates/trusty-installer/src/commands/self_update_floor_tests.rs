@@ -28,7 +28,7 @@ async fn self_update(
     cargo_version: &str,
 ) -> (Updated, bool) {
     let ran = Cell::new(false);
-    let step = fake_cargo_install(dir, cargo_version, &ran);
+    let step = |_| fake_cargo_install(dir, cargo_version, &ran);
     let got = update_in(&fixture.place(dir, running), true, Some(step)).await;
     (got, ran.get())
 }

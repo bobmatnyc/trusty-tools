@@ -163,10 +163,12 @@ pub fn run(json: bool) -> i32 {
     let place =
         InstallPlace::production(&install_dir, cargo_dir.as_deref().unwrap_or(&install_dir));
     // `None` when no Rust toolchain is on PATH.
-    let cargo_step = which::which("cargo").is_ok().then(|| async {
-        trusty_common::update::perform_upgrade("trusty-installer").await?;
-        trusty_common::update::verify_installed_binary("trusty-installer").await
-    });
+    let cargo_step = which::which("cargo")
+        .is_ok()
+        .then_some(|_approved: Option<String>| async {
+            trusty_common::update::perform_upgrade("trusty-installer").await?;
+            trusty_common::update::verify_installed_binary("trusty-installer").await
+        });
     match crate::commands::runtime::block_on(update_in(&place, json, cargo_step)) {
         // #10607: the record must name the build just placed, or the next
         // `stack health` reads this update as drift.
@@ -200,11 +202,14 @@ enum Updated {
 /// no cargo is on PATH. Neither may go below the [`InstallerFloor`], and an
 /// unreadable installed build fails before any request. Narrates every outcome.
 /// Test: `self_update_floor_tests.rs`.
-async fn update_in(
+async fn update_in<F>(
     place: &InstallPlace<'_>,
     json: bool,
-    cargo_step: Option<impl std::future::Future<Output = anyhow::Result<()>>>,
-) -> Updated {
+    cargo_step: Option<impl FnOnce(Option<String>) -> F>,
+) -> Updated
+where
+    F: std::future::Future<Output = anyhow::Result<()>>,
+{
     let narr = narrator(json);
     // #14085: read what is installed and running before anything is fetched.
     let floor = match InstallerFloor::read(place).await {
@@ -557,12 +562,15 @@ pub fn cargo_updated_message(cargo_dir: Option<&Path>, original_dir: &Path) -> S
 ///
 /// Test: `tests::no_cargo_hint_contains_install_cmd`,
 /// `floor_tests::a_self_update_that_cannot_prove_the_version_writes_nothing`.
-async fn run_cargo_fallback(
+async fn run_cargo_fallback<F>(
     place: &InstallPlace<'_>,
     floor: &InstallerFloor,
     json: bool,
-    cargo_step: Option<impl std::future::Future<Output = anyhow::Result<()>>>,
-) -> Updated {
+    cargo_step: Option<impl FnOnce(Option<String>) -> F>,
+) -> Updated
+where
+    F: std::future::Future<Output = anyhow::Result<()>>,
+{
     // #14085: `cargo install` places crates.io's newest — same floor.
     let guarded =
         guard_cargo_fallback(place.crates_io_api, INSTALLER_BINARY, Some(&floor.build)).await;
@@ -575,7 +583,7 @@ async fn run_cargo_fallback(
         return Updated::Failed;
     };
     let _ = narr.info("cargo found; running `cargo install trusty-installer --locked`");
-    match cargo_step.await {
+    match cargo_step(None).await {
         Ok(()) => {
             let msg = cargo_updated_message(Some(place.cargo_bin_dir), place.install_dir);
             let _ = narr.info(&msg);

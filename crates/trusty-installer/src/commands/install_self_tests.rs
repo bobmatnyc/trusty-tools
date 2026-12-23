@@ -478,7 +478,7 @@ async fn unreachable_sources_run_no_cargo_install_over_the_floor() {
             &installer_member(),
             &fixture.place(dir.path(), RC),
             &SelfPin::new(RC, None),
-            fake_cargo_install(dir.path(), STABLE, &ran),
+            |_| fake_cargo_install(dir.path(), STABLE, &ran),
         )
         .await;
         assert!(!ran.get(), "at_tctl={at_tctl}: cargo install ran");
@@ -511,7 +511,7 @@ async fn the_cargo_fallback_obeys_the_floor_at_tctl() {
             &installer_member(),
             &fixture.place(dir.path(), RC),
             &SelfPin::new(RC, None),
-            fake_cargo_install(dir.path(), newest, &ran),
+            |_| fake_cargo_install(dir.path(), newest, &ran),
         )
         .await;
         assert_eq!(ran.get(), want_ran, "crates.io {newest}: cargo step ran?");

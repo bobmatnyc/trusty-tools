@@ -722,7 +722,7 @@ async fn upgrade_one(
     let cargo_bin_dir =
         trusty_common::bin_resolve::canonical_bin_dir().unwrap_or_else(|| install_dir.clone());
     let place = InstallPlace::production(&install_dir, &cargo_bin_dir);
-    let cargo_step = async {
+    let cargo_step = |_approved: Option<String>| async {
         // Verify cargo is available before attempting the fallback.
         which::which("cargo").map_err(|_| {
             anyhow::anyhow!(
