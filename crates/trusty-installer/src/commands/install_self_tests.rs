@@ -2,12 +2,13 @@
 
 use std::path::PathBuf;
 
-use super::super::install_member::{install_one_in, MemberPlace};
+use super::super::install_member::{install_one_in, install_one_with, MemberPlace};
 use super::*;
 use crate::commands::stable_set::{stable_set, StableMember};
 use crate::download::pinned::{EndpointSource, Endpoints};
 use crate::download::test_fixture::{
-    dir_snapshot, installer_release_routes, serve_fixture, write_fake_binary, Routes,
+    dir_snapshot, fake_cargo_install, installer_release_routes, place_installer, serve_fixture,
+    write_fake_binary, InstallerFixture, Routes,
 };
 
 /// The rc install.sh placed in the #14016 report.
@@ -450,4 +451,69 @@ async fn a_newer_tctl_that_is_not_the_running_installer_is_refused() {
         ),
         "{e:#}"
     );
+}
+
+/// Why: #14085 Fail-Open Check — with GitHub unreachable the run fell through
+/// to `cargo install --force`, and a failed crates.io lookup did not stop it.
+/// What: both sources answer 500, with the rc only at `tctl` and with an empty
+/// destination; the cargo step never runs, nothing is written, and the error
+/// is `UnknownTarget`.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn unreachable_sources_run_no_cargo_install_over_the_floor() {
+    let fixture = InstallerFixture::serve(None, None).await;
+    for at_tctl in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        if at_tctl {
+            place_installer(dir.path(), &["tctl"], RC);
+        }
+        let before = dir_snapshot(&[dir.path()]);
+        let ran = std::cell::Cell::new(false);
+        let result = install_one_with(
+            &installer_member(),
+            &fixture.place(dir.path(), RC),
+            &SelfPin::new(RC, None),
+            fake_cargo_install(dir.path(), STABLE, &ran),
+        )
+        .await;
+        assert!(!ran.get(), "at_tctl={at_tctl}: cargo install ran");
+        assert_eq!(dir_snapshot(&[dir.path()]), before);
+        let e = result.err().expect("an unknown target must be an error");
+        assert!(
+            matches!(
+                e.downcast_ref::<DowngradeRefusal>(),
+                Some(DowngradeRefusal::UnknownTarget { .. })
+            ),
+            "{e:#}"
+        );
+    }
+}
+
+/// Why: #14085 — the cargo fallback places crates.io's newest, which must obey
+/// the same floor as a GitHub release.
+/// What: with GitHub unreachable, crates.io's older 0.18.0 leaves the rc at
+/// `tctl` kept and never runs the cargo step; crates.io's 2.0.0 runs it.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_cargo_fallback_obeys_the_floor_at_tctl() {
+    for (newest, want_ran, want) in [(STABLE, false, RC), ("2.0.0", true, "2.0.0")] {
+        let fixture = InstallerFixture::serve(None, Some(newest)).await;
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &["tctl"], RC);
+        let ran = std::cell::Cell::new(false);
+        let result = install_one_with(
+            &installer_member(),
+            &fixture.place(dir.path(), RC),
+            &SelfPin::new(RC, None),
+            fake_cargo_install(dir.path(), newest, &ran),
+        )
+        .await;
+        assert_eq!(ran.get(), want_ran, "crates.io {newest}: cargo step ran?");
+        let got = result.unwrap_or_else(|e| panic!("crates.io {newest}: {e:#}"));
+        assert_eq!(got.version, want);
+        let tctl = std::fs::read_to_string(dir.path().join("tctl")).unwrap();
+        assert!(tctl.contains(want), "crates.io {newest}: {tctl:?}");
+    }
 }

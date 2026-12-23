@@ -954,3 +954,8 @@ mod tests {
         // If None (no home dir), there is nothing to assert.
     }
 }
+
+// #14085: self-update never places a build older than the installer's floor.
+#[cfg(all(test, unix))]
+#[path = "self_update_floor_tests.rs"]
+mod floor_tests;

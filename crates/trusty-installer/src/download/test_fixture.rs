@@ -186,3 +186,75 @@ pub(crate) fn dir_snapshot(
         })
         .collect()
 }
+
+/// A loopback GitHub and crates.io for trusty-installer (#14085).
+///
+/// Why: install, upgrade and self-update must be driven end to end with no
+/// request leaving the host, including with either source unreachable.
+/// What: [`InstallerFixture::serve`] publishes `release` with a valid archive
+/// and `crates_io` as crates.io's newest version; `None` answers 500.
+pub(crate) struct InstallerFixture {
+    releases_url: String,
+    download_base: String,
+    crates_io_api: String,
+}
+
+impl InstallerFixture {
+    /// Serve the given versions until the test's runtime ends.
+    pub(crate) async fn serve(release: Option<&str>, crates_io: Option<&str>) -> Self {
+        let unreachable = || (500, b"unreachable".to_vec());
+        let mut routes = release.map_or_else(
+            || Routes::from([("/releases".to_owned(), unreachable())]),
+            installer_release_routes,
+        );
+        let newest = crates_io.map_or_else(unreachable, |v| {
+            let body = format!(r#"{{"crate":{{"max_stable_version":"{v}"}}}}"#);
+            (200, body.into_bytes())
+        });
+        routes.insert("/crates/trusty-installer".to_owned(), newest);
+        let base = serve_fixture(routes).await;
+        Self {
+            releases_url: format!("{base}/releases"),
+            download_base: format!("{base}/dl"),
+            crates_io_api: format!("{base}/crates"),
+        }
+    }
+
+    /// A run of the `running` installer writing to `dir`.
+    pub(crate) fn place<'a>(
+        &'a self,
+        dir: &'a std::path::Path,
+        running: &'a str,
+    ) -> super::installer_floor::InstallPlace<'a> {
+        super::installer_floor::InstallPlace {
+            install_dir: dir,
+            cargo_bin_dir: dir,
+            endpoints: super::release::EndpointSource::Fixed(super::release::Endpoints {
+                releases_url: &self.releases_url,
+                download_base: &self.download_base,
+            }),
+            crates_io_api: &self.crates_io_api,
+            running,
+        }
+    }
+}
+
+/// Place a stand-in installer build of `version` at each of `names` in `dir`.
+#[cfg(unix)]
+pub(crate) fn place_installer(dir: &std::path::Path, names: &[&str], version: &str) {
+    for name in names {
+        write_fake_binary(dir, name, &format!("echo 'trusty-installer {version}'"));
+    }
+}
+
+/// A `cargo install trusty-installer` that writes both names and sets `ran`.
+#[cfg(unix)]
+pub(crate) async fn fake_cargo_install(
+    dir: &std::path::Path,
+    version: &str,
+    ran: &std::cell::Cell<bool>,
+) -> anyhow::Result<()> {
+    ran.set(true);
+    place_installer(dir, &["trusty-installer", "tctl"], version);
+    Ok(())
+}
