@@ -13,6 +13,7 @@
 //!   [`AskReply`], [`PROTOCOL_VERSION`], [`FilesSession`], [`socket_path_in`]);
 //! - `ask` and `ask_route`, the #11748 ask client and
 //!   `POST /api/console/assistants/{id}/ask`, with the guards on every route;
+//!   `ask_progress`, its opt-in live step stream (#14098);
 //! - `turns`, the tolerant tail read of `<home>/stores/ask-turns.jsonl`;
 //! - `scheduled`, the finished plan turns in `<home>/stores/threads/` (#13112);
 //! - `handoffs`, the tolerant fold of `<home>/stores/handoffs.jsonl` (#12453);
@@ -27,6 +28,8 @@
 //! (the routes through the real router).
 
 pub mod ask;
+// #14098: the opt-in live step stream of the ask route.
+pub mod ask_progress;
 pub mod ask_route;
 // #14063: the configuration routes the native app calls, run through `ta settings`.
 pub mod config_routes;
@@ -50,6 +53,8 @@ pub mod turns;
 // #13133: the same-origin guard and the plan-write owner guard.
 pub(crate) mod write_guard;
 
+#[cfg(all(test, unix))]
+mod ask_progress_tests;
 #[cfg(test)]
 mod ask_tests;
 #[cfg(all(test, unix))]
@@ -334,6 +339,13 @@ pub struct AskRequest {
     /// `ask_tests::an_owner_request_is_sent_at_protocol_5`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_channel: Option<bool>,
+    /// #14098: `Some(true)` only when the caller sent `X-TA-Progress: 1`;
+    /// the daemon then sends its step lines before the reply line. `None`
+    /// is omitted from the wire, so every other ask keeps its bytes.
+    /// Test: `tests::the_wire_shapes_are_pinned`,
+    /// `ask_progress_tests::the_stream_passes_steps_then_one_final_line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<bool>,
 }
 
 /// The daemon's one reply on a connection.

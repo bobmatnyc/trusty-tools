@@ -219,7 +219,9 @@ fn the_wire_structs_match_the_source() {
             // console sends it, with `chat`, only for the verified owner.
             "owner_channel: Option<bool>",
             // #12945: display only; the console checks it before forwarding.
-            "client_surface: Option<ClientSurface>"
+            "client_surface: Option<ClientSurface>",
+            // #14098: the step lines, asked only with `X-TA-Progress: 1`.
+            "progress: Option<bool>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
@@ -407,6 +409,7 @@ fn the_wire_shapes_are_pinned() {
         client_surface: None,
         origin: None,
         owner_channel: None,
+        progress: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -507,6 +510,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         client_surface: None,
         origin: None,
         owner_channel: None,
+        progress: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
@@ -540,6 +544,7 @@ fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
         client_surface: None,
         origin: None,
         owner_channel: None,
+        progress: None,
     };
     let wire = json!({"protocol": 4, "question": "q", "files_session": "thr_0123456789abcdef"});
     assert_eq!(serde_json::to_value(&req).expect("ser"), wire);
