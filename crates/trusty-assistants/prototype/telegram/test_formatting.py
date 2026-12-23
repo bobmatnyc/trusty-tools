@@ -46,3 +46,24 @@ class ReplyFormatting(unittest.TestCase):
         self.assertNotIn("parse_mode", sent)
         Channel.send(channel, "**unchanged**")
         self.assertEqual(channel.bot.call.call_args.kwargs["text"], "**unchanged**")
+
+
+class FollowUpText(unittest.TestCase):
+    def test_form_without_intro(self):
+        from reply_text import visible_reply
+
+        form = '```ta-request\n{"id":"x","question":"Which station?","fields":[{"kind":"text","label":"private field"}]}\n```'
+        self.assertEqual("Which station?", visible_reply(form))
+        for text in (
+            "Which station?\n" + form,
+            "Which station?\n```ta-request\nprivate field",
+        ):
+            self.assertEqual("Which station?", visible_reply(text))
+        self.assertNotIn("private field", visible_reply(form.replace("text", "bool")))
+
+    def test_long_unbroken_text(self):
+        from reply_text import parts
+
+        text = "🚂" * 8100
+        self.assertEqual(text, "".join(parts(text)))
+        self.assertTrue(all(len(chunk) <= 3800 for chunk in parts(text)))

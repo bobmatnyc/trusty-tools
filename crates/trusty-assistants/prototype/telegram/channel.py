@@ -8,6 +8,7 @@ import sqlite3
 import time
 
 import voice
+from reply_text import parts, visible_reply
 from setup_bot import verify_bot
 
 
@@ -133,14 +134,11 @@ class Channel:
     def converse(self, text, tid, spoken=False):
         thread, answer = self.chat.ask(text, tid)
         self.db.execute("UPDATE binding SET thread=? WHERE bot=?", (thread, self.id))
-        if (
-            len(answer) > 3800
-            or "Pending action " in answer
-            or "```ta-request" in answer
-        ):
-            self.send("Open TA to review the full response.", tid=thread)
+        visible = visible_reply(answer)
+        for part in parts(visible):
+            self.send(part, tid=thread, formatted=True)
+        if visible != answer.strip() or len(answer) > 3800:
             return
-        self.send(answer or "Open TA to see the result.", tid=thread, formatted=True)
         if spoken and answer:
             try:
                 self.bot.speak(self.owner, answer)

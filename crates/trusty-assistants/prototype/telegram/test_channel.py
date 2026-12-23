@@ -221,6 +221,49 @@ class Telegram(RequestCase):
         self.assertEqual(first, self.c.state()[0])
         self.assertEqual("follow up", self.thread(first)["turns"][-1]["text"])
 
+    def test_followup_as_normal_text(self):
+        self.say(
+            "Which station are you leaving from?\n\n```ta-request\n"
+            '{"id":"station","question":"Departure?", "fields":'
+            '[{"name":"station","label":"Departure","kind":"text","required":true}]}\n'
+            "```\n\nthread-name: Travel"
+        )
+        self.c.handle(message(1, text="Next train?"))
+        first = self.c.state()[0]
+        self.assertEqual(
+            "Which station are you leaving from?", self.bot.messages[0]["text"]
+        )
+        self.assertNotIn("callback_data", str(self.bot.messages))
+        self.say("Here are the departures.")
+        self.c.handle(message(2, text="Tarrytown"))
+        self.assertEqual(first, self.c.state()[0])
+        self.assertEqual("Tarrytown", self.thread(first)["turns"][-1]["text"])
+        self.assertEqual("Here are the departures.", self.bot.messages[-1]["text"])
+
+    def test_long_answer_and_reply(self):
+        paragraphs = ["word " * 550 + "end", "second " * 425 + "end", "third"]
+        self.say("\n\n".join(paragraphs))
+        self.c.handle(message(1, text="details"))
+        self.assertEqual(
+            "\n\n".join(paragraphs), "\n\n".join(m["text"] for m in self.bot.messages)
+        )
+        self.assertEqual(2, len(self.bot.messages))
+        self.assertTrue(all(m["protect_content"] for m in self.bot.messages))
+        self.assertEqual(
+            2, self.c.db.execute("SELECT count(*) FROM replies").fetchone()[0]
+        )
+
+    def test_never_split_private_action(self):
+        with patch.object(
+            self.chat,
+            "ask",
+            return_value=("test", "x" * 4000 + "Pending action hidden"),
+        ):
+            self.c.handle(message(1, text="details"))
+        self.assertEqual(1, len(self.bot.messages))
+        self.assertNotIn("hidden", self.bot.messages[0]["text"])
+        self.assertIn("pending action", self.bot.messages[0]["text"])
+
     def test_no_parallel_decisions(self):
         self.assertFalse(hasattr(self.c, "check"))
         self.assertFalse(hasattr(self.chat, "waiting"))
