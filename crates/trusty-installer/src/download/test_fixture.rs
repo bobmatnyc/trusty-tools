@@ -258,3 +258,22 @@ pub(crate) async fn fake_cargo_install(
     place_installer(dir, &["trusty-installer", "tctl"], version);
     Ok(())
 }
+
+/// A `cargo install trusty-installer` whose index can only serve `available`.
+///
+/// Why: #14085 — a mirror or an offline index can lag the crates.io API the
+/// guard reads, and cargo resolves a second time.
+/// What: with no approved version it places `available`, as an unpinned cargo
+/// does; with one, it places that version or fails having written nothing.
+#[cfg(unix)]
+pub(crate) async fn lagging_cargo_install(
+    dir: &std::path::Path,
+    approved: Option<String>,
+    available: &str,
+) -> anyhow::Result<()> {
+    if let Some(want) = approved.filter(|want| want != available) {
+        anyhow::bail!("could not find `trusty-installer` with version `={want}`");
+    }
+    place_installer(dir, &["trusty-installer", "tctl"], available);
+    Ok(())
+}

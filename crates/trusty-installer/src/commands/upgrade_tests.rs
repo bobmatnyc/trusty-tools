@@ -15,7 +15,9 @@ use super::*;
 use crate::commands::deployment_record::DeploymentAudit;
 #[cfg(unix)]
 use crate::download::{
-    test_fixture::{dir_snapshot, fake_cargo_install, place_installer, InstallerFixture},
+    test_fixture::{
+        dir_snapshot, fake_cargo_install, lagging_cargo_install, place_installer, InstallerFixture,
+    },
     version_guard::DowngradeRefusal,
 };
 
@@ -1201,5 +1203,69 @@ async fn a_final_release_still_upgrades_its_own_candidate_at_tctl() {
             let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
             assert!(text.contains("installer 2.0.0'"), "{name}: {text:?}");
         }
+    }
+}
+
+/// Why: #14085 — the guard approved crates.io's 2.0.0 and dropped it, so cargo
+/// resolved again; and with no listed version any build cargo placed passed.
+/// What: with GitHub unreachable the cargo step receives exactly 2.0.0; a step
+/// that places 1.9.0 instead fails the upgrade.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_upgrade_by_cargo_places_only_the_approved_version() {
+    let fixture = InstallerFixture::serve(None, Some("2.0.0")).await;
+    for (landed, want_ok) in [("2.0.0", true), ("1.9.0", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &["tctl"], "2.0.0-rc.3");
+        let pin = std::cell::RefCell::new(None);
+        let result = upgrade_one_in(
+            &installer_candidate(None, "2.0.0"),
+            std::ffi::OsStr::new(""),
+            &mut Signer::default(),
+            &fixture.place(dir.path(), "2.0.0-rc.3"),
+            |approved| {
+                *pin.borrow_mut() = approved;
+                lagging_cargo_install(dir.path(), None, landed)
+            },
+        )
+        .await;
+        assert_eq!(pin.borrow().as_deref(), Some("2.0.0"), "the approved pin");
+        assert_eq!(result.is_ok(), want_ok, "{landed}: {:?}", result.err());
+    }
+}
+
+/// Why: #14085 — the floor must only remove an older release from the listing.
+/// With the rc only at `tctl`, `trusty-installer` reads as absent and its final
+/// release is offered; reading the rc instead hid it.
+/// What: with crates.io at 2.0.0 and 2.0.0-rc.3 running, the installer is
+/// offered as an install when the rc is only at `tctl`, and is not listed when
+/// the probe reads the rc at `trusty-installer`.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_final_release_is_offered_when_the_rc_is_only_at_tctl() {
+    let fixture = InstallerFixture::serve(None, None).await;
+    let members: Vec<_> = crate::commands::stable_set::stable_set()
+        .into_iter()
+        .filter(|m| m.crate_name == "trusty-installer")
+        .collect();
+    let rc = "2.0.0-rc.3";
+    let offer = installer_candidate(None, "2.0.0");
+    for (name, probed, want) in [
+        ("tctl", None, vec![offer]),
+        ("trusty-installer", Some(rc.to_owned()), vec![]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &[name], rc);
+        let out = crate::commands::update_engine::check_candidates_in(
+            &members,
+            &fixture.place(dir.path(), rc),
+            |_| probed.clone(),
+            |_| async { Ok(Some("2.0.0".to_owned())) },
+        )
+        .await;
+        assert_eq!(out.candidates, want, "the rc is at {name}");
+        assert!(out.failures.is_empty(), "{:?}", out.failures);
     }
 }

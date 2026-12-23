@@ -10,7 +10,7 @@ use std::cell::Cell;
 
 use super::*;
 use crate::download::test_fixture::{
-    dir_snapshot, fake_cargo_install, place_installer, InstallerFixture,
+    dir_snapshot, fake_cargo_install, lagging_cargo_install, place_installer, InstallerFixture,
 };
 
 /// The running release candidate of the report.
@@ -99,5 +99,28 @@ async fn a_self_update_still_places_a_release_at_or_above_the_floor() {
             let tctl = std::fs::read_to_string(dir.path().join("tctl")).unwrap();
             assert!(tctl.contains("installer 2.0.0'"), "{running}: {tctl:?}");
         }
+    }
+}
+
+/// Why: #14085 — the guard approved crates.io's 2.0.0 and dropped it, so cargo
+/// resolved again; and whatever cargo placed was reported as an update.
+/// What: with GitHub unreachable the cargo step receives exactly 2.0.0; a step
+/// that places 1.9.0 instead is a failed update.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_self_update_by_cargo_places_only_the_approved_version() {
+    let fixture = InstallerFixture::serve(None, Some("2.0.0")).await;
+    for (landed, want_failed) in [("2.0.0", false), ("1.9.0", true)] {
+        let dir = tempfile::tempdir().unwrap();
+        place_installer(dir.path(), &["trusty-installer", "tctl"], "2.0.0-rc.3");
+        let pin = std::cell::RefCell::new(None);
+        let step = |approved| {
+            *pin.borrow_mut() = approved;
+            lagging_cargo_install(dir.path(), None, landed)
+        };
+        let place = fixture.place(dir.path(), "2.0.0-rc.3");
+        let got = update_in(&place, true, Some(step)).await;
+        assert_eq!(pin.borrow().as_deref(), Some("2.0.0"), "the approved pin");
+        assert_eq!(got == Updated::Failed, want_failed, "{landed}: {got:?}");
     }
 }

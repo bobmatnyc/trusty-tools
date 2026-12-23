@@ -2,15 +2,14 @@
 
 use std::path::PathBuf;
 
-use super::super::install_member::{
-    install_one_in, install_one_with, is_integrity_failure, MemberPlace,
-};
+use super::super::install_member::{install_one_with, is_integrity_failure};
 use super::*;
 use crate::commands::stable_set::{stable_set, StableMember};
+use crate::download::installer_floor::InstallPlace;
 use crate::download::pinned::{EndpointSource, Endpoints};
 use crate::download::test_fixture::{
-    dir_snapshot, fake_cargo_install, installer_release_routes, place_installer, serve_fixture,
-    write_fake_binary, InstallerFixture, Routes,
+    dir_snapshot, fake_cargo_install, installer_release_routes, lagging_cargo_install,
+    place_installer, serve_fixture, write_fake_binary, InstallerFixture, Routes,
 };
 
 /// The rc install.sh placed in the #14016 report.
@@ -39,7 +38,32 @@ async fn release_list_with_older_stable() -> String {
     serve_fixture(routes).await
 }
 
-/// Run `install_one_in` for the installer over a fake build printing `version`,
+/// Install the installer as the `self_pin` build from the loopback at `base`.
+///
+/// Why: #14085 — no test may reach crates.io or run cargo, so both are stood in
+/// for: the fixture answers 404 for the crate, and the cargo step fails.
+async fn install_from(
+    base: &str,
+    install_dir: &std::path::Path,
+    cargo_bin_dir: &std::path::Path,
+    self_pin: &SelfPin,
+) -> anyhow::Result<InstalledBinary> {
+    let (releases_url, download_base) = (format!("{base}/releases"), format!("{base}/dl"));
+    let place = InstallPlace {
+        install_dir,
+        cargo_bin_dir,
+        endpoints: EndpointSource::Fixed(Endpoints {
+            releases_url: &releases_url,
+            download_base: &download_base,
+        }),
+        crates_io_api: &format!("{base}/crates"),
+        running: self_pin.running(),
+    };
+    let no_cargo = |_| async { anyhow::bail!("this test must not reach cargo") };
+    install_one_with(&installer_member(), &place, self_pin, no_cargo).await
+}
+
+/// Run `install_from` over a fake build printing `version`,
 /// and assert the installed file was not replaced.
 async fn install_over(
     base: &str,
@@ -49,16 +73,7 @@ async fn install_over(
     let dir = tempfile::tempdir().unwrap();
     let body = format!("echo 'trusty-installer {version}'");
     let path = write_fake_binary(dir.path(), "trusty-installer", &body);
-    let (releases_url, download_base) = (format!("{base}/releases"), format!("{base}/dl"));
-    let place = MemberPlace {
-        install_dir: dir.path(),
-        cargo_bin_path: &path,
-        endpoints: EndpointSource::Fixed(Endpoints {
-            releases_url: &releases_url,
-            download_base: &download_base,
-        }),
-    };
-    let result = install_one_in(&installer_member(), &place, self_pin).await;
+    let result = install_from(base, dir.path(), dir.path(), self_pin).await;
     let after = std::fs::read_to_string(&path).unwrap();
     assert!(
         after.contains(&body),
@@ -79,7 +94,7 @@ fn assert_kept(result: anyhow::Result<InstalledBinary>, version: &str) {
 /// then its bulk install resolved trusty-installer to stable 0.18.0, the
 /// no-downgrade guard refused it, and the run exited 2.
 /// What: the destination holds the running rc and the release list's newest
-/// stable is older; `install_one_in` returns the kept rc, not the refusal,
+/// stable is older; `install_one_with` returns the kept rc, not the refusal,
 /// and leaves the file as it was.
 /// Test: This is the test.
 #[cfg(unix)]
@@ -286,17 +301,7 @@ impl Dest {
 
     /// Install the installer from the fixture at `base` as the `running` build.
     async fn install(&self, base: &str, running: &str) -> anyhow::Result<InstalledBinary> {
-        let (releases_url, download_base) = (format!("{base}/releases"), format!("{base}/dl"));
-        let cargo_bin_path = self.cargo.join(SELF_CRATE);
-        let place = MemberPlace {
-            install_dir: &self.bin,
-            cargo_bin_path: &cargo_bin_path,
-            endpoints: EndpointSource::Fixed(Endpoints {
-                releases_url: &releases_url,
-                download_base: &download_base,
-            }),
-        };
-        install_one_in(&installer_member(), &place, &SelfPin::new(running, None)).await
+        install_from(base, &self.bin, &self.cargo, &SelfPin::new(running, None)).await
     }
 }
 
@@ -520,4 +525,78 @@ async fn the_cargo_fallback_obeys_the_floor_at_tctl() {
         let tctl = std::fs::read_to_string(dir.path().join("tctl")).unwrap();
         assert!(tctl.contains(want), "crates.io {newest}: {tctl:?}");
     }
+}
+
+/// Install over the rc at both names from crates.io's 2.0.0, through `step`.
+#[cfg(unix)]
+async fn install_by_cargo<F>(
+    dir: &std::path::Path,
+    step: impl FnOnce(Option<String>) -> F,
+) -> anyhow::Result<InstalledBinary>
+where
+    F: std::future::Future<Output = anyhow::Result<()>>,
+{
+    let fixture = InstallerFixture::serve(None, Some("2.0.0")).await;
+    place_installer(dir, &["trusty-installer", "tctl"], "2.0.0-rc.3");
+    let place = fixture.place(dir, "2.0.0-rc.3");
+    let pin = SelfPin::new("2.0.0-rc.3", None);
+    install_one_with(&installer_member(), &place, &pin, step).await
+}
+
+/// Why: #14085 — the guard approved crates.io's 2.0.0 and dropped it, so cargo
+/// resolved again and could place an older version.
+/// What: with GitHub unreachable the cargo step receives exactly 2.0.0.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_approved_version_reaches_the_cargo_step_of_an_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let got = std::cell::RefCell::new(None);
+    let result = install_by_cargo(dir.path(), |approved| {
+        *got.borrow_mut() = approved.clone();
+        lagging_cargo_install(dir.path(), approved, "2.0.0")
+    })
+    .await;
+    assert_eq!(got.borrow().as_deref(), Some("2.0.0"), "the approved pin");
+    assert_eq!(result.expect("must install").version, "2.0.0");
+}
+
+/// Why: #14085 — an index that lags the crates.io API must fail the install,
+/// not place the older version it has.
+/// What: cargo can only serve 1.9.0 while 2.0.0 is approved; the install fails
+/// and both names keep their bytes.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_index_without_the_approved_version_leaves_both_names_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = tempfile::tempdir().unwrap();
+    place_installer(old.path(), &["trusty-installer", "tctl"], "2.0.0-rc.3");
+    let result = install_by_cargo(dir.path(), |approved| {
+        lagging_cargo_install(dir.path(), approved, "1.9.0")
+    })
+    .await;
+    for name in ["trusty-installer", "tctl"] {
+        let now = std::fs::read(dir.path().join(name)).unwrap();
+        let before = std::fs::read(old.path().join(name)).unwrap();
+        assert!(now == before, "1.9.0 replaced the rc at {name}");
+    }
+    assert!(result.is_err(), "a cargo failure must be reported");
+}
+
+/// Why: #14085 — the second layer: a cargo step that places another version
+/// than the approved one must never read as a success or an optional skip.
+/// What: a step that ignores the approved 2.0.0 and places 1.9.0 fails the
+/// member as an integrity failure, which fails a bulk run too.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_install_that_lands_another_version_is_an_integrity_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = install_by_cargo(dir.path(), |_| {
+        lagging_cargo_install(dir.path(), None, "1.9.0")
+    })
+    .await;
+    let e = result.err().expect("1.9.0 was reported as a success");
+    assert!(is_integrity_failure(&e), "{e:#}");
 }
