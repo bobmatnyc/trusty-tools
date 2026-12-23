@@ -486,12 +486,17 @@ Returns a `ReviewResult` JSON object with:
 - `grade` (A+ | A | A- | B+ | B | B- | C+ | C | C- | D+ | D | D- | F) — letter grade
 - `verdict` (APPROVE | APPROVE* | REQUEST_CHANGES | BLOCK | UNKNOWN)
 - `findings` (array of findings with severity + confidence)
-- `input_tokens` / `output_tokens` — LLM token usage
+- `input_tokens` / `output_tokens` — LLM token usage of the counted calls (see
+  `cost_estimate_usd`)
 - `cache_read_input_tokens` / `cache_write_input_tokens` — Bedrock prompt-cache
   token usage, omitted when 0
-- `cost_estimate_usd` — estimated API cost, including cache tokens; `null` when
-  any model call could not be priced
-- `cost_unpriced` — `true` when `cost_estimate_usd` is `null`; omitted otherwise
+- `cost_estimate_usd` — estimated API cost, including cache tokens. It counts the
+  single-pass reviewer reply or, in a map-reduce review, every per-file reply
+  plus the synthesis reply. It is `null` when a counted reply has no price.
+  Verifier calls and calls that end in an error are not counted. It is `0.0`
+  when no reviewer call succeeded
+- `cost_unpriced` — `true` when `cost_estimate_usd` is `null`; omitted otherwise.
+  An unpriced verifier model does not set it
 
 #### Grade → Verdict mapping
 
