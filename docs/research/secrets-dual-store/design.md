@@ -2,7 +2,7 @@
 
 Status: Proposal — awaits owner ratification (design-first rule #14047)
 Request: owner, 03:20:27Z via Architect (ar-Tjr@1220): save passwords in 1Password as well as the Apple Keychain; synchronize vault organization.
-Revision 4 (Dvb managed update; B2 field-preserving edit; vault organization restored as its own slice, Architect 04:21Z). Scope of this phase: design only. No code, no live Keychain or `op` call.
+Revision 5 (Architect 04:22Z: stop on any conflict; no implicit repair; Dvb managed update; B2 field-preserving edit; vault organization restored as its own slice, Architect 04:21Z). Scope of this phase: design only. No code, no live Keychain or `op` call.
 
 ## 1. Current state (all paths under `crates/trusty-secrets/`)
 
@@ -26,32 +26,32 @@ Both stores are addressed by `(VaultName, SecretKey)`: 1Password vault `trusty/<
 
 ### 2.3 Managed update: read, decide, re-check, write
 Let N = requested value, K = Keychain prior, O = 1Password prior, `abs` = absent, `?` = unknown (read failed, locked, timeout). Both priors are read into `SecretValue` (zeroized, never formatted) BEFORE any write: K via `SecretBackend::get` (`keychain.rs:340`), O via `lookup` then `op read` (`onepassword/mod.rs:173,271`; one lookup per call).
-Allowed states (any other state, and any `?`, writes nothing to either store):
+Rule: an existing value changes only when BOTH old copies match each other, on every attempt including a retry. A missing copy is created only when the existing copy already equals N. Anything else, and any `?`, writes nothing to either store.
 
 | # | K | O | Action | Keychain / 1Password result |
 |---|---|---|---|---|
-| 1 | abs | abs | write both | saved / saved |
-| 2 | = O, != N | = K | write both | updated / updated |
+| 1 | abs | abs | create both | saved / saved |
+| 2 | = O, != N | = K | update both | updated / updated |
 | 3 | = N | = N | none | exists_same / exists_same |
-| 4 | present | abs | write both (1Password create) | updated or exists_same / saved |
-| 5 | abs | = N | primary only (an earlier index failure compensated it) | saved / exists_same |
-| 6 | = N | present, != N, repair marker valid (2.5) | mirror update only | exists_same / updated |
-| 7 | anything else, or any `?` | | stop | conflict or failed(reason) for the store at fault; the other reports `skipped` |
+| 4 | = N | abs | create 1Password only | exists_same / saved |
+| 5 | abs | = N | create Keychain only | saved / exists_same |
+| 6 | any other state, or any `?` | | stop | the store at fault reports `conflict` with reason `reconciliation_needed` (or `failed(reason)` for a `?`); the other `skipped` |
 
-Row 4 is one user-chosen key, not a backfill. The agreed rotation case ("mirror equals the primary's prior") is row 2; its repaired form is row 6.
+Symmetry check: rows 4 and 5 are mirror images (the existing copy equals N, the absent one is created). Row 2 is the only update and needs K = O. K present with O abs and K != N is row 6 (the old "write both" is removed), as is K abs with O present and != N. Row 1 leaves no old copy to protect.
 Concurrency check, per store, immediately before each write; a difference from the first read stops that write and everything after it:
 - Keychain: re-read and compare to K (`keychain.rs:340`). No version exists in the code; compare only.
 - 1Password: `op item get <id> --vault <v> --format json` and compare `updated_at`/`version` to the first read, else re-read `op read` and compare (`mod.rs:271`). The current listing keeps only id, title, category, vault (`item.rs:28-36`), so the version field is not parsed today; whether `op` returns it is a live-check item (2.8 step 2). Without it the compare is by value.
-Sequence: read K, O; decide by table; re-check K and O; write primary; re-check O; write mirror. Both re-checks come before the first write, so a change in either store stops before any overwrite in either store. Residual window (no compare-and-set in `op` or Keychain): between the last re-check and the write.
+Sequence: read K, O; decide by table; re-check K and O; write primary; re-check O; write mirror. Both re-checks come before the first write, so a change seen by the re-check stops before any write.
+Limits, plainly: a re-read or version check narrows the race and cannot close it. Neither Keychain nor `op` has compare-and-set, and there is no atomic two-store write. An outside editor (1Password app, another machine, Keychain Access) that changes a copy after the last re-check and before our write to that store is overwritten, and nothing detects it afterwards. The same applies between the Keychain write and the 1Password write (the window is one `op item get` plus one `op item edit`). What the user sees: normally the per-store outcomes only; for a change caught by a re-check, `conflict`/`reconciliation_needed` with nothing written; for a change in the unclosed window, a normal-looking success.
 Errors map: session lapse or locked is `failed(locked)`, never `conflict`. `reason` is a code, never `op` stderr (`mod.rs:6`).
 
 ### 2.4 Response and audit
 `SetResponse` gains `backends: [{backend, outcome, reason?}]`, outcome one of `saved | updated | exists_same | conflict | failed | skipped` (additive; `api/methods.rs:189-203` otherwise unchanged). The single `Set` audit record per call (`methods.rs:236`, `Recording::Once`) gains the outcome codes and nothing else. `state.cache` evict (`methods.rs:276-281`) covers both stores.
 
-### 2.5 Partial-write repair rule
-Rule: no rollback, no delete, no restore. After a partial write the call reports the mirror `failed` and leaves the primary as written. When the mirror write failed and 1Password was unchanged since the first read, record on the names-only index row (`store/index.rs`) the item version read (`mirror_pending_version`; no value, no hash of a value). The next IDENTICAL user save (same N) reads K = N and O = X != N; row 6 proceeds only if the pending version is present AND the item's current version equals it, which shows nobody changed 1Password since the read that established X. Row 6 writes the mirror only, then clears the marker. Without a marker, or with a version mismatch, or when `op` returns no version, the state is row 7 and nothing is written; the owner resolves by hand in 1Password. A save with a different value N2 is a new decision: the table applies from scratch, and K = N, O = X is row 7.
-Worked example: key `API_TOKEN`, K = O = v1. User saves v2. Reads K = O = v1, row 2. Re-checks pass, Keychain becomes v2, `op` is locked: 1Password `failed(locked)`; marker = item version 7. Unlock `op`, user saves v2 again: K = v2 = N, O = v1, marker version 7 equals current 7, row 6, 1Password becomes v2, marker cleared: `exists_same / updated`. Had the owner edited the item in 1Password (version 8) in between, row 7: `conflict`, nothing written.
-New state and why: one optional field on the existing names-only index row. Nothing simpler can tell "O is the value we read" from "O is a value someone set since" without storing a value or a value hash.
+### 2.5 Partial write: report and stop, no implicit repair
+Rule: no rollback, no delete, no restore, no automatic repair, and no marker or new index state (`mirror_pending_version` is removed; nothing else needs it). If one store is updated and the other fails, the call reports the failed store `failed(reason)` or `conflict`/`reconciliation_needed` and the owner reconciles by hand in 1Password or Keychain Access. The next save with K = N and O != N is row 6 and stops; a different value N2 meets the same K != O and stops too.
+Only rows 1, 4, 5 retry safely: a new key where Keychain was saved and 1Password failed is K = N, O abs on the next identical save, row 4, which creates the missing copy because the existing copy equals N.
+Worked example: `API_TOKEN`, K = O = v1. User saves v2: row 2; Keychain becomes v2, `op` fails mid-edit: `updated / failed(locked)`, reported as `reconciliation_needed`. User saves v2 again: K = v2, O = v1, row 6, nothing written, same report. The owner sets the 1Password item to v2 by hand (or restores Keychain); the next save is row 3.
 
 ### 2.6 B2: preserve every 1Password field on update
 Today `edit` sends a template of title, category and one `password` field (`item.rs:91-105`) with `op item edit <id> --template <file>` (`mod.rs:233-258`); `Listed` drops everything else (`item.rs:28-36`). Whether `op` merges or replaces on that template is not shown by the code, so the update path stops using it.
@@ -73,30 +73,32 @@ Tests (fake `op` shim, `onepassword/shim.rs`): `missing`; each ambiguity kind; e
 Live step (extends 2.8): V1 create a private test vault `trusty/<owner>/vault-preview-check` and a second, deliberately name-variant vault by hand in the app; V2 run the preview for that project and expect `present`, then `name_variant`/`several_vaults` and the shared indicator as set up; V3 add two same-title items and expect `title_collision`; V4 lock `op`: expect `unknown`. Names and outcomes only; no delete by trusty; remove the test vaults by hand.
 
 ### 2.7 No leaks, no deletion
-No value in argv, logs, audit, error text, `Debug` or any queue. No delete, no vault operation, no SSH key movement, no fallback to a file when locked. Tests with fakes: each table row; stop on `?`; stop on a changed re-check before any write; partial then repair; marker mismatch refuses; primary failure writes no mirror; field preservation; leak tests above.
+No value in argv, logs, audit, error text, `Debug` or any queue. No delete, no vault operation, no SSH key movement, no fallback to a file when locked. Tests with fakes: each table row; stop on `?`; stop on a changed re-check before any write; partial write reports `reconciliation_needed`, and a retry with K = N, O != N writes nothing; K present with O abs and K != N writes nothing; primary failure writes no mirror; field preservation; leak tests above.
 
 ### 2.8 Live check (owner or QA, this Mac; names and outcomes only)
-1. By hand in the 1Password app: vault `trusty/<owner>/dualstore-check`, item titled `DUALSTORE_CHECK` (category Password) with an extra field, a section, a URL, notes and a tag. Enable `mirror_onepassword` in the machine config.
+1. By hand in the 1Password app: vault `trusty/<owner>/dualstore-check`, item titled `DUALSTORE_CHECK` (category Password, password = test value T) with an extra field, a section, a URL, notes and a tag. Enable `mirror_onepassword` in the machine config.
 2. Confirm `op item get ... --format json` shows `updated_at`/`version` (record yes/no only).
-3. In a throwaway checkout of that repo, set `DUALSTORE_CHECK` from stdin. Expect row 4: Keychain updated/exists_same, 1Password exists_same or conflict as the item holds; no value printed.
+3. In a throwaway checkout, set `DUALSTORE_CHECK` = T from stdin (Keychain has none). Expect row 5: `saved / exists_same`. Setting a value other than T here must instead stop with `reconciliation_needed` and write nothing; try it once.
 4. Set a new value twice. Expect row 2 (`updated / updated`) then row 3 (`exists_same / exists_same`); in the app, extra field, section, URL, notes and tag are intact.
-5. Lock `op`, set a new value: expect `updated / failed(locked)`; unlock, repeat the same value: row 6.
-6. Edit the item in the app, set again: expect `conflict`, item unchanged.
+5. Lock `op`, set another value: expect `skipped / failed(locked)` from the up-front read; both copies unchanged.
+6. Edit the item in the app, then save the value Keychain holds: expect `conflict`/`reconciliation_needed`, nothing written.
+No value is printed in any step. The mid-write partial case is covered by fake-store tests, not live.
 Undo with no delete by trusty: set `mirror_onepassword = false`; leave the throwaway key, item and vault, or remove them by hand in the 1Password app and Keychain Access.
 
 ## 3. New surface
-Write slice: one boolean (machine config), one additive response field `backends`, one optional names-only index field `mirror_pending_version`, one `op item get` call. Vault slice (2.9): one read-only verb `secrets vault-preview` and one `op vault list` call. No new crate, process, queue or file. The reconcile verb stays dropped.
+Write slice: one boolean (machine config), one additive response field `backends`, one `op item get` call (no new index state). Vault slice (2.9): one read-only verb `secrets vault-preview` and one `op vault list` call. No new crate, process, queue or file. The reconcile verb stays dropped.
 
 ## 4. Proposed issues (not filed)
 
 1. Managed-update dual write on `secrets.set`
-   - AC1: with `mirror_onepassword = true`, one `secrets.set` reads both priors in memory, applies the 2.3 table, and returns `backends` with an outcome per store.
+   - AC1: with `mirror_onepassword = true`, one `secrets.set` reads both priors in memory, applies the 2.3 table (existing values change only when both old copies match), and returns `backends` with an outcome per store.
    - AC2: any `?`, mismatch, or re-check difference stops before any write in either store; nothing is deleted.
    - AC3: the primary is written first and the mirror is never written when the primary fails.
    - AC4: fake-store tests cover every table row; no value in argv, logs, audit, error text or `Debug`.
-2. Partial-write repair marker
-   - AC1: a failed mirror write with an unchanged item records `mirror_pending_version` on the names-only index row, with no value or value hash.
-   - AC2: an identical second save proceeds by row 6 only when the version matches, writes the mirror only, and clears the marker; any mismatch or missing version refuses.
+2. Stop on conflict; no implicit repair
+   - AC1: a missing copy is created only when the existing copy equals the new value (rows 4 and 5); K present with O absent and K != N writes nothing.
+   - AC2: after a partial write the call reports `reconciliation_needed`; a later save with K = N and O != N writes nothing; no marker or index state exists.
+   - AC3: no code path deletes or rolls back a value in either store.
 3. Field-preserving 1Password update
    - AC1: the update path fetches the full item and replaces only the `password` field value, with the value never in argv.
    - AC2: a fake `op` shim test asserts every other field, section, URL, notes and tag reaches `op item edit` unchanged.
