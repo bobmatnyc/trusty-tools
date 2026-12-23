@@ -48,3 +48,31 @@ class FollowUpText(unittest.TestCase):
         self.assertEqual(sent["text"], text)
         self.assertNotIn("entities", sent)
         self.assertNotIn("parse_mode", sent)
+
+
+class FenceRules(unittest.TestCase):
+    """#14098: Codex review of reply_text.py's fence patterns."""
+
+    def test_an_inline_mention_of_ta_request_opens_no_form(self):
+        from reply_text import visible_reply
+
+        text = "Use a ```ta-request``` block when you need a form.\nThat is all."
+        self.assertEqual(visible_reply(text), text)
+
+    def test_a_four_backtick_close_keeps_the_prose_after_it(self):
+        from reply_text import visible_reply
+
+        reply = "Before\n````ta-request\nprivate\n```\nstill private\n````\nAfter the form"
+        self.assertEqual(visible_reply(reply), "Before\n\nAfter the form")
+
+    def test_powers_stay_literal_end_to_end(self):
+        reply = "Powers: 2**3 = 8 and 2**4 = 16."
+        channel = Mock(owner=42)
+        channel.state.return_value = (None, 0, False)
+        channel.bot.call.return_value = {"message_id": 7}
+        channel.chat.ask.return_value = ("thr_1", reply)
+        channel.send = lambda text, *a, **k: Channel.send(channel, text, *a, **k)
+        Channel.converse(channel, "math", None, spoken=True)
+        sent = [c.kwargs for c in channel.bot.call.call_args_list if c.args[0] == "sendMessage"]
+        self.assertEqual([s["text"] for s in sent], [reply])
+        self.assertTrue(all("entities" not in s and "parse_mode" not in s for s in sent))

@@ -5,9 +5,10 @@ import re
 
 LIMIT = 3800
 _REVIEW = "There’s a pending action. Please review it in Trusty Assistants. Nothing was approved here."
-_FORM = re.compile(r"`{3,}[ \t]*ta-request\b", re.IGNORECASE)
+# #14098: a form fence opens only on its own line, so an inline mention of
+# ta-request stays prose; group 1 is the fence, which the close must match.
+_FORM = re.compile(r"^[ \t]*(`{3,})[ \t]*ta-request\b", re.IGNORECASE | re.MULTILINE)
 _PENDING = re.compile(r"Pending action \S+ \(reply yes to approve\):")
-_CLOSE = re.compile(r"^[ \t]*```[ \t]*\r?$", re.MULTILINE)
 _TITLE = re.compile(r"(?im)^thread-name:[^\n]*\Z")
 
 
@@ -24,7 +25,7 @@ def visible_reply(answer):
     question = ""
     while form:
         prose.append(answer[start : form.start()].strip())
-        close = _CLOSE.search(answer, form.end())
+        close = _close(len(form[1])).search(answer, form.end())
         if not close:
             break
         block = answer[form.end() : close.start()].strip()
@@ -39,6 +40,16 @@ def visible_reply(answer):
     return "\n\n".join(item for item in prose if item) or (
         "I couldn’t display that question. Ask me to rephrase it here as plain text."
     )
+
+
+def _close(width):
+    """The closing fence: a backtick line at least as long as the opening one.
+
+    Why: CommonMark closes a fence only with one of equal or greater length, so
+    a ```` form's inner ``` line is form content and the prose after ```` stays.
+    Test: test_formatting.FenceRules.test_a_four_backtick_close_keeps_the_prose_after_it.
+    """
+    return re.compile(r"^[ \t]*`{%d,}[ \t]*\r?$" % width, re.MULTILINE)
 
 
 def text_question(block):
