@@ -41,7 +41,8 @@ pub struct BackendResult {
     pub backend: BackendId,
     /// What it did.
     pub outcome: StoreOutcome,
-    /// A [`reason`] code for `conflict` and `failed`; `None` otherwise.
+    /// A [`reason`] code for `conflict` and `failed`, and
+    /// [`reason::INDEX_FAILED`] for a `saved` or `updated` store; else `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -82,6 +83,8 @@ pub mod reason {
     pub const NOT_INSTALLED: &str = "not_installed";
     /// The store is not enabled or not in this build.
     pub const UNAVAILABLE: &str = "unavailable";
+    /// The store holds the new value, but its index row was not written.
+    pub const INDEX_FAILED: &str = "index_failed";
     /// Any other failure.
     pub const BACKEND_FAILED: &str = "backend_failed";
 }

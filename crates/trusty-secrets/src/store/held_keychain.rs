@@ -94,6 +94,18 @@ impl SecretBackend for HeldKeychain {
         })
     }
 
+    // #14103: one write, so the held copy stays in step with it.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<bool, SecretsError> {
+        self.write(&value_item(vault, key), Some(value.expose()), || {
+            self.inner.set_noting_prior(vault, key, value)
+        })
+    }
+
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {
         self.write(&value_item(vault, key), None, || {
             self.inner.delete(vault, key)

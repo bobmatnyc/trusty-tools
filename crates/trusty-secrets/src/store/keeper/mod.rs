@@ -325,6 +325,16 @@ impl SecretBackend for KeeperBackend {
         key: &SecretKey,
         value: &SecretValue,
     ) -> Result<(), SecretsError> {
+        self.set_noting_prior(vault, key, value).map(drop)
+    }
+
+    // #14103: the lookup below already says whether a record existed.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<bool, SecretsError> {
         let rows = match self.lookup(vault, key)? {
             Lookup::NoFolder => return Err(self.failed(vault, key, NO_FOLDER)),
             Lookup::Rows(rows) => rows,
@@ -344,14 +354,17 @@ impl SecretBackend for KeeperBackend {
         let Some(row) = self.single(vault, key, rows)? else {
             return Err(unconfirmed());
         };
-        if existing.is_some_and(|before| before.uid != row.uid) {
+        if existing
+            .as_ref()
+            .is_some_and(|before| before.uid != row.uid)
+        {
             return Err(unconfirmed());
         }
         let stored = self.read(vault, key, &row.uid)?;
         if stored.expose() != value.expose() {
             return Err(unconfirmed());
         }
-        Ok(())
+        Ok(existing.is_some())
     }
 
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {

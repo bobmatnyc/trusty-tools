@@ -107,6 +107,24 @@ pub trait SecretBackend: Send + Sync + fmt::Debug {
         value: &SecretValue,
     ) -> Result<(), SecretsError>;
 
+    /// [`Self::set`], returning whether an entry existed before the write.
+    ///
+    /// Why: #14103 — a failed index write undoes a new entry by deleting it;
+    /// an entry the index has no row for is not new, and must stay.
+    /// What: one call, so a time limit covers the read and the write
+    /// together. The default reads first; a failed read writes nothing.
+    /// Test: `store_set_keeps_an_unindexed_item_when_the_index_publish_fails`.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<bool, SecretsError> {
+        let existed = self.get(vault, key)?.is_some();
+        self.set(vault, key, value)?;
+        Ok(existed)
+    }
+
     /// Remove `key` from `vault`. Returns whether an entry existed.
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError>;
 

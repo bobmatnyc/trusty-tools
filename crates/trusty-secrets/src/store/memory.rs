@@ -157,9 +157,20 @@ impl SecretBackend for MemoryBackend {
         key: &SecretKey,
         value: &SecretValue,
     ) -> Result<(), SecretsError> {
-        self.entries(vault, key)?
-            .insert((vault.clone(), key.clone()), value.clone());
-        Ok(())
+        self.set_noting_prior(vault, key, value).map(drop)
+    }
+
+    // #14103: the map says what it replaced, so no `get` is counted.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<bool, SecretsError> {
+        Ok(self
+            .entries(vault, key)?
+            .insert((vault.clone(), key.clone()), value.clone())
+            .is_some())
     }
 
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {

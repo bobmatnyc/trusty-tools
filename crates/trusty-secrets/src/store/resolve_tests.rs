@@ -366,6 +366,15 @@ impl SecretBackend for FlagFaultBackend {
     fn set(&self, vault: &VaultName, key: &SecretKey, v: &SecretValue) -> Result<(), SecretsError> {
         self.0.set(vault, key, v)
     }
+    // #14103: `set` through the store reads no value of its own here.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        v: &SecretValue,
+    ) -> Result<bool, SecretsError> {
+        self.0.set_noting_prior(vault, key, v)
+    }
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {
         self.0.delete(vault, key)
     }

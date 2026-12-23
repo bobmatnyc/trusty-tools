@@ -350,6 +350,16 @@ impl SecretBackend for KeychainBackend {
         Self::limited().set(vault, key, value)
     }
 
+    // #14103: one time-limited call, not two.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<bool, SecretsError> {
+        Self::limited().set_noting_prior(vault, key, value)
+    }
+
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {
         Self::limited().delete(vault, key)
     }

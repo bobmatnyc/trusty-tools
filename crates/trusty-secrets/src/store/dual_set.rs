@@ -11,12 +11,13 @@
 //! through [`SecretStore`] (which keeps the agent-deny and index checks), re-reads the
 //! mirror, and writes it. Every mirror call runs under one total time cap
 //! (`store::deadline::within`), so a hung `op` cannot hold the reply. No
-//! path deletes, rolls back or repairs a value; a partial write is
-//! reported as `reconciliation_needed`.
+//! path deletes, rolls back or repairs a value that was there before; a
+//! partial write is reported as `reconciliation_needed`.
 //! Limits (design §2.3): a re-read narrows the race with an outside editor
 //! and cannot close it.
 //! Test: `dual_set_tests.rs` beside this file.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use super::{SecretBackend, SecretStore, StoreWriter, deadline};
@@ -158,6 +159,55 @@ fn written(prior: Option<&SecretValue>) -> StoreOutcome {
     }
 }
 
+/// The response to a Keychain write that ran and then ended in `error`.
+///
+/// Why: design §2.5 — a write whose index row failed, or that was cut at
+/// its time limit, may have changed the Keychain; a bare error hid that the
+/// two stores now differ.
+/// What: re-reads the Keychain. Still at the prior `k`: nothing changed, so
+/// `error` is returned as it is; so is a call the time limit never started.
+/// Now `value`: `saved` or `updated` with [`reason::INDEX_FAILED`]. Another
+/// value: `conflict`. After a time-out, or when the re-read fails, the state
+/// is unknown: `failed`. Every response has 1Password `skipped`, no mask,
+/// and `reconciliation_needed`.
+/// Test: `dual_set_index_failure_after_the_keychain_write_reports_both_stores`,
+/// `dual_set_index_failure_on_a_new_item_is_undone_or_reported`,
+/// `dual_set_keychain_write_timeout_reports_both_stores`.
+fn unfinished(
+    primary: &dyn SecretBackend,
+    mut rows: Outcomes,
+    k: Option<&SecretValue>,
+    (vault, key, value): (&VaultName, &SecretKey, &SecretValue),
+    error: SecretsError,
+) -> Result<SetResponse, SecretsError> {
+    let now = match &error {
+        SecretsError::Timeout { waited, .. } if waited.is_zero() => return Err(error),
+        // A cut write may still land, so a re-read proves nothing.
+        SecretsError::Timeout { .. } => None,
+        _ => primary.get(vault, key).ok(),
+    };
+    match now {
+        Some(now) if same(now.as_ref(), k) => return Err(error),
+        Some(now) if holds(now.as_ref(), value) => {
+            rows.primary.outcome = written(k);
+            rows.primary.reason = Some(reason::INDEX_FAILED.to_string());
+        }
+        Some(_) => conflict(&mut rows.primary),
+        None => failed(&mut rows.primary, &error),
+    }
+    Ok(SetResponse {
+        // Not `Stopped`, which says that nothing was written.
+        outcome: if k.is_some() {
+            SetOutcome::Updated
+        } else {
+            SetOutcome::New
+        },
+        masked: String::new(),
+        backends: vec![rows.primary, rows.mirror],
+        reconciliation_needed: true,
+    })
+}
+
 /// One mirrored `set` of `value` under `key` in `vault`.
 ///
 /// Why: see the module docs; design §2.3 is the contract.
@@ -168,8 +218,9 @@ fn written(prior: Option<&SecretValue>) -> StoreOutcome {
 /// `conflict`. A row that writes re-reads both priors; a difference is
 /// `conflict`, a failure `failed`, and nothing is written. Then rows 1, 2
 /// and 5 write the primary with [`SecretStore::set_as`]; rows 3 and 4 run
-/// it with no backend write (deny and index checks only); an
-/// error there is returned as it is and the mirror is never touched. Rows
+/// it with no backend write (deny and index checks only). On an error there
+/// the mirror is never touched; the error is returned as it is, unless the
+/// Keychain changed or may have ([`unfinished`]). Rows
 /// 1, 2 and 4 re-read O again and write the mirror. Every mirror call runs
 /// within `cap` of the start, in total. When one store was written and the
 /// other was not, `reconciliation_needed` is set.
@@ -251,12 +302,21 @@ pub(crate) fn dual_set(
         }
     }
     let mut response = if row.writes_primary() {
-        let response = primary.set_as(vault, key, value, writer, true)?;
+        let started = Cell::new(false);
+        let response = match primary.set_as(vault, key, value, writer, Some(&started)) {
+            Ok(response) => response,
+            // #14103: the Keychain write ran, so it may have changed.
+            Err(e) if started.get() => {
+                let target = (vault, key, value);
+                return unfinished(primary.backend(), rows, k.as_ref(), target, e);
+            }
+            Err(e) => return Err(e),
+        };
         rows.primary.outcome = written(k.as_ref());
         response
     } else {
         // #14103: rows 3 and 4 — deny and index checks, Keychain unchanged.
-        let response = primary.set_as(vault, key, value, writer, false)?;
+        let response = primary.set_as(vault, key, value, writer, None)?;
         rows.primary.outcome = StoreOutcome::ExistsSame;
         response
     };

@@ -342,6 +342,16 @@ impl SecretBackend for OnePasswordBackend {
         key: &SecretKey,
         value: &SecretValue,
     ) -> Result<(), SecretsError> {
+        self.set_noting_prior(vault, key, value).map(drop)
+    }
+
+    // #14103: the lookup below already says whether an item existed.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<bool, SecretsError> {
         let template =
             item::template(key, value).map_err(|reason| self.failed(vault, key, reason))?;
         let rows = match self.lookup(vault, key)? {
@@ -350,14 +360,14 @@ impl SecretBackend for OnePasswordBackend {
         };
         // #7519: owner ruling — find, then create or edit; never replace.
         match self.single(vault, key, rows)? {
-            None => self.create(vault, key, &template),
+            None => self.create(vault, key, &template).map(|()| false),
             Some(row) => {
                 // #14103: B2 — send the fetched item back, only its password changed.
                 let full = self.item_get(vault, key, &row)?;
                 let merged = item::merged_template(&full, value)
                     .map_err(|reason| self.failed(vault, key, reason))?;
                 drop(full);
-                self.edit(vault, key, &row, &merged)
+                self.edit(vault, key, &row, &merged).map(|()| true)
             }
         }
     }

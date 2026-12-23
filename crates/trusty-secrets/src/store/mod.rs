@@ -101,6 +101,7 @@ pub(crate) mod program;
 pub mod resolve;
 mod scope;
 mod secret_store;
+mod set_undo;
 // #7524 P2-L7: the time limit on every Keychain call. #11215: crate-visible
 // so the server's tests wrap a fake hung backend in it.
 pub(crate) mod time_limit;
