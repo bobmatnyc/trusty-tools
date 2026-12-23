@@ -7,7 +7,7 @@ LIMIT = 3800
 _REVIEW = "There’s a pending action. Please review it in Trusty Assistants. Nothing was approved here."
 # #14098: a form fence opens only on its own line, so an inline mention of
 # ta-request stays prose; group 1 is the fence, which the close must match.
-_FORM = re.compile(r"^[ \t]*(`{3,})[ \t]*ta-request\b", re.IGNORECASE | re.MULTILINE)
+_FORM = re.compile(r"^[ \t]*(`{3,})[ \t]*ta-request\b[^`\n]*$", re.IGNORECASE | re.MULTILINE)
 _PENDING = re.compile(r"Pending action \S+ \(reply yes to approve\):")
 _TITLE = re.compile(r"(?im)^thread-name:[^\n]*\Z")
 

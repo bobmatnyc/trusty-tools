@@ -59,6 +59,12 @@ class FenceRules(unittest.TestCase):
         text = "Use a ```ta-request``` block when you need a form.\nThat is all."
         self.assertEqual(visible_reply(text), text)
 
+    def test_a_line_start_inline_mention_of_ta_request_opens_no_form(self):
+        from reply_text import visible_reply
+
+        text = "```ta-request``` is the block for forms.\nHere is more prose."
+        self.assertEqual(visible_reply(text), text)
+
     def test_a_four_backtick_close_keeps_the_prose_after_it(self):
         from reply_text import visible_reply
 
