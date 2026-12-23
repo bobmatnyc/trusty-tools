@@ -11,7 +11,7 @@ use super::upgrade_finish::finish_member;
 use super::upgrade_verify::{placed_state_error, verify_applied};
 use super::{Signer, UpdateCandidate, UpgradeDetail};
 use crate::download::installer_floor::{InstallPlace, InstallerFloor, INSTALLER};
-use crate::download::{self, version_guard, Outcome};
+use crate::download::{self, installer_cargo, Outcome};
 
 /// [`super::upgrade_one`] with its place and cargo step injected (#14085).
 ///
@@ -39,7 +39,6 @@ where
     } else {
         None
     };
-    let least = floor.as_ref().map(|f| &f.build);
 
     // #8642: the installed version is the floor — a prebuilt that would not
     // advance it falls back before anything is placed.
@@ -48,8 +47,8 @@ where
         &place.endpoints.for_crate(&c.crate_name),
         &c.crate_name,
         install_dir,
-        least.map_or(c.installed.as_deref(), |b| Some(b.version.as_str())),
-        least,
+        c.installed.as_deref(),
+        floor.as_ref().map(|f| &f.build),
     )
     .await;
 
@@ -91,18 +90,15 @@ where
         })),
         Outcome::Fallback { reason, .. } => {
             tracing::info!(crate_name = %c.crate_name, %reason, "prebuilt unavailable; using cargo install");
-            // #14085: `cargo install` places crates.io's newest — same floor.
-            if let Some(floor) = &floor {
-                version_guard::guard_cargo_fallback(
-                    place.crates_io_api,
-                    INSTALLER,
-                    Some(&floor.build),
-                )
-                .await
-                .map_err(|e| floor.explain(e))?;
-            }
             let bin_path = place.cargo_bin_dir.join(&c.binary);
-            let applied = upgrade_via_cargo(c, &bin_path, cargo_step(None)).await?;
+            let guarded_step = async {
+                match &floor {
+                    // #14085: the step gets the version the floor approved.
+                    Some(floor) => installer_cargo::run_approved(floor, place, cargo_step).await,
+                    None => cargo_step(None).await,
+                }
+            };
+            let applied = upgrade_via_cargo(c, &bin_path, guarded_step).await?;
             finish_member(c, applied, bin_path, path_env, signer).await
         }
     }

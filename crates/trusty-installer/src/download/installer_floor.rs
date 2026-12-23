@@ -126,6 +126,23 @@ impl InstallerFloor {
         }
     }
 
+    /// The version crates.io offers, once it is known not to be below the floor.
+    ///
+    /// # Errors
+    /// The guard's refusal, through [`Self::explain`]. An unknown version is
+    /// `UnknownTarget`, so no cargo step can run without an approved one.
+    ///
+    /// Test: `install_self_tests::unreachable_sources_run_no_cargo_install_over_the_floor`,
+    /// `install_self_tests::the_cargo_fallback_obeys_the_floor_at_tctl`.
+    pub(crate) async fn approve_cargo(
+        &self,
+        crates_io_api: &str,
+    ) -> Result<String, DowngradeRefusal> {
+        version_guard::approve_crates_io(crates_io_api, INSTALLER, &self.build)
+            .await
+            .map_err(|e| self.explain(e))
+    }
+
     /// The message for keeping the running build, when `refusal` means that.
     ///
     /// What: `Some` only when the refused target is older than the floor and

@@ -41,7 +41,9 @@ pub mod fetch;
 pub(crate) mod fresh_exec;
 pub mod glibc;
 mod glibc_need;
-// #14085: the installer is never replaced by an older build.
+// #14085: the installer is never replaced by an older build, and its cargo
+// fallback installs one approved version.
+pub(crate) mod installer_cargo;
 pub(crate) mod installer_floor;
 // #5491: pinned-version, fail-closed install path for consumers that pin exact
 // versions — additive; `try_install_prebuilt` below keeps its latest+fallback

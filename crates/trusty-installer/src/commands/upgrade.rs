@@ -722,7 +722,8 @@ async fn upgrade_one(
     let cargo_bin_dir =
         trusty_common::bin_resolve::canonical_bin_dir().unwrap_or_else(|| install_dir.clone());
     let place = InstallPlace::production(&install_dir, &cargo_bin_dir);
-    let cargo_step = |_approved: Option<String>| async {
+    let bin_dir = cargo_bin_dir.as_path();
+    let cargo_step = |approved: Option<String>| async move {
         // Verify cargo is available before attempting the fallback.
         which::which("cargo").map_err(|_| {
             anyhow::anyhow!(
@@ -732,7 +733,13 @@ async fn upgrade_one(
             )
         })?;
         // #9974: --force over a standalone trusty-embedderd-py launcher record.
-        super::standalone_launcher::cargo_install(&c.crate_name, false).await
+        super::standalone_launcher::cargo_install(
+            &c.crate_name,
+            false,
+            approved.as_deref(),
+            bin_dir,
+        )
+        .await
     };
     upgrade_one_in(c, path_env, signer, &place, cargo_step).await
 }

@@ -107,6 +107,22 @@ pub enum DowngradeRefusal {
         /// The version the install would have placed.
         target: String,
     },
+    /// An installer build is not the version the guard approved (#14085).
+    #[error(
+        "{crate_name} at {} reports {reported}, not the approved {approved}; `cargo install` \
+         did not place the approved version",
+        path.display()
+    )]
+    WrongVersion {
+        /// The crate being installed.
+        crate_name: String,
+        /// The binary that was checked.
+        path: PathBuf,
+        /// What it reported.
+        reported: String,
+        /// The version the guard approved.
+        approved: String,
+    },
     /// No release archive was placed and crates.io has no such crate (#12341).
     ///
     /// Not an integrity failure: nothing exists that could replace the
@@ -301,6 +317,35 @@ pub(crate) async fn guard_cargo_fallback_at(
     let Some(installed) = installed else {
         return Ok(());
     };
+    approve_crates_io_at(client, api_base, crate_name, installed, limit)
+        .await
+        .map(drop)
+}
+
+/// The crates.io version a cargo fallback may place over `installed`.
+///
+/// Why (#14085): the installer's cargo step must install the version this
+/// check approved, so the check returns it.
+/// What: [`approve_crates_io_at`] with the shared client and timeout.
+/// Test: `install_self_tests::the_approved_version_reaches_the_cargo_step_of_an_install`.
+pub(crate) async fn approve_crates_io(
+    api_base: &str,
+    crate_name: &str,
+    installed: &InstalledBuild,
+) -> Result<String, DowngradeRefusal> {
+    let client = super::http_client();
+    approve_crates_io_at(&client, api_base, crate_name, installed, CRATES_IO_TIMEOUT).await
+}
+
+/// crates.io's newest stable version, refused when it is below `installed`,
+/// unknown (`UnknownTarget`) or absent (`NotPublished`).
+async fn approve_crates_io_at(
+    client: &reqwest::Client,
+    api_base: &str,
+    crate_name: &str,
+    installed: &InstalledBuild,
+    limit: Duration,
+) -> Result<String, DowngradeRefusal> {
     let lookup = crates_io_latest_at(client, api_base, crate_name, limit)
         .await
         .map_err(|e| DowngradeRefusal::UnknownTarget {
@@ -318,7 +363,8 @@ pub(crate) async fn guard_cargo_fallback_at(
             path: installed.path.clone(),
         });
     };
-    check_no_downgrade(crate_name, installed, &target)
+    check_no_downgrade(crate_name, installed, &target)?;
+    Ok(target)
 }
 
 /// crates.io's newest stable version of `crate_name` from the production API.

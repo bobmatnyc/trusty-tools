@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::commands::stable_set::StableMember;
+use crate::download::installer_cargo;
 use crate::download::installer_floor::{InstallPlace, InstallerFloor, INSTALLER};
 
 /// A just-installed binary's resolved location + health-gated version
@@ -256,7 +257,8 @@ pub(super) async fn install_one_in(
         crates_io_api: crate::download::version_guard::CRATES_IO_API,
         running: self_pin.running(),
     };
-    let cargo_step = |_approved: Option<String>| async {
+    let bin_dir = place.cargo_bin_dir;
+    let cargo_step = |approved: Option<String>| async move {
         // Verify cargo is available before attempting the fallback.
         which::which("cargo").map_err(|_| {
             anyhow::anyhow!(
@@ -272,7 +274,13 @@ pub(super) async fn install_one_in(
         // just an unsupported platform, so this is reachable on a Tier-1
         // machine too (traced by code-critic on PR #3834).
         // #9974: --force over a standalone trusty-embedderd-py launcher record.
-        crate::commands::standalone_launcher::cargo_install(&m.crate_name, true).await
+        crate::commands::standalone_launcher::cargo_install(
+            &m.crate_name,
+            true,
+            approved.as_deref(),
+            bin_dir,
+        )
+        .await
     };
     install_one_with(m, &place, self_pin, cargo_step).await
 }
@@ -325,23 +333,12 @@ where
         return Ok(kept);
     }
     let seen = have.clone();
-    // #14085: what no placement may go below, on either branch.
-    let least = match &floor {
-        Some(floor) => Some(floor.build.clone()),
-        None => have.clone(),
-    };
-    let explain = |e: vg::DowngradeRefusal| match &floor {
-        Some(floor) => floor.explain(e),
-        None => e,
-    };
+    // #14085: what no placement may go below.
+    let least = floor.as_ref().map(|f| &f.build).or(have.as_ref());
     let endpoints = place.endpoints.for_crate(&m.crate_name);
-    let outcome = download::try_install_prebuilt_no_downgrade(
-        &endpoints,
-        &m.crate_name,
-        &install_dir,
-        least.as_ref(),
-    )
-    .await;
+    let outcome =
+        download::try_install_prebuilt_no_downgrade(&endpoints, &m.crate_name, &install_dir, least)
+            .await;
     let result: anyhow::Result<InstalledBinary> = async { match outcome {
         Outcome::Installed { paths, version } => {
             tracing::info!(crate_name = %m.crate_name, %version, "installed from prebuilt");
@@ -391,14 +388,20 @@ where
         Outcome::ChecksumMismatch(mismatch) => Err(anyhow::Error::new(mismatch)),
         // #9974: binaries placed, cargo's launcher record not taken over.
         Outcome::CargoRecord(e) => Err(anyhow::Error::new(e)),
-        Outcome::Refused(e) => Err(anyhow::Error::new(explain(e))),
+        Outcome::Refused(e) => Err(anyhow::Error::new(match &floor {
+            Some(floor) => floor.explain(e),
+            None => e,
+        })),
         Outcome::Fallback { ref reason, .. } => {
             tracing::info!(crate_name = %m.crate_name, %reason, "prebuilt unavailable; using cargo install");
             let guarded_step = async {
+                // #14085: the installer's step gets the version its floor approved.
+                if let Some(floor) = &floor {
+                    return installer_cargo::run_approved(floor, place, cargo_step).await;
+                }
                 // #10584: `cargo install` places crates.io's newest — same guard.
-                vg::guard_cargo_fallback(place.crates_io_api, &m.crate_name, least.as_ref())
-                    .await
-                    .map_err(explain)?;
+                vg::guard_cargo_fallback(place.crates_io_api, &m.crate_name, seen.as_ref())
+                    .await?;
                 cargo_step(None).await
             };
             // #3554: `cargo install` always lands in the cargo bin dir

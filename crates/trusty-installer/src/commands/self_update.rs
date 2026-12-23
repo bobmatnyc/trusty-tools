@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::progress_ui::narrator;
 use crate::download::installer_floor::{InstallPlace, InstallerFloor};
-use crate::download::version_guard::{guard_cargo_fallback, DowngradeRefusal};
-use crate::download::{self, Outcome};
+use crate::download::version_guard::DowngradeRefusal;
+use crate::download::{self, installer_cargo, Outcome};
 
 /// Outcome of probing a directory for writability.
 ///
@@ -162,13 +162,20 @@ pub fn run(json: bool) -> i32 {
     let cargo_dir = cargo_install_dir();
     let place =
         InstallPlace::production(&install_dir, cargo_dir.as_deref().unwrap_or(&install_dir));
+    let bin_dir = place.cargo_bin_dir;
     // `None` when no Rust toolchain is on PATH.
-    let cargo_step = which::which("cargo")
-        .is_ok()
-        .then_some(|_approved: Option<String>| async {
-            trusty_common::update::perform_upgrade("trusty-installer").await?;
-            trusty_common::update::verify_installed_binary("trusty-installer").await
-        });
+    let cargo_step =
+        which::which("cargo")
+            .is_ok()
+            .then_some(|approved: Option<String>| async move {
+                super::standalone_launcher::cargo_install(
+                    INSTALLER_BINARY,
+                    false,
+                    approved.as_deref(),
+                    bin_dir,
+                )
+                .await
+            });
     match crate::commands::runtime::block_on(update_in(&place, json, cargo_step)) {
         // #10607: the record must name the build just placed, or the next
         // `stack health` reads this update as drift.
@@ -555,13 +562,14 @@ pub fn cargo_updated_message(cargo_dir: Option<&Path>, original_dir: &Path) -> S
 /// path to get the latest installer regardless of platform or network issues.
 ///
 /// What: #14085: first refuses a crates.io release below `floor`, or one whose
-/// version cannot be read. With a `cargo_step`, runs it (`perform_upgrade`, then
-/// `verify_installed_binary`) and prints the actual install location, warning
-/// when it differs from `place.install_dir`. `None` means cargo is absent and
+/// version cannot be read. With a `cargo_step`, runs it for the approved version,
+/// checks that both names report that version, and prints the actual install
+/// location, warning when it differs from `place.install_dir`. `None` means cargo is absent and
 /// prints the manual-install hint.
 ///
 /// Test: `tests::no_cargo_hint_contains_install_cmd`,
-/// `floor_tests::a_self_update_that_cannot_prove_the_version_writes_nothing`.
+/// `floor_tests::a_self_update_that_cannot_prove_the_version_writes_nothing`,
+/// `floor_tests::a_self_update_by_cargo_places_only_the_approved_version`.
 async fn run_cargo_fallback<F>(
     place: &InstallPlace<'_>,
     floor: &InstallerFloor,
@@ -572,18 +580,25 @@ where
     F: std::future::Future<Output = anyhow::Result<()>>,
 {
     // #14085: `cargo install` places crates.io's newest — same floor.
-    let guarded =
-        guard_cargo_fallback(place.crates_io_api, INSTALLER_BINARY, Some(&floor.build)).await;
-    if let Err(refusal) = guarded {
-        return refused(floor, &refusal, json);
-    }
+    let approved = match floor.approve_cargo(place.crates_io_api).await {
+        Ok(approved) => approved,
+        Err(refusal) => return refused(floor, &refusal, json),
+    };
     let narr = narrator(json);
     let Some(cargo_step) = cargo_step else {
         let _ = narr.info(no_cargo_hint());
         return Updated::Failed;
     };
-    let _ = narr.info("cargo found; running `cargo install trusty-installer --locked`");
-    match cargo_step(None).await {
+    let _ = narr.info(&format!(
+        "cargo found; running `cargo install trusty-installer --version ={approved} --locked`"
+    ));
+    let placed = async {
+        cargo_step(Some(approved.clone())).await?;
+        // #14085: a build other than the approved one is a failed update.
+        installer_cargo::verify_landed(place.cargo_bin_dir, &approved).await?;
+        anyhow::Ok(())
+    };
+    match placed.await {
         Ok(()) => {
             let msg = cargo_updated_message(Some(place.cargo_bin_dir), place.install_dir);
             let _ = narr.info(&msg);
