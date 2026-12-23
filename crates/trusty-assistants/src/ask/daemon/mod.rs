@@ -200,6 +200,9 @@ pub struct AskRequest {
     /// Test: `tests::a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<ClientSurface>,
+    /// Reply digests and helpfulness only. Never an owner decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reply_feedback: Vec<(String, bool)>,
 }
 
 impl AskRequest {
