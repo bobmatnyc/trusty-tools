@@ -1,7 +1,8 @@
 //! Tests for [`super::dual_set`] (#14103, design §2.3–§2.7): every table
 //! row, each stop, the re-checks, a partial write and its retry, an index
 //! write that fails after the Keychain write, the agent deny and index
-//! checks on rows 3 and 4, the time cap and leak checks.
+//! checks on rows 3 and 4, two sets of one key at once, the time cap and
+//! leak checks.
 //!
 //! Every store is a fake: [`Fake`] over [`MemoryBackend`], or the fake `op`
 //! shim for the time cap. No test reaches a live Keychain, a live `op` or a
@@ -12,6 +13,8 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 use tempfile::TempDir;
 
@@ -144,7 +147,7 @@ impl SecretBackend for Fake {
                 operation: "set",
                 vault: vault.to_string(),
                 key: key.to_string(),
-                waited: std::time::Duration::from_secs(1),
+                waited: Duration::from_secs(1),
             });
         }
         self.inner.set(vault, key, value)?;
@@ -182,6 +185,63 @@ impl SecretBackend for Fake {
     }
 }
 
+/// `inner` as one caller sees it: that caller's second read (its re-check)
+/// takes the value, says so, then waits until the test drops the sender.
+///
+/// Why: the wait holds one `set` between its re-check and its first write
+/// with no sleep. A panicking test drops the sender, so nothing hangs.
+#[derive(Debug)]
+struct Parked {
+    inner: Arc<Fake>,
+    reads: AtomicUsize,
+    reached: Sender<()>,
+    release: Mutex<Receiver<()>>,
+}
+
+impl Parked {
+    /// `(the mirror, "it is parked", "let it go on")`.
+    fn over(inner: &Arc<Fake>) -> (Self, Receiver<()>, Sender<()>) {
+        let (reached, parked) = channel();
+        let (go, release) = channel();
+        let mirror = Self {
+            inner: Arc::clone(inner),
+            reads: AtomicUsize::new(0),
+            reached,
+            release: Mutex::new(release),
+        };
+        (mirror, parked, go)
+    }
+}
+
+impl SecretBackend for Parked {
+    fn id(&self) -> BackendId {
+        self.inner.id()
+    }
+    fn capabilities(&self) -> Capabilities {
+        self.inner.capabilities()
+    }
+    fn get(&self, vault: &VaultName, key: &SecretKey) -> Result<Option<SecretValue>, SecretsError> {
+        let read = self.inner.get(vault, key);
+        if self.reads.fetch_add(1, Ordering::SeqCst) == 1 {
+            let _ = self.reached.send(());
+            // Ends when the test drops its sender; nothing is ever sent.
+            let _ = self.release.lock().unwrap().recv();
+        }
+        read
+    }
+    fn set(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<(), SecretsError> {
+        self.inner.set(vault, key, value)
+    }
+    fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {
+        self.inner.delete(vault, key)
+    }
+}
+
 #[cfg(unix)]
 fn set_mode(dir: &std::path::Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
@@ -212,6 +272,15 @@ fn fx(k: Option<&str>, o: Option<&str>) -> Fx {
 }
 
 impl Fx {
+    /// A new store over the same Keychain and a clone of the same index, as
+    /// the server builds one per request.
+    fn request_store(&self) -> SecretStore {
+        SecretStore::new(
+            Arc::clone(&self.keychain) as Arc<dyn SecretBackend>,
+            self.store.index().clone(),
+        )
+    }
+
     fn set_as(&self, value: &str, writer: StoreWriter) -> Result<SetResponse, SecretsError> {
         dual_set(
             &self.store,
@@ -624,6 +693,106 @@ fn dual_set_keychain_write_timeout_reports_both_stores() {
     assert!(response.reconciliation_needed);
     assert_ne!(response.outcome, SetOutcome::Stopped, "it may have landed");
     assert_eq!(fx.onepassword.sets.load(Ordering::SeqCst), 0);
+}
+
+/// Why: design §2.3 — two sets of one key could both pass their re-checks;
+/// the later one then wrote the Keychain over the first, whose caller had
+/// been told `updated`/`updated`, and the stores differed.
+/// What: set B is held between its re-check and its first write while set A
+/// runs. A must not finish: it gives up waiting with nothing written. B then
+/// writes both stores, and A's retry does too.
+/// Test: itself.
+#[test]
+fn dual_set_two_sets_of_one_key_never_leave_the_stores_apart() {
+    let fx = fx(Some(OLD), Some(OLD));
+    let (mirror, parked, go) = Parked::over(&fx.onepassword);
+    let store_b = fx.request_store();
+    let (a, b) = std::thread::scope(|scope| {
+        let mirror = &mirror;
+        let b = scope.spawn(move || {
+            let (new, person) = (v(OTHER), StoreWriter::Person);
+            dual_set(
+                &store_b,
+                mirror,
+                MIRROR_OP_CAP,
+                &vault(),
+                &key(),
+                &new,
+                person,
+            )
+        });
+        parked
+            .recv_timeout(Duration::from_secs(30))
+            .expect("set B reaches its re-check");
+        // The short cap bounds A's wait; B stays parked however long it is.
+        let a = dual_set(
+            &fx.request_store(),
+            fx.onepassword.as_ref(),
+            Duration::from_millis(50),
+            &vault(),
+            &key(),
+            &v(NEW),
+            StoreWriter::Person,
+        );
+        drop(go);
+        (a, b.join().unwrap().unwrap())
+    });
+    let (k, o) = fx.values();
+    assert!(
+        k == o,
+        "the stores differ, and set A was told {:?}",
+        a.map(|response| response.backends)
+    );
+    assert!(matches!(a, Err(SecretsError::LockTimeout { .. })), "{a:?}");
+    assert_eq!(k.as_deref(), Some(OTHER), "set B wrote both stores");
+    let both = (StoreOutcome::Updated, None, StoreOutcome::Updated, None);
+    assert_eq!(outcomes(&b), both);
+
+    assert_eq!(outcomes(&fx.set(NEW)), both, "A's retry");
+    assert_eq!(fx.values(), (Some(NEW.into()), Some(NEW.into())));
+}
+
+/// Why: one slow `op` may hold up its own key, never another key of the
+/// same vault.
+/// Test: itself.
+#[test]
+fn dual_set_of_another_key_does_not_wait_for_a_parked_one() {
+    let fx = fx(Some(OLD), Some(OLD));
+    let (mirror, parked, go) = Parked::over(&fx.onepassword);
+    let store_b = fx.request_store();
+    let (other_key, b) = std::thread::scope(|scope| {
+        let mirror = &mirror;
+        let b = scope.spawn(move || {
+            let (new, person) = (v(NEW), StoreWriter::Person);
+            dual_set(
+                &store_b,
+                mirror,
+                MIRROR_OP_CAP,
+                &vault(),
+                &key(),
+                &new,
+                person,
+            )
+        });
+        parked
+            .recv_timeout(Duration::from_secs(30))
+            .expect("set B reaches its re-check");
+        let other_key = dual_set(
+            &fx.request_store(),
+            fx.onepassword.as_ref(),
+            MIRROR_OP_CAP,
+            &vault(),
+            &SecretKey::new("OTHER_TOKEN").unwrap(),
+            &v(NEW),
+            StoreWriter::Person,
+        );
+        drop(go);
+        (other_key, b.join().unwrap().unwrap())
+    });
+    let saved = (StoreOutcome::Saved, None, StoreOutcome::Saved, None);
+    assert_eq!(outcomes(&other_key.unwrap()), saved);
+    let updated = (StoreOutcome::Updated, None, StoreOutcome::Updated, None);
+    assert_eq!(outcomes(&b), updated);
 }
 
 /// Why: AC1 — on rows 3 and 4 the Keychain write is skipped, but the agent
