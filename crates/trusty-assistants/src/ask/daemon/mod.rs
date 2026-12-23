@@ -15,19 +15,23 @@
 //! - `client` — [`ask_instance`]: start the daemon on demand, then ask;
 //! - `run` — [`run_daemon`], the `ta ask-daemon` body;
 //! - `status` — [`query_status`]: the build a running daemon reports (#13064);
-//! - `turn_timing` — the one `ask turn timing:` line per ask (#13441).
+//! - `turn_timing` — the one `ask turn timing:` line per ask (#13441);
+//! - `activity` — the opt-in model and tool step lines of a turn (#14098).
 //!
 //! Wire protocol: one connection carries one ask. The client writes one
 //! newline-terminated [`AskRequest`] and keeps its write half OPEN; the daemon
 //! writes one newline-terminated [`AskReply`]. EOF on the daemon's read side
 //! therefore means the client is gone, and the daemon drops that ask with any
-//! model call in flight; no answer is logged for it (#12453).
+//! model call in flight; no answer is logged for it (#12453). #14098: a
+//! request with `progress: true` gets zero or more `{"activity": ...}` lines
+//! before its reply line; any other request gets the reply line alone.
 //!
 //! Idle exit: the daemon exits when no connection is open, no ask is in
 //! flight, and its spawner has released it (closed the daemon's stdin). Every
 //! wake-up is an event — an accept, a connection ending, stdin EOF, a signal.
 //! Test: `tests` (in-process) and `tests/ask_daemon.rs` (the built binary).
 
+pub mod activity;
 mod client;
 mod run;
 mod server;
@@ -200,6 +204,15 @@ pub struct AskRequest {
     /// Test: `tests::a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<ClientSurface>,
+    /// #14098: `Some(true)` asks for the turn's model and tool step lines
+    /// ([`activity::ActivityLine`]) before the reply line. Absent or `false`
+    /// gets the reply line alone, as before, and is omitted from the wire.
+    /// Any protocol version carries it; an older daemon ignores it and sends
+    /// the reply line alone.
+    /// Test: `tests::activity_tests::a_progress_turn_writes_model_and_tool_events_in_order`,
+    /// `tests::activity_tests::a_turn_without_progress_writes_only_its_reply_line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<bool>,
 }
 
 impl AskRequest {
