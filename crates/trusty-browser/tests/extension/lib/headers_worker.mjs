@@ -45,12 +45,12 @@ function event() {
 }
 
 // `patch(file, text)` edits a source, to show that a test needs the guard it takes out. `rules` are leftovers of an
-//   earlier worker run.
+//   earlier worker run; `slow` stalls the first check of them.
 export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.0.0", patch = (_, text) => text,
-  failSweep = 0, api = true} = {}) {
+  failSweep = 0, slow = null, api = true} = {}) {
   const w = {rules:structuredClone(rules), order:[], sent:[], logs:[], tabs:new Set([7, 8]), hosts:true,
     grants:{"g-1":{scope:"profile", tab:null}, "g-2":{scope:"profile", tab:null}},
-    attached:new Map(), stall:{}, fail:{}, overlap:0, stored:[]};
+    attached:new Map(), stall:slow ? {list:slow} : {}, fail:{}, overlap:0, stored:[], standing:[]};
   const time = clock();
   let changing = 0, sweeps = failSweep;
   const step = async name => {
@@ -67,6 +67,7 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
   const ports = [];
   const connectNative = () => {
     w.order.push("connect");
+    w.standing.push(w.rules.length); // The rules in force as each port opens.
     const port = {onMessage:event(), onDisconnect:event(), postMessage:m => w.sent.push(plain(m)),
       disconnect(){ this.closed = true; }};
     ports.push(port);
@@ -149,14 +150,26 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
     for (const end = time.now() + ms; await time.step(end););
     await settle();
   }
-  // Lets time go by until `check` holds; false after 15 virtual seconds.
+  // Lets time go by until `check` holds; false after 15 virtual seconds. It looks between single turns first: a
+  //   `send` still under way moves the clock to its end after about 60 turns, which would end a stalled step.
   async function until(check) {
+    for (let i = 0; i < 25; i++) {
+      if (check()) return true;
+      await settle(1);
+    }
     for (const end = time.now() + 15000; time.now() < end;) {
       await new Promise(r => setTimeout(r, 1));
       if (check()) return true;
       await time.step(Math.min(end, time.now() + 250));
     }
     return check();
+  }
+  // Waits for the port after a loss and completes its handshake; false when none opened.
+  async function again() {
+    const seen = ports.length;
+    if (!await until(() => ports.length > seen)) return false;
+    await handshake();
+    return true;
   }
   // Sends one frame; resolves with its reply, or null when none came within the broker's 8 s (or `ms`).
   async function send(op, fields = {}, {grant = "g-1", ms = 7999} = {}) {
@@ -167,7 +180,7 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
     await settle();
     return reply();
   }
-  return Object.assign(w, {ctx, chrome, port, handshake, send, pass, until,
+  return Object.assign(w, {ctx, chrome, port, handshake, again, send, pass, until,
     set:(tab = 7, headers = [{name:NAME, value:VALUE}], origin = ORIGIN, options) =>
       send("page_headers", {tab, origin, headers}, options),
     clear:(tab = 7, options) => send("page_headers", {tab, origin:null, headers:[]}, options),

@@ -104,7 +104,7 @@ test("a clear needs no grant row", async () => {
 test("leftover rules go first at a worker start, before the port opens", () => guarded(async options => {
   const w = await worker({rules:LEFTOVER, ...options});
   assert.ok(await w.until(() => w.order.includes("connect")), "never connected");
-  assert.deepEqual([w.rules, w.order.slice(0, 3)], [[], ["list", "remove", "connect"]]);
+  assert.deepEqual([w.rules, w.order.slice(0, 4)], [[], ["list", "remove", "list", "connect"]]);
 }, "worker.js", "TrustyHeaders.ready()", "Promise.resolve()"));
 
 test("a failed start cleanup keeps the port closed until a later one works", async () => {
@@ -244,6 +244,57 @@ test("a clear that Chrome refuses or never answers is a fixed code", async () =>
   w.stall.remove = new Promise(() => {});
   await answered(w.clear(), "HeadersFailed");
 });
+
+// R1, R7: the check before a port opens does not wait for the tab's queue.
+test("a rule change Chrome applied and never answered is gone before the port opens again", () => guarded(async options => {
+  const w = await connected(options);
+  w.landed = new Promise(() => {});
+  await answered(w.set(), "HeadersFailed");
+  await answered(w.clear(), "HeadersFailed");
+  assert.equal(w.ofTab(7).length, 2, "the clear waits behind the change");
+  await w.drop();
+  assert.ok(await w.again(), "never connected again");
+  assert.deepEqual([w.standing, w.rules], [[0, 0], []]);
+  w.landed = null;
+  assert.deepEqual((await w.set(8)).result, ACTIVE, "other tabs go on");
+}, "headers.js", "      swept = null; // The next", "      // The next"));
+
+test("removals that keep failing keep the port closed", () => guarded(async options => {
+  const w = await connected(options);
+  await w.set();
+  w.fail.remove = Infinity;
+  await w.drop();
+  await w.pass(60000);
+  assert.deepEqual([w.standing, w.rules.length], [[0], 2], "a port opened over standing rules");
+  w.fail.remove = 0;
+  await w.pass(31000); // The longest wait between two connects is 30 s.
+  assert.deepEqual([w.standing, w.rules], [[0, 0], []]);
+}, "headers.js", "      swept = null; // The next", "      // The next"));
+
+test("a start cleanup that outlives its bound spares a newer set", () => guarded(async options => {
+  const slow = gate(), w = await worker({rules:LEFTOVER, slow:slow.wait, ...options});
+  await w.pass(7000);
+  assert.deepEqual(w.standing, [], "connected before the check");
+  delete w.stall.list;
+  assert.ok(await w.again(), "never connected");
+  assert.deepEqual((await w.set()).result, ACTIVE);
+  slow.open();
+  await settle();
+  assert.equal(w.ofTab(7).length, 2, "the late cleanup removed the newer set");
+}, "headers.js", "if (run.over) throw unswept();", ""));
+
+test("a pending set's rule ids are not given to a newer set", () => guarded(async options => {
+  const w = await connected(options), wait = gate();
+  w.stall.install = wait.wait;
+  await answered(w.set(), "HeadersFailed");
+  await w.drop();
+  delete w.stall.install;
+  assert.ok(await w.again(), "never connected again");
+  assert.deepEqual((await w.set(8)).result, ACTIVE);
+  wait.open();
+  await settle();
+  assert.deepEqual([w.ofTab(7).length, w.ofTab(8).length], [0, 2], "the late set or its removal hit the newer one");
+}, "headers.js", "Math.max(nextRule, ", "Math.max(1, "));
 
 // The bypass, as Chrome keeps it: Network.disable and a detach end it.
 const held = w => w.attached.get(7)?.bypass === true;

@@ -4,8 +4,8 @@
 // What: {tab, origin, headers:[{name, value}]} replaces the tab's set by declarativeNetRequest session rules;
 //   {tab, origin:null, headers:[]} clears it, with or without a grant row. The answer is {active: count}. Rules
 //   act while this worker is stopped and survive its reload, so they are removed on a clear, a closed tab, a
-//   grant's end, a lost native port and a detached debugger, and `ready` removes leftovers before each worker
-//   connects. Sets, clears and those removals of one tab run through one queue and never overlap; a set whose
+//   grant's end, a lost native port and a detached debugger, and `ready` removes leftovers before each port
+//   opens. Sets, clears and those removals of one tab run through one queue and never overlap; a set whose
 //   port or grant ended is refused, or removed again. A debugger attachment held in emulation.js keeps the page's
 //   service worker from answering in place of the network. A failure is a fixed code only: never Chrome's text, a
 //   name or a value, and nothing is logged or stored.
@@ -167,20 +167,31 @@ globalThis.TrustyHeaders = (() => {
     } finally { jobs.delete(job); }
   }
 
-  // Why: rules outlive the worker that set them (#14102).
-  // What: removes every session rule, all of them ours, once per worker run; a failure rejects with fixed text
-  //   and the next call tries again. worker.js calls it first and awaits it before each connect.
+  // Why: rules outlive the worker that set them, and a rule change Chrome never answers blocks its tab's queue
+  //   (#14102). So this check runs outside every queue.
+  // What: removes every session rule, all of them ours, and resolves once Chrome lists none; one check serves until
+  //   the port is lost. A failure rejects with fixed text and the next call tries again. worker.js awaits it before
+  //   each connect. A check past its time (`run.over`) starts no removal, and an id is never given twice in one
+  //   worker run, so a late removal cannot reach a newer set.
   // Test: tests/extension/test_headers.mjs `leftover rules go first at a worker start, before the port opens`,
-  //   `a failed start cleanup keeps the port closed until a later one works`.
-  async function sweep() {
+  //   `a rule change Chrome applied and never answered is gone before the port opens again`,
+  //   `removals that keep failing keep the port closed`, `a start cleanup that outlives its bound spares a newer set`,
+  //   `a pending set's rule ids are not given to a newer set`.
+  async function sweep(run) {
     if (!chrome.declarativeNetRequest) return;
-    const removeRuleIds = (await chrome.declarativeNetRequest.getSessionRules()).map(r => r.id);
-    nextRule = Math.max(0, ...removeRuleIds) + 1;
-    if (removeRuleIds.length > 0) await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds});
+    const standing = async () => (await chrome.declarativeNetRequest.getSessionRules()).map(r => r.id);
+    const removeRuleIds = await standing();
+    nextRule = Math.max(nextRule, ...removeRuleIds.map(id => id + 1));
+    if (run.over) throw unswept();
+    if (removeRuleIds.length === 0) return;
+    await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds});
+    if ((await standing()).length > 0) throw unswept();
   }
   const unswept = () => new Error("Header cleanup failed. Retrying…");
   function ready() {
-    return swept ??= bounded(sweep(), ANSWER_MS, unswept).catch(() => { swept = null; throw unswept(); });
+    const run = {over:false};
+    return swept ??= bounded(sweep(run), ANSWER_MS, () => { run.over = true; return unswept(); })
+      .catch(() => { swept = null; throw unswept(); });
   }
   return {
     spec, command, ready,
@@ -204,6 +215,7 @@ globalThis.TrustyHeaders = (() => {
     },
     // The native port is gone, so nobody can send a clear.
     async lost() {
+      swept = null; // The next connect checks again: a removal below can fail, or wait for ever.
       const tabs = new Set([...active.keys(), ...[...jobs].map(job => job.tab)]);
       kill(() => true, "HeadersFailed");
       await Promise.all([...tabs].map(tab => cleanup(tab)));
