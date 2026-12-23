@@ -707,3 +707,121 @@ async fn a_capture_learns_of_a_set_made_while_it_runs() {
     assert!(*seen.lock().expect("seen"));
     assert!(hides(&running));
 }
+
+/// The notice of one cleared set, as the reply carries it.
+fn told(tab: i64) -> Json {
+    json(&format!(
+        r#"{{"ok":true,"headers_cleared":[{{"tab":{tab},"origin":"{SITE}"}}]}}"#
+    ))
+}
+
+fn plain() -> Json {
+    json(r#"{"ok":true}"#)
+}
+
+/// Sessions 1 and 3 share a grant, so only the session tells them apart.
+#[tokio::test]
+async fn a_takeover_clears_only_another_sessions_headers() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    set(&record, &owner(8, 1), &worker).await;
+    for (generation, tab, session) in [("gen-1", 7, 1), ("gen-1", 9, 3), ("gen-2", 7, 3)] {
+        let taken = record.take_over(generation, tab, session, &worker).await;
+        assert_eq!(taken, Ok(()), "{generation} {tab} {session}");
+    }
+    assert_eq!(live_tabs(&record), [7, 8]);
+    assert_eq!(worker.log().len(), 2, "nothing was sent");
+    assert_eq!(record.take_over("gen-1", 7, 3, &worker).await, Ok(()));
+    assert_eq!(live_tabs(&record), [8]);
+    assert_eq!(worker.log()[2..], [(7, 0)]);
+    assert_eq!(record.tell(3, plain()), plain(), "another session's notice");
+    assert_eq!(record.tell(1, plain()), told(7));
+    assert_eq!(record.tell(1, plain()), plain(), "told twice");
+}
+
+#[tokio::test]
+async fn an_unconfirmed_takeover_is_refused_and_told_to_nobody() {
+    for answer in [
+        Err(Refusal::new("HeadersFailed")),
+        Err(Refusal::new("BrowserDisconnected")),
+        Ok(active(1)),
+    ] {
+        let worker = FakeWorker::scripted(vec![Ok(active(1)), answer]);
+        let record = ActiveHeaders::default();
+        set(&record, &owner(7, 1), &worker).await;
+        let taken = record.take_over("gen-1", 7, 2, &worker).await;
+        assert!(taken.is_err(), "the tab still has them");
+        assert_eq!(*worker.dropped.lock().expect("dropped"), ["gen-1"]);
+        assert_eq!(record.tell(1, plain()), plain());
+    }
+}
+
+/// Session ids are not used again, so a notice nobody can hear would stay.
+#[tokio::test]
+async fn an_ended_session_is_owed_no_notice() {
+    let (record, worker) = (Arc::new(ActiveHeaders::default()), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    assert_eq!(record.take_over("gen-1", 7, 2, &worker).await, Ok(()));
+    record.end_session(1);
+    assert!(
+        record.state().cleared.is_empty(),
+        "ended after the takeover"
+    );
+    set(&record, &owner(7, 3), &worker).await;
+    let ender = Arc::clone(&record);
+    *worker.during.lock().expect("during") = Some(Box::new(move || {
+        ender.end_session(3);
+    }));
+    assert_eq!(record.take_over("gen-1", 7, 2, &worker).await, Ok(()));
+    assert!(record.state().cleared.is_empty(), "ended during it");
+}
+
+/// A session's own clear, or a set that failed, is no news to it.
+#[tokio::test]
+async fn an_own_clear_leaves_no_notice() {
+    let answers = vec![Ok(active(1)), Ok(active(0)), Ok(active(1))];
+    let worker = FakeWorker::scripted(answers);
+    let record = ActiveHeaders::default();
+    let who = owner(7, 1);
+    set(&record, &who, &worker).await;
+    let clear = frame(SITE, &[]);
+    let cleared = record.run(&who, &clear, vault_with(""), &worker).await;
+    assert!(cleared.is_ok());
+    set(&record, &who, &worker).await;
+    let busy = Err(Refusal::new("DebuggerBusy"));
+    worker.script.lock().expect("script").push_back(busy);
+    let failed = record.run(&who, &one(), vault_with(""), &worker).await;
+    assert_eq!(failed.expect_err("busy").code, "DebuggerBusy");
+    assert!(record.state().entries.is_empty());
+    assert_eq!(record.tell(1, plain()), plain());
+}
+
+/// A reply at the frame limit goes out whole; the notice is not lost.
+#[tokio::test]
+async fn a_notice_without_room_waits_for_the_next_reply() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    assert_eq!(record.take_over("gen-1", 7, 2, &worker).await, Ok(()));
+    let full = "x".repeat(crate::frame::MAX_FRAME - 20);
+    let full = Json::object([("text", Json::Str(full))]);
+    assert!(crate::frame::encode(&full).is_ok());
+    assert!(record.tell(1, full.clone()) == full, "the reply changed");
+    assert_eq!(record.tell(1, plain()), told(7));
+}
+
+/// The values stay masked until the clear is confirmed, and in every capture
+/// that saw them until that capture ends.
+#[tokio::test]
+async fn a_takeover_keeps_the_masks_until_the_clear_is_confirmed() {
+    let (record, worker) = (Arc::new(ActiveHeaders::default()), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    let running = record.watch();
+    let (seen, out) = (Arc::new(Mutex::new(false)), Arc::clone(&record));
+    let flag = Arc::clone(&seen);
+    *worker.during.lock().expect("during") = Some(Box::new(move || {
+        *flag.lock().expect("seen") = hides(&out.watch());
+    }));
+    assert_eq!(record.take_over("gen-1", 7, 2, &worker).await, Ok(()));
+    assert!(*seen.lock().expect("seen"), "a capture started meanwhile");
+    assert!(hides(&running), "a capture from before the takeover");
+}

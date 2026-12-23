@@ -15,6 +15,9 @@ use trusty_browser::proof::{Hello, Role, pairing_proof};
 use super::secrets::Secrets;
 use super::*;
 
+#[path = "headers_takeover.rs"]
+mod takeover;
+
 /// A value no redaction rule knows by its shape, so only its own mask hides it.
 const CANARY: &str = "plain canary one";
 /// The pairing key of the capture's profile, as in `broker_grants.rs`.

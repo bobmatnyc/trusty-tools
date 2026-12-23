@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 use trusty_secrets::{SecretKey, SecretValue};
 
 use super::*;
-use crate::broker::{Broker, BrokerOptions, SessionRef};
+use crate::broker::{Broker, BrokerOptions, Claim, SessionRef};
 use crate::headers_grant::{Resolve, Token, VaultFault};
 use crate::pages_netcap_masks::CaptureMasks;
 use crate::pages_netcap_redact::Counts;
@@ -40,7 +40,23 @@ fn owner() -> Owner {
     }
 }
 
-/// A broker with worker `gen`, grant `g-1` and session 1.
+/// The lease of `session` on tab 7.
+fn claim(session: u64) -> Claim {
+    Claim {
+        generation: "gen".into(),
+        tab: 7,
+        owner: format!("owner-{session}"),
+        owner_session: session,
+        token: format!("lease-{session}"),
+        deadline: f64::MAX,
+        busy: false,
+        document: None,
+        origin: None,
+        indicator: false,
+    }
+}
+
+/// A broker with worker `gen`, grant `g-1` and session 1, which leases tab 7.
 fn rig() -> (tempfile::TempDir, Broker, UnixStream) {
     let dir = tempfile::tempdir().expect("tempdir");
     let private = std::fs::Permissions::from_mode(0o700);
@@ -59,6 +75,7 @@ fn rig() -> (tempfile::TempDir, Broker, UnixStream) {
             kill: Arc::new(Notify::new()),
         });
         inner.grants.push(grant());
+        inner.claims.push(claim(1));
     }
     (dir, broker, worker)
 }
@@ -115,17 +132,22 @@ impl Worker for Yes {
     fn drop_connection(&self, _: &str) {}
 }
 
-/// Put one confirmed set on the record.
-async fn put(core: &Core) {
+/// A call that sets one header.
+fn one() -> Json {
     let row = Json::object([
         ("name", Json::from("X-Preview")),
         ("value_ref", Json::from("secret://OPEN_KEY")),
         ("grant", Json::from("ab".repeat(32))),
     ]);
-    let request = Json::object([
+    Json::object([
         ("origin", Json::from("https://app.example.test")),
         ("headers", Json::Array(vec![row])),
-    ]);
+    ])
+}
+
+/// Put one confirmed set on the record.
+async fn put(core: &Core) {
+    let request = one();
     let who = owner();
     let set = core.headers.run(&who, &request, Arc::new(Yes), &Yes);
     set.await.expect("set");
@@ -158,6 +180,29 @@ async fn a_set_needs_its_grant_its_session_and_its_connection() {
     core.retire(&mut core.lock(), "g-1", "revoked");
     assert_eq!(code(&owner()), ended(), "an ended grant");
     assert_eq!(code(&link), ended(), "an ended grant, the link gone too");
+    broker.close().await;
+}
+
+/// A set that lost its tab during the vault read must not land on the tab of
+/// the session that took it.
+#[tokio::test]
+async fn a_set_needs_its_own_lease_on_the_tab() {
+    let (_dir, broker, mut worker) = rig();
+    let core = broker.core();
+    let request = one();
+    for held in [None, Some(claim(2)), Some(Claim { tab: 8, ..claim(1) })] {
+        core.lock().claims = held.into_iter().collect();
+        let (who, workers) = (owner(), Workers(Arc::clone(core)));
+        let set = core.headers.run(&who, &request, Arc::new(Yes), &workers);
+        assert_eq!(set.await.expect_err("no lease").code, "StaleLease");
+        assert!(!masked(core), "a refused set stays on the record");
+    }
+    let clear = Json::object([("headers", Json::Array(Vec::new()))]);
+    let (who, workers) = (owner(), Workers(Arc::clone(core)));
+    let late = core.headers.run(&who, &clear, Arc::new(Yes), &workers);
+    assert_eq!(late.await.expect_err("no lease").code, "StaleLease");
+    let sent = tokio::time::timeout(Duration::from_millis(200), worker.read_u8()).await;
+    assert!(sent.is_err(), "a command reached the worker");
     broker.close().await;
 }
 

@@ -6,8 +6,8 @@
 //! the lease still never repeats.
 //! What: [`run`] dispatches one op; [`send`] is one worker command with the
 //! contract's lease and grant fate on refusal; `pages_select.rs` takes or
-//! renews a lease; [`switch`] focuses the leased tab on a profile grant. Claim state lives in
-//! `Inner.claims` and is changed only between awaits.
+//! renews a lease; [`switch`] focuses the leased tab on a profile grant.
+//! Claim state lives in `Inner.claims` and is changed only between awaits.
 //! Test: `page_ops_replay_byte_identically` in `tests/parity_pages.rs`;
 //! `an_idle_lease_expires_and_a_busy_one_does_not` in `src/leases.rs`.
 

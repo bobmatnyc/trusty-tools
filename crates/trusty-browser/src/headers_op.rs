@@ -30,6 +30,7 @@ pub(crate) struct Workers(pub(crate) Arc<Core>);
 
 impl Worker for Workers {
     /// Test: `a_set_needs_its_grant_its_session_and_its_connection`,
+    /// `a_set_needs_its_own_lease_on_the_tab`,
     /// `a_worker_lost_during_the_vault_read_keeps_the_session` in `tests/parity_pages.rs`.
     fn live(&self, owner: &Owner) -> Result<(), Refusal> {
         let inner = self.0.lock();
