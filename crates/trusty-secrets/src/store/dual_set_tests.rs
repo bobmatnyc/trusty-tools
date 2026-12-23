@@ -367,15 +367,15 @@ fn fx_k_locked() -> Fx {
 #[test]
 fn dual_set_recheck_difference_stops_before_any_write() {
     // The Keychain copy changes between read 1 and the re-check (read 2).
-    let fx = fx(Some(OLD), Some(OLD));
-    fx.keychain.swap_on_read(2, Some(OTHER));
-    let response = fx.set(NEW);
+    let fx1 = fx(Some(OLD), Some(OLD));
+    fx1.keychain.swap_on_read(2, Some(OTHER));
+    let response = fx1.set(NEW);
     let got = outcomes(&response);
     assert_eq!(got.0, StoreOutcome::Conflict);
     assert_eq!(got.2, StoreOutcome::Skipped);
-    assert_eq!(fx.values(), (Some(OTHER.into()), Some(OLD.into())));
-    assert_eq!(fx.keychain.sets.load(Ordering::SeqCst), 0);
-    assert_eq!(fx.onepassword.sets.load(Ordering::SeqCst), 0);
+    assert_eq!(fx1.values(), (Some(OTHER.into()), Some(OLD.into())));
+    assert_eq!(fx1.keychain.sets.load(Ordering::SeqCst), 0);
+    assert_eq!(fx1.onepassword.sets.load(Ordering::SeqCst), 0);
 
     // The 1Password copy appears between read 1 and its first re-check.
     let fx2 = fx(None, None);
@@ -414,9 +414,9 @@ fn dual_set_recheck_difference_stops_before_any_write() {
 /// Test: itself.
 #[test]
 fn dual_set_partial_write_reports_reconciliation_and_a_retry_writes_nothing() {
-    let fx = fx(Some(OLD), Some(OLD));
-    fx.onepassword.fail_set.store(true, Ordering::SeqCst);
-    let response = fx.set(NEW);
+    let fx1 = fx(Some(OLD), Some(OLD));
+    fx1.onepassword.fail_set.store(true, Ordering::SeqCst);
+    let response = fx1.set(NEW);
     let got = outcomes(&response);
     assert_eq!(
         got,
@@ -429,13 +429,13 @@ fn dual_set_partial_write_reports_reconciliation_and_a_retry_writes_nothing() {
     );
     assert!(response.reconciliation_needed);
     assert_eq!(
-        fx.values(),
+        fx1.values(),
         (Some(NEW.into()), Some(OLD.into())),
         "no rollback"
     );
 
-    fx.onepassword.fail_set.store(false, Ordering::SeqCst);
-    let retry = fx.set(NEW);
+    fx1.onepassword.fail_set.store(false, Ordering::SeqCst);
+    let retry = fx1.set(NEW);
     let got = outcomes(&retry);
     assert_eq!(
         (got.0, got.2),
@@ -443,14 +443,14 @@ fn dual_set_partial_write_reports_reconciliation_and_a_retry_writes_nothing() {
     );
     assert_eq!(retry.outcome, SetOutcome::Stopped);
     assert!(retry.reconciliation_needed);
-    assert_eq!(fx.values(), (Some(NEW.into()), Some(OLD.into())));
-    let other = fx.set(OTHER);
+    assert_eq!(fx1.values(), (Some(NEW.into()), Some(OLD.into())));
+    let other = fx1.set(OTHER);
     assert_eq!(
         other.outcome,
         SetOutcome::Stopped,
         "a different value stops too"
     );
-    assert_eq!(fx.values(), (Some(NEW.into()), Some(OLD.into())));
+    assert_eq!(fx1.values(), (Some(NEW.into()), Some(OLD.into())));
 
     // A new key: Keychain saved, 1Password failed; the retry is row 4.
     let fx2 = fx(None, None);
@@ -490,18 +490,18 @@ fn dual_set_primary_failure_never_writes_the_mirror() {
 fn dual_set_denied_or_index_failing_key_writes_nothing_on_rows_3_and_4() {
     for o in [Some(NEW), None] {
         // A denied key, written by an agent.
-        let fx = fx(None, o);
-        fx.store.set(&vault(), &key(), &v(NEW)).unwrap();
-        fx.store
+        let fx1 = fx(None, o);
+        fx1.store.set(&vault(), &key(), &v(NEW)).unwrap();
+        fx1.store
             .set_agents_may_use(&vault(), &key(), false)
             .unwrap();
-        let err = fx.set_as(NEW, StoreWriter::Agent).unwrap_err();
+        let err = fx1.set_as(NEW, StoreWriter::Agent).unwrap_err();
         assert!(
             matches!(err, SecretsError::AgentUseRefused { .. }),
             "{err:?}"
         );
-        assert_eq!(fx.onepassword.sets.load(Ordering::SeqCst), 0);
-        assert_eq!(fx.onepassword.value(), o.map(Into::into));
+        assert_eq!(fx1.onepassword.sets.load(Ordering::SeqCst), 0);
+        assert_eq!(fx1.onepassword.value(), o.map(Into::into));
 
         // A corrupt index, written by the operator.
         let fx2 = fx(None, o);
