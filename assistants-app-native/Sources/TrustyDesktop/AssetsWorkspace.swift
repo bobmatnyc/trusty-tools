@@ -7,8 +7,22 @@ private enum AssetTab: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
-private enum ThreadOrder: String, CaseIterable {
-    case modified = "Last modified", created = "Date created", name = "Name"
+enum ThreadOrder: String, CaseIterable {
+    case modified = "Date", created = "Date created", name = "Name", project = "Project"
+
+    func precedes(_ a: ThreadItem, _ b: ThreadItem) -> Bool {
+        if self == .project {
+            let comparison = a.project.localizedStandardCompare(b.project)
+            if comparison != .orderedSame { return comparison == .orderedAscending }
+        }
+        if self == .modified || self == .created {
+            let left = self == .created ? a.created : (a.updated ?? a.created)
+            let right = self == .created ? b.created : (b.updated ?? b.created)
+            if left != right { return (left ?? -.infinity) > (right ?? -.infinity) }
+        }
+        let name = a.name.localizedStandardCompare(b.name)
+        return name == .orderedSame ? (a.assistant, a.id) < (b.assistant, b.id) : name == .orderedAscending
+    }
 }
 
 enum AssetFileOrder: String, CaseIterable {
@@ -111,7 +125,7 @@ struct AssetsWorkspace: View {
 
     private var filteredThreads: [ThreadItem] {
         store.threads.filter { item in
-            (assistant == nil || item.assistant == assistant) && (project == nil || item.project == project)
+            (tab == .threads ? item.assistant == (assistant ?? store.activeAssistant) : (assistant == nil || item.assistant == assistant)) && (project == nil || item.project == project)
         }
     }
 
@@ -237,7 +251,8 @@ struct AssetsWorkspace: View {
     private var scopeMenu: some View {
         Menu {
             Picker("Assistant", selection: $assistant) {
-                Text("All assistants").tag(nil as String?)
+                if tab == .media { Text("All assistants").tag(nil as String?) }
+                else { Text(store.activeAssistant ?? "Current assistant").tag(nil as String?) }
                 ForEach(store.assistants.sorted(), id: \.self) { Text($0).tag(Optional($0)) }
             }
             Picker("Project", selection: $project) {
@@ -262,10 +277,11 @@ struct AssetsWorkspace: View {
     }
 
     private var threadsView: some View {
-        let items = filteredThreads.filter { matches($0.name, $0.assistant, projectTitle($0.project)) }.sorted(by: threadBefore)
+        let items = filteredThreads.filter { matches($0.name, $0.assistant, projectTitle($0.project)) }.sorted(by: order.precedes)
         return VStack(spacing: 0) {
             HStack {
                 scopeMenu
+                Text(assistant ?? store.activeAssistant ?? "").fontWeight(.semibold)
                 Menu {
                     Picker("Order", selection: $order) {
                         ForEach(ThreadOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -292,14 +308,6 @@ struct AssetsWorkspace: View {
                 }
             }.assetList().overlay { emptyState(items.isEmpty, loading: !store.loaded, title: "No matching threads") }
         }
-    }
-
-    private func threadBefore(_ a: ThreadItem, _ b: ThreadItem) -> Bool {
-        let left = order == .created ? a.created : a.updated
-        let right = order == .created ? b.created : b.updated
-        if order != .name, left != right { return (left ?? -.infinity) > (right ?? -.infinity) }
-        let byName = a.name.localizedStandardCompare(b.name)
-        return byName == .orderedSame ? (a.assistant, a.id) < (b.assistant, b.id) : byName == .orderedAscending
     }
 
     private func threadRow(_ line: ThreadLine) -> some View {

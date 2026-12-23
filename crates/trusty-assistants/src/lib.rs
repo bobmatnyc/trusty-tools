@@ -89,6 +89,8 @@ pub mod runner;
 // #11632: the project registry the knowledge pipeline reads its sources from.
 pub mod registry;
 pub mod rpc;
+// #14063: `ta settings`, the configuration routes the console serves.
+pub mod settings;
 // #13437: native task lists, their store, `ta tasks` and the `task_lists` ask tool.
 pub mod tasks;
 // #13436: native work and personal contact tables, their tiers and `ta contacts`.

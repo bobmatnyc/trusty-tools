@@ -755,8 +755,8 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          next message is that yes, call `{SEND_EMAIL_TOOL_NAME}` again with the same draft and the \
          approval id. Never say it was sent until a call with the approval id returns status \
          `sent`.\n\
-         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
-         Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
+         For coding tasks call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `tc` for Trusty Code. \
+         Use target `architect` only when asked to route through the Architect. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
          the call, tell the user the request is proposed and awaiting their approval, give the \
          `approve_command` it returned, and say you did not do the work yourself. Never say it \

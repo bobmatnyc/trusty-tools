@@ -57,8 +57,10 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// cancels when the link drops, and (review round) its redaction mirrors the broker's; (fix3) an unnamed
 /// read-op exception names `worker_exception` and a capture always ends its debugger turn;
 /// #14034: an idle capture skips filtered and over-cap requests, and a `worker_exception` names its class;
+/// #13420: the Architect panel shows a sent message's wait, scrolls to a new reply, keeps its selected thread
+/// and labels an unread one, which panel_link.js stores;
 /// #14053: pages_text.js holds page_replace_text, which pages.js wires in.
-const EMBEDDED_SIGNATURE: &str = "279e7b67802e31f2473db4688532f2e9da1fcaa166a1dec2eac966a153d8443f";
+const EMBEDDED_SIGNATURE: &str = "68b6420240c635dfac47896f4c53dbbc1a801540f3bcb5b8d3dc5dcad16ec45e";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

@@ -69,7 +69,28 @@ final class ChatStore {
     var threads: [ThreadItem] = []
     var assistants: [String] = []
     private(set) var projects: [WorkspaceProject]?
-    var selection: ThreadKey?
+    private var chosenAssistant: String?
+    private var lastSelection: [String: ThreadKey] = [:]
+    var selection: ThreadKey? {
+        didSet {
+            if let selection {
+                chosenAssistant = selection.assistant
+                lastSelection[selection.assistant] = selection
+            }
+        }
+    }
+    var activeAssistant: String? {
+        if let chosenAssistant, assistants.contains(chosenAssistant) { return chosenAssistant }
+        if let defaultAgent, assistants.contains(defaultAgent) { return defaultAgent }
+        return assistants.first
+    }
+    func chooseAssistant(_ id: String) {
+        guard assistants.contains(id), !creating else { return }
+        chosenAssistant = id
+        let local = threads.filter { $0.assistant == id }
+        selection = local.first { $0.key == lastSelection[id] }?.key ?? local.first?.key
+        saveDirectory()
+    }
     var messages: [ThreadKey: [Message]] = [:]
     private(set) var streamingReplyText: [ThreadKey: String] = [:]
     private(set) var completedSpeechTurn: [ThreadKey: String] = [:]
@@ -167,7 +188,9 @@ final class ChatStore {
             defaultAgent = agents.default
             threads = index.threads
             assistants = index.assistants
-            if !threads.contains(where: { $0.key == selection }) { selection = threads.first { $0.assistant == agents.default }?.key ?? threads.first?.key }
+            if !threads.contains(where: { $0.key == selection }) {
+                selection = threads.first { $0.assistant == activeAssistant }?.key
+            }
             saveDirectory()
             directoryError = nil
             loaded = true
@@ -207,7 +230,7 @@ final class ChatStore {
         try await api.delete(key)
         historyGeneration[key, default: 0] += 1
         threads.removeAll { $0.key == key }
-        if selection == key { selection = threads.first?.key }
+        if selection == key { selection = threads.first { $0.assistant == key.assistant }?.key }
         drafts[key] = nil
         attachments[key] = nil
         errors[key] = nil

@@ -337,12 +337,24 @@ async fn every_other_key_posts_nothing_and_writes_nothing() {
         project.path().display()
     );
     std::fs::write(home.config_path(), config).expect("config");
-    propose(&home, Target::Tc, Some("proposed"), "plan it")
-        .await
-        .expect("propose");
-    propose(&home, Target::Tc, Some("declined"), "plan it")
-        .await
-        .expect("propose");
+    propose(
+        &home,
+        Some(home.path()),
+        Target::Tc,
+        Some("proposed"),
+        "plan it",
+    )
+    .await
+    .expect("propose");
+    propose(
+        &home,
+        Some(home.path()),
+        Target::Tc,
+        Some("declined"),
+        "plan it",
+    )
+    .await
+    .expect("propose");
     decline(&home, "declined", DeclineVia::Cli)
         .await
         .expect("decline");

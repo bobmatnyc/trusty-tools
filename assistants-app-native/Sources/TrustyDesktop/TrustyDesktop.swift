@@ -9,27 +9,16 @@ struct DesktopView: View {
     @State private var handsFree = false
     @State private var speech = ReplySpeech()
     @State private var dictatingThread: ThreadKey?
-    @State private var sidebarVisible = false
+    @AppStorage("desktop.sidebarVisible") private var sidebarVisible = true
+    @AppStorage("desktop.threadOrder") private var order = ThreadOrder.modified
+    @State private var showUsage = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let sidebarWidth: CGFloat = 215
+    private let sidebarWidth: CGFloat = 265
     private let accent = Foundry.accent
 
     var body: some View {
         HStack(spacing: 0) {
-            List(selection: $store.selection) {
-                Section {
-                    ForEach(store.threads, id: \.key) { thread in
-                        ThreadSidebarRow(store: store, thread: thread)
-                            .foregroundStyle(Foundry.sidebarText)
-                            .badge(store.needsInput.contains(thread.key) ? 1 : 0)
-                            .tag(thread.key)
-                            .listRowBackground(thread.key == store.selection ? Foundry.sidebarSelection : Foundry.sidebar)
-                    }
-                } header: { Text("Threads").foregroundStyle(Foundry.sidebarAccent) }
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .background(Foundry.sidebar)
+            sidebar
             .frame(width: sidebarWidth)
             .overlay(alignment: .trailing) { Divider() }
             .frame(width: sidebarVisible ? sidebarWidth : 0, alignment: .trailing)
@@ -53,13 +42,36 @@ struct DesktopView: View {
             }
         }
         .toolbar {
-            ToolbarItem {
+            ToolbarItem(placement: .principal) {
                 Menu {
-                    ForEach(store.assistants, id: \.self) { assistant in
-                        Button(assistant) { Task { await store.create(assistant) } }
+                    ForEach(store.assistants, id: \.self) { id in
+                        Button { store.chooseAssistant(id) } label: {
+                            if store.activeAssistant == id { Label(id, systemImage: "checkmark") }
+                            else { Text(id) }
+                        }
                     }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "waveform").foregroundStyle(.white).padding(5)
+                            .background(Foundry.accent, in: RoundedRectangle(cornerRadius: 7))
+                        Text(store.activeAssistant ?? "Choose assistant").font(.system(.title3, design: .serif).bold())
+                        if store.busy.contains(where: { $0.assistant == store.activeAssistant }) {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                }.menuStyle(.borderlessButton).fixedSize()
+                .disabled(store.creating || store.assistants.isEmpty || dictatingThread != nil)
+                .help("Switch assistant")
+            }
+            ToolbarItem {
+                Button { showUsage = true } label: { Image(systemName: "dollarsign.circle") }
+                    .help("Usage costs").accessibilityLabel("Usage costs")
+            }
+            ToolbarItem {
+                Button {
+                    if let id = store.activeAssistant { Task { await store.create(id) } }
                 } label: { Label("New thread", systemImage: "square.and.pencil") }
-                .help("New thread").disabled(store.creating || store.assistants.isEmpty)
+                .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -74,6 +86,7 @@ struct DesktopView: View {
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
+        .sheet(isPresented: $showUsage) { DesktopUsage(api: store.api) }
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
             if !enabled { queuedVoice = nil; speech.stop() }
@@ -87,6 +100,33 @@ struct DesktopView: View {
         .onChange(of: voiceMuted) { _, muted in if muted { queuedVoice = nil } }
         .tint(accent)
         .frame(minWidth: 770, minHeight: 570)
+    }
+
+    private var sidebar: some View {
+        let items = store.threads.filter { $0.assistant == store.activeAssistant }.sorted(by: order.precedes)
+        return VStack(spacing: 0) {
+            HStack {
+                Text(store.activeAssistant ?? "Threads").font(.headline).lineLimit(1)
+                Spacer()
+                Menu {
+                    Picker("Sort threads", selection: $order) {
+                        ForEach(ThreadOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                } label: { Label(order.rawValue, systemImage: "arrow.up.arrow.down") }
+                    .fixedSize().menuStyle(.borderlessButton).help("Sort threads")
+            }.padding(14).foregroundStyle(Foundry.sidebarAccent)
+            List(selection: $store.selection) {
+                ForEach(items, id: \.key) { thread in
+                    ThreadSidebarRow(store: store, thread: thread)
+                        .foregroundStyle(Foundry.sidebarText)
+                        .badge(store.needsInput.contains(thread.key) ? 1 : 0)
+                        .tag(thread.key)
+                        .listRowBackground(thread.key == store.selection ? Foundry.sidebarSelection : Foundry.sidebar)
+                }
+            }
+            .listStyle(.sidebar).scrollContentBackground(.hidden)
+            .overlay { if items.isEmpty && store.loaded { Text("No threads yet").foregroundStyle(Foundry.sidebarText) } }
+        }.background(Foundry.sidebar).environment(\.colorScheme, .dark)
     }
 
     private func voiceInputAvailable(_ key: ThreadKey) -> Bool {
@@ -179,7 +219,7 @@ struct DesktopView: View {
                 .id(thread.key)
                 .modifier(DesktopChatColumn()).padding(.bottom, 24)
             }.background(Foundry.canvas)
-        } else if let agent = store.defaultAgent, store.assistants.contains(agent) {
+        } else if let agent = store.activeAssistant, store.assistants.contains(agent) {
             VStack {
                 Text(agent).font(.title)
                 Button("Start conversation") { Task { await store.create(agent) } }.disabled(store.creating)
@@ -376,7 +416,7 @@ private struct ConversationTextCommands: Commands {
 @main
 struct TrustyDesktopApp: App {
     var body: some Scene {
-        Window("Trusty Assistants", id: "main") { SessionView() }.defaultSize(width: 960, height: 650)
+        Window("Trusty Native", id: "main") { SessionView() }.defaultSize(width: 960, height: 650)
             .commands { ConversationTextCommands() }
     }
 }
@@ -392,7 +432,21 @@ private struct ThreadSidebarRow: View {
     private var busy: Bool { store.busy.contains(thread.key) || store.editingThreads.contains(thread.key) }
 
     var body: some View {
-        Label(thread.name, systemImage: "bubble.left")
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(thread.name).lineLimit(2)
+                HStack {
+                    Text(thread.project).lineLimit(1)
+                    if let date = thread.updated ?? thread.created {
+                        Text(Date(timeIntervalSince1970: date), style: .date).fixedSize()
+                    }
+                }.font(.caption).foregroundStyle(Foundry.sidebarAccent)
+            }
+            Spacer(minLength: 2)
+            Button { confirmingDelete = true } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless).disabled(busy).help("Delete thread")
+                .accessibilityLabel("Delete " + thread.name)
+        }.padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().modifiers(.option).onEnded { showingActions = true })

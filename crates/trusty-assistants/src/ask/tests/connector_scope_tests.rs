@@ -45,6 +45,8 @@ const CONTROL: &str = "device_command";
 /// A stdio MCP server. `{STARTED}` is created on `initialize`; each
 /// `tools/call` request line is appended to `{CALLS}`. Every reply echoes the
 /// request id, read with parameter expansion so no request spawns a process.
+// #14051: a `memory_list` of the `prompts` room is the read wrapper's own
+// lookup, never a model call; it answers no drawer and is not logged.
 const SERVER_SCRIPT: &str = r#"#!/bin/sh
 while IFS= read -r line; do
   rest=${line#*\"id\":}
@@ -60,6 +62,9 @@ while IFS= read -r line; do
     *'"name":"palace_list"'*)
       printf '%s\n' "$line" >> '{CALLS}'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"palaces\\":[{PALACES}]}"}]}}\n' "$id"
+      ;;
+    *'"room":"prompts"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"drawers\\":[]}"}]}}\n' "$id"
       ;;
     *'"method":"tools/call"'*)
       printf '%s\n' "$line" >> '{CALLS}'
