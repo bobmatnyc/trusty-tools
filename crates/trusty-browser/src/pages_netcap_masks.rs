@@ -17,6 +17,13 @@
 //! and JSON-escaped; after an authorization scheme such as `Bearer`, also the
 //! part that follows alone. Not found: base64, hex, a hash, HTML entities,
 //! changed letter case, and a value split over several fields.
+//!
+//! Limits of the part after a scheme (#14102 D6): only the schemes in
+//! `SCHEMES` are split, so after `Api-Key`, `JWT`, `SSWS` or `Negotiate` only
+//! the whole value is found; the user and password inside a `Basic` value and
+//! the single parameters of a `Digest` value are not found on their own. A
+//! short value or part masks unrelated text: `Token 200` hides every 200, and
+//! a capture whose status is 200 is then refused. That fails closed.
 //! Test: `src/pages_netcap_masks_tests.rs`.
 
 use std::fmt;
@@ -56,24 +63,29 @@ impl CaptureMasks {
     /// Hide `name` and `value` for the rest of this capture.
     ///
     /// What: of a `Bearer <token>` value the token alone is hidden as well,
-    /// since a server may echo only that.
-    /// Test: `the_part_after_a_scheme_is_masked_alone`.
+    /// since a server may echo only that. A mask already listed is not added
+    /// again, because each one costs a scan of every text (#14102 D5).
+    /// Test: `the_part_after_a_scheme_is_masked_alone`,
+    /// `a_repeated_set_adds_no_second_mask`.
     pub(crate) fn add(&self, name: &str, value: &SecretValue) {
         // An empty value would match at every position.
         if value.is_empty() {
             return;
         }
-        let mask = |value: SecretValue| Mask {
-            name: normalize(name),
-            value,
-        };
         let mut list = self.list();
-        list.push(mask(value.clone()));
+        let mut push = |value: SecretValue| {
+            let name = normalize(name);
+            let same = |m: &Mask| m.name == name && m.value.expose() == value.expose();
+            if !list.iter().any(same) {
+                list.push(Mask { name, value });
+            }
+        };
+        push(value.clone());
         if let Some((scheme, rest)) = value.expose().split_once(' ')
             && lower_in(scheme, &SCHEMES)
             && !rest.trim_start().is_empty()
         {
-            list.push(mask(SecretValue::new(rest.trim_start())));
+            push(SecretValue::new(rest.trim_start()));
         }
     }
 

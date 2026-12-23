@@ -30,6 +30,13 @@ pub const TIMEOUT: Duration = Duration::from_secs(30);
 pub const TIMING_TIMEOUT: Duration = Duration::from_secs(70);
 /// #13580: the read timeout of a `page_capture_network` reply: a window of at most 60 s, then the batches.
 pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(180);
+/// #14102: the read timeout of a `page_headers` reply. The broker reads up to
+/// four values, each at the vault client's own bound, and then waits for the
+/// worker's answers. The grants are made before the frame is sent and have
+/// their own bounds. Test: `a_slow_vault_read_fits_the_read_timeout`.
+pub const HEADERS_TIMEOUT: Duration = Duration::from_secs(
+    crate::headers::MAX_HEADERS as u64 * trusty_secrets::granted::RESOLVE_WAIT.as_secs() + 60,
+);
 /// `ServiceUnavailable` message.
 pub const UNAVAILABLE: &str = "The Trusty Browser service is not reachable on agent.sock; start it, then call browser_connect again";
 /// `NotConnected` message.
@@ -71,6 +78,16 @@ fn strerror(n: i32) -> String {
     let s = io::Error::from_raw_os_error(n).to_string();
     // Rust appends " (os error N)"; Python prints only the C text.
     s.split(" (os error").next().unwrap_or(&s).to_owned()
+}
+
+/// The read timeout of a slow op's reply; `None` keeps [`TIMEOUT`].
+fn slow_reply(op: &str) -> Option<Duration> {
+    match op {
+        "page_timing" => Some(TIMING_TIMEOUT), // #13486: answers after its observation window.
+        "page_capture_network" => Some(CAPTURE_TIMEOUT), // #13580
+        crate::headers::OP => Some(HEADERS_TIMEOUT), // #14102
+        _ => None,
+    }
 }
 
 fn open(path: &Path) -> io::Result<UnixStream> {
@@ -246,25 +263,38 @@ impl CodeSession {
         }
     }
 
+    fn not_connected(&self) -> Json {
+        let mut frame = local("NotConnected", NOT_CONNECTED);
+        if let Some(reason) = &self.ended {
+            frame.insert("reason", Json::from(reason.as_str()));
+        }
+        frame
+    }
+
+    /// The held connection, so its broker can be named in a grant (#14102).
+    ///
+    /// What: `NotConnected` without one; a connection the broker closed is
+    /// dropped and answers `ServiceUnavailable`, as a send on it would.
+    /// Test: `page_headers_refusals_send_no_frame_and_echo_nothing` in
+    /// `tests/parity_mcp.rs`.
+    pub(crate) fn held(&mut self) -> Result<&UnixStream, Json> {
+        if self.wire.as_ref().is_some_and(|w| !Self::alive(w)) {
+            self.wire = None;
+            return Err(Self::unavailable());
+        }
+        self.wire.as_ref().ok_or_else(|| self.not_connected())
+    }
+
     /// Any other op on the attached connection.
     pub fn call(&mut self, op: &str, fields: Vec<(&str, Json)>) -> Result<Json, Json> {
         if self.wire.is_none() {
-            let mut frame = local("NotConnected", NOT_CONNECTED);
-            if let Some(reason) = &self.ended {
-                frame.insert("reason", Json::from(reason.as_str()));
-            }
-            return Err(frame);
+            return Err(self.not_connected());
         }
         let mut frame = Json::object([("op", Json::from(op))]);
         for (k, v) in fields {
             frame.insert(k, v);
         }
-        // #13486: page_timing answers after its observation window.
-        let slow = match op {
-            "page_timing" => Some(TIMING_TIMEOUT),
-            "page_capture_network" => Some(CAPTURE_TIMEOUT), // #13580
-            _ => None,
-        };
+        let slow = slow_reply(op);
         let wait = |wire: Option<&UnixStream>, t: Duration| {
             if let Some(w) = wire.filter(|_| slow.is_some()) {
                 let _ = w.set_read_timeout(Some(t));

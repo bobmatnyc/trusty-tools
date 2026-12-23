@@ -508,7 +508,9 @@ async fn a_session_that_ends_at_the_owner_check_leaves_no_headers() {
     let record = Arc::new(ActiveHeaders::default());
     let worker = FakeWorker::default();
     let ender = Arc::clone(&record);
-    *worker.at_live.lock().expect("at_live") = Some(Box::new(move || ender.end_session(1)));
+    *worker.at_live.lock().expect("at_live") = Some(Box::new(move || {
+        ender.end_session(1);
+    }));
     let refused = record
         .run(&owner(7, 1), &one(), vault_with(""), &worker)
         .await;
@@ -599,7 +601,9 @@ async fn a_session_that_ends_during_the_command_leaves_no_headers() {
     let record = Arc::new(ActiveHeaders::default());
     let worker = FakeWorker::default();
     let ender = Arc::clone(&record);
-    *worker.during.lock().expect("during") = Some(Box::new(move || ender.end_session(1)));
+    *worker.during.lock().expect("during") = Some(Box::new(move || {
+        ender.end_session(1);
+    }));
     let refused = record
         .run(&owner(7, 1), &one(), vault_with(""), &worker)
         .await;

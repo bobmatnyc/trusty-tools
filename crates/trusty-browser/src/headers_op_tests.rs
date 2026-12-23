@@ -1,0 +1,226 @@
+//! `page_headers` on a real [`Core`] with fake worker connections (#14102).
+
+use std::time::Duration;
+
+use tokio::io::AsyncReadExt;
+use tokio::net::UnixStream;
+use tokio::sync::Notify;
+use trusty_secrets::{SecretKey, SecretValue};
+
+use super::*;
+use crate::broker::{Broker, BrokerOptions, SessionRef};
+use crate::headers_grant::{Resolve, Token, VaultFault};
+use crate::pages_netcap_masks::CaptureMasks;
+use crate::pages_netcap_redact::Counts;
+use crate::pairing::Route;
+use crate::peer_conn::Peer;
+use crate::vault::MemoryKeyStore;
+
+const CANARY: &str = "CANARY 14102 wiring";
+
+fn route() -> Route {
+    Route {
+        profile: "p".into(),
+        email: "a@example.test".into(),
+        workflow: None,
+        url: None,
+        account: None,
+        browser_key: "k".into(),
+        ticket: None,
+    }
+}
+
+fn owner() -> Owner {
+    Owner {
+        generation: "gen".into(),
+        tab: 7,
+        grant: "g-1".into(),
+        session: 1,
+    }
+}
+
+/// A broker with worker `gen`, grant `g-1` and session 1.
+fn rig() -> (tempfile::TempDir, Broker, UnixStream) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let options = BrokerOptions::new(dir.path(), Box::new(MemoryKeyStore::new()));
+    let broker = Broker::start(options).expect("start");
+    let (ours, worker) = UnixStream::pair().expect("pair");
+    let (_, writer) = ours.into_split();
+    let peer = Peer::new(writer, &route(), "inc".into(), "gen".into());
+    {
+        let mut inner = broker.core().lock();
+        inner.peers.push(peer);
+        inner.sessions.push(SessionRef {
+            id: 1,
+            profile: "p".into(),
+            kill: Arc::new(Notify::new()),
+        });
+        inner.grants.push(grant());
+    }
+    (dir, broker, worker)
+}
+
+fn grant() -> Grant {
+    Grant {
+        ident: "g-1".into(),
+        scope: "profile".into(),
+        route: route(),
+        tab: None,
+        generation: Some("gen".into()),
+        incarnation: Some("inc".into()),
+        sessions: vec![1],
+        active: true,
+        away: false,
+        reason: None,
+        last_used: 0.0,
+    }
+}
+
+async fn read_json(s: &mut UnixStream) -> Json {
+    let mut head = [0u8; 4];
+    s.read_exact(&mut head).await.expect("head");
+    let mut body = vec![0u8; u32::from_ne_bytes(head) as usize];
+    s.read_exact(&mut body).await.expect("body");
+    Json::parse(&body).expect("json")
+}
+
+/// Does a capture that starts now hide the value?
+fn masked(core: &Core) -> bool {
+    let masks: Arc<CaptureMasks> = core.headers.watch();
+    let raw = Json::object([("status_text", Json::from(CANARY))]);
+    let seen = masks.entry(&raw, &mut Counts::default());
+    seen.is_some_and(|e| !e.dumps(false).expect("dumps").contains(CANARY))
+}
+
+/// A vault that holds only [`CANARY`], and a worker that confirms one header.
+struct Yes;
+
+impl Resolve for Yes {
+    fn resolve(&self, _: &SecretKey, _: &Token) -> Result<SecretValue, VaultFault> {
+        Ok(SecretValue::new(CANARY))
+    }
+}
+
+impl Worker for Yes {
+    fn live(&self, _: &Owner) -> bool {
+        true
+    }
+    async fn send(&self, _: Command) -> Result<Json, Refusal> {
+        Ok(Json::object([("active", Json::Int(1))]))
+    }
+    fn drop_connection(&self, _: &str) {}
+}
+
+/// Put one confirmed set on the record.
+async fn put(core: &Core) {
+    let row = Json::object([
+        ("name", Json::from("X-Preview")),
+        ("value_ref", Json::from("secret://OPEN_KEY")),
+        ("grant", Json::from("ab".repeat(32))),
+    ]);
+    let request = Json::object([
+        ("origin", Json::from("https://app.example.test")),
+        ("headers", Json::Array(vec![row])),
+    ]);
+    let who = owner();
+    let set = core.headers.run(&who, &request, Arc::new(Yes), &Yes);
+    set.await.expect("set");
+    assert!(masked(core), "the set is on the record");
+}
+
+#[tokio::test]
+async fn a_set_needs_its_grant_its_session_and_its_connection() {
+    let (_dir, broker, _worker) = rig();
+    let core = broker.core();
+    let workers = Workers(Arc::clone(core));
+    assert!(workers.live(&owner()));
+    let others = [
+        Owner {
+            grant: "g-2".into(),
+            ..owner()
+        },
+        Owner {
+            session: 2,
+            ..owner()
+        },
+        Owner {
+            generation: "older".into(),
+            ..owner()
+        },
+    ];
+    for other in others {
+        assert!(!workers.live(&other), "{other:?}");
+    }
+    core.retire(&mut core.lock(), "g-1", "revoked");
+    assert!(!workers.live(&owner()), "an ended grant");
+    broker.close().await;
+}
+
+/// The record ends with the connection, and nothing is sent.
+#[tokio::test]
+async fn a_lost_connection_drops_the_record() {
+    let (_dir, broker, mut worker) = rig();
+    let core = broker.core();
+    put(core).await;
+    Workers(Arc::clone(core)).drop_connection("other");
+    assert!(masked(core), "another connection ended");
+    Workers(Arc::clone(core)).drop_connection("gen");
+    assert!(!masked(core), "the record outlived its connection");
+    assert!(core.lock().peers.is_empty());
+    let sent = tokio::time::timeout(Duration::from_millis(200), worker.read_u8()).await;
+    assert!(!matches!(sent, Ok(Ok(_))), "a frame followed the loss");
+    broker.close().await;
+}
+
+/// `retire` runs under the `Core` lock and returns at once; the clear follows.
+#[tokio::test]
+async fn a_grant_end_never_waits_for_the_worker() {
+    let (_dir, broker, mut worker) = rig();
+    let core = broker.core();
+    put(core).await;
+    // No await between the lock and the check: `retire` cannot have settled.
+    core.retire(&mut core.lock(), "g-1", "revoked");
+    assert!(
+        masked(core),
+        "the value stays hidden until the clear is confirmed"
+    );
+    let mut ops = Vec::new();
+    for _ in 0..2 {
+        let cmd = read_json(&mut worker).await;
+        ops.push(cmd.get("op").and_then(Json::as_str).expect("op").to_owned());
+    }
+    ops.sort();
+    assert_eq!(ops, ["grant_end", headers::OP]);
+    broker.close().await;
+}
+
+/// A call that failed validation may hold a literal anywhere.
+#[test]
+fn a_refused_call_is_audited_without_its_input() {
+    let parse = |s: &str| Json::parse(s.as_bytes()).expect("json");
+    let token = "ab".repeat(32);
+    let row = |name: &str, value_ref: &str| {
+        format!(r#"{{"name":"{name}","value_ref":"{value_ref}","grant":"{token}"}}"#)
+    };
+    let call = |origin: &str, rows: &str| {
+        let text =
+            format!(r#"{{"op":"page_headers","lease":"L","origin":{origin},"headers":[{rows}]}}"#);
+        audited(headers::OP, &parse(&text))
+    };
+    let site = r#""https://app.example.test:8443""#;
+    let good = row("X-Preview", "secret://OPEN_KEY");
+    let names = Json::Array(vec![Json::from("X-Preview")]);
+    let origin = Json::from("https://app.example.test:8443");
+    assert_eq!(call(site, &good), (Some(origin), Some(names)));
+    assert_eq!(call("null", ""), (None, Some(Json::Array(Vec::new()))));
+    let literal = row("X-Preview", CANARY);
+    let spaced = row(CANARY, "secret://OPEN_KEY");
+    let elsewhere = format!(r#""https://{CANARY}.test""#);
+    for (origin, rows) in [(site, &literal), (site, &spaced), (&elsewhere, &good)] {
+        assert_eq!(call(origin, rows), (None, None));
+    }
+    assert_eq!(
+        audited("page_read", &parse(r#"{"op":"page_read"}"#)),
+        (None, None)
+    );
+}

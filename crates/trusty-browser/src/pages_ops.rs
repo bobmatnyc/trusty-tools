@@ -146,6 +146,7 @@ pub(crate) async fn send(
     if KEEP_LEASE.contains(&exc.code.as_str()) {
         return Err(exc);
     }
+    crate::headers_op::tab_gone(core, claim.as_ref(), &exc); // #14102
     let mut inner = core.lock();
     // #12660: a click the worker answered OutcomeUnknown itself (it names a `reason`) ended
     // before the reply, and a read the broker stopped waiting for changed nothing, so the
@@ -280,6 +281,9 @@ pub async fn run(
         "switch" => return switch(core, grant, &claim).await,
         "page_read" | "page_find" => return query(core, grant, &claim, op, request).await,
         "page_downloads" => return downloads(core, grant, &claim).await,
+        crate::headers::OP => {
+            return crate::headers_op::run(core, session, grant, &claim, request).await;
+        }
         "page_emulate" => {
             let (token, peer, origin) = (&claim.token, &claim.peer, claim.origin.as_deref());
             return crate::emulation::run(core, grant, token, tab, peer, origin, request).await;

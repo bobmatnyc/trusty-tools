@@ -1,0 +1,156 @@
+//! `page_headers` in the broker: `headers.rs` on the real sessions, grants and workers (#14102).
+//!
+//! Why: the record of the headers in force must see the same grants, sessions
+//! and connections every other op runs under, and must hear of each end.
+//! What: [`run`] is the op, on the session's leased tab; [`Workers`] answers
+//! what `headers.rs` asks of the broker. The ends come from
+//! `broker_agent::agent` (session), `Core::retire` (grant), `Core::forget`
+//! (connection) and [`tab_gone`] (tab): each removes its row first, marks the
+//! headers under the same `Core` lock, and then calls
+//! [`Core::settle_headers`]. A lease that is released or expires ends nothing.
+//! Test: `headers_op_tests.rs`; `tests/parity_pages/headers.rs`.
+
+use std::sync::Arc;
+
+use crate::broker::Core;
+use crate::grants::Grant;
+use crate::headers::{self, Command, Owner, Plan, Worker};
+use crate::headers_grant::Vault;
+use crate::pages::Stop;
+use crate::pages_ops::{Leased, Ran, Session, renew};
+use crate::pyjson::Json;
+use crate::refusal::{Refusal, with_reload_next};
+
+/// The broker's worker connections, as `headers.rs` uses them.
+pub(crate) struct Workers(pub(crate) Arc<Core>);
+
+impl Worker for Workers {
+    /// Test: `a_set_needs_its_grant_its_session_and_its_connection`.
+    fn live(&self, owner: &Owner) -> bool {
+        let inner = self.0.lock();
+        let grant = |g: &Grant| g.active && g.ident == owner.grant;
+        inner.grants.iter().any(grant)
+            && inner.sessions.iter().any(|s| s.id == owner.session)
+            && inner.peers.iter().any(|p| p.generation == owner.generation)
+    }
+
+    /// `Peer::page` itself: `pages_ops::send` would end the grant on an answer
+    /// that a clear must survive.
+    async fn send(&self, command: Command) -> Result<Json, Refusal> {
+        let Command { to, args } = command;
+        let peer = {
+            let inner = self.0.lock();
+            let mut peers = inner.peers.iter();
+            peers.find(|p| p.generation == to.generation).cloned()
+        };
+        let peer = peer.ok_or_else(|| Refusal::new("BrowserDisconnected"))?;
+        peer.page(&*self.0.entropy, headers::OP, &to.grant, args)
+            .await
+    }
+
+    fn drop_connection(&self, generation: &str) {
+        let mut inner = self.0.lock();
+        let peer = inner.peers.iter().find(|p| p.generation == generation);
+        if let Some(peer) = peer.cloned() {
+            self.0.forget(&mut inner, &peer);
+        }
+    }
+}
+
+impl Core {
+    /// Clear the headers whose owner ended, in a task of its own.
+    ///
+    /// Why: the clear waits for the worker, and its callers hold the `Core`
+    /// lock. Call it only when an `end_*` found an entry: a set ran then, so
+    /// there is a runtime to spawn on.
+    /// Test: `a_session_end_clears_its_headers_and_a_lease_end_does_not` in
+    /// `tests/parity_pages.rs`.
+    pub(crate) fn settle_headers(&self) {
+        if let Some(core) = self.this.upgrade() {
+            tokio::spawn(async move {
+                core.headers.settle(&Workers(Arc::clone(&core))).await;
+            });
+        }
+    }
+}
+
+/// Run `page_headers` on the session's leased tab.
+///
+/// Why: the headers outlive the lease, so only the right to set them comes
+/// from it. What: the lease counts as in use while the vault is read, which
+/// can outlast it; a set renews it, and a closed tab drops it. The op is not
+/// journaled (see `headers.rs`).
+/// Test: `a_set_reaches_the_worker_once_and_leaves_no_trace`,
+/// `a_worker_refusal_of_a_set_reaches_the_agent` in `tests/parity_pages.rs`.
+pub(crate) async fn run(
+    core: &Arc<Core>,
+    session: &Session,
+    grant: &Grant,
+    claim: &Leased,
+    request: &Json,
+) -> Result<Ran, Stop> {
+    let owner = Owner {
+        generation: claim.peer.generation.clone(),
+        tab: claim.tab,
+        grant: grant.ident.clone(),
+        session: session.id,
+    };
+    let vault = Arc::new(Vault {
+        dir: core.state.clone(),
+        socket: core.secrets_socket.clone(),
+    });
+    let busy = |busy| core.lock().with_claim(&claim.token, |c| c.busy = busy);
+    busy(true);
+    let workers = Workers(Arc::clone(core));
+    let done = core.headers.run(&owner, request, vault, &workers).await;
+    busy(false);
+    match done {
+        Ok(reply) => {
+            renew(core, &claim.token);
+            let origin = reply.get("origin").and_then(Json::as_str);
+            let origin = origin.map(str::to_owned);
+            Ok((reply, Some(claim.tab), origin))
+        }
+        Err(exc) => {
+            if exc.code == "TabNotFound" {
+                core.lock().drop_claim(&claim.token);
+            }
+            Err(with_reload_next(headers::OP, exc).into())
+        }
+    }
+}
+
+/// Another op's refusal `exc` on `tab`: when the tab is gone, so are its headers.
+///
+/// Test: `a_tab_reported_gone_clears_its_headers` in `tests/parity_pages.rs`.
+pub(crate) fn tab_gone(core: &Core, tab: Option<&(String, i64)>, exc: &Refusal) {
+    if let Some((generation, tab)) = tab.filter(|_| exc.code == "TabNotFound")
+        && core.headers.end_tab(generation, *tab)
+    {
+        core.settle_headers();
+    }
+}
+
+/// The exact origin and the header names a `page_headers` audit line carries.
+///
+/// Why: a malformed call may hold a literal secret in any field. What: both
+/// come from a call that passed validation; any other call or op has neither.
+/// Test: `a_refused_call_is_audited_without_its_input`.
+pub(crate) fn audited(op: &str, request: &Json) -> (Option<Json>, Option<Json>) {
+    if op != headers::OP {
+        return (None, None);
+    }
+    match headers::frame_plan(request) {
+        Ok(Plan::Set { origin, headers }) => {
+            let names = headers.iter().map(|h| Json::from(h.name.as_str()));
+            let names = Json::Array(names.collect());
+            (Some(Json::from(origin.as_str())), Some(names))
+        }
+        Ok(Plan::Clear) => (None, Some(Json::Array(Vec::new()))),
+        Err(_) => (None, None),
+    }
+}
+
+#[cfg(test)]
+#[path = "headers_op_tests.rs"]
+mod tests;

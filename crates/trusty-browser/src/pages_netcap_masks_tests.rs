@@ -226,6 +226,23 @@ fn a_quote_four_layers_deep_is_matched() {
     assert_eq!(hide(&text, r#"a"b"#), MASK);
 }
 
+/// #14102 D5: a set repeated during a capture must not add scans to every text.
+#[test]
+fn a_repeated_set_adds_no_second_mask() {
+    let list = CaptureMasks::default();
+    let value = SecretValue::new("Bearer one two");
+    for _ in 0..3 {
+        list.add("X-Preview", &value);
+    }
+    assert_eq!(
+        list.list().len(),
+        2,
+        "the value and the part after its scheme"
+    );
+    list.add("X-Other", &value);
+    assert_eq!(list.list().len(), 4, "another name is another mask");
+}
+
 #[test]
 fn the_part_after_a_scheme_is_masked_alone() {
     for value in ["Bearer CANARY-1", "bearer  CANARY-1", "Token CANARY-1"] {

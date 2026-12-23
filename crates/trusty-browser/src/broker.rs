@@ -234,6 +234,8 @@ pub struct Core {
     pub(crate) emulation: crate::emulation::State,
     /// #14102: the extra request headers in force; memory only.
     pub(crate) headers: crate::headers::ActiveHeaders,
+    /// #14102: the secrets socket in test builds; `None` is the home directory's.
+    pub(crate) secrets_socket: Option<PathBuf>,
     /// #13300: the Architect side panel (threads, row records, reply queue).
     pub(crate) panel: crate::panel::Panel,
     /// Self, for spawned tasks.
@@ -272,7 +274,7 @@ impl Broker {
     /// (a held lock is an error), then each socket. Must run inside a tokio runtime.
     /// Test: `broker_sockets_have_python_paths_and_modes`, `a_second_broker_is_refused_by_the_lock`.
     pub fn start(options: BrokerOptions) -> Result<Broker, BrokerError> {
-        Broker::start_with_io(options, StoreIo::default())
+        Broker::start_with_io(options, StoreIo::default(), None)
     }
 
     /// `start` with injected grant store file operations (test builds only).
@@ -283,10 +285,28 @@ impl Broker {
     /// Test: `a_stale_store_refuses_new_grants_until_a_persist_succeeds`.
     #[cfg(feature = "test-seams")]
     pub fn start_with_store_io(options: BrokerOptions, io: StoreIo) -> Result<Broker, BrokerError> {
-        Broker::start_with_io(options, io)
+        Broker::start_with_io(options, io, None)
     }
 
-    fn start_with_io(options: BrokerOptions, store_io: StoreIo) -> Result<Broker, BrokerError> {
+    /// `start` reading request header values from the secrets service at
+    /// `socket` (test builds only, #14102).
+    ///
+    /// Why: a test must never reach the user's vault, and the home directory
+    /// is process-wide. Test: `a_set_reaches_the_worker_once_and_leaves_no_trace`
+    /// in `tests/parity_pages.rs`.
+    #[cfg(feature = "test-seams")]
+    pub fn start_with_secrets(
+        options: BrokerOptions,
+        socket: PathBuf,
+    ) -> Result<Broker, BrokerError> {
+        Broker::start_with_io(options, StoreIo::default(), Some(socket))
+    }
+
+    fn start_with_io(
+        options: BrokerOptions,
+        store_io: StoreIo,
+        secrets_socket: Option<PathBuf>,
+    ) -> Result<Broker, BrokerError> {
         let state = absolute(&options.state)?;
         let registry = Registry::open(&state)?;
         let lock = fs::OpenOptions::new()
@@ -328,6 +348,7 @@ impl Broker {
             store_stale: AtomicBool::new(false),
             emulation: Default::default(),
             headers: Default::default(),
+            secrets_socket,
             panel: crate::panel::Panel::open(&state),
             this: this.clone(),
             inner: Mutex::new(inner),

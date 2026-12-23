@@ -16,17 +16,37 @@
 //! clears it. The result is `{active: <number of headers in force>}`. The
 //! extension must:
 //!
-//! - run the commands of one tab in arrival order, so a clear always applies
-//!   after an earlier set;
+//! - run the commands of one tab, and its own removals, in arrival order
+//!   through one queue, so a clear always applies after an earlier set and no
+//!   removal overlaps an install;
 //! - check that the port and the grant a set came with still stand, right
-//!   before it installs the rules, so a late set adds nothing after a cleanup;
-//! - remove its rules itself when the tab closes, the grant ends, the port
-//!   closes, and at every start of its worker;
+//!   before it installs the rules and again after, so a late set leaves
+//!   nothing after a cleanup;
+//! - apply a set wholly or not at all, and answer only once it is in force;
+//! - remove its rules itself on a clear, when the tab closes, the grant ends,
+//!   the port closes or the debugger detaches, and as the first step of every
+//!   start of its worker, before it connects;
+//! - accept a clear for a grant it no longer knows;
+//! - answer within 7 s, before the broker's wait ends, and never with a code
+//!   in `refusal::UNFINISHED`: the broker reads that as no answer and drops
+//!   the connection;
+//! - answer `TabNotFound` only when the tab is gone and `InvalidOperation`
+//!   only when it has no such op, since either counts as cleared;
+//!   `HeadersUnsupported` when Chrome lacks the feature and `HeadersFailed`
+//!   when Chrome refused the change; fixed codes only, never Chrome's text, a
+//!   name or a value, and none of them in a log or in storage;
 //! - in a capture, mask the values before its own redaction rules, both in
-//!   bodies and in the URL, headers and `status_text`; match the spellings
-//!   `pages_netcap_masks.rs` lists; and keep every value a running capture
-//!   has seen until that capture ends, a cleared one included. The broker's
-//!   mask is the second check and cannot find a value that was already cut.
+//!   bodies (as parsed JSON) and in the URL, headers and `status_text`; match
+//!   the spellings `pages_netcap_masks.rs` lists; bound every scan, since the
+//!   page controls the text; and keep every value a running capture has seen
+//!   until that capture ends, a cleared one included. The broker's mask is the
+//!   second check and cannot find a value that was already cut.
+//!
+//! Known delay (#14102 D3): Chrome can stop the extension's worker, which
+//! closes the port but keeps the rules. The record here is gone then, and the
+//! rules stay until the worker starts again, up to about a minute (its
+//! reconnect alarm), whatever ends meanwhile. They go to the target origin
+//! only.
 //!
 //! On `agent.sock` the op stays out of `refusal::MUTATING`: that list needs a
 //! `request_id`, and a retry carries new grant tokens, so the journal would
@@ -202,7 +222,7 @@ fn header_name(raw: &str) -> Result<String, HeaderFault> {
 /// One header asked for: its name, its vault key, and `G`, the grant.
 #[derive(Debug, Clone)]
 pub(crate) struct Wanted<G> {
-    name: String,
+    pub(crate) name: String,
     pub(crate) key: SecretKey,
     grant: G,
 }
@@ -216,7 +236,7 @@ pub(crate) enum Plan<G> {
     Set {
         /// The one origin the headers go to.
         origin: Origin,
-        /// 1 to [`MAX_HEADERS`] headers.
+        /// 1 to [`MAX_HEADERS`] headers, no name twice.
         headers: Vec<Wanted<G>>,
     },
 }
@@ -424,10 +444,11 @@ struct State {
 ///
 /// Why: the values must stay known for masking until the worker has confirmed
 /// that they are gone. What: an entry has no lease, so a lease release or
-/// expiry cannot end it. [`Self::end_session`] and [`Self::end_grant`] mark
-/// entries for [`Self::settle`]; [`Self::tab_closed`] and
-/// [`Self::worker_gone`] drop them, because the extension has then removed
-/// its rules itself.
+/// expiry cannot end it. [`Self::end_session`], [`Self::end_grant`] and
+/// [`Self::end_tab`] mark entries for [`Self::settle`]; [`Self::tab_closed`]
+/// and [`Self::worker_gone`] drop them, because nobody is left to clear: the
+/// extension removes its rules itself, a stopped one at its next start (see
+/// the module doc).
 /// Test: `headers_end_with_their_session_or_grant`,
 /// `a_closed_tab_or_lost_worker_drops_its_headers`.
 /// No `Debug`: printing it would take the lock its caller may hold.
@@ -545,42 +566,58 @@ impl ActiveHeaders {
         true
     }
 
-    fn end(&self, which: impl Fn(&Owner) -> bool) {
+    /// Mark the entries `which` picks; `true` when there was one to settle.
+    fn end(&self, which: impl Fn(&Owner) -> bool) -> bool {
+        let mut any = false;
         for entry in self.state().entries.iter_mut() {
             if which(&entry.owner) {
                 entry.stage = Stage::Ending;
+                any = true;
             }
         }
+        any
     }
 
     /// The agent session ended, however it ended; follow with [`Self::settle`].
     ///
     /// Call it after [`Worker::live`] turned `false` for the session.
     /// Test: `headers_end_with_their_session_or_grant`.
-    pub(crate) fn end_session(&self, session: u64) {
-        self.end(|o| o.session == session);
+    pub(crate) fn end_session(&self, session: u64) -> bool {
+        self.end(|o| o.session == session)
     }
 
     /// The grant ended; follow with [`Self::settle`].
     ///
     /// Call it after [`Worker::live`] turned `false` for the grant.
     /// Test: `headers_end_with_their_session_or_grant`.
-    pub(crate) fn end_grant(&self, grant: &str) {
-        self.end(|o| o.grant == grant);
+    pub(crate) fn end_grant(&self, grant: &str) -> bool {
+        self.end(|o| o.grant == grant)
     }
 
-    /// The tab closed; the extension removes its rules on the same event.
+    /// Another op answered that the tab is gone; follow with [`Self::settle`].
+    ///
+    /// Why: Chrome also refuses some tab calls while the tab is open, so the
+    /// record goes only once a clear is confirmed.
+    /// Test: `a_tab_reported_gone_clears_its_headers` in `tests/parity_pages.rs`.
+    pub(crate) fn end_tab(&self, generation: &str, tab: i64) -> bool {
+        self.end(|o| o.generation == generation && o.tab == tab)
+    }
+
+    /// The tab holds no rule: a clear was confirmed, or the tab is gone.
     ///
     /// Test: `a_closed_tab_or_lost_worker_drops_its_headers`.
-    pub(crate) fn tab_closed(&self, generation: &str, tab: i64) {
+    fn tab_closed(&self, generation: &str, tab: i64) {
         let mut state = self.state();
         state
             .entries
             .retain(|e| !(e.owner.generation == generation && e.owner.tab == tab));
     }
 
-    /// The worker's connection ended; the extension removes every rule then.
+    /// The worker's connection ended, so no clear can be sent.
     ///
+    /// The extension removes every rule when its port closes. When the port
+    /// closed because Chrome stopped the worker, that happens at the worker's
+    /// next start, up to about a minute later.
     /// Call it after [`Worker::live`] turned `false` for the connection.
     /// Test: `a_closed_tab_or_lost_worker_drops_its_headers`.
     pub(crate) fn worker_gone(&self, generation: &str) {
@@ -665,7 +702,8 @@ impl ActiveHeaders {
     /// Clear one tab; a clear that is not confirmed drops the connection.
     ///
     /// Why: headers must not outlive their owner because a command failed, and
-    /// the extension removes every rule when its port closes.
+    /// the extension removes every rule when its port closes, or at its next
+    /// start if it was stopped.
     /// Test: `a_refused_clear_drops_the_connection`,
     /// `a_tab_or_op_the_worker_does_not_have_counts_as_cleared`.
     async fn send_clear(&self, to: &Owner, worker: &impl Worker) -> Result<(), Refusal> {

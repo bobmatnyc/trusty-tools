@@ -36,22 +36,9 @@ pub mod frame;
 pub mod grant_store;
 pub mod grants;
 // #14102: extra request headers of one tab and origin, and their vault values.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "#14102: the page_headers op is wired in a later change"
-    )
-)]
 mod headers;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "#14102: the page_headers op is wired in a later change"
-    )
-)]
 mod headers_grant;
+mod headers_op;
 pub mod host_exe;
 pub mod install_host;
 pub mod keychain_migrate;
@@ -60,6 +47,7 @@ pub mod leases;
 mod legacy;
 pub mod mcp_args;
 pub mod mcp_cli;
+mod mcp_headers;
 pub mod mcp_mime;
 pub mod mcp_server;
 pub mod mcp_session;

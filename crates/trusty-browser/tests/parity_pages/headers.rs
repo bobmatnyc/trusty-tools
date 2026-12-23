@@ -1,0 +1,505 @@
+//! `page_headers` through the broker, with a real secrets server in process
+//! and a scripted extension worker (#14102). Every value is invented.
+//!
+//! The last test drives the `trusty-browser-mcp` binary, so it covers the
+//! whole chain from the tool call to the worker's command.
+
+use std::process::Stdio;
+
+use tokio::io::{AsyncBufReadExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+use super::secrets::Secrets;
+use super::*;
+
+/// A value no redaction rule knows by its shape, so only its own mask hides it.
+const CANARY: &str = "plain canary one";
+const SITE: &str = "https://app.example.test:8443";
+const NAME: &str = "X-Preview-Identity";
+
+struct Rig {
+    dir: tempfile::TempDir,
+    secrets: Secrets,
+    broker: Broker,
+    /// Session `a` holds [`A_LEASE`] on tab 7.
+    a: UnixStream,
+    worker: UnixStream,
+    clock: Arc<Settable>,
+}
+
+async fn rig() -> Rig {
+    let dir = state_dir();
+    let keys = [("OPEN_KEY", CANARY), ("SHUT_KEY", CANARY)];
+    let secrets = Secrets::start(&keys).await;
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let options = options(dir.path(), Arc::clone(&clock) as Arc<dyn Monotonic>);
+    let broker = Broker::start_with_secrets(options, secrets.socket()).expect("start");
+    let mut conns = replay(dir.path(), Some("select-reply")).await;
+    Rig {
+        a: conns.remove("a").expect("a"),
+        worker: conns.remove("worker").expect("worker"),
+        dir,
+        secrets,
+        broker,
+        clock,
+    }
+}
+
+fn set_frame(value_ref: &str, grant: &str) -> String {
+    format!(
+        r#"{{"op":"page_headers","lease":"{A_LEASE}","origin":"{SITE}","headers":[{{"name":"{NAME}","value_ref":"{value_ref}","grant":"{grant}"}}]}}"#
+    )
+}
+
+fn clear_frame() -> String {
+    format!(r#"{{"op":"page_headers","lease":"{A_LEASE}","origin":null,"headers":[]}}"#)
+}
+
+/// The next command is a clear of `tab`; confirms it.
+async fn expect_clear(worker: &mut UnixStream, tab: i64) {
+    let cmd = answer(worker, r#"{"active":0}"#).await;
+    let text = wire(&cmd);
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_headers")), "{text}");
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(tab)), "{text}");
+    assert_eq!(cmd.get("origin"), Some(&Json::Null), "{text}");
+    assert_eq!(cmd.get("headers"), Some(&Json::Array(Vec::new())), "{text}");
+}
+
+impl Rig {
+    /// Ask for a set on `a` with a fresh grant; the worker has not answered yet.
+    async fn ask(&mut self) -> Json {
+        let grant = self.secrets.grant("OPEN_KEY").await;
+        send_json(&mut self.a, &set_frame("secret://OPEN_KEY", &grant)).await;
+        recv_json(&mut self.worker).await
+    }
+
+    /// Answer the command `cmd`: one header is in force.
+    async fn confirm(&mut self, cmd: &Json) {
+        let id = cmd.get("id").and_then(Json::as_str).expect("id");
+        let email = cmd.get("email").and_then(Json::as_str).expect("email");
+        let reply = format!(
+            r#"{{"id":"{id}","ok":true,"email":"{email}","result":{{"active":1}},"tab":7}}"#
+        );
+        send_json(&mut self.worker, &reply).await;
+    }
+
+    /// Put one header in force on tab 7.
+    async fn set(&mut self) -> Json {
+        let cmd = self.ask().await;
+        self.confirm(&cmd).await;
+        let reply = recv_json(&mut self.a).await;
+        assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
+        cmd
+    }
+
+    fn audit(&self) -> String {
+        fs::read_to_string(self.dir.path().join("audit.jsonl")).expect("audit")
+    }
+
+    fn grant_of(&self, cmd: &Json) -> String {
+        s(cmd, "grant").to_owned()
+    }
+}
+
+/// Points 1, 3 and 5: the value reaches the worker's command and nothing else;
+/// a repeat needs no `request_id` and runs again; an empty list clears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_set_reaches_the_worker_once_and_leaves_no_trace() {
+    let mut rig = rig().await;
+    let before = rig.audit().lines().count();
+    let mut tokens = Vec::new();
+    for _ in 0..2 {
+        let token = rig.secrets.grant("OPEN_KEY").await;
+        send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &token)).await;
+        let cmd = recv_json(&mut rig.worker).await;
+        let want = format!(r#"[{{"name":"{NAME}","value":"{CANARY}"}}]"#);
+        assert_eq!(cmd.get("headers").map(wire).as_deref(), Some(&*want));
+        assert_eq!(cmd.get("origin"), Some(&Json::from(SITE)));
+        assert_eq!(cmd.get("tab"), Some(&Json::Int(7)));
+        assert!(!wire(&cmd).contains(&token), "the vault grant stays here");
+        rig.confirm(&cmd).await;
+        assert_eq!(
+            wire(&recv_json(&mut rig.a).await),
+            format!(r#"{{"ok":true,"tab":7,"origin":"{SITE}","headers":["{NAME}"]}}"#)
+        );
+        tokens.push(token);
+    }
+    send_json(&mut rig.a, &clear_frame()).await;
+    expect_clear(&mut rig.worker, 7).await;
+    assert_eq!(
+        wire(&recv_json(&mut rig.a).await),
+        r#"{"ok":true,"tab":7,"origin":null,"headers":[]}"#
+    );
+
+    let audit = rig.audit();
+    let lines: Vec<Json> = audit
+        .lines()
+        .skip(before)
+        .map(|l| Json::parse(l.as_bytes()).expect("json"))
+        .collect();
+    assert_eq!(lines.len(), 6, "{audit}");
+    for (line, outcome) in lines.iter().zip(["admitted", "ok", "admitted", "ok"]) {
+        assert_eq!(line.get("op"), Some(&Json::from("page_headers")));
+        assert_eq!(line.get("outcome"), Some(&Json::from(outcome)));
+        assert_eq!(line.get("origin"), Some(&Json::from(SITE)));
+        let names = format!(r#"["{NAME}"]"#);
+        assert_eq!(line.get("headers").map(wire), Some(names));
+        let Json::Object(pairs) = line else {
+            panic!("a line is an object");
+        };
+        let known = [
+            "ts", "event", "grant", "scope", "profile", "op", "tab", "outcome", "origin", "headers",
+        ];
+        let extra = pairs.iter().find(|(k, _)| !known.contains(&k.as_str()));
+        assert_eq!(extra, None, "the audit line holds more than it may");
+    }
+    tokens.extend([CANARY.to_owned(), "secret://".into(), "OPEN_KEY".into()]);
+    for secret in &tokens {
+        assert!(!audit.contains(secret), "{secret} in the audit log");
+    }
+    rig.broker.close().await;
+}
+
+/// Point 1: every refusal comes before the worker hears anything, with its
+/// fixed reason and without the input.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_set_never_reaches_the_worker() {
+    let mut rig = rig().await;
+    let open = rig.secrets.grant("OPEN_KEY").await;
+    let shut = rig.secrets.grant("SHUT_KEY").await;
+    // Denied after its grant was made: the server judges the deny at the read.
+    rig.secrets.deny("SHUT_KEY");
+    let spent = "0f".repeat(32);
+    let good = "secret://OPEN_KEY";
+    let host = set_frame(good, &open).replace(NAME, "Host");
+    let elsewhere = set_frame(good, &open).replace(SITE, "https://app.example.test/p");
+    let cases = [
+        (
+            set_frame(CANARY, &open),
+            "InvalidRequest",
+            "not_a_vault_reference",
+        ),
+        (set_frame(good, CANARY), "SecretRefused", "grant_malformed"),
+        (set_frame(good, &spent), "SecretRefused", "grant_refused"),
+        (
+            set_frame("secret://SHUT_KEY", &shut),
+            "SecretRefused",
+            "key_denied",
+        ),
+        (host, "InvalidRequest", "name_forbidden"),
+        (elsewhere, "InvalidRequest", "origin_not_exact"),
+    ];
+    for (frame, code, reason) in cases {
+        send_json(&mut rig.a, &frame).await;
+        let reply = recv_json(&mut rig.a).await;
+        let text = wire(&reply);
+        assert_eq!(reply.get("error"), Some(&Json::from(code)), "{text}");
+        assert_eq!(reply.get("reason"), Some(&Json::from(reason)), "{text}");
+        for secret in [CANARY, &open, &shut, "secret://"] {
+            assert!(!text.contains(secret), "{text}");
+        }
+    }
+    let stale = set_frame(good, &open).replace(A_LEASE, "another-lease");
+    send_json(&mut rig.a, &stale).await;
+    let reply = recv_json(&mut rig.a).await;
+    assert_eq!(reply.get("error"), Some(&Json::from("StaleLease")));
+    // The refused lease came first: the grant was not spent.
+    assert!(rig.secrets.read("OPEN_KEY", &open).await.is_ok());
+    worker_quiet(&mut rig.worker, "a refused set reached the worker").await;
+    let audit = rig.audit();
+    for secret in [CANARY, &open, &shut, "secret://"] {
+        assert!(!audit.contains(secret), "{secret} in the audit log");
+    }
+    rig.broker.close().await;
+}
+
+/// Point 2: a released or expired lease ends nothing; the session's end does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_end_clears_its_headers_and_a_lease_end_does_not() {
+    let mut rig = rig().await;
+    let _other = attach(rig.dir.path()).await;
+    rig.set().await;
+    rig.clock.set(5000.0 + 3600.0);
+    let read = format!(r#"{{"op":"page_read","lease":"{A_LEASE}"}}"#);
+    send_json(&mut rig.a, &read).await;
+    let reply = recv_json(&mut rig.a).await;
+    assert_eq!(reply.get("error"), Some(&Json::from("StaleLease")));
+    worker_quiet(&mut rig.worker, "an expired lease ended the headers").await;
+    let lease = select(&mut rig.a, &mut rig.worker, 7).await;
+    let release = format!(r#"{{"op":"release","lease":"{}"}}"#, s(&lease, "lease"));
+    send_json(&mut rig.a, &release).await;
+    recv_json(&mut rig.a).await;
+    worker_quiet(&mut rig.worker, "a released lease ended the headers").await;
+    drop(rig.a);
+    expect_clear(&mut rig.worker, 7).await;
+    rig.broker.close().await;
+}
+
+/// Point 2: the grant's end clears, whoever ends it. The clear and the
+/// `grant_end` notice may come in either order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grant_end_clears_its_headers() {
+    let mut rig = rig().await;
+    let cmd = rig.set().await;
+    let ident = rig.grant_of(&cmd);
+    let core = Arc::clone(rig.broker.core());
+    core.retire(&mut core.lock(), &ident, "revoked");
+    let mut ops = Vec::new();
+    for _ in 0..2 {
+        let cmd = answer(&mut rig.worker, r#"{"active":0}"#).await;
+        ops.push((s(&cmd, "op").to_owned(), cmd.get("headers").map(wire)));
+    }
+    ops.sort();
+    let clear = ("page_headers".to_owned(), Some("[]".to_owned()));
+    assert_eq!(ops, [("grant_end".to_owned(), None), clear]);
+    rig.broker.close().await;
+}
+
+/// Point 2: a grant that ends while the worker installs the set still ends
+/// it, and neither side waits for the other's lock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grant_that_ends_during_a_set_leaves_no_headers() {
+    let mut rig = rig().await;
+    let cmd = rig.ask().await;
+    let ident = rig.grant_of(&cmd);
+    let core = Arc::clone(rig.broker.core());
+    core.retire(&mut core.lock(), &ident, "revoked");
+    let end = answer(&mut rig.worker, r#""ended""#).await;
+    assert_eq!(end.get("op"), Some(&Json::from("grant_end")));
+    rig.confirm(&cmd).await;
+    expect_clear(&mut rig.worker, 7).await;
+    let reply = recv_json(&mut rig.a).await;
+    assert_eq!(reply.get("error"), Some(&Json::from("GrantEnded")));
+    rig.broker.close().await;
+}
+
+/// Point 2: an agent that dies while its set runs leaves no headers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_that_ends_during_a_set_leaves_no_headers() {
+    let mut rig = rig().await;
+    let cmd = rig.ask().await;
+    let mut worker = rig.worker;
+    drop(rig.a);
+    let id = s(&cmd, "id");
+    let email = s(&cmd, "email");
+    let reply =
+        format!(r#"{{"id":"{id}","ok":true,"email":"{email}","result":{{"active":1}},"tab":7}}"#);
+    send_json(&mut worker, &reply).await;
+    expect_clear(&mut worker, 7).await;
+    rig.broker.close().await;
+}
+
+/// Point 2: a set with no answer may still be installed, so the connection
+/// ends, which removes every rule; no clear is sent that could come too early.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unanswered_set_ends_the_connection() {
+    let mut rig = rig().await;
+    rig.ask().await;
+    let reply = tokio::time::timeout(Duration::from_secs(20), async {
+        let mut head = [0u8; 4];
+        rig.a.read_exact(&mut head).await.expect("head");
+        let mut body = vec![0u8; u32::from_ne_bytes(head) as usize];
+        rig.a.read_exact(&mut body).await.expect("body");
+        Json::parse(&body).expect("json")
+    });
+    let reply = reply.await.expect("an answer after the worker's bound");
+    assert_eq!(
+        wire(&reply),
+        r#"{"ok":false,"error":"BrowserDisconnected"}"#
+    );
+    let mut rest = Vec::new();
+    let closed = Duration::from_secs(5);
+    let read = tokio::time::timeout(closed, rig.worker.read_to_end(&mut rest)).await;
+    assert!(matches!(read, Ok(Ok(0))), "{read:?}: still connected");
+    rig.broker.close().await;
+}
+
+/// Point 2: after a lost connection there is nobody to clear, and the grant,
+/// which survives it, answers without the headers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_connection_ends_the_headers_and_keeps_the_session() {
+    let mut rig = rig().await;
+    rig.set().await;
+    drop(rig.worker);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let grant = rig.secrets.grant("OPEN_KEY").await;
+    send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
+    let reply = recv_json(&mut rig.a).await;
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(false)));
+    assert!(
+        rig.secrets.read("OPEN_KEY", &grant).await.is_ok(),
+        "no value was read"
+    );
+    rig.broker.close().await;
+}
+
+/// Point 2: a tab another op finds gone loses its headers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tab_reported_gone_clears_its_headers() {
+    let mut rig = rig().await;
+    rig.set().await;
+    let read = format!(r#"{{"op":"page_read","lease":"{A_LEASE}"}}"#);
+    send_json(&mut rig.a, &read).await;
+    refuse_next(&mut rig.worker, "TabNotFound", r#","tab":7"#).await;
+    expect_clear(&mut rig.worker, 7).await;
+    let reply = recv_json(&mut rig.a).await;
+    assert_eq!(reply.get("error"), Some(&Json::from("TabNotFound")));
+    rig.broker.close().await;
+}
+
+/// Point 4: the worker's codes reach the agent as they are, the lease holds,
+/// and the broker clears whatever an older set left. Free text is dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_refusal_of_a_set_reaches_the_agent() {
+    let mut rig = rig().await;
+    let fields = format!(r#","tab":7,"cause":"{CANARY}""#);
+    for code in ["HeadersUnsupported", "HeadersFailed", "DebuggerBusy"] {
+        let grant = rig.secrets.grant("OPEN_KEY").await;
+        send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
+        refuse_next(&mut rig.worker, code, &fields).await;
+        expect_clear(&mut rig.worker, 7).await;
+        assert_eq!(
+            wire(&recv_json(&mut rig.a).await),
+            format!(r#"{{"ok":false,"error":"{code}"}}"#)
+        );
+        assert_eq!(
+            last_audit(rig.dir.path()).get("outcome"),
+            Some(&Json::from(code))
+        );
+    }
+    // An extension older than the op holds no rule and names the reload.
+    let grant = rig.secrets.grant("OPEN_KEY").await;
+    send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
+    refuse_next(&mut rig.worker, "InvalidOperation", "").await;
+    refuse_next(&mut rig.worker, "InvalidOperation", "").await;
+    let next = trusty_browser::refusal::RELOAD_NEXT;
+    assert_eq!(
+        wire(&recv_json(&mut rig.a).await),
+        format!(r#"{{"ok":false,"error":"InvalidOperation","next":"{next}"}}"#)
+    );
+    rig.broker.close().await;
+}
+
+/// Point 6 (F6 guard 4): a header set before a capture is masked in its file,
+/// although the worker sent it unmasked. Fails with an empty mask in place of
+/// `core.headers.watch()` in `pages_netcap.rs`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_header_set_before_a_capture_is_masked_in_the_file() {
+    let mut rig = rig().await;
+    rig.set().await;
+    let out = rig.dir.path().join("cap.jsonl");
+    send_json(&mut rig.a, &net_request(&out, "")).await;
+    let handle = "0123456789abcdef0123456789abcdef";
+    let start = format!(r#"{{"capture":"{handle}","entries":1,"truncated":false}}"#);
+    answer(&mut rig.worker, &start).await;
+    let echo = format!(r#""X-Echo":"it was {CANARY}!""#);
+    let entry = net_entry()
+        .replace(
+            r#""request_headers":{"#,
+            &format!(r#""request_headers":{{"{NAME}":"{CANARY}","#),
+        )
+        .replace(
+            r#""response_headers":{"#,
+            &format!(r#""response_headers":{{{echo},"#),
+        )
+        .replace(
+            r#""response_body":null"#,
+            &format!(r#""response_body":"{{\"note\":\"{CANARY}\",\"kept\":\"word\"}}""#),
+        );
+    assert_eq!(entry.matches(CANARY).count(), 3);
+    answer(
+        &mut rig.worker,
+        &format!(r#"{{"entries":[{entry}],"next":1}}"#),
+    )
+    .await;
+    let reply = recv_json(&mut rig.a).await;
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
+    let file = fs::read_to_string(&out).expect("capture file");
+    assert!(file.contains("X-Echo") && file.contains("kept"), "{file}");
+    assert!(!file.contains(CANARY), "{file}");
+    rig.broker.close().await;
+}
+
+/// The `trusty-browser-mcp` binary, run in the checkout under the test home.
+struct Agent {
+    _child: Child,
+    stdin: ChildStdin,
+    lines: Lines<BufReader<ChildStdout>>,
+}
+
+impl Agent {
+    fn spawn(state: &Path, secrets: &Secrets) -> Agent {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_trusty-browser-mcp"))
+            .args(["--state", state.to_str().expect("utf-8")])
+            .env("HOME", &secrets.home)
+            .current_dir(&secrets.repo)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn trusty-browser-mcp");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = child.stdout.take().expect("stdout");
+        Agent {
+            _child: child,
+            stdin,
+            lines: BufReader::new(stdout).lines(),
+        }
+    }
+
+    async fn ask(&mut self, tool: &str, args: &str) {
+        let line = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"{tool}\",\"arguments\":{args}}}}}\n"
+        );
+        self.stdin.write_all(line.as_bytes()).await.expect("write");
+    }
+
+    /// The whole reply line.
+    async fn hear(&mut self) -> String {
+        let line = tokio::time::timeout(Duration::from_secs(20), self.lines.next_line());
+        line.await.expect("in time").expect("read").expect("a line")
+    }
+}
+
+/// Points 1 to 3: the tool call alone puts the vault's value in the worker's
+/// command; the reply names the header only; the process's end clears it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mcp_tool_sets_and_clears_headers_through_the_broker() {
+    let mut rig = rig().await;
+    let mut agent = Agent::spawn(rig.dir.path(), &rig.secrets);
+    agent.ask("browser_connect", "{}").await;
+    agent.hear().await;
+    agent.ask("browser_select", r#"{"tab":8}"#).await;
+    answer(&mut rig.worker, PROBED).await;
+    let line = Json::parse(agent.hear().await.as_bytes()).expect("json");
+    let result = line.get("result").and_then(|r| r.get("structuredContent"));
+    let lease = s(result.expect("result"), "lease").to_owned();
+    let set = format!(
+        r#"{{"lease":"{lease}","origin":"{SITE}","headers":[{{"name":"{NAME}","value_ref":"secret://OPEN_KEY"}}]}}"#
+    );
+    let clear = format!(r#"{{"lease":"{lease}","headers":[]}}"#);
+    for clears in [true, false] {
+        agent.ask("page_headers", &set).await;
+        let cmd = answer(&mut rig.worker, r#"{"active":1}"#).await;
+        let want = format!(r#"[{{"name":"{NAME}","value":"{CANARY}"}}]"#);
+        assert_eq!(cmd.get("headers").map(wire).as_deref(), Some(&*want));
+        let reply = agent.hear().await;
+        let ok = format!(
+            r#""structuredContent":{{"ok":true,"tab":8,"origin":"{SITE}","headers":["{NAME}"]}}"#
+        );
+        assert!(reply.contains(&ok), "{reply}");
+        assert!(
+            !reply.contains(CANARY) && !reply.contains("secret://"),
+            "{reply}"
+        );
+        if clears {
+            agent.ask("page_headers", &clear).await;
+            expect_clear(&mut rig.worker, 8).await;
+            assert!(agent.hear().await.contains(r#""headers":[]"#));
+        }
+    }
+    drop(agent);
+    expect_clear(&mut rig.worker, 8).await;
+    rig.broker.close().await;
+}
