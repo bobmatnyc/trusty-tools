@@ -111,7 +111,8 @@ impl TokenUsage {
 /// review).  A typed enum makes the reduce match exhaustive.
 /// What: `Reviewed` carries the per-unit verdict and findings; `Skipped` carries
 /// the metadata note (e.g. `"deleted file"`); `Failed` carries the per-chunk
-/// error string AND a flag distinguishing a pathological over-budget chunk (the
+/// error string (a transport error, or a reply that was cut off or did not parse,
+/// #14133) AND a flag distinguishing a pathological over-budget chunk (the
 /// #1639 single-file-over-cap fail-closed case) from a transient LLM error.
 /// Test: constructed in `map_tests.rs`; consumed in `reduce_tests.rs`.
 #[derive(Debug, Clone)]
@@ -191,7 +192,8 @@ pub struct MapReduceStats {
     pub files_reviewed: usize,
     /// Units skipped without an LLM call (`Skipped` — metadata-only/budget).
     pub files_skipped: usize,
-    /// Units whose LLM call failed and whose review was dropped (`Failed`).
+    /// Units whose LLM call failed, or whose reply was cut off or did not parse
+    /// (#14133), so the file was not reviewed (`Failed`).
     pub files_failed: usize,
     /// Units that were a single hunk exceeding the per-file budget (#1639
     /// pathological case — a subset of `files_failed`).

@@ -886,11 +886,14 @@ pub struct ReviewResult {
     /// from the JSON when 0.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub cache_write_input_tokens: u32,
-    /// Estimated USD cost for the reviewer call.
+    /// Estimated USD cost of the counted calls: the single-pass reviewer reply
+    /// or, in a map-reduce review, every per-file reply plus the synthesis
+    /// reply. A reply that cannot be parsed still counts. Verifier calls and
+    /// calls that end in an error are not counted.
     ///
     /// Why: #13849 — an unknown model used to report `0.0`, a cost that read as
-    /// measured. What: `None` (JSON `null`) when any call in the review is
-    /// unpriced; `Some(0.0)` when no model call was made. Set it through
+    /// measured. What: `None` (JSON `null`) when a counted reply is unpriced;
+    /// `Some(0.0)` when no reviewer call succeeded. Set it through
     /// [`ReviewResult::set_cost_estimate`] so `cost_unpriced` agrees.
     /// Test: `unknown_bedrock_model_reports_null_cost_through_review_result`,
     /// `empty_dry_run_still_reports_zero_cost_and_priced`.

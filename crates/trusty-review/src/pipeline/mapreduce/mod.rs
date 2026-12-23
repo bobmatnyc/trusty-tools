@@ -20,7 +20,7 @@
 //! Test: comprehensive unit tests live in `splitter_tests.rs`, `map_tests.rs`,
 //! `reduce_tests.rs`, `outcome_tests.rs`, and the end-to-end runner tests.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 use tracing::info;
 
@@ -38,10 +38,11 @@ pub mod splitter;
 pub mod synthesis;
 pub mod unit;
 
-use map::{ChunkSections, run_map_stage_graded}; // #9310 ruling 50, #9195
+use map::{ChunkSections, UnreadReply, run_map_stage_graded}; // #9310 ruling 50, #9195, #14133
 pub use map::{MapContext, run_map_stage};
 pub use outcome::{MapOutcome, MapReduceStats, ReducedReview};
 pub use reduce::reduce;
+use reduce::reduce_with_unread; // #14133
 pub use splitter::split_into_units;
 pub use synthesis::synthesize_review;
 use synthesis::synthesize_review_graded; // #9310 ruling 50
@@ -87,6 +88,11 @@ pub(crate) struct MapReduceRunOutput {
     pub(crate) grade_floor: Verdict,
     /// #10782: every chunk's questions, in chunk order, duplicates dropped.
     pub(crate) questions: Vec<String>,
+    /// #14133: every file with a failed unit, for the coverage notice.
+    pub(crate) unreviewed_files: BTreeSet<String>,
+    /// #14133: replies that were cut off or not parsed, a subset of
+    /// `stats.files_failed`.
+    pub(crate) unread_replies: usize,
 }
 
 /// [`run_map_reduce`], also returning the strictest verdict a chunk reported
@@ -119,6 +125,7 @@ pub(crate) async fn run_map_reduce_with_wiped(
         stricter_of(worst, c.floor.clone())
     });
     let mut questions: Vec<String> = Vec::new();
+    let mut unread: Vec<UnreadReply> = Vec::new();
     let mut outcomes: Vec<MapOutcome> = Vec::with_capacity(graded.len());
     for chunk in graded {
         for q in chunk.questions {
@@ -126,6 +133,7 @@ pub(crate) async fn run_map_reduce_with_wiped(
                 questions.push(q); // #10782
             }
         }
+        unread.extend(chunk.unread); // #14133
         outcomes.push(chunk.outcome);
     }
 
@@ -140,51 +148,63 @@ pub(crate) async fn run_map_reduce_with_wiped(
     let cite_index = crate::pipeline::citation_check::DiffContentIndex::from_filtered(filtered);
     let mut withheld = Vec::new();
     let mut wiped_model_verdict: Option<Verdict> = None;
-    for outcome in &mut outcomes {
-        if let MapOutcome::Reviewed {
-            findings, verdict, ..
-        } = outcome
+    // #14133: an unread reply's findings pass the same checks.
+    let replies = outcomes
+        .iter_mut()
+        .filter_map(|outcome| match outcome {
+            MapOutcome::Reviewed {
+                findings, verdict, ..
+            } => Some((findings, verdict)),
+            _ => None,
+        })
+        .chain(unread.iter_mut().map(|r| (&mut r.findings, &mut r.verdict)));
+    for (findings, verdict) in replies {
+        let findings_before = findings.len();
+        crate::pipeline::finding_hygiene::sanitize_findings(findings, &mut withheld);
+        crate::pipeline::citation_check::enforce_citation_integrity(
+            findings,
+            &cite_index,
+            &mut withheld,
+        );
+        // #1873: a map call sees ONE chunk, so it cannot see the chunk that
+        // ADDS the file it is about to call missing. The whole changeset
+        // can, and refutes the claim here before it reaches the floor.
+        crate::pipeline::absence_claim::drop_refuted_absence_claims(
+            findings,
+            &cite_index,
+            &mut withheld,
+        );
+        // #10782: a finding that quotes no code never reaches reduce or the gate.
+        crate::pipeline::quote_admission::admit_quoted_findings(findings, &mut withheld);
+        // This chunk's own `verdict` field rested on the SAME findings we
+        // may have just wiped out — relax it too so a wiped-out chunk
+        // cannot poison `reduce`'s stricter-of-all-chunks seed (#4042,
+        // #4044).
+        let mut grade_unused = None;
+        let wiped = crate::pipeline::finding_hygiene::relax_wiped_verdict(
+            verdict,
+            &mut grade_unused,
+            findings_before,
+            findings,
+        );
+        // #9188 option A: keep the strictest verdict a chunk had relaxed.
+        if let Some(v) = wiped
+            && wiped_model_verdict
+                .as_ref()
+                .is_none_or(|w| v.ordinal() > w.ordinal())
         {
-            let findings_before = findings.len();
-            crate::pipeline::finding_hygiene::sanitize_findings(findings, &mut withheld);
-            crate::pipeline::citation_check::enforce_citation_integrity(
-                findings,
-                &cite_index,
-                &mut withheld,
-            );
-            // #1873: a map call sees ONE chunk, so it cannot see the chunk that
-            // ADDS the file it is about to call missing. The whole changeset
-            // can, and refutes the claim here before it reaches the floor.
-            crate::pipeline::absence_claim::drop_refuted_absence_claims(
-                findings,
-                &cite_index,
-                &mut withheld,
-            );
-            // #10782: a finding that quotes no code never reaches reduce or the gate.
-            crate::pipeline::quote_admission::admit_quoted_findings(findings, &mut withheld);
-            // This chunk's own `verdict` field rested on the SAME findings we
-            // may have just wiped out — relax it too so a wiped-out chunk
-            // cannot poison `reduce`'s stricter-of-all-chunks seed (#4042,
-            // #4044).
-            let mut grade_unused = None;
-            let wiped = crate::pipeline::finding_hygiene::relax_wiped_verdict(
-                verdict,
-                &mut grade_unused,
-                findings_before,
-                findings,
-            );
-            // #9188 option A: keep the strictest verdict a chunk had relaxed.
-            if let Some(v) = wiped
-                && wiped_model_verdict
-                    .as_ref()
-                    .is_none_or(|w| v.ordinal() > w.ordinal())
-            {
-                wiped_model_verdict = Some(v);
-            }
+            wiped_model_verdict = Some(v);
         }
     }
 
-    let mut reduced = reduce(outcomes, config);
+    // #14133: sorted, since outcomes arrive in completion order.
+    let unreviewed_files: BTreeSet<String> = outcomes
+        .iter()
+        .filter(|o| matches!(o, MapOutcome::Failed { .. }))
+        .map(|o| o.file().to_string())
+        .collect();
+    let unread_replies = unread.len();
+    let mut reduced = reduce_with_unread(outcomes, unread, config);
     withheld.append(&mut reduced.withheld_findings);
     reduced.withheld_findings = withheld;
     let (reviewed, synthesis_floor) = synthesize_review_graded(reduced, llm, ctx, config).await;
@@ -195,5 +215,7 @@ pub(crate) async fn run_map_reduce_with_wiped(
         wiped_model_verdict,
         grade_floor: floor,
         questions,
+        unreviewed_files,
+        unread_replies,
     }
 }
