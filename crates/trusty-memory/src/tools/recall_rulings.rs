@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use crate::engine::embed::Embedder;
 use crate::engine::palace::PalaceId;
 use crate::engine::registry::PalaceRegistry;
-use crate::engine::retrieval::{RecallResult, RecallScope, expand_query, retrieve_l2_scoped};
+use crate::engine::retrieval::{RecallResult, RecallScope, expand_query, retrieve_l2_pooled};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -433,8 +433,11 @@ struct LegSearch {
 /// wait for it at most the leg's timeout.
 ///
 /// Why: a palace open is disk I/O and the L2 join takes the palace's drawer
-/// lock synchronously; either can stall. On the blocking pool a stall holds a
-/// blocking thread, never a tokio worker, and the timeout returns the recall.
+/// lock synchronously; either can stall. Both run on the blocking pool, so a
+/// stall holds a blocking thread, never a tokio worker, and the timeout returns
+/// the recall. #12757: the search itself is a tokio task, not a blocking
+/// thread that `block_on`s futures which queue more blocking work, so a full
+/// blocking pool cannot deadlock it.
 /// The task records its own outcome through a [`FinishGuard`], so a search
 /// that ends after the recall gave up still updates the palace's state.
 /// What: the hits, or the code for an absent or unreadable palace, a failed
@@ -456,9 +459,9 @@ async fn search_one_bounded(
         generation,
         recorded: false,
     };
-    // #9143: blocking pool, so a hung open or lock never blocks a worker.
-    let task = tokio::task::spawn_blocking(move || {
-        let outcome = search_palace(&state, &guard.palace, &search, deadline);
+    // #12757: a task, so no blocking thread waits on other blocking work.
+    let task = tokio::spawn(async move {
+        let outcome = search_palace(&state, &guard.palace, &search, deadline).await;
         guard.record(outcome.as_ref().map(|_| ()).map_err(|reason| *reason));
         outcome
     });
@@ -496,7 +499,10 @@ fn edge_read_budget(deadline: Instant, now: Instant) -> Duration {
     LOOKUP_BUDGET.min(remaining.saturating_sub(EDGE_READ_MARGIN))
 }
 
-/// Open and search one rulings palace. Runs on the blocking pool.
+/// Open and search one rulings palace.
+///
+/// #12757: the open and the candidate scoring each run on the blocking pool;
+/// everything else is awaited on the task, never `block_on`.
 ///
 /// Score scale (#9143 review): the project hits carry the vector score plus an
 /// RRF bonus from the project palace's BM25 lane, so each rulings palace's hits
@@ -510,53 +516,57 @@ fn edge_read_budget(deadline: Instant, now: Instant) -> Duration {
 /// the project palace. Each search failure is logged with its full error chain
 /// and returned as a bare code.
 /// Test: `a_superseded_ruling_from_a_rulings_palace_ranks_below_its_replacement`.
-fn search_palace(
+async fn search_palace(
     state: &AppState,
     palace: &str,
     search: &LegSearch,
     deadline: Instant,
 ) -> Result<RulingsHits, DegradedReason> {
-    let handle = match open_palace_handle(state, palace) {
-        Ok(h) => h,
-        Err(e) if PalaceRegistry::open_error_is_absent(&e) => {
+    let (open_state, name) = (state.clone(), palace.to_string());
+    let opened = tokio::task::spawn_blocking(move || open_palace_handle(&open_state, &name)).await;
+    let handle = match opened {
+        Ok(Ok(h)) => h,
+        Ok(Err(e)) if PalaceRegistry::open_error_is_absent(&e) => {
             tracing::warn!(palace = %palace, "#9143: rulings palace absent");
             return Err(DegradedReason::Absent);
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             // #9143 review: the chain can name a path; it goes to the log only.
             tracing::warn!(palace = %palace, "#9143: rulings palace unreadable: {e:#}");
             return Err(DegradedReason::Unreadable);
+        }
+        Err(join) => {
+            tracing::warn!(palace = %palace, "#9143: rulings palace open task failed: {join}");
+            return Err(DegradedReason::TaskFailed);
         }
     };
     if handle.id == search.target {
         return Ok(RulingsHits::default()); // an alias of the project palace itself
     }
-    tokio::runtime::Handle::current().block_on(async {
-        let mut hits = retrieve_l2_scoped(
-            &handle,
-            search.embedder.as_ref(),
-            &search.expanded,
-            &RecallScope::All,
-            search.window,
-        )
-        .await
-        .map_err(|e| {
-            tracing::warn!(palace = %palace, "#9143: rulings search failed: {e:#}");
-            DegradedReason::SearchFailed
-        })?;
-        let lexical = bm25_search_optional(state, handle.id.as_str(), &search.query, search.window);
-        if let Some(bm25_hits) = lexical.await {
-            fuse_bm25_into_recall(&mut hits, &bm25_hits, search.window);
-        }
-        // #9421: read while the handle is open; never past the leg's bound.
-        let budget = edge_read_budget(deadline, Instant::now());
-        let lookup = supersessions_for_within(&handle, &hits, budget).await;
-        Ok(RulingsHits {
-            hits,
-            superseded: lookup.edges,
-            superseded_unverified: lookup.unverified,
-            palace: handle.id.as_str().to_string(),
-        })
+    let mut hits = retrieve_l2_pooled(
+        &handle,
+        search.embedder.as_ref(),
+        &search.expanded,
+        &RecallScope::All,
+        search.window,
+    )
+    .await
+    .map_err(|e| {
+        tracing::warn!(palace = %palace, "#9143: rulings search failed: {e:#}");
+        DegradedReason::SearchFailed
+    })?;
+    let lexical = bm25_search_optional(state, handle.id.as_str(), &search.query, search.window);
+    if let Some(bm25_hits) = lexical.await {
+        fuse_bm25_into_recall(&mut hits, &bm25_hits, search.window);
+    }
+    // #9421: read while the handle is open; never past the leg's bound.
+    let budget = edge_read_budget(deadline, Instant::now());
+    let lookup = supersessions_for_within(&handle, &hits, budget).await;
+    Ok(RulingsHits {
+        hits,
+        superseded: lookup.edges,
+        superseded_unverified: lookup.unverified,
+        palace: handle.id.as_str().to_string(),
     })
 }
 
@@ -574,6 +584,25 @@ pub(crate) struct RulingsFold {
     pub superseded_unverified: bool,
     /// #9881 (Q3): each folded ruling's owning palace, keyed by drawer id.
     pub owners: HashMap<Uuid, String>,
+    /// #13536: drawer ids the project palace's own lanes returned, captured
+    /// before the fold. Only these hits are labelled with the target palace;
+    /// the empty default labels nothing, so a hit never falls back to it.
+    pub own: HashSet<Uuid>,
+}
+
+impl RulingsFold {
+    /// The fold of a recall that ran no rulings leg: every hit is an own hit.
+    ///
+    /// Why (#13536): the warming path has no leg, but its hits still need the
+    /// positive "own" evidence `super::recall_projection::attribute_hits`
+    /// labels from; `Default` would mark every one unattributable.
+    /// Test: `a_warming_lane_hit_replaces_its_l1_copy`.
+    pub(crate) fn unfolded(results: &[RecallResult]) -> Self {
+        Self {
+            own: results.iter().map(|r| r.drawer.id).collect(),
+            ..Self::default()
+        }
+    }
 }
 
 /// Merge the rulings leg's outcomes into `results` and report the failures.
@@ -589,6 +618,8 @@ pub(crate) struct RulingsFold {
 /// `ceil(top_k / 3)` by score, appended as layer 1. Of those, the ones that
 /// answer `query` ([`ruling_answers_query`]) are listed in `floored`. Every
 /// palace's `superseded_by` edges are merged into `superseded` (#9421).
+/// #13536: `own` holds the ids `results` carried before the fold and `owners`
+/// the source palace of each ruling appended, so every hit has a palace.
 /// `results` is never shortened; the caller re-sorts.
 /// Test: `a_search_error_degrades_and_keeps_every_primary_hit`,
 /// `the_same_ruling_from_two_palaces_appears_once`,
@@ -604,6 +635,8 @@ pub(crate) fn fold_rulings(
 ) -> RulingsFold {
     let mut degraded = Vec::new();
     let mut ids: HashSet<_> = results.iter().map(|r| r.drawer.id).collect();
+    // #13536: the own hits, before any ruling joins `ids`.
+    let own = ids.clone();
     let mut hashes: HashSet<_> = results.iter().map(|r| r.drawer.content_hash()).collect();
     let mut rulings = Vec::new();
     let mut superseded = Supersessions::new();
@@ -653,6 +686,7 @@ pub(crate) fn fold_rulings(
         superseded,
         superseded_unverified,
         owners,
+        own,
     }
 }
 

@@ -1,0 +1,289 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "scripts": {
+   "brief_ids.py": "8944d18469d870b39f42169b23677d31046f14cc",
+   "dashboard_derive.py": "c54492966b89c4b17fe38ed4168951464a917005",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "8bf29b423c58cfcc68c4cb782385e332b520b7f4",
+   "fleet-poll.py": "449d79f5a68bf49cbdc73e7bcf9549fdb6109d4a",
+   "id_headroom.py": "d5b980803d64603afeac042a593bcc4fe9e8444d",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "token_watch.py": "50252c4ed59a4186bcf31fdcaa17d5037dee8a08"
+  }
+ },
+ "now": 1791600000.0,
+ "cases": [
+  {
+   "name": "empty-store",
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": null
+   }
+  },
+  {
+   "name": "missing-root",
+   "root": "missing",
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": null
+   }
+  },
+  {
+   "name": "margin-boundary-100-free",
+   "fill": [
+    [
+     "D",
+     1,
+     1055,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "D: 100 free now (100 free after retire, under the 289 floor). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": null
+   }
+  },
+  {
+   "name": "margin-99-free",
+   "fill": [
+    [
+     "D",
+     1,
+     1056,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "D: 99 free now (under the hard margin 100; 99 free after retire, under the 289 floor). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ],
+   "poll": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "ids_low",
+      "fingerprint": "D",
+      "detail": "id prefix D has 99 free ids (hard margin 100, floor 289); 99 free after retire. Run: python3 scripts/dashboard_ids.py retire --apply",
+      "display": "ids_low: id prefix D has 99 free ids (hard margin 100, floor 289); 99 free after retire. Run: python3 scripts/dashboard_ids.py retire --apply"
+     }
+    ],
+    "raised": null
+   }
+  },
+  {
+   "name": "floor-boundary-289-free",
+   "fill": [
+    [
+     "A",
+     1,
+     866,
+     "open"
+    ]
+   ],
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": null
+   }
+  },
+  {
+   "name": "floor-288-free",
+   "fill": [
+    [
+     "A",
+     1,
+     867,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "A: 288 free now (288 free after retire, under the 289 floor). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": null
+   }
+  },
+  {
+   "name": "retire-lifts-the-floor-not-the-margin",
+   "fill": [
+    [
+     "T",
+     1,
+     900,
+     "done"
+    ],
+    [
+     "T",
+     901,
+     1100,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "T: 55 free now (under the hard margin 100). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ],
+   "poll": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "ids_low",
+      "fingerprint": "T",
+      "detail": "id prefix T has 55 free ids (hard margin 100, floor 289); 955 free after retire. Run: python3 scripts/dashboard_ids.py retire --apply",
+      "display": "ids_low: id prefix T has 55 free ids (hard margin 100, floor 289); 955 free after retire. Run: python3 scripts/dashboard_ids.py retire --apply"
+     }
+    ],
+    "raised": null
+   }
+  },
+  {
+   "name": "retire-clears-the-floor",
+   "fill": [
+    [
+     "G",
+     1,
+     300,
+     "done"
+    ],
+    [
+     "G",
+     301,
+     1000,
+     "open"
+    ]
+   ],
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": null
+   }
+  },
+  {
+   "name": "two-prefixes-fail",
+   "fill": [
+    [
+     "D",
+     1,
+     1155,
+     "open"
+    ],
+    [
+     "Q",
+     1,
+     1000,
+     "open"
+    ]
+   ],
+   "expect": [
+    false,
+    "D: 0 free now (under the hard margin 100; 0 free after retire, under the 289 floor); Q: 155 free now (155 free after retire, under the 289 floor). Run: python3 scripts/dashboard_ids.py retire --apply"
+   ],
+   "poll": {
+    "alerts": [
+     {
+      "ts": "2026-10-10T02:40:00Z",
+      "session": "",
+      "pane": "",
+      "kind": "ids_low",
+      "fingerprint": "D",
+      "detail": "id prefix D has 0 free ids (hard margin 100, floor 289); 0 free after retire. Run: python3 scripts/dashboard_ids.py retire --apply",
+      "display": "ids_low: id prefix D has 0 free ids (hard margin 100, floor 289); 0 free after retire. Run: python3 scripts/dashboard_ids.py retire --apply"
+     }
+    ],
+    "raised": null
+   }
+  },
+  {
+   "name": "unknown-prefix-ignored",
+   "fill": [
+    [
+     "Z",
+     1,
+     1155,
+     "open"
+    ]
+   ],
+   "expect": [
+    true,
+    "every id prefix has 100+ free now and 289+ after retire"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": null
+   }
+  },
+  {
+   "name": "unreadable-collection",
+   "files": {
+    "items": {
+     "mode": 0
+    }
+   },
+   "expect": [
+    false,
+    "id headroom unreadable: PermissionError: [Errno 13] Permission denied: '$ROOT/items'"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": "PermissionError: [Errno 13] Permission denied: '$ROOT/items'"
+   }
+  },
+  {
+   "name": "doc-not-json",
+   "files": {
+    "items/D01.json": "{not json"
+   },
+   "expect": [
+    false,
+    "id headroom unreadable: StoreError: unreadable document $ROOT/items/D01.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": "StoreError: unreadable document $ROOT/items/D01.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+   }
+  },
+  {
+   "name": "root-is-a-file",
+   "root": "file",
+   "expect": [
+    false,
+    "id headroom unreadable: NotADirectoryError: [Errno 20] Not a directory: '$ROOT/items'"
+   ],
+   "poll": {
+    "alerts": [],
+    "raised": "NotADirectoryError: [Errno 20] Not a directory: '$ROOT/items'"
+   }
+  }
+ ]
+}

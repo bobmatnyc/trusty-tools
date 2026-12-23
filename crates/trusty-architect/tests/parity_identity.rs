@@ -41,7 +41,8 @@ fn parity_reports_identity_and_fallback_numbers() -> TestResult {
     let t = parse_iso("2026-11-21T14:00:00Z").ok_or("ts")?;
     let pm = key("mcp:tm-a", "pm_message", "f1");
     let idle_shadow = key("tm-b", "idle", "since-1-aaa");
-    let idle_live = key("tm-b", "idle", "since-1-bbb");
+    // #11826: epochs 899 s apart, so no relaxed idle rule pairs them either.
+    let idle_live = key("tm-b", "idle", "since-900-bbb");
     let mut recs = String::new();
     for n in 0..8 {
         let rec = if n == 0 {
@@ -178,5 +179,33 @@ fn parity_excludes_ctxwatch_with_its_reason() -> TestResult {
         ),
         "{text}"
     );
+    Ok(())
+}
+
+/// #12301 wire-3c: the Rust ledger half raises the daily alerts before the
+/// Python `factory_overdue`, the live poller after it; the join pairs by
+/// identity, so the reversed order still matches every alert.
+#[test]
+fn parity_join_ignores_the_order_alerts_are_raised_in() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let l = layout(dir.path());
+    fs::create_dir_all(dir.path().join("inbox"))?;
+    let t = parse_iso("2026-11-21T14:00:00Z").ok_or("ts")?;
+    let keys = [
+        key("", "morning_brief", "morning_brief|2026-11-21"),
+        key("", "dream", "dream|2026-11-21"),
+        key("", "factory_overdue", "abc123def456"),
+    ];
+    let rec = record(t, keys.to_vec(), vec![]);
+    fs::write(
+        l.shadow_log(),
+        format!("{}\n", serde_json::to_string(&rec)?),
+    )?;
+    let ts = "2026-11-21T14:00:20Z";
+    let live: String = keys.iter().rev().map(|k| alert_row(ts, k)).collect();
+    fs::write(l.alerts(), live)?;
+    let rep = parity::load(&l, t - 10)?;
+    assert_eq!(rep.alerts_identity.matched, 3);
+    assert_eq!((rep.alerts.scheduler_only, rep.alerts.poller_only), (0, 0));
     Ok(())
 }

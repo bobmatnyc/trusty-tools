@@ -1,0 +1,13 @@
+crate   trusty-mpm
+version 1.15.0
+reason  Auto-recorded by preflight-publish.sh CHECK 5 under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  constructible_struct_adds_field field ClaudeJsonFinding.legacy_root
+accept  constructible_struct_adds_field field PrSnapshot.fresh
+accept  constructible_struct_adds_field field Project.registered_via
+accept  constructible_struct_adds_field field TickReport.deferred
+accept  constructible_struct_adds_field field TickReport.ledger_failed
+accept  function_missing function trusty_mpm::core::session_launch::ensure_status_line
+accept  function_missing function trusty_mpm::core::session_launch::ensure_status_line_in
+accept  function_missing function trusty_mpm::core::session_launch::user_settings_path_in
+accept  function_parameter_count_changed trusty_mpm::daemon::doctor_claude_json_secrets_repair::repair_claude_json_secrets now takes 3 parameters instead of 2
+accept  inherent_method_missing DaemonState::ensure_status_line

@@ -875,6 +875,33 @@ fn test_not_a_workbook_errors() {
     );
 }
 
+/// A real BIFF8 `.xls` reads cell values through the dispatcher (#12764).
+///
+/// Why: calamine 0.39 (RUSTSEC-2026-0628) rewrote its xls path, and no other
+/// test parses a real `.xls`; the CFB cases above only reach the preflight.
+/// What: `testdata/synthetic-minimal.xls` is a hand-built CFB v3 file with one
+/// `Workbook` stream: sheet `Sheet1`, A1 = Label "synthetic-label", B1 =
+/// Number 42.5, A2 = Label "second-row". Synthetic, no personal data.
+#[test]
+fn test_reads_cells_from_a_synthetic_xls_through_the_dispatcher() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/core/extract/testdata/synthetic-minimal.xls");
+
+    let extracted = super::super::extract_text(&path).expect("xls extraction must succeed");
+    assert!(
+        extracted.text.contains("== Sheet1 =="),
+        "{}",
+        extracted.text
+    );
+    assert!(
+        extracted.text.contains("synthetic-label\t42.5"),
+        "{}",
+        extracted.text
+    );
+    assert!(extracted.text.contains("second-row"), "{}", extracted.text);
+    assert!(extracted.warning.is_none());
+}
+
 /// Sanity check on the `Sheets` re-export path used by
 /// `open_workbook_auto_from_rs` stays importable — guards against an
 /// upstream API rename silently breaking this module without a compile

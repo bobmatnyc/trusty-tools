@@ -3,6 +3,8 @@
 {"t":"2026-11-30T11:09Z","id":"fx-T01","ev":"update","note":"pulse"}
 {"t":"2026-11-30T11:09Z","id":"fx-session","ev":"update","note":"Ship the thing"}
 {"t":"2026-11-30T11:09Z","id":"fx-T01","ev":"update","note":"pulse"}
+{"t":"2026-11-30T11:09Z","id":"fx-session","ev":"update","note":"Ship the thing"}
+{"t":"2026-11-30T11:09Z","id":"fx-T01","ev":"update","note":"pulse"}
 {"t":"2026-11-30T11:09Z","id":"fx-T01","ev":"update","note":"pulse"}
 {"t":"2026-11-30T11:09Z","id":"fx-T01","ev":"update","note":"reminder #3 2026-12-01T09:30Z"}
 {"t":"2026-11-30T11:09Z","id":"fx-T0b","ev":"open","note":"Review the PR"}

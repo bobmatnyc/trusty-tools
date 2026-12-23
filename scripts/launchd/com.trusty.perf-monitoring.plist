@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.trusty.perf-monitoring - TEMPLATE, rendered by
+  scripts/perf_timer_install.sh (__REPO__ = absolute path of the main
+  checkout, __BIN__ = the install copy, default
+  __REPO__/.trusty-mpm/perf/timer-bin). launchd runs the install copy, never
+  a checkout's scripts/; see docs/reference/perf-monitoring-timer.md.
+
+  Runs perf_timer.sh every 15 minutes: R1 process-memory sample
+  (every tick) and R2 daily sampler (03:00-06:59 local window, 20 min hard
+  limit per tool), both read only, R2b daily search-lane drift, and R3
+  two-week drift checkup (14 days after its last start, behind a busy-machine
+  gate, 60 min hard limit), which writes test palaces to the live memory
+  daemon; see the script header.
+  AbandonProcessGroup is false: R2 runs in the foreground of the tick, so
+  unloading the job stops the dispatcher and its children (launchd kills the
+  remaining process group after ExitTimeOut). R3 runs in its own process
+  group, outside that kill; its runner gets SIGTERM on unload and stops the
+  group within 10 s + 10 s + 5 s, inside ExitTimeOut 30. The tick lock
+  prevents overlap.
+  PATH: /opt/homebrew/bin (python3, jq if brewed), /usr/local/bin,
+  /usr/bin (jq, nc, ps, awk, git, pmset, memory_pressure), /usr/sbin (sysctl,
+  lsof), /bin (launchctl). ~/.cargo/bin is left out on purpose: a dir ahead of
+  /usr/bin could shadow a system tool. R3 prefixes it (R3_BIN_DIR) for its own
+  command only, where trusty-memory and trusty-search live.
+  StandardOut/ErrorPath is a small separate file; the script writes
+  timer.log itself with >> (O_APPEND) and trims it.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.trusty.perf-monitoring</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>__BIN__/perf_timer.sh</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__REPO__</string>
+	<key>StartInterval</key>
+	<integer>900</integer>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>AbandonProcessGroup</key>
+	<false/>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>ExitTimeOut</key>
+	<integer>30</integer>
+	<key>Nice</key>
+	<integer>10</integer>
+	<key>LowPriorityIO</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>PERF_REPO_ROOT</key>
+		<string>__REPO__</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>__REPO__/.trusty-mpm/perf/timer-launchd.log</string>
+	<key>StandardErrorPath</key>
+	<string>__REPO__/.trusty-mpm/perf/timer-launchd.log</string>
+</dict>
+</plist>

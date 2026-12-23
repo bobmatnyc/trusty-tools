@@ -269,8 +269,10 @@ pub(crate) struct PrOpenArgs {
 /// queue the merge rather than perform it, keep the remote branch, and target
 /// a repo other than the cwd's.
 /// What: the PR number plus `--auto`, `--no-delete-branch`, `--no-cleanup`,
-/// `--allow-failing`, `--allow-no-checks`, and `--repo`.
-/// Test: `cli_parses_pr_merge`, `cli_parses_pr_merge_allow_failing_8614`.
+/// `--allow-failing`, `--allow-no-checks`, `--allow-single-merge` (#12404) and
+/// `--repo`.
+/// Test: `cli_parses_pr_merge`, `cli_parses_pr_merge_allow_failing_8614`,
+/// `pr_12404_the_override_merges_and_is_logged`.
 #[derive(Debug, clap::Args)]
 pub(crate) struct PrMergeArgs {
     /// PR number to squash-merge.
@@ -303,6 +305,12 @@ pub(crate) struct PrMergeArgs {
     /// requires none — for a repo with no CI (#8614).
     #[arg(long = "allow-no-checks")]
     pub(crate) allow_no_checks: bool,
+
+    /// Merge this PR alone although other reviewed PRs wait for the same
+    /// branch. Skips the rollup check; the use is printed and heads the squash
+    /// commit body (#12404).
+    #[arg(long = "allow-single-merge")]
+    pub(crate) allow_single_merge: bool,
 
     /// `owner/repo` (defaults to the cwd's git remote).
     #[arg(long)]

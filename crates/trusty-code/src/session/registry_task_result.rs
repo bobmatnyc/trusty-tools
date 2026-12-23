@@ -32,10 +32,13 @@ impl SessionRegistry {
     /// Test: `registry_tests::set_task_result_stores_the_result`,
     /// `registry_tests::set_task_result_on_unknown_session_is_a_no_op`.
     pub fn set_task_result(&self, id: &str, result: TaskResult) {
-        let mut sessions = self.lock();
-        if let Some(entry) = sessions.get_mut(id) {
-            entry.session.result = Some(result);
+        {
+            let mut sessions = self.lock();
+            if let Some(entry) = sessions.get_mut(id) {
+                entry.session.result = Some(result);
+            }
         }
+        self.stage_durable_record(id); // #12518
     }
 
     /// Record the result for a user-initiated `session.cancel` (#4351).

@@ -318,7 +318,8 @@ pub struct CalibrateArgs {
     #[arg(long, value_name = "SLUG")]
     pub reviewer_model: Option<String>,
 
-    /// Provider backend: `bedrock` (default) or `openrouter`.
+    /// Provider backend: `bedrock` or `openrouter`. `bedrock` is the explicit
+    /// Bedrock opt-in; with neither, OPENROUTER_API_KEY selects OpenRouter (#13701).
     #[arg(long, value_name = "PROVIDER")]
     pub provider: Option<String>,
 }

@@ -199,6 +199,17 @@ line number. A finding whose cited line does not hold its `quoted_snippet` is
 moved to the one line that does, or withheld. A finding with no
 `quoted_snippet` is withheld before it is graded.
 
+Writing findings:
+- One issue per finding, at one cited `line`. Two issues, or one rule broken
+  on two lines, are two findings.
+- Backticks in `body` and `consequence` hold only code copied verbatim from
+  the cited file (or a labelled payload or example input). Never put fix code,
+  replacement code or review-rule text in backticks: a finding with backticked
+  text the file lacks is withheld.
+- Put an exact replacement for the cited line in `suggested_replacement`;
+  otherwise describe the fix in plain words.
+- When a finding rests on a stated rule, name the rule in plain words.
+
 `questions`: a "confirm / check / verify that X" note, or any concern you
 cannot quote code for, goes here as one short sentence, never in `findings`.
 Questions are not graded, do not affect the verdict, and are never posted as
@@ -220,7 +231,7 @@ line(s) here so the author can one-click apply them as a GitHub suggestion. Do
 NOT wrap it in a code fence and do NOT put prose in it — just the literal
 replacement code. When the fix is not a concrete line replacement (it spans
 multiple hunks, is advisory, or is best described in words), set it to null and
-explain the fix in `body`.
+describe the fix in plain words in `body`, with no fix code in backticks.
 
 `source_citation`: when a context snippet in the user message carries an explicit
 source label (e.g. "Prescribed method (from ticket IMPL-2026-05-009 WP-9)" or

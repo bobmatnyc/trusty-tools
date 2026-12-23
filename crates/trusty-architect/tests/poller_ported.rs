@@ -595,7 +595,7 @@ fn test_load_reemit_interval_is_unchanged_at_1800s() -> TestResult {
 // Python: test_builder_band_boundaries
 #[test]
 fn test_builder_band_boundaries() {
-    let cases: [(f64, f64, Option<f64>, f64, &str); 13] = [
+    let cases: [(f64, f64, Option<f64>, f64, &str); 14] = [
         (0.0, 300.0, Some(70.0), 0.0, "open"),
         (17.9, 200.0, Some(20.0), 0.0, "open"),
         (18.0, 300.0, Some(70.0), 0.0, "hold"),
@@ -610,7 +610,9 @@ fn test_builder_band_boundaries() {
         // active swapping, 256 is.
         (0.0, 300.0, Some(70.0), 1.0, "open"),
         (0.0, 300.0, Some(70.0), 255.0, "open"),
-        (0.0, 300.0, Some(70.0), 256.0, "stop"),
+        // #11826 (D0w): 256 pages stop only with memory free unknown or under 20%.
+        (0.0, 300.0, Some(70.0), 256.0, "open"),
+        (0.0, 300.0, None, 256.0, "stop"),
     ];
     let cfg = BandConfig::default();
     for (load, free, mem, swap, want) in cases {

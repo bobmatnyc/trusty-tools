@@ -16,6 +16,9 @@ from trusty_browser import enrollment
 from trusty_browser import mac_peer
 from trusty_browser import service
 
+# #12451: these tests seal through the real vault; keep its wrapping key off the login Keychain.
+pytestmark = pytest.mark.usefixtures("memory_keychain")
+
 
 def request():
     return dict(

@@ -12,7 +12,9 @@
 #   (1) a stale PATH binary (0.1.0) is not run; `cargo run` of the source is;
 #   (2) a matching PATH binary (0.1.1) is exec'd and cargo is never called,
 #       so no build lock is taken;
-#   (3) a PATH binary whose `--version` fails is treated as stale.
+#   (3) a PATH binary whose `--version` fails is treated as stale;
+#   (4) a `<name> X.Y.Z (<sha>)` line (tm, #13522) reads as X.Y.Z, so a
+#       matching one is exec'd and a stale one is not.
 #   RUN_OR_CARGO_SRC points the fixture at another checkout's scripts/, for a
 #   before-the-fix run.
 # Usage: scripts/run_or_cargo_selftest.sh
@@ -44,13 +46,14 @@ printf '#!/bin/sh\necho "$*" >> "%s/cargo.log"\ncase "$1" in run) echo SOURCE-RA
   "$WORK" > "$WORK/bin/cargo"
 
 # stub_guard MODE: install a PATH publish-guard. MODE is a version string, or
-# `broken` for a binary whose --version exits non-zero.
+# `broken` for a binary whose --version exits non-zero. An optional second
+# argument is a suffix after the version, e.g. "(14fdea1dc0d7)".
 stub_guard() {
   if [ "$1" = broken ]; then
     printf '#!/bin/sh\n[ "$1" = --version ] && exit 3\necho PATH-RAN "$*"\n' > "$WORK/bin/publish-guard"
   else
-    printf '#!/bin/sh\n[ "$1" = --version ] && { echo "publish-guard %s"; exit 0; }\necho PATH-RAN "$*"\n' \
-      "$1" > "$WORK/bin/publish-guard"
+    printf '#!/bin/sh\n[ "$1" = --version ] && { echo "publish-guard %s%s"; exit 0; }\necho PATH-RAN "$*"\n' \
+      "$1" "${2:+ $2}" > "$WORK/bin/publish-guard"
   fi
   chmod +x "$WORK/bin/publish-guard" "$WORK/bin/cargo"
   rm -f "$WORK/cargo.log"
@@ -80,6 +83,16 @@ check "matching PATH publish-guard: cargo never called (no build lock)" '[ ! -e 
 stub_guard broken
 run_gate
 check "PATH publish-guard with a failing --version: the source version runs" \
+  'grep -q "^SOURCE-RAN$" "$WORK/out.txt" && ! grep -q PATH-RAN "$WORK/out.txt"'
+
+# (4) #13522: a commit suffix after the version must not hide the version.
+stub_guard 0.1.1 "(14fdea1dc0d7)"
+run_gate
+check "matching PATH publish-guard with a (sha) suffix: exec'd, cargo never called" \
+  'grep -q "^PATH-RAN --root $REPO$" "$WORK/out.txt" && [ ! -e "$WORK/cargo.log" ]'
+stub_guard 0.1.0 "(14fdea1dc0d7)"
+run_gate
+check "stale PATH publish-guard with a (sha) suffix: the source version runs" \
   'grep -q "^SOURCE-RAN$" "$WORK/out.txt" && ! grep -q PATH-RAN "$WORK/out.txt"'
 
 if [ "$FAILS" -ne 0 ]; then

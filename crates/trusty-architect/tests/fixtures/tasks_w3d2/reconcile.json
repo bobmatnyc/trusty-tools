@@ -1,0 +1,376 @@
+{
+ "sql": "CREATE TABLE msgs (id INTEGER PRIMARY KEY, col TEXT, task_id TEXT, model TEXT, in_tokens INTEGER, out_tokens INTEGER,\n cache_read INTEGER, cache_write INTEGER);\nINSERT INTO msgs (col, task_id, model, in_tokens, out_tokens, cache_read, cache_write) VALUES\n ('zyx-T01', NULL, 'claude-opus-4-7', 1200, 300, 5000, 100),\n ('zyx-T01', NULL, 'claude-opus-4-7', 800, 200, 0, 0),\n (NULL, 'zyx-T01', 'claude-sonnet-5', 400, 100, 10, 0),\n ('zyx-T02', NULL, 'claude-sonnet-5', 2500, 1500, 0, 0),\n ('zyx-T03', NULL, NULL, 999, 1, 0, 0),\n ('zyx-T03', NULL, '', 1, 1, 0, 0),\n ('zyx-T04', NULL, 'claude-opus-4-7', 100000, 20000, 0, 500),\n ('zyx-T05', NULL, 'claude-sonnet-5', 3000, 500, 0, 0),\n (NULL, NULL, 'claude-haiku-4-5', 50, 5, 1, 1),\n (NULL, NULL, NULL, 7, 3, 0, 0),\n ('x''y', NULL, 'm''q', 1, 2, 3, 4);\n",
+ "now": 1795176000.0,
+ "state": {
+  "code": "zyx",
+  "v": 3,
+  "next": {
+   "T": "08",
+   "G": "03"
+  },
+  "goals": [
+   {
+    "id": "zyx-G01",
+    "status": "active",
+    "title": "G one",
+    "rank": 1
+   },
+   {
+    "id": "zyx-G02",
+    "status": "active",
+    "title": "G two",
+    "rank": 2
+   }
+  ],
+  "items": [],
+  "tasks": [
+   {
+    "id": "zyx-T01",
+    "status": "open",
+    "title": "a",
+    "goal": "zyx-G01",
+    "est_in": 2000,
+    "est_out": 300
+   },
+   {
+    "id": "zyx-T02",
+    "status": "running",
+    "title": "b",
+    "goal": "zyx-G01",
+    "est_in": 3000
+   },
+   {
+    "id": "zyx-T03",
+    "status": "open",
+    "title": "c",
+    "goal": "zyx-G02",
+    "act_in": 1000,
+    "act_out": 2
+   },
+   {
+    "id": "zyx-T04",
+    "status": "done",
+    "title": "d",
+    "goal": "zyx-G01",
+    "est_in": 80000,
+    "est_out": 10000
+   },
+   {
+    "id": "zyx-T05",
+    "status": "open",
+    "title": "e",
+    "goal": "",
+    "act_in": 3000,
+    "act_out": 400
+   },
+   {
+    "id": "zyx-T06",
+    "status": "open",
+    "title": "f",
+    "goal": "zyx-G02"
+   },
+   {
+    "id": "zyx-T07",
+    "status": "open",
+    "title": "g",
+    "goal": "zyx-G01",
+    "est_in": 0
+   }
+  ]
+ },
+ "show": [
+  {
+   "task": "zyx-T01",
+   "goal": "zyx-G01",
+   "est_in": 2000,
+   "est_out": 300,
+   "n": 3,
+   "in": 2500,
+   "out": 600,
+   "cache_read": 5010,
+   "by_model": {
+    "claude-opus-4-7": {
+     "n": 2,
+     "in": 2100,
+     "out": 500,
+     "cache_read": 5000
+    },
+    "claude-sonnet-5": {
+     "n": 1,
+     "in": 400,
+     "out": 100,
+     "cache_read": 10
+    }
+   },
+   "ratio_in": 1.25,
+   "ratio_out": 2.0
+  },
+  {
+   "task": "zyx-T02",
+   "goal": "zyx-G01",
+   "est_in": 3000,
+   "est_out": null,
+   "n": 1,
+   "in": 2500,
+   "out": 1500,
+   "cache_read": 0,
+   "by_model": {
+    "claude-sonnet-5": {
+     "n": 1,
+     "in": 2500,
+     "out": 1500,
+     "cache_read": 0
+    }
+   },
+   "ratio_in": 0.83,
+   "ratio_out": null
+  },
+  {
+   "task": "zyx-T03",
+   "goal": "zyx-G02",
+   "est_in": null,
+   "est_out": null,
+   "n": 1,
+   "in": 1,
+   "out": 1,
+   "cache_read": 0,
+   "by_model": {
+    "unknown": {
+     "n": 1,
+     "in": 1,
+     "out": 1,
+     "cache_read": 0
+    }
+   },
+   "ratio_in": null,
+   "ratio_out": null
+  },
+  {
+   "task": "zyx-T04",
+   "goal": "zyx-G01",
+   "est_in": 80000,
+   "est_out": 10000,
+   "n": 1,
+   "in": 100500,
+   "out": 20000,
+   "cache_read": 0,
+   "by_model": {
+    "claude-opus-4-7": {
+     "n": 1,
+     "in": 100500,
+     "out": 20000,
+     "cache_read": 0
+    }
+   },
+   "ratio_in": 1.26,
+   "ratio_out": 2.0
+  },
+  {
+   "task": "zyx-T05",
+   "goal": "",
+   "est_in": null,
+   "est_out": null,
+   "n": 1,
+   "in": 3000,
+   "out": 500,
+   "cache_read": 0,
+   "by_model": {
+    "claude-sonnet-5": {
+     "n": 1,
+     "in": 3000,
+     "out": 500,
+     "cache_read": 0
+    }
+   },
+   "ratio_in": null,
+   "ratio_out": null
+  },
+  {
+   "task": "zyx-T06",
+   "goal": "zyx-G02",
+   "est_in": null,
+   "est_out": null,
+   "n": 0,
+   "in": 0,
+   "out": 0,
+   "cache_read": 0,
+   "by_model": {},
+   "ratio_in": null,
+   "ratio_out": null
+  },
+  {
+   "task": "zyx-T07",
+   "goal": "zyx-G01",
+   "est_in": 0,
+   "est_out": null,
+   "n": 0,
+   "in": 0,
+   "out": 0,
+   "cache_read": 0,
+   "by_model": {},
+   "ratio_in": null,
+   "ratio_out": null
+  },
+  {
+   "task": "zyx-T99",
+   "goal": null,
+   "est_in": null,
+   "est_out": null,
+   "n": 0,
+   "in": 0,
+   "out": 0,
+   "cache_read": 0,
+   "by_model": {},
+   "ratio_in": null,
+   "ratio_out": null
+  }
+ ],
+ "show_text": "{\n \"task\": \"zyx-T01\",\n \"goal\": \"zyx-G01\",\n \"est_in\": 2000,\n \"est_out\": 300,\n \"n\": 3,\n \"in\": 2500,\n \"out\": 600,\n \"cache_read\": 5010,\n \"by_model\": {\n  \"claude-opus-4-7\": {\n   \"n\": 2,\n   \"in\": 2100,\n   \"out\": 500,\n   \"cache_read\": 5000\n  },\n  \"claude-sonnet-5\": {\n   \"n\": 1,\n   \"in\": 400,\n   \"out\": 100,\n   \"cache_read\": 10\n  }\n },\n \"ratio_in\": 1.25,\n \"ratio_out\": 2.0\n}",
+ "unattributed": "{\n \"unknown\": {\n  \"n\": 1,\n  \"in\": 7,\n  \"out\": 3,\n  \"cache_read\": 0\n },\n \"claude-haiku-4-5\": {\n  \"n\": 1,\n  \"in\": 51,\n  \"out\": 5,\n  \"cache_read\": 1\n },\n \"claude-sonnet-5\": {\n  \"n\": 1,\n  \"in\": 400,\n  \"out\": 100,\n  \"cache_read\": 10\n }\n}",
+ "rollup": [
+  {
+   "goal": "-",
+   "model": "claude-sonnet-5",
+   "tasks": 1,
+   "median_in": 3000,
+   "median_out": 500,
+   "median_ratio_in": null,
+   "median_ratio_out": null,
+   "with_estimate": 0
+  },
+  {
+   "goal": "zyx-G01",
+   "model": "claude-opus-4-7",
+   "tasks": 2,
+   "median_in": 51300,
+   "median_out": 10250,
+   "median_ratio_in": 1.26,
+   "median_ratio_out": 2.0,
+   "with_estimate": 1
+  },
+  {
+   "goal": "zyx-G01",
+   "model": "claude-sonnet-5",
+   "tasks": 2,
+   "median_in": 1450,
+   "median_out": 800,
+   "median_ratio_in": 0.83,
+   "median_ratio_out": null,
+   "with_estimate": 1
+  },
+  {
+   "goal": "zyx-G02",
+   "model": "unknown",
+   "tasks": 1,
+   "median_in": 1,
+   "median_out": 1,
+   "median_ratio_in": null,
+   "median_ratio_out": null,
+   "with_estimate": 0
+  }
+ ],
+ "rollup_text": "- claude-sonnet-5: 1 tasks, median in 3k out 500, ratio in None out None\nzyx-G01 claude-opus-4-7: 2 tasks, median in 51k out 10k, ratio in 1.26 out 2.0\nzyx-G01 claude-sonnet-5: 2 tasks, median in 1k out 800, ratio in 0.83 out None\nzyx-G02 unknown: 1 tasks, median in 1 out 1, ratio in None out None",
+ "labels": {
+  "zyx-T01": "opus-4-7 3k, sonnet-5 500",
+  "zyx-T02": "sonnet-5 4k",
+  "zyx-T03": "unknown 2",
+  "zyx-T04": "opus-4-7 120k",
+  "zyx-T05": "sonnet-5 4k",
+  "zyx-T06": "",
+  "zyx-T07": ""
+ },
+ "ks": {
+  "0": "0",
+  "999": "999",
+  "1000": "1k",
+  "1499": "1k",
+  "1500": "2k",
+  "2500": "2k",
+  "3500": "4k",
+  "123456": "123k"
+ },
+ "plan": [
+  [
+   "zyx-T01",
+   {
+    "act_in": 2500,
+    "act_out": 600,
+    "act_models": "opus-4-7 3k, sonnet-5 500"
+   }
+  ],
+  [
+   "zyx-T03",
+   {
+    "act_in": 1,
+    "act_out": 1,
+    "act_models": "unknown 2"
+   }
+  ]
+ ],
+ "push": [
+  [
+   "zyx-T01",
+   {
+    "act_in": 2500,
+    "act_out": 600,
+    "act_models": "opus-4-7 3k, sonnet-5 500"
+   }
+  ],
+  [
+   "zyx-T03",
+   {
+    "act_in": 1,
+    "act_out": 1,
+    "act_models": "unknown 2"
+   }
+  ]
+ ],
+ "push_state": "{\"zyx-T02\": 1795175900.0, \"zyx-T01\": 1795176000.0, \"zyx-T03\": 1795176000.0}",
+ "after": {
+  "zyx-T01": {
+   "act_in": 2500,
+   "act_out": 600,
+   "act_models": "opus-4-7 3k, sonnet-5 500"
+  },
+  "zyx-T02": {
+   "act_in": null,
+   "act_out": null,
+   "act_models": null
+  },
+  "zyx-T03": {
+   "act_in": 1,
+   "act_out": 1,
+   "act_models": "unknown 2"
+  },
+  "zyx-T04": {
+   "act_in": null,
+   "act_out": null,
+   "act_models": null
+  },
+  "zyx-T05": {
+   "act_in": 3000,
+   "act_out": 400,
+   "act_models": null
+  },
+  "zyx-T06": {
+   "act_in": null,
+   "act_out": null,
+   "act_models": null
+  },
+  "zyx-T07": {
+   "act_in": null,
+   "act_out": null,
+   "act_models": null
+  }
+ },
+ "push_again": [
+  [
+   "zyx-T02",
+   {
+    "act_in": 2500,
+    "act_out": 1500,
+    "act_models": "sonnet-5 4k"
+   }
+  ]
+ ]
+}

@@ -363,6 +363,7 @@ fn handle_with_roots(existing: &IndexHandle, table: Vec<PathBuf>) -> IndexHandle
         include_paths: existing.include_paths.clone(),
         exclude_globs: existing.exclude_globs.clone(),
         extensions: existing.extensions.clone(),
+        extra_extensions: existing.extra_extensions.clone(),
         domain_terms: existing.domain_terms.clone(),
         include_docs: existing.include_docs,
         respect_gitignore: existing.respect_gitignore,

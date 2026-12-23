@@ -22,34 +22,34 @@ use crate::session_manager::{
 };
 
 /// The server instance every record below captured its pane on.
-const SERVER: &str = "4242:1700000000";
+pub(crate) const SERVER: &str = "4242:1700000000";
 
 /// A restarted server: same socket, another pid and start time.
-const OTHER_SERVER: &str = "5151:1800000000";
+pub(crate) const OTHER_SERVER: &str = "5151:1800000000";
 
 /// An in-memory tmux: live session names and a pane table.
 #[derive(Default)]
-struct PaneTmux {
-    sessions: Vec<String>,
+pub(crate) struct PaneTmux {
+    pub(crate) sessions: Vec<String>,
     /// `%N` → (server, session holding it).
-    panes: HashMap<String, (String, String)>,
-    list_fails: bool,
+    pub(crate) panes: HashMap<String, (String, String)>,
+    pub(crate) list_fails: bool,
     /// #9025: `pane_claude` answers `Unknown` (else `Absent`: no `claude`, so
     /// the doctor row never reads the real registry).
-    claude_unreadable: bool,
+    pub(crate) claude_unreadable: bool,
     /// Every kill or rename asked for. The fix must never ask.
-    mutations: Mutex<Vec<String>>,
+    pub(crate) mutations: Mutex<Vec<String>>,
     /// #10101: the named (`-L`) servers this driver reaches, by name.
-    servers: HashMap<String, Arc<PaneTmux>>,
+    pub(crate) servers: HashMap<String, Arc<PaneTmux>>,
     /// #10101: how many times `list_sessions` was asked.
-    lists: AtomicUsize,
+    pub(crate) lists: AtomicUsize,
     /// #10101: `list_sessions` blocks until the sender is dropped (a hung
     /// server).
-    hang: Option<Mutex<mpsc::Receiver<()>>>,
+    pub(crate) hang: Option<Mutex<mpsc::Receiver<()>>>,
 }
 
 impl PaneTmux {
-    fn new(sessions: &[&str], panes: &[(&str, &str, &str)]) -> Arc<Self> {
+    pub(crate) fn new(sessions: &[&str], panes: &[(&str, &str, &str)]) -> Arc<Self> {
         Arc::new(Self {
             sessions: sessions.iter().map(|s| s.to_string()).collect(),
             panes: panes

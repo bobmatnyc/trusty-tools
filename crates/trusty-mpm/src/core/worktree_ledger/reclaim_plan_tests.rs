@@ -199,3 +199,60 @@ fn every_unanswered_probe_keeps_the_tree() {
         "{plan:?}"
     );
 }
+
+/// 🔴 #12640: a rate-limit refusal on one merged-head lookup stops every later
+/// lookup in the plan; the later trees are kept, naming the refusal.
+///
+/// Fails on `origin/main`: every merged-PR candidate was looked up, so three
+/// trees under one refusal cost three refused `gh pr view` calls.
+#[test]
+fn a_refused_merged_head_lookup_stops_every_later_lookup_12640() {
+    let refusal = "`gh pr view 1` failed: `gh` exited 1: GraphQL: API rate limit already \
+                   exceeded for user ID 1."
+        .to_string();
+    let probe = FakeProbe {
+        merged: BTreeMap::from([
+            (1, Err(refusal)),
+            (2, Ok(HEAD.into())),
+            (3, Ok(HEAD.into())),
+        ]),
+        ..FakeProbe::default()
+    };
+    let plan = plan_reclaim(
+        &report(vec![
+            tree("one", Some(StaleReason::MergedPr { pr: 1 })),
+            tree("two", Some(StaleReason::MergedPr { pr: 2 })),
+            tree("three", Some(StaleReason::MergedPr { pr: 3 })),
+        ]),
+        &probe,
+    );
+    assert_eq!(
+        *probe.asked_merged.borrow(),
+        1,
+        "no lookup after the refusal"
+    );
+    kept_because(action_of(&plan, "one"), "rate limit");
+    kept_because(action_of(&plan, "two"), "not asked");
+    kept_because(action_of(&plan, "three"), "not asked");
+}
+
+/// #12640: a failure that is not a refusal does not stop later lookups.
+#[test]
+fn a_failed_merged_head_lookup_that_is_no_refusal_stops_nothing_12640() {
+    let probe = FakeProbe {
+        merged: BTreeMap::from([(1, Err("`gh` exited 4: gh auth login".into()))]),
+        ..FakeProbe::default()
+    };
+    let plan = plan_reclaim(
+        &report(vec![
+            tree("one", Some(StaleReason::MergedPr { pr: 1 })),
+            tree("two", Some(StaleReason::MergedPr { pr: 2 })),
+        ]),
+        &probe,
+    );
+    assert_eq!(*probe.asked_merged.borrow(), 2);
+    assert!(matches!(
+        action_of(&plan, "two"),
+        PlanAction::Eligible { .. }
+    ));
+}

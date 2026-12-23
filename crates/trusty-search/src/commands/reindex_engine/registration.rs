@@ -16,6 +16,7 @@
 use crate::commands::daemon_rpc::{index_status, rpc_error};
 use crate::commands::explicit_target::lookup_index_by_path;
 use anyhow::{Context as _, Result};
+use std::io::Write;
 use trusty_search::service::daemon_client::{DaemonCallError, DaemonClient};
 use trusty_search::service::rpc::writes::METHOD_INDEX_CREATE;
 
@@ -48,6 +49,9 @@ pub struct RegisterFilters {
     pub include_paths: Vec<String>,
     pub exclude_globs: Vec<String>,
     pub extensions: Vec<String>,
+    /// #12936: extensions admitted beyond the walker's built-in list; sent
+    /// as `extra_extensions` only when non-empty.
+    pub extra_extensions: Vec<String>,
     pub domain_terms: Vec<String>,
     /// Issue #109, Phase 1: when `true`, the CLI tells the daemon to register
     /// this index as `lexical_only` — the reindex pipeline skips Stages 2/3
@@ -86,6 +90,7 @@ impl Default for RegisterFilters {
             include_paths: vec![],
             exclude_globs: vec![],
             extensions: vec![],
+            extra_extensions: vec![],
             domain_terms: vec![],
             lexical_only: false,
             skip_kg: false,
@@ -199,6 +204,31 @@ pub(crate) async fn register_on(
     project_path: &std::path::Path,
     filters: &RegisterFilters,
 ) -> Result<RegisterOutcome> {
+    register_on_with_output(
+        client,
+        index_name,
+        project_path,
+        filters,
+        &mut std::io::stderr(),
+    )
+    .await
+}
+
+/// [`register_on`], writing the create answer's note and warning lines to `out`.
+///
+/// Why (#12587 AC3): the CLI must print the daemon's Full Disk Access notice;
+/// taking the writer lets a test read what the registration path printed.
+/// What: the same exchange as [`register_on`]; on success writes the size-cap
+/// warning, the extra-extensions warning and the FDA note, each when the
+/// answer carries it, one line apiece. `register_on` passes stderr.
+/// Test: `registering_an_external_root_prints_the_fda_notice_once`.
+pub(crate) async fn register_on_with_output<W: Write + Send>(
+    client: &DaemonClient,
+    index_name: &str,
+    project_path: &std::path::Path,
+    filters: &RegisterFilters,
+    out: &mut W,
+) -> Result<RegisterOutcome> {
     let params = create_params(index_name, project_path, filters);
     match client.call(METHOD_INDEX_CREATE, params).await {
         Ok(body) => {
@@ -208,7 +238,16 @@ pub(crate) async fn register_on(
                 .unwrap_or(false);
             // #11655: caps apply at registration only; say when they did not.
             if let Some(line) = size_caps_warning(index_name, &body) {
-                eprintln!("{line}");
+                writeln!(out, "{line}")?;
+            }
+            // #12936: so do the extra extensions.
+            if let Some(line) = extra_extensions_warning(index_name, &body) {
+                writeln!(out, "{line}")?;
+            }
+            // #12587: the daemon names Full Disk Access only for an external root;
+            // written to `out` so a test proves the CLI prints it.
+            if let Some(line) = fda_notice_line(index_name, &body) {
+                writeln!(out, "{line}")?;
             }
             Ok(RegisterOutcome::Registered { created })
         }
@@ -277,6 +316,9 @@ fn create_params(
     if !filters.extensions.is_empty() {
         create_body["extensions"] = serde_json::json!(filters.extensions);
     }
+    if !filters.extra_extensions.is_empty() {
+        create_body["extra_extensions"] = serde_json::json!(filters.extra_extensions);
+    }
     if !filters.domain_terms.is_empty() {
         create_body["domain_terms"] = serde_json::json!(filters.domain_terms);
     }
@@ -323,6 +365,47 @@ pub(crate) fn size_caps_warning(index_name: &str, body: &serde_json::Value) -> O
          delete the index and re-index to change the size caps",
         caps("registered_size_caps"),
         caps("requested_size_caps"),
+    ))
+}
+
+/// The note line for a create answer that carries a Full Disk Access notice.
+///
+/// Why (#12587 AC3): the daemon adds `fda_notice` only when the root is on an
+/// external or network volume; the CLI must print it, and print nothing for a
+/// local root.
+/// What: `Some(line)` naming the index and the daemon's notice text when the
+/// answer carries `fda_notice`; `None` otherwise.
+/// Test: `a_create_answer_with_an_fda_notice_yields_one_note_line`,
+/// `registering_an_external_root_prints_the_fda_notice_once`.
+pub(crate) fn fda_notice_line(index_name: &str, body: &serde_json::Value) -> Option<String> {
+    let notice = body
+        .get(crate::service::warm_boot::fda::FDA_NOTICE_KEY)?
+        .as_str()?;
+    Some(format!("note: index '{index_name}': {notice}"))
+}
+
+/// The warning line for a create answer whose `extra_extensions` were not applied.
+///
+/// Why (#12936): the list is set at registration, so a list added to the yaml
+/// for an existing index does nothing; the user must be told.
+/// What: `Some(line)` when the daemon answered `extra_extensions_applied:
+/// false`, naming the index, both lists and the remedy; `None` otherwise.
+/// Test: `a_create_answer_with_unapplied_extra_extensions_yields_one_warning_line`.
+pub(crate) fn extra_extensions_warning(
+    index_name: &str,
+    body: &serde_json::Value,
+) -> Option<String> {
+    if body
+        .get("extra_extensions_applied")
+        .and_then(|v| v.as_bool())
+        != Some(false)
+    {
+        return None;
+    }
+    Some(format!(
+        "warning: index '{index_name}' is already registered with extra_extensions {} \
+         (requested {}); delete the index and re-index to change them",
+        body["registered_extra_extensions"], body["requested_extra_extensions"],
     ))
 }
 

@@ -132,7 +132,8 @@ fn status_after_read(read: &std::io::Result<()>, program_status: i32) -> i32 {
 }
 
 /// The shell-style exit status of a finished program.
-fn exit_code(status: std::process::ExitStatus) -> i32 {
+// #9171: shared with `architect_sched`.
+pub(crate) fn exit_code(status: std::process::ExitStatus) -> i32 {
     if let Some(code) = status.code() {
         return code;
     }

@@ -62,6 +62,18 @@ fn record(action: Action, _: &Path, _: &Path, _: &SessionNames) -> anyhow::Resul
     })
 }
 
+/// `super::up` without `--replace-edited` (#12406), as most rows run it.
+fn up(
+    dir: &Path,
+    home: &Path,
+    names: &SessionNames,
+    inside: bool,
+    dry: bool,
+    ops: Ops,
+) -> UpReport {
+    super::up(dir, home, names, inside, dry, false, ops)
+}
+
 const FAKE: Ops = Ops {
     probe: Probe {
         pane,
@@ -354,6 +366,7 @@ fn every_launching_action_deploys_before_it_runs_11368() {
     let live = Mode {
         dry_run: false,
         restart: true,
+        replace_edited: false,
     };
     for row in 0..4 {
         let (tmp, dir) = fixture();
@@ -430,6 +443,7 @@ fn dry_run_reports_the_planned_deploy_and_runs_nothing_11368() {
     let dry = Mode {
         dry_run: true,
         restart: true,
+        replace_edited: false,
     };
     assert_eq!(
         (r.action, r.exit, deploys()),
@@ -453,6 +467,7 @@ fn inside_claude_code_deploys_files_only_11368() {
     let files_only = Mode {
         dry_run: false,
         restart: false,
+        replace_edited: false,
     };
     assert_eq!(
         (r.action, r.exit, deploys()),
@@ -515,4 +530,40 @@ fn an_interrupted_deploy_through_up_launches_nothing_11368() {
         tests::shipped(tests::POLL)
     );
     assert_eq!(std::fs::read(&target).expect("target"), tests::OLD_SKILL);
+}
+
+/// #12406: `--replace-edited` reaches only the deploy's mode. In every state
+/// the action, the exit and what runs match a plain `up`, so it never adds an
+/// `init`; a session that runs another Architect's directory is refused and
+/// nothing deploys or runs.
+#[test]
+fn replace_edited_changes_no_action_and_starts_no_second_architect_12406() {
+    let (tmp, dir) = fixture();
+    let names = SessionNames::default_names();
+    let other = PathBuf::from("/elsewhere/architect");
+    let mut rows = launching_rows(&dir).to_vec();
+    rows.push((
+        PaneState::Live(other),
+        PaneClaude::Present,
+        true,
+        Action::Refuse,
+    ));
+    for (p, c, b, want) in rows {
+        set(p.clone(), c, b);
+        RUNS.with(|r| r.borrow_mut().clear());
+        DEPLOYS.with(|d| d.borrow_mut().clear());
+        let plain = up(&dir, tmp.path(), &names, false, false, FAKE);
+        let plain_runs = runs();
+        RUNS.with(|r| r.borrow_mut().clear());
+        DEPLOYS.with(|d| d.borrow_mut().clear());
+        let r = super::up(&dir, tmp.path(), &names, false, false, true, FAKE);
+        assert_eq!((r.action, r.exit), (plain.action, plain.exit), "{p:?}");
+        assert_eq!(r.action, want, "{p:?}");
+        assert_eq!(runs(), plain_runs, "{p:?}");
+        if want == Action::Refuse {
+            assert!(runs().is_empty() && deploys().is_empty(), "{p:?}");
+        } else {
+            assert!(deploys().iter().all(|m| m.replace_edited), "{p:?}");
+        }
+    }
 }

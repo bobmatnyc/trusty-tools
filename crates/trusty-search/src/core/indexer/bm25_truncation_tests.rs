@@ -1,4 +1,5 @@
-//! #9235: `CodeIndexer::bm25_truncation` on the ingest and rehydrate paths.
+//! #9235: `CodeIndexer::bm25_truncation` on the ingest and rehydrate paths;
+//! #12809: the per-load truncation warning on warm boot and rehydrate.
 //!
 //! Why: the BM25 corpus cap silently dropped chunks the chunk cap admitted.
 //! These tests pin that the report names the drop on both paths that fill
@@ -227,4 +228,105 @@ async fn a_reclaim_between_the_reads_does_not_report_truncation_under_the_cap() 
         "a reclaim in flight read as a drop: {report:?}"
     );
     assert_eq!(report.docs_dropped, 0, "{report:?}");
+}
+
+/// Collects every log line written on this thread (#12809).
+#[derive(Clone, Default)]
+struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Capture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("capture lock").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Capture {
+    /// The captured lines that are a per-load BM25 truncation warning.
+    fn load_warnings(&self) -> Vec<String> {
+        let bytes = self.0.lock().expect("capture lock").clone();
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .filter(|l| l.contains("WARN") && l.contains("reached during"))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
+    let cap = Capture::default();
+    let writer = cap.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .without_time()
+        .finish();
+    (cap, tracing::subscriber::set_default(subscriber))
+}
+
+/// Ingest into a fresh redb, then reopen it as a daemon warm boot would.
+async fn warm_booted(redb: &std::path::Path) -> (CodeIndexer, usize) {
+    let idx = make_indexer_with_corpus(redb);
+    let chunks = ingest(&idx).await;
+    drop(idx);
+    (make_indexer_with_corpus(redb), chunks)
+}
+
+/// #12809: a warm boot and a later rehydrate each warn once, naming the index,
+/// the cap, the total, the dropped count and the variable that raises the cap.
+/// Before the fix the warm boot was silent (the shared core's once-per-process
+/// latch had already fired) and the rehydrate warning omitted the cap.
+#[tokio::test]
+#[serial_test::parallel]
+async fn warm_boot_and_rehydrate_each_warn_on_bm25_truncation() {
+    if !crate::service::test_isolation::run_isolated(
+        "core::indexer::bm25_truncation_tests::warm_boot_and_rehydrate_each_warn_on_bm25_truncation",
+        &[("TRUSTY_BM25_CORPUS_CAP", "5")],
+    ) {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (idx, chunks) = warm_booted(&dir.path().join("index.redb")).await;
+    let (cap, _guard) = capture();
+
+    idx.load_chunks_from_redb().await.expect("warm boot");
+    evict_and_rehydrate(&idx).await;
+
+    let warnings = cap.load_warnings();
+    assert_eq!(warnings.len(), 2, "one warning per load: {warnings:#?}");
+    let dropped = chunks - 5;
+    for (line, load) in warnings.iter().zip(["warm boot", "rehydrate"]) {
+        for needle in [
+            "index 'bm25-truncation-test'".to_owned(),
+            format!("cap 5 reached during {load}"),
+            format!("{dropped} of {chunks} chunks"),
+            "TRUSTY_BM25_CORPUS_CAP".to_owned(),
+        ] {
+            assert!(line.contains(&needle), "missing {needle:?} in {line}");
+        }
+    }
+}
+
+/// #12809: a load that fits under the cap logs no truncation warning.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_load_under_the_bm25_cap_does_not_warn() {
+    if !crate::service::test_isolation::run_isolated(
+        "core::indexer::bm25_truncation_tests::a_load_under_the_bm25_cap_does_not_warn",
+        &[("TRUSTY_BM25_CORPUS_CAP", "1000")],
+    ) {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (idx, _) = warm_booted(&dir.path().join("index.redb")).await;
+    let (cap, _guard) = capture();
+
+    idx.load_chunks_from_redb().await.expect("warm boot");
+    evict_and_rehydrate(&idx).await;
+
+    assert!(cap.load_warnings().is_empty(), "{:#?}", cap.load_warnings());
+    assert!(!truncation(&idx).await.truncated);
 }

@@ -85,6 +85,10 @@ impl Drop for EnvGuard {
 
 /// One index with a lexically-findable chunk, a cold-start embedder, and every
 /// stage `Ready`, so the vector lane is really attempted.
+///
+/// #13406: the chunk carries a stored vector (the one the stub embeds every
+/// query to), so a vector-only semantic query can find it once the spawn ends.
+/// Committing a precomputed vector calls no embedder, so no spawn starts here.
 async fn state_with_cold_embedder(
     id: &str,
 ) -> (
@@ -117,11 +121,11 @@ async fn state_with_cold_embedder(
     };
     let parsed = ParsedBatch {
         chunks: vec![chunk],
-        embeddings: vec![None],
+        embeddings: vec![Some(vec![0.5; 8])],
         entities_by_file: vec![],
         parse_ms: 0,
         embed_ms: 0,
-        vector_count: 0,
+        vector_count: 1,
     };
     indexer
         .commit_parsed_batch(parsed, false)
@@ -279,10 +283,12 @@ async fn a_pinned_semantic_query_waits_out_a_cold_spawn_instead_of_503() {
         started.elapsed()
     );
     assert_eq!(body["meta"]["vector_unavailable"], false, "{body}");
+    // #13406: the semantic stage is vector-only, so the hit must come from the
+    // vector lane, not BM25.
     assert!(
-        body["results"]
-            .as_array()
-            .is_some_and(|r| r.iter().any(|h| h["id"] == "auth.rs:1:3")),
+        body["results"].as_array().is_some_and(|r| r
+            .iter()
+            .any(|h| h["id"] == "auth.rs:1:3" && h["match_reason"] == "vector")),
         "the vector lane answers: {body}"
     );
     assert_eq!(cold.spawns.load(Ordering::SeqCst), 1, "one spawn only");

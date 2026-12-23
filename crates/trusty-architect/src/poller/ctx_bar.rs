@@ -8,7 +8,8 @@
 //! What: [`architect_bar`] reads the key (a positive integer, else `None`);
 //! [`bar_pct`] is the bar as a whole percent of a window, used as the
 //! `self_ctx` threshold when `SELF_CTX_THRESHOLD` is unset.
-//! [`main_buckets`] is the token watcher's per-session `ctx_main` buckets.
+//! [`main_buckets`] is the token watcher's per-session `ctx_main` buckets;
+//! [`levels_for_bar`] is the 90/100/110% level formula.
 //! Test: `ctx_bar_matches_python_goldens` (tests/parity_p1b.rs),
 //! `bar_pct_of_a_zero_window_is_an_error`, `main_buckets_swap_the_architect_levels`.
 
@@ -62,6 +63,14 @@ pub const PM_APPROACH: i64 = 315_000;
 /// The PMs' compaction guard: 110% of [`PM_BAR`].
 pub const PM_GUARD: i64 = 400_000;
 
+/// `levels_for_bar(b)`: `(bar, approach, guard)` for a bar of `b` tokens,
+/// approach `b * 9 // 10` and guard `b * 11 // 10` (#12294: `ctx-watch`'s
+/// thresholds use it too).
+pub fn levels_for_bar(b: i64) -> (i64, i64, i64) {
+    let part = |n: i128| i64::try_from((i128::from(b) * n).div_euclid(10)).unwrap_or(i64::MAX);
+    (b, part(9), part(11))
+}
+
 /// `main_buckets(session, buckets)`: the token watcher's `ctx_main` buckets
 /// with the PM approach, bar and guard swapped for `session`'s own levels
 /// (90%, 100% and 110% of its bar), sorted and deduplicated.
@@ -69,9 +78,7 @@ pub fn main_buckets(session: &str, buckets: &[i64], schedule: &Path) -> Vec<i64>
     let own = (session == ARCHITECT_SESSION)
         .then(|| architect_bar(schedule))
         .flatten();
-    let (approach, bar, guard) = own.map_or((PM_APPROACH, PM_BAR, PM_GUARD), |b| {
-        (b * 9 / 10, b, b * 11 / 10)
-    });
+    let (bar, approach, guard) = own.map_or((PM_BAR, PM_APPROACH, PM_GUARD), levels_for_bar);
     let mut out: Vec<i64> = buckets
         .iter()
         .map(|&b| match b {

@@ -110,6 +110,16 @@ pub(super) fn canvas_tools() -> Vec<Value> {
                         channel so members inherit edit access. Also required on \
                         free-tier Slack teams; see the tool description.",
                 },
+                // #12627: grant edit to named users in the same call.
+                "editor_user_ids": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": 20,
+                    "description": "Optional user IDs (up to 20) granted write access \
+                        after the canvas is created, via canvases.access.set. Slack's \
+                        reply comes back under `access`; a failed grant still returns \
+                        the canvas_id, with the error under `access`.",
+                },
             }),
             &["markdown"],
         ),

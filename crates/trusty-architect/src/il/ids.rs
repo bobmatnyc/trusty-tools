@@ -5,13 +5,15 @@
 //! The port must pick the same next id as `datg.py` `_next_id` and `ids36.py`.
 //! What: [`enc`] / [`dec`], [`parse_id`], [`is_code`], and [`next_id`], which
 //! scans from the `next` pointer to `zz` then `01` up to it, takes the first id
-//! not live, and moves the pointer to the id after it.
+//! not live and not reserved by `parked.json` ([`reserve`]), and moves the
+//! pointer to the id after it.
 //! Test: `enc_dec_round_trip`, `next_id_skips_live_wraps_and_recycles`,
-//! `explicit_id_rules`.
+//! `explicit_id_rules`, `reserved_ids_are_never_issued_until_the_scope_ends`.
 
 use super::error::{IlResult, invalid};
 use super::json::Json;
 use crate::pystr::py_repr;
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 // See #12029: the digit table and the decode are `crate::ids36`'s.
@@ -65,7 +67,43 @@ pub fn live_ids(st: &Json) -> HashSet<&str> {
         .collect()
 }
 
+thread_local! {
+    /// #12294: `_LOCAL.reserved`, the ids `parked.json` held when this thread's
+    /// open write took the lock.
+    static RESERVED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// One reservation scope; dropping it puts back the outer set (`Locked.__exit__`).
+#[derive(Debug)]
+#[must_use = "the reservation ends when this is dropped"]
+pub struct Reserved {
+    outer: HashSet<String>,
+}
+
+/// Why: an id a parked task holds must never be issued again (`datg.py`
+/// `_all_ids`), or a restore would meet a different task under its id.
+/// What: makes `ids` the set [`next_id`] treats as taken on this thread until
+/// the returned scope drops; scopes nest as `Locked` blocks do.
+/// Test: `reserved_ids_are_never_issued_until_the_scope_ends`.
+pub fn reserve(ids: HashSet<String>) -> Reserved {
+    Reserved {
+        outer: RESERVED.replace(ids),
+    }
+}
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        let outer = std::mem::take(&mut self.outer);
+        RESERVED.set(outer);
+    }
+}
+
+fn is_reserved(id: &str) -> bool {
+    RESERVED.with_borrow(|r| r.contains(id))
+}
+
 /// `_next_id`: an explicit id is validated, otherwise the first free id from the pointer.
+/// Live ids and the reserved parked ids are both taken (#12294).
 ///
 /// # Errors
 /// `Invalid` for a bad, `00`, colliding explicit id or an exhausted range.
@@ -80,7 +118,7 @@ pub fn next_id(st: &mut Json, pre: char, explicit: Option<&str>) -> IlResult<Str
         if digits == "00" {
             return invalid(format!("bad id {}: 00 is never issued", py_repr(e)));
         }
-        if used.contains(e) {
+        if used.contains(e) || is_reserved(e) {
             return invalid(format!("id collision: {e} exists"));
         }
         return Ok(e.to_owned());
@@ -97,9 +135,10 @@ pub fn next_id(st: &mut Json, pre: char, explicit: Option<&str>) -> IlResult<Str
         ));
     };
     let start = if parsed == 0 { 1 } else { parsed };
-    let found = (start..SPACE)
-        .chain(1..start)
-        .find(|i| !used.contains(format!("{code}-{pre}{}", enc(*i)).as_str()));
+    let found = (start..SPACE).chain(1..start).find(|i| {
+        let id = format!("{code}-{pre}{}", enc(*i));
+        !used.contains(id.as_str()) && !is_reserved(&id)
+    });
     let Some(n) = found else {
         return invalid(format!("no free {pre} id (01-zz exhausted)"));
     };
@@ -164,5 +203,22 @@ mod tests {
         assert!(next_id(&mut s, 'T', Some("tt-T05")).is_err());
         assert!(next_id(&mut s, 'T', Some("tt-D05")).is_err());
         assert_eq!(next_id(&mut s, 'T', Some("tt-T06")).unwrap(), "tt-T06");
+    }
+
+    #[test]
+    fn reserved_ids_are_never_issued_until_the_scope_ends() {
+        // #12294: an id held in parked.json is taken, explicit or scanned.
+        let mut s = st(&["tt-T01"], "01");
+        let outer = reserve(HashSet::from(["tt-T02".to_owned()]));
+        {
+            let _inner = reserve(HashSet::from(["tt-T03".to_owned()]));
+            assert_eq!(next_id(&mut s, 'T', None).unwrap(), "tt-T02");
+        }
+        let mut s = st(&["tt-T01"], "01");
+        assert!(next_id(&mut s, 'T', Some("tt-T02")).is_err());
+        assert_eq!(next_id(&mut s, 'T', None).unwrap(), "tt-T03");
+        drop(outer);
+        let mut s = st(&["tt-T01"], "01");
+        assert_eq!(next_id(&mut s, 'T', None).unwrap(), "tt-T02");
     }
 }

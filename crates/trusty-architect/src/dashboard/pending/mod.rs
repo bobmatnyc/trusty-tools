@@ -11,4 +11,4 @@
 mod isotime;
 
 // See #12028: the task checker ports parse timestamps the same way.
-pub(crate) use isotime::{from_iso, from_iso_parts};
+pub(crate) use isotime::{from_iso, from_iso_parts, from_iso_zoned};

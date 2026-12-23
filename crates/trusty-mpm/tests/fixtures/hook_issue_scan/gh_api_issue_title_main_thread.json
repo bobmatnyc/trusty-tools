@@ -1,0 +1,25 @@
+{
+  "session_id": "<session-id>",
+  "transcript_path": "<transcript-path>",
+  "cwd": "<cwd>",
+  "prompt_id": "<prompt-id>",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "gh api repos/bobmatnyc/trusty-tools/issues/13125 --jq .title",
+    "description": "Fetch issue title via API"
+  },
+  "tool_response": {
+    "stdout": "feat(ta-chat): wider phone gutters and no repeat sign-in while the phone stays unlocked",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+  },
+  "tool_use_id": "<tool-use-id>",
+  "duration_ms": 573
+}

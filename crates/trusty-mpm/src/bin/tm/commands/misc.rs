@@ -41,6 +41,23 @@ pub(crate) const SUB_AGENT_ENV: &str = trusty_common::claude_config::CLAUDE_MPM_
 /// Test: `hook_disable_env_short_circuits` in `tests_behavior_a_tests.rs`.
 pub(crate) const DISABLE_HOOKS_ENV: &str = "TRUSTY_MPM_DISABLE_HOOKS";
 
+/// The divert worker's narrower hook opt-out (#11536).
+///
+/// Why: `TRUSTY_MPM_DISABLE_HOOKS` also turns off the #7684 project-rules
+/// carrier, so a worker that carried it ran without the project's rules.
+/// What: presence (any value) turns off every hook `DISABLE_HOOKS_ENV` turns
+/// off and lifts pm-guard enforcement, but `tm hook --pm-guard` still carries
+/// the project rules onto an `Agent`/`Task` dispatch. `divert_worker` stamps it.
+/// Test: `a_divert_worker_dispatch_carries_the_rules_11536`,
+/// `a_divert_worker_observability_hook_stays_silent_11536`.
+pub(crate) const DIVERT_WORKER_ENV: &str = "TRUSTY_MPM_DIVERT_WORKER";
+
+/// Whether this hook process runs with tm's hooks off: either opt-out is set.
+pub(crate) fn hooks_disabled() -> bool {
+    // #11536: the divert worker's variable switches the hooks off too.
+    std::env::var_os(DISABLE_HOOKS_ENV).is_some() || std::env::var_os(DIVERT_WORKER_ENV).is_some()
+}
+
 /// Catalog status message shown when the catalog has never been synced.
 ///
 /// Why: extracting this as a constant lets tests import the canonical string
@@ -109,7 +126,38 @@ pub(crate) async fn events(client: &reqwest::Client, url: &str) -> anyhow::Resul
     for e in &body.events {
         println!("{} {} {}", e.at, short_id(&e.session), e.event);
     }
+    // #12049: then the daemon's own events (the PR watch's `ci_transition`),
+    // which the hook ring above never holds.
+    let resp = trusty_mpm::client::DaemonClient::with_client(client.clone(), url)
+        .get("/events/daemon/poll")
+        .send()
+        .await?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        eprintln!("tm events: this daemon serves no daemon-event feed; upgrade it");
+        return Ok(());
+    }
+    let own: trusty_mpm::daemon::api::types::DaemonEventsResponse =
+        resp.error_for_status()?.json().await?;
+    for e in &own.events {
+        println!("{}", daemon_event_line(e));
+    }
     Ok(())
+}
+
+/// One `tm events` line for a daemon-emitted event (#12049):
+/// `{at} daemon {kind} {key}`, the key only when the event carries one.
+///
+/// Test: `daemon_event_line_names_kind_and_key_12049`.
+pub(crate) fn daemon_event_line(e: &trusty_common::control_bus::HarnessEvent) -> String {
+    use trusty_common::control_bus::HarnessPayload;
+    let at = e.at.to_rfc3339();
+    match &e.payload {
+        HarnessPayload::Hook { kind, data } => match data.get("key").and_then(|k| k.as_str()) {
+            Some(key) => format!("{at} daemon {kind} {key}"),
+            None => format!("{at} daemon {kind}"),
+        },
+        other => format!("{at} daemon {other:?}"),
+    }
 }
 
 /// `validate` subcommand — diff a workspace's deployed `.claude/{agents,skills}`
@@ -160,7 +208,7 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
     let complete = if repair && dry_run {
         let report = validate_workspace(&fw);
         println!("repair dry run — nothing will be written");
-        print_gaps(&report.gaps);
+        print_gaps(&report);
         println!("  would {}", report.repair_plan().describe());
         report.is_complete()
     } else if repair {
@@ -180,11 +228,11 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
                 eprintln!("auto-repair did NOT restore the workspace");
             }
         }
-        print_gaps(&outcome.after.gaps);
+        print_gaps(&outcome.after);
         outcome.is_complete()
     } else {
         let report = validate_workspace(&fw);
-        print_gaps(&report.gaps);
+        print_gaps(&report);
         report.is_complete()
     };
 
@@ -202,19 +250,22 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
 }
 
 /// Print each deployment gap as one `  - <description>` line, or a
-/// "no gaps" line when the slice is empty.
+/// "no gaps" line when there is none; #12488: each note first, as `  info:`.
 ///
 /// Why: shared by both branches of [`validate`] so the report formatting
 /// cannot drift between the plain and `--repair` paths.
 /// What: thin formatting loop over [`trusty_mpm::core::deploy_validate::DeploymentGap::describe`].
 /// Test: covered indirectly via `validate`'s own behaviour; the gap
 /// descriptions themselves are unit-tested in `core::deploy_validate`.
-fn print_gaps(gaps: &[trusty_mpm::core::deploy_validate::DeploymentGap]) {
-    if gaps.is_empty() {
-        println!("  no gaps found");
-        return;
+fn print_gaps(report: &trusty_mpm::core::deploy_validate::ValidationReport) {
+    // #12488: a note (no launch record yet) is an info line; it never fails.
+    for note in &report.notes {
+        println!("  info: {note}");
     }
-    for gap in gaps {
+    if report.gaps.is_empty() {
+        println!("  no gaps found");
+    }
+    for gap in &report.gaps {
         println!("  - {}", gap.describe());
     }
 }
@@ -409,6 +460,23 @@ async fn detect_idle_parking_from_payload_in(
     payload: Option<&serde_json::Value>,
     claude_config_dir: Option<&std::path::Path>,
 ) -> Option<&'static str> {
+    detect_idle_parking_from_payload_within(payload, claude_config_dir, IDLE_PARK_DETECT_TIMEOUT)
+        .await
+}
+
+/// [`detect_idle_parking_from_payload_in`] with the read limit as an argument.
+///
+/// Why (#13877): the 300 ms read limit is a wall-clock bound, so a test that
+/// expects `Some` fails on a loaded runner when the read runs over. Taking the
+/// limit as an argument lets that test pass a generous one; production always
+/// passes [`IDLE_PARK_DETECT_TIMEOUT`].
+/// What: the body of [`detect_idle_parking_from_payload_in`], unchanged.
+/// Test: `detects_parking_in_a_transcript_under_the_config_dir`.
+async fn detect_idle_parking_from_payload_within(
+    payload: Option<&serde_json::Value>,
+    claude_config_dir: Option<&std::path::Path>,
+    read_limit: std::time::Duration,
+) -> Option<&'static str> {
     /// Cap on transcript bytes read from the tail (256 KiB is far more than one
     /// final assistant turn, yet bounds cost on a multi-MB session transcript).
     const MAX_TRANSCRIPT_TAIL: u64 = 256 * 1024;
@@ -417,12 +485,9 @@ async fn detect_idle_parking_from_payload_in(
     // #7278: screen before any read — a refused path is never opened.
     let path =
         trusty_mpm::core::session_record::contained_transcript_path(claude_config_dir?, raw)?;
-    let jsonl = tokio::time::timeout(
-        IDLE_PARK_DETECT_TIMEOUT,
-        read_transcript_tail(&path, MAX_TRANSCRIPT_TAIL),
-    )
-    .await
-    .ok()??;
+    let jsonl = tokio::time::timeout(read_limit, read_transcript_tail(&path, MAX_TRANSCRIPT_TAIL))
+        .await
+        .ok()??;
     trusty_mpm::core::idle_parking::detect_idle_parking_in_transcript(&jsonl)
 }
 
@@ -437,17 +502,20 @@ async fn detect_idle_parking_from_payload_in(
 /// (#1956) otherwise, `None` when neither applies. Inside an isolation
 /// worktree, or with an unreadable cwd, a heavy build is leased uncompressed
 /// (#7477) and any other covered command takes the one-command compression
-/// shape (#10973, `hook_rewrite_isolated`).
+/// shape (#10973, `hook_rewrite_isolated`). Compression is off by default:
+/// without `TRUSTY_MPM_BASH_REWRITE` only the lease applies.
 /// Test: `hook_emits_the_guards_lease_rewrite_for_a_heavy_build` in
 /// `tests/tm_hook_pm_guard_build_lease.rs`;
-/// `hook_compresses_a_filter_covered_command_inside_an_isolation_worktree`.
+/// `hook_compresses_a_filter_covered_command_inside_an_isolation_worktree`,
+/// `hook_rewrites_no_bash_command_without_the_opt_in`.
 fn pretooluse_bash_rewrite(
     cmd: &str,
     tool_input: Option<&serde_json::Value>,
     cwd: Option<&std::path::Path>,
 ) -> Option<String> {
     // #10973: one decision, shared with the opportunity observer's skip reason.
-    super::hook_bash_decision::pretooluse_bash_decision(cmd, tool_input, cwd).ok()
+    use super::hook_bash_decision::{bash_rewrite_enabled, pretooluse_bash_decision};
+    pretooluse_bash_decision(cmd, tool_input, cwd, bash_rewrite_enabled()).ok()
 }
 
 /// `hook` subcommand — handle a Claude Code lifecycle hook event.
@@ -466,7 +534,8 @@ fn pretooluse_bash_rewrite(
 /// relay: it now also reads Claude Code's stdin JSON payload (see
 /// [`read_stdin_hook_payload`]) so `hook_event_name`/`tool_name`/`tool_input`
 /// can be forwarded to the daemon for observability, AND — for `PreToolUse`
-/// events where `tool_name == "Bash"` — attempts to rewrite the command to
+/// events where `tool_name == "Bash"`, only when `TRUSTY_MPM_BASH_REWRITE`
+/// opts in (off by default) — attempts to rewrite the command to
 /// pipe through `tm compress --tool "<effective tool name>"` (see
 /// `commands::hook_rewrite`, which derives a dispatch-relevant tool name
 /// from the command rather than a hardcoded `"bash"`), printing the
@@ -529,8 +598,8 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
         return Ok(());
     }
     // Guard 2: universal opt-out for build shells / CI that can't remove the
-    // hook from settings.json without a restart.
-    if std::env::var_os(DISABLE_HOOKS_ENV).is_some() {
+    // hook from settings.json without a restart. #11536: or a divert worker.
+    if hooks_disabled() {
         return Ok(());
     }
 
@@ -562,6 +631,11 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
     // fires once per session and the claim resolves a git-owned project root.
     if event == "SessionStart" && !session_id.is_empty() {
         trusty_mpm::core::savings_sidecar::emit_staged_row_for_session(&session_id);
+        // #12715: record the versions this session's MCP servers launch with.
+        super::mcp_drift_hook::on_session_start(&session_id, stdin_payload.as_ref());
+    }
+    if event == "SessionEnd" && !session_id.is_empty() {
+        super::mcp_drift_hook::on_session_end(&session_id, stdin_payload.as_ref()); // #12715
     }
 
     let tool_name = stdin_payload
@@ -590,6 +664,16 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
         return Ok(());
     }
 
+    // #13110: advisory banner for issue text read through Bash. No early
+    // return, unlike PreToolUse: the observer and POST below still run, and
+    // none of them writes stdout (`tests/tm_hook_issue_scan.rs`).
+    if event == "PostToolUse"
+        && let Some(response) =
+            super::hook_issue_scan::post_tool_use_response(stdin_payload.as_ref(), &session_id)
+    {
+        println!("{response}");
+    }
+
     // #10973: measure every tool result and subagent result for compression
     // opportunity. Bounded and fail-open; prints nothing to stdout.
     if event == "PostToolUse" || event == SUBAGENT_STOP_EVENT {
@@ -597,6 +681,10 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
     }
     // See G0b IL auto-apply: an IL block in this turn updates this session's ledger.
     super::il_auto_apply::on_hook(&event, stdin_payload.as_ref(), &session_id);
+    // #12897: one PM turn row per main-agent Stop; fail-open, no stdout.
+    if event == "Stop" {
+        super::turn_ledger_hook::on_pm_stop(stdin_payload.as_ref(), &session_id);
+    }
 
     // #2610: on turn-end events (main agent Stop / delegated SubagentStop),
     // flag a final message that "parks" the agent — one that ends the turn to
@@ -630,6 +718,7 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
     // documented above is preserved.
     let mut payload =
         super::hook_payload::build_hook_payload(&cwd, stdin_payload.as_ref(), idle_parking);
+    trusty_mpm::core::headless_prompt::mark_payload_from_env(&mut payload); // #9879
     // #8392: push a `Notification` to the configured inbox; bounded, never fails the hook.
     super::hook_notify::forward_notification(&event, stdin_payload.as_ref(), &cwd, &mut payload);
     // #11674: the stop carries its dispatch's tool_use_id for the daemon join.
@@ -882,6 +971,11 @@ pub(crate) async fn attach_cmd(
     }
 }
 
+// #12049: `tm events` daemon-event lines, kept out of the capped `tests.rs`.
+#[cfg(test)]
+#[path = "misc_events_tests.rs"]
+mod events_tests;
+
 // #7278: the parking detector opens a path the hook payload chose, so these
 // cover the screen that decides whether it opens anything at all. Temp dirs
 // come from `crate::test_support::hermetic_temp_dir`, never a bare
@@ -907,6 +1001,11 @@ mod tests {
         path
     }
 
+    /// Read limit for every test here. #13877: no loaded runner exceeds it, so a
+    /// `None` comes from the screen and never from the read running out; a
+    /// refusal test would otherwise stay green on a broken screen.
+    const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
     fn payload(transcript_path: &str) -> serde_json::Value {
         serde_json::json!({
             "hook_event_name": "Stop",
@@ -925,9 +1024,13 @@ mod tests {
         let transcript = parking_transcript(config.path());
         let payload = payload(&transcript.to_string_lossy());
         assert!(
-            super::detect_idle_parking_from_payload_in(Some(&payload), Some(config.path()))
-                .await
-                .is_some(),
+            super::detect_idle_parking_from_payload_within(
+                Some(&payload),
+                Some(config.path()),
+                READ_LIMIT,
+            )
+            .await
+            .is_some(),
             "an in-boundary transcript must still be scanned"
         );
     }
@@ -942,7 +1045,12 @@ mod tests {
         let transcript = parking_transcript(elsewhere.path());
         let payload = payload(&transcript.to_string_lossy());
         assert_eq!(
-            super::detect_idle_parking_from_payload_in(Some(&payload), Some(config.path())).await,
+            super::detect_idle_parking_from_payload_within(
+                Some(&payload),
+                Some(config.path()),
+                READ_LIMIT,
+            )
+            .await,
             None,
             "a transcript outside the config directory must never be read"
         );
@@ -958,7 +1066,12 @@ mod tests {
         let _ = parking_transcript(config.path());
         let payload = payload("session.jsonl");
         assert_eq!(
-            super::detect_idle_parking_from_payload_in(Some(&payload), Some(config.path())).await,
+            super::detect_idle_parking_from_payload_within(
+                Some(&payload),
+                Some(config.path()),
+                READ_LIMIT,
+            )
+            .await,
             None,
             "a relative transcript_path must be refused"
         );
@@ -979,7 +1092,12 @@ mod tests {
             .join(transcript.file_name().expect("file name"));
         let payload = payload(&traversing.to_string_lossy());
         assert_eq!(
-            super::detect_idle_parking_from_payload_in(Some(&payload), Some(config.path())).await,
+            super::detect_idle_parking_from_payload_within(
+                Some(&payload),
+                Some(config.path()),
+                READ_LIMIT,
+            )
+            .await,
             None,
             "a `..` component must be refused before the path is resolved"
         );

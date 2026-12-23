@@ -177,7 +177,8 @@ pub(crate) fn person_only(
 /// `deny_written_during_the_unlock_read_is_honoured_under_the_grant`,
 /// `writes_during_both_unlock_reads_open_no_grant`,
 /// `unlock_waits_for_a_write_in_flight_then_holds`,
-/// `unlock_past_its_deadline_answers_the_prompt_and_opens_no_grant`.
+/// `unlock_past_its_deadline_answers_the_prompt_and_opens_no_grant`,
+/// `unlock_during_a_repin_window_holds_the_blob`.
 fn hold_blob(state: &State, generation: u64) -> Result<bool, ErrorKind> {
     if state.sandboxed || !state.keychain_compiled {
         return Ok(false);
@@ -216,7 +217,9 @@ fn hold_blob(state: &State, generation: u64) -> Result<bool, ErrorKind> {
 
 /// [`KEYCHAIN_CALL_TIMEOUT`], cut to the request deadline when one is set
 /// (#11786), so unlock answers before the router gives up on it.
-fn keychain_wait() -> Duration {
+/// Test: `unlock_read_keeps_the_20s_cut_off_under_a_long_deadline`.
+// #12479: `pub(super)` so a server test pins the 20 s cut-off migrate dropped.
+pub(super) fn keychain_wait() -> Duration {
     deadline::remaining().map_or(KEYCHAIN_CALL_TIMEOUT, |left| {
         left.min(KEYCHAIN_CALL_TIMEOUT)
     })
@@ -231,11 +234,13 @@ fn read_blob(
     std::thread::Builder::new()
         .name("trusty-secrets-blob-read".to_owned())
         .spawn(move || {
-            let _ = tx.send(store.read_blob());
+            // #12479: wait out a re-pin rather than report "no blob".
+            let _ = tx.send(store.read_blob_settled());
         })
         .map_err(|_| ErrorKind::Internal)?;
-    // See #7524: an abandoned read stays blocked on its prompt; it holds
-    // nothing and writes nothing.
+    // See #7524: an abandoned read stays blocked on its prompt and writes
+    // nothing; during its settled second read it holds the blob's write
+    // lock until that read returns (#12479).
     match rx.recv_timeout(keychain_wait()) {
         Ok(read) => read.map_err(ErrorKind::from),
         Err(_) => Err(ErrorKind::BackendTimeout),

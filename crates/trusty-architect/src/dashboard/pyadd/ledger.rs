@@ -78,8 +78,7 @@ pub(crate) fn timeout_text(argv: &[String]) -> String {
 }
 
 /// The live ledger: `datg` resolved on `PATH`.
-// The dashboard server that builds it is not ported yet; the smoke test does.
-#[cfg_attr(not(test), allow(dead_code))]
+// #12717: PR3b, built by the dashboard's add and remind routes.
 pub(crate) struct PathDatg {
     /// The `PATH` the lookup and the child use; `None` keeps the process's.
     pub(crate) path: Option<String>,

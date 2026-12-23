@@ -60,7 +60,7 @@ pub const ACTIVE_PROJECT_SET_SCHEMA: u32 = 1;
 /// with `#[derive(Default)]`, an external crate still constructs one with
 /// `ActiveProjectSet { generation, projects, ..Default::default() }`.
 ///
-/// Test: `fetch_active_projects_at_round_trips_a_set` (in [`crate::mpm_rpc`]).
+/// Test: `fetch_active_projects_at_round_trips_a_set` (in `crate::mpm_rpc`, feature `uds`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ActiveProjectSet {
@@ -83,7 +83,7 @@ pub struct ActiveProjectSet {
 
 /// One project trusty-mpm considers active.
 ///
-/// Test: `fetch_active_projects_at_round_trips_a_set` (in [`crate::mpm_rpc`]).
+/// Test: `fetch_active_projects_at_round_trips_a_set` (in `crate::mpm_rpc`, feature `uds`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ActiveProject {

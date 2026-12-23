@@ -29,7 +29,7 @@ pub mod result;
 
 pub use crate::core::doctor::{CheckStatus, DoctorCheck, DoctorReport};
 pub use catalog::{CommandSpec, SpecKind, catalog, render_sm_tools};
-pub use command::TrustyCommand;
+pub use command::{SendAs, TrustyCommand};
 pub use executor::CommandExecutor;
 pub use http_client::{
     BreakerRow, ChatMessage, ConfigRecommendation, CoordinatorChatOutcome, CoordinatorContext,

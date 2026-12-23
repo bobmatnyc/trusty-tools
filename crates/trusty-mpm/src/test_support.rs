@@ -59,6 +59,11 @@ pub(crate) mod tmux_session;
 #[path = "test_stale_socket.rs"]
 pub(crate) mod stale_socket;
 
+/// #12724: two threads in lockstep rounds, where a dead thread fails the test
+/// instead of hanging it. Filter on `round_pair`, the module path.
+#[path = "test_round_pair.rs"]
+pub(crate) mod round_pair;
+
 /// #11061: a named fake process that is not a symlink to `/bin/sleep`, which
 /// uutils `sleep` (Ubuntu 26.04) refuses under another argv[0]. The same file
 /// backs the `tm` binary's and the `integration` target's copies.
@@ -552,6 +557,21 @@ pub(crate) fn enable_event_capture() {
 /// The one tmux server a self-describing fake pane reports (#9101).
 pub(crate) const FAKE_PANE_SERVER: &str = "1:1";
 
+/// The `<pid>:<start>` identity of a tmux server whose process has exited
+/// (#13708, #13883).
+pub(crate) fn dead_tmux_server() -> String {
+    let mut child = std::process::Command::new("true").spawn().expect("spawn");
+    let pid = child.id();
+    child.wait().expect("reaped");
+    format!("{pid}:{}", chrono::Utc::now().timestamp())
+}
+
+/// The `<pid>:<start>` identity of a live tmux server started this boot: this
+/// test process, started now (#13883).
+pub(crate) fn live_tmux_server() -> String {
+    format!("{}:{}", std::process::id(), chrono::Utc::now().timestamp())
+}
+
 /// A fake tmux pane id that names its session: `%<name>` (#9101).
 ///
 /// Why: a fake driver must answer `pane_identity` with the session that holds
@@ -631,12 +651,22 @@ pub(crate) fn relink_spool_files(dir: &Path) {
         if path.extension().is_none_or(|x| x != "ndjson") {
             continue;
         }
-        let bytes = std::fs::read(&path).expect("read spool file");
-        let mode = std::fs::metadata(&path).expect("spool meta").permissions();
-        std::fs::remove_file(&path).expect("unlink spool file");
-        std::fs::write(&path, bytes).expect("rewrite spool file");
-        std::fs::set_permissions(&path, mode).expect("spool mode");
+        relink_spool_file(&path);
     }
+}
+
+/// Move one spool file onto a fresh inode, same name, bytes and mode.
+///
+/// #12521: a start's replay locks a deferred file to read it, then releases
+/// it; a child forked in that window keeps the lock until its exec. Relinking
+/// just that file leaves a file the publisher still claims untouched.
+/// Test: `a_retaken_file_survives_the_bus_going_down_again_and_an_unwritable_stop_10517`.
+pub(crate) fn relink_spool_file(path: &Path) {
+    let bytes = std::fs::read(path).expect("read spool file");
+    let mode = std::fs::metadata(path).expect("spool meta").permissions();
+    std::fs::remove_file(path).expect("unlink spool file");
+    std::fs::write(path, bytes).expect("rewrite spool file");
+    std::fs::set_permissions(path, mode).expect("spool mode");
 }
 
 /// Replay the settings backups a pre-#12077-part-4c launch left in `ws`.

@@ -47,6 +47,12 @@ async fn manager() -> (SessionManager, tempfile::TempDir) {
     )
     .await
     .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        mgr.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
     (mgr, store)
 }
 

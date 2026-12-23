@@ -1,3 +1,0 @@
-Fixed
-- `page_click` on an element in a cross-origin child frame waits, up to 1 s, for the child to draw two frames of its own and reads the owner's position again before the first input event, so a cold start no longer sends the click before the browser can route it to the child. A child that draws nothing in that time is refused `Obscured` with no input sent (#12255)
-- Every `OutcomeUnknown` from the extension names a `reason` and the `site` that raised it, plus the `frame` for a frame action, and the broker relays them. A click the child frame did not see adds `landed` (`owner`, `top`, `none` or `unknown`), so a click the top page received instead is reported (#12255)

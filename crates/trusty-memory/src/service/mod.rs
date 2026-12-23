@@ -19,6 +19,8 @@ pub mod core;
 pub mod core_kg;
 // #8246: ranked recall, split from `core.rs` at the SLOC cap.
 pub mod core_recall;
+// #13438: `memory.drawer_get` — read one drawer by id.
+pub mod drawer_get;
 pub mod helpers;
 // #11255: per-instance operation limits and their `AppState` builders.
 pub mod op_limits;
@@ -45,6 +47,10 @@ mod core_recall_tests;
 #[cfg(test)]
 #[path = "core_tests.rs"]
 pub(crate) mod core_tests;
+// #13438: read-by-id, including after a forget.
+#[cfg(test)]
+#[path = "drawer_get_tests.rs"]
+mod drawer_get_tests;
 #[cfg(test)]
 #[path = "helpers_tests.rs"]
 mod helpers_tests;

@@ -72,7 +72,7 @@ pub(crate) fn apply(
     cx: &Context<'_>,
 ) -> Result<(Vec<BatchEvent>, Vec<Archived>), LedgerError> {
     match op {
-        Op::Add(a) => Ok((vec![apply_add(st, a)?], Vec::new())),
+        Op::Add(a) => Ok((vec![apply_add(st, a, cx.now)?], Vec::new())),
         Op::Update(u) => Ok((apply_update(st, u)?, Vec::new())),
         Op::Close(c) => {
             let u = UpdateOp {
@@ -135,7 +135,9 @@ pub(crate) fn add_fields(a: &AddOp) -> Result<(Opts, String), LedgerError> {
     Ok((Opts::List(list.collect()), finish))
 }
 
-fn apply_add(st: &mut State, a: &AddOp) -> Result<BatchEvent, LedgerError> {
+/// Adds one G, D, A or T record, as `datg_ops.py` `apply_add` does; a T is
+/// stamped `created` with the commit's minute (#11101).
+fn apply_add(st: &mut State, a: &AddOp, now: &Now) -> Result<BatchEvent, LedgerError> {
     if a.kind == Prefix::Brief {
         return Err(bad("kind must be G, D, A or T"));
     }
@@ -174,6 +176,8 @@ fn apply_add(st: &mut State, a: &AddOp) -> Result<BatchEvent, LedgerError> {
             };
             let (id, title, to) = (id.clone(), title.clone(), a.to.clone().unwrap_or_default());
             let (outcome, extra) = (String::new(), Extra::new());
+            // #12693: the #11101 `created` stamp, `now_iso()` in datg_ops.py.
+            let created = Some(now.minute.clone());
             st.tasks.push(Task {
                 id,
                 goal,
@@ -181,6 +185,7 @@ fn apply_add(st: &mut State, a: &AddOp) -> Result<BatchEvent, LedgerError> {
                 status,
                 to,
                 outcome,
+                created,
                 extra,
             });
         }
@@ -262,7 +267,12 @@ enum Found<'a> {
 
 fn find<'a>(st: &'a mut State, id: &str) -> Result<Found<'a>, LedgerError> {
     let code = st.code.as_str().to_owned();
-    let bad_id = || bad(format!("bad id {id:?}; expected {code}-<G|D|A|T><hex2>"));
+    // #12622: the parser takes base 34; say so, as `datg.py` does.
+    let bad_id = || {
+        bad(format!(
+            "bad id {id:?}; expected {code}-<G|D|A|T><2 base-34 digits>"
+        ))
+    };
     let parsed = LedgerId::parse(id).map_err(|_| bad_id())?;
     if parsed.code().as_str() != code || parsed.prefix() == Prefix::Brief {
         return Err(bad_id());
@@ -351,11 +361,12 @@ fn apply_update(st: &mut State, u: &UpdateOp) -> Result<Vec<BatchEvent>, LedgerE
 }
 
 fn set_status(found: &mut Found<'_>, status: &str) -> Result<(), LedgerError> {
-    let parse = |letter: &str, allowed: [&str; 3]| {
+    // Python's tuple repr, `datg_ops.py` `apply_update`.
+    let parse = |letter: &str, allowed: &[&str]| {
         allowed.contains(&status).then_some(()).ok_or_else(|| {
             bad(format!(
-                "status for {letter} must be one of ('{}', '{}', '{}')",
-                allowed[0], allowed[1], allowed[2]
+                "status for {letter} must be one of ('{}')",
+                allowed.join("', '")
             ))
         })
     };
@@ -367,17 +378,18 @@ fn set_status(found: &mut Found<'_>, status: &str) -> Result<(), LedgerError> {
     let value = serde_json::Value::String(status.to_owned());
     match found {
         Found::Goal(g) => {
-            parse("G", ["active", "done", "parked"])?;
+            parse("G", &["active", "done", "parked"])?;
             g.status = serde_json::from_value(value)?;
             return Ok(());
         }
         Found::Item(i) => {
             parse(
                 &i.id[i.id.len() - 3..i.id.len() - 2],
-                ["open", "answered", "done"],
+                &["open", "answered", "done"],
             )?;
         }
-        Found::Task(_) => parse("T", ["open", "running", "done"])?,
+        // #12704: `parked` sets a task aside, as `datg_store.py` STATUS allows.
+        Found::Task(_) => parse("T", &["open", "running", "done", "parked"])?,
     }
     if status == "done" && outcome_missing {
         return Err(bad("done needs a verified one-line outcome"));

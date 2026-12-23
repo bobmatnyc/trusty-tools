@@ -8,13 +8,18 @@
 //! log paths, a full `PATH`).
 //! What: [`PlistSpec::render`] returns the XML. It is render-only: nothing
 //! here writes `~/Library/LaunchAgents` or runs `launchctl`. The environment
-//! holds `PATH` and `ARCHITECT_PROJECT_DIR`, never a credential. Rollback is
+//! holds `PATH` and `ARCHITECT_PROJECT_DIR`, never a credential, and
+//! `FACTORY_AUTOSEND` when the caller gives its value (#12301 gap 3: launchd
+//! does not see the operator's shell). Rollback is
 //! `launchctl bootout gui/$UID/com.trusty.architect-sched`, then delete the
 //! plist and the binary.
 //! Test: `plist_has_keepalive_label_and_program_arguments`,
-//! `plist_escapes_xml_and_carries_no_credentials`.
+//! `plist_escapes_xml_and_carries_no_credentials`,
+//! `factory_autosend_travels_from_the_plist_to_the_poll_step` (tests/ledger_factory_live.rs).
 
 use std::path::PathBuf;
+
+use crate::poller::steps::ledger_factory_live::AUTOSEND_VAR;
 
 // See trusty_common::launchd_labels::ARCHITECT_SCHED (canonical; leaf crate, #9171 A1)
 /// The agent label (the `com.trusty.<name>` convention).
@@ -31,6 +36,8 @@ pub struct PlistSpec {
     pub log_dir: PathBuf,
     /// The agent's `PATH`.
     pub path_env: String,
+    /// `FACTORY_AUTOSEND`; `None` leaves the variable out.
+    pub autosend: Option<String>,
 }
 
 fn esc(s: &str) -> String {
@@ -92,10 +99,14 @@ impl PlistSpec {
             );
         }
         s += "  <key>EnvironmentVariables</key>\n  <dict>\n";
+        let autosend = self.autosend.as_deref().map(|v| (AUTOSEND_VAR, v));
         for (k, v) in [
             ("PATH", self.path_env.as_str()),
             ("ARCHITECT_PROJECT_DIR", root.as_str()),
-        ] {
+        ]
+        .into_iter()
+        .chain(autosend)
+        {
             s += &format!("    <key>{k}</key>\n    {}\n", string(v));
         }
         s += "  </dict>\n</dict>\n</plist>\n";

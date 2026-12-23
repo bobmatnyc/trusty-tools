@@ -9,7 +9,8 @@
 //! project's, `healthy: true` (#8229). One shared implementation keeps the two
 //! callers from disagreeing about which index a directory maps to.
 //! What: the candidate derivation, the daemon-list parser, and the
-//! confirmation verdict. No I/O beyond `canonicalize`; each caller fetches
+//! confirmation verdict. No I/O beyond `canonicalize` and reading a worktree's
+//! `.git` pointer files (#12771); each caller fetches
 //! `search.indexes.list` (details) with its own client.
 //!
 //! Test: `confirm_accepts_matching_root` and its siblings in the binary's
@@ -128,13 +129,17 @@ fn same_root(a: &Path, b: &Path) -> bool {
 /// single `search.indexes.list` (details) the caller already made. The same scan
 /// runs when the derived id is served from another root and when it is not
 /// served at all, because the remedy is identical in both.
-/// Test: `confirm_accepts_matching_root`, `confirm_rejects_colliding_basename`,
+///
+/// #12771: that scan also accepts, for a linked worktree with no index of its
+/// own, the index rooted at its main checkout ([`index_serving_tree`]).
+/// Test: `worktree_nested_in_its_main_checkout_resolves_the_main_index`,
+/// `worktree_beside_its_main_checkout_resolves_the_main_index`, `confirm_accepts_matching_root`, `confirm_rejects_colliding_basename`,
 /// `confirm_rejects_unknown_index`, `confirm_rejects_null_root`,
 /// `confirm_substitutes_the_index_rooted_at_the_cwd`,
 /// `confirm_substitutes_when_the_derived_id_is_unserved`.
 pub fn confirm_candidate(candidate: &CwdCandidate, entries: &[DaemonIndex]) -> Confirmation {
     let Some(entry) = entries.iter().find(|e| e.id == candidate.index_id) else {
-        return match index_serving_root(entries, &candidate.project_root) {
+        return match index_serving_tree(entries, &candidate.project_root) {
             Some(index_id) => Confirmation::ServedByAnotherId { index_id },
             None => Confirmation::NotServed,
         };
@@ -145,7 +150,7 @@ pub fn confirm_candidate(candidate: &CwdCandidate, entries: &[DaemonIndex]) -> C
     if same_root(root, &candidate.project_root) {
         return Confirmation::Confirmed;
     }
-    match index_serving_root(entries, &candidate.project_root) {
+    match index_serving_tree(entries, &candidate.project_root) {
         Some(index_id) => Confirmation::ServedByAnotherId { index_id },
         None => Confirmation::RootMismatch {
             serving_root: root.clone(),
@@ -170,6 +175,34 @@ fn index_serving_root(entries: &[DaemonIndex], root: &Path) -> Option<String> {
         .iter()
         .find(|e| e.root_path.as_deref().is_some_and(|r| same_root(r, root)))
         .map(|e| e.id.clone())
+}
+
+/// The id of the registered index that answers for the tree at `root`: the
+/// index rooted at it, else — for a linked git worktree — the index rooted at
+/// its main checkout (#12771).
+///
+/// Why (#12771): a session started in a worktree derives the worktree as its
+/// root, and the worktree is usually not registered, so the session was left
+/// unpinned while its main checkout's index sat in the same list. A worktree's
+/// own registered index still wins (#6864), so the redirect only fills the
+/// "nothing is rooted here" gap.
+/// What: [`index_serving_root`] on `root` first. On a miss, reads `root/.git`
+/// through `trusty_common::index_id::main_checkout_of_worktree`, the one
+/// worktree rule `find_project_root` also uses, and runs
+/// [`index_serving_root`] on the main checkout it names. That helper declines
+/// a `.git` directory, a submodule, a common dir not named `.git`, a malformed
+/// pointer and a missing main checkout, and every such decline leaves the
+/// answer exactly as before: no basename or ancestor fallback.
+/// Test: `worktree_nested_in_its_main_checkout_resolves_the_main_index`,
+/// `worktree_beside_its_main_checkout_resolves_the_main_index`,
+/// `worktree_with_its_own_index_keeps_it`,
+/// `submodule_shaped_dot_git_is_not_redirected`.
+fn index_serving_tree(entries: &[DaemonIndex], root: &Path) -> Option<String> {
+    index_serving_root(entries, root).or_else(|| {
+        // #12771: an unregistered worktree answers with its main checkout's index.
+        let main = trusty_common::index_id::main_checkout_of_worktree(&root.join(".git"))?;
+        index_serving_root(entries, &main)
+    })
 }
 
 /// Read the daemon's index list into id/root pairs.

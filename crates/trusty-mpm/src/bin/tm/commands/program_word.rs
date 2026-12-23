@@ -353,6 +353,19 @@ fn resolve<T: AsRef<str>>(tokens: &[T], through_xargs: bool) -> Result<ProgramWo
     Ok(word)
 }
 
+/// The index past the one wrapper at `tokens[at]` with its options and
+/// operand, `xargs` included; `None` when that word is no wrapper.
+///
+/// Test: `a_program_directory_option_places_relative_writes_followup`.
+pub(crate) fn skip_one_wrapper<T: AsRef<str>>(
+    tokens: &[T],
+    at: usize,
+) -> Option<Result<usize, Unresolved>> {
+    let word = tokens.get(at)?.as_ref();
+    let grammar = grammar_of(word.strip_prefix('\\').unwrap_or(word), true)?;
+    Some(skip_wrapper_args(grammar, tokens, at + 1).map(|skipped| skipped.at))
+}
+
 /// The grammar of the wrapper `word` names, if it names one.
 fn grammar_of(word: &str, through_xargs: bool) -> Option<&'static Grammar> {
     let base = word.rsplit('/').next().unwrap_or(word);

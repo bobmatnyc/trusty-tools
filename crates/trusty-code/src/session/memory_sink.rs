@@ -489,7 +489,11 @@ async fn drain(
 /// Test: `memory_sink::tests::ensure_palace_creates_missing_palace_once`,
 /// `memory_sink::tests::ensure_palace_skips_create_when_palace_exists`,
 /// `memory_sink::tests::forbidden_creation_never_creates_a_palace`.
-async fn ensure_palace(socket: &std::path::Path, palace: &str, creation: PalaceCreation) -> bool {
+pub(crate) async fn ensure_palace(
+    socket: &std::path::Path,
+    palace: &str,
+    creation: PalaceCreation,
+) -> bool {
     if call_tool_wrapped(socket, "palace_info", json!({"palace": palace}))
         .await
         .is_ok()

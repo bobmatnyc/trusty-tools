@@ -34,7 +34,15 @@
 //! `gh-session-track.py` port and its binary. #12030 P3a adds
 //! [`statusline_tee`], the `statusline-tee.sh` port and its binary.
 //! #12281 W2a adds [`mod@rc`], the Remote Control script ports and the
-//! `trusty-architect-rc` binary.
+//! `trusty-architect-rc` binary. #12286 W2f adds [`secondary`], the
+//! secondary-user guard and its `trusty-architect-secondary-guard` binary.
+//! #12280 W1c adds [`chat`], the dashboard chat's storage and data model.
+//! #12287 W2g adds [`lifecycle`], the project
+//! archive/decommission/restore port and its `trusty-architect-project-lifecycle`
+//! binary. #12289 W3a-1 adds [`session`], the effort governor, its gated
+//! send, and the two turn checks, with the `trusty-architect-session` binary.
+//! #12294 W3e-1 adds [`ctxwatch`], the clear-signal watcher, with the
+//! `trusty-architect-il-jobs` binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -44,9 +52,14 @@
 pub mod architect_config;
 mod argparse;
 mod argparse_sub; // See #12028 P1e
+pub mod bootstrap; // See #12290
 pub mod briefs; // See #12285
+pub mod build; // See #12284
+pub mod chat; // See #12280
 pub mod classify;
 mod clock;
+pub mod commit_hooks; // See #12282
+pub mod ctxwatch; // See #12294
 pub mod dashboard;
 mod decimal_table;
 mod error;
@@ -56,7 +69,9 @@ mod error;
 #[path = "../tests/exec_stub/mod.rs"]
 pub(crate) mod exec_stub;
 mod fake;
+pub mod gh_limit; // See #12294 C3
 pub mod gh_session_track; // See #12087
+pub mod hooks; // See #12291 W3c-1
 mod input;
 // #11821 P4-f2: the local install.toml reader, parity-tested against trusty-common.
 pub mod install_paths;
@@ -65,9 +80,18 @@ pub mod il;
 // #12028 P1f: the `il_agent.py` port.
 pub mod ids36; // See #12029
 pub mod il_agent;
+pub mod ilarchive; // See #12294 W3e-2
+pub mod ilcron; // See #12294 W3e-2
+pub mod ilsync; // See #12294 W3e-3
 pub mod inbox; // See #12288
+pub mod instructions; // See #12283
 pub mod ledger;
+// #12298: the ledger_spec_check.py port (unwired; the guards it runs stay Python).
+pub mod ledger_spec;
 pub mod level_lint;
+pub mod lifecycle; // See #12287
+pub mod mcp; // See #12300
+pub mod metail; // See #12294 W3e-3
 mod pointer;
 pub mod poller;
 mod process;
@@ -81,16 +105,23 @@ mod pyval; // See #12028
 pub mod questions; // See #12029 P2f
 pub mod quiet;
 pub mod rc; // See #12281
+// #12298: the relay_provenance.py port (unwired; relay.sh still runs the Python).
+pub mod relay;
 // #12026: record-then-replay parity tool for the script ports.
 pub mod replay;
 pub mod ruling_pack; // See #12028 P1i
+pub mod runtime_selftest; // See #12087
 mod scripted;
+pub mod secondary; // See #12286
+pub mod secrets_client; // See #12295 W3f-1
 // MB1595: the Architect's one job scheduler and its binary.
 pub mod sched;
 mod secret;
 pub mod self_ctx;
+pub mod share; // See #12279
 // #9779: `tm architect serve`, the event-driven cycle.
 pub mod serve;
+pub mod session; // See #12289
 mod sha1;
 mod sha256;
 // See #12028: the spec_drift_check.py port (P1b).
@@ -102,18 +133,19 @@ mod tmux;
 pub mod transcript; // See #12277
 pub mod verbs;
 pub mod verify_claim; // See #12028 P1g
+mod word_table; // See #12279
 pub mod writers; // See #12028 P1e
 
 pub use classify::input_state_for_send;
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use error::{
-    ConfigError, CycleError, LedgerError, MessageSinkError, NotifyError, RunError, SelfCtxError,
-    SendError, StateError, TmuxError, UsageError, WakeError,
+    ConfigError, CycleError, LedgerError, MessageSinkError, NotifyError, RcStateError, RunError,
+    SelfCtxError, SendError, StateError, TmuxError, TriageWriteError, UsageError, WakeError,
 };
 pub use fake::FakeTmux;
 pub use input::{
-    InputState, SendReading, UnknownInputState, box_holds_text, classify_input, send_guarded,
-    send_line_guarded,
+    InputState, Recheck, SendReading, UnknownInputState, box_holds_text, classify_input,
+    classify_turn, send_guarded, send_line_guarded,
 };
 pub use pyjson::to_python_json;
 pub use scripted::ScriptedTmux;

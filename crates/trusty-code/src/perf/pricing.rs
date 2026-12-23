@@ -48,12 +48,24 @@ pub fn cost_usd(
 /// Test: `perf::tests::cost_usd_opus_5_matches_published_rates`,
 /// `perf::tests::cost_usd_sonnet_5_matches_published_rates`,
 /// `perf::tests::cost_usd_haiku_4_5_matches_published_rates`,
-/// `perf::tests::cost_usd_legacy_4x_rows_are_unchanged`.
+/// `perf::tests::cost_usd_legacy_4x_rows_are_unchanged`,
+/// `perf::tests::cost_usd_ergo_matches_bedrock_us_profile_rates`.
 // #8128: list prices from the `claude-api` skill's "Current Models" table
 // (cached 2026-06-24); cache multipliers from its `shared/prompt-caching.md`
 // § Economics (read 0.1x input, 5-minute write 1.25x input).
 fn pricing_for(model: &str) -> (f64, f64, f64, f64) {
     let m = model.to_ascii_lowercase();
+    // #12714: Amazon Ergo 1.0, Bedrock US profile — $1.10 in, $3.30 out,
+    // $0.033 cache read, $1.375 cache write (AWS rates recorded in #12453,
+    // "Ergo prompt caching gap", MB1786 defect 2).
+    if m.ends_with("amazon.ergo-1.0") {
+        return (
+            per_million(1.10),
+            per_million(3.30),
+            per_million(0.033),
+            per_million(1.375),
+        );
+    }
     // Claude Opus 5 — $5 in, $25 out, $0.50 cache read, $6.25 cache write
     if m.contains("opus-5") {
         return (
@@ -118,6 +130,36 @@ fn pricing_for(model: &str) -> (f64, f64, f64, f64) {
         per_million(0.30),
         per_million(3.75),
     )
+}
+
+/// Whether the table has a row for this very model (#13775).
+///
+/// Why: [`pricing_for`] answers for every name, with a relative's price or a
+/// default, and the meter must not show such a guess as the cost.
+/// What: `true` for the models the rows above name. A later minor version, such
+/// as Sonnet 5.5 beside the Sonnet 5 row, has no row.
+/// Test: `task::micro_tests::context::an_unknown_figure_is_shown_as_unknown`.
+pub(super) fn is_listed(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    if m.ends_with("amazon.ergo-1.0") {
+        return true;
+    }
+    if ["sonnet-4", "haiku-4.5", "haiku-4-5"]
+        .iter()
+        .any(|name| m.contains(name))
+    {
+        return true;
+    }
+    // `-5` or `.5` is a minor version, `-20260101` a release date.
+    let minor_version = |rest: &str| {
+        let mut chars = rest.strip_prefix(['-', '.']).unwrap_or_default().chars();
+        chars.next().is_some_and(|c| c.is_ascii_digit())
+            && !chars.next().is_some_and(|c| c.is_ascii_digit())
+    };
+    ["opus-5", "sonnet-5", "opus-4"].iter().any(|name| {
+        m.split_once(name)
+            .is_some_and(|(_, rest)| !minor_version(rest))
+    })
 }
 
 fn per_million(usd: f64) -> f64 {

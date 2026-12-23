@@ -6,6 +6,87 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.71.3] — 2026-12-22
+
+### Added
+
+- `TRUSTY_EVENTS_SOCKET` (constant `control_bus::TRUSTY_EVENTS_SOCKET_ENV`) names the event bus socket: when set, `events_socket_path()` and `events_dial_socket_path()` return that absolute path unchanged and create nothing, so a process with its own data directory still reaches the real bus. A bad value (empty or blank, surrounding whitespace, relative, ending in `/`, an existing directory, not valid Unicode) is an error naming the variable, never a fall-back to the default path. Unset, both helpers behave as before (Refs [#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453))
+- `index_id::main_checkout_of_worktree` maps a linked worktree's `.git` file to its main checkout without the `palace-resolve` feature. It moved from `palace_resolve`, whose `find_project_root` now calls it; that function's behaviour is unchanged (#12771).
+- `presence_local` module (feature `presence-local`, off by default): the local presence check moved from trusty-mpm — the `Authenticator` trait, `PresenceOutcome`, `LocalAuthenticator` (Touch ID or the login password through macOS LocalAuthentication, refused over SSH, 120-second prompt timeout) and `headless_reason`. `objc2` and `block2` are optional macOS-only dependencies of the feature; off macOS the authenticator answers `Unavailable` as before (Refs [#12975](https://github.com/bobmatnyc/trusty-tools/issues/12975))
+
+### Fixed
+
+- The embedder sidecar's startup probe is no longer cut off by the per-call IPC timeout (`TRUSTY_EMBEDDERD_CALL_TIMEOUT_SECS`). The probe is the client's first request and now waits for the whole startup-probe budget when that budget is longer, so a cold python import that answers after 120 s but inside a 240 s budget starts instead of failing with "embed call timed out". Every later embed call keeps the configured call timeout, and a sidecar that never answers still fails at the probe budget and is killed (Refs [#12582](https://github.com/bobmatnyc/trusty-tools/issues/12582))
+- `RepoIdentity::derive`, the origin-remote read and `resolve_operator_identity` (and so `ProjectIdentity::derive` / `index_id_for_root`) bound each git probe at 5 s (`git::PROBE_TIMEOUT`) through the new `git::output_bounded`, which kills and reaps a stalled child; a stalled probe yields no identity and a warning instead of a hang ([#13137](https://github.com/bobmatnyc/trusty-tools/issues/13137))
+- The `daemon_addr` unit tests each get an exclusively created temp directory. The old directory name was the process id plus a wall-clock timestamp, which ticks in microseconds on macOS, so two parallel tests could share one `http_addr` file and `check_already_running_returns_none_when_address_dead` failed intermittently. Test-only change; no shipped behaviour changes (Refs [#13342](https://github.com/bobmatnyc/trusty-tools/issues/13342))
+- `launchd_labels` now registers `com.trusty.perf-monitoring` (constant `PERF_MONITORING`, a `SERVICES` row with member `perf-monitoring`), the label of the perf-monitoring timer that `scripts/perf_timer_install.sh` installs. The workspace label scan accepted no unregistered label, so it failed on that script, its self-test and `scripts/launchd/com.trusty.perf-monitoring.plist` (Refs [#13411](https://github.com/bobmatnyc/trusty-tools/issues/13411))
+- The embedder supervisor now treats an unrequested sidecar exit with status 0 as a crash: it restarts the sidecar under the same back-off and `max_restarts` budget, and once that budget is spent it sets `terminated` and `has_given_up` as it does after crashes. Before, a clean exit ended supervision with neither signal set, so trusty-search never fell back to ort and embedding stayed broken until a restart. Explicit shutdown, idle-shutdown and recycle are unchanged (#13576).
+
+### Security
+
+- tokio moves to 1.53.4 for RUSTSEC-2026-0386 (I/O safety in `AsyncFd::new`). The Linux lifecycle `PinnedProcess` now registers its pidfd with `AsyncFd::register_with_interest`, which replaces the deprecated `AsyncFd::with_interest`; a registration failure still returns the same `register pidfd of <pid>` error and closes the pidfd (Refs [#13443](https://github.com/bobmatnyc/trusty-tools/issues/13443))
+
+## [0.71.2] — 2026-12-07
+
+### Fixed
+
+- tm and trusty-code now register one trusty-search index per root in every case (#12813). `search_index::ensure_project_indexed*` registers a git worktree BM25+KG-only for every caller (new `index_skips_vector`), so the vector setting no longer depends on which tool registers the worktree first.
+- When the basename id names another tree, a failed `search.indexes.list` during the collision recovery now registers nothing instead of minting a second id. An index tm already registered for the root under its registry id is adopted, as before.
+- New `search_index::SEARCH_INDEX_ENV` (`TRUSTY_INDEX`), the variable both tools export into the MCP servers they spawn.
+
+## [0.71.1] — 2026-12-06
+
+### Added
+
+- `log_drain::upload_prepared` uploads caller-built bodies with the same manifest skip and put as `run_once`, under a key the caller names, and calls a hook after each confirmed put; a hook error keeps the file out of the manifest so the next pass retries it. `log_drain::load_local_manifest` and `log_drain::save_local_manifest` keep that manifest in a local file and never read the bucket, so a `s3:PutObject`-only uploader works. Also adds `log_drain::gzip_body`, a `log_drain::Bytes` re-export, and the `launchd_labels::ARCHIVE` label (#12739).
+- `credentials::shape_redact::{redact, Redacted}`: the credential-shape detectors from trusty-delegation-guard, moved unchanged; the `credentials` feature now enables `regex` (#12739).
+
+### Fixed
+
+- The `chat` Bedrock client (`BedrockProvider`, `bedrock` feature) now bounds each `ConverseStream` attempt at 240 s, with the same policy and code path as the `inference` Bedrock adapter. A stalled stream is retried with a fresh signature, up to the SDK's default 3 attempts, and then fails with an error that says `ConverseStream timed out` instead of an expired-signature error (#12677).
+
+### Documentation
+
+- The docs.rs build no longer fails on intra-doc links to feature-gated items (`update`, `mpm_rpc`, `search_index`, `uds`, the `crate-config` workspace-layout resolvers, `init_tracing_with_buffer_and_capture`). These links now name the item and its feature as plain code, so the default-feature docs.rs build resolves every link (#11455).
+
+## [0.71.0] — 2026-12-05
+
+### Breaking
+
+- `inference::ChatMessage`, `inference::AssistantMessage` and `inference::StreamCompletion` gain a public `reasoning: Vec<ReasoningBlock>` field, and `inference::ReasoningBlock` is new. A struct literal of any of the three must now set it (`Vec::new()` for none). `ChatMessage` never serialises it; `AssistantMessage` serialises it only when non-empty (#12453).
+- `AssistantMessage.reasoning` uses the serde key `trusty_reasoning`, so a provider's own `message.reasoning` (OpenRouter sends a string or `null`) is ignored on parse, as before (#12453).
+
+### Added
+
+- `Embedder::identity()` reports the model, dimension and precision an embedder produces (default `None`); `FastEmbedder` reports its loaded model. `EmbedderIdentity`, `fastembed_identity` and `configured_fastembed_identity` are exported from `trusty_common::embedder` (#12271).
+- `bin_resolve::installed_binaries("trusty-architect")` lists `trusty-architect-commit-hooks` and `trusty-architect-build-pipeline`, so all 29 `src/bin` targets are placed and kept from a release archive (#12282, #12284)
+- The binary resolver lists `trusty-architect-instructions`, the port of `instructions.py`, so all 28 `src/bin` targets of `trusty-architect` are placed and signed (#12283).
+- `trusty-architect-secondary-guard` joins the `trusty-architect` binaries the installer resolves, now 28 (#12286).
+- `trusty-architect-project-lifecycle` joins the `trusty-architect` binaries the installer resolves, now 28 (#12287).
+- `trusty-architect-session` joins the `trusty-architect` binaries the installer resolves, now 33 (#12289).
+- `trusty-architect-hooks` joins the `trusty-architect` binary list, now 35 binaries (#12291).
+- `trusty-architect-tasks` joins the `trusty-architect` binary list, now 35 binaries (#12292).
+- `trusty-architect-il-jobs` joins the `trusty-architect` binary list, now 34 binaries (#12294).
+- `trusty-architect-mcp` joins the `trusty-architect` binary list, now 37 binaries (#12300).
+- `lookup_crates_io` and `LookupError` in `trusty_common::update` answer `Err` when the crates.io lookup fails, so a caller can tell a failed lookup from "no newer version"; `check_crates_io` now logs the failure at `info` before mapping it to `None` (#12480).
+- `BedrockAdapter::chat_with_fields` and `chat_stream_with_fields` send a JSON object as Converse `additionalModelRequestFields` (for example an `anthropic_beta` list); a non-object is refused before any AWS call. `chat` and `chat_stream` are unchanged (#12518).
+
+- `inference::bedrock::{MIN_CACHEABLE_TOKENS, estimate_tokens, estimate_tools_tokens}` expose the cache-point size floor and its estimates, so a caller can tell a marker it forces will not be sent; the floor is unchanged (#12518).
+
+### Fixed
+
+- The embed batch in flight when the embedder supervisor kills its sidecar over the hard footprint limit is no longer dropped. The batch waits for the replacement sidecar and is sent to it once, so the embed pass continues and trusty-search no longer marks the semantic stage `Failed`. If no replacement comes (the supervisor gives up, or none answers within the respawn probe timeout plus 10 s), or the replacement fails the batch, the call still fails, and the error names the requeue and the kill's original cause (#12349).
+- `EmbedderSupervisor` records a hard footprint kill as the last recycle: `RecycleSnapshot` (`/health` `embedder_recycle`) now reports `last_trigger: "hard_footprint"`, the killed pid, the respawned pid and the time, where it used to keep naming an older recycle. The new `last_footprint_mb` field carries the footprint (MB) the last trigger fired on, `None` when it was not read (#12387). A struct literal of `RecycleSnapshot` outside this crate must add the field.
+- The Bedrock adapter keeps a reply's `reasoningContent` blocks (reasoning text with its signature, and encrypted `redactedContent`) from both `chat` and `chat_stream`, and sends them back unchanged, ahead of the turn's text and tool use, when that assistant turn is replayed. Before, they were dropped on parse (#12453).
+- Bedrock `Converse` and `ConverseStream` request bodies are now byte-identical for identical requests: every JSON object key is sorted before signing, so tool schemas, replayed tool-use inputs and `additionalModelRequestFields` no longer change key order between calls and the prompt cache can hit (#12661).
+- A stalled Bedrock `ConverseStream` attempt now ends after 240 s, inside the 300 s SigV4 validity window. The SDK retries it with a fresh signature, up to its default 3 attempts, so a stalled call fails after about 12 minutes with one `BedrockError::Timeout`. That timeout is not retryable for callers, so an agent loop does not stack its own retries on the SDK's. The bound ends when the response headers arrive, so an open stream is not cut off. Unary `Converse` keeps no attempt bound (#12677).
+
+### Changed
+
+- `bin_resolve::installed_binaries("trusty-summarizer")` now lists
+  `trusty-summarizer` and `trusty-summarizer-convert`, the two binaries the
+  release archive carries (Refs #12470).
+
 ## [0.70.12] — 2026-11-30
 
 ### Added
@@ -15,11 +96,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   effects; the socket server drops its handler when the client hangs up, as it
   does for a `mark_read_only` method. `ClientGone` now reads "client hung up;
   cancelled method <name>" for either marker (Refs #12019).
+- `bin_resolve::installed_binaries("trusty-architect")` lists all 22 `trusty-architect-*` binaries, scheduler first, so the cargo ownership guard and the installer's tarball allowlist cover every binary a trusty-architect install places (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- `bin_resolve::installed_binaries("trusty-architect")` lists `trusty-architect-share-requests`, so all 27 `src/bin` targets are placed and kept from a release archive (#12279)
+- `bin_resolve::installed_binaries("trusty-architect")` lists `trusty-architect-rc`, so all 26 `src/bin` targets are placed and kept from a release archive (#12281)
 
 ### Fixed
 
 - trusty-common tests that mutate process environment variables now serialise on `ENV_LOCK`, removing a test-only race that made them fail intermittently (#12082)
 - `linux_lifecycle`'s `/proc` scan no longer fails `start`, `stop` or `restart` with `InstanceUnreadable` when a matching process exits mid-scan: the kernel makes an exiting process's `environ` root-owned, and a denied `environ` read whose process has released its address space now counts as not running. An undumpable live process still fails closed (#12238)
+- `bin_resolve::installed_binaries("trusty-architect")` now lists `trusty-architect-inbox`, so all 26 `src/bin` targets are placed, signed and kept from a release archive (Refs [#12288](https://github.com/bobmatnyc/trusty-tools/issues/12288))
+- `bin_resolve::installed_binaries("trusty-architect")` now lists `trusty-architect-cli-profile` and `trusty-architect-dream-catchup`, so all 24 `src/bin` targets are placed, signed and kept from a release archive (Refs [#12333](https://github.com/bobmatnyc/trusty-tools/issues/12333))
 
 ### Changed
 
@@ -1353,7 +1439,7 @@ This release lowers the tmux scrollback limit from 100,000 lines to 10,000. The 
 - Index-id derivation no longer falls back to the home directory's basename
   (#6550). `resolve_project_root` returns the start path when nothing above it
   is a git repository, so a registration handed `$HOME` created an index named
-  after the operator — the live daemon held index `masa` for an unrelated
+  after the operator — the live daemon held a named index for an unrelated
   repository. `ensure_project_indexed_reporting` and the incremental
   `index_files_best_effort` path now refuse a root that is the home directory
   or the filesystem root, log at error, and return no id, so no caller can pin

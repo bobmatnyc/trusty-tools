@@ -192,7 +192,8 @@ impl InferenceError {
     /// retrying a 401 or a schema mismatch just wastes budget.
     /// What: `true` for [`Self::Transport`] and for [`Self::Api`] with a 429 or
     /// any 5xx status; `false` otherwise.
-    /// Test: `retryable_classification`.
+    /// Test: `retryable_classification`,
+    /// `bedrock_variant_keeps_the_provider_display_and_classification`.
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) => true,
@@ -334,28 +335,36 @@ mod tests {
     /// Why (#10892): typing the Bedrock send error must not change a caller's
     /// log text or its retry/alarm policy.
     /// What: for each `BedrockError` variant, assert the display equals the
-    /// `Provider` display of the same message and neither classifier fires.
+    /// `Provider` display of the same message, no variant is an alarm, and
+    /// `is_retryable` matches the table: no variant is retryable. #12677: the
+    /// SDK already retries a timed-out attempt, so callers must not stack on it.
     /// Test: this test.
     #[test]
     fn bedrock_variant_keeps_the_provider_display_and_classification() {
         let msg = "Converse call failed (model=m, region=r): boom";
-        for inner in [
-            BedrockError::Api {
-                status: 429,
-                code: Some("ThrottlingException".into()),
-                message: msg.into(),
-            },
-            BedrockError::Transport(msg.into()),
-            BedrockError::MissingCredential(msg.into()),
-            BedrockError::Timeout(msg.into()),
-            BedrockError::Other(msg.into()),
-        ] {
+        // (variant, retryable)
+        let table = [
+            (
+                BedrockError::Api {
+                    status: 429,
+                    code: Some("ThrottlingException".into()),
+                    message: msg.into(),
+                },
+                false,
+            ),
+            (BedrockError::Transport(msg.into()), false),
+            (BedrockError::MissingCredential(msg.into()), false),
+            (BedrockError::Timeout(msg.into()), false),
+            (BedrockError::Other(msg.into()), false),
+        ];
+        for (inner, retryable) in table {
             let e = InferenceError::from(inner);
             assert_eq!(
                 e.to_string(),
                 InferenceError::Provider(msg.into()).to_string()
             );
-            assert!(!e.is_retryable() && !e.is_alarm(), "{e:?}");
+            assert_eq!(e.is_retryable(), retryable, "{e:?}");
+            assert!(!e.is_alarm(), "{e:?}");
         }
     }
 

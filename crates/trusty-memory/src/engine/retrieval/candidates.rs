@@ -20,20 +20,35 @@
 //! `a_common_three_char_id_keeps_the_closet_boost`,
 //! `l2_returns_relevant_drawer`, `l2_rank_trace_emits_one_event_per_candidate`.
 
-use std::collections::HashSet;
-
-use uuid::Uuid;
-
 use super::handle::PalaceHandle;
 use super::id_tokens::{id_token_boost, query_id_tokens, rare_id_tokens};
 use super::layers::{RANK_TRACE_TARGET, rank_score, uuid_prefix_eq};
 use super::refill::next_refill_window;
-use super::scope::scope_admits;
+use super::scope::RoomGate;
 use super::types::RecallResult;
 use crate::engine::decay::DecayConfig;
 use crate::engine::dream::MIN_KEYWORD_CHARS;
 use crate::engine::palace::Drawer;
 use crate::engine::store::vector::{VectorHit, VectorStore};
+#[cfg(feature = "server")]
+use std::sync::Arc;
+
+/// Where [`search_live_candidates`] scores the hits (#12757).
+///
+/// Why: scoring takes the palace's drawer and closet locks synchronously. A
+/// caller already off the async workers scores in place; the rulings leg runs
+/// as a task and must not block a worker on a stalled palace's lock.
+/// What: `Caller` scores on the calling thread; `BlockingPool` moves the work
+/// to `spawn_blocking`, which needs the owned handle.
+/// Test: `the_rulings_leg_completes_on_a_one_thread_blocking_pool`.
+pub(crate) enum ScoreOn {
+    /// Score on the calling thread.
+    Caller,
+    /// Score on the blocking pool, holding this handle. Gated like its only
+    /// caller, the rulings leg (`tools::recall_rulings`).
+    #[cfg(feature = "server")]
+    BlockingPool(Arc<PalaceHandle>),
+}
 
 /// Closet tag boost: a query token names a closet keyword holding the drawer.
 const CLOSET_BOOST: f32 = 0.15;
@@ -48,20 +63,37 @@ const CLOSET_BOOST: f32 = 0.15;
 /// [`next_refill_window`] gives. Unsorted and untruncated, as
 /// [`score_candidates`]. With no expired hit this is one search, as before.
 /// Test: `l2_and_l3_refill_past_expired_drawers`.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn search_live_candidates(
     handle: &PalaceHandle,
+    score_on: ScoreOn,
     query_vec: &[f32],
     fetch: usize,
     target: usize,
-    allowed: &Option<HashSet<Uuid>>,
+    gate: &RoomGate,
     query_tokens: &[String],
     layer: u8,
 ) -> anyhow::Result<Vec<RecallResult>> {
     let mut fetch = fetch;
     loop {
         let hits = handle.vector_store.search(query_vec, fetch).await?;
-        let (results, expired) = score_candidates(handle, &hits, allowed, query_tokens, layer);
-        match next_refill_window(fetch, hits.len(), results.len(), expired, target) {
+        let returned = hits.len();
+        let (results, expired) = match &score_on {
+            ScoreOn::Caller => score_candidates(handle, &hits, gate, query_tokens, layer),
+            // #12757: the drawer lock is taken on a blocking thread that waits
+            // on nothing in the pool, never on a tokio worker.
+            #[cfg(feature = "server")]
+            ScoreOn::BlockingPool(owned) => {
+                let (owned, gate, tokens) =
+                    (Arc::clone(owned), gate.clone(), query_tokens.to_vec());
+                tokio::task::spawn_blocking(move || {
+                    score_candidates(&owned, &hits, &gate, &tokens, layer)
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("candidate scoring join error: {e}"))?
+            }
+        };
+        match next_refill_window(fetch, returned, results.len(), expired, target) {
             Some(next) => fetch = next,
             None => return Ok(results),
         }
@@ -71,13 +103,14 @@ pub(super) async fn search_live_candidates(
 /// Score `hits` for layer `layer` (2 or 3), unsorted and untruncated.
 ///
 /// What: drops hits with no drawer row (possible during partial loads), hits
-/// outside `allowed`, and expired drawers (#4885). Layer 2 emits one
+/// `gate` does not admit, and expired drawers (#4885). Layer 2 emits one
 /// [`RANK_TRACE_TARGET`] event per scored candidate (#4904). Also returns how
-/// many in-scope hits were dropped as expired, for the #9390 refill.
+/// many in-scope hits were dropped as expired or write-only (#9389), for the
+/// #9390 refill.
 fn score_candidates(
     handle: &PalaceHandle,
     hits: &[VectorHit],
-    allowed: &Option<HashSet<Uuid>>,
+    gate: &RoomGate,
     query_tokens: &[String],
     layer: u8,
 ) -> (Vec<RecallResult>, usize) {
@@ -91,7 +124,13 @@ fn score_candidates(
             let drawer = drawers
                 .iter()
                 .find(|d| uuid_prefix_eq(d.id, hit.drawer_id))?;
-            if !scope_admits(allowed, drawer.room_id) {
+            // #9389: a write-only drawer is dropped, and refilled like an
+            // expired one so it cannot empty the window.
+            if gate.withholds(drawer.room_id) {
+                expired += 1;
+                return None;
+            }
+            if !gate.admits(drawer.room_id) {
                 return None;
             }
             // #4885: the vector index keeps an expired drawer's embedding until

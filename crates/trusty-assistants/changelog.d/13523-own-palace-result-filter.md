@@ -1,0 +1,2 @@
+Security
+- A `ta ask` memory recall now returns only hits whose `palace_id` is the assistant's own palace. A ruling trusty-memory folds in from another palace (`TRUSTY_MEMORY_RULINGS_PALACES`) is dropped, as is any hit with no string `palace_id`; the dropped counts are logged at warn without hit content, and a shortened page reports `truncated: true`. A recall result that is not JSON or has no `results` array fails as a read error instead of passing through. `memory_list`, `kg_query` and `kg_list_subjects` are unchanged (#13523).

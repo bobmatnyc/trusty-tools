@@ -1,5 +1,5 @@
-//! The `trusty-summarizer` CLI: `summarize`, `read`, `find`, `size`,
-//! `miss`, `misses`, `usage` and `server`.
+//! The `trusty-summarizer` CLI: `open`, `summarize`, `read`, `find`, `size`,
+//! `miss`, `misses`, `usage`, `worker` and `server`.
 //!
 //! `size`, `summarize`, `find` and `read` append one line per document to
 //! the usage log ([`trusty_summarizer::usage`]) in this process, warm or
@@ -46,6 +46,29 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    // #13630: single 8,000 limit (D7s)
+    /// Read one document: the full text when its `tokens_est` is at or under
+    /// `[read] full_max_tokens` (default 8,000), else the cached summary
+    /// and an outline with line ranges. One JSON object:
+    /// `{"form","path","title","hash","tokens_est","full_max_tokens",...}`,
+    /// `form` one of `full`, `summary`, `outline` (no summary could be
+    /// built; `reason` says why), `not_ready` (`--cached-only`, no summary
+    /// yet; one background build queued). A small document starts no model
+    /// and no warm server. Exit 0, or 2 with `{"path","error"}`; a real path
+    /// outside every `--root` is `outside_root` (#13630).
+    #[command(verbatim_doc_comment)]
+    Open {
+        /// Refuse a document whose real path (symlinks resolved) is outside
+        /// this directory; repeatable.
+        #[arg(long = "root", value_name = "DIR")]
+        roots: Vec<PathBuf>,
+        /// Never build a summary in this call: answer `not_ready` and queue
+        /// one background build (for a chat turn).
+        #[arg(long)]
+        cached_only: bool,
+        /// The document.
+        file: PathBuf,
+    },
     /// Summarize files and directories (recursive); one JSON line per file.
     Summarize {
         /// Files or directories.
@@ -115,8 +138,10 @@ enum Command {
     /// `{"path","format","converter","bytes","lines","text_chars","tokens_est"}`,
     /// or `{"path","error"}`. The values are the ones `summarize` records.
     ///
-    /// `tokens_est` = ceil(text_chars / 4): median error about 5 % against a
-    /// model's own count, from -20 % to +33 % per document. No model runs.
+    /// `tokens_est` counts word, number and punctuation pieces (#13630):
+    /// within 21 % of a model's own count on every benchmark document. No
+    /// model runs. `full_max_tokens` and `fits` say whether `open` serves the
+    /// document whole.
     /// Text, Markdown and code are read directly; PDF and Office files come
     /// from the converted-text cache, or are converted locally once (seconds)
     /// and cached. Exit 0, or 2 when a file failed.
@@ -184,6 +209,15 @@ enum Command {
         #[arg(long, value_name = "WHEN", value_parser = usage::parse_since)]
         since: Option<String>,
     },
+    /// Check the PDF and Office converter worker: find it, start it, check
+    /// its hello, stop it. No document is read and nothing is logged.
+    ///
+    /// Prints `{"status":"ok","worker","converter","formats"}` and exits 0,
+    /// or `{"status":"error","error":{"kind","message"},"fallback"}` and
+    /// exits 2; `kind` is `worker_missing`, `worker_spawn_failed`,
+    /// `worker_timeout` or `worker_protocol` (#12470).
+    #[command(verbatim_doc_comment)]
+    Worker,
 }
 
 #[derive(Debug, Subcommand)]
@@ -374,6 +408,9 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                     Ok(size) => {
                         let mut v = serde_json::to_value(&size)?;
                         v["path"] = path.into();
+                        // #13630: the one limit, so callers never carry their own.
+                        v["full_max_tokens"] = config.read.full_max_tokens.into();
+                        v["fits"] = (size.tokens_est <= config.read.full_max_tokens).into();
                         v
                     }
                     Err(e) => {
@@ -394,6 +431,67 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             } else {
                 ExitCode::SUCCESS
             })
+        }
+        Command::Open {
+            roots,
+            cached_only,
+            file,
+        } => {
+            use trusty_summarizer::open::{OpenOptions, Reader, spawn_background_build};
+            let cwd = std::env::current_dir()?;
+            config.resolve_paths(&cwd)?;
+            let converters = Converters::standard(&config);
+            let reader = Reader::new(config, BackendRegistry::with_builtins(), converters)?;
+            let opts = OpenOptions { roots, cached_only };
+            let queue = |real: &std::path::Path| {
+                spawn_background_build(cli.config.as_deref(), &opts.roots, real)
+            };
+            let mut entry = UsageEntry::new("open", &cwd, &file);
+            let (line, code) = match reader.open(&file, &opts, &queue) {
+                Ok(r) => {
+                    entry.hash = r.hash.clone();
+                    entry.format = r.format.clone();
+                    entry.tokens_est = r.tokens_est;
+                    (serde_json::to_value(&r)?, ExitCode::SUCCESS)
+                }
+                Err(e) => {
+                    entry.outcome = e.kind().to_string();
+                    let error = trusty_summarizer::record::ErrorInfo::from(&e);
+                    let v = serde_json::json!({"path": file.display().to_string(), "error": error});
+                    (v, ExitCode::from(2))
+                }
+            };
+            usage::record(&[entry]);
+            let mut out = io::stdout().lock();
+            let text = line.to_string() + "\n";
+            match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+                Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.into()),
+                _ => Ok(code),
+            }
+        }
+        Command::Worker => {
+            use trusty_summarizer::worker::{self, proto::CONVERTER_NAME};
+            let (line, code) = match worker::probe(&config.convert) {
+                Ok(path) => (
+                    serde_json::json!({
+                        "status": "ok",
+                        "worker": path,
+                        "converter": CONVERTER_NAME,
+                        "formats": worker::WORKER_FORMATS,
+                    }),
+                    ExitCode::SUCCESS,
+                ),
+                Err(e) => (
+                    serde_json::json!({
+                        "status": "error",
+                        "error": {"kind": e.kind(), "message": e.to_string()},
+                        "fallback": worker::MISSING_FALLBACK,
+                    }),
+                    ExitCode::from(2),
+                ),
+            };
+            println!("{line}");
+            Ok(code)
         }
         Command::Miss {
             file,

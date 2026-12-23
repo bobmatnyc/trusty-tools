@@ -890,6 +890,7 @@ fn timeout_reply_text_names_wait_or_refusal_and_the_recovery() {
         abandoned_item,
         service: None,
         in_blob: false,
+        stop: None,
     };
     let text = |n: &TimeoutNote| errors::timeout_text(n);
     assert!(

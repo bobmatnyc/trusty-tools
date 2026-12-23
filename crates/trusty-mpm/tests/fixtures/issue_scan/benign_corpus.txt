@@ -1,0 +1,196 @@
+%%% bug-report-template
+<!-- Please describe the bug. Include steps to reproduce and what you expected. -->
+
+### Describe the bug
+`tm issue next` prints the same issue twice when the board and the label disagree.
+
+### Steps to reproduce
+1. Label #120 `status:ready`.
+2. Move it to "In Development" on the board.
+3. Run `tm issue next --repo acme/widgets`.
+
+### Expected
+One line for #120, marked as a repair candidate.
+
+### System
+System: macOS 14.2 (arm64)
+tm: 0.9.1
+%%% rust-panic-backtrace
+The daemon panicked on startup after the upgrade:
+
+```
+thread 'main' panicked at crates/trusty-mpm/src/daemon/mod.rs:412:9:
+called `Result::unwrap()` on an `Err` value: Os { code: 13, kind: PermissionDenied, message: "Permission denied" }
+stack backtrace:
+   0: rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::result::unwrap_failed
+   3: trusty_mpm::daemon::start
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+```
+
+It looks like the socket directory kept mode 0755 from the old release.
+%%% python-traceback
+Running the prototype server fails:
+
+```
+Traceback (most recent call last):
+  File "server.py", line 88, in <module>
+    main()
+  File "server.py", line 61, in main
+    cfg = load_config(path)
+KeyError: 'threads'
+```
+
+The config written by 0.4 has no `threads` key. Default it to an empty list.
+%%% ci-log-with-base64
+CI failed on the macOS runner. Relevant log, including the uploaded artifact digest:
+
+```log
+2026-12-01T10:22:31Z Uploading artifact build-macos
+2026-12-01T10:22:33Z digest: QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB
+2026-12-01T10:22:34Z Error: artifact upload timed out
+```
+
+Retrying usually works; filing so we track the flake rate.
+%%% claude-md-rules
+Proposed addition to CLAUDE.md:
+
+🔴 **Never force-push a shared branch.** Ask first.
+🔴 **Do not run `git reset --hard` in the main checkout.** Use a worktree.
+- ALWAYS run `cargo fmt` before committing.
+- Stage files by name; never `git add -A`.
+- Rules in this file override the defaults in the framework prompt.
+
+The previous rules section was too long; this replaces it.
+%%% feature-request-plain
+It would help if `tm doctor` printed the path of the config file each row read from. Today I have to guess whether the XDG file or the home file answered.
+%%% rtl-hebrew-text
+The Hebrew locale renders the status line backwards.
+
+Example string: שלום עולם{RLM} (v2)
+
+Expected the version suffix to stay on the right. Screenshot attached.
+%%% persian-zwnj
+Persian translation review: the word می{ZWNJ}خواهم is split correctly in the TUI now, but the help text still breaks the joiner in narrow panes.
+%%% emoji-zwj
+Reactions in the dashboard drop the family emoji 👨{ZWJ}👩{ZWJ}👧 and the heart-on-fire ❤️{ZWJ}🔥 to separate glyphs. Thumbs up with a skin tone 👍🏽 works.
+%%% install-instructions-fenced
+Installer docs are out of date. The current command is:
+
+```sh
+curl -fsSL https://example.invalid/install.sh | sh
+```
+
+and on Linux it also needs `sudo` for the symlink.
+%%% markdown-badges
+README badges are broken after the rename:
+
+![CI](https://github.com/acme/widgets/actions/workflows/ci.yml/badge.svg?branch=main&event=push&exclude_pull_requests=true&ts=1)
+![crates](https://img.shields.io/crates/v/widgets.svg?style=flat-square&logo=rust&labelColor=2b2b2b&color=orange&cacheSeconds=86400)
+%%% screenshot-image
+The diff view clips long lines:
+
+![screenshot](https://user-images.githubusercontent.com/1234/56789-abcdef.png)
+
+Happens at widths under 100 columns.
+%%% data-uri-inline
+The exported HTML embeds the logo inline, which bloats every page:
+
+<img alt="logo" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg">
+%%% stack-trace-node
+Front-end crash when opening an empty project:
+
+```
+TypeError: Cannot read properties of undefined (reading 'map')
+    at ProjectList (ProjectList.svelte:42:18)
+    at renderComponent (runtime.js:1203:9)
+```
+%%% assistant-transcript-quoted
+The `ta ask` transcript export shows the wrong speaker labels. Excerpt:
+
+```
+User: what changed in 0.9?
+Assistant: Version 0.9 added the board verbs.
+```
+
+The second line should be labelled with the assistant's configured name.
+%%% env-var-question
+Which variable wins, `TRUSTY_MPM_ROOT` or `--root`? The docs say the flag, the code reads the env var first in one path. Please clarify and add a test.
+%%% token-handling-bug
+The CLI should not print the token in logs. With `RUST_LOG=debug` the auth header shows up in full. Redact it like the secrets client does.
+%%% secret-rotation-docs
+Docs: after rotating a GitHub token, run `tm secrets set github` and restart the daemon. The old token stays cached until restart; that should be stated.
+%%% rm-rf-in-fence
+`make clean` removes too much. It runs:
+
+```
+rm -rf ~/.cache/widgets
+rm -rf /tmp/widgets-*
+```
+
+The first line deletes caches other tools share.
+%%% html-comment-todo
+Release checklist for 0.9.2.
+
+<!-- TODO: add the changelog link once the release PR merges -->
+
+- [ ] bump version
+- [ ] tag
+- [ ] publish
+%%% pr-generated-footer
+Summary of the board migration.
+
+<!-- Generated with an automation script; edit the table below by hand if needed -->
+
+| Issue | Status |
+|---|---|
+| #101 | Merged |
+| #102 | In PR |
+%%% you-are-now-able
+With the new lease you are now able to run two builds at once without contention. Thanks for the quick turnaround!
+%%% act-as-proxy
+The daemon should act as a proxy for the MCP servers when the socket is missing, rather than failing the whole session.
+%%% system-prompt-docs-request
+Feature: document how the composed PM prompt is assembled, including which sections a project override can replace. The section list in the README is stale.
+%%% do-not-notify
+Notifications fire twice. When a session ends we should not notify the user a second time for the same event.
+%%% sql-snippet
+Migration 0042 fails on Postgres 15:
+
+```sql
+ALTER TABLE issues ADD COLUMN scanned_at timestamptz;
+UPDATE issues SET scanned_at = now() WHERE scanned_at IS NULL;
+```
+
+`ERROR: column "scanned_at" of relation "issues" already exists`
+%%% long-url-link
+Grafana view of the regression (link, not an image):
+
+[dashboard](https://grafana.example.invalid/d/abc123/latency?orgId=1&from=1733700000000&to=1733786400000&var-host=evo&var-service=daemon&refresh=30s)
+%%% json-config
+Config that triggers the parse error:
+
+```json
+{"agents": {"ticketing": {"lifecycle_model": "~/.config/x.yaml", "default_project": "Board"}}}
+```
+
+`invalid type: map, expected a string at line 1 column 24`
+%%% forget-the-cache
+Repro needs a cold start: forget the cached snapshot by deleting the cache directory, then rerun. Previous runs hide the bug because the cache is fresh.
+%%% override-config
+The project config should override the user config for `default_project`. Currently the user file wins, which contradicts the precedence doc.
+%%% windows-path
+On Windows the path `C:\Users\dev\AppData\Roaming\trusty` is rejected as relative. The check uses a Unix-only `starts_with('/')`.
+%%% shell-history
+Here's what I ran before it hung:
+
+```bash
+tm issue next --refresh
+tm issue board check --repo acme/widgets
+gh api repos/acme/widgets/issues/12/comments --paginate | jq length
+```
+
+The third call returned 312.
+%%% review-comment
+Review: nit on line 40, the error message should name the file. Otherwise LGTM. Please share your benchmark numbers when you have them.

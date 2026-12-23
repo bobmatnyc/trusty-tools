@@ -42,7 +42,8 @@ async fn a_failed_server_does_not_stop_the_others() {
         diagnostics.statuses[1]
             .detail
             .as_deref()
-            .is_some_and(|d| d.contains("b-5428")),
+            // #12707: a spawn reason never repeats the command.
+            .is_some_and(|d| d.contains("could not start") && !d.contains("b-5428")),
         "the second server was still attempted: {:?}",
         diagnostics.statuses[1],
     );

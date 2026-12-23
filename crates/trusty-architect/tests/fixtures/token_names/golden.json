@@ -1,0 +1,163 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "scripts": {
+   "token_watch.py": "50252c4ed59a4186bcf31fdcaa17d5037dee8a08"
+  }
+ },
+ "cases": [
+  {
+   "name": "cut-name-one-live-candidate",
+   "registry": [
+    [
+     "s1",
+     "tm-cto-launchpad-analys:@1.%1"
+    ]
+   ],
+   "live": [
+    "tm-cto-launchpad-analysis",
+    "tm-other"
+   ],
+   "expect": {
+    "s1": "tm-cto-launchpad-analysis"
+   }
+  },
+  {
+   "name": "cut-name-no-live-candidate",
+   "registry": [
+    [
+     "s1",
+     "tm-cto-launchpad-analys:@1.%1"
+    ]
+   ],
+   "live": [
+    "tm-other"
+   ],
+   "expect": {
+    "s1": "tm-cto-launchpad-analys"
+   }
+  },
+  {
+   "name": "cut-name-two-live-candidates",
+   "registry": [
+    [
+     "s1",
+     "tm-cto-launchpad-analys:@1.%1"
+    ]
+   ],
+   "live": [
+    "tm-cto-launchpad-analysis",
+    "tm-cto-launchpad-analys-2"
+   ],
+   "expect": {
+    "s1": "tm-cto-launchpad-analys"
+   }
+  },
+  {
+   "name": "cut-name-empty-live-list",
+   "registry": [
+    [
+     "s1",
+     "tm-cto-launchpad-analys:@1.%1"
+    ]
+   ],
+   "live": [],
+   "expect": {
+    "s1": "tm-cto-launchpad-analys"
+   }
+  },
+  {
+   "name": "cut-name-is-itself-live",
+   "registry": [
+    [
+     "s1",
+     "tm-cto-launchpad-analys:@1.%1"
+    ]
+   ],
+   "live": [
+    "tm-cto-launchpad-analys",
+    "tm-cto-launchpad-analysis"
+   ],
+   "expect": {
+    "s1": "tm-cto-launchpad-analys"
+   }
+  },
+  {
+   "name": "short-name-one-live-candidate",
+   "registry": [
+    [
+     "s1",
+     "tm-x:@1.%1"
+    ]
+   ],
+   "live": [
+    "tm-xy"
+   ],
+   "expect": {
+    "s1": "tm-xy"
+   }
+  },
+  {
+   "name": "exact-unknown-and-ambiguous-stay",
+   "registry": [
+    [
+     "a",
+     "tm-x:@1.%1"
+    ],
+    [
+     "b",
+     "tm-gone:@2.%2"
+    ],
+    [
+     "c",
+     "tm-amb:@3.%3"
+    ]
+   ],
+   "live": [
+    "tm-x",
+    "tm-amb-1",
+    "tm-amb-2"
+   ],
+   "expect": {
+    "a": "tm-x",
+    "b": "tm-gone",
+    "c": "tm-amb"
+   }
+  },
+  {
+   "name": "empty-name-stays-empty",
+   "registry": [
+    [
+     "s1",
+     ":@1.%1"
+    ]
+   ],
+   "live": [
+    "tm-a"
+   ],
+   "expect": {
+    "s1": ""
+   }
+  },
+  {
+   "name": "no-colon-or-no-session-id-skipped",
+   "registry": [
+    [
+     "s1",
+     "tm-a"
+    ],
+    [
+     "",
+     "tm-b:@1.%1"
+    ]
+   ],
+   "live": [
+    "tm-a",
+    "tm-b"
+   ],
+   "expect": {}
+  }
+ ]
+}

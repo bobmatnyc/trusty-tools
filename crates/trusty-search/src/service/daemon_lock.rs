@@ -23,6 +23,12 @@
 //! The pid inside the file is diagnostics for `stop`, `doctor` and the
 //! launchd fast path. It never gates acquisition.
 //!
+//! The lock is per data dir, never per socket. A second daemon on another
+//! socket and the same data dir would corrupt the same indexes, so it is
+//! refused. #12840: on the production data dir that refusal comes before this
+//! lock is touched — `start_socket_gate` refuses any socket but
+//! `<data dir>/trusty-search.sock` and names the holder's pid and socket.
+//!
 //! Test: `daemon_lock_tests.rs`.
 
 use super::DaemonError;

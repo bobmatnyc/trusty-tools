@@ -1,5 +1,9 @@
 # trusty-analyze
 
+`trusty-analyze` is a sidecar code-analysis daemon for trusty-search that reports complexity, smells, quality and facts.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 [![crates.io](https://img.shields.io/crates/v/trusty-analyze.svg)](https://crates.io/crates/trusty-analyze)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -7,7 +11,7 @@ Sidecar code-analysis daemon for [trusty-search](../trusty-search). Fetches chun
 corpora from the trusty-search daemon, runs static analysis, and serves results as
 JSON-RPC over a Unix socket and via MCP stdio.
 
-> **#6287 (ADR-0032): the daemon no longer binds `127.0.0.1:7879`.** It serves
+> **The daemon binds no TCP port.** It serves
 > `<data dir>/trusty-analyze/trusty-analyze.sock`, which every consumer derives
 > through the same `trusty_common::daemon_socket_path` call rather than reading
 > a written-down address. `trusty-analyze port` became
@@ -75,12 +79,9 @@ cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-analyze --l
 The build links no ONNX Runtime and downloads no model. Concept clustering uses a
 deterministic hashed bag-of-words embedder.
 
-> **#5067:** earlier releases defaulted to `bundled-ort`, which pulled in a
-> fastembed/ONNX neural clustering embedder. No caller ever selected it, yet the
-> daemon constructed it at every boot and the untimed Hugging Face request that
-> construction made blocked startup for as long as the request took — 31m46s in
-> one measured production boot. The embedder, the `bundled-ort` / `load-dynamic`
-> / `cuda` features, and the separate Amazon Linux 2023 install path are all gone.
+> **No neural clustering embedder.** Clustering uses the deterministic hashed
+> bag-of-words embedder only. The `bundled-ort`, `load-dynamic` and `cuda`
+> features and the separate Amazon Linux 2023 install path do not exist.
 
 
 The installed binary is named `trusty-analyze`.
@@ -116,7 +117,7 @@ trusty-analyze analyze <index-id> --top-k 20
 trusty-analyze health
 ```
 
-### Running the server (#6350)
+### Running the server
 
 **You normally do not.** trusty-analyze runs ON DEMAND: `trusty-analyze deep`,
 `trusty-review report --analyze`, and `tctl up` each start it if nothing is
@@ -169,7 +170,7 @@ will fail even though the analyzer process itself is up, and `status` reads
 
 ### Socket discovery (`trusty-analyze socket`)
 
-`socket` replaces `port` (#6287). The path is derived, not discovered, so it
+`socket` replaces `port`. The path is derived, not discovered, so it
 resolves whether or not anything is listening — which is why this command also
 reports liveness and exits non-zero when nothing answers, preserving the
 property that `$(trusty-analyze socket)` fails rather than handing a caller a
@@ -259,9 +260,6 @@ in `tests/generated_docs.rs`, so the list cannot name a tool that does not exist
 and the method names are cross-checked against the router by
 `mcp_names_the_methods_the_router_registers`.
 
-#6287 replaced the URL column: these were HTTP routes on port 7879 until
-ADR-0032 moved the daemon onto a socket.
-
 | Tool | RPC method |
 |------|-----------------|
 | `analyzer_health` | `analyze.health` |
@@ -312,7 +310,7 @@ analyze.lsp_diagnostics           analyze.lsp_references
 analyze.lsp_analysed_at
 ```
 
-The `analyze.lsp_*` methods (DOC-72 §5, #9078) are off unless the daemon runs
+The `analyze.lsp_*` methods (DOC-72 §5) are off unless the daemon runs
 with `ANALYZE_LSP=1`; a refusal is error code `-32006` with `data.kind` naming
 it (`lsp_disabled`, `lsp_not_ready`, `lsp_workspace_failed`, `lsp_stale`, `lsp_timeout`, …). Reads wait
 for the language server to finish loading; `scope: workspace` diagnostics are
@@ -398,19 +396,19 @@ The MCP equivalent is `tr_report`, with the same options as `manifest_path`,
 | `TRUSTY_SEARCH_SOCKET` | `<data dir>/trusty-search/trusty-search.sock` | trusty-search daemon socket path. |
 | `TRUSTY_AUDIT_REPORT_TEMPLATE` | unset | Lowest-precedence template selection for `report` / `tr_report`, set by `trusty-audit` from an engagement's `[report] template`. |
 | `TRUSTY_AUDIT_REPORT_CODE_ONLY` | unset | Same, for `code_only`. `1`/`true`/`yes`/`on` enable it; anything else reads as absent. |
-| `TRUSTY_ANALYZE_SOCKET` | derived from the data dir | Analyzer socket path: `serve` binds it and every client dials it; a `--socket` flag wins (#10365). `TRUSTY_ANALYZER_PORT` was removed with the listener (#6287). |
+| `TRUSTY_ANALYZE_SOCKET` | derived from the data dir | Analyzer socket path: `serve` binds it and every client dials it; a `--socket` flag wins. `TRUSTY_ANALYZER_PORT` was removed with the listener. |
 | `RUST_LOG` | `warn` | Tracing filter |
 
 ## Feature Flags
 
 | Flag | Description |
 |---|---|
-| `http-server` | The `service` module — the UDS daemon and the axum client it uses to reach trusty-search (enabled by default). Required for the `trusty-analyze` binary. The name predates #6287 and is now about which dependencies compile, not about a listener this daemon binds. |
+| `http-server` | The `service` module — the UDS daemon and the axum client it uses to reach trusty-search (enabled by default). Required for the `trusty-analyze` binary. The name is historical and is now about which dependencies compile, not about a listener this daemon binds. |
 | `ner` | Optional ONNX-backed named entity recognition (separate model file required). Off by default; not on the boot path. |
 | `review` | The embedded trusty-review pipeline: the `report` verb and the `tr_review_pr` / `tr_review_diff` / `tr_review_health` / `tr_report` MCP tools. Off by default, so the standard `cargo install trusty-analyze` does not pull it in. |
 
-`bundled-ort`, `load-dynamic`, and `cuda` were removed in #5067 along with the
-neural clustering embedder. One install command works on every host.
+There are no `bundled-ort`, `load-dynamic` or `cuda` features and no neural
+clustering embedder. One install command works on every host.
 
 ## Architecture
 

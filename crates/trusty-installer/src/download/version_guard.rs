@@ -312,6 +312,20 @@ pub(crate) async fn guard_cargo_fallback_at(
     check_no_downgrade(crate_name, installed, &target)
 }
 
+/// crates.io's newest stable version of `crate_name` from the production API.
+///
+/// Why (#12474): `tctl upgrade --check` must tell a failed lookup apart from
+/// "no newer release"; this lookup keeps the two distinct.
+/// What: [`crates_io_latest_at`] against `CRATES_IO_API` with the shared
+/// client and `CRATES_IO_TIMEOUT`.
+/// Test: `update_engine::tests::check_reports_every_failed_lookup` drives the
+/// caller through its seam; the HTTP shape is covered by
+/// `version_guard_tests::cargo_fallback_refuses_when_crates_io_is_unreachable`.
+pub(crate) async fn crates_io_latest(crate_name: &str) -> anyhow::Result<Option<String>> {
+    let client = super::http_client();
+    crates_io_latest_at(&client, CRATES_IO_API, crate_name, CRATES_IO_TIMEOUT).await
+}
+
 /// crates.io's newest stable version of `crate_name`; `None` when crates.io
 /// answers 404 (no such crate, #12341).
 async fn crates_io_latest_at(

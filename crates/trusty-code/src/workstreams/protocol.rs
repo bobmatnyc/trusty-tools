@@ -180,9 +180,10 @@ impl WorkstreamView {
 /// concurrent `workstream.close`/`deactivate` can invalidate the target
 /// between its validation and the bind.
 /// What: `explicit` is the caller's raw wire `workstream_id` string, if
-/// any; `mint` mints the session (infallible — `SessionRegistry::create`
-/// never fails) and returns its id, called EXACTLY ONCE, and only after
-/// validation passes. Returns `(session_id, bound_workstream)` —
+/// any; `mint` mints the session and returns its id, called EXACTLY ONCE,
+/// and only after validation passes. A mint error (#12518: `already_exists`
+/// for a managed id minted concurrently) propagates unchanged and nothing is
+/// bound. Returns `(session_id, bound_workstream)` —
 /// `(id, None)` when no explicit param was given and no workstream is
 /// active (projectless mint); `(id, Some(ws))` after
 /// `WorkstreamStore::bind_session` persisted the append.
@@ -200,7 +201,8 @@ impl WorkstreamView {
 /// `protocol_tests::resolve_validate_bind_none_when_nothing_active`,
 /// `protocol_tests::resolve_validate_bind_rejects_closed_target_without_minting`,
 /// `protocol_tests::resolve_validate_bind_rejects_unknown_id_without_minting`,
-/// `protocol_tests::resolve_validate_bind_rejects_malformed_id_without_minting`;
+/// `protocol_tests::resolve_validate_bind_rejects_malformed_id_without_minting`,
+/// `task::protocol::tests::task_run_refused_managed_mint_never_binds_a_workstream`;
 /// the end-to-end no-phantom-session regression at both RPC surfaces in
 /// `session::protocol::workstream_binding_tests::create_rejected_bind_leaves_no_phantom_session`
 /// and `task::protocol::tests::task_run_rejected_bind_leaves_no_phantom_session`.
@@ -211,7 +213,7 @@ pub async fn resolve_validate_bind<F>(
     mint: F,
 ) -> Result<(String, Option<WorkstreamId>), RpcError>
 where
-    F: FnOnce() -> String,
+    F: FnOnce() -> Result<String, RpcError>,
 {
     let mut store = store.lock().await;
     let target = match explicit {
@@ -228,7 +230,9 @@ where
             )));
         }
     }
-    let session_id = mint();
+    // #12518: a refused mint (a managed id another call minted first) returns
+    // here, before `bind_session` can write the workstream store.
+    let session_id = mint()?;
     if let Some(id) = target {
         store
             .bind_session(id, &session_id)

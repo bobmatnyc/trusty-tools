@@ -237,15 +237,7 @@ fn builtin_mcp_server_split_unions_to_full_set() {
 #[test]
 fn managed_mcp_server_names_defaults_to_builtin() {
     let names = managed_mcp_server_names(&serde_json::json!({}));
-    assert_eq!(
-        names,
-        vec![
-            "trusty-memory",
-            "trusty-mpm",
-            "trusty-review",
-            "trusty-search"
-        ]
-    );
+    assert_eq!(names, vec!["trusty-memory", "trusty-mpm", "trusty-search"]);
 }
 
 #[test]
@@ -257,17 +249,11 @@ fn managed_mcp_server_names_unions_builtin_with_configured() {
         }
     });
     let names = managed_mcp_server_names(&config);
-    // Built-in four + the custom server, sorted + deduped (trusty-memory
+    // Built-in three (#11795) + the custom server, sorted + deduped (trusty-memory
     // appears once despite being in both the builtin list and the config).
     assert_eq!(
         names,
-        vec![
-            "aaa-custom",
-            "trusty-memory",
-            "trusty-mpm",
-            "trusty-review",
-            "trusty-search"
-        ]
+        vec!["aaa-custom", "trusty-memory", "trusty-mpm", "trusty-search"]
     );
 }
 
@@ -303,7 +289,7 @@ fn mcp_server_names_empty_when_absent() {
 // these tests pin: it inserts what is missing, it never touches what is already
 // there, and it never destroys the file it reads — which also holds OAuth state.
 
-/// The four builtin names, sorted, as `seed_builtin_servers` reports them.
+/// The default builtin names (#11795: three), sorted, as `seed_builtin_servers` reports them.
 fn all_builtins() -> Vec<String> {
     let mut names: Vec<String> = BUILTIN_MANAGED_MCP_SERVERS
         .iter()
@@ -347,7 +333,7 @@ fn seed_builtin_servers_never_overwrites_an_existing_entry() {
 
     assert_eq!(
         seeded,
-        strings(&["trusty-memory", "trusty-mpm", "trusty-review"]),
+        strings(&["trusty-memory", "trusty-mpm"]),
         "the occupied name must not be reported as seeded"
     );
     assert_eq!(
@@ -486,6 +472,227 @@ fn seed_builtin_servers_errors_when_claude_json_is_unreadable() {
     assert!(
         tmp.path().join(".claude.json").is_dir(),
         "an unreadable path must be left alone"
+    );
+}
+
+// ─── #11795: the one-time removal of the review entry an older tm seeded ──
+
+/// Write a `.claude.json` holding the three defaults plus `review` under
+/// `trusty-review`, the shape a pre-#11795 seed left behind.
+fn plant_review(config_dir: &std::path::Path, review: Value) {
+    let mut servers = Map::new();
+    for name in BUILTIN_MANAGED_MCP_SERVERS {
+        servers.insert((*name).to_string(), builtin_server_entry(name).unwrap());
+    }
+    servers.insert(OPT_IN_BUILTIN_TRUSTY_REVIEW.to_string(), review);
+    std::fs::create_dir_all(config_dir).unwrap();
+    std::fs::write(
+        config_dir.join(CLAUDE_JSON),
+        serde_json::to_string_pretty(&serde_json::json!({ "mcpServers": servers })).unwrap(),
+    )
+    .unwrap();
+}
+
+/// #11795: the exact old seed is removed once; a later opt-in survives.
+///
+/// Why: an upgraded host otherwise keeps starting review in every session.
+/// What: plants the old seeded entry, seeds, and asserts it is gone and the
+/// marker is written; then opts back in with the identical entry, seeds again,
+/// and asserts the opt-in stays. Fails on the pre-#11795 build, whose seed
+/// never removes an entry.
+/// Test: itself.
+#[test]
+fn seed_removes_the_old_seeded_review_entry_once_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let canonical = builtin_server_entry(review).unwrap();
+    plant_review(tmp.path(), canonical.clone());
+
+    let seeded = seed_builtin_servers(tmp.path()).unwrap();
+
+    assert!(seeded.is_empty(), "the three defaults were already present");
+    assert!(
+        !read_servers(tmp.path()).contains_key(review),
+        "the entry an older tm seeded must be removed on upgrade"
+    );
+    assert!(tmp.path().join(REVIEW_UNSEED_MARKER).is_file());
+
+    // The operator opts back in with the same bytes the old seed wrote.
+    add_server(tmp.path(), review, canonical.clone()).unwrap();
+    seed_builtin_servers(tmp.path()).unwrap();
+    assert_eq!(
+        read_servers(tmp.path()).get(review),
+        Some(&canonical),
+        "the removal runs once; a later opt-in must survive every launch"
+    );
+}
+
+/// #11795: a review entry that differs from the old seed is the operator's.
+///
+/// Why: only the exact seeded copy is tm's to remove.
+/// What: plants a review entry with an extra env var, seeds, and asserts the
+/// entry is unchanged and the one-time check is recorded as done. Fails on the
+/// pre-#11795 build, which writes no marker.
+/// Test: itself.
+#[test]
+fn seed_keeps_a_review_entry_that_differs_from_the_old_seed_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let mut env = Map::new();
+    env.insert("TRUSTY_REVIEW_MODEL".into(), Value::String("x".into()));
+    let edited = build_stdio_entry(review, &strings(&["serve", "--stdio"]), &env);
+    plant_review(tmp.path(), edited.clone());
+
+    seed_builtin_servers(tmp.path()).unwrap();
+
+    assert_eq!(
+        read_servers(tmp.path()).get(review),
+        Some(&edited),
+        "an edited review entry must survive verbatim"
+    );
+    assert!(
+        tmp.path().join(REVIEW_UNSEED_MARKER).is_file(),
+        "the one-time check must be recorded even when it removes nothing"
+    );
+}
+
+/// #11795: a review opt-in made through `tm mcp add` is never unseeded.
+///
+/// Why: the add can run before the first launch, or on an upgraded host where
+/// the identical old seed is still present ("already present (no change)").
+/// What: covers both cases on config dirs with no marker — a fresh dir, and
+/// one holding the old seeded entry — adds review through [`add_server`] (the
+/// user-scope `tm mcp add` write), runs the seed, and asserts the entry stays.
+/// Fails on 4cb4a01bf0, where only the seed wrote the marker, so the seed
+/// removed the opt-in.
+/// Test: itself.
+#[test]
+fn add_review_before_the_first_seed_survives_the_seed_11795() {
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let canonical = builtin_server_entry(review).unwrap();
+
+    let fresh = TempDir::new().unwrap();
+    assert!(add_server(fresh.path(), review, canonical.clone()).unwrap());
+    seed_builtin_servers(fresh.path()).unwrap();
+    assert_eq!(
+        read_servers(fresh.path()).get(review),
+        Some(&canonical),
+        "an opt-in added before the first launch must survive it"
+    );
+
+    let upgraded = TempDir::new().unwrap();
+    plant_review(upgraded.path(), canonical.clone());
+    assert!(
+        !add_server(upgraded.path(), review, canonical.clone()).unwrap(),
+        "the identical entry is already present, so nothing is written"
+    );
+    seed_builtin_servers(upgraded.path()).unwrap();
+    assert_eq!(
+        read_servers(upgraded.path()).get(review),
+        Some(&canonical),
+        "an opt-in confirmed on an upgraded host must survive the first launch"
+    );
+}
+
+/// Point the review-unseed marker at a path whose parent does not exist, so
+/// the marker reads as absent but cannot be written. A symlink, not a chmod,
+/// so the arm holds when the suite runs as root.
+#[cfg(unix)]
+fn make_marker_unwritable(config_dir: &std::path::Path) {
+    std::fs::create_dir_all(config_dir).unwrap();
+    std::os::unix::fs::symlink(
+        config_dir.join("missing-dir").join("marker"),
+        config_dir.join(REVIEW_UNSEED_MARKER),
+    )
+    .unwrap();
+}
+
+/// #11795: an unwritable marker fails the seed and removes nothing.
+///
+/// Why: a removal with no marker would run again after a later opt-in and
+/// delete the operator's byte-identical entry a second time.
+/// What: plants the old seed, makes the marker unwritable, seeds, and asserts
+/// an error naming the marker with the review entry still present. Fails on
+/// db982596ad, which removed the entry and only logged the marker failure.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn seed_errors_and_keeps_review_when_the_marker_is_unwritable_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let canonical = builtin_server_entry(review).unwrap();
+    plant_review(tmp.path(), canonical.clone());
+    make_marker_unwritable(tmp.path());
+
+    let err = seed_builtin_servers(tmp.path())
+        .expect_err("a marker that cannot be written must fail the seed");
+
+    assert!(
+        format!("{err:#}").contains(REVIEW_UNSEED_MARKER),
+        "the error must name the marker, got: {err:#}"
+    );
+    assert_eq!(
+        read_servers(tmp.path()).get(review),
+        Some(&canonical),
+        "with no marker recorded, the removal must not happen"
+    );
+}
+
+/// #11795: `tm mcp add trusty-review` fails when it cannot record the marker.
+///
+/// Why: an opt-in written without the marker is removed by the next seed.
+/// What: makes the marker unwritable, adds review through [`add_server`], and
+/// asserts an error with no review entry written. Fails on db982596ad, which
+/// wrote the entry and only logged the marker failure.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn add_review_errors_when_the_marker_is_unwritable_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    make_marker_unwritable(tmp.path());
+
+    let result = add_server(tmp.path(), review, builtin_server_entry(review).unwrap());
+
+    assert!(
+        result.is_err(),
+        "a marker that cannot be written must fail the add, got: {result:?}"
+    );
+    let config = tmp.path().join(CLAUDE_JSON);
+    assert!(
+        !config.exists() || !read_servers(tmp.path()).contains_key(review),
+        "the entry must not be written without its marker"
+    );
+}
+
+/// #11795: a marker that cannot be stat'ed means "do not unseed".
+///
+/// Why: an unknown marker state must never delete an operator's entry.
+/// What: makes the marker a self-referencing symlink (stat fails with ELOOP,
+/// not NotFound), plants the old seed, seeds, and asserts the review entry
+/// stays and the seed still succeeds. Fails on db982596ad, whose `exists()`
+/// read the stat error as "absent" and removed the entry.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn seed_skips_the_unseed_when_the_marker_is_unstatable_11795() {
+    let tmp = TempDir::new().unwrap();
+    let review = OPT_IN_BUILTIN_TRUSTY_REVIEW;
+    let canonical = builtin_server_entry(review).unwrap();
+    plant_review(tmp.path(), canonical.clone());
+    let marker = tmp.path().join(REVIEW_UNSEED_MARKER);
+    std::os::unix::fs::symlink(REVIEW_UNSEED_MARKER, &marker).unwrap();
+    assert!(
+        marker.try_exists().is_err(),
+        "the fixture must be unstatable"
+    );
+
+    seed_builtin_servers(tmp.path()).expect("an unstatable marker skips only the unseed");
+
+    assert_eq!(
+        read_servers(tmp.path()).get(review),
+        Some(&canonical),
+        "an unknown marker state must not remove the entry"
     );
 }
 

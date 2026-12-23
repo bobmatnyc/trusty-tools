@@ -252,3 +252,78 @@ async fn an_architect_launch_into_a_running_session_registers_nothing_11270() {
         "only the PM posted"
     );
 }
+
+thread_local! {
+    /// `(dir, session)` of each Architect relaunch the stub was asked for.
+    static RELAUNCHED: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Logs the relaunch; a session named `tm-fails` fails it. Reaches no tmux.
+fn relaunch_stub(dir: String, session: String) -> crate::commands::fleet::ArchitectFuture {
+    let fails = session == "tm-fails";
+    RELAUNCHED.with(|r| r.borrow_mut().push((dir, session)));
+    Box::pin(async move {
+        if fails {
+            anyhow::bail!("the Architect was NOT started");
+        }
+        Ok(())
+    })
+}
+
+/// A stopped holder of `kind`, as the daemon's managed list sends it.
+fn stopped_holder(name: &str, kind: &str) -> LaunchClaim {
+    let holder = serde_json::from_value(serde_json::json!({
+        "id": format!("{name}-id"), "name": name, "state": "stopped", "kind": kind,
+    }))
+    .expect("summary");
+    LaunchClaim::Resume(Box::new(holder))
+}
+
+/// #12839 (ruling D86): a plain `tm` whose claim names a stopped
+/// `supervisor` record brings it up through `tm fleet relaunch` and never
+/// asks the daemon's resume route, which refuses that kind with a 409. An
+/// ordinary stopped record still resumes through the daemon (#12845), and a
+/// failed relaunch is the claim's error.
+#[tokio::test]
+async fn a_stopped_architect_record_is_relaunched_not_resumed_12839() {
+    use trusty_mpm::session_manager::SessionKind;
+    use trusty_mpm::session_manager::architect::{ProtectedVerb, refusal};
+    let text = refusal("tm-arch", SessionKind::Architect, ProtectedVerb::Resume);
+    let (seen, url) =
+        crate::test_support::launch_stub::spawn(vec![], vec![], (409, serde_json::json!(text)))
+            .await;
+    let daemon = DaemonClient::with_client(reqwest::Client::new(), &url);
+    RELAUNCHED.with(|r| r.borrow_mut().clear());
+    let claim = stopped_holder("tm-arch", "supervisor");
+    let settled = settle_claim_with(&daemon, claim, "/w/arch", None, relaunch_stub)
+        .await
+        .expect("the stopped Architect comes back up");
+    assert!(settled);
+    assert_eq!(
+        RELAUNCHED.with(|r| r.borrow().clone()),
+        [("/w/arch".to_owned(), "tm-arch".to_owned())]
+    );
+    assert!(
+        seen.lock().expect("seen").resumes.is_empty(),
+        "asked the daemon"
+    );
+
+    let claim = stopped_holder("tm-fails", "supervisor");
+    let err = settle_claim_with(&daemon, claim, "/w/arch", None, relaunch_stub)
+        .await
+        .expect_err("a failed relaunch fails the claim");
+    assert!(format!("{err:#}").contains("NOT started"), "{err:#}");
+
+    let reply = serde_json::json!({ "id": "tm-proj-id", "name": "tm-proj", "state": "active" });
+    let (seen, url) = crate::test_support::launch_stub::spawn(vec![], vec![], (200, reply)).await;
+    let daemon = DaemonClient::with_client(reqwest::Client::new(), &url);
+    RELAUNCHED.with(|r| r.borrow_mut().clear());
+    let claim = stopped_holder("tm-proj", "ordinary");
+    let settled = settle_claim_with(&daemon, claim, "/w/proj", None, relaunch_stub)
+        .await
+        .expect("an ordinary record resumes");
+    assert!(settled);
+    assert_eq!(seen.lock().expect("seen").resumes, ["tm-proj-id"]);
+    assert!(RELAUNCHED.with(|r| r.borrow().is_empty()), "relaunched");
+}

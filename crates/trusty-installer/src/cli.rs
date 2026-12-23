@@ -28,12 +28,14 @@ use clap::{Parser, Subcommand, ValueEnum};
 /// returns a structured `not-yet-implemented` stub (Phase 0). Also available
 /// as `tctl` (transitional alias — ADR-0013 / SPEC-INSTALLER-01 Phase 1).
 ///
-/// Test: `trusty-installer --help` prints the full command surface;
-/// `trusty-installer version` prints the Phase-0 version envelope;
-/// `trusty-installer stack health` returns a stub rollup.
+/// Test: `help_lists_no_unimplemented_passthrough` (tests/help_output.rs).
 #[derive(Parser, Debug)]
+// #12476: an explicit `about` keeps this Why/What/Test doc, and its mention of
+// Phase-0 stubs, out of `--help`.
 #[command(
     name = "trusty-installer",
+    about = "Thin control plane for the trusty stack: install, upgrade, start, stop and inspect every member.",
+    long_about = None,
     version,
     author,
     propagate_version = true,
@@ -49,8 +51,8 @@ pub struct Cli {
 
     /// Emit machine-readable JSON to stdout (DOC-5 §4.2).
     ///
-    /// Passthrough commands emit the raw DOC-1 envelope; stack commands emit
-    /// the DOC-4 rollup struct; `version` emits the capability-discovery object.
+    /// Stack commands emit the DOC-4 rollup struct; `version` emits the
+    /// capability-discovery object.
     #[arg(long, global = true)]
     pub json: bool,
 
@@ -176,7 +178,7 @@ pub enum SignTargetArg {
     /// `trusty-installer` and its `tctl` alias. (#11587)
     #[value(name = "trusty-installer")]
     Installer,
-    /// The 26 `trusty-architect-*` binaries. (#12265, #12281, #12288)
+    /// The 37 `trusty-architect-*` binaries. (#12265, #12279, #12281, #12282, #12283, #12284, #12286, #12287, #12288, #12289, #12291, #12292, #12294, #12300)
     #[value(name = "trusty-architect")]
     Architect,
 }
@@ -220,7 +222,8 @@ impl SignTargetArg {
 ///
 /// What: Covers the Phase-0 subset (version, stack health/doctor, status,
 /// updates, upgrade, install, ensure, start, stop, restart, config, port,
-/// doctor --self-check, ui) plus the `external_subcommand` passthrough.
+/// doctor --self-check, ui) plus the hidden, unsupported `external_subcommand`
+/// passthrough.
 /// Full implementations land in later phases; stubs return structured
 /// `NotYetImplemented` results.
 ///
@@ -268,13 +271,24 @@ pub enum Commands {
         /// Two bundle keywords stand in for a group of members (#4714):
         /// `core` = trusty-memory, trusty-search (the always-on substrate
         /// `tctl up` boots as STAGE 1); `agents` = trusty-search,
-        /// trusty-memory, trusty-review, trusty-mpm (the agent orchestrator
-        /// and the daemons it needs). Either may be mixed with member names,
-        /// and each expands transitively like any named member.
+        /// trusty-memory, trusty-mpm (the agent orchestrator and the daemons
+        /// it needs). Either may be mixed with member names, and each expands
+        /// transitively like any named member.
+        ///
+        /// trusty-review is installed on request only: name it
+        /// (`tctl install trusty-review`). A bare run refreshes it only where
+        /// it is already installed.
         members: Vec<String>,
 
         /// Install binaries only — skip the post-install launchd service
         /// bootstrap (#2556). Also settable via `TCTL_NO_SERVICE_BOOTSTRAP`.
+        ///
+        /// The verify step then checks binaries and versions only. It starts,
+        /// probes and waits for no daemon, and prints the command that starts
+        /// them (`tctl start && tctl status`), then `tctl ensure` to patch
+        /// `.mcp.json` and register the project. Exit code: 0 when every binary
+        /// installs and reports its version, 2 when any install or version
+        /// check fails (#12485).
         #[arg(long)]
         no_service: bool,
 
@@ -300,6 +314,22 @@ pub enum Commands {
         /// runs; only the final automated verification pass is skipped.
         #[arg(long)]
         no_verify: bool,
+    },
+
+    /// Remove trusty-review, which tctl installs on request only. (#13842)
+    ///
+    /// Evicts its retired launchd units, removes the binaries tctl placed, its
+    /// install-record entry, this directory's `.mcp.json` key and the tm-wide
+    /// entry. Keeps its data, logs and credentials, and trusty-search and
+    /// trusty-analyze. Exit codes: 0 removed or already absent, 2 a step
+    /// failed, 3 usage error, or no terminal without `--yes`.
+    Uninstall {
+        /// The member to remove; only `trusty-review` is accepted.
+        members: Vec<String>,
+
+        /// List every step and change nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
 
     /// Upgrade the stack (or named members) to the BOM-pinned versions, then restart. (DOC-9)
@@ -409,10 +439,31 @@ pub enum Commands {
         json_port: bool,
     },
 
+    /// Print, or with `--install` load, the daily `tm archive run` LaunchAgent. (#12739)
+    ///
+    /// Without `--install` nothing is written. The job runs once a day from
+    /// `StartCalendarInterval`; a Mac asleep at that time runs it on wake.
+    ArchiveAgent {
+        /// Write the plist to ~/Library/LaunchAgents and bootstrap it (macOS).
+        #[arg(long)]
+        install: bool,
+        /// The `tm` binary the job runs; defaults to the one on PATH.
+        #[arg(long, value_name = "PATH")]
+        tm_path: Option<std::path::PathBuf>,
+    },
+
     /// Installer-side conformance self-check of a member. (DOC-6 §8)
     ///
     /// Validates that the named member speaks the DOC-1 contract envelope,
     /// advertises `verbs[]`, and correctly redacts secrets.
+    ///
+    /// A `contract` member must answer `version --json` with `contract_version`
+    /// and `verbs[]`; a `version-only` member must answer `--version` with its
+    /// name and a semver (#12484).
+    ///
+    /// Exit codes: 0 = contract member, passed. 4 = version-only member
+    /// answered `--version` (not a full contract pass). 2 = failure (broken
+    /// reply, failed `--version`, missing binary, or timeout). 3 = usage error.
     Doctor {
         /// Run the conformance self-check rather than a stack doctor.
         #[arg(long)]
@@ -468,13 +519,12 @@ pub enum Commands {
         dir: Option<PathBuf>,
     },
 
-    /// Generic passthrough: `trusty-installer <tool> <verb> [args]` — any advertised verb. (DOC-1 D3c)
+    /// Unsupported member passthrough: `trusty-installer <member> <verb> [args]`.
     ///
-    /// The first token is the manifest member id; the remainder is forwarded as
-    /// `<binary> <verb> [args] --scope <S> --json`. The installer validates
-    /// the member id against the manifest and the verb against the member's
-    /// advertised `verbs[]` before invoking.
-    #[command(external_subcommand)]
+    /// Not implemented: it forwards nothing, names the member binary and the
+    /// tctl checks to run instead, and exits 2 (`commands::passthrough`).
+    // #12476: hidden so `--help` never lists a form that only refuses.
+    #[command(external_subcommand, hide = true)]
     Passthrough(Vec<String>),
 }
 
@@ -540,6 +590,30 @@ pub enum ConfigSubcommand {
     /// `config keys set/list/test/unset` surface shared by every trusty-*
     /// binary (epic #2400 Wave 1, #2405).
     Keys(trusty_common::inference::config::ConfigKeysCommand),
+}
+
+/// Whether `args` (argv, program first) invoke the `uninstall` subcommand.
+///
+/// Why (#13842 review): a clap usage error exits 2, which for `tctl uninstall`
+/// means "a step failed"; `main` needs to know the subcommand of an argv clap
+/// refused, so it can exit 3 for `uninstall` alone.
+/// What: the first token that is neither a flag nor the value of a
+/// value-taking global flag (`--scope`, `--timeout`, `--manifest`) is the
+/// subcommand; `--` ends the search.
+/// Test: `cli_tests::names_uninstall_finds_the_subcommand_13842`.
+pub fn names_uninstall(args: &[std::ffi::OsString]) -> bool {
+    let mut tokens = args.iter().skip(1).filter_map(|a| a.to_str());
+    while let Some(token) = tokens.next() {
+        match token {
+            "--" => return false,
+            "--scope" | "--timeout" | "--manifest" => {
+                tokens.next();
+            }
+            flag if flag.starts_with('-') => {}
+            sub => return sub == "uninstall",
+        }
+    }
+    false
 }
 
 // ── Unit tests ───────────────────────────────────────────────────────────────

@@ -72,6 +72,7 @@ on:
       - "Doc paths" # doc-paths.yml
       - "Generation artifact lint" # generation-artifact-lint.yml
       - "Homebrew formula" # homebrew-formula.yml
+      - "Install smoke (Linux)" # install-smoke-linux.yml (#12875)
       - "Line cap" # line-cap.yml
       - "OKF extract worker" # okf-extract-worker.yml (#11094)
       - "Public docs" # public-docs.yml

@@ -50,8 +50,9 @@ def task_mmdd(task):
 
 
 def task_mode(st):
-    """warn (default) or refuse for the Task check: config.task_mode, $TASK_TAG_MODE, local/task-mode."""
-    return task_tag.mode((st.get("config") or {}).get("task_mode"))
+    """warn (default) or refuse for the Task check: `[pm] task_ref_mode` in tm's config.toml, the one setting
+    (#12897); a state's config.task_mode is no longer read."""
+    return task_tag.mode()
 
 
 def task_problem(st, prompt):

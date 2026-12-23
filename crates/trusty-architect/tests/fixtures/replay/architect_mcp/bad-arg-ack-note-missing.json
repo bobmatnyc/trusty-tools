@@ -1,0 +1,18 @@
+{
+  "version": 3,
+  "argv": [
+    "ack",
+    "ba5459af89c0"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "",
+  "stderr": "usage: architect-mcp.py ack [-h] --note NOTE ids [ids ...]\narchitect-mcp.py ack: error: the following arguments are required: --note\n",
+  "exit": 2,
+  "writes": {},
+  "clock": 1795784400
+}

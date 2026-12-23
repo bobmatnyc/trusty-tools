@@ -1,0 +1,31 @@
+[
+  {"name": "same-key-twice-replays",
+   "steps": [
+     {"method": "PUT", "path": "/api/items/Z1", "body": {"data": {"status": "open", "title": "Q"}, "if_version": 0}},
+     {"method": "PATCH", "path": "/api/items/Z1", "body": {"data": {"status": "answered", "answer": "A: Approve", "answered_at": "2026-12-14T15:20:00.000Z", "relayed": false, "relayed_at": "", "answer_key": "k-click-1"}, "if_version": 1}},
+     {"method": "PATCH", "path": "/api/items/Z1", "body": {"data": {"status": "answered", "answer": "A: Approve", "answered_at": "2026-12-14T15:20:00.000Z", "relayed": false, "relayed_at": "", "answer_key": "k-click-1"}, "if_version": 1}},
+     {"method": "PATCH", "path": "/api/items/Z1", "body": {"data": {"status": "answered", "answer": "A: Approve", "answered_at": "2026-12-14T15:20:00.000Z", "relayed": false, "relayed_at": "", "answer_key": "k-click-1"}}},
+     {"method": "GET", "path": "/api/items/Z1"}
+   ]},
+  {"name": "different-key-on-a-closed-item-is-409",
+   "steps": [
+     {"method": "PUT", "path": "/api/items/Z2", "body": {"data": {"status": "answered", "answer": "B: Reject", "title": "Q", "answer_key": "k-other-device"}, "if_version": 0}},
+     {"method": "PATCH", "path": "/api/items/Z2", "body": {"data": {"status": "answered", "answer": "A: Approve", "answer_key": "k-click-1"}, "if_version": 1}},
+     {"method": "PATCH", "path": "/api/items/Z2", "body": {"data": {"status": "answered", "answer": "A: Approve", "answer_key": "k-click-1"}}},
+     {"method": "GET", "path": "/api/items/Z2"}
+   ]},
+  {"name": "different-key-on-an-open-item-is-applied",
+   "steps": [
+     {"method": "PUT", "path": "/api/items/Z3", "body": {"data": {"status": "open", "title": "Q", "answer_key": "k-old"}, "if_version": 0}},
+     {"method": "PATCH", "path": "/api/items/Z3", "body": {"data": {"status": "answered", "answer": "A: Approve", "answer_key": "k-new"}, "if_version": 1}},
+     {"method": "GET", "path": "/api/items/Z3"}
+   ]},
+  {"name": "a-bad-key-is-400",
+   "steps": [
+     {"method": "PUT", "path": "/api/items/Z4", "body": {"data": {"status": "open", "title": "Q"}, "if_version": 0}},
+     {"method": "PATCH", "path": "/api/items/Z4", "body": {"data": {"status": "answered", "answer": "A: Approve", "answer_key": 7}, "if_version": 1}},
+     {"method": "PATCH", "path": "/api/items/Z4", "body": {"data": {"status": "answered", "answer": "A: Approve", "answer_key": ""}, "if_version": 1}},
+     {"method": "PATCH", "path": "/api/items/Z4", "body": {"data": {"status": "answered", "answer": "A: Approve", "answer_key": null}, "if_version": 1}},
+     {"method": "GET", "path": "/api/items/Z4"}
+   ]}
+]

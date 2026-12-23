@@ -8,7 +8,7 @@
 //! Test: this file IS the test module for `flow`.
 
 use super::*;
-use crate::api::constants::{OAUTH_SCOPES, READONLY_SCOPES};
+use crate::api::constants::{OAUTH_SCOPES, READONLY_CALENDAR_SCOPES, READONLY_SCOPES};
 
 #[test]
 fn scope_string_matches_constant_set() {
@@ -433,6 +433,111 @@ async fn broader_readonly_grant_is_refused_and_store_unchanged() {
         "store must be unchanged"
     );
     check_granted_scopes(ScopePreset::Full, Some(&grant)).unwrap();
+}
+
+// #13118: readonly-calendar grant checks.
+/// Why: a calendar profile that lost `calendar.readonly` at the consent
+/// screen cannot read the calendar and must not be stored as if it could.
+/// What: a grant of the five `readonly` scopes under `readonly-calendar` is
+/// refused naming `calendar.readonly`, and the token file is byte-identical.
+/// Test: this test.
+#[tokio::test]
+async fn readonly_calendar_grant_missing_calendar_is_refused_and_store_unchanged() {
+    let token = granted_token(Some(&READONLY_SCOPES.join(" "))).await;
+    let (storage, path) = seeded_storage("rc-missing");
+    let before = std::fs::read(&path).unwrap();
+
+    let err = store_consent(
+        &storage,
+        "rc",
+        ScopePreset::ReadOnlyCalendar,
+        None,
+        &token,
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(err.contains("read-only consent refused"), "{err}");
+    assert!(err.contains("calendar.readonly"), "{err}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "store must be unchanged"
+    );
+    // The same five-scope grant is still the normal `readonly` consent.
+    check_granted_scopes(ScopePreset::ReadOnly, Some(&READONLY_SCOPES.join(" "))).unwrap();
+}
+
+/// Why: a "read-only" calendar profile must never hold write authority.
+/// What: all six scopes plus `calendar.events` is refused, names the extra
+/// scope, and writes nothing.
+/// Test: this test.
+#[tokio::test]
+async fn readonly_calendar_write_grant_is_refused_and_store_unchanged() {
+    let events = "https://www.googleapis.com/auth/calendar.events";
+    let grant = format!("{} {events}", READONLY_CALENDAR_SCOPES.join(" "));
+    let token = granted_token(Some(&grant)).await;
+    let (storage, path) = seeded_storage("rc-write");
+    let before = std::fs::read(&path).unwrap();
+
+    let err = store_consent(
+        &storage,
+        "rc",
+        ScopePreset::ReadOnlyCalendar,
+        None,
+        &token,
+        false,
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(err.contains(events), "{err}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "store must be unchanged"
+    );
+}
+
+/// Why: the exact six-scope grant is the normal calendar consent.
+/// What: stored with all six scopes, in any order; the default profile stays.
+/// Test: this test.
+#[tokio::test]
+async fn exact_readonly_calendar_grant_is_stored() {
+    let mut scopes = READONLY_CALENDAR_SCOPES.to_vec();
+    scopes.reverse();
+    let token = granted_token(Some(&scopes.join(" "))).await;
+    let (storage, _path) = seeded_storage("rc-exact");
+
+    store_consent(
+        &storage,
+        "rc",
+        ScopePreset::ReadOnlyCalendar,
+        None,
+        &token,
+        false,
+    )
+    .unwrap();
+
+    let all = storage.load().unwrap();
+    assert_eq!(all["rc"].token.scopes, scopes);
+    assert!(all.contains_key(DEFAULT_PROFILE));
+}
+
+/// Why: like `readonly`, the calendar preset must not replace the default
+/// profile's full-scope token.
+/// What: no profile and the default profile name are both refused.
+/// Test: this test.
+#[test]
+fn readonly_calendar_without_profile_is_refused() {
+    for missing in [None, Some(DEFAULT_PROFILE)] {
+        assert!(consent_profile(missing, ScopePreset::ReadOnlyCalendar).is_err());
+    }
+    assert_eq!(
+        consent_profile(Some("rc"), ScopePreset::ReadOnlyCalendar).unwrap(),
+        "rc"
+    );
 }
 
 /// Why: a grant of exactly the preset is the normal read-only consent.

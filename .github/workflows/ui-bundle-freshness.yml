@@ -29,6 +29,17 @@ on:
       - "crates/*/ui-dist/**"
       # #6155: trusty-console packages a second bundle, the search SPA.
       - "crates/*/ui-search-dist/**"
+      # #13214: every other bundle source and dist directory in
+      # scripts/ui-bundle-manifest.tsv. ui-search is the search SPA's source.
+      - "crates/*/ui-search/**"
+      - "crates/*/ui-memory/**"
+      - "crates/*/ui-memory-dist/**"
+      - "crates/*/ui-analyze/**"
+      - "crates/*/ui-analyze-dist/**"
+      - "crates/*/ui-secrets/**"
+      - "crates/*/ui-secrets-dist/**"
+      - "crates/*/ui-assistants/**"
+      - "crates/*/ui-assistants-dist/**"
       # The shared Foundry components the search bundle imports (manifest
       # column 4, shared_dirs).
       - "docs/design/UI/design-system/components/**"
@@ -41,13 +52,24 @@ on:
   pull_request:
     # Explicit activity types, matching line-cap.yml: `edited` catches a
     # base-branch retarget, which the default set does not.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, edited]
     branches: [main]
     paths:
       - "crates/*/ui/**"
       - "crates/*/ui-dist/**"
       # #6155: trusty-console packages a second bundle, the search SPA.
       - "crates/*/ui-search-dist/**"
+      # #13214: every other bundle source and dist directory in
+      # scripts/ui-bundle-manifest.tsv. ui-search is the search SPA's source.
+      - "crates/*/ui-search/**"
+      - "crates/*/ui-memory/**"
+      - "crates/*/ui-memory-dist/**"
+      - "crates/*/ui-analyze/**"
+      - "crates/*/ui-analyze-dist/**"
+      - "crates/*/ui-secrets/**"
+      - "crates/*/ui-secrets-dist/**"
+      - "crates/*/ui-assistants/**"
+      - "crates/*/ui-assistants-dist/**"
       # The shared Foundry components the search bundle imports (manifest
       # column 4, shared_dirs).
       - "docs/design/UI/design-system/components/**"

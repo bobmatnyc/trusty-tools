@@ -47,7 +47,10 @@ fn assumed(split: Result<Option<usize>, ()>) -> CodeIndexer {
     });
     let store: Arc<dyn crate::core::store::VectorStore> =
         Arc::new(UsearchStore::new(DIM).expect("usearch new"));
-    CodeIndexer::new("w10504-assumed", "/tmp/test").with_components(embedder, store)
+    // #12117: unique index id per rig
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    CodeIndexer::new(format!("w10504-assumed-{n}"), "/tmp/test").with_components(embedder, store)
 }
 
 fn file(content: &str) -> Vec<(String, String)> {
@@ -272,8 +275,11 @@ async fn a_failed_catch_up_leaves_a_consistent_state_and_resumes() {
     });
     let store: Arc<dyn crate::core::store::VectorStore> =
         Arc::new(UsearchStore::new(DIM).expect("usearch new"));
-    let indexer =
-        CodeIndexer::new("w10504-flaky", "/tmp/test").with_components(embedder, Arc::clone(&store));
+    // #12117: unique index id per rig
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let indexer = CodeIndexer::new(format!("w10504-flaky-{n}"), "/tmp/test")
+        .with_components(embedder, Arc::clone(&store));
     let parsed = indexer
         .parse_files_deferred(file(&long_fn("zebracrossing")), true)
         .await

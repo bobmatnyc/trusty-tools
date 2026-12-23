@@ -300,7 +300,7 @@ pub(crate) fn grade(socket: &Path, state: &SocketState) -> DoctorCheck {
 /// #10975: the binary's search path is `PATH` plus `~/.cargo/bin`, since a
 /// launchd-started daemon's `PATH` may omit the cargo install directory.
 /// Test: `an_unresolvable_socket_path_fails`; the wiring is covered by
-/// `run_doctor_produces_eighty_four_checks`.
+/// `run_doctor_produces_eighty_six_checks`.
 pub(super) async fn check_events(home: &Path) -> DoctorCheck {
     let agents = super::doctor_launchd_process_type::launch_agents_dir(home).path;
     let mut bin_dirs: Vec<PathBuf> = std::env::var_os("PATH")
@@ -411,13 +411,11 @@ fn label_loaded(label: &str) -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
-    std::process::Command::new("launchctl")
-        .args(["list", label])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_or(true, |s| s.code() != Some(113))
+    let mut cmd = std::process::Command::new("launchctl");
+    cmd.args(["list", label]).stdin(std::process::Stdio::null());
+    // #12689: killed at the budget; a timeout counts as loaded, as a failed
+    // spawn always has, so the row is never `Ok` on it.
+    crate::core::doctor_bounded::run_child(cmd).map_or(true, |out| out.status.code() != Some(113))
 }
 
 #[cfg(test)]

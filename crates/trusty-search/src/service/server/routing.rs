@@ -196,7 +196,11 @@ pub(crate) async fn search_similar_report(
     // #10664: a blocked index's HNSW holds another embedder's vectors; refuse
     // before any seed embed or vector search.
     if indexer.vector_gate.is_blocked() {
-        return Err(vector_lane_blocked(id, &indexer.vector_gate));
+        return Err(vector_lane_blocked(
+            id,
+            &indexer.vector_gate,
+            "search_similar",
+        ));
     }
     let chunk_id = indexer
         .find_chunk_id(&req.file, req.function.as_deref())
@@ -259,16 +263,20 @@ pub(crate) async fn search_similar_report(
     }))
 }
 
-/// The 503 `search_similar` answers for an embedder-mismatched index (#10664).
+/// The 503 a vector-only lane answers for an embedder-mismatched index (#10664).
 ///
-/// Why: the similar-code lane is vector-only, so a blocked index has nothing
-/// it can answer from until the automatic rebuild re-enables the lane.
+/// Why: the similar-code lane and the semantic stage (#13406) are vector-only,
+/// so a blocked index has nothing they can answer from until the automatic
+/// rebuild re-enables the lane.
 /// What: `{error: "vector_lane_blocked", message, retryable, vector_lane,
 /// vector_lane_block}`; `retryable` is `false` once the rebuild has failed.
-/// Test: `search_similar_refuses_a_vector_blocked_index`.
-fn vector_lane_blocked(
+/// `surface` names the refused query in `message`.
+/// Test: `search_similar_refuses_a_vector_blocked_index`,
+/// `search_semantic_refuses_a_vector_blocked_index`.
+pub(super) fn vector_lane_blocked(
     id: &str,
     gate: &crate::core::indexer::vector_gate::VectorGate,
+    surface: &str,
 ) -> (StatusCode, serde_json::Value) {
     let (lane, block) = gate.status_json();
     // #10664: a failed rebuild never retries, so the refusal will not clear.
@@ -277,7 +285,7 @@ fn vector_lane_blocked(
         "error": "vector_lane_blocked",
         "message": format!(
             "index '{id}' was embedded by another model or dimension; its vector lane \
-             is off until the automatic rebuild finishes, so search_similar cannot answer"
+             is off until the automatic rebuild finishes, so {surface} cannot answer"
         ),
         "retryable": retryable,
         "vector_lane": lane,

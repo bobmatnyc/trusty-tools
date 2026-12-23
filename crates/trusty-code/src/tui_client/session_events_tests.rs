@@ -10,6 +10,9 @@
 //! `session.events` with one frame and then hangs up mid-stream, and the second
 //! with the terminal `SessionDone`. The second request's `after_seq` is
 //! captured and asserted.
+//!
+//! #12453 (I2): a second stub replays a two-turn session log and pins that
+//! turn two's request resumes from turn one's last `seq`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -242,4 +245,119 @@ async fn stream_open_is_bounded_by_the_call_timeout_not_the_frame_budget() {
         ),
         other => panic!("expected a transport Timeout, got {other:?}"),
     }
+}
+
+/// The daemon's session log for two turns: `seq` 1–2 are turn one, 3–4 turn
+/// two, each closed by its own `session_done`.
+fn two_turn_log() -> Vec<(u64, Value)> {
+    let message = |text: &str| json!({"type": "message", "session_id": "sess-1", "text": text});
+    let done = json!({"type": "session_done", "session_id": "sess-1", "status": "finished"});
+    vec![
+        (1, message("turn one")),
+        (2, done.clone()),
+        (3, message("turn two")),
+        (4, done),
+    ]
+}
+
+/// A stub daemon that replays its session log the way the real ring buffer
+/// does: every frame above the request's `after_seq`, or all of it when the
+/// request carries none. The first `session.events` sees only turn one's
+/// frames; the second sees both turns, as the daemon would after turn two ran.
+async fn spawn_two_turn_daemon(dir: &Path, seen: SeenCursors) -> PathBuf {
+    let (listener, socket) = bind_hardened_stub(dir).expect("bind the stub socket");
+    tokio::spawn(async move {
+        let mut answered = 0usize;
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let seen = seen.clone();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+                continue;
+            }
+            let Ok(request) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let id = request["id"].clone();
+            let after_seq = request["params"]["after_seq"].as_u64();
+            seen.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(after_seq);
+            let log_len = if answered == 0 { 2 } else { 4 };
+            answered += 1;
+            for (seq, event) in two_turn_log().into_iter().take(log_len) {
+                if after_seq.is_some_and(|after| seq <= after) {
+                    continue;
+                }
+                let frame = item_frame(&id, seq, event);
+                let _ = reader.get_mut().write_all(frame.as_bytes()).await;
+            }
+            let end = format!("{}\n", json!({"jsonrpc": "2.0", "id": id, "stream": "end"}));
+            let _ = reader.get_mut().write_all(end.as_bytes()).await;
+            let _ = reader.get_mut().flush().await;
+        }
+    });
+    socket
+}
+
+/// Drain every `AssistantOutput` chunk the pump sent, as `(chunk, done)`.
+fn drain_outputs(rx: &mut tokio::sync::mpsc::UnboundedReceiver<ReplEvent>) -> Vec<(String, bool)> {
+    let mut outputs = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let ReplEvent::AssistantOutput { chunk, done, .. } = event {
+            outputs.push((chunk, done));
+        }
+    }
+    outputs
+}
+
+/// #12453 (I2), D1: two turns in one session. Turn one ends at `seq` 2; turn
+/// two's `session.events` request must resume from that cursor
+/// (`after_seq == 2`), and turn two ends only on its own `session_done`, with
+/// none of turn one's frames forwarded again.
+#[tokio::test]
+async fn a_second_turn_resumes_after_the_first_turns_last_seq() {
+    let dir = tempfile::tempdir().expect("socket tempdir");
+    let seen: SeenCursors = Arc::new(Mutex::new(Vec::new()));
+    let socket = spawn_two_turn_daemon(dir.path(), seen.clone()).await;
+    let state = EngineState::new(UdsRpcClient::new(socket), None, false);
+
+    let (tx, mut rx) = unbounded_channel();
+    timeout(
+        Duration::from_secs(30),
+        state.pump_session_events("sess-1", &tx),
+    )
+    .await
+    .expect("turn one must finish within the budget")
+    .expect("turn one must end on its session_done");
+    assert_eq!(
+        drain_outputs(&mut rx),
+        vec![("turn one".to_string(), false), (String::new(), true)],
+        "turn one forwards its text and ends on its own done"
+    );
+    assert_eq!(state.feed().after_seq(), Some(2), "turn one ends at seq 2");
+
+    timeout(
+        Duration::from_secs(30),
+        state.pump_session_events("sess-1", &tx),
+    )
+    .await
+    .expect("turn two must finish within the budget")
+    .expect("turn two must end on its session_done");
+
+    let cursors = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    assert_eq!(
+        cursors,
+        vec![None, Some(2)],
+        "turn two's session.events must carry after_seq == turn one's last seq"
+    );
+    assert_eq!(
+        drain_outputs(&mut rx),
+        vec![("turn two".to_string(), false), (String::new(), true)],
+        "turn two forwards only its own frames and ends on its own done"
+    );
+    assert_eq!(state.feed().after_seq(), Some(4));
 }

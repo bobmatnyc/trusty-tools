@@ -30,6 +30,11 @@ async fn egress_injected_panic_still_denies() {
         .as_str()
         .unwrap_or_default();
     assert!(reason.contains("#8454"), "{reason}");
+    // #12467: the deny says the guard panicked, names GP-048 and the bug-report tool.
+    assert!(reason.contains("panicked"), "{reason}");
+    assert!(reason.contains("internal guard error"), "{reason}");
+    assert!(reason.contains("GP-048"), "{reason}");
+    assert!(reason.contains("report_bug"), "{reason}");
     // A run that completes keeps its own answer.
     assert_eq!(deny_on_panic(async { None }).await, None);
 }

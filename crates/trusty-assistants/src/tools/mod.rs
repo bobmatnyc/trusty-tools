@@ -22,6 +22,8 @@ pub mod execution_style;
 pub mod file_filter;
 // #11632: grep only, as `memory::vector_search`'s fallback.
 pub mod fs_reader;
+// #12986: the local sync check a `granola-sync` skill binds.
+pub mod granola_sync;
 pub mod izzie;
 pub mod knowledge_history;
 pub mod mcp_live;
@@ -113,12 +115,28 @@ impl ToolRegistry {
     /// Why: Single place where missing-tool errors are surfaced as a structured
     /// `ToolResult::Error` so the LLM loop can continue instead of aborting.
     /// What: Looks up `name`, calls `execute(args)`, returns the `ToolResult`.
+    /// #13772: an archive or label call is first screened by
+    /// [`crate::ask::archive_eligibility::screen_proposal`]; a failing one
+    /// runs nothing and answers keep or review with reasons.
     /// Test: Dispatch to an unregistered name returns a `ToolResult::Error`;
-    /// dispatch to a registered one returns `ToolResult::Success`.
+    /// dispatch to a registered one returns `ToolResult::Success`;
+    /// `label_gate_tests::a_direct_label_call_on_an_important_fyi_does_not_run`.
     pub async fn dispatch(&self, name: &str, args: Value) -> ToolResult {
         let Some(tool) = self.tools.get(name) else {
             return ToolResult::err(format!("no tool registered with name '{name}'"));
         };
+        // #13772: a direct archive or label call (`modify_gmail_messages`)
+        // passes the ask path's eligibility check first. This runtime binds
+        // no authorized account, so it holds no code facts: fail closed.
+        if let Some(refusal) = crate::ask::archive_eligibility::screen_proposal(
+            name,
+            &args,
+            &crate::ask::archive_eligibility::NoCodeFacts,
+        )
+        .await
+        {
+            return ToolResult::err(refusal);
+        }
         static NEXT_CALL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let call_id = NEXT_CALL
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -348,3 +366,7 @@ pub fn delegate_to_agent_tool() -> Result<ChatCompletionTool> {
 #[cfg(test)]
 #[path = "registry_tests.rs"]
 mod tests;
+
+// #13772: the older runtime's direct label call is gated.
+#[cfg(test)]
+mod label_gate_tests;

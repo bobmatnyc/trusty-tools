@@ -59,6 +59,10 @@ pub use log_drain::{
     ResolvedLogDrain, STATE_SUBDIR as LOG_DRAIN_STATE_SUBDIR, resolve_log_drain,
 };
 
+/// The `archive:` section (#12739), split out for the same SLOC reason.
+pub mod archive;
+pub use archive::{ArchiveConfig, ArchiveConfigError, ResolvedArchive, resolve_archive};
+
 /// Crate name used as the `~/.trusty-tools/<crate>/` directory segment.
 ///
 /// Why: the cross-crate convention keys each crate's config dir by its crate name;
@@ -206,6 +210,12 @@ pub struct TrustyToolsConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_drain: Option<LogDrainConfig>,
 
+    /// Transcript and prompt-log archive (the `archive:` YAML section, #12739).
+    ///
+    /// `None` → `tm archive run` refuses to run; see [`resolve_archive`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ArchiveConfig>,
+
     /// Per-agent settings (the `agents:` YAML section, #6918).
     ///
     /// `None` → every bundled agent runs on its built-in defaults, which for
@@ -267,6 +277,15 @@ pub struct TrustyToolsConfig {
     /// section back unchanged instead of deleting it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<serde_yaml::Value>,
+
+    /// The channel router's bindings (the `channel_router:` YAML section,
+    /// #13417), beside `channels:` and never inside it.
+    ///
+    /// Opaque here, as `channels` is: `channels::router::config` parses it.
+    /// Held only so a console Config save keeps it and the unknown-key
+    /// report does not name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_router: Option<serde_yaml::Value>,
 }
 
 /// The `disk:` section of `~/.trusty-tools/trusty-mpm/config.yaml` (#6927).

@@ -990,3 +990,224 @@ fn a_smoke_test_network_exit_is_transient_and_other_exits_permanent() {
         "{other:#}"
     );
 }
+
+// ── #12923: a ready venv must still run the binary's own Python sources ────
+
+/// The stale `model.py` a pre-fix install kept: the #12387 clamp at 512.
+const STALE_MODEL_PY: &str = "MPS_BATCH_CLAMP = 512  # stale copy from an older binary\n";
+
+/// Assert every embedded (non-`tests/`) source file under `dir` sits at the
+/// same relative path below `dest` with byte-identical content.
+fn assert_project_matches_embedded(dir: &Dir<'_>, dest: &Path) {
+    for file in dir.files() {
+        let on_disk = dest.join(file.path());
+        let got = fs::read(&on_disk)
+            .unwrap_or_else(|e| panic!("read materialized {}: {e}", on_disk.display()));
+        assert!(
+            got == file.contents(),
+            "{} differs from the source embedded in this binary (#12923)",
+            on_disk.display()
+        );
+    }
+    for sub in dir.dirs() {
+        if sub.path().file_name().is_some_and(|n| n == "tests") {
+            continue;
+        }
+        assert_project_matches_embedded(sub, dest);
+    }
+}
+
+/// Build a `.ready` layout under the current override whose `project/` holds
+/// an older `model.py`, plus a venv marker file a rebuild would remove.
+fn plant_ready_layout_with_stale_project() -> VenvLayout {
+    let layout = resolve_layout().unwrap();
+    write_fake_venv_python(&layout.venv_python, "#!/bin/sh\nexit 0\n");
+    write_site_packages_marker(&layout);
+    super::materialize_project(&layout.project_dir).unwrap();
+    let model = layout
+        .project_dir
+        .join("trusty_embed_sidecar")
+        .join("model.py");
+    fs::write(&model, STALE_MODEL_PY).unwrap();
+    fs::write(
+        layout.venv_dir.join("untouched"),
+        "venv from the first build",
+    )
+    .unwrap();
+    fs::write(layout.base.join(".ready"), lockfile_hash()).unwrap();
+    layout
+}
+
+/// Run `ensure` over a stale-project ready layout with uv denied, and assert
+/// the sources were refreshed while the venv was reused untouched.
+fn assert_stale_project_refreshed_without_rebuild(ensure: fn() -> Result<VenvLayout>) {
+    let tmp = tempfile::tempdir().unwrap();
+    with_data_override(tmp.path(), || {
+        let layout = plant_ready_layout_with_stale_project();
+        // A venv rebuild would need uv; denying it turns "entered the build
+        // path" into an error instead of a multi-GB download.
+        deny_uv();
+        let got = ensure();
+        allow_uv();
+        let got = got.expect("a source-only refresh must not enter the venv build (#12923)");
+        assert_eq!(got.project_dir, layout.project_dir);
+        assert_project_matches_embedded(&PY_PROJECT, &got.project_dir);
+        assert_eq!(
+            fs::read_to_string(layout.base.join(".ready")).unwrap(),
+            lockfile_hash(),
+            "the `.ready` sentinel must be left as the first build wrote it"
+        );
+        assert!(
+            layout.venv_dir.join("untouched").is_file(),
+            "the venv must be reused, not rebuilt, on a source-only refresh"
+        );
+    });
+}
+
+/// Why (#12923): `project/` was written only by the venv build, so a ready
+/// venv kept running the sidecar sources of whichever binary built it; the
+/// #12387 clamp fix never reached an upgraded install.
+/// What: a `.ready` layout with an older `model.py` goes through
+/// `ensure_venv` (the per-respawn path) with uv denied; the call must return
+/// ready, `project/` must equal the embedded sources, and the venv and
+/// `.ready` must be untouched.
+/// Test: this test.
+#[test]
+fn ensure_venv_refreshes_a_stale_project_without_rebuilding_the_venv() {
+    // Mutates TRUSTY_DATA_DIR_OVERRIDE + TRUSTY_UV_BIN — run alone (#4125).
+    if !isolate_in_child_process(
+        "bootstrap::tests::ensure_venv_refreshes_a_stale_project_without_rebuilding_the_venv",
+    ) {
+        return;
+    }
+    assert_stale_project_refreshed_without_rebuild(ensure_venv);
+}
+
+/// Why (#12923): trusty-search's daemon reaches the venv through
+/// `ensure_venv_eager` at start, so that path must refresh the sources too.
+/// What: as `ensure_venv_refreshes_a_stale_project_without_rebuilding_the_venv`,
+/// through the full-import recheck.
+/// Test: this test.
+#[test]
+fn ensure_venv_eager_refreshes_a_stale_project_without_rebuilding_the_venv() {
+    // Mutates TRUSTY_DATA_DIR_OVERRIDE + TRUSTY_UV_BIN — run alone (#4125).
+    if !isolate_in_child_process(
+        "bootstrap::tests::ensure_venv_eager_refreshes_a_stale_project_without_rebuilding_the_venv",
+    ) {
+        return;
+    }
+    assert_stale_project_refreshed_without_rebuild(ensure_venv_eager);
+}
+
+/// The stale `model.py` the planted layout holds, as bytes on disk.
+fn stale_model_on_disk(layout: &VenvLayout) -> String {
+    fs::read_to_string(
+        layout
+            .project_dir
+            .join("trusty_embed_sidecar")
+            .join("model.py"),
+    )
+    .unwrap()
+}
+
+/// Why (#12923, Fail-Open Check): a swap that cannot write must not hand back
+/// the stale copy as ready — that is the defect itself, made silent.
+/// What: a stale-project ready layout gets a pre-made `.bootstrap.lock` file
+/// (so the flock is taken) and a read-only base dir (so `.project.staging`
+/// cannot be created). `ensure_venv` must fail with the project-sync error
+/// naming `.project.staging`, not a lock or uv error, and leave the old tree
+/// in place. Skipped when a write probe into the read-only base succeeds
+/// (root ignores mode bits); `ensure_venv_errors_when_the_refresh_lock_cannot_be_taken`
+/// covers that case.
+/// Test: this test.
+#[cfg(unix)]
+#[test]
+fn ensure_venv_errors_when_the_project_swap_cannot_write() {
+    // Mutates TRUSTY_DATA_DIR_OVERRIDE + TRUSTY_UV_BIN — run alone (#4125).
+    if !isolate_in_child_process(
+        "bootstrap::tests::ensure_venv_errors_when_the_project_swap_cannot_write",
+    ) {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    with_data_override(tmp.path(), || {
+        let layout = plant_ready_layout_with_stale_project();
+        // An existing lock file opens for write inside a read-only dir, so
+        // the refresh gets past the flock and fails in the swap itself.
+        fs::write(layout.base.join(".bootstrap.lock"), b"").unwrap();
+        chmod_dir(&layout.base, 0o555);
+        let probe = layout.base.join(".write-probe");
+        if fs::write(&probe, b"probe").is_ok() {
+            let _ = fs::remove_file(&probe);
+            chmod_dir(&layout.base, 0o755);
+            eprintln!(
+                "skipping ensure_venv_errors_when_the_project_swap_cannot_write: \
+                 mode bits are not enforced for this user (root)"
+            );
+            return;
+        }
+
+        deny_uv();
+        let got = ensure_venv();
+        allow_uv();
+        // Restore before asserting, so the tempdir can be removed.
+        chmod_dir(&layout.base, 0o755);
+
+        let err = got.expect_err("a swap that cannot write must be an error (#12923)");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("py-embedder project:") && msg.contains(".project.staging"),
+            "the error must come from the project swap's staging step: {msg}"
+        );
+        assert!(
+            !msg.contains("bootstrap lock") && !msg.contains("does not point to an existing file"),
+            "a lock or uv error must not satisfy this test: {msg}"
+        );
+        assert_eq!(
+            stale_model_on_disk(&layout),
+            STALE_MODEL_PY,
+            "a failed swap must leave the old tree whole, not a partial one"
+        );
+    });
+}
+
+/// Why (#12923, Fail-Open Check): the refresh must fail closed for every
+/// user, root included, which mode bits cannot show.
+/// What: a stale-project ready layout whose `.bootstrap.lock` is a directory
+/// (opening it for write fails for root too). `ensure_venv` must return the
+/// lock error rather than the stale layout, and `project/` stays as it was.
+/// Runs unconditionally.
+/// Test: this test.
+#[test]
+fn ensure_venv_errors_when_the_refresh_lock_cannot_be_taken() {
+    // Mutates TRUSTY_DATA_DIR_OVERRIDE + TRUSTY_UV_BIN — run alone (#4125).
+    if !isolate_in_child_process(
+        "bootstrap::tests::ensure_venv_errors_when_the_refresh_lock_cannot_be_taken",
+    ) {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    with_data_override(tmp.path(), || {
+        let layout = plant_ready_layout_with_stale_project();
+        fs::create_dir_all(layout.base.join(".bootstrap.lock")).unwrap();
+
+        deny_uv();
+        let got = ensure_venv();
+        allow_uv();
+
+        let err = got.expect_err("an unrefreshable stale project must be an error (#12923)");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("bootstrap lock") && !msg.contains("does not point to an existing file"),
+            "the error must come from the refresh's lock, not a venv rebuild: {msg}"
+        );
+        assert_eq!(stale_model_on_disk(&layout), STALE_MODEL_PY);
+    });
+}
+
+/// Set `mode` on the directory `path` alone.
+#[cfg(unix)]
+fn chmod_dir(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}

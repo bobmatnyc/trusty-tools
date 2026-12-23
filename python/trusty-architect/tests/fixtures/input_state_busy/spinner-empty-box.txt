@@ -1,0 +1,10 @@
+⏺ Running the crate gate now.
+
+✶ Thinking… (6s · ↓ 436 tokens)
+  ⎿  Tip: run /clear to start a fresh conversation
+
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  TM 1.7.4 | ctx 10%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

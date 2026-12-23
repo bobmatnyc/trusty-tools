@@ -383,6 +383,12 @@ Register a new (empty) index. Idempotent: re-registering an existing id returns
   ```json
   { "id": "my-project", "created": false, "reason": "already exists" }
   ```
+- **`fda_notice`** (#12587): present on either 200 answer only when the
+  canonical root is on an external or network volume (`/Volumes/...`). One
+  line saying macOS Full Disk Access is needed only for such roots. The CLI
+  prints it as a `note:` line; the MCP `create_index` result carries it.
+  `/health`'s `warmboot_summary.indexes_skipped_external` is the live count of
+  probe-skipped roots on such a volume, a subset of `indexes_skipped_tcc`.
 - **Response 400** `invalid_exclude_glob` (#8922): an `exclude_globs` entry
   does not parse. Nothing is registered. `PATCH /indexes/:id/config` refuses
   the same way.
@@ -395,9 +401,19 @@ Register a new (empty) index. Idempotent: re-registering an existing id returns
   exists there; a missing store is never created. Nothing is registered and no
   store is written. `PATCH /indexes/:id` refuses a new root the same way, and
   also answers `409` while a reindex holds that index.
+- **Response 200** (registered but parked, #13265): an id whose pending cold
+  entry is at the same root answers
+  `{ "created": false, "reason": "already exists", "parked": true }` and opens
+  no second indexer. With `roots`, `colocated: false`, a size cap or
+  `extra_extensions` it answers the retryable `503 index_not_resident`
+  instead (options are checked once the index loads, never dropped). A
+  restore in flight with no cold entry answers the retryable
+  `503 index_loading`. A failed cold entry, or one at another root, takes the
+  create path.
 - **Response 503** `index_corpus_unavailable` (#8499): the store is still
   open under an earlier registration of the same index (a deferred embed job
-  or an unfinished delete close). Carries `index_id`, `failure_kind`, and
+  or an unfinished delete close), or under a lazy load in flight, which the
+  `message` then names (#13265). Carries `index_id`, `failure_kind`, and
   `retryable: true`; nothing is registered. Retry.
 - **`colocated` (bool, optional, #8147)**: `false` keeps the store at
   `<data_dir>/indexes/<id>/` even when `<root_path>/.trusty-search/` already
@@ -813,7 +829,8 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
   - `meta.vector_unavailable` / `meta.vector_disabled_by_config` (#5068): `true`
     when no vector lane contributed to this result set — the results are
     lexical however conceptual the query was. The second field separates "off
-    for this index" from "not built yet". Counterparts to the existing
+    for this index" (`skip_vector` or `lexical_only`) from "not built yet", by
+    the same rule as the 503's `reason` (#13424). Counterparts to the existing
     `meta.bm25_lane_degraded`.
   - `meta.bm25_truncated` / `meta.bm25_docs_dropped` / `meta.bm25_corpus_cap`
     / `meta.bm25_truncation_unavailable_reason` (#9235): the
@@ -917,11 +934,12 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
   lexical rows under a `200` would answer a different question than the one
   asked, so this mirrors the `503 kg_unavailable` contract `get_call_chain`
   already uses for `skip_kg` indexes. `reason` is `skipped_by_config`
-  (`retryable: false` — the index was built with the vector component
-  disabled, which is the default for worktree indexes since #5060; change it
-  via `PATCH /indexes/{id}/config`) or `stage_not_ready` (`retryable: true` —
-  the embed pass has not finished). The body carries the `stages` snapshot so
-  the caller need not re-probe. An UNPINNED query is unaffected: it still
+  (`retryable: false` — the index is `skip_vector`, the default for worktree
+  indexes since #5060, changed via `PATCH /indexes/{id}/config
+  {"vector": true}`; or it is `lexical_only` (#13424), which only deleting and
+  re-registering the index without that flag undoes) or `stage_not_ready`
+  (`retryable: true` — the embed pass has not finished). The body carries the
+  `stages` snapshot so the caller need not re-probe. An UNPINNED query is unaffected: it still
   returns `200` and degrades to whatever lanes are ready, reporting that via
   the `meta` flags above.
 
@@ -1377,7 +1395,7 @@ server or `OPENROUTER_API_KEY` in the daemon's environment.
 ### MCP Tools
 
 <!-- BEGIN GENERATED: mcp-tools -->
-The MCP server registers **24 tools**. Authoritative source: `trusty_search::mcp::tools::tool_descriptors` —
+The MCP server registers **25 tools**. Authoritative source: `trusty_search::mcp::tools::tool_descriptors` —
 this table is generated from it, not maintained by hand.
 
 | Tool | Arguments | Summary |
@@ -1385,8 +1403,9 @@ this table is generated from it, not maintained by hand.
 | `add_root` | `index_id`, `roots` | Add one or more directory trees to an existing index, so one index covers several roots. |
 | `chat` | `index_id`, `api_key?`, `history?`, `message?`, `model?`, `question?`, `top_k?` | Ask a natural-language question about the indexed codebase. |
 | `console_metrics` | — | Return a ConsoleMetricsReport with daemon health and index aggregate statistics (index_count, warm_boot_degraded, index list with… |
-| `create_index` | `id`, `root_path`, `exclude_globs?`, `follow_links?`, `office_file_max_bytes?`, `source_file_max_bytes?` | Register a new (empty) index. |
+| `create_index` | `id`, `root_path`, `exclude_globs?`, `extra_extensions?`, `follow_links?`, `office_file_max_bytes?`, `source_file_max_bytes?` | Register a new (empty) index. |
 | `delete_index` | `index_id`, `delete_data?` | Delete a registered index and all its on-disk data. |
+| `document_read` | `path`, `cached_only?`, `index_id?` | Read one document of this session's pinned index: the full text when its estimated tokens are at or under the summarizer's one limit… |
 | `embed_missing` | `index_id`, `dry_run?` | Embed only the chunks of an index that have no vector, then settle its semantic stage. |
 | `ensure_project` | `project_key`, `name`, `root`, `exclude?`, `profile?` | Find or create the one index of a trusty-mpm project and pin it for its group. |
 | `get_call_chain` | `entry_point`, `direction?`, `full?`, `include_source?`, `index_id?`, `max_bytes?`, `max_depth?`, `project?` | Annotated call tree for a function entry point (issue #76). |
@@ -1534,6 +1553,17 @@ network failure or timeout (low disk, `TRUSTY_UV_FETCH=0` with no uv, a
 failed local step; #9971) — is terminal: the
 first one ends the bootstrap, the daemon stays on ort for its lifetime and
 `embedder_bootstrap` reports `"failed"`, with `last_error` naming the cause.
+After python serves, a sidecar whose supervisor gives up
+(`TRUSTY_EMBEDDERD_MAX_RESTARTS`) is swapped back to ort with
+`embedder_bootstrap: "fell_back_to_ort"`, and python is re-armed on the same
+backoff (#12582): `python_bootstrap.next_retry_at` says when, `last_error`
+why, and `active` / `intended` which backend serves and which is wanted. The
+backoff continues across deaths rather than restarting, so a python that
+keeps dying is retried at most every 30 minutes; a python that served at
+least 30 minutes before dying starts again at the 2-minute step. A re-arm
+never ends on a permanent failure (a missing launcher, say): python has run
+in this daemon before, so the daemon stays on `fell_back_to_ort` with
+`last_error` set and tries again at the next step.
 Each attempt looks up the launcher before any venv work, so a missing
 launcher creates no venv and downloads nothing (#9468). Each attempt's budget (N x `TRUSTY_EMBEDDERD_STARTUP_TIMEOUT_SECS`,
 capped at 3x) is also the supervisor's spawn timeout, and only the first
@@ -1577,7 +1607,7 @@ Silicon hosts are completely unaffected (unchanged ort default).
 | `TRUSTY_EMBEDDERD_CALL_TIMEOUT_SECS` | `120` | **Per-call deadline (fix: reindex-stall).** Maximum seconds to wait for a single `embed_batch` response from the sidecar. Under memory pressure (Apple Silicon unified memory) the sidecar can stall mid-batch; this deadline converts an indefinite hang into a fast error so the reindex task can emit a terminal SSE event and the supervisor can notice a stalled child. Increase only on machines with very large batches or extremely slow model init. |
 | `TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS` | `60` | Overall timeout for the initial embedder init (all modes). |
 | `TRUSTY_EMBEDDERD_RECYCLE_FOOTPRINT_MB` | `4096` | **Recycle by footprint (#9828).** When the sidecar's footprint (macOS physical footprint, Linux `VmRSS`) exceeds this many MB, the supervisor starts a replacement, swaps it in, drains the old sidecar's in-flight calls, then stops it. A recycle is never counted toward `TRUSTY_EMBEDDERD_MAX_RESTARTS`. Three consecutive failed footprint reads recycle once (`footprint_unreadable`); further failures recycle nothing until a read succeeds (max age still applies). `0` disables. |
-| `TRUSTY_EMBEDDERD_RECYCLE_HARD_FOOTPRINT_MB` | 2x `TRUSTY_EMBEDDERD_RECYCLE_FOOTPRINT_MB` | **Hard footprint limit (#10207).** Bounds the sidecar when a recycle cannot start its replacement. Checked on every recycle check, during a recycle back-off hold, and while a replacement is starting. Over it, the sidecar is killed like a crash and respawned at once; each kill counts toward `TRUSTY_EMBEDDERD_MAX_RESTARTS` (`/health` `embedder_recycle.hard_footprint_kills`). A value not above the recycle ceiling is ignored with a WARN. `0` disables. |
+| `TRUSTY_EMBEDDERD_RECYCLE_HARD_FOOTPRINT_MB` | 2x `TRUSTY_EMBEDDERD_RECYCLE_FOOTPRINT_MB` | **Hard footprint limit (#10207).** Bounds the sidecar when a recycle cannot start its replacement. Checked on every recycle check, during a recycle back-off hold, and while a replacement is starting. Over it, the sidecar is killed like a crash and respawned at once; each kill counts toward `TRUSTY_EMBEDDERD_MAX_RESTARTS` (`/health` `embedder_recycle.hard_footprint_kills`) and becomes the last-recycle record: `last_trigger` `hard_footprint`, `last_old_pid`, `last_new_pid` (null until the respawned sidecar serves) and `last_recycle_unix_secs`. `last_footprint_mb` is the footprint any trigger fired on, null when it was not read (#12387). A value not above the recycle ceiling is ignored with a WARN. `0` disables. |
 | `TRUSTY_EMBEDDERD_RECYCLE_MAX_AGE_SECS` | `21600` | **Recycle by age (#9828).** Same graceful recycle once the sidecar is this many seconds old (6 h). `0` disables. |
 | `TRUSTY_EMBEDDERD_RECYCLE_MAX_CALLS` | `100000` | **Recycle by call count (#9828).** Same graceful recycle once the sidecar has served this many embed calls (the startup probe is not counted). `0` disables. |
 | `TRUSTY_EMBEDDERD_RECYCLE_CHECK_SECS` | `30` | How often the three recycle triggers are evaluated (minimum 1). A sidecar is never judged before its second check. A recycle on a fresh sidecar's first judged check, or a replacement that fails to start, holds the next recycle for twice this interval, doubling per repeat up to 1 h; `/health` `embedder_recycle.backoff_*` shows the hold. |
@@ -1639,7 +1669,7 @@ representative host in each row is one point on a line, not a bucket.
 |------|-----------|-------------------|-------------------|----------------|------------------------|---------------------|
 | **Degraded** (#6820) | < 16 GB | 500 | 50 000 | 75 000 | 2 | 64 |
 | Medium | 16–31 GB | 1 000 | 100 000 | 150 000 | 8 | 128 |
-| Large | 32–63 GB | 10 000 | 200 000 | 300 000 | 12 | 256 |
+| Large | 32–63 GB | 10 000 | 400 000 | 300 000 | 12 | 256 |
 | XLarge | ≥ 64 GB | 20 000 | 400 000 | 500 000 | 16 | 512 |
 
 🔴 **The `MAX_RESIDENT_INDEXES` column is new in #6821 and it is the one cap
@@ -1738,7 +1768,7 @@ Additional internal caps (not env-tunable):
 
 ```bash
 trusty-search start                                  # start the socket-only daemon (background)
-trusty-search stop                                   # stop daemon (SIGTERM via PID lockfile)
+trusty-search stop                                   # stop the daemon bound to this env's socket (#12227)
 trusty-search index [path] [--name <id>] [--force]  # register + index (primary command)
                                                      # auto-detects ./trusty-search.yaml for multi-index repos
                                                      # (see docs/trusty-search/examples/trusty-search.yaml)
@@ -1772,8 +1802,8 @@ The daemon serves every method on its Unix socket and binds no TCP port
   registers none. A stale file or entry it cannot remove is logged as a
   warning naming its path, and the daemon keeps serving;
 - reports `transport.http_addr: null` from `search.health`;
-- runs every background ticker, and `trusty-search stop` finds it through the
-  lockfile pid;
+- runs every background ticker, and `trusty-search stop` finds it as the
+  listener on its socket (#12227);
 - runs auto-discovery over the socket.
 
 #9536 removed `--port` and `--no-http` from `start`: clap rejects either as

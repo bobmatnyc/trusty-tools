@@ -63,7 +63,7 @@
 //! automatic markers a spawn helper stamps on every nested/dispatched
 //! subagent process (no human decides per-invocation whether they're set),
 //! while `TRUSTY_MPM_PM_UNRESTRICTED` is never set programmatically (#8878:
-//! `TRUSTY_MPM_DISABLE_HOOKS` is — `divert_worker` stamps it on its worker, and
+//! #11536: `divert_worker` stamps the narrower `TRUSTY_MPM_DIVERT_WORKER`, and
 //! the trust-anchor floor runs ahead of both) — see [`pm_guard`]'s body for the exact reordering this
 //! required (Guard 1's check moved after the stdin payload read, specifically
 //! so this worktree check — which needs the payload — can run first). **This
@@ -213,7 +213,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::commands::hook_stdin::read_stdin_payload_or_deny;
-use crate::commands::misc::{DISABLE_HOOKS_ENV, SUB_AGENT_ENV};
+use crate::commands::misc::{SUB_AGENT_ENV, hooks_disabled};
 use crate::commands::pm_guard_accounts;
 use crate::commands::pm_guard_bash::worktree_remove::live_root_removal::delete_refusal;
 use crate::commands::pm_guard_bash::{
@@ -233,7 +233,9 @@ use crate::commands::pm_guard_deny_by_default::{self, PERSONA_DENY_REASON};
 use crate::commands::pm_guard_deny_log::DenyContext;
 use crate::commands::pm_guard_dispatch;
 use crate::commands::pm_guard_enter_worktree;
-use crate::commands::{pm_guard_fanout, pm_guard_profile, pm_guard_resume_worktree};
+use crate::commands::{
+    pm_guard_fanout, pm_guard_profile, pm_guard_resume_worktree, pm_guard_task_ref,
+};
 // #7172: split out of this file to keep it under the 500-SLOC cap; re-exported
 // so every existing `pm_guard::build_pretooluse_*` path still resolves.
 use crate::commands::pm_guard_architect_envfile::gate_secret_file_read;
@@ -321,16 +323,19 @@ const SOURCE_CODE_EXTENSIONS: &[&str] = &[
 /// and the explicit `TRUSTY_MPM_PM_UNRESTRICTED=1` operator bypass short-circuit
 /// to ALLOW right after the stdin payload is read and the #8878 trust-anchor
 /// floor has run — they lift EVERY other check below, including the absolute
-/// worktree-tmp guard. `TRUSTY_MPM_DISABLE_HOOKS` is also set programmatically,
-/// by `divert_worker::spawn_worker_at` on its `claude -p` worker. Nested MPM sub-agents (`CLAUDE_MPM_SUB_AGENT`) are
+/// worktree-tmp guard. `divert_worker::spawn_worker_at` sets the narrower
+/// `TRUSTY_MPM_DIVERT_WORKER` on its `claude -p` worker, which lifts the same
+/// checks but still carries the project rules (#11536). Nested MPM sub-agents (`CLAUDE_MPM_SUB_AGENT`) are
 /// different: that marker is stamped automatically by a spawn helper, not
 /// operator-decided per call, so it is checked LATER — after the worktree-tmp
 /// guard has already had a chance to fire (issue #3977; PR #3978 round 2) —
 /// and exempts everything else, matching the pre-#3977 behavior. A parsed
 /// payload missing a field degrades to ALLOW rather than wedging the PM. A stdin
 /// payload that is empty, unreadable, still open at the read deadline, or not a
-/// JSON object DENIES (#7975): Claude Code always sends `PreToolUse` one, so its
-/// absence says nothing about whether the call is safe. The decision
+/// JSON object DENIES in the Architect's session (#7975): Claude Code always
+/// sends `PreToolUse` one, so its absence says nothing about whether the call is
+/// safe. #13758: a session stamped as a PM allows it and logs the reason; one
+/// with no stamp, or whose log line cannot be written, denies. The decision
 /// is computed purely from the static tool classification — never a daemon
 /// call — so a down daemon can never hard-block a tool call.
 /// What: returns `Ok(())` (ALLOW, no stdout) for every short-circuit or an
@@ -338,8 +343,9 @@ const SOURCE_CODE_EXTENSIONS: &[&str] = &[
 /// fires a best-effort audit POST to `<url>/hooks` (tight timeout, result
 /// ignored — audit only, never gating) and prints the
 /// `hookSpecificOutput.permissionDecision = "deny"` JSON to stdout, then
-/// returns. An unreadable payload, or one naming no classifiable tool call,
-/// denies and EXITS the process instead of returning — via
+/// returns. An unreadable payload (allowed with a log line in a
+/// PM or agent session, #13758), or one naming no classifiable tool call,
+/// decides and EXITS the process instead of returning — via
 /// `hook_stdin::read_stdin_payload_or_deny` and
 /// `hook_stdin::guarded_tool_name_or_deny`. `url` is used only for the audit
 /// POST.
@@ -350,12 +356,15 @@ const SOURCE_CODE_EXTENSIONS: &[&str] = &[
 /// unit tests.
 pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::Result<()> {
     // #8878 (ruling Q5, D8): stdin is read FIRST, ahead of Guards 2 and 3, so
-    // the hard floor binds both bypasses and an unreadable payload denies
-    // under them too. The floor is the ONLY set of rules they no longer lift;
+    // the hard floor binds both bypasses. Neither bypass changes the answer to
+    // an unreadable payload: #13758 decides it from the launch stamp alone (see
+    // below). The floor is the ONLY set of rules they no longer lift;
     // every other rule below still sits after them.
     // #7975: fail CLOSED. The guard runs on `PreToolUse` only, where Claude Code
     // always sends a JSON object on stdin, so a payload that did not read or
     // parse is a delivery fault, never "nothing to guard".
+    // #13758: a call in a session stamped as a PM runs, once its log line is
+    // written; the Architect's, or one with no stamp, stays closed.
     let payload = read_stdin_payload_or_deny(url).await;
     // #10641: the failure arms judge this payload against the recovery allowlist.
     crate::commands::pm_guard_refusal::record_payload(&payload);
@@ -370,8 +379,8 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // remainder runs here for every call; under a bypass so do the trust
     // anchors, `rm -rf` of a root and secret values, which the guarded path
     // reaches at their own sites below, in their original order.
-    let bypassed =
-        std::env::var_os(DISABLE_HOOKS_ENV).is_some() || pm_guard_floor::pm_unrestricted();
+    // #11536: a divert worker's `TRUSTY_MPM_DIVERT_WORKER` lifts enforcement too.
+    let bypassed = hooks_disabled() || pm_guard_floor::pm_unrestricted();
     let architect = ArchitectGate::ambient(&payload);
     if pm_guard_floor::deny_floors(url, &payload, &hook_cwd, &architect, bypassed).await {
         return Ok(());
@@ -379,10 +388,10 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // Guard 2: universal opt-out for CI / build shells that can't edit
     // settings.json without a restart. Checked ahead of Guard 1 (a
     // reordering from this function's original shape — see the code-critic
-    // round 2 finding on PR #3978). #8878: `TRUSTY_MPM_DISABLE_HOOKS` IS set
-    // programmatically — `divert_worker::spawn_worker_at` stamps it on the
-    // `claude -p` worker it spawns — while `TRUSTY_MPM_PM_UNRESTRICTED` is
-    // not. Both keep lifting every rule below, including the ABSOLUTE
+    // round 2 finding on PR #3978). #8878, #11536: neither is set
+    // programmatically; `divert_worker::spawn_worker_at` stamps the narrower
+    // `TRUSTY_MPM_DIVERT_WORKER` on the `claude -p` worker it spawns, which
+    // lifts the same rules. Both keep lifting every rule below, including the ABSOLUTE
     // worktree-tmp guard: whoever sets either gets exactly that, bar the
     // trust-anchor floor above. That is a narrower claim than "operator-only",
     // though: Claude Code's `settings.json` `env` object can set either var
@@ -401,6 +410,8 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // #7684: an operator escape hatch means hooks off, so the project-rules
     // carrier yields too and the hook prints nothing.
     if bypassed {
+        // #11536: a divert worker still carries the rules; an operator hatch does not.
+        pm_guard_accounts::emit_bypass_carrier(&payload, &hook_cwd);
         return Ok(());
     }
     // #7975 round 2: and a parsed payload that names no classifiable tool call
@@ -454,6 +465,7 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
         // or nesting past the descent budget silently satisfied every one of
         // them. Placing the refusal here rather than inside each rule is what
         // keeps a rule added later from inheriting the same hole.
+        // #10567: `$'…'` stays refused here; a decode must track bash quoting (df-D8r).
         if let Some(reason) = unclassifiable_reason(command) {
             refuse(&refused, &guard_policy::UNCLASSIFIABLE_COMMAND, &reason).await; // #9001
             return Ok(());
@@ -596,6 +608,8 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // #8878 D8: under a bypass `pm_guard_floor` runs this same rule instead.
     // #8939: one gated decision on both paths; the Architect's `tm env` shapes pass.
     // #8625: the deny names its own audit label (`kuzu-store-read`, ruling Q7).
+    // #13183: an operator `[pm_guard.rules]` key may lift its script-body
+    // file-word, unread-body and computed-command arms only.
     if let Some(deny) =
         gate_secret_file_read(&refused, tool_name, tool_input, &hook_cwd, &architect).await
     {
@@ -776,6 +790,11 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
         refuse(&refused, &guard_policy::FABLE_CAP, &reason).await;
         return Ok(());
     }
+    // #12897: GP-057; a warn-mode notice rides this call's one ALLOW object.
+    let Some(exit) = pm_guard_task_ref::gate(&refused, &payload, roster.as_ref(), &architect).await
+    else {
+        return Ok(());
+    };
     if let Some(roster) = roster.as_ref()
         && let Some(grant) = pm_guard_worktree_grant::evaluate_worktree_grant(
             roster, tool_name, tool_input, &hook_cwd,
@@ -798,14 +817,7 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
                     }
                     // #8261: dispatch takes no builder slot; the build command does.
                     // #11390: one `updatedInput` carries the grant and the accounts.
-                    None => emit(pm_guard_worktree_grant::build_worktree_grant_response(
-                        &pm_guard_accounts::compose(
-                            Some(roster),
-                            tool_name,
-                            updated_input,
-                            &hook_cwd,
-                        ),
-                    )),
+                    None => exit.grant(updated_input, &hook_cwd),
                 }
             }
             pm_guard_worktree_grant::WorktreeGrant::Deny(reason) => {
@@ -830,14 +842,7 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
                     }
                     // #8261: dispatch takes no builder slot; the build command does.
                     // #11390: one `updatedInput` carries the grant and the accounts.
-                    None => emit(pm_guard_worktree_grant::build_worktree_grant_response(
-                        &pm_guard_accounts::compose(
-                            Some(roster),
-                            tool_name,
-                            updated_input,
-                            &hook_cwd,
-                        ),
-                    )),
+                    None => exit.grant(updated_input, &hook_cwd),
                 }
             }
         }
@@ -990,12 +995,8 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
         // #11390 appends the project's account names to an ops dispatch.
         if let Some(rewrite) = lease_rewrite {
             emit(rewrite);
-        } else if let Some(input) =
-            pm_guard_accounts::account_rewrite(roster.as_ref(), tool_name, tool_input, &hook_cwd)
-        {
-            emit(pm_guard_worktree_grant::build_worktree_grant_response(
-                &input,
-            ));
+        } else {
+            exit.allow(&hook_cwd);
         }
         return Ok(());
     };

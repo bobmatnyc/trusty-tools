@@ -1,0 +1,1658 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "13d320864616d09fdef923f4016adfd5647ba0f8",
+  "scripts_tree": "b1f1cbfe319c33e4c94f71f5b6aba604386fa46e",
+  "scripts": {
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_feed.py": "aa3f39f6133e455b47f54cd16fbcc3ab194459ee",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "token_watch.py#blob": "a4b4b909eddfa490d0ede52011b7c1a5085ef04f"
+  }
+ },
+ "view": "feed",
+ "cases": [
+  {
+   "name": "main",
+   "files": {
+    "t/-Users-x-proj/s-aa01/subagents/agent-a1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-a2.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+     "count": 1,
+     "mtime": 1764699400
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-done.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"end_turn\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/deep/agent-a3.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699900
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-old.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764674800
+    },
+    "t/-Users-x-proj/s-aa01/subagents/notes.txt": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-x.json": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-b1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699879
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-crlf.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\r\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\r\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-badutf8.jsonl": {
+     "hex": "7b22747970223a22e9227d0a",
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-nullmsg.jsonl": {
+     "repeat": "{\"type\": \"assistant\", \"message\": null}\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-cc03/subagents/agent-big.jsonl": {
+     "repeat": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 600,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/loose.jsonl": "x\n",
+    "t/stray.txt": "x",
+    "t2/-Users-x-other/s-dd04/subagents/agent-d1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699940
+    },
+    "inbox/token-watch-state.json": "{\n \"files\": {\n  \"f1\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699000.0,\n   \"recent\": [\n    [\n     1000,\n     200,\n     30\n    ],\n    [\n     4000,\n     1500,\n     49\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f2\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764690000.0,\n   \"recent\": [\n    [\n     9,\n     9,\n     9\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f3\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-bb02\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     12345,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f4\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-cc03\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [],\n   \"polls\": []\n  },\n  \"f5\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-dd04\",\n   \"agent_id\": \"\",\n   \"last_ts\": null,\n   \"recent\": [\n    [\n     5,\n     5,\n     5\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f6\": {\n   \"kind\": \"sub\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ee05\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     7,\n     7,\n     7\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f7\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ff06\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699400,\n   \"recent\": [\n    [\n     2500.5,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  }\n },\n \"open\": {\n  \"2025-12-02T18|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 40,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 0.1234\n  },\n  \"2025-12-02T17|-Users-x-proj|s-bb02|main|claude-sonnet-y\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 7,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 2\n  },\n  \"2025-11-30T01|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 999,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 9.0\n  }\n },\n \"seen\": []\n}",
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 100, \"units\": 0.5}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 1000, \"units\": 1.25}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-zz99\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 50, \"units\": 0.333}\n{\"hour\": \"2025-11-30T01\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 77777, \"units\": 50.0}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-Users-x-proj\", \"session\": \"s-bb02\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 3, \"units\": 0.004}\nnot json\n\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-cc03\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 2.5, \"units\": 1}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": "{\"sessions\": {\"tm-alpha\": {\"agents_active\": 5, \"agents_parked\": 2, \"out_tokens_1h\": 150, \"out_tokens_24h\": 1150, \"units_24h\": 3.88, \"ctx_k\": 12.3, \"live_state\": \"working\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-beta\": {\"agents_active\": 1, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 2.5, \"units_24h\": 1.0, \"ctx_k\": 0.0, \"live_state\": \"waiting\", \"idle_min\": 4, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-idle\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-gone\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"exited\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-live-only\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"idle\", \"idle_min\": 30, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-blank\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-nostate\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 2, \"measured_at\": \"2025-12-02T18:26:40Z\"}}, \"fleet\": {\"agents_active\": 8, \"agents_parked\": 6, \"out_tokens_1h\": 150, \"out_tokens_24h\": 1202.5, \"units_24h\": 5.21, \"agents_sub\": 9, \"agents_main\": 5, \"agents_total\": 14, \"measured_at\": \"2025-12-02T18:26:40Z\"}}"
+  },
+  {
+   "name": "no-live",
+   "files": {
+    "t/-Users-x-proj/s-aa01/subagents/agent-a1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-a2.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+     "count": 1,
+     "mtime": 1764699400
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-done.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"end_turn\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/deep/agent-a3.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699900
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-old.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764674800
+    },
+    "t/-Users-x-proj/s-aa01/subagents/notes.txt": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-x.json": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-b1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699879
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-crlf.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\r\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\r\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-badutf8.jsonl": {
+     "hex": "7b22747970223a22e9227d0a",
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-nullmsg.jsonl": {
+     "repeat": "{\"type\": \"assistant\", \"message\": null}\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-cc03/subagents/agent-big.jsonl": {
+     "repeat": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 600,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/loose.jsonl": "x\n",
+    "t/stray.txt": "x",
+    "t2/-Users-x-other/s-dd04/subagents/agent-d1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699940
+    },
+    "inbox/token-watch-state.json": "{\n \"files\": {\n  \"f1\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699000.0,\n   \"recent\": [\n    [\n     1000,\n     200,\n     30\n    ],\n    [\n     4000,\n     1500,\n     49\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f2\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764690000.0,\n   \"recent\": [\n    [\n     9,\n     9,\n     9\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f3\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-bb02\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     12345,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f4\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-cc03\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [],\n   \"polls\": []\n  },\n  \"f5\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-dd04\",\n   \"agent_id\": \"\",\n   \"last_ts\": null,\n   \"recent\": [\n    [\n     5,\n     5,\n     5\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f6\": {\n   \"kind\": \"sub\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ee05\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     7,\n     7,\n     7\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f7\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ff06\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699400,\n   \"recent\": [\n    [\n     2500.5,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  }\n },\n \"open\": {\n  \"2025-12-02T18|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 40,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 0.1234\n  },\n  \"2025-12-02T17|-Users-x-proj|s-bb02|main|claude-sonnet-y\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 7,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 2\n  },\n  \"2025-11-30T01|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 999,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 9.0\n  }\n },\n \"seen\": []\n}",
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 100, \"units\": 0.5}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 1000, \"units\": 1.25}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-zz99\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 50, \"units\": 0.333}\n{\"hour\": \"2025-11-30T01\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 77777, \"units\": 50.0}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-Users-x-proj\", \"session\": \"s-bb02\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 3, \"units\": 0.004}\nnot json\n\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-cc03\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 2.5, \"units\": 1}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": null
+   },
+   "expect": "{\"sessions\": {\"tm-alpha\": {\"agents_active\": 5, \"agents_parked\": 2, \"out_tokens_1h\": 150, \"out_tokens_24h\": 1150, \"units_24h\": 3.88, \"ctx_k\": 12.3, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-beta\": {\"agents_active\": 1, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 2.5, \"units_24h\": 1.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-idle\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}}, \"fleet\": {\"agents_active\": 7, \"agents_parked\": 2, \"out_tokens_1h\": 150, \"out_tokens_24h\": 1202.5, \"units_24h\": 5.21, \"agents_sub\": 9, \"agents_main\": 0, \"agents_total\": 9, \"measured_at\": \"2025-12-02T18:26:40Z\"}}"
+  },
+  {
+   "name": "live-empty-list",
+   "files": {
+    "t/-Users-x-proj/s-aa01/subagents/agent-a1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-a2.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+     "count": 1,
+     "mtime": 1764699400
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-done.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"end_turn\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/deep/agent-a3.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699900
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-old.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764674800
+    },
+    "t/-Users-x-proj/s-aa01/subagents/notes.txt": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-x.json": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-b1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699879
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-crlf.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\r\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\r\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-badutf8.jsonl": {
+     "hex": "7b22747970223a22e9227d0a",
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-nullmsg.jsonl": {
+     "repeat": "{\"type\": \"assistant\", \"message\": null}\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-cc03/subagents/agent-big.jsonl": {
+     "repeat": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 600,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/loose.jsonl": "x\n",
+    "t/stray.txt": "x",
+    "t2/-Users-x-other/s-dd04/subagents/agent-d1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699940
+    },
+    "inbox/token-watch-state.json": "{\n \"files\": {\n  \"f1\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699000.0,\n   \"recent\": [\n    [\n     1000,\n     200,\n     30\n    ],\n    [\n     4000,\n     1500,\n     49\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f2\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764690000.0,\n   \"recent\": [\n    [\n     9,\n     9,\n     9\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f3\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-bb02\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     12345,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f4\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-cc03\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [],\n   \"polls\": []\n  },\n  \"f5\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-dd04\",\n   \"agent_id\": \"\",\n   \"last_ts\": null,\n   \"recent\": [\n    [\n     5,\n     5,\n     5\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f6\": {\n   \"kind\": \"sub\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ee05\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     7,\n     7,\n     7\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f7\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ff06\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699400,\n   \"recent\": [\n    [\n     2500.5,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  }\n },\n \"open\": {\n  \"2025-12-02T18|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 40,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 0.1234\n  },\n  \"2025-12-02T17|-Users-x-proj|s-bb02|main|claude-sonnet-y\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 7,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 2\n  },\n  \"2025-11-30T01|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 999,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 9.0\n  }\n },\n \"seen\": []\n}",
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 100, \"units\": 0.5}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 1000, \"units\": 1.25}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-zz99\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 50, \"units\": 0.333}\n{\"hour\": \"2025-11-30T01\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 77777, \"units\": 50.0}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-Users-x-proj\", \"session\": \"s-bb02\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 3, \"units\": 0.004}\nnot json\n\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-cc03\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 2.5, \"units\": 1}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": []
+   },
+   "expect": "{\"sessions\": {\"tm-alpha\": {\"agents_active\": 5, \"agents_parked\": 2, \"out_tokens_1h\": 150, \"out_tokens_24h\": 1150, \"units_24h\": 3.88, \"ctx_k\": 12.3, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-beta\": {\"agents_active\": 1, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 2.5, \"units_24h\": 1.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-idle\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}}, \"fleet\": {\"agents_active\": 7, \"agents_parked\": 2, \"out_tokens_1h\": 150, \"out_tokens_24h\": 1202.5, \"units_24h\": 5.21, \"agents_sub\": 9, \"agents_main\": 0, \"agents_total\": 9, \"measured_at\": \"2025-12-02T18:26:40Z\"}}"
+  },
+  {
+   "name": "empty",
+   "files": {},
+   "call": {
+    "kind": "feed",
+    "names": [],
+    "state": "$ROOT/nope/state.json",
+    "hourly": "$ROOT/nope/h.jsonl",
+    "bases": [
+     "$ROOT/nope"
+    ]
+   },
+   "expect": "{\"sessions\": {}, \"fleet\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0, \"agents_sub\": 0, \"agents_main\": 0, \"agents_total\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}}"
+  },
+  {
+   "name": "empty-live-only",
+   "files": {},
+   "call": {
+    "kind": "feed",
+    "names": [],
+    "state": "$ROOT/nope/state.json",
+    "hourly": "$ROOT/nope/h.jsonl",
+    "bases": [
+     "$ROOT/nope"
+    ],
+    "live": {
+     "tm-x": {
+      "state": "working"
+     }
+    }
+   },
+   "expect": "{\"sessions\": {\"tm-x\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"working\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}}, \"fleet\": {\"agents_active\": 1, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0, \"agents_sub\": 0, \"agents_main\": 1, \"agents_total\": 1, \"measured_at\": \"2025-12-02T18:26:40Z\"}}"
+  },
+  {
+   "name": "live-entry-not-dict",
+   "files": {
+    "t/-Users-x-proj/s-aa01/subagents/agent-a1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-a2.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+     "count": 1,
+     "mtime": 1764699400
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-done.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"end_turn\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/deep/agent-a3.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699900
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-old.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764674800
+    },
+    "t/-Users-x-proj/s-aa01/subagents/notes.txt": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-x.json": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-b1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699879
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-crlf.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\r\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\r\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-badutf8.jsonl": {
+     "hex": "7b22747970223a22e9227d0a",
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-nullmsg.jsonl": {
+     "repeat": "{\"type\": \"assistant\", \"message\": null}\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-cc03/subagents/agent-big.jsonl": {
+     "repeat": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 600,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/loose.jsonl": "x\n",
+    "t/stray.txt": "x",
+    "t2/-Users-x-other/s-dd04/subagents/agent-d1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699940
+    },
+    "inbox/token-watch-state.json": "{\n \"files\": {\n  \"f1\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699000.0,\n   \"recent\": [\n    [\n     1000,\n     200,\n     30\n    ],\n    [\n     4000,\n     1500,\n     49\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f2\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764690000.0,\n   \"recent\": [\n    [\n     9,\n     9,\n     9\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f3\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-bb02\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     12345,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f4\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-cc03\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [],\n   \"polls\": []\n  },\n  \"f5\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-dd04\",\n   \"agent_id\": \"\",\n   \"last_ts\": null,\n   \"recent\": [\n    [\n     5,\n     5,\n     5\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f6\": {\n   \"kind\": \"sub\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ee05\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     7,\n     7,\n     7\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f7\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ff06\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699400,\n   \"recent\": [\n    [\n     2500.5,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  }\n },\n \"open\": {\n  \"2025-12-02T18|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 40,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 0.1234\n  },\n  \"2025-12-02T17|-Users-x-proj|s-bb02|main|claude-sonnet-y\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 7,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 2\n  },\n  \"2025-11-30T01|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 999,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 9.0\n  }\n },\n \"seen\": []\n}",
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 100, \"units\": 0.5}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 1000, \"units\": 1.25}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-zz99\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 50, \"units\": 0.333}\n{\"hour\": \"2025-11-30T01\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 77777, \"units\": 50.0}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-Users-x-proj\", \"session\": \"s-bb02\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 3, \"units\": 0.004}\nnot json\n\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-cc03\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 2.5, \"units\": 1}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": "busy"
+    }
+   },
+   "expect": {
+    "raised": "AttributeError: 'str' object has no attribute 'get'"
+   }
+  },
+  {
+   "name": "live-is-int",
+   "files": {
+    "t/-Users-x-proj/s-aa01/subagents/agent-a1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-a2.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+     "count": 1,
+     "mtime": 1764699400
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-done.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"end_turn\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/deep/agent-a3.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699900
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-old.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764674800
+    },
+    "t/-Users-x-proj/s-aa01/subagents/notes.txt": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-x.json": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-b1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699879
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-crlf.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\r\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\r\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-badutf8.jsonl": {
+     "hex": "7b22747970223a22e9227d0a",
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-nullmsg.jsonl": {
+     "repeat": "{\"type\": \"assistant\", \"message\": null}\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-cc03/subagents/agent-big.jsonl": {
+     "repeat": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 600,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/loose.jsonl": "x\n",
+    "t/stray.txt": "x",
+    "t2/-Users-x-other/s-dd04/subagents/agent-d1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699940
+    },
+    "inbox/token-watch-state.json": "{\n \"files\": {\n  \"f1\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699000.0,\n   \"recent\": [\n    [\n     1000,\n     200,\n     30\n    ],\n    [\n     4000,\n     1500,\n     49\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f2\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764690000.0,\n   \"recent\": [\n    [\n     9,\n     9,\n     9\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f3\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-bb02\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     12345,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f4\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-cc03\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [],\n   \"polls\": []\n  },\n  \"f5\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-dd04\",\n   \"agent_id\": \"\",\n   \"last_ts\": null,\n   \"recent\": [\n    [\n     5,\n     5,\n     5\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f6\": {\n   \"kind\": \"sub\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ee05\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     7,\n     7,\n     7\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f7\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ff06\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699400,\n   \"recent\": [\n    [\n     2500.5,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  }\n },\n \"open\": {\n  \"2025-12-02T18|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 40,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 0.1234\n  },\n  \"2025-12-02T17|-Users-x-proj|s-bb02|main|claude-sonnet-y\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 7,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 2\n  },\n  \"2025-11-30T01|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 999,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 9.0\n  }\n },\n \"seen\": []\n}",
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 100, \"units\": 0.5}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 1000, \"units\": 1.25}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-zz99\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 50, \"units\": 0.333}\n{\"hour\": \"2025-11-30T01\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 77777, \"units\": 50.0}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-Users-x-proj\", \"session\": \"s-bb02\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 3, \"units\": 0.004}\nnot json\n\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-cc03\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 2.5, \"units\": 1}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": 5
+   },
+   "expect": {
+    "raised": "TypeError: 'int' object is not iterable"
+   }
+  },
+  {
+   "name": "live-is-list",
+   "files": {
+    "t/-Users-x-proj/s-aa01/subagents/agent-a1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-a2.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+     "count": 1,
+     "mtime": 1764699400
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-done.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"end_turn\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699970
+    },
+    "t/-Users-x-proj/s-aa01/subagents/deep/agent-a3.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699900
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-old.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764674800
+    },
+    "t/-Users-x-proj/s-aa01/subagents/notes.txt": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-aa01/subagents/agent-x.json": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699990
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-b1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699879
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-crlf.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\r\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\r\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-badutf8.jsonl": {
+     "hex": "7b22747970223a22e9227d0a",
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-bb02/subagents/agent-nullmsg.jsonl": {
+     "repeat": "{\"type\": \"assistant\", \"message\": null}\n",
+     "count": 1,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/s-cc03/subagents/agent-big.jsonl": {
+     "repeat": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 600,
+     "mtime": 1764699995
+    },
+    "t/-Users-x-proj/loose.jsonl": "x\n",
+    "t/stray.txt": "x",
+    "t2/-Users-x-other/s-dd04/subagents/agent-d1.jsonl": {
+     "repeat": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\", \"usage\": {\"output_tokens\": 3}}}\n",
+     "count": 1,
+     "mtime": 1764699940
+    },
+    "inbox/token-watch-state.json": "{\n \"files\": {\n  \"f1\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699000.0,\n   \"recent\": [\n    [\n     1000,\n     200,\n     30\n    ],\n    [\n     4000,\n     1500,\n     49\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f2\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764690000.0,\n   \"recent\": [\n    [\n     9,\n     9,\n     9\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f3\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-bb02\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     12345,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f4\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-cc03\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [],\n   \"polls\": []\n  },\n  \"f5\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-dd04\",\n   \"agent_id\": \"\",\n   \"last_ts\": null,\n   \"recent\": [\n    [\n     5,\n     5,\n     5\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f6\": {\n   \"kind\": \"sub\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ee05\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699500,\n   \"recent\": [\n    [\n     7,\n     7,\n     7\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f7\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-ff06\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1764699400,\n   \"recent\": [\n    [\n     2500.5,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  }\n },\n \"open\": {\n  \"2025-12-02T18|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 40,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 0.1234\n  },\n  \"2025-12-02T17|-Users-x-proj|s-bb02|main|claude-sonnet-y\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 7,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 2\n  },\n  \"2025-11-30T01|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 999,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 9.0\n  }\n },\n \"seen\": []\n}",
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 100, \"units\": 0.5}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 1000, \"units\": 1.25}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-zz99\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 50, \"units\": 0.333}\n{\"hour\": \"2025-11-30T01\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 77777, \"units\": 50.0}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-Users-x-proj\", \"session\": \"s-bb02\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 3, \"units\": 0.004}\nnot json\n\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-cc03\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 2.5, \"units\": 1}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": [
+     "tm-alpha"
+    ]
+   },
+   "expect": {
+    "raised": "AttributeError: 'list' object has no attribute 'get'"
+   }
+  },
+  {
+   "name": "state-not-object",
+   "files": {
+    "inbox/token-watch-state.json": "[1]"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "AttributeError: 'list' object has no attribute 'setdefault'"
+   }
+  },
+  {
+   "name": "state-unparsable",
+   "files": {
+    "inbox/token-watch-state.json": "{nope",
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 4, \"units\": 1.5}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": "{\"sessions\": {\"tm-alpha\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 4, \"out_tokens_24h\": 4, \"units_24h\": 1.5, \"ctx_k\": 0.0, \"live_state\": \"working\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-beta\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"waiting\", \"idle_min\": 4, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-idle\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-gone\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"exited\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-live-only\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"idle\", \"idle_min\": 30, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-blank\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-nostate\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 2, \"measured_at\": \"2025-12-02T18:26:40Z\"}}, \"fleet\": {\"agents_active\": 1, \"agents_parked\": 4, \"out_tokens_1h\": 4, \"out_tokens_24h\": 4, \"units_24h\": 1.5, \"agents_sub\": 0, \"agents_main\": 5, \"agents_total\": 5, \"measured_at\": \"2025-12-02T18:26:40Z\"}}"
+  },
+  {
+   "name": "hourly-line-not-object",
+   "files": {
+    "local/usage/token-hourly.jsonl": "5\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "AttributeError: 'int' object has no attribute 'get'"
+   }
+  },
+  {
+   "name": "hourly-hour-not-text",
+   "files": {
+    "local/usage/token-hourly.jsonl": "{\"hour\": 7, \"session\": \"s\"}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "TypeError: '>=' not supported between instances of 'int' and 'str'"
+   }
+  },
+  {
+   "name": "hourly-no-out-tokens",
+   "files": {
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"session\": \"s-aa01\", \"units\": 1}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "KeyError: 'out_tokens'"
+   }
+  },
+  {
+   "name": "hourly-out-tokens-text",
+   "files": {
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": \"12\", \"units\": 1}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "TypeError: unsupported operand type(s) for +=: 'int' and 'str'"
+   }
+  },
+  {
+   "name": "hourly-no-session",
+   "files": {
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"out_tokens\": 1}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "KeyError: 'session'"
+   }
+  },
+  {
+   "name": "hourly-float-tokens",
+   "files": {
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 2.5, \"units\": 0.125}\n{\"hour\": \"2025-12-02T13\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 1, \"units\": 0.375}\n"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": "{\"sessions\": {\"tm-alpha\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 2.5, \"out_tokens_24h\": 3.5, \"units_24h\": 0.5, \"ctx_k\": 0.0, \"live_state\": \"working\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-beta\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"waiting\", \"idle_min\": 4, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-idle\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-gone\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"exited\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-live-only\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"idle\", \"idle_min\": 30, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-blank\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 0, \"measured_at\": \"2025-12-02T18:26:40Z\"}, \"tm-nostate\": {\"agents_active\": 0, \"agents_parked\": 0, \"out_tokens_1h\": 0, \"out_tokens_24h\": 0, \"units_24h\": 0.0, \"ctx_k\": 0.0, \"live_state\": \"unknown\", \"idle_min\": 2, \"measured_at\": \"2025-12-02T18:26:40Z\"}}, \"fleet\": {\"agents_active\": 1, \"agents_parked\": 4, \"out_tokens_1h\": 2.5, \"out_tokens_24h\": 3.5, \"units_24h\": 0.5, \"agents_sub\": 0, \"agents_main\": 5, \"agents_total\": 5, \"measured_at\": \"2025-12-02T18:26:40Z\"}}"
+  },
+  {
+   "name": "open-missing-key",
+   "files": {
+    "inbox/token-watch-state.json": "{\n \"files\": {},\n \"open\": {\n  \"2025-12-02T18|p|s-aa01|main|m|e\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 1,\n   \"rd\": 10,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 1.0\n  }\n },\n \"seen\": []\n}"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "KeyError: 'cc'"
+   }
+  },
+  {
+   "name": "open-short-key",
+   "files": {
+    "inbox/token-watch-state.json": "{\n \"files\": {},\n \"open\": {\n  \"2025-12-02T18|p|s\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 1,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 1.0\n  }\n },\n \"seen\": []\n}"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "ValueError: not enough values to unpack (expected 6, got 4)"
+   }
+  },
+  {
+   "name": "open-units-text",
+   "files": {
+    "inbox/token-watch-state.json": "{\n \"files\": {},\n \"open\": {\n  \"2025-12-02T18|p|s-aa01|main|m\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 1,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": \"x\"\n  }\n },\n \"seen\": []\n}"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "TypeError: type str doesn't define __round__ method"
+   }
+  },
+  {
+   "name": "files-not-object",
+   "files": {
+    "inbox/token-watch-state.json": "{\n \"files\": [\n  1\n ],\n \"open\": {},\n \"seen\": []\n}"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "AttributeError: 'list' object has no attribute 'values'"
+   }
+  },
+  {
+   "name": "file-no-session",
+   "files": {
+    "inbox/token-watch-state.json": "{\n \"files\": {\n  \"f\": {\n   \"kind\": \"main\",\n   \"recent\": [\n    [\n     1,\n     2,\n     3\n    ]\n   ],\n   \"last_ts\": 5\n  }\n },\n \"open\": {},\n \"seen\": []\n}"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "KeyError: 'session'"
+   }
+  },
+  {
+   "name": "file-recent-row-text",
+   "files": {
+    "inbox/token-watch-state.json": "{\n \"files\": {\n  \"f\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 5,\n   \"recent\": [\n    [\n     1,\n     \"2\",\n     3\n    ]\n   ],\n   \"polls\": []\n  }\n },\n \"open\": {},\n \"seen\": []\n}"
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "TypeError: unsupported operand type(s) for +: 'int' and 'str'"
+   }
+  },
+  {
+   "name": "transcript-message-not-object",
+   "files": {
+    "t/p/s-aa01/subagents/agent-q.jsonl": {
+     "repeat": "{\"type\": \"assistant\", \"message\": \"hi\"}\n",
+     "count": 1,
+     "mtime": 1764699995
+    }
+   },
+   "call": {
+    "kind": "feed",
+    "names": [
+     [
+      "s-aa01",
+      "tm-alpha"
+     ],
+     [
+      "s-bb02",
+      "tm-alpha"
+     ],
+     [
+      "s-cc03",
+      "tm-beta"
+     ],
+     [
+      "s-gg07",
+      "tm-idle"
+     ],
+     [
+      "s-ff06",
+      ""
+     ]
+    ],
+    "state": "$ROOT/inbox/token-watch-state.json",
+    "hourly": "$ROOT/local/usage/token-hourly.jsonl",
+    "bases": [
+     "$ROOT/t",
+     "$ROOT/t2",
+     "$ROOT/t"
+    ],
+    "live": {
+     "tm-alpha": {
+      "state": "working",
+      "idle_min": 0
+     },
+     "tm-beta": {
+      "state": "waiting",
+      "idle_min": 4
+     },
+     "tm-gone": {
+      "state": "exited"
+     },
+     "tm-live-only": {
+      "state": "idle",
+      "idle_min": 30
+     },
+     "tm-blank": null,
+     "tm-nostate": {
+      "idle_min": 2
+     }
+    }
+   },
+   "expect": {
+    "raised": "AttributeError: 'str' object has no attribute 'get'"
+   }
+  }
+ ]
+}

@@ -36,3 +36,40 @@ def source(checkout, freeze, ran, src):
     commit = rev(freeze + "^{commit}")
     return {"repo": REPO, "commit": commit, "scripts_tree": rev(commit + ":scripts"),
             "scripts": {n: rev(f"{commit}:scripts/{n}") for n in sorted(names)}}
+
+
+# #12433: the bundled copy is the source of truth.
+BUNDLED_REPO = "trusty-tools"   # portable label of the trusty-tools checkout
+BUNDLED_DIR = "python/trusty-architect/scripts"
+
+
+def extract_bundled(checkout, commit):
+    """`python/trusty-architect/scripts` at `commit`, written to a temp dir; returns that dir."""
+    dest = tempfile.mkdtemp()
+    with tarfile.open(fileobj=io.BytesIO(_git(checkout, "archive", commit, BUNDLED_DIR))) as tar:
+        tar.extractall(dest, filter="data")
+    return os.path.join(dest, BUNDLED_DIR)
+
+
+def bundled_source(checkout, commit, names):
+    """The golden's `bundled_source` record: label, full commit, the scripts tree id and one blob per name."""
+    rev = lambda spec: _git(checkout, "rev-parse", spec).decode().strip()
+    full = rev(commit + "^{commit}")
+    return {"repo": BUNDLED_REPO, "commit": full, "scripts_tree": rev(f"{full}:{BUNDLED_DIR}"),
+            "scripts": {n: rev(f"{full}:{BUNDLED_DIR}/{n}") for n in sorted(names)}}
+
+
+# #12291: a freeze export with some scripts replaced by their bundled copies (the bundled copy is the truth).
+OVERLAID = ("technical_level.py",)
+
+
+def overlay_bundled(src, tools, commit, names=OVERLAID):
+    """Copy `names` from the bundled scripts at `commit` over the freeze export `src`; returns their `bundled_source`.
+
+    The caller drops `names` from its freeze `source` record, so each script is attributed to the copy that ran.
+    """
+    import shutil
+    bundled = extract_bundled(tools, commit)
+    for n in names:
+        shutil.copyfile(os.path.join(bundled, n), os.path.join(src, n))
+    return bundled_source(tools, commit, names)

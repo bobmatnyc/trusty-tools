@@ -424,6 +424,7 @@ fn params(agents: &TempDir, project: &TempDir, engineer_model: Option<&str>) -> 
         project: project.path().to_path_buf(),
         agents_dir: agents.path().to_path_buf(),
         engineer_model: engineer_model.map(str::to_string),
+        engineer_provider: None,
         deadline_secs: None,
         no_delegate: false,
         pm_model: None,
@@ -834,6 +835,7 @@ async fn missing_agent_config_is_config_error() {
             project: project.path().to_path_buf(),
             agents_dir: empty_agents.path().to_path_buf(),
             engineer_model: None,
+            engineer_provider: None,
             deadline_secs: None,
             no_delegate: false,
             pm_model: None,
@@ -878,6 +880,7 @@ async fn missing_disk_pm_config_falls_back_to_embedded_pm() {
             project: project.path().to_path_buf(),
             agents_dir: empty_agents.path().to_path_buf(),
             engineer_model: None,
+            engineer_provider: None,
             deadline_secs: None,
             no_delegate: false,
             pm_model: None,
@@ -1317,6 +1320,7 @@ fn assemble_report_maps_turn_cap_exceeded_with_deliverable_to_partial() {
         project: PathBuf::from("/tmp/does-not-matter"),
         agents_dir: PathBuf::from("/tmp/does-not-matter-agents"),
         engineer_model: None,
+        engineer_provider: None,
         deadline_secs: None,
         no_delegate: false,
         pm_model: None,
@@ -1394,6 +1398,7 @@ fn assemble_report_maps_retry_exhausted_with_deliverable_to_partial() {
         project: PathBuf::from("/tmp/does-not-matter"),
         agents_dir: PathBuf::from("/tmp/does-not-matter-agents"),
         engineer_model: None,
+        engineer_provider: None,
         deadline_secs: None,
         no_delegate: false,
         pm_model: None,
@@ -1475,6 +1480,7 @@ fn assemble_report_keeps_turn_cap_exceeded_with_no_deliverable_as_run_failure() 
         project: PathBuf::from("/tmp/does-not-matter"),
         agents_dir: PathBuf::from("/tmp/does-not-matter-agents"),
         engineer_model: None,
+        engineer_provider: None,
         deadline_secs: None,
         no_delegate: false,
         pm_model: None,
@@ -1540,6 +1546,7 @@ fn assemble_report_maps_completed_engineer_with_deliverable_to_success() {
         project: PathBuf::from("/tmp/does-not-matter"),
         agents_dir: PathBuf::from("/tmp/does-not-matter-agents"),
         engineer_model: None,
+        engineer_provider: None,
         deadline_secs: None,
         no_delegate: false,
         pm_model: None,
@@ -1607,6 +1614,7 @@ fn assemble_report_maps_completed_engineer_without_deliverable_to_no_changes() {
         project: PathBuf::from("/tmp/does-not-matter"),
         agents_dir: PathBuf::from("/tmp/does-not-matter-agents"),
         engineer_model: None,
+        engineer_provider: None,
         deadline_secs: None,
         no_delegate: false,
         pm_model: None,
@@ -2459,6 +2467,7 @@ async fn use_skill_absent_from_engineer_when_no_skills() {
         project: project.path().to_path_buf(),
         skill_resolver: None,
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
 
     let registry = factory
@@ -2489,17 +2498,25 @@ async fn engineer_registry_reads_embedded_agent_skill_pointers() {
         project: project.path().to_path_buf(),
         skill_resolver: None,
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
     let registry = factory.build(&agent, &RunContext::default()).await;
+    // #12707: other roster agents point at more skills; check the ones
+    // rust-engineer's chain carries (the 5 BASE pointers).
+    let mut checked = 0;
     for (relative, content) in crate::agents::skill_refs::tests::test_refs().iter() {
         let pointer = user_skill_refs_dir().join(relative).display().to_string();
-        assert!(agent.system_prompt.content.contains(&pointer), "{pointer}");
+        if !agent.system_prompt.content.contains(&pointer) {
+            continue;
+        }
+        checked += 1;
         let out = registry
             .dispatch("read_file", serde_json::json!({ "path": pointer }))
             .await;
         assert!(!out.is_error(), "{pointer}: {}", out.content());
         assert_eq!(out.content(), content);
     }
+    assert!(checked >= 5, "rust-engineer carries the BASE pointers");
 }
 
 // ── #8030 / #8128: top-level model + turn-cap overrides ─────────────────────
@@ -2627,5 +2644,39 @@ async fn max_turns_override_raises_the_pm_turn_cap() {
         defaulted.models_seen().len(),
         8,
         "an absent override must leave AgentLoopConfig::default()'s cap of 8"
+    );
+}
+
+/// #12707 (T6): a delegate's `bash` default follows a run deadline above
+/// 120 s, and never drops below 120 s.
+///
+/// Why: a fixed 120 s default killed a long gate the run deadline allowed.
+/// What: the computed default (60 s under the deadline, floor 120 s), then the
+/// `bash` tool the factory registers from an explicit `deadline_secs`, read
+/// off its advertised schema.
+/// Test: this test.
+#[tokio::test]
+async fn delegate_bash_timeout_follows_a_long_deadline() {
+    use std::time::Duration;
+    assert_eq!(super::delegate_bash_timeout(60), Duration::from_secs(120));
+    assert_eq!(super::delegate_bash_timeout(180), Duration::from_secs(120));
+    assert_eq!(
+        super::delegate_bash_timeout(1800),
+        Duration::from_secs(1740)
+    );
+
+    let agents = agents_dir("openai/gpt-4o-mini");
+    let project = tempfile::tempdir().expect("project tempdir");
+    let p = RunTaskParams {
+        deadline_secs: Some(1800),
+        ..params(&agents, &project, None)
+    };
+    let registry = super::project_tool_factory(&p, &None)
+        .build(&AgentConfig::default(), &RunContext::default())
+        .await;
+    let schema = registry.schema_for("bash").expect("bash registered");
+    assert!(
+        schema.to_string().contains("default of 1740 s"),
+        "registered bash must default to 1740 s: {schema}"
     );
 }

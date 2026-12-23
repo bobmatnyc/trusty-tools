@@ -316,6 +316,9 @@ impl CodeIndexer {
         // never hold a wired corpus. If it ever does, the ungated BULK reindex
         // path (auto-fired by boot reconcile) would write durably to a corpus
         // this module has declared unsafe — silently, with CI green.
+        // #13721: the invariant keeps that path off DURABLE storage only; a
+        // bulk commit still fills the in-memory chunk map. The watcher's rescan
+        // reconcile is therefore refused here too (op `rescan-reconcile`).
         debug_assert!(
             self.corpus.is_none(),
             "index '{}': INVARIANT VIOLATED — corpus_open_failed is set while a \

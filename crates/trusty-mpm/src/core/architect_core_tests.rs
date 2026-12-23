@@ -101,6 +101,35 @@ fn both_surfaces_carry_the_simplicity_principle_10929() {
     }
 }
 
+/// Why: #13060 makes "Mechanical work runs through code" a core principle on
+/// both surfaces, beside simplicity.
+/// What: `core.md` and `BASE-AGENT.md` each carry the rule once, and the
+/// Architect core names it as its 32nd member.
+/// Test: this test.
+#[test]
+fn both_surfaces_carry_the_mechanical_work_principle_13060() {
+    const RULE: &str = "**Mechanical work runs through code.** Anything repeatable or \
+        checkable (sends, stamps, counts, scans, ledger writes, routine checks) is done by \
+        a script or tool. The model supplies judgment and wording only. A step done by \
+        hand twice becomes code.";
+    let core = flat("architect/core.md");
+    let roster = crate::core::content_source::test_support::repo_roster();
+    let base = collapse_whitespace(roster.require("BASE-AGENT.md").expect("BASE-AGENT.md"));
+    for (surface, text) in [("architect/core.md", &core), ("BASE-AGENT.md", &base)] {
+        assert_eq!(
+            text.matches(RULE).count(),
+            1,
+            "{surface} must carry the #13060 rule"
+        );
+    }
+    assert_eq!(ARCHITECT_CORE.len(), 32);
+    assert!(
+        ARCHITECT_CORE
+            .iter()
+            .any(|m| m.name == "mechanical work runs through code")
+    );
+}
+
 /// Why: #11117 — the owner removed the owner-ordered-edit guard, so the
 /// Architect may edit its own `AGENTS.md`; the override guards stay.
 /// What: `core.md` carries no #10911 or older restriction sentence, and still

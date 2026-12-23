@@ -23,7 +23,8 @@
     "status-brief-ok.json",
     "update-questions-ok.json",
     "update-questions.json",
-    "validate.json"
+    "validate.json",
+    "validate-untitled.json"
   ],
   "files": {
     "schemas/dashboard/accounts.schema.json": "{\n  \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n  \"$id\": \"dashboard/accounts.schema.json\",\n  \"title\": \"account usage meter\",\n  \"type\": \"object\",\n  \"$defs\": {\n    \"iso\": {\"type\": \"string\", \"pattern\": \"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{3})?Z$\"}\n  },\n  \"required\": [\"account\", \"pctwk\", \"ts\", \"source\"],\n  \"additionalProperties\": false,\n  \"properties\": {\n    \"account\": {\"type\": \"string\", \"minLength\": 1},\n    \"pct5h\": {\"type\": [\"integer\", \"null\"], \"minimum\": 0, \"maximum\": 100},\n    \"pctwk\": {\"type\": \"integer\", \"minimum\": 0, \"maximum\": 100},\n    \"reset5h\": {\"type\": [\"string\", \"null\"]},\n    \"resetwk\": {\"type\": [\"string\", \"null\"]},\n    \"ts\": {\"$ref\": \"#/$defs/iso\"},\n    \"source\": {\"enum\": [\"statusline-cache\", \"manual\"]}\n  }\n}\n",

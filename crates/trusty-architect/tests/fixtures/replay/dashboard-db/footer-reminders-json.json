@@ -45,7 +45,7 @@
     "local/owner-queue/questions/Q0a.json",
     "local/owner-queue/questions/Q0b.json"
   ],
-  "stdout": "{\n  \"footer\": \"Dashboard: [local](http://127.0.0.1:7890/) — 3 decisions, 1 blockers · questions: 1\",\n  \"tally\": {\n    \"open\": 7,\n    \"questions\": 4,\n    \"actions\": 1,\n    \"tasks\": 2,\n    \"answered_unrelayed\": 1,\n    \"parked\": 0,\n    \"decisions\": 3,\n    \"blockers\": 1,\n    \"interactive\": 1,\n    \"running\": 0,\n    \"answers_waiting\": 1\n  },\n  \"reminders\": \"Reminders (ack): sam-T01#1 check the sample notes · sam-T02#1 two-a · sam-T02#2 two-b · sam-T02#3 two-c · sam-T01#2 a long sample note that runs well past the sixty character f\"\n}\n",
+  "stdout": "{\n  \"footer\": \"Dashboard: [local](http://127.0.0.1:7890/) — 3 decisions, 1 blockers · questions: 1\",\n  \"tally\": {\n    \"open\": 7,\n    \"questions\": 4,\n    \"actions\": 1,\n    \"tasks\": 2,\n    \"answered_unrelayed\": 1,\n    \"parked\": 0,\n    \"decisions\": 3,\n    \"blockers\": 1,\n    \"interactive\": 1,\n    \"running\": 0,\n    \"answers_waiting\": 1\n  },\n  \"reminders\": \"Reminders (ack): sam-T01#1 check the sample notes · sam-T02#1 two-a · sam-T02#2 two-b · sam-T02#3 two-c · sam-T01#2 a long sample note that runs well past the sixty character footer cut-off point\"\n}\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

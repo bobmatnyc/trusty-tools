@@ -569,11 +569,15 @@ mod alias_canon_tests;
 // #9746: `text` and `content` name one body field on the write tools.
 mod content_alias_tests;
 mod embed_audit_tests;
+// #13235: every drawer removal leaves an audit record naming its caller.
+mod forget_audit_tests;
 mod kg_retract_tests;
 // #6424: the console's Last Used column, end to end through the dispatcher.
 mod last_used_tests;
 // #9340: memory_list reports each drawer's Tier C `fact_key`.
 mod list_fact_key_tests;
+// #13432: memory_list's opt-in `hide_retired` argument.
+mod list_hide_retired_tests;
 // #8733: the maintenance tools refuse without the maintenance lease.
 mod lease_refusal_tests;
 // #6318: the no-palace palace index, and the read/write split that bounds it.
@@ -586,6 +590,8 @@ mod recall_access_tests;
 mod palace_gate_tests;
 // #11255: the single-palace recall's bounded, off-worker palace open.
 mod recall_open_tests;
+// #9389: the write-only `prompts` room, on every read and write surface.
+mod prompts_room_tests;
 // Owner ruling 2026-09-14: creator-tag hiding and the `min_score` floor.
 mod recall_projection_tests;
 // #9144: `memory_remember`'s optional drawer `type`.

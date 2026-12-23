@@ -107,7 +107,8 @@ pub(crate) fn owner_answer_step(
 }
 
 /// Python's `text[:77] + "..." if len(text) > 80 else text`, after `clean`.
-fn short(text: &str) -> String {
+// #11881: the owner_kinds displays shorten the same way.
+pub(crate) fn short(text: &str) -> String {
     let text = clean(text);
     if text.chars().count() > 80 {
         format!("{}...", text.chars().take(77).collect::<String>())

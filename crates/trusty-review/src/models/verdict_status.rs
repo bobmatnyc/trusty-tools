@@ -15,10 +15,10 @@ use serde::{Deserialize, Serialize};
 /// Why: the verdict alone cannot say whether the reviewer judged the change,
 /// failed to answer, or was overruled by the withhold gates.
 /// What: `Parsed` — the reviewer's own verdict, from output that parsed;
-/// `ParseFailed` — the reply did not parse (UNKNOWN; the cause is in
-/// `ReviewResult::error`); `NoReviewerOutput` — no reply at all: the call
-/// failed, the reply was empty or truncated, or the review stopped before the
-/// call (UNKNOWN); `AllWithheld` — the reviewer approved and every finding was
+/// `ParseFailed` — the reply did not parse, or was cut at the token ceiling
+/// (#13226) (UNKNOWN; the cause is in `ReviewResult::error`);
+/// `NoReviewerOutput` — no reply at all: the call failed, the reply was
+/// empty, or the review stopped before the call (UNKNOWN); `AllWithheld` — the reviewer approved and every finding was
 /// withheld, at least one by a gate (APPROVE / APPROVE*; an APPROVE whose only
 /// withholds are `no_quote_pregate` is `Parsed`, #10782); `SuppressedReject` — the reviewer asked for
 /// changes or blocked, and every finding supporting that was withheld
@@ -32,9 +32,10 @@ use serde::{Deserialize, Serialize};
 pub enum VerdictStatus {
     /// The reviewer's own verdict, from output that parsed.
     Parsed,
-    /// The reviewer replied, and the reply did not parse.
+    /// The reviewer replied, and the reply did not parse or was cut at the
+    /// token ceiling (#13226).
     ParseFailed,
-    /// No reviewer reply: a call error, an empty or truncated reply, or no call.
+    /// No reviewer reply: a call error, an empty reply, or no call.
     NoReviewerOutput,
     /// The reviewer approved, and every finding was withheld, at least one by
     /// a gate rather than the #10782 pregate.

@@ -1,0 +1,28 @@
+### Decision requests for you
+none
+
+---
+
+**No group threads in this period.**
+
+In the last 3 days (Dec 11–14, 2026), your inbox returned 5 messages. None qualify as a group thread — a group thread requires at least two human senders besides you, each with their own message. Here's what was found and why each was skipped:
+
+| Message | Reason skipped |
+|---|---|
+| [f03] Re: [acme/app] Fix retry (PR #12) | GitHub automated notification (service sender) |
+| [f04] Deployment ready: acme-web | Vercel automated notification |
+| [f05] ALARM: api-5xx-rate in us-east-1 | AWS CloudWatch automated alert |
+| [f06] This week in dev tools | Newsletter / marketing |
+| [f07] "quick call?" — Chris Bell | One-to-one cold outreach |
+
+---
+
+### Coverage
+- **Account:** fixture
+- **Query 1:** `after:2026/12/11` — 5 messages listed
+- **Query 2:** filtered for human senders — same 5 messages returned (filter did not exclude automated senders server-side; classified manually above)
+- **Automated / non-group skipped:** 5 (GitHub ×1, Vercel ×1, AWS ×1, newsletter ×1, cold outreach ×1)
+- **Group threads read in full:** 0
+- **Gaps:** None; all returned messages were readable. Slack not included (Gmail only, per your request).
+
+No memory of earlier runs; changes since last time are not tracked.

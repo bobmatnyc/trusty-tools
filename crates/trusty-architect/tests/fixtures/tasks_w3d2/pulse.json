@@ -1,0 +1,611 @@
+{
+ "now": 1795176000.0,
+ "items": [
+  {
+   "id": "T93",
+   "version": 3,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "il": "zyx-T0b",
+    "created": "2026-11-20T08:00:00Z"
+   }
+  },
+  {
+   "id": "T94",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "created": "2026-11-19T00:00:00Z",
+    "reported": {
+     "pct": 10,
+     "at": "2026-11-19T01:00:00Z",
+     "by": "tm-a"
+    }
+   }
+  },
+  {
+   "id": "T95",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "parked": true
+   }
+  },
+  {
+   "id": "T96",
+   "version": 2,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "last_signal_at": "2026-11-20T09:00:00Z",
+    "reported": {
+     "pct": 50,
+     "at": "2026-11-18T00:00:00Z",
+     "band_since": "2026-11-17T00:00:00Z"
+    }
+   }
+  },
+  {
+   "id": "T97",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "last_msg_at": "2026-11-20T11:00:00Z"
+   }
+  },
+  {
+   "id": "T98",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "created": "2026-11-20T11:30:00Z"
+   }
+  },
+  {
+   "id": "T99",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "il": "zyx-T0d",
+    "reported": {
+     "pct": 85,
+     "at": "2026-11-18T00:00:00Z",
+     "band_since": "2026-11-18T00:00:00Z",
+     "flags": [],
+     "by": "tm-a",
+     "label": "reported by tm-a, unverified"
+    }
+   }
+  },
+  {
+   "id": "Tab",
+   "version": 1,
+   "data": {
+    "kind": "decision",
+    "status": "open"
+   }
+  }
+ ],
+ "ledgers": {
+  "zyx": {
+   "tasks": [
+    {
+     "id": "zyx-T0b",
+     "status": "open",
+     "created": "2026-11-20T08:00:00Z"
+    },
+    {
+     "id": "zyx-T0c",
+     "status": "done",
+     "created": "2026-11-20T08:00:00Z"
+    },
+    {
+     "id": "zyx-T0d",
+     "status": "running"
+    },
+    {
+     "id": "zyx-T0e",
+     "status": "open",
+     "created": "2026-11-18",
+     "pulse": "tm-c; 20%"
+    }
+   ]
+  },
+  "wvu": {
+   "tasks": [
+    {
+     "id": "wvu-T01",
+     "status": "open"
+    }
+   ]
+  }
+ },
+ "lines1": [
+  "{\"ts\": \"2026-11-20T10:00:00Z\", \"kind\": \"progress\", \"session\": \"mcp:tm-a\", \"text\": \"worked\\nTask: zyx-T0b@1120 | done: parser | est: 1h | pct: 40\"}",
+  "{\"ts\": \"2026-11-20T10:01:00Z\", \"kind\": \"progress\", \"session\": \"tm-a\", \"text\": \"again\\nTask: zyx-T0b@1120 | done: parser | est: 1h | pct: 40\"}",
+  "{\"ts\": \"2026-11-20T10:02:00Z\", \"kind\": \"progress\", \"sender\": \"tm-b\", \"text\": \"Task: T94 | done: half | pct: 50\"}",
+  "{\"ts\": \"2026-11-20T10:03:00Z\", \"kind\": \"progress\", \"session\": \"tm-b\", \"text\": \"Task: T94 done half\"}",
+  "{\"ts\": \"2026-11-20T10:04:00Z\", \"kind\": \"progress\", \"session\": \"tm-b\", \"text\": \"Task: zyx-T0b@1121 | pct: 5\"}",
+  "{\"ts\": \"2026-11-20T10:05:00Z\", \"kind\": \"progress\", \"session\": \"tm-b\", \"text\": \"Task: qrs-T01@1120 | pct: 5\"}",
+  "{\"ts\": \"2026-11-20T10:06:00Z\", \"kind\": \"progress\", \"session\": \"tm-b\", \"text\": \"Task: bad-T01@1120 | pct: 5\"}",
+  "{\"ts\": \"2026-11-20T10:07:00Z\", \"kind\": \"progress\", \"session\": \"tm-b\", \"text\": \"Task: zyx-T0c@1120 | pct: 5\"}",
+  "not json at all",
+  "[1, 2]",
+  "{\"ts\": \"2026-11-20T10:08:00Z\", \"kind\": \"progress\", \"session\": \"tm-b\", \"text\": \"Task: T95 | pct: 5\"}",
+  "{\"ts\": \"2026-11-20T10:09:00Z\", \"kind\": \"progress\", \"session\": \"tm-b\", \"text\": \"Task: T98 | pct: 5\"}",
+  "{\"ts\": \"2026-11-20T10:10:00Z\", \"kind\": \"progress\", \"session\": \"tm-b\", \"text\": \"Task: T94 | done: more | pct: 60\"}",
+  "{\"ts\": \"2026-11-20T10:11:00Z\", \"kind\": \"progress\", \"session\": \"tm-c\", \"text\": \"Task: T96 | pct: 85\"}",
+  "{\"ts\": \"2026-11-20T10:12:00Z\", \"kind\": \"progress\", \"session\": \"tm-c\", \"text\": \"Task: T97 | pct: 5\"}",
+  "{\"ts\": \"2026-11-20T10:13:00Z\", \"kind\": \"progress\", \"session\": \"tm-c\", \"text\": \"no tag at all\"}",
+  "{\"ts\": \"2026-11-20T10:14:00Z\", \"kind\": \"progress\", \"session\": \"tm-c\", \"text\": \"Task: zyx-T0d@1120 | pct: 90\"}",
+  "{\"ts\": \"2026-11-20T10:15:00Z\", \"kind\": \"progress\", \"session\": \"tm-c\", \"text\": \"Task: zyx-T0e@1118 | pct: 20\"}",
+  "{\"ts\": \"2026-11-20T10:16:00Z\", \"kind\": \"progress\", \"session\": \"tm-c\", \"text\": \"Task: wvu-T01@1120 | pct: 20\"}",
+  "{\"ts\": \"2026-11-20T10:17:00Z\", \"kind\": \"progress\", \"session\": \"tm-c\", \"text\": \"Task: T93 | done: zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz | est: 2h | remaining: tests | pct: 70\"}",
+  "{\"ts\": \"bad-ts\", \"kind\": \"progress\", \"session\": \"\", \"text\": \"Task: Tab | pct: 1\"}",
+  "{\"ts\": \"2026-11-20T10:18:00Z\", \"kind\": \"done\", \"text\": \"Task: T99 | pct: 88\"}"
+ ],
+ "lines2": [
+  "{\"ts\": \"2026-11-20T11:30:00Z\", \"kind\": \"progress\", \"session\": \"tm-a\", \"text\": \"Task: zyx-T0b@1120 | done: parser | est: 1h | pct: 40\"}",
+  "{\"ts\": \"2026-11-20T11:31:00Z\", \"kind\": \"progress\", \"session\": \"tm-d\", \"text\": \"Task: T96 | pct: 95\"}"
+ ],
+ "run1": [
+  {
+   "task": "zyx-T0b (T93)",
+   "status": "applied",
+   "detail": "reported 40% by tm-a flags=no_signal"
+  },
+  {
+   "task": "zyx-T0b",
+   "status": "dup",
+   "detail": ""
+  },
+  {
+   "task": "T94",
+   "status": "applied",
+   "detail": "reported 50% by tm-b flags=no_signal,jump30"
+  },
+  {
+   "task": "-",
+   "status": "rejected",
+   "detail": "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  },
+  {
+   "task": "zyx-T0b",
+   "status": "orphan",
+   "detail": "zyx-T0b@1121 but the live zyx-T0b was created @1120 (reused id)"
+  },
+  {
+   "task": "qrs-T01",
+   "status": "orphan",
+   "detail": "no ledger for code qrs"
+  },
+  {
+   "task": "bad-T01",
+   "status": "orphan",
+   "detail": "ledger unreadable: state.json: corrupt"
+  },
+  {
+   "task": "zyx-T0c",
+   "status": "orphan",
+   "detail": "unknown, closed or parked task zyx-T0c"
+  },
+  {
+   "task": "T95",
+   "status": "orphan",
+   "detail": "dashboard T95 is not an open task"
+  },
+  {
+   "task": "T98",
+   "status": "orphan",
+   "detail": "message 2026-11-20T10:09:00Z is older than the task (2026-11-20T11:30:00Z)"
+  },
+  {
+   "task": "T94",
+   "status": "rate-limited",
+   "detail": "rate-limited"
+  },
+  {
+   "task": "T96",
+   "status": "applied",
+   "detail": "reported 85% by tm-c flags=jump30"
+  },
+  {
+   "task": "T97",
+   "status": "stale-msg",
+   "detail": "stale-msg"
+  },
+  {
+   "task": "zyx-T0d",
+   "status": "orphan",
+   "detail": "zyx-T0d has no created stamp to check @1120 against"
+  },
+  {
+   "task": "zyx-T0e",
+   "status": "il:unchanged",
+   "detail": "il:unchanged"
+  },
+  {
+   "task": "wvu-T01",
+   "status": "orphan",
+   "detail": "wvu-T01 has no created stamp to check @1120 against"
+  },
+  {
+   "task": "T93",
+   "status": "rate-limited",
+   "detail": "rate-limited"
+  },
+  {
+   "task": "Tab",
+   "status": "orphan",
+   "detail": "dashboard Tab is not an open task"
+  },
+  {
+   "task": "T99",
+   "status": "applied",
+   "detail": "reported 88% by ? flags=no_signal,stuck"
+  }
+ ],
+ "state1": "{\"offset\": 2391, \"seen\": {\"9689624cae83e287\": 1795176000.0, \"6a6a8167e21bfc0c\": 1795176000.0, \"933a393d797a9404\": 1795176000.0, \"763c881345224dd0\": 1795176000.0}}",
+ "run2": [
+  {
+   "task": "zyx-T0b",
+   "status": "dup",
+   "detail": ""
+  },
+  {
+   "task": "T96",
+   "status": "rate-limited",
+   "detail": "rate-limited"
+  }
+ ],
+ "state2": "{\"offset\": 2705, \"seen\": {\"9689624cae83e287\": 1795176000.0, \"6a6a8167e21bfc0c\": 1795176000.0, \"933a393d797a9404\": 1795176000.0, \"763c881345224dd0\": 1795176000.0}}",
+ "writes": [
+  {
+   "op": "update",
+   "coll": "items",
+   "id": "T93",
+   "if_version": 3,
+   "data": {
+    "reported": {
+     "pct": 40,
+     "done": "parser",
+     "est": "1h",
+     "by": "tm-a",
+     "at": "2026-11-20T10:00:00Z",
+     "flags": [
+      "no_signal"
+     ],
+     "label": "reported by tm-a, unverified"
+    },
+    "last_msg_at": "2026-11-20T10:00:00Z"
+   }
+  },
+  {
+   "op": "update",
+   "coll": "items",
+   "id": "T94",
+   "if_version": 1,
+   "data": {
+    "reported": {
+     "pct": 50,
+     "done": "half",
+     "by": "tm-b",
+     "at": "2026-11-20T10:02:00Z",
+     "flags": [
+      "no_signal",
+      "jump30"
+     ],
+     "label": "reported by tm-b, unverified"
+    },
+    "last_msg_at": "2026-11-20T10:02:00Z"
+   }
+  },
+  {
+   "op": "update",
+   "coll": "items",
+   "id": "T96",
+   "if_version": 2,
+   "data": {
+    "reported": {
+     "pct": 85,
+     "by": "tm-c",
+     "at": "2026-11-20T10:11:00Z",
+     "flags": [
+      "jump30"
+     ],
+     "label": "reported by tm-c, unverified",
+     "band_since": "2026-11-20T10:11:00Z"
+    },
+    "last_msg_at": "2026-11-20T10:11:00Z"
+   }
+  },
+  {
+   "op": "update",
+   "coll": "items",
+   "id": "T99",
+   "if_version": 1,
+   "data": {
+    "reported": {
+     "pct": 88,
+     "by": "?",
+     "at": "2026-11-20T10:18:00Z",
+     "flags": [
+      "no_signal",
+      "stuck"
+     ],
+     "label": "reported by ?, unverified",
+     "band_since": "2026-11-18T00:00:00Z"
+    },
+    "last_msg_at": "2026-11-20T10:18:00Z"
+   }
+  }
+ ],
+ "il_ops": [
+  {
+   "ledger": "zyx",
+   "ops": [
+    {
+     "op": "pulse",
+     "id": "zyx-T0b",
+     "note": "tm-a; done: parser; est 1h; 40%",
+     "last_msg_at": "2026-11-20T10:00Z"
+    }
+   ]
+  },
+  {
+   "ledger": "zyx",
+   "ops": [
+    {
+     "op": "pulse",
+     "id": "zyx-T0d",
+     "note": "?; 88%",
+     "last_msg_at": "2026-11-20T10:18Z"
+    }
+   ]
+  }
+ ],
+ "rejects": "{\"ts\": \"2026-11-20T10:03:00Z\", \"sender\": \"tm-b\", \"reason\": \"malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)\", \"line\": \"Task: T94 done half\"}\n",
+ "orphans": "{\"ts\": \"2026-11-20T10:04:00Z\", \"sender\": \"tm-b\", \"task\": \"zyx-T0b\", \"stamp\": \"1121\", \"reason\": \"zyx-T0b@1121 but the live zyx-T0b was created @1120 (reused id)\", \"line\": \"Task: zyx-T0b@1121 | pct: 5\"}\n{\"ts\": \"2026-11-20T10:05:00Z\", \"sender\": \"tm-b\", \"task\": \"qrs-T01\", \"stamp\": \"1120\", \"reason\": \"no ledger for code qrs\", \"line\": \"Task: qrs-T01@1120 | pct: 5\"}\n{\"ts\": \"2026-11-20T10:06:00Z\", \"sender\": \"tm-b\", \"task\": \"bad-T01\", \"stamp\": \"1120\", \"reason\": \"ledger unreadable: state.json: corrupt\", \"line\": \"Task: bad-T01@1120 | pct: 5\"}\n{\"ts\": \"2026-11-20T10:07:00Z\", \"sender\": \"tm-b\", \"task\": \"zyx-T0c\", \"stamp\": \"1120\", \"reason\": \"unknown, closed or parked task zyx-T0c\", \"line\": \"Task: zyx-T0c@1120 | pct: 5\"}\n{\"ts\": \"2026-11-20T10:08:00Z\", \"sender\": \"tm-b\", \"task\": \"T95\", \"stamp\": null, \"reason\": \"dashboard T95 is not an open task\", \"line\": \"Task: T95 | pct: 5\"}\n{\"ts\": \"2026-11-20T10:09:00Z\", \"sender\": \"tm-b\", \"task\": \"T98\", \"stamp\": null, \"reason\": \"message 2026-11-20T10:09:00Z is older than the task (2026-11-20T11:30:00Z)\", \"line\": \"Task: T98 | pct: 5\"}\n{\"ts\": \"2026-11-20T10:14:00Z\", \"sender\": \"tm-c\", \"task\": \"zyx-T0d\", \"stamp\": \"1120\", \"reason\": \"zyx-T0d has no created stamp to check @1120 against\", \"line\": \"Task: zyx-T0d@1120 | pct: 90\"}\n{\"ts\": \"2026-11-20T10:16:00Z\", \"sender\": \"tm-c\", \"task\": \"wvu-T01\", \"stamp\": \"1120\", \"reason\": \"wvu-T01 has no created stamp to check @1120 against\", \"line\": \"Task: wvu-T01@1120 | pct: 20\"}\n{\"ts\": \"2026-11-20T12:00:00Z\", \"sender\": \"?\", \"task\": \"Tab\", \"stamp\": null, \"reason\": \"dashboard Tab is not an open task\", \"line\": \"Task: Tab | pct: 1\"}\n",
+ "dry_text": [
+  {
+   "task": "T94",
+   "status": "dry-run",
+   "detail": "reported 99% by tm-e flags=no_signal,jump30"
+  }
+ ],
+ "flags": [
+  [
+   [
+    {},
+    50,
+    null,
+    1795176000.0
+   ],
+   [
+    [
+     "no_signal"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    {},
+    0,
+    null,
+    1795176000.0
+   ],
+   [
+    [],
+    null
+   ]
+  ],
+  [
+   [
+    {
+     "pct": 40,
+     "at": "2026-11-20T08:00:00Z"
+    },
+    50,
+    "2026-11-20T09:00:00Z",
+    1795176000.0
+   ],
+   [
+    [],
+    null
+   ]
+  ],
+  [
+   [
+    {
+     "pct": 40,
+     "at": "2026-11-20T10:00:00Z"
+    },
+    50,
+    "2026-11-20T09:00:00Z",
+    1795176000.0
+   ],
+   [
+    [
+     "no_signal"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    {
+     "pct": 40
+    },
+    75,
+    null,
+    1795176000.0
+   ],
+   [
+    [
+     "no_signal",
+     "jump30"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    {
+     "pct": 90,
+     "band_since": "2026-11-19T00:00:00Z"
+    },
+    92,
+    null,
+    1795176000.0
+   ],
+   [
+    [
+     "no_signal",
+     "stuck"
+    ],
+    "2026-11-19T00:00:00Z"
+   ]
+  ],
+  [
+   [
+    {
+     "pct": 70,
+     "band_since": "2026-11-19T00:00:00Z"
+    },
+    85,
+    null,
+    1795176000.0
+   ],
+   [
+    [
+     "no_signal"
+    ],
+    "2026-11-20T12:00:00Z"
+   ]
+  ],
+  [
+   [
+    {
+     "flags": [
+      "jump30"
+     ],
+     "band_since": "x"
+    },
+    null,
+    null,
+    1795176000.0
+   ],
+   [
+    [
+     "jump30"
+    ],
+    "x"
+   ]
+  ],
+  [
+   [
+    {
+     "pct": 60
+    },
+    60,
+    "2026-11-20T09:00:00Z",
+    1795176000.0
+   ],
+   [
+    [],
+    null
+   ]
+  ],
+  [
+   [
+    {
+     "pct": 90,
+     "band_since": "2026-11-20T11:00:00Z"
+    },
+    80,
+    null,
+    1795176000.0
+   ],
+   [
+    [],
+    "2026-11-20T11:00:00Z"
+   ]
+  ]
+ ],
+ "notes": [
+  [
+   "tm-a",
+   {
+    "done": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "remaining": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+    "est": "1h",
+    "pct": 5
+   },
+   "tm-a; done: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd; left: rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\u2026"
+  ],
+  [
+   "tm-a",
+   {
+    "pct": 0
+   },
+   "tm-a; 0%"
+  ],
+  [
+   "tm-a",
+   {
+    "done": "",
+    "pct": null
+   },
+   "tm-a"
+  ]
+ ],
+ "epochs": [
+  [
+   "2026-11-20",
+   1795132800.0
+  ],
+  [
+   "2026-11-20T12:00",
+   1795176000.0
+  ],
+  [
+   "2026-11-20T12:00:30Z",
+   1795176030.0
+  ],
+  [
+   "2026-11-20 12:00:30.250Z",
+   1795176030.25
+  ],
+  [
+   "2026-11-20T12:00:00+05:00",
+   1795176000.0
+  ],
+  [
+   "2026-11-20T25:00",
+   null
+  ],
+  [
+   "bad",
+   null
+  ],
+  [
+   "None",
+   null
+  ],
+  [
+   "2026-11-20T12",
+   1795176000.0
+  ],
+  [
+   "2026-02-30",
+   null
+  ]
+ ]
+}

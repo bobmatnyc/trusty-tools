@@ -19,11 +19,49 @@ with `claude mcp add --scope user` under that `CLAUDE_CONFIG_DIR` — or with
 A session therefore loads:
 
 1. every user-scope server in the protected `.claude.json`;
-2. tm's trusty-* builtins — `trusty-memory`, `trusty-mpm`, `trusty-review`,
+2. tm's default trusty-* builtins — `trusty-memory`, `trusty-mpm` and
    `trusty-search` — added **on top**, through the file tm passes with
    `--mcp-config`;
 3. the project's own `<workspace>/.mcp.json`, subject to Claude Code's own
-   approval.
+   approval (`tm mcp add --project` writes that approval, #11795).
+
+### Opting in to `trusty-review` (#11795)
+
+`trusty-review` is not a default server. Each stdio MCP server is one process
+per session, so the default set is the three above. To load review, declare it
+like any other server:
+
+```bash
+tm mcp add trusty-review -- trusty-review serve --stdio            # every session (user scope)
+tm mcp add trusty-review --project -- trusty-review serve --stdio  # this project only
+```
+
+The entry is the same launch command tm used to add by default, so the review
+tools are unchanged. With `--project`, tm also approves the entry for Claude
+Code; see "A project's `.mcp.json`" below. tm's launch seed never removes it.
+`tm mcp remove trusty-review` turns off the user-scope entry only. To turn off
+a `--project` entry, delete it from the project's `.mcp.json` and its name from
+`enabledMcpjsonServers` in `.claude/settings.local.json`.
+
+A host seeded by a tm release before #11795 has a `trusty-review` entry in its
+user scope. On the first launch after the upgrade, tm removes that entry once,
+only when it is exactly the entry tm seeded, and logs one line. An edited
+entry stays. A marker file, `.tm-11795-review-unseeded` in the config dir,
+records that the check ran, so an opt-in added later is never removed. tm
+writes the marker before it removes the entry. If the marker cannot be
+written, the seed reports an error and removes nothing; if its state cannot
+be read, tm skips the removal. `tm mcp add trusty-review` writes the marker
+too, and fails without adding the entry when it cannot.
+
+Two bundled agents list `mcp__trusty-review` in their tools: `code-critic`
+and `version-control`. A project that dispatches either one needs review
+loaded, for every session or for that project:
+
+```bash
+tm mcp add trusty-review --project -- trusty-review serve --stdio
+```
+
+Without it, those agents run with no review tools.
 
 **`--strict-mcp-config` is not passed.** That flag makes Claude Code ignore
 every MCP source except the `--mcp-config` file, and it is what made #7422's
@@ -35,7 +73,7 @@ relocated spawn) is what makes the protected dir's map count as user scope.
 
 Every spawn that relocates `CLAUDE_CONFIG_DIR` writes
 `~/.trusty-tools/trusty-mpm/session-mcp/<hash of the workspace path>.json` and
-passes it with `--mcp-config`. It holds **the four builtins and nothing else**,
+passes it with `--mcp-config`. It holds **the three default builtins and nothing else**,
 so it is identical for every project and cannot vary with trust state,
 `.mcp.json` content, or `.trusty-mpm.toml`. It is never written inside the
 repository: it lives at mode `0600` under a `0700` directory beside tm's other
@@ -49,17 +87,32 @@ call returned, so the file and the flag come from one decision.
 
 Claude Code approves project-scope servers itself, through
 `enableAllProjectMcpServers` or `enabledMcpjsonServers` in settings, or through
-its own prompt. tm neither pre-approves nor suppresses them; it only reports the
-state (`core::project_mcp_approval`).
+its own prompt. For an entry tm did not write, tm neither pre-approves nor
+suppresses it; it only reports the state (`core::project_mcp_approval`).
 
-**A non-interactive pane cannot show that prompt.** tm's unattended launches
-pass `--dangerously-skip-permissions`, so in those sessions an entry that no
-settings tier names connects unasked rather than waiting. That is the posture
-every `claude -p`, Agent SDK and CI run already has; `tm mcp list` labels such
-an entry `unapproved` rather than implying an approval step that cannot fire.
+**A non-interactive pane cannot show that prompt.** Claude Code holds an
+unapproved entry at "pending approval", and `--dangerously-skip-permissions`
+does not skip that hold (verified on Claude Code 2.1.341, #11795). An unattended session
+therefore never connects an entry that no settings tier names. `tm mcp list`
+labels such an entry `unapproved`.
 
 `tm mcp add <name> --project -- <command>` writes the entry for you, with no
-trust grant required.
+trust grant required, and approves it in the same step (#11795): it adds
+`<name>` to `enabledMcpjsonServers` in `<project>/.claude/settings.local.json`.
+A session run from a worktree of the repository reads that approval too
+(verified on Claude Code 2.1.341, #11795). The write merges: it
+creates the file and `.claude/` when absent, keeps every other key and array
+entry, adds the name only when missing, and replaces the file atomically. A
+file that is not valid JSON, is not a JSON object, or holds a non-array
+`enabledMcpjsonServers` fails the command and stays unchanged; the error says
+to fix or remove the file and re-run, and that the entry is in `.mcp.json` but
+pending. The read and the write run under the settings lock, which leaves a
+`settings.local.json.lock` sidecar. tm reports the file it wrote, not a final
+verdict: a `disabledMcpjsonServers` entry in another settings file still wins,
+and tm warns only when the same file names the server.
+`.claude/settings.local.json` is normally gitignored; tm writes it and never
+stages it. `tm mcp remove` edits the user scope only, so it does not touch
+this file.
 
 ### Failure arms
 

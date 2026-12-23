@@ -34,7 +34,7 @@ use crate::inference::types::ToolDefinition;
 
 /// Minimum estimated-token size of a prefix worth a Bedrock cachePoint
 /// breakpoint (the Claude Sonnet/Opus floor; see module doc).
-pub(super) const MIN_CACHEABLE_TOKENS: usize = 1024;
+pub const MIN_CACHEABLE_TOKENS: usize = 1024;
 
 /// Estimate the token count of a text span using a cheap chars/4 heuristic.
 ///
@@ -44,7 +44,7 @@ pub(super) const MIN_CACHEABLE_TOKENS: usize = 1024;
 /// the ported adapter's cachePoint emission is byte-identical (bake-off gate).
 /// What: returns `text.chars().count() / 4`, floor-divided.
 /// Test: `super::tests::system_cacheable_respects_floor`.
-fn estimate_tokens(text: &str) -> usize {
+pub fn estimate_tokens(text: &str) -> usize {
     text.chars().count() / 4
 }
 
@@ -92,12 +92,22 @@ pub(super) fn system_cacheable(text: &str) -> bool {
 /// than aborting the guard.
 /// Test: `super::tests::tools_cacheable_respects_floor`.
 pub(super) fn tools_cacheable(tools: &[ToolDefinition]) -> bool {
-    let total: usize = tools
+    estimate_tools_tokens(tools) >= MIN_CACHEABLE_TOKENS
+}
+
+/// The estimated token size [`tools_cacheable`] compares with the floor.
+///
+/// Why (#12518): a caller forcing a tools cache point must be able to tell
+/// that the floor will drop it, without re-deriving the estimate.
+/// What: the sum of [`estimate_tokens`] over each tool's serialised
+/// `function` (a serialisation failure counts zero).
+/// Test: `super::tests::tools_cacheable_respects_floor`.
+pub fn estimate_tools_tokens(tools: &[ToolDefinition]) -> usize {
+    tools
         .iter()
         .map(|t| {
             let json = serde_json::to_string(&t.function).unwrap_or_default();
             estimate_tokens(&json)
         })
-        .sum();
-    total >= MIN_CACHEABLE_TOKENS
+        .sum()
 }

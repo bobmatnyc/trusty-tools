@@ -1,0 +1,370 @@
+[
+ {
+  "name": "list-mixed",
+  "argv": [
+   "list"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "sr00000001 slack MB0001 proj-a/notes/a.md Sample brief\nsr00000002 notion - proj-a/notes/a.md Café notes — draft\nsr00000004 slack MB0001 proj-a/notes/a.md Sample brief\n",
+  "stderr": "",
+  "code": 0,
+  "files": [
+   "inbox/share-requests.jsonl"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": null
+ },
+ {
+  "name": "list-missing-file",
+  "argv": [
+   "list"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {},
+  "stdout": "",
+  "stderr": "",
+  "code": 0,
+  "files": [],
+  "requests_after": null,
+  "log_after": null
+ },
+ {
+  "name": "list-missing-mb-id",
+  "argv": [
+   "list"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr0000000a\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\n{\"id\": \"sr0000000b\", \"status\": \"queued\", \"target\": \"slack\"}\n"
+  },
+  "stdout": "sr0000000a slack MB0001 proj-a/notes/a.md Sample brief\n",
+  "stderr": "share_requests: 'mb_id'\n",
+  "code": 1,
+  "files": [
+   "inbox/share-requests.jsonl"
+  ],
+  "requests_after": "{\"id\": \"sr0000000a\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\n{\"id\": \"sr0000000b\", \"status\": \"queued\", \"target\": \"slack\"}\n",
+  "log_after": null
+ },
+ {
+  "name": "done-ok",
+  "argv": [
+   "done",
+   "sr00000002",
+   "--url",
+   "https://example.invalid/page",
+   "--ext-id",
+   "P-9"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+   "local/share-log.jsonl": "{\"ts\": \"2026-10-01T00:00:00Z\", \"path\": \"proj-a/old.md\"}\n"
+  },
+  "stdout": "sr00000002 done notion https://example.invalid/page\n",
+  "stderr": "",
+  "code": 0,
+  "files": [
+   "inbox/share-requests.jsonl",
+   "inbox/share-requests.jsonl.lock",
+   "local/share-log.jsonl"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"done\", \"url\": \"https://example.invalid/page\", \"ext_id\": \"P-9\", \"done_at\": \"2026-11-01T12:00:00Z\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": "{\"ts\": \"2026-10-01T00:00:00Z\", \"path\": \"proj-a/old.md\"}\n{\"ts\": \"2026-11-01T12:00:00Z\", \"path\": \"proj-a/notes/a.md\", \"mb_id\": \"\", \"target\": \"notion\", \"url\": \"https://example.invalid/page\", \"ext_id\": \"P-9\"}\n"
+ },
+ {
+  "name": "done-new-log-dir",
+  "argv": [
+   "done",
+   "sr00000001",
+   "--url=https://example.invalid/c",
+   "--ext-id",
+   "C1"
+  ],
+  "log_rel": "deep/dir/log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "sr00000001 done slack https://example.invalid/c\n",
+  "stderr": "",
+  "code": 0,
+  "files": [
+   "deep/dir/log.jsonl",
+   "inbox/share-requests.jsonl",
+   "inbox/share-requests.jsonl.lock"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/c\", \"ext_id\": \"C1\", \"done_at\": \"2026-11-01T12:00:00Z\"}\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": "{\"ts\": \"2026-11-01T12:00:00Z\", \"path\": \"proj-a/notes/a.md\", \"mb_id\": \"MB0001\", \"target\": \"slack\", \"url\": \"https://example.invalid/c\", \"ext_id\": \"C1\"}\n"
+ },
+ {
+  "name": "done-unknown",
+  "argv": [
+   "done",
+   "srzzzzzzzz",
+   "--url",
+   "u",
+   "--ext-id",
+   "e"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "",
+  "stderr": "share_requests: 'srzzzzzzzz'\n",
+  "code": 1,
+  "files": [
+   "inbox/share-requests.jsonl",
+   "inbox/share-requests.jsonl.lock"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": null
+ },
+ {
+  "name": "done-already-done",
+  "argv": [
+   "done",
+   "sr00000003",
+   "--url",
+   "u",
+   "--ext-id",
+   "e"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "",
+  "stderr": "share_requests: sr00000003 is already done\n",
+  "code": 1,
+  "files": [
+   "inbox/share-requests.jsonl",
+   "inbox/share-requests.jsonl.lock"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": null
+ },
+ {
+  "name": "done-lacks-project",
+  "argv": [
+   "done",
+   "sr0000000p",
+   "--url",
+   "u",
+   "--ext-id",
+   "e"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr0000000p\", \"status\": \"queued\", \"target\": \"slack\", \"path\": \"p.md\"}\n"
+  },
+  "stdout": "",
+  "stderr": "share_requests: 'project'\n",
+  "code": 1,
+  "files": [
+   "inbox/share-requests.jsonl",
+   "inbox/share-requests.jsonl.lock",
+   "local/share-log.jsonl"
+  ],
+  "requests_after": "{\"id\": \"sr0000000p\", \"status\": \"done\", \"target\": \"slack\", \"path\": \"p.md\", \"url\": \"u\", \"ext_id\": \"e\", \"done_at\": \"2026-11-01T12:00:00Z\"}\n",
+  "log_after": ""
+ },
+ {
+  "name": "fail-truncates",
+  "argv": [
+   "fail",
+   "sr00000004",
+   "--error",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxéééééééééééééééééééé"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "sr00000004 failed\n",
+  "stderr": "",
+  "code": 0,
+  "files": [
+   "inbox/share-requests.jsonl",
+   "inbox/share-requests.jsonl.lock"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"failed\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}, \"error\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\", \"done_at\": \"2026-11-01T12:00:00Z\"}\n",
+  "log_after": null
+ },
+ {
+  "name": "fail-ok",
+  "argv": [
+   "fail",
+   "sr00000001",
+   "--error",
+   "slack refused"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "sr00000001 failed\n",
+  "stderr": "",
+  "code": 0,
+  "files": [
+   "inbox/share-requests.jsonl",
+   "inbox/share-requests.jsonl.lock"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"failed\", \"error\": \"slack refused\", \"done_at\": \"2026-11-01T12:00:00Z\"}\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": null
+ },
+ {
+  "name": "done-missing-opts",
+  "argv": [
+   "done",
+   "sr00000001"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "",
+  "stderr": "usage: share_requests.py done [-h] --url URL --ext-id EXT_ID id\nshare_requests.py done: error: the following arguments are required: --url, --ext-id\n",
+  "code": 2,
+  "files": [
+   "inbox/share-requests.jsonl"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": null
+ },
+ {
+  "name": "fail-missing-id",
+  "argv": [
+   "fail",
+   "--error",
+   "e"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "",
+  "stderr": "usage: share_requests.py fail [-h] --error ERROR id\nshare_requests.py fail: error: the following arguments are required: id\n",
+  "code": 2,
+  "files": [
+   "inbox/share-requests.jsonl"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": null
+ },
+ {
+  "name": "no-command",
+  "argv": [],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "",
+  "stderr": "usage: share_requests.py [-h] {list,done,fail} ...\nshare_requests.py: error: the following arguments are required: cmd\n",
+  "code": 2,
+  "files": [
+   "inbox/share-requests.jsonl"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": null
+ },
+ {
+  "name": "bad-command",
+  "argv": [
+   "bogus"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "",
+  "stderr": "usage: share_requests.py [-h] {list,done,fail} ...\nshare_requests.py: error: argument cmd: invalid choice: 'bogus' (choose from 'list', 'done', 'fail')\n",
+  "code": 2,
+  "files": [
+   "inbox/share-requests.jsonl"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": null
+ },
+ {
+  "name": "list-extra-arg",
+  "argv": [
+   "list",
+   "extra"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n"
+  },
+  "stdout": "",
+  "stderr": "usage: share_requests.py [-h] {list,done,fail} ...\nshare_requests.py: error: unrecognized arguments: extra\n",
+  "code": 2,
+  "files": [
+   "inbox/share-requests.jsonl"
+  ],
+  "requests_after": "{\"id\": \"sr00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\"}\nnot json at all\n\n{\"id\": \"sr00000002\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"\", \"title\": \"Caf\\u00e9 notes \\u2014 draft\", \"status\": \"queued\"}\n{\"id\": \"sr00000003\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"done\", \"url\": \"https://example.invalid/x\", \"ext_id\": \"E1\"}\n{\"id\": \"sr00000004\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"notes/a.md\", \"mb_id\": \"MB0001\", \"title\": \"Sample brief\", \"status\": \"queued\", \"n\": 1.0, \"big\": 1e+100, \"nested\": {\"z\": [1, 2.5, null, true]}}\n",
+  "log_after": null
+ },
+ {
+  "name": "help-top",
+  "argv": [
+   "-h"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {},
+  "stdout": "usage: share_requests.py [-h] {list,done,fail} ...\n\nBrief share queue\n\npositional arguments:\n  {list,done,fail}\n\noptions:\n  -h, --help        show this help message and exit\n",
+  "stderr": "",
+  "code": 0,
+  "files": [],
+  "requests_after": null,
+  "log_after": null
+ },
+ {
+  "name": "help-list",
+  "argv": [
+   "list",
+   "-h"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {},
+  "stdout": "usage: share_requests.py list [-h]\n\noptions:\n  -h, --help  show this help message and exit\n",
+  "stderr": "",
+  "code": 0,
+  "files": [],
+  "requests_after": null,
+  "log_after": null
+ },
+ {
+  "name": "help-done",
+  "argv": [
+   "done",
+   "--help"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {},
+  "stdout": "usage: share_requests.py done [-h] --url URL --ext-id EXT_ID id\n\npositional arguments:\n  id\n\noptions:\n  -h, --help       show this help message and exit\n  --url URL\n  --ext-id EXT_ID\n",
+  "stderr": "",
+  "code": 0,
+  "files": [],
+  "requests_after": null,
+  "log_after": null
+ },
+ {
+  "name": "help-fail",
+  "argv": [
+   "fail",
+   "-h"
+  ],
+  "log_rel": "local/share-log.jsonl",
+  "before": {},
+  "stdout": "usage: share_requests.py fail [-h] --error ERROR id\n\npositional arguments:\n  id\n\noptions:\n  -h, --help     show this help message and exit\n  --error ERROR\n",
+  "stderr": "",
+  "code": 0,
+  "files": [],
+  "requests_after": null,
+  "log_after": null
+ }
+]

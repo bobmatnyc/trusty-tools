@@ -8,7 +8,9 @@
 //! Test: `session_flag_and_state_dir_pick_the_directory`, `closed_ids_are_reused`,
 //! `act_records_without_bumping_the_version`, `notify_failure_is_logged_and_not_fatal`,
 //! `notify_is_skipped_loudly_without_a_command`, `frozen_clock_variable_warns_on_stderr`, `usage_errors_exit_two_and_write_nothing`,
-//! `unported_verbs_are_refused`, `binary_round_trip`, `batch_input_must_be_a_list`.
+//! `unported_verbs_are_refused`, `binary_round_trip`, `batch_input_must_be_a_list`,
+//! `update_dash_relinks_a_d_or_a_item`, `stored_opts_drop_desc_and_rec_false`,
+//! `readers_take_a_missing_rec_as_false`.
 
 mod il_support;
 
@@ -426,6 +428,67 @@ fn batch_input_must_be_a_list() {
     );
 }
 
+/// Why: #12294: ilio relinks a D/A ledger item to the surviving dashboard twin
+/// with an `update` op carrying `dash` (Architect `05bfbca1fc`).
+/// What: `datg batch` with that op on a copy of `base_datg`; the expected
+/// stdout, stderr, exit code and stored `dash` are what `datg.py batch` printed
+/// and wrote at Architect `8f07e79e0f` (`FROZEN_EPOCH=1795900000`). Before the
+/// change the key was ignored: the D kept no `dash` and the T update exited 0.
+/// Test: this test.
+#[test]
+fn update_dash_relinks_a_d_or_a_item() {
+    let cases: [(&str, &str, &str, i32, Option<&str>); 5] = [
+        ("fx-D02", r#"" D77 ""#, "", 0, Some("D77")),
+        ("fx-A01", r#""B12""#, "", 0, Some("B12")),
+        ("fx-T01", r#""D77""#, "datg: dash applies to D/A\n", 2, None),
+        (
+            "fx-D02",
+            r#""""#,
+            "datg: dash must be one line, <= 30 chars, non-empty (got 0)\n",
+            2,
+            None,
+        ),
+        (
+            "fx-D02",
+            r#""xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx""#,
+            "datg: dash must be one line, <= 30 chars, non-empty (got 31)\n",
+            2,
+            None,
+        ),
+    ];
+    for (id, dash, stderr, code, stored) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = project_with(tmp.path(), &fixture("base_datg"));
+        let p = project.to_str().unwrap();
+        let env = Env::bare(tmp.path());
+        let ops = format!(r#"[{{"op": "update", "id": "{id}", "dash": {dash}}}]"#);
+        let out = run_at(&["datg", "--project", p, "batch"], &ops, &env, NOW);
+        let stdout = if code == 0 {
+            format!("{id}\n")
+        } else {
+            String::new()
+        };
+        assert_eq!(
+            (out.stdout.as_str(), out.stderr.as_str(), out.code),
+            (stdout.as_str(), stderr, code),
+            "{id} dash={dash}"
+        );
+        let dir = datg_dir(&project);
+        let st = Json::parse(&read(&dir, "state.json")).unwrap();
+        let item = st
+            .arr("items")
+            .iter()
+            .chain(st.arr("tasks"))
+            .find(|o| o.s("id") == id);
+        assert_eq!(
+            item.and_then(|o| o.get("dash")).and_then(Json::as_str),
+            stored,
+            "{id} dash={dash}"
+        );
+        assert_eq!(v_of(&dir), if code == 0 { 26 } else { 25 }, "{id}");
+    }
+}
+
 #[test]
 fn binary_round_trip() {
     let tmp = tempfile::tempdir().unwrap();
@@ -524,4 +587,89 @@ fn binary_round_trip() {
         read(&datg_dir(&project), "log.jsonl"),
         read(&datg_dir(&p2), "log.jsonl")
     );
+}
+
+/// `datg batch` adding one D on a copy of `base_datg`; the project dir and the item written.
+fn add_d_with_opts(tmp: &std::path::Path, opts: &str) -> (std::path::PathBuf, Json) {
+    let project = project_with(tmp, &fixture("base_datg"));
+    let env = Env::bare(tmp);
+    let ops = format!(
+        r#"[{{"op": "add", "kind": "D", "title": "Pick a path", "goal": "fx-G01", "opts": {opts}}}]"#
+    );
+    let out = run_at(
+        &["datg", "--project", project.to_str().unwrap(), "batch"],
+        &ops,
+        &env,
+        NOW,
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let st = Json::parse(&read(&datg_dir(&project), "state.json")).unwrap();
+    let item = st
+        .arr("items")
+        .iter()
+        .find(|i| i.s("title") == "Pick a path")
+        .cloned()
+        .unwrap();
+    (project, item)
+}
+
+/// Why: #12294: ledger size; a stored option is `{l}` or `{l, rec: true}` (Architect `06fd9c9f8e`).
+/// What: a batch add whose options carry `desc` and `rec: false` stores neither, as
+/// `datg.py` at that freeze does; options already in the ledger keep both, because
+/// only `_check_opts` (a new item) slims them. Fails on the pre-change port, which
+/// stored the options as given.
+/// Test: this test.
+#[test]
+fn stored_opts_drop_desc_and_rec_false() {
+    let tmp = tempfile::tempdir().unwrap();
+    let opts = r#"[{"l": "A", "desc": "Do it now and watch CI.", "rec": true},
+        {"l": "B", "desc": "Wait for the gate.", "rec": false}]"#;
+    let (project, item) = add_d_with_opts(tmp.path(), opts);
+    let want = Json::parse(r#"[{"l":"A","rec":true},{"l":"B"}]"#).unwrap();
+    assert_eq!(item.get("opts"), Some(&want));
+    let text = read(&datg_dir(&project), "state.json");
+    assert!(!text.contains("\"desc\""), "{text}");
+    let base = Json::parse(&read(&fixture("base_datg"), "state.json")).unwrap();
+    let st = Json::parse(&text).unwrap();
+    let mut old_rec_false = 0;
+    for b in base.arr("items") {
+        let Some(now) = st.arr("items").iter().find(|i| i.s("id") == b.s("id")) else {
+            continue;
+        };
+        assert_eq!(now.get("opts"), b.get("opts"), "{}", b.s("id"));
+        old_rec_false += b
+            .arr("opts")
+            .iter()
+            .filter(|o| o.get("rec") == Some(&Json::Bool(false)))
+            .count();
+    }
+    assert!(
+        old_rec_false > 0,
+        "no old-format option was kept to compare"
+    );
+}
+
+/// Why: #12294: a slimmed option has no `rec`, which every reader takes as false.
+/// What: `datg digest` names the one `rec: true` option of an item whose other
+/// option has no `rec`, as `test_readers_take_a_missing_rec_as_false` pins for the Python.
+/// Test: this test.
+#[test]
+fn readers_take_a_missing_rec_as_false() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (project, item) = add_d_with_opts(tmp.path(), r#"[{"l": "A"}, {"l": "B", "rec": true}]"#);
+    let env = Env::bare(tmp.path());
+    let p = project.to_str().unwrap();
+    let args = [
+        "datg",
+        "--project",
+        p,
+        "digest",
+        "--no-log",
+        "--max-tokens",
+        "3000",
+    ];
+    let out = run_at(&args, "", &env, NOW + 60);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let line = format!("  {} [open] Pick a path | rec: B", item.s("id"));
+    assert!(out.stdout.lines().any(|l| l == line), "{}", out.stdout);
 }

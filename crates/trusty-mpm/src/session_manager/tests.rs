@@ -173,6 +173,9 @@ pub struct FakeTmuxDriver {
     /// #11798: captures `capture_pane` answers in order before it falls back
     /// to `capture_responses`, so a test can change the pane between reads.
     pub capture_script: Mutex<std::collections::VecDeque<String>>,
+    /// #12236: `capture_pane_escaped` answers in order before it falls back
+    /// to `escaped_capture_responses`, so the box can change after a clear.
+    pub escaped_capture_script: Mutex<std::collections::VecDeque<String>>,
 }
 
 impl FakeTmuxDriver {
@@ -208,6 +211,7 @@ impl FakeTmuxDriver {
             watched_store: Mutex::new(None),
             probed_under_guard: Mutex::new(false),
             capture_script: Mutex::new(std::collections::VecDeque::new()),
+            escaped_capture_script: Mutex::new(std::collections::VecDeque::new()),
         })
     }
 }
@@ -532,6 +536,9 @@ impl ManagedTmuxDriver for FakeTmuxDriver {
         pane_id: &str,
         _lines: usize,
     ) -> Result<String, ManagedError> {
+        if let Some(next) = self.escaped_capture_script.lock().unwrap().pop_front() {
+            return Ok(next);
+        }
         self.escaped_capture_responses
             .lock()
             .unwrap()

@@ -84,6 +84,7 @@ pub mod retention;
 mod runtime_exit_guard;
 /// #8935: whether a live tmux session is a record's own, by its `%N` pane.
 pub mod runtime_identity;
+mod settle_gone; // #13708
 // #10101: route a record's tmux calls to the server it lives on.
 pub mod launch_server;
 pub mod search_gc;
@@ -112,6 +113,10 @@ pub mod store_integrity;
 // #5699: the post-send submit probe — what a pane read can actually establish
 // about a `session_send` that tmux accepted.
 pub mod submit_probe;
+// #12897: the task-id gate on relays, keyed by a mandatory send origin.
+pub mod relay_gate;
+// #12236: the box text a failed clear left, reported by `session_send`.
+pub mod box_residual;
 pub mod task_inject;
 pub mod workspace_guard;
 // #6497: the explicit ownership transfer for a tree whose owner is provably
@@ -131,6 +136,15 @@ pub(crate) mod worktree_liveness;
 // `worktree_reclaim::classify`'s first gate.
 pub(crate) mod worktree_keep_list;
 pub(crate) mod worktree_nested;
+// #12339: the reap and the orphan sweep keep a worktree whose branch has an
+// open PR, or whose PR state cannot be read.
+pub(crate) mod worktree_open_pr_gate;
+// #12640: the gate's GitHub budget — one listing per repository, a cache, and
+// a stop on a rate-limit refusal.
+pub(crate) mod worktree_open_pr_budget;
+// #12640: the reclaim survey's one REST pull-request listing per repository,
+// stopped at the first refusal.
+pub(crate) mod worktree_pr_rest;
 // #7771, #8301: the session-safe ownership rule prune and `tm pr cleanup` share.
 pub(crate) mod worktree_owner_gate;
 pub(crate) mod worktree_ownership;
@@ -181,6 +195,10 @@ mod worktree_reclaim_superseded_owner_tests;
 #[cfg(test)]
 #[path = "worktree_reclaim_unrecorded_owner_tests.rs"]
 mod worktree_reclaim_unrecorded_owner_tests;
+// #13959: end-to-end coverage for a fresh detached tree at `origin/main`'s tip.
+#[cfg(test)]
+#[path = "worktree_reclaim_detached_age_sweep_tests.rs"]
+mod worktree_reclaim_detached_age_sweep_tests;
 // #4732: the tri-state "does git still hold state here?" classifier that gates
 // every raw directory removal on the worktree teardown path.
 mod worktree_protection;
@@ -192,12 +210,16 @@ pub(crate) mod worktree_ledger_reclaim;
 pub(crate) mod worktree_reclaim_budget;
 // #7889: gate 5's landed-content admission and its pre-delete re-check.
 pub(crate) mod worktree_reclaim_landed;
+// #13959: gate 5 keeps a detached tree its git dir shows was recently active.
+pub(crate) mod worktree_reclaim_detached_age;
 // #8109: a branch with no pull request of its own needs the landed proof, and a
 // reclaimed tree's branch is deleted on that proof.
 pub(crate) mod worktree_reclaim_branch;
 // #7889: the bounded `git fetch` that makes gate 6's landing refs current, so a
 // squash-merged branch is not misread as holding unsaved work.
 pub(crate) mod worktree_landing_refresh;
+// #12500: what a deadline-stopped inventory scan established before it stopped.
+pub(crate) mod worktree_inventory_scan;
 pub(crate) mod worktree_reconcile;
 pub(crate) mod worktree_registry;
 // #7885: the one audit line every removal route writes before it deletes.
@@ -287,13 +309,17 @@ mod rename_tests;
 mod rename_race_tests;
 
 #[cfg(test)]
-mod rename_follow_tests;
+pub(crate) mod rename_follow_tests; // #11090: `PaneTmux` serves the legacy follow tests
 
 #[cfg(test)]
 mod doctor_server_probe_tests;
 
 #[cfg(test)]
 mod liveness_tests;
+
+// #13708: an Active record whose tmux session is gone, settled on demand.
+#[cfg(test)]
+mod tmux_gone_tests;
 
 #[cfg(test)]
 mod reap_orphaned_worktrees_tests;
@@ -385,11 +411,13 @@ pub use architect_register::{
     ArchitectRegistration, BindingVerifier, RegisterError, RegisteredSession, RegistrationReport,
 };
 pub use blocked_prompt::BlockedPrompt;
+pub use box_residual::BoxResidual;
 pub use decision::{AnswerClaim, AnswerOutcome, Claim, DecisionAnswer, DecisionId};
 pub use injection_status::InjectionStatus;
 pub use manager::{ManagedError, ManagedTmuxDriver, ReconcileReport, SessionManager};
 pub use prune::{MAX_EPHEMERAL_AGE_HOURS, PruneAction, PruneFilter, PruneOutcome, PrunedSession};
 pub use record::{ManagedSessionId, ManagedSessionState, RecordError, SessionRecord, StopCause};
+pub use relay_gate::SendOrigin;
 pub use retention::{
     RetentionDebounce, RetentionOutcome, RetentionVerdict, TERMINAL_RECORD_RETENTION_DAYS,
     retention_verdict,
@@ -400,7 +428,7 @@ pub use session_kind::SessionKind;
 pub use slots::{NumberedSlot, SlotRegistry};
 pub use stop::StopReport;
 pub use store::{SessionStore, StoreDegradation, StoreError};
-pub use submit_probe::{SubmitState, classify_submit};
+pub use submit_probe::{SubmitOutcome, SubmitState, classify_submit};
 pub use task_inject::should_inject_task;
 pub use worktree_claude_registry::host_claude_config_roots;
 pub use worktree_safety::{DirtyWorktree, DirtyWorktreePolicy};

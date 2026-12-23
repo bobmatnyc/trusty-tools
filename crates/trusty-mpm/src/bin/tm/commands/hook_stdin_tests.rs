@@ -98,6 +98,98 @@ fn unreadable_payload_deny_reason_names_the_failure() {
     }
 }
 
+/// Each GP-001 error with the state the #13758 allow log must name.
+fn gp_001_errors() -> Vec<(HookStdinError, &'static str)> {
+    let eof = serde_json::from_str::<serde_json::Value>(r#"{"tool_name":"Ba"#).unwrap_err();
+    let syntax = serde_json::from_str::<serde_json::Value>("garbage").unwrap_err();
+    vec![
+        (HookStdinError::Empty, "empty"),
+        (
+            HookStdinError::Read(std::io::Error::other("boom")),
+            "unreadable",
+        ),
+        (
+            HookStdinError::TimedOut(PM_GUARD_STDIN_TIMEOUT),
+            "unreadable",
+        ),
+        (HookStdinError::Parse(eof), "truncated"),
+        (HookStdinError::Parse(syntax), "not-a-json-object"),
+        (HookStdinError::NotAnObject, "not-a-json-object"),
+    ]
+}
+
+#[test]
+fn unreadable_state_names_each_gp_001_state() {
+    for (err, state) in gp_001_errors() {
+        assert_eq!(unreadable_state(&err), state, "{err:?}");
+    }
+}
+
+/// The launch stamp a PM session and its agents carry.
+fn pm_stamp() -> Option<&'static OsStr> {
+    Some(OsStr::new(PM_PROFILE_ID))
+}
+
+/// 🔴 REGRESSION (#13758): a PM or agent session allows, with one line.
+#[test]
+fn a_pm_stamp_allows_an_unreadable_payload_and_logs_it() {
+    for (err, state) in gp_001_errors() {
+        let mut log = Vec::new();
+        assert!(allow_unreadable_and_log(pm_stamp(), &err, Some(&mut log)));
+        let text = String::from_utf8(log).expect("utf8 log");
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.contains("GP-001"), "{text}");
+        assert!(text.contains(&format!("stdin {state};")), "{text}");
+    }
+}
+
+/// #13758 scope: the Architect's session, and one whose stamp is missing or
+/// names no PM, refuses and logs no allow.
+#[test]
+fn any_other_stamp_refuses_an_unreadable_payload_and_logs_nothing() {
+    for stamp in [
+        None,
+        Some(""),
+        Some("other"),
+        Some("architect"),
+        Some("supervisor"),
+    ] {
+        for (err, _) in gp_001_errors() {
+            let mut log = Vec::new();
+            let allowed = allow_unreadable_and_log(stamp.map(OsStr::new), &err, Some(&mut log));
+            assert!(!allowed, "{stamp:?} {err:?}");
+            assert!(log.is_empty(), "{}", String::from_utf8_lossy(&log));
+        }
+    }
+}
+
+/// A log sink whose every write fails.
+struct FailingLog;
+
+impl std::io::Write for FailingLog {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("injected log failure"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::Error::other("injected log failure"))
+    }
+}
+
+/// #13758 criterion 2: no allow happens without its log line, so a log write
+/// that fails falls back to the GP-001 refusal.
+#[test]
+fn a_failed_log_write_refuses_the_unreadable_payload() {
+    for (err, _) in gp_001_errors() {
+        assert!(!allow_unreadable_and_log(
+            pm_stamp(),
+            &err,
+            Some(&mut FailingLog)
+        ));
+        assert!(!allow_unreadable_and_log(pm_stamp(), &err, None));
+    }
+}
+
 /// A reader that hands out `total` bytes in `chunks` slices, sleeping `gap`
 /// between them, standing in for a loaded host's slow pipe writer.
 ///

@@ -78,7 +78,7 @@ pub struct ModelsConfig {
     ///
     /// Key: agent name (e.g. `"engineer"`, `"rust-engineer"`).
     /// Value: model id or tier alias (`"haiku"`, `"sonnet"`, `"opus"`,
-    /// `"claude-sonnet-4-5"`, …).
+    /// `"claude-sonnet-5-5"`, …).
     #[serde(default)]
     pub agents: HashMap<String, String>,
 
@@ -103,7 +103,11 @@ pub struct ModelsConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SkillsConfig {
     /// Ordered list of skill sources (e.g. `["bundled", "user"]`).
-    #[serde(default)]
+    // #10184: a `[skills.sources.<name>]` git-source table shares this key.
+    #[serde(
+        default,
+        deserialize_with = "crate::core::skill_sources::list_or_table"
+    )]
     pub sources: Vec<String>,
 }
 
@@ -285,6 +289,14 @@ pub struct PmConfig {
     /// Test: `config_prompt_self_improvement_defaults_to_none`,
     /// `config_prompt_self_improvement_parses`.
     pub prompt_self_improvement: Option<bool>,
+
+    /// #12897: what a relay or PM dispatch with no `Task: <id>` gets.
+    ///
+    /// `warn` (the compiled default) delivers it with a warning; `refuse`
+    /// refuses it. See [`crate::core::task_ref::TaskRefMode`]. The task-id
+    /// checks read the key through `task_ref::resolve_mode`, not this field.
+    #[serde(default)]
+    pub task_ref_mode: crate::core::task_ref::TaskRefMode,
 }
 
 /// `[hooks]` section — per-hook opt-outs for the project-tier hook block
@@ -353,6 +365,10 @@ pub struct PmGuardConfig {
     /// path, source extensions included (#7905). Default empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub documents_repos: Vec<PathBuf>,
+    /// #13183: `[pm_guard.rules] <key> = false` switches one rule key's checks
+    /// off; keys are declared on `guard_policy` entries (`rule_keys`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub rules: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for PmGuardConfig {
@@ -361,6 +377,7 @@ impl Default for PmGuardConfig {
             enabled: true,
             runtime_checkouts: Vec::new(),
             documents_repos: Vec::new(),
+            rules: Default::default(),
         }
     }
 }
@@ -389,6 +406,33 @@ pub struct SessionRefsConfig {
 impl Default for SessionRefsConfig {
     fn default() -> Self {
         Self { enabled: true }
+    }
+}
+
+/// Default `[manager] digest_prompt_budget_tokens` (#13624).
+pub const DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS: usize = 32_000;
+
+/// `[manager]` — portfolio manager (`tm manager`) knobs (#13624).
+///
+/// Why: the digest sent the whole portfolio snapshot to the model with no size
+/// cap, so a large portfolio could exceed the model's context.
+/// What: `digest_prompt_budget_tokens` caps the digest prompt, estimated at
+/// 2.85 bytes per token; absent → [`DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS`]. At
+/// call time it is clamped, with a warning, to the digest model's context
+/// window minus the reply's `max_tokens` (#13738).
+/// Test: `config_manager_digest_budget_defaults_and_parses`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ManagerConfig {
+    /// Token budget for the digest prompt (system + user message).
+    pub digest_prompt_budget_tokens: usize,
+}
+
+impl Default for ManagerConfig {
+    fn default() -> Self {
+        Self {
+            digest_prompt_budget_tokens: DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS,
+        }
     }
 }
 
@@ -517,6 +561,9 @@ pub struct MpmConfig {
     /// `refs/tm/sessions/**` ref and lease-pushes it. Set `enabled = false` to
     /// restore the pre-ADR-0062 behaviour exactly.
     pub session_refs: SessionRefsConfig,
+
+    /// `[manager]` — portfolio manager knobs (#13624). Absent → defaults.
+    pub manager: ManagerConfig,
 
     /// `[architect]` — projects allowed to run the Architect profile (#8453).
     ///
@@ -718,13 +765,19 @@ impl MpmConfig {
     /// Why: split from `load_effective` so the precedence is assertable without
     /// a home directory or a real config file.
     /// What: `project` wins over `host`, which wins over whatever `[models]
-    /// default` already held. Both absent → unchanged.
+    /// default` already held. Both absent → unchanged. An empty or
+    /// whitespace-only layer counts as absent.
     /// Test: `project_default_model_tops_the_chain`,
     /// `yaml_default_model_beats_toml_default`,
-    /// `default_model_layers_are_a_no_op_when_unset`.
+    /// `default_model_layers_are_a_no_op_when_unset`,
+    /// `blank_default_model_layers_fall_through_like_unset_13144`.
     #[must_use]
     pub fn with_default_model_layers(mut self, project: Option<&str>, host: Option<&str>) -> Self {
-        if let Some(m) = project.or(host) {
+        // #13144: a blank layer is unset, so it neither shadows nor sets `--model ""`.
+        fn non_blank(layer: Option<&str>) -> Option<&str> {
+            layer.filter(|m| !m.trim().is_empty())
+        }
+        if let Some(m) = non_blank(project).or(non_blank(host)) {
             self.models.default = Some(m.to_string());
         }
         self
@@ -751,7 +804,7 @@ impl MpmConfig {
                 .tiers
                 .sonnet
                 .as_deref()
-                .unwrap_or("claude-sonnet-4-5"),
+                .unwrap_or(SONNET_DEFAULT_MODEL_ID), // #12425
             "opus" => self
                 .models
                 .tiers
@@ -765,7 +818,7 @@ impl MpmConfig {
                 .fable
                 .as_deref()
                 .unwrap_or(FABLE_DEFAULT_MODEL_ID),
-            "auto" => "claude-sonnet-4-5",
+            "auto" => SONNET_DEFAULT_MODEL_ID, // #12425
             other => other,
         }
     }
@@ -808,6 +861,11 @@ pub fn resolve_agent_model(
 /// The Opus model id used when `[models.tiers] opus` is unset, and the Fable
 /// cap's fallback when that tier is itself set to a Fable id (#11353, Dq7).
 pub const OPUS_DEFAULT_MODEL_ID: &str = "claude-opus-5-5";
+
+/// The Sonnet model id used when `[models.tiers] sonnet` is unset, for the
+/// `auto` alias and for the final resolution fallback (#12425: the 4.5 id is
+/// retired and Claude Code refuses it).
+pub const SONNET_DEFAULT_MODEL_ID: &str = "claude-sonnet-5-5";
 
 /// The Fable model id used when `[models.tiers] fable` is unset (#11353).
 pub const FABLE_DEFAULT_MODEL_ID: &str = "claude-fable-5-2";
@@ -896,7 +954,7 @@ fn resolve_requested_model(
         .models
         .default
         .as_deref()
-        .unwrap_or("claude-sonnet-4-5");
+        .unwrap_or(SONNET_DEFAULT_MODEL_ID); // #12425
     config.expand_model_alias(fallback).to_string()
 }
 

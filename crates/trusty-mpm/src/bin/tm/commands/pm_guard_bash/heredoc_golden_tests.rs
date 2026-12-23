@@ -10,6 +10,9 @@
 //! compares each line with `heredoc_golden_9720.txt`, recorded on f7d0c6f54c.
 //! The corpus is the here-document cases of the existing suites plus 500
 //! commands drawn by a fixed generator from shell tokens and lines.
+//! #13057: 11 generated rows re-recorded. A `<<` inside a `"$( … )"` is now
+//! read as code, so the #9150 refusal of an ambiguous delimiter reaches it;
+//! each changed pm-guard verdict is a refusal, none an allow.
 //! Test: `heredoc_scan_matches_the_pre_9720_golden_table`,
 //! `an_open_quote_line_passes_only_after_every_operator_opened_a_body_8878`.
 

@@ -490,11 +490,12 @@ pub fn supervisor_bootstrap_verdict(force: bool, tm_path: &Path) -> SupervisorBo
     if cfg!(target_os = "macos") {
         classify_supervisor_bootstrap(install_mpm_supervisor(force, tm_path))
     } else {
-        SupervisorBootstrapVerdict::Skipped(
-            "launchd is macOS-only; install the systemd unit at \
-             `crates/trusty-mpm/deploy/supervisor/trusty-mpm-supervisor.service`"
-                .to_owned(),
-        )
+        // #12875: reported as not applicable; `Skipped` never fails the install.
+        SupervisorBootstrapVerdict::Skipped(format!(
+            "{}; install the systemd unit at \
+             `crates/trusty-mpm/deploy/supervisor/trusty-mpm-supervisor.service`",
+            super::not_applicable::NO_LAUNCHD
+        ))
     }
 }
 

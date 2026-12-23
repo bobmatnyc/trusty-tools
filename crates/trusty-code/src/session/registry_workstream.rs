@@ -62,6 +62,7 @@ impl SessionRegistry {
                 binding_time: Utc::now(),
             },
         );
+        self.stage_durable_record(id); // #12518
         Ok(())
     }
 

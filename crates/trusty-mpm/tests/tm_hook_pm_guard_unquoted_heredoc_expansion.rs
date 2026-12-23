@@ -84,8 +84,8 @@ fn assert_verdicts(deny: &[&str], allow: &[&str]) {
 }
 
 /// #9155 round 2: bash runs an unterminated unquoted body to end of input, a
-/// trailing-space line included, and expands it there. A benign unterminated
-/// body allows.
+/// trailing-space line included, and expands it there. #10567: a benign
+/// unterminated body is a known parse FP, refused today.
 #[test]
 fn an_unterminated_unquoted_heredoc_body_is_expanded_9155() {
     assert_verdicts(
@@ -95,7 +95,9 @@ fn an_unterminated_unquoted_heredoc_body_is_expanded_9155() {
             "python3 - <<PY\nprint('$(rm -rf /)')",
             "cat <<X\n'$(rm -rf /)'\nX ",
         ],
-        &["cat <<X\nhello there"],
+        // #10567: the benign unterminated row moved to `KNOWN_PARSE_FPS_10567`
+        // (tm_hook_pm_guard_heredoc_continuation_9180.rs).
+        &[],
     );
 }
 

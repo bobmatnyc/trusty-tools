@@ -1,0 +1,43 @@
+parameters for each model are chosen based on computational efficiency and load-balancing in the layout of models
+across GPU’s. Previous work [KMH+20] suggests that validation loss is not strongly sensitive to these parameters
+within a reasonably broad range.
+
+2.2  Training Dataset
+
+Datasets for language models have rapidly expanded, culminating in the Common Crawl dataset2 [RSR+19] constituting
+nearly a trillion words. This size of dataset is sufficient to train our largest models without ever updating on the same
+sequence twice. However, we have found that unfiltered or lightly filtered versions of Common Crawl tend to have
+lower quality than more curated datasets. Therefore, we took 3 steps to improve the average quality of our datasets:
+(1) we downloaded and filtered a version of CommonCrawl based on similarity to a range of high-quality reference
+corpora, (2) we performed fuzzy deduplication at the document level, within and across datasets, to prevent redundancy
+and preserve the integrity of our held-out validation set as an accurate measure of overfitting, and (3) we also added
+known high-quality reference corpora to the training mix to augment CommonCrawl and increase its diversity.
+
+Details of the first two points (processing of Common Crawl) are described in Appendix A. For the third, we added
+several curated high-quality datasets, including an expanded version of the WebText dataset [RWC+19], collected
+by scraping links over a longer period of time, and first described in [KMH+20], two internet-based books corpora
+(Books1 and Books2) and English-language Wikipedia.
+
+Table 2.2 shows the final mixture of datasets that we used in training. The CommonCrawl data was downloaded from
+41 shards of monthly CommonCrawl covering 2016 to 2019, constituting 45TB of compressed plaintext before filtering
+and 570GB after filtering, roughly equivalent to 400 billion byte-pair-encoded tokens. Note that during training, datasets
+are not sampled in proportion to their size, but rather datasets we view as higher-quality are sampled more frequently,
+such that CommonCrawl and Books2 datasets are sampled less than once during training, but the other datasets are
+sampled 2-3 times. This essentially accepts a small amount of overfitting in exchange for higher quality training data.
+
+2https://commoncrawl.org/the-data/
+[...]
+42
+
+A  Details of Common Crawl Filtering
+
+As mentioned in Section 2.2, we employed two techniques to improve the quality of the Common Crawl dataset: (1)
+filtering Common Crawl and (2) fuzzy deduplication:
+
+1. In order to improve the quality of Common Crawl, we developed an automatic filtering method to remove low
+quality documents. Using the original WebText as a proxy for high-quality documents, we trained a classifier
+to distinguish these from raw Common Crawl. We then used this classifier to re-sample Common Crawl by
+prioritizing documents which were predicted by the classifier to be higher quality. The classifier is trained
+using logistic regression classifier with features from Spark’s standard tokenizer and HashingTF 10. For the
+positive examples, we used a collection of curated datasets such as WebText, Wikiedia, and our web books
+corpus as the positive examples, and for the negative examples, we used unfiltered Common Crawl. We used

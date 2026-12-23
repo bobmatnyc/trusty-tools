@@ -1757,6 +1757,37 @@ fn every_dashboard_asset_is_seeded() {
     );
 }
 
+/// Why: #12718 — the Live page showed "All sources live." over a stale or
+/// failed snapshot because it never read the server's `meta`.
+/// What: the seeded Live page reads `meta.age_s`, `meta.stale`, `meta.error`
+/// and `meta.last_ok_epoch`, carries the age tag and the alert banner, writes
+/// the error with `textContent`, and suppresses "All sources live." when bad.
+#[test]
+fn the_live_page_shows_snapshot_age_and_build_error() {
+    let page = seeded_files()
+        .into_iter()
+        .find(|f| f.dest == "templates/dashboard/live.html")
+        .expect("live.html is seeded")
+        .contents;
+    for needle in [
+        r#"<span class="tag" id="age""#,
+        r#"<div id="stalebar" class="stalebar" role="alert" hidden></div>"#,
+        "m.age_s",
+        "m.stale === true",
+        "m.error",
+        "m.last_ok_epoch",
+        "bar.textContent =",
+        "if (st !== metaState) { console.warn(",
+        r#": bad ? "Source status is from an old snapshot." : "All sources live.""#,
+    ] {
+        assert!(page.contains(needle), "live.html lacks {needle:?}");
+    }
+    assert!(
+        !page.contains("bar.innerHTML"),
+        "the error must not be HTML"
+    );
+}
+
 /// #9997 AC5: a seed carrying one more skill writes it with no change to
 /// `seed.rs`; the table is built from the seed's skills.
 #[test]
@@ -1796,6 +1827,59 @@ mod il_init_tests;
 /// #10571 P1b: the dashboard LaunchAgent, its guard and the takeover.
 #[path = "dashboard_agent_tests.rs"]
 mod dashboard_agent_tests;
+
+/// A scratch checkout carrying the repository's content minus `gone`
+/// (relative to `content/instructions/`), for a seed-skew test (#12878).
+pub(super) fn checkout_without(gone: &str) -> tempfile::TempDir {
+    let checkout = tempfile::tempdir().unwrap();
+    let repo = trusty_common::test_harness::test_repo_root().expect("resolve the checkout");
+    copy_tree(&repo.join("content"), &checkout.path().join("content"));
+    std::fs::create_dir_all(checkout.path().join(".git")).unwrap();
+    std::fs::write(checkout.path().join("Cargo.toml"), "[workspace]\n").unwrap();
+    std::fs::remove_file(checkout.path().join("content/instructions").join(gone)).unwrap();
+    checkout
+}
+
+/// #12878: a content source missing one seed skill still seeds the Architect.
+/// Init warns, naming the file and the content origin, and writes the rest.
+/// A missing `CLAUDE.md` template, which the Architect cannot run without,
+/// still refuses before any write.
+#[test]
+fn a_missing_seed_skill_warns_and_init_seeds_the_rest_12878() {
+    let fx = Fixture::new();
+    let checkout = checkout_without("architect/skills/trusty-tools.md");
+    let root = std::fs::canonicalize(checkout.path()).unwrap();
+    let report = init_with_seed(&fx.dir(), fx.home(), false, NO_TMUX, None, |_| {
+        ArchitectSeed::resolve_in(&root, None, None, Fetch::Never)
+    })
+    .expect("a missing seed skill does not stop init");
+    let text = report.render();
+    assert!(!report.failed(), "{text}");
+    assert!(
+        text.contains("WARNING")
+            && text.contains("instructions/architect/skills/trusty-tools.md")
+            && text.contains(&root.display().to_string()),
+        "{text}"
+    );
+    assert!(fx.dir().join("CLAUDE.md").is_file(), "{text}");
+    assert!(
+        fx.dir()
+            .join(".claude/skills/tm-fleet-check/SKILL.md")
+            .is_file()
+    );
+    assert!(!fx.dir().join(".claude/skills/trusty-tools").exists());
+
+    let fx = Fixture::new();
+    let checkout = checkout_without("architect/templates/CLAUDE.md");
+    let root = checkout.path().to_path_buf();
+    let err = init_with_seed(&fx.dir(), fx.home(), false, NO_TMUX, None, |_| {
+        ArchitectSeed::resolve_in(&root, None, None, Fetch::Never)
+    })
+    .expect_err("the CLAUDE.md template is required");
+    let text = format!("{err:#}");
+    assert!(text.contains("architect/templates/CLAUDE.md"), "{text}");
+    assert!(!fx.dir().exists(), "the project directory was created");
+}
 
 /// Copy the tree at `from` to `to`, files and directories only.
 fn copy_tree(from: &Path, to: &Path) {
@@ -1965,4 +2049,53 @@ fn every_path_an_architect_agent_names_exists_after_init() {
         }
     }
     assert!(total >= 10, "only {total} paths found in the agents");
+}
+
+/// Why: #13477. The seeded scripts and hook text now send the Architect to the
+/// Rust verbs, which find the checkout by a marker file; `init` seeds no
+/// `ARCHITECT.md`, so a fresh install must be found by a file `init` seeds.
+/// What: a real `init` into a temp home; from the seeded `scripts/`,
+/// `find_checkout` returns the Architect directory, and the inbox verb run with
+/// that checkout and no inbox variable exits 0 with nothing on stderr.
+/// Test: this test.
+#[test]
+fn a_fresh_init_is_a_checkout_the_rust_verbs_find() {
+    use std::sync::Arc;
+    use trusty_architect::inbox::cli::{Options, run};
+    use trusty_architect::inbox::cursor::Message;
+    use trusty_architect::inbox::escalate::SummarySync;
+    use trusty_architect::writers::{CHECKOUT_MARKER, find_checkout};
+    // `trusty_architect::writers::SEEDED_MARKER`, spelled out so this test
+    // fails, rather than fails to build, without the #13477 marker.
+    const SEEDED_MARKER: &str = "local/architect.json";
+
+    struct NoSync;
+    impl SummarySync for NoSync {
+        fn sync(&self, _: Option<&str>, _: usize, _: Option<&Message>, _: f64) -> Option<String> {
+            None
+        }
+    }
+    let fx = Fixture::new();
+    fx.init().unwrap();
+    let dir = std::fs::canonicalize(fx.dir()).unwrap();
+    assert!(
+        dir.join(SEEDED_MARKER).is_file(),
+        "init seeds {SEEDED_MARKER}"
+    );
+    assert!(
+        !dir.join(CHECKOUT_MARKER).exists(),
+        "init seeds no {CHECKOUT_MARKER}"
+    );
+    let found = find_checkout(&dir.join("scripts"));
+    assert_eq!(found.as_deref(), Some(dir.as_path()));
+    let hook = |p: &Path| p.display().to_string();
+    let opts = Options {
+        checkout: found,
+        environ: Vec::new(),
+        clock: Arc::new(trusty_architect::FakeClock::new(0.0)),
+        hook_command: &hook,
+        sync: &NoSync,
+    };
+    let out = run(&["unread".to_owned()], &opts);
+    assert_eq!((out.code, out.stderr.as_str()), (0, ""), "{}", out.stdout);
 }

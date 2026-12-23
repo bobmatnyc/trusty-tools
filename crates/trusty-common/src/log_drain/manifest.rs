@@ -480,7 +480,8 @@ impl DrainManifest {
     }
 
     /// Decode a manifest document, rejecting an unrecognised schema version.
-    fn decode(raw: &[u8]) -> Result<Self, String> {
+    // #12739: `pub(super)` so `prepared::load_local_manifest` decodes the same way.
+    pub(super) fn decode(raw: &[u8]) -> Result<Self, String> {
         let parsed: Self = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
         if parsed.version != MANIFEST_VERSION {
             return Err(format!(

@@ -40,7 +40,8 @@ Waterbury.
 
 ## Time zone
 
-All schedules are real-time and reported in **Eastern time**.
+All times are reported in **Eastern time**. Each time is marked `live` or
+`scheduled` (the feed has no realtime data for that stop).
 
 ## Response style
 

@@ -8,7 +8,8 @@
 //! and `$DATG_SESSION` as `datg.py` reads them) is no line. Otherwise one
 //! bounded `datg --project <dir> reminders --due --json` (found on `PATH`,
 //! stdin closed) lists the rows, and `il_remind.footer_line` formats them:
-//! at most five `<task>#<n> <note[:60]>` joined by ` · `, then `+N more`. A
+//! at most five `<task>#<n> <msg_limits.short(note, 120)>` joined by ` · `
+//! (a note over 120 characters is cut at a word and ends with `…`), then `+N more`. A
 //! failure is `Reminders: check failed (<Type>: <msg[:80]>)`.
 //! Intended divergence (#12029 P2g): the frozen script imports `datg` and
 //! `il_remind` and reads the state in process; the port reads the same rows
@@ -26,8 +27,10 @@ use std::process::Command;
 use std::time::Duration;
 
 use super::Ctx;
+use crate::hooks::pending_dedupe::short;
 use crate::process::{RunFailure, run_bounded};
 use crate::pyjson_load::{PyValue, loads};
+use crate::pystr::py_repr;
 use crate::pyval::{get, py_str};
 
 /// How long the `datg` read may run.
@@ -35,7 +38,8 @@ const DATG_TIMEOUT: Duration = Duration::from_secs(10);
 /// `il_remind.FOOTER_MAX`.
 const FOOTER_MAX: usize = 5;
 /// `il_remind.FOOTER_NOTE`.
-const FOOTER_NOTE: usize = 60;
+// #12294: freeze 2b2096bf06 raised the footer note limit from 60 to 120.
+const FOOTER_NOTE: usize = 120;
 /// The variables `datg.py` resolves its state directory from.
 const DATG_ENV: [&str; 3] = ["DATG_STATE_DIR", "DATG_SESSION", "TMUX_PANE"];
 
@@ -166,21 +170,32 @@ fn exit_failure(last: &str, code: Option<i32>) -> Failure {
 }
 
 /// `x[k]`: a missing key is the `KeyError` the script catches.
-fn field(x: &PyValue, k: &str) -> Result<String, Failure> {
-    get(x, k)
-        .map(py_str)
-        .ok_or_else(|| ("KeyError".into(), crate::pystr::py_repr(k)))
+fn item<'a>(x: &'a PyValue, k: &str) -> Result<&'a PyValue, Failure> {
+    get(x, k).ok_or_else(|| ("KeyError".into(), py_repr(k)))
 }
 
-/// `il_remind.footer_line(rows)`.
+/// `str(x[k])`, with [`item`]'s `KeyError`.
+fn field(x: &PyValue, k: &str) -> Result<String, Failure> {
+    item(x, k).map(py_str)
+}
+
+/// Why: a hard 60-character slice ended a footer note mid-word with no sign
+/// it was cut (freeze 2b2096bf06).
+/// What: `il_remind.footer_line(rows)`: `<task>#<n> <msg_limits.short(note,
+/// 120)>` for at most five rows, then `+N more`; a missing key is the
+/// `KeyError` of the first one read (`task`, `n`, then `note`).
+/// Test: `footer_line_matches_the_freeze_il_remind`.
 fn footer_line(rows: &[PyValue]) -> Result<String, Failure> {
     if rows.is_empty() {
         return Ok(String::new());
     }
     let mut parts = Vec::new();
     for x in rows.iter().take(FOOTER_MAX) {
-        let note: String = field(x, "note")?.chars().take(FOOTER_NOTE).collect();
-        parts.push(format!("{}#{} {note}", field(x, "task")?, field(x, "n")?));
+        // #12294: `f"{key(x)} {short(x['note'], 120)}"` reads task, n, note in that order.
+        let key = format!("{}#{}", field(x, "task")?, field(x, "n")?);
+        // #12294: `msg_limits.short`, the one copy `il::fit::short_word` also calls.
+        let note = short(item(x, "note")?, FOOTER_NOTE);
+        parts.push(format!("{key} {note}"));
     }
     if rows.len() > FOOTER_MAX {
         parts.push(format!("+{} more", rows.len() - FOOTER_MAX));
@@ -222,5 +237,37 @@ pub(crate) fn reminders_line(ctx: &Ctx) -> String {
             let msg: String = msg.chars().take(80).collect();
             format!("Reminders: check failed ({class}: {msg})")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #12294: `tests/fixtures/reminders/gen.py` recorded each case from the
+    /// freeze `il_remind.footer_line`: the 120 limit, the word cut, `…`, a
+    /// hard cut with no space, multi-byte notes, folding, `None`, a number,
+    /// `+N more`, and the `KeyError` of the first missing key.
+    #[test]
+    fn footer_line_matches_the_freeze_il_remind() {
+        let cases = include_str!("../../../tests/fixtures/reminders/footer_note.jsonl");
+        let mut n = 0;
+        for line in cases.lines().filter(|l| !l.trim().is_empty()) {
+            let case = loads(line).unwrap_or_else(|e| panic!("{e:?}: {line}"));
+            let rows = match get(&case, "rows") {
+                Some(PyValue::List(rows)) => rows.clone(),
+                other => panic!("no rows: {other:?}"),
+            };
+            let got = footer_line(&rows);
+            match (get(&case, "want"), get(&case, "error")) {
+                (Some(want), _) => assert_eq!(got, Ok(py_str(want)), "{line}"),
+                (None, Some(PyValue::List(e))) if e.len() == 2 => {
+                    assert_eq!(got, Err((py_str(&e[0]), py_str(&e[1]))), "{line}");
+                }
+                other => panic!("bad case {other:?}: {line}"),
+            }
+            n += 1;
+        }
+        assert_eq!(n, 15, "every recorded case ran");
     }
 }

@@ -21,7 +21,7 @@
 //! daemon verifies the version-check path without triggering an install.
 
 use anyhow::Result;
-use trusty_common::update::{UpdateInfo, check_crates_io, upgrade_and_restart};
+use trusty_common::update::{UpdateInfo, lookup_crates_io, upgrade_and_restart};
 
 /// Handle `trusty-memory upgrade [--check] [--yes]`.
 ///
@@ -48,7 +48,10 @@ pub async fn handle_upgrade(check_only: bool, yes: bool) -> Result<()> {
 
     eprintln!("Checking for updates to {crate_name} (current: {current})…");
 
-    let info: Option<UpdateInfo> = check_crates_io(crate_name, current).await;
+    // #12480: a failed lookup is an error, never "up to date".
+    let info: Option<UpdateInfo> = lookup_crates_io(crate_name, current)
+        .await
+        .map_err(anyhow::Error::new)?;
 
     match info {
         None => {

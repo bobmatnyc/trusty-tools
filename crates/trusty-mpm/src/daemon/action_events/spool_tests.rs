@@ -861,7 +861,13 @@ fn deferring(dir: &Path, sock: &Path) -> (ActionPublisher, Vec<HarnessEvent>, Ve
     let spool_dir = dir.join("spool");
     let (first, second) = (fresh_events(2), fresh_events(2));
     spool::persist(&spool_dir, &first).expect("persist the first file");
+    let before = spool_files(&spool_dir);
     spool::persist(&spool_dir, &second).expect("persist the deferred file");
+    let deferred: Vec<PathBuf> = spool_files(&spool_dir)
+        .into_iter()
+        .filter(|p| !before.contains(p))
+        .collect();
+    assert_eq!(deferred.len(), 1, "one deferred file: {deferred:?}");
     // #10748: drop any flock a sibling test's fork inherited from persist.
     crate::test_support::relink_spool_files(&spool_dir);
     let publisher = ActionPublisher::with_buffer(sock, 4, BUFFER_BYTES).with_spool(Some(spool_dir));
@@ -870,7 +876,23 @@ fn deferring(dir: &Path, sock: &Path) -> (ActionPublisher, Vec<HarnessEvent>, Ve
         first.len(),
         "the budget takes the first file only"
     );
+    // #12521: the replay locked the deferred file to size it, then released
+    // it; a sibling test's fork in that window still holds the lock, and the
+    // mid-run re-take reads the file as held. Only the deferred file is moved:
+    // the publisher's claim on the first stays where it is.
+    crate::test_support::relink_spool_file(&deferred[0]);
     (publisher, first, second)
+}
+
+/// The `.ndjson` files in `spool`, sorted.
+fn spool_files(spool: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(spool)
+        .expect("read spool")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "ndjson"))
+        .collect();
+    files.sort();
+    files
 }
 
 /// #10517: once a delivered flush retires the first claim, the deferred

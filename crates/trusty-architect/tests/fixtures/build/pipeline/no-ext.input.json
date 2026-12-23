@@ -1,0 +1,271 @@
+{
+ "now": 1795200000.0,
+ "since": 1795113600.0,
+ "rows": [
+  [
+   "org-a/alpha",
+   [
+    {
+     "databaseId": 11,
+     "headSha": "h1",
+     "event": "pull_request",
+     "url": "https://example.invalid/r/11",
+     "workflowName": "CI",
+     "status": "in_progress",
+     "createdAt": "2026-11-20T17:50:00Z"
+    },
+    {
+     "databaseId": 12,
+     "headSha": "m9",
+     "event": "push",
+     "url": "https://example.invalid/r/12",
+     "workflowName": "Release binaries",
+     "status": "completed",
+     "conclusion": "success",
+     "createdAt": "2026-11-20T17:16:40Z",
+     "startedAt": "2026-11-20T17:16:50Z",
+     "updatedAt": "2026-11-20T17:33:20Z",
+     "headBranch": "main"
+    },
+    {
+     "databaseId": 13,
+     "headSha": "m8",
+     "workflowName": "Publish",
+     "status": "queued",
+     "createdAt": "2026-11-18T11:06:40Z"
+    }
+   ],
+   [
+    {
+     "number": 1,
+     "state": "OPEN",
+     "title": "first",
+     "url": "u1",
+     "author": {
+      "login": "dev1"
+     },
+     "headRefName": "b1",
+     "headRefOid": "h1",
+     "createdAt": "2026-11-20T16:40:00Z",
+     "updatedAt": "2026-11-20T18:30:00Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "build",
+       "status": "IN_PROGRESS",
+       "startedAt": "2026-11-20T17:50:00Z"
+      },
+      {
+       "__typename": "StatusContext",
+       "context": "lint",
+       "state": "SUCCESS",
+       "startedAt": "2026-11-20T17:48:20Z"
+      }
+     ]
+    },
+    {
+     "number": 1,
+     "state": "OPEN",
+     "title": "first dup"
+    },
+    {
+     "number": 3,
+     "state": "OPEN",
+     "title": "third",
+     "isDraft": true,
+     "author": {
+      "login": "dev2"
+     },
+     "headRefOid": "h3",
+     "createdAt": "2026-11-20T10:20:00Z",
+     "updatedAt": "2026-11-20T18:25:00Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "test",
+       "status": "COMPLETED",
+       "conclusion": "FAILURE",
+       "startedAt": "2026-11-20T10:36:40Z",
+       "completedAt": "2026-11-20T10:53:20Z"
+      }
+     ],
+     "latestReviews": [
+      {
+       "state": "CHANGES_REQUESTED",
+       "submittedAt": "2026-11-20T11:10:00Z",
+       "author": {
+        "login": "rev1"
+       }
+      }
+     ]
+    },
+    {
+     "number": 4,
+     "state": "OPEN",
+     "title": "stale one",
+     "url": "u4",
+     "author": {
+      "login": "dev3"
+     },
+     "createdAt": "2026-10-11T18:40:00Z",
+     "updatedAt": "2026-10-31T18:40:00Z"
+    },
+    {
+     "number": 5,
+     "state": "OPEN",
+     "title": "fifth",
+     "author": {
+      "login": "dev1"
+     },
+     "headRefOid": "h5",
+     "createdAt": "2026-11-20T04:46:40Z",
+     "updatedAt": "2026-11-20T18:23:20Z",
+     "mergeStateStatus": "BLOCKED",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "build",
+       "status": "COMPLETED",
+       "conclusion": "SUCCESS",
+       "startedAt": "2026-11-20T05:03:20Z",
+       "completedAt": "2026-11-20T05:20:00Z"
+      }
+     ],
+     "latestReviews": [
+      {
+       "state": "APPROVED",
+       "submittedAt": "2026-11-20T05:36:40Z"
+      },
+      {
+       "state": "COMMENTED"
+      }
+     ]
+    },
+    {
+     "number": 6,
+     "state": "OPEN",
+     "title": "sixth",
+     "createdAt": "2026-11-20T18:33:20Z",
+     "updatedAt": "2026-11-20T18:35:00Z"
+    },
+    {
+     "number": 7,
+     "state": "MERGED",
+     "title": "merged",
+     "mergedAt": "2026-11-20T18:38:20Z"
+    }
+   ],
+   {
+    "jobs": {
+     "11": [
+      {
+       "runner_name": "evo-1",
+       "labels": [
+        "self-hosted",
+        "evo"
+       ]
+      },
+      {
+       "runner_name": "mac-mini",
+       "labels": [
+        "self-hosted",
+        "macOS"
+       ]
+      }
+     ],
+     "12": [
+      {
+       "labels": [
+        "ubuntu-latest"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  [
+   "Org-A/Alpha",
+   [],
+   [
+    {
+     "number": 99,
+     "state": "OPEN"
+    }
+   ],
+   null
+  ],
+  [
+   "org-b/beta",
+   [],
+   [
+    {
+     "number": 1,
+     "state": "OPEN",
+     "title": "beta one",
+     "author": {
+      "login": "dev4"
+     },
+     "headRefOid": "hb",
+     "createdAt": "2026-11-19T17:40:00Z",
+     "updatedAt": "2026-11-20T18:38:20Z",
+     "statusCheckRollup": [
+      {
+       "__typename": "CheckRun",
+       "name": "a",
+       "status": "QUEUED"
+      },
+      {
+       "__typename": "StatusContext",
+       "context": "ext",
+       "state": "PENDING"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "b",
+       "status": "QUEUED"
+      },
+      {
+       "__typename": "CheckRun",
+       "name": "c",
+       "status": "WAITING"
+      }
+     ]
+    }
+   ],
+   {
+    "releases": [
+     {
+      "tag": "v1.0.0",
+      "published": 1795193000.0,
+      "url": "u",
+      "assets": [
+       {
+        "name": "x.tar.gz",
+        "size": 10
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ ],
+ "events": [
+  {
+   "ts": 1795199500.0,
+   "text": "pinned #1 and #5"
+  },
+  {
+   "ts": 1795199800.0,
+   "text": "critic BLOCKED #6"
+  },
+  {
+   "ts": 1795199900.0,
+   "text": "critic APPROVE #9"
+  },
+  {
+   "ts": 1795199950.0,
+   "text": "spin #5"
+  }
+ ],
+ "ext": null
+}

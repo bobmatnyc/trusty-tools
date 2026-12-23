@@ -1,0 +1,21 @@
+[
+  {"id": "doc01", "format": "pdf", "letter_runs": 5821, "long_letters": 5536, "digit_tokens": 1176, "other": 2395, "newline_runs": 744, "measured": 11186.0},
+  {"id": "doc02", "format": "pdf", "letter_runs": 3590, "long_letters": 2270, "digit_tokens": 285, "other": 849, "newline_runs": 383, "measured": 5343.0},
+  {"id": "doc03", "format": "pdf", "letter_runs": 35064, "long_letters": 26833, "digit_tokens": 10091, "other": 19050, "newline_runs": 3579, "measured": 73716.0},
+  {"id": "doc04", "format": "pdf", "letter_runs": 39579, "long_letters": 30623, "digit_tokens": 12080, "other": 20688, "newline_runs": 5034, "measured": 88388.0},
+  {"id": "doc05", "format": "pdf", "letter_runs": 8800, "long_letters": 6046, "digit_tokens": 2502, "other": 4274, "newline_runs": 1304, "measured": 18326.0},
+  {"id": "doc06", "format": "pdf", "letter_runs": 3023, "long_letters": 2691, "digit_tokens": 258, "other": 684, "newline_runs": 383, "measured": 5312.0},
+  {"id": "doc07", "format": "pdf", "letter_runs": 629, "long_letters": 624, "digit_tokens": 43, "other": 153, "newline_runs": 85, "measured": 1208.0},
+  {"id": "doc08", "format": "docx", "letter_runs": 2506, "long_letters": 1773, "digit_tokens": 194, "other": 960, "newline_runs": 118, "measured": 3821.0},
+  {"id": "doc09", "format": "pdf", "letter_runs": 1040, "long_letters": 851, "digit_tokens": 125, "other": 543, "newline_runs": 149, "measured": 2131.0},
+  {"id": "doc10", "format": "docx", "letter_runs": 4008, "long_letters": 3097, "digit_tokens": 652, "other": 2575, "newline_runs": 201, "measured": 6670.0},
+  {"id": "doc11", "format": "docx", "letter_runs": 981, "long_letters": 999, "digit_tokens": 76, "other": 188, "newline_runs": 47, "measured": 1355.0},
+  {"id": "doc12", "format": "pptx", "letter_runs": 1574, "long_letters": 1243, "digit_tokens": 119, "other": 923, "newline_runs": 108, "measured": 2402.0},
+  {"id": "doc13", "format": "pdf", "letter_runs": 952, "long_letters": 753, "digit_tokens": 232, "other": 548, "newline_runs": 161, "measured": 2344.0},
+  {"id": "doc14", "format": "pptx", "letter_runs": 1994, "long_letters": 1575, "digit_tokens": 200, "other": 1085, "newline_runs": 115, "measured": 3028.0},
+  {"id": "doc15", "format": "text", "letter_runs": 19846, "long_letters": 19313, "digit_tokens": 2129, "other": 10927, "newline_runs": 2810, "measured": 34797.0},
+  {"id": "doc16", "format": "pptx", "letter_runs": 15469, "long_letters": 14999, "digit_tokens": 3766, "other": 8876, "newline_runs": 554, "measured": 31804.0},
+  {"id": "doc17", "format": "docx", "letter_runs": 9546, "long_letters": 9308, "digit_tokens": 5962, "other": 8311, "newline_runs": 318, "measured": 32323.0},
+  {"id": "doc18", "format": "text", "letter_runs": 8244, "long_letters": 6710, "digit_tokens": 1389, "other": 3907, "newline_runs": 1073, "measured": 17426.0},
+  {"id": "doc19", "format": "text", "letter_runs": 66919, "long_letters": 56023, "digit_tokens": 7372, "other": 33385, "newline_runs": 8659, "measured": 117816.0}
+]

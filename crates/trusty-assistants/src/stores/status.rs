@@ -505,8 +505,8 @@ fn failed_stages(body: &serde_json::Value) -> Vec<String> {
 /// Probe whether `palace` exists on the trusty-memory daemon.
 ///
 /// Why: `memory.drawers_list` with `limit: 1` is the cheapest existence check
-/// that does NOT create anything — `palace_create`, which the rest of this
-/// crate uses (`memory::trusty_client`), is an ensure/create and would silently
+/// that does NOT create anything — `palace_create` is an ensure/create and
+/// would silently
 /// conjure a palace a status probe has no business creating. This is the
 /// method its REST predecessor (`GET …/drawers?limit=1`) folded onto.
 /// What: `(true, None)` when the daemon answers. A not-found refusal is the

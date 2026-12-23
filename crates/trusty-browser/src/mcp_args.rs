@@ -29,12 +29,16 @@ pub enum Kind {
     OptStr,
     /// `int`.
     Int,
+    /// `int | None` (#14053).
+    OptInt,
     /// `bool`.
     Bool,
     /// `list[str]`.
     ListStr,
     /// `list[str] | None`.
     OptListStr,
+    /// `list[int] | None` (#12977).
+    OptListInt,
 }
 
 /// A field's default; [`Default::Required`] has none.
@@ -160,7 +164,10 @@ fn coerce(f: &Field, v: &Json, issues: &mut Vec<Issue>) -> Option<Json> {
         });
         None
     };
-    let nullable = matches!(f.kind, Kind::OptStr | Kind::OptListStr);
+    let nullable = matches!(
+        f.kind,
+        Kind::OptStr | Kind::OptInt | Kind::OptListStr | Kind::OptListInt
+    );
     if nullable && *v == Json::Null {
         return Some(Json::Null);
     }
@@ -169,7 +176,7 @@ fn coerce(f: &Field, v: &Json, issues: &mut Vec<Issue>) -> Option<Json> {
             Json::Str(_) => Some(v.clone()),
             _ => fail("string_type", "Input should be a valid string"),
         },
-        Kind::Int => match int(v) {
+        Kind::Int | Kind::OptInt => match int(v) {
             Ok(i) => Some(i),
             Err((kind, msg)) => fail(kind, msg),
         },
@@ -194,6 +201,25 @@ fn coerce(f: &Field, v: &Json, issues: &mut Vec<Issue>) -> Option<Json> {
                 }
             }
             ok.then(|| v.clone())
+        }
+        // #12977: each item is a pydantic lax int, located `<field>.<index>`.
+        Kind::OptListInt => {
+            let Json::Array(items) = v else {
+                return fail("list_type", "Input should be a valid list");
+            };
+            let mut out = Vec::with_capacity(items.len());
+            for (i, item) in items.iter().enumerate() {
+                match int(item) {
+                    Ok(n) => out.push(n),
+                    Err((kind, msg)) => issues.push(Issue {
+                        loc: format!("{}.{i}", f.name),
+                        kind,
+                        msg,
+                        input: item.clone(),
+                    }),
+                }
+            }
+            (out.len() == items.len()).then_some(Json::Array(out))
         }
     }
 }
@@ -438,5 +464,24 @@ mod tests {
             truncate(&s),
             format!("{}...é{}", "x".repeat(25), "y".repeat(22))
         );
+    }
+
+    /// #12977: `list[int] | None` defaults to null, coerces each item as a lax
+    /// int (a JSON-list string included) and names a bad item by index.
+    #[test]
+    fn an_optional_int_list_coerces_items_and_names_a_bad_one() {
+        let fields = [field("tabs", Kind::OptListInt, Default::Null)];
+        let parse = |s: &str| Json::parse(s.as_bytes()).expect("json");
+        let ok = |args: &str| {
+            let got = validate("t", &fields, &parse(args)).expect("valid");
+            Json::object(got).dumps(false).expect("dumps")
+        };
+        assert_eq!(ok("{}"), r#"{"tabs":null}"#);
+        assert_eq!(ok(r#"{"tabs":[12,"13",true]}"#), r#"{"tabs":[12,13,1]}"#);
+        assert_eq!(ok(r#"{"tabs":"[12]"}"#), r#"{"tabs":[12]}"#);
+        let bad = validate("t", &fields, &parse(r#"{"tabs":[12,"x"]}"#)).expect_err("bad item");
+        assert!(bad.contains("tabs.1"), "{bad}");
+        let not_list = validate("t", &fields, &parse(r#"{"tabs":12}"#)).expect_err("not a list");
+        assert!(not_list.contains("list_type"), "{not_list}");
     }
 }

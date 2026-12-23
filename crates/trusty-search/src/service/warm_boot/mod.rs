@@ -19,15 +19,23 @@
 //!       `colocated_scan_deduplicates_against_known_ids`,
 //!       `colocated_scan_deduplicates_by_root_path_against_basename_legacy_id`.
 
+// #12587: the one conditional Full Disk Access notice.
+pub mod fda;
 pub(super) mod probe;
+pub(crate) mod reprobe;
 pub mod restore;
 pub(crate) mod scan;
 pub mod stages;
+// #12365: test seam that hangs the volume probe for chosen roots.
+#[doc(hidden)]
+pub mod stall_probe;
 pub mod triage;
 
 #[allow(deprecated)]
 pub use probe::leaked_probe_thread_count; // deprecated alias for probe_thread_failures (#822)
 pub use probe::probe_thread_failures;
+// #12365: the lazy re-probe reuses the boot probe's deadline.
+pub(crate) use probe::volume_probe_timeout;
 
 use std::collections::HashSet;
 use std::path::PathBuf;

@@ -28,6 +28,10 @@ use super::seed::refresh::sha256_hex;
 /// The backup root, below the Architect directory.
 pub(crate) const ROOT: &str = ".trusty-mpm/architect-bundle";
 
+// #12406: edits replaced after the release kept a copy of the same file.
+#[path = "launch_backup_edits.rs"]
+mod edits;
+
 /// The manifest file name inside one release's directory.
 const MANIFEST: &str = "manifest.tsv";
 
@@ -45,6 +49,8 @@ pub(crate) struct Kept {
     pub(crate) mode: u32,
     /// sha256 of the bytes the deploy writes.
     pub(crate) new_sha: String,
+    /// #12406: the bytes are an owner's edit that `--replace-edited` replaces.
+    pub(crate) edited: bool,
 }
 
 /// One manifest row.
@@ -71,8 +77,12 @@ fn release_dir(dir: &Path, version: &str) -> anyhow::Result<PathBuf> {
 /// has. A new release that replaces nothing still writes its (empty)
 /// manifest and prunes, so `restore` never rolls back two releases. A file
 /// already kept for this release keeps its first bytes (the previous
-/// release's) and takes the new sha.
+/// release's) and takes the new sha. An edit of such a file
+/// (`Kept::edited`, #12406) goes to its own slot ([`edits`]); no kept copy
+/// is ever overwritten, and the report names where each edit was kept.
 /// Test: `a_failed_backup_aborts_and_writes_nothing_11368`,
+/// `an_edit_after_a_deploy_keeps_both_copies_12406`,
+/// `two_edits_replaced_in_one_release_are_both_kept_12406`,
 /// `a_new_release_prunes_the_older_kept_copy_11368`,
 /// `a_release_that_replaces_nothing_restores_nothing_11368`.
 pub(crate) fn keep(dir: &Path, version: &str, kept: &[Kept]) -> anyhow::Result<Vec<Step>> {
@@ -84,10 +94,23 @@ pub(crate) fn keep(dir: &Path, version: &str, kept: &[Kept]) -> anyhow::Result<V
     let mut manifest = read_manifest(&root)
         .context("backup: cannot read the kept copy")?
         .unwrap_or_default();
+    let mut slots = edits::read(&root).context("backup: cannot read the kept edits")?;
+    let mut notes = Vec::new();
     for k in kept {
         if let Some(entry) = manifest.get_mut(&k.dest) {
+            // #12406: a later edit gets its own slot; the kept copy stays.
+            if k.edited {
+                notes.extend(edits::keep(&root, version, k, &entry.old_sha, &mut slots)?);
+            }
             entry.new_sha.clone_from(&k.new_sha);
             continue;
+        }
+        // #12406: name where a replaced edit's bytes are kept.
+        if k.edited {
+            notes.push(Step::Changed(format!(
+                "kept the edited {} at {ROOT}/{version}/{FILES}/{}",
+                k.dest, k.dest
+            )));
         }
         let path = root.join(FILES).join(&k.dest);
         write_atomic(&path, &k.bytes)
@@ -110,10 +133,12 @@ pub(crate) fn keep(dir: &Path, version: &str, kept: &[Kept]) -> anyhow::Result<V
             "replaced no file; {ROOT}/{version}/ records an empty kept copy"
         ))]);
     }
-    Ok(vec![Step::Changed(format!(
+    let mut steps = vec![Step::Changed(format!(
         "kept the {} replaced file(s) under {ROOT}/{version}/ for `tm architect restore`",
         kept.len()
-    ))])
+    ))];
+    steps.extend(notes);
+    Ok(steps)
 }
 
 /// Remove every release directory under [`ROOT`] except `version`'s.
@@ -235,8 +260,9 @@ impl Restored {
 /// already holds the kept bytes is unchanged; any other bytes are an edit,
 /// kept and reported (exit 1). A kept file whose sha no longer matches its
 /// manifest row fails. A release that replaced nothing restores nothing and
-/// says so. `Err`: no complete release, more than one, or a manifest row
-/// whose `dest` is outside `dir`.
+/// says so. Each edit slot (#12406) is named, and fails on a sha mismatch;
+/// restore never writes one back. `Err`: no complete release, more than one,
+/// or a manifest row whose `dest` is outside `dir`.
 /// Test: `restore_brings_back_the_previous_release_bytes_11368`,
 /// `restore_never_overwrites_an_edited_file_11368`,
 /// `a_release_that_replaces_nothing_restores_nothing_11368`,
@@ -269,10 +295,12 @@ pub(crate) fn restore(dir: &Path, version: Option<&str>) -> anyhow::Result<Resto
         ))];
         return Ok(Restored { steps, version });
     }
-    let steps = manifest
+    let mut steps: Vec<Step> = manifest
         .iter()
         .map(|(dest, e)| restore_one(dir, &root, dest, e))
         .collect();
+    // #12406: name each kept edit, checked against its sha; none is written back.
+    steps.extend(edits::report(&root, &edits::read(&root)?));
     Ok(Restored { steps, version })
 }
 

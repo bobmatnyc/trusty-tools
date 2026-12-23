@@ -171,8 +171,9 @@ pub(super) async fn dispatch_search_tool(
                         b["branch"] = Value::String(br.to_string());
                     }
                     // Issue #77 (final design): forward optional `mode`
-                    // ("code" | "text" | "data"; default "code") so the
-                    // daemon applies the matching penalty matrix.
+                    // ("code" | "text" | "data") so the daemon applies the
+                    // matching penalty matrix. #11349: an absent `mode` stays
+                    // absent, so the daemon applies no file-type penalty.
                     if let Some(m) = args.get("mode").and_then(Value::as_str) {
                         b["mode"] = Value::String(m.to_string());
                     }

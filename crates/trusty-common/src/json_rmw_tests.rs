@@ -29,6 +29,29 @@ fn insert(path: &Path, key: &str, value: u64) -> Result<(), JsonRmwError> {
     })
 }
 
+/// A tempdir for a many-holder lock race: tmpfs when the host has one.
+///
+/// Why: #12967 — every `update` holds the lock across two fsyncs (the temp
+/// file and its directory). On the remote Linux build host's shared ext4
+/// disk, where the gate runner points `TMPDIR`, fsync latency under a
+/// concurrent container lane pushed seven of eight writers past the 10 s
+/// acquisition bound. The test asserts lost-update safety, not disk latency
+/// (the #12006 and #12176 fixes, same host, same class).
+/// What: a fresh tempdir under `/dev/shm` when that directory exists and
+/// accepts one; otherwise the platform default (macOS has no `/dev/shm`).
+/// Test: `update_serialises_concurrent_threads`.
+fn lock_race_tempdir() -> TempDir {
+    let shm = Path::new("/dev/shm");
+    if shm.is_dir()
+        && let Ok(dir) = tempfile::Builder::new()
+            .prefix("trusty-common-json-rmw-")
+            .tempdir_in(shm)
+    {
+        return dir;
+    }
+    TempDir::new().expect("tempdir")
+}
+
 #[test]
 fn lock_path_is_a_sidecar() {
     let got = lock_path(Path::new("/data/projects.json"));
@@ -74,7 +97,8 @@ fn update_publishes_atomically_leaving_no_temp() {
 /// Test: this IS the test.
 #[test]
 fn update_serialises_concurrent_threads() {
-    let dir = TempDir::new().expect("tempdir");
+    // #12967: tmpfs, so host fsync latency cannot time the holders out.
+    let dir = lock_race_tempdir();
     let path = dir.path().join("doc.json");
 
     std::thread::scope(|scope| {

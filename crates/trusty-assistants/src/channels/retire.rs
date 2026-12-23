@@ -114,17 +114,20 @@ fn legacy_names(raw: &str) -> anyhow::Result<Vec<String>> {
         .collect())
 }
 
-/// The channel ids `channels_json` declares, or an empty set when it is absent
-/// or unreadable — either way, nothing is covered and nothing is removed.
+/// The channel ids `channels_json` declares, or an empty set when it is absent,
+/// unreadable or rejected by the loader — nothing is covered, nothing removed.
+/// Test: `a_file_the_loader_rejects_covers_nothing`.
 fn stored_ids(channels_json: &Path) -> std::collections::HashSet<String> {
-    #[derive(serde::Deserialize)]
-    struct Record {
-        id: String,
-    }
+    // #12453 M25: the loader's own parser, so a file it rejects covers nothing.
     std::fs::read_to_string(channels_json)
         .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<Record>>(&raw).ok())
-        .map(|records| records.into_iter().map(|record| record.id).collect())
+        .and_then(|raw| super::accounts::parse_file(&raw).ok())
+        .map(|file| {
+            file.bindings
+                .into_iter()
+                .map(|binding| binding.id)
+                .collect()
+        })
         .unwrap_or_default()
 }
 

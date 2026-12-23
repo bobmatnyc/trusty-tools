@@ -320,6 +320,8 @@ pub(crate) fn restart_live(
     let mode = super::launch_deploy::Mode {
         dry_run: false,
         restart: !inside,
+        // #12406: `--replace-edited` is an `up` flag only.
+        replace_edited: false,
     };
     let deploy = || super::launch_deploy::live(dir, names, mode);
     let ops = Ops {

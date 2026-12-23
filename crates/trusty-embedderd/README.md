@@ -1,6 +1,10 @@
 # trusty-embedderd
 
-Standalone ONNX embedding daemon for trusty-tools (issue #164 consolidation).
+A library used by trusty-search: the unified ONNX embedding daemon with stdio and Unix-socket transports and a batch queue. The `trusty-embedderd` binary is built by trusty-search.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
+Standalone ONNX embedding daemon for trusty-tools.
 
 ## Purpose
 
@@ -13,14 +17,14 @@ Two transports share a single `BatchQueue` and a single ONNX session:
 
 - **stdio** (`--stdio`): sidecar mode — JSON-RPC 2.0 over piped stdin/stdout.
   This is the **default auto-spawn transport** when `trusty-search start` spawns
-  `trusty-embedderd` as a supervised child process (issue #110 Phase 2).
+  `trusty-embedderd` as a supervised child process.
 - **UDS** (`--socket /path`): low-latency in-host transport via a hardened Unix
   domain socket, for a daemon the operator manages themselves.
 
-A third, **HTTP** (`--http addr:port`), was retired in #6289 — this daemon binds
+A third, **HTTP** (`--http addr:port`), is retired: this daemon binds
 no TCP port. See "HTTP mode — removed" below.
 
-### AL2023 / glibc < 2.38 hosts (issue #2222)
+### AL2023 / glibc < 2.38 hosts
 
 This crate is not installed standalone — it is bundled and built as part of
 `cargo install trusty-search` (see `crates/trusty-search/src/bin/trusty-embedderd.rs`).
@@ -46,7 +50,7 @@ When used as a sidecar the lifecycle is implicit: when the parent closes its
 write end of the pipe (on exit), the child's stdin reaches EOF and the daemon
 exits cleanly with code 0. No explicit kill signal needed.
 
-You can also run it manually for testing the stdio transport. As of #1318 this
+You can also run it manually for testing the stdio transport. This
 crate is **library-only** — the `trusty-embedderd` binary is produced solely by
 `trusty-search`, so run it via that crate's bundled bin target:
 
@@ -66,10 +70,9 @@ The socket's directory is held at `0700` and the socket itself at `0600`, and
 every accepted connection is checked against this process's own uid before a
 byte is read.
 
-### HTTP mode — removed (#6289)
+### HTTP mode — removed
 
-`--http` bound `127.0.0.1:7890` and did so by default. It is retired under
-[ADR-0032](../../docs/adr/0032-no-service-owns-http-console-is-the-only-http-surface.md):
+`--http` bound `127.0.0.1:7890` and did so by default. It is retired:
 no trusty-\* service owns an HTTP surface, and `trusty-console` is the only
 one. Passing the flag now fails at startup with a message saying so. Use
 `--socket` for a manually managed daemon; `TRUSTY_EMBEDDERD_ADDR` is inert.
@@ -83,7 +86,7 @@ All logs are written to **stderr**. Stdout is reserved for JSON-RPC frames in
 |---|---|---|---|
 | `--stdio` | off | — | Stdio sidecar mode. Mutually exclusive with `--socket`. |
 | `--socket <path>` | none | `TRUSTY_EMBEDDERD_SOCKET` | Path for the UDS socket. |
-| `--http <addr>` | — | — | **Removed (#6289).** Accepted only so the daemon can refuse it by name; see above. |
+| `--http <addr>` | — | — | **Removed.** Accepted only so the daemon can refuse it by name; see above. |
 
 Exactly one of `--stdio` and `--socket` is required — there is no default
 transport, because the default used to be a TCP listener.
@@ -157,8 +160,8 @@ cargo install trusty-search --locked   # installs trusty-search AND trusty-embed
 trusty-search start                    # auto-spawns trusty-embedderd --stdio, supervised
 ```
 
-As of #1318 (single-owner-per-binary) the `trusty-embedderd` **binary** is no
-longer produced by this crate standalone — it is installed solely via
+The `trusty-embedderd` **binary** is not
+produced by this crate standalone — it is installed solely via
 `cargo install trusty-search` (the host that bundles and supervises it). This
 crate is still published to crates.io as a **library** for dependent crates.
 

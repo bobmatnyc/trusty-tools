@@ -1,8 +1,14 @@
 pub mod bm25;
+// #13137: blocking filesystem work under a deadline and a thread cap.
+pub mod bounded_io;
 // #6581: the one owner of the chunk-id grammar (build / validate / parse).
 pub mod chunk_id;
 pub mod chunker;
 pub mod classifier;
+// #13170: download a dataless file on a thread allowed to materialize it.
+pub mod cloud_fetch;
+// #13137: cloud-only (dataless) file detection for the walker and reads.
+pub mod cloud_file;
 #[cfg(feature = "clustering")]
 pub mod concept_cluster;
 pub mod corpus;
@@ -41,6 +47,7 @@ pub mod sops;
 pub mod store;
 pub mod store_config;
 pub mod symbol_graph;
+pub mod vector_off;
 
 pub use chunker::{chunk_ast, chunk_text, ChunkType, RawChunk};
 pub use classifier::{QueryClassifier, QueryIntent};

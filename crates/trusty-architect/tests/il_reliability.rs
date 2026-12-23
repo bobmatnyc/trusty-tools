@@ -316,9 +316,31 @@ fn torn_log_tail_is_repaired_by_the_next_append() {
     assert!(acts.stdout.contains("after the tear"), "{}", acts.stdout);
 }
 
+/// Temp dir for a test that queues many fsync-heavy writers behind the store lock.
+///
+/// Why: #13192 - `concurrent_writers_serialise` runs 60 ops, each holding the lock
+/// across several fsyncs. On the remote Linux build host's loaded disk, where `TMPDIR`
+/// points, the queue outlasted the 20 s lock wait. The test asserts mutual exclusion,
+/// not disk latency (same fix as #12248 / #12176 in `ledger_writer.rs`).
+/// What: a fresh tempdir under `/dev/shm` when that directory exists and accepts one;
+/// otherwise the platform default (macOS has no `/dev/shm`). `flock` is the same on tmpfs.
+/// Test: `concurrent_writers_serialise`.
+fn lock_race_tempdir() -> std::io::Result<tempfile::TempDir> {
+    let shm = Path::new("/dev/shm");
+    if shm.is_dir()
+        && let Ok(dir) = tempfile::Builder::new()
+            .prefix("trusty-architect-il-")
+            .tempdir_in(shm)
+    {
+        return Ok(dir);
+    }
+    tempfile::tempdir()
+}
+
 #[test]
 fn concurrent_writers_serialise() {
-    let tmp = tempfile::tempdir().unwrap();
+    // #13192: tmpfs, so host fsync latency cannot starve a writer past the 20 s wait.
+    let tmp = lock_race_tempdir().unwrap();
     let project = Arc::new(fresh_project(tmp.path()));
     let dir = datg_dir(&project);
     let v0 = Json::parse(&read(&dir, "state.json"))

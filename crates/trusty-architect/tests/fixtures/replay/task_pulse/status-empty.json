@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "argv": [
+    "status"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "task pulse: 0 rejects, 0 orphans, 0 compliance misses\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

@@ -175,6 +175,30 @@ cat > "${repo}/crates/nodir-crate/CHANGELOG.md" <<'EOF'
 EOF
 run_case "no changelog.d/ directory, section present" 0 "-" "$repo" nodir-crate
 
+# ===========================================================================
+# 5. #13646: a prerelease (X.Y.Z-rc.N) manifest version is read, not refused.
+#    The version comes from Cargo.toml (no version argument) — the standalone
+#    path that used to fail. Exit 0 with a `## [2.0.0-rc.1]` section.
+# ===========================================================================
+repo="$(mkrepo rc rc-crate rc-crate 2.0.0-rc.1)"
+mkdir -p "${repo}/crates/rc-crate/changelog.d"
+echo "placeholder" > "${repo}/crates/rc-crate/changelog.d/README.md"
+printf '# Changelog\n\n---\n\n## [2.0.0-rc.1] - 2026-01-01\n\n### Added\n\n- the rc entry\n' > "${repo}/crates/rc-crate/CHANGELOG.md"
+run_case "rc manifest version, assembled" 0 "-" "$repo" rc-crate
+run_case "rc explicit version, assembled" 0 "-" "$repo" rc-crate 2.0.0-rc.1
+# The same rc crate with no section is a real finding, not a silent pass.
+repo="$(mkrepo rc-nosection rc-ns rc-ns 2.0.0-rc.2)"
+printf '# Changelog\n\n---\n\n## [2.0.0-rc.1] - 2026-01-01\n' > "${repo}/crates/rc-ns/CHANGELOG.md"
+run_case "rc manifest version, no section" 1 "NO-SECTION" "$repo" rc-ns
+
+# Malformed prerelease strings are usage errors (exit 2), never a pass and
+# never downgraded to a finding.
+for bad in "2.0.0-rc..1" "2.0.0-" "2.0.0-rc_1" "2.0.0-.rc"; do
+  repo="$(mkrepo "bad-${bad//[^0-9a-z]/_}" bad-crate bad-crate "$bad")"
+  run_case "malformed manifest version '${bad}'" 2 "could not find version" "$repo" bad-crate
+  run_case "malformed version argument '${bad}'" 2 "invalid version" "$repo" bad-crate "$bad"
+done
+
 echo
 echo "check-changelog-assembled-selftest: ${PASSED} passed, ${FAILED} failed."
 [ "$FAILED" -eq 0 ]

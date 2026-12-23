@@ -12,6 +12,8 @@
 #   asserts the exit status of the gate per case.
 #   CHECK_TAG_ANCESTRY=<path> runs the cases against another implementation
 #   (used to show new cases are red under an older rule).
+#   The --release-sha cases (#11706) cover a release PR's merge SHA one
+#   commit behind main: named and on main passes; off main, or not HEAD, fails.
 # Test: this IS the test. Run: bash scripts/check-tag-ancestry-selftest.sh
 
 set -uo pipefail
@@ -101,6 +103,12 @@ expect "FAIL when fetch fails"                  1 "${TMP}/nofetch" origin/main
 expect "FAIL when origin/main ref is missing"   1 "${TMP}/noref" main-v1.0.0 --no-fetch
 t "--at-tip pass at release branch tip"         0 trusty-mpm-v1.9.0 --at-tip
 expect "--at-tip FAIL behind main tip"          1 "${W}" main~1 --at-tip
+# #11706: a merge after the release PR; HEAD is the named release SHA one behind.
+behind="$(git -C "${W}" rev-parse main~1)"; feat="$(git -C "${W}" rev-parse feature/x)"
+expect "--release-sha pass one behind main tip" 0 "${W}" main~1 --at-tip --release-sha "${behind}"
+expect "--release-sha FAIL non-ancestor SHA"    1 "${W}" feature/x --at-tip --release-sha "${feat}"
+expect "--release-sha FAIL HEAD is not the SHA" 1 "${W}" main --at-tip --release-sha "${behind}"
+expect "--release-sha usage error without --at-tip" 2 "${W}" main~1 --release-sha "${behind}"
 t "FAIL version mismatch (Cargo.toml 1.2.4)"    1 trusty-x-v1.2.3
 t "FAIL non-tip commit on release branch"       1 trusty-n-v1.0.0
 t "FAIL wrong crate (no crates/trusty-y)"       1 trusty-y-v1.0.0

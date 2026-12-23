@@ -255,6 +255,67 @@ impl TransitionTracker {
     }
 }
 
+/// How long after a WARN a service's next failing transition stays at DEBUG.
+///
+/// Why: a slow daemon flapping Up/Down/Up every poll logged a line per flip
+/// (#12849); one WARN per ten minutes per service keeps the first and drops
+/// the echoes.
+pub const FLAP_QUIET_WINDOW: Duration = Duration::from_secs(600);
+
+/// Per-service memory for [`TransitionLogLevels`].
+#[derive(Default)]
+struct FlapState {
+    last_warn: Option<Instant>,
+    failing: bool,
+    quiet: bool,
+}
+
+/// The tracing level for each logged service transition (#12849).
+///
+/// Why: every transition logged at INFO, so a flapping service filled the log
+/// with identical Up/Down pairs (#12849).
+/// What: a move from a healthy state into `down` or `degraded` is WARN, unless
+/// the same service warned within [`FLAP_QUIET_WINDOW`]; then that failure and
+/// the recovery that ends it are DEBUG. A recovery to `up` is INFO. A move
+/// between two failing states, or into `unknown`, is DEBUG.
+/// Test: `a_flapping_service_warns_once_per_window_12849`.
+#[derive(Default)]
+pub struct TransitionLogLevels {
+    services: HashMap<String, FlapState>,
+}
+
+impl TransitionLogLevels {
+    /// The level for `change`, observed at `now`.
+    pub fn level_for(&mut self, change: &ServiceTransition, now: Instant) -> tracing::Level {
+        let st = self.services.entry(change.service_id.clone()).or_default();
+        match change.to {
+            ServiceState::Down | ServiceState::Degraded if st.failing => tracing::Level::DEBUG,
+            ServiceState::Down | ServiceState::Degraded => {
+                st.failing = true;
+                st.quiet = st
+                    .last_warn
+                    .is_some_and(|t| now.saturating_duration_since(t) < FLAP_QUIET_WINDOW);
+                if st.quiet {
+                    tracing::Level::DEBUG
+                } else {
+                    st.last_warn = Some(now);
+                    tracing::Level::WARN
+                }
+            }
+            ServiceState::Up => {
+                let quiet = st.failing && st.quiet;
+                st.failing = false;
+                if quiet {
+                    tracing::Level::DEBUG
+                } else {
+                    tracing::Level::INFO
+                }
+            }
+            ServiceState::Unknown => tracing::Level::DEBUG,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,5 +451,45 @@ mod tests {
     fn an_unseen_service_reads_unknown() {
         let t = TransitionTracker::default();
         assert_eq!(t.state_of("trusty-memory"), ServiceState::Unknown);
+    }
+
+    /// Why: #12849 — a service flapping Up/Down/Up must not repeat its WARN.
+    /// What: Up→Down is WARN, →Up INFO; a second flap inside the window is
+    /// DEBUG both ways; Degraded→Down while failing is DEBUG; a failure past
+    /// the window warns again.
+    /// Test: this test.
+    #[test]
+    fn a_flapping_service_warns_once_per_window_12849() {
+        use tracing::Level;
+        let change = |from, to| ServiceTransition {
+            service_id: "trusty-search".to_owned(),
+            display_name: "Trusty Search".to_owned(),
+            from,
+            to,
+            at_unix: 0,
+        };
+        let (up, down, degraded) = (ServiceState::Up, ServiceState::Down, ServiceState::Degraded);
+        let mut levels = TransitionLogLevels::default();
+        let t0 = Instant::now();
+        let at = |secs| t0 + Duration::from_secs(secs);
+        let seen = [
+            levels.level_for(&change(up, down), at(0)),
+            levels.level_for(&change(down, up), at(10)),
+            levels.level_for(&change(up, degraded), at(20)),
+            levels.level_for(&change(degraded, down), at(30)),
+            levels.level_for(&change(down, up), at(40)),
+            levels.level_for(&change(up, down), at(700)),
+        ];
+        assert_eq!(
+            seen,
+            [
+                Level::WARN,
+                Level::INFO,
+                Level::DEBUG,
+                Level::DEBUG,
+                Level::DEBUG,
+                Level::WARN
+            ]
+        );
     }
 }

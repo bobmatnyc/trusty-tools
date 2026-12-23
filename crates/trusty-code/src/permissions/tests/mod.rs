@@ -10,6 +10,7 @@
 mod config_tests;
 mod gate_tests;
 mod matcher_tests;
+mod pm_guard_tests;
 mod protocol_tests;
 
 use crate::agents::config::{AgentConfig, AgentInfo, ToolsConfig};

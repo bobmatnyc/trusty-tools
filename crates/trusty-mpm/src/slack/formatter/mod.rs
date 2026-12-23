@@ -189,7 +189,7 @@ impl SlackFormatter {
             ),
             CommandResult::ManagedSessions(sessions) => format_managed_sessions(sessions),
             CommandResult::ManagedSession(view) => format_managed_session(view),
-            CommandResult::ManagedSent { id, tmux_name } => {
+            CommandResult::ManagedSent { id, tmux_name, .. } => {
                 format!("📨 Sent to managed `{tmux_name}` ({})", short_id(id))
             }
             CommandResult::ManagedAnswered {

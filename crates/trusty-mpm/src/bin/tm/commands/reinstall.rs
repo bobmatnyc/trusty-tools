@@ -164,7 +164,7 @@ fn counts(c: &AssetCounts) -> String {
 /// refuses rather than defaulting to crates.io.
 /// What: reads cargo's `.crates2.json` ledger and hands it to
 /// [`reinstall_route`]. `Registry` goes through
-/// `trusty_common::update::{check_crates_io, upgrade_and_restart}` — which may
+/// `trusty_common::update::{lookup_crates_io, upgrade_and_restart}` — which may
 /// NOT RETURN, calling `std::process::exit(1)` after a successful install when
 /// the process is launchd-supervised. `Path` re-runs `cargo install --path <dir>
 /// --locked` and health-gates the result — after refusing a source whose HEAD
@@ -214,10 +214,16 @@ async fn reinstall_binary(yes: bool) -> anyhow::Result<()> {
             if !confirm(yes, &format!("Reinstall {package} from crates.io"))? {
                 return Ok(());
             }
-            match trusty_common::update::check_crates_io(&package, env!("CARGO_PKG_VERSION")).await
+            // #12480: a failed lookup must not read as "already at the latest".
+            match trusty_common::update::lookup_crates_io(&package, env!("CARGO_PKG_VERSION")).await
             {
-                Some(info) => println!("  update available: {} → {}", info.current, info.latest),
-                None => println!("  already at the latest published version; reinstalling anyway"),
+                Ok(Some(info)) => {
+                    println!("  update available: {} → {}", info.current, info.latest)
+                }
+                Ok(None) => {
+                    println!("  already at the latest published version; reinstalling anyway")
+                }
+                Err(e) => println!("  {} {e}; reinstalling anyway", "!".yellow()),
             }
             // May not return: `upgrade_and_restart` exits(1) after a successful
             // install when launchd supervises this process.

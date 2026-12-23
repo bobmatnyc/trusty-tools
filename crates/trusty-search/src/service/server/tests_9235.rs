@@ -1,4 +1,5 @@
-//! #9235: `index_status` and the search `meta` block report BM25 truncation.
+//! #9235: `index_status` and the search `meta` block report BM25 truncation;
+//! #12809: so does the all-index fan-out.
 //!
 //! Why: the BM25 corpus cap dropped chunks with no field naming it; a caller
 //! saw a converged index whose lexical lane could not find some chunks.
@@ -176,5 +177,60 @@ async fn status_reports_bm25_truncation_unavailable_when_the_durable_count_error
     assert_eq!(
         status["bm25_truncation_unavailable_reason"], "corpus_count_unreadable",
         "{status}"
+    );
+}
+
+/// The all-index fan-out over one truncated and one complete index.
+async fn fan_out(state: &Arc<SearchAppState>) -> serde_json::Value {
+    let req = serde_json::from_value::<super::search_global::GlobalSearchRequest>(
+        serde_json::json!({ "query": "shared_probe", "top_k": 5 }),
+    )
+    .expect("request body");
+    super::search_global::global_search_report(state, req)
+        .await
+        .unwrap_or_else(|(code, body)| panic!("fan-out {code}: {body}"))
+}
+
+/// #12809: the fan-out has no `meta` block, so it carried no truncation signal
+/// at all; a truncated index lowered its ranks with nothing in the body to say
+/// so. Four chunks over a cap of two: two dropped, and the index is named.
+#[tokio::test]
+#[serial_test::parallel]
+async fn fan_out_reports_bm25_truncation_over_the_cap() {
+    if !crate::service::test_isolation::run_isolated(
+        "service::server::tests_9235::fan_out_reports_bm25_truncation_over_the_cap",
+        &[("TRUSTY_BM25_CORPUS_CAP", "2")],
+    ) {
+        return;
+    }
+    let (state, _tmp) = state_with_chunks("bm25-fanout-12809", 4).await;
+    let body = fan_out(&state).await;
+    assert_eq!(body["bm25_truncated"], true, "{body}");
+    assert_eq!(body["bm25_docs_dropped"], 2, "{body}");
+    assert_eq!(
+        body["bm25_truncated_index_ids"],
+        serde_json::json!(["bm25-fanout-12809"]),
+        "{body}"
+    );
+}
+
+/// #12809: under the cap the fan-out reports no truncation, explicitly.
+#[tokio::test]
+#[serial_test::parallel]
+async fn fan_out_reports_no_bm25_truncation_under_the_cap() {
+    if !crate::service::test_isolation::run_isolated(
+        "service::server::tests_9235::fan_out_reports_no_bm25_truncation_under_the_cap",
+        &[("TRUSTY_BM25_CORPUS_CAP", "1000")],
+    ) {
+        return;
+    }
+    let (state, _tmp) = state_with_chunks("bm25-fanout-under-12809", 4).await;
+    let body = fan_out(&state).await;
+    assert_eq!(body["bm25_truncated"], false, "{body}");
+    assert_eq!(body["bm25_docs_dropped"], 0, "{body}");
+    assert_eq!(
+        body["bm25_truncated_index_ids"],
+        serde_json::json!([]),
+        "{body}"
     );
 }

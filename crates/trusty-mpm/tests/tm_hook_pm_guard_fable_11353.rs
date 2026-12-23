@@ -38,7 +38,7 @@ fn dispatch_with(agent: &str, model: Option<&str>, launch_model: Option<&str>) -
         "---\nname: rust-engineer\nrole: engineer\n---\nbody\n",
     )
     .expect("rust-engineer");
-    let mut input = json!({ "subagent_type": agent, "prompt": "go" });
+    let mut input = json!({ "subagent_type": agent, "prompt": "Task: zz-T00\ngo" });
     if let Some(model) = model {
         input["model"] = json!(model);
     }

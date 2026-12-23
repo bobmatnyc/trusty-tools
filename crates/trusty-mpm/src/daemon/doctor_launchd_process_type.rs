@@ -90,12 +90,13 @@ impl PlistReading {
 /// `Interactive` plist pending rather than passing.
 /// Test: `boot_time_parses_the_sysctl_seconds_field`.
 fn boot_time() -> Option<SystemTime> {
-    let out = std::process::Command::new("sysctl")
-        .args(["-n", "kern.boottime"])
-        .output()
+    let mut cmd = std::process::Command::new("sysctl");
+    cmd.args(["-n", "kern.boottime"]);
+    // #12689: killed at the budget; the row reads Unknown through its wrapper.
+    let out = crate::core::doctor_bounded::run_child(cmd)
         .ok()
         .filter(|o| o.status.success())?;
-    parse_boot_time(&String::from_utf8_lossy(&out.stdout))
+    parse_boot_time(&out.stdout)
 }
 
 /// Parse `{ sec = 1759190000, usec = 0 } Mon Sep 29 …` into a time.

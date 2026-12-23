@@ -168,7 +168,7 @@ fn failed_install_keeps_the_launcher() {
 /// standalone launcher. Neither cargo fallback has a test seam of its own.
 /// What: every non-comment `perform_upgrade` call in this crate's `src/` must
 /// sit in `standalone_launcher.rs`, or in `self_update.rs` for
-/// trusty-installer (which does not ship the launcher); and `install.rs` and
+/// trusty-installer (which does not ship the launcher); and `install_member.rs` and
 /// `upgrade.rs` must each call `standalone_launcher::cargo_install`.
 /// Test: this is the test.
 #[test]
@@ -204,7 +204,7 @@ fn cargo_fallbacks_route_through_the_takeover_decision() {
         offenders.is_empty(),
         "cargo fallbacks must call standalone_launcher::cargo_install: {offenders:#?}"
     );
-    for file in ["install.rs", "upgrade.rs"] {
+    for file in ["install_member.rs", "upgrade.rs"] {
         let text = std::fs::read_to_string(src.join("commands").join(file)).expect("read");
         assert!(
             text.contains("standalone_launcher::cargo_install("),

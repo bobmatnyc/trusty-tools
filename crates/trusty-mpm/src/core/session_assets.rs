@@ -35,6 +35,7 @@
 
 use std::path::Path;
 
+use crate::core::harness_root::HarnessRootMemo;
 use crate::core::manifest::HarnessPlan;
 use crate::core::paths::FrameworkPaths;
 use crate::core::update_check::{
@@ -121,10 +122,27 @@ pub fn session_plan(record: &SessionRecord) -> (FrameworkPaths, HarnessPlan) {
 /// [`FrameworkPaths::for_managed_workspace_under`] against `base`.
 /// Test: `session_plan_under_matches_session_plan_at_home`.
 pub fn session_plan_under(record: &SessionRecord, base: &Path) -> (FrameworkPaths, HarnessPlan) {
+    session_plan_under_memo(record, base, &mut HarnessRootMemo::default())
+}
+
+/// [`session_plan_under`] resolving the harness root through a caller's memo.
+///
+/// Why: #13115. The staleness pass resolves one plan per record; without a
+/// memo each record forked its own `git rev-parse` probes for the same
+/// workspace.
+/// What: identical to [`session_plan_under`] with a fresh memo.
+/// Test: `one_workspace_probes_git_once_per_pass_13115`,
+/// `session_plan_under_matches_session_plan_at_home`.
+pub fn session_plan_under_memo(
+    record: &SessionRecord,
+    base: &Path,
+    memo: &mut HarnessRootMemo,
+) -> (FrameworkPaths, HarnessPlan) {
     let workdir = session_workdir(record);
     let fw = FrameworkPaths::for_managed_workspace_under(base, workdir);
     let catalog_root = crate::content::catalog_root_for(&fw.root);
-    let sources = crate::core::manifest::ManifestSources::resolve(workdir, &catalog_root);
+    let sources =
+        crate::core::manifest::ManifestSources::resolve_memo(workdir, &catalog_root, memo);
     let manifest = crate::core::manifest::resolve_manifest(&sources);
     let plan = HarnessPlan::from_manifest(&manifest, &fw, &catalog_root);
     (fw, plan)

@@ -64,6 +64,9 @@ static TMUX_BIN: OnceLock<Option<String>> = OnceLock::new();
 /// Guards the one config-free start of the relocated default server.
 static DEFAULT_SERVER: Once = Once::new();
 
+/// How long the one `start-server` may run before it is killed (#12689).
+const START_SERVER_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Relocate this process's tmux servers into a private directory, once.
 ///
 /// Why: see the module docs.
@@ -138,7 +141,13 @@ pub fn ensure_default_server() {
         ]
         .map(String::from);
         if let Some(bin) = tmux_bin() {
-            let _ = crate::core::spawn_disclaim::disclaimed_output(bin, &args);
+            // #12689: a hung tmux held this `Once`, and every resolution
+            // behind it, without bound; it is killed at the budget instead.
+            let _ = crate::core::spawn_disclaim::disclaimed_stdout_with_timeout(
+                bin,
+                &args,
+                START_SERVER_BUDGET,
+            );
         }
     });
 }

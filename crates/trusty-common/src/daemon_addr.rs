@@ -115,7 +115,7 @@ pub fn remove_daemon_addr(app_name: &str) -> Result<()> {
 /// What: `{resolve_data_dir(app_name)}/<app_name>.sock`. It sits beside the
 /// `http_addr` file this module's other helpers own, because the question is
 /// the same one — where does this daemon answer — and there is no reason for
-/// two layouts. Deliberately NOT under [`crate::uds::scratch_socket_dir`]: the
+/// two layouts. Deliberately NOT under `crate::uds::scratch_socket_dir`: the
 /// scratch directory is for sockets a supervisor spawns and reaps
 /// (`webhook_relay`), while a resident daemon's own endpoint belongs with the
 /// rest of its persistent state, and a data-dir path is redirectable in tests
@@ -257,15 +257,19 @@ mod tests {
     use crate::data_dir::{DATA_DIR_OVERRIDE_ENV, ENV_LOCK};
     use std::path::PathBuf;
 
+    /// Why: each test needs a directory no parallel test also writes into.
+    /// What: an exclusively created, randomly named directory under the
+    /// system temp dir, kept on disk for the caller.
+    /// Test: `check_already_running_returns_none_when_address_dead`.
+    // #13342: the old pid + SystemTime-nanos name was not unique — macOS
+    // clocks tick in microseconds, and `create_dir_all` accepts an existing
+    // directory, so two parallel tests could share `<dir>/http_addr`.
     fn tempfile_like_dir() -> PathBuf {
-        let pid = std::process::id();
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let p = std::env::temp_dir().join(format!("trusty-common-test-{pid}-{nanos}"));
-        std::fs::create_dir_all(&p).unwrap();
-        p
+        tempfile::Builder::new()
+            .prefix("trusty-common-test-")
+            .tempdir()
+            .expect("create a unique test temp dir")
+            .keep()
     }
 
     #[test]

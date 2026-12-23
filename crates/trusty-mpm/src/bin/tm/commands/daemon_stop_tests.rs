@@ -114,8 +114,9 @@ async fn stop_scoped_to_one_socket_leaves_the_other_daemon_running() {
 /// the socket, and nothing is signalled.
 ///
 /// What: a path with no socket file, and a socket file nobody listens on
-/// (bound, then the listener dropped), both refuse with a message naming the
-/// path. A stand-in on another socket is still alive afterwards.
+/// (a stand-in's socket, the stand-in killed and reaped), both refuse with a
+/// message naming the path. A stand-in on another socket is still alive
+/// afterwards.
 /// Test: this is the test.
 #[tokio::test]
 async fn stop_with_no_daemon_bound_names_the_socket_and_stops_nothing() {
@@ -124,7 +125,11 @@ async fn stop_with_no_daemon_bound_names_the_socket_and_stops_nothing() {
     let bystander = KillOnDrop(listening_stand_in(&other));
     let missing = tmp.path().join("missing.sock");
     let stale = tmp.path().join("stale.sock");
-    drop(std::os::unix::net::UnixListener::bind(&stale).expect("bind stale"));
+    // #12332: an in-process listener's fd leaks into a sibling test's fork until
+    // its exec; a child's listener exists only in the child, gone once reaped.
+    let mut stale_owner = listening_stand_in(&stale);
+    stale_owner.kill().expect("kill the stale socket's owner");
+    stale_owner.wait().expect("reap the stale socket's owner");
     assert!(stale.exists(), "the stale socket file stays behind");
 
     for socket in [&missing, &stale] {

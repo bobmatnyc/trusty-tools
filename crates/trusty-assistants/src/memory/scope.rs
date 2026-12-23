@@ -1,6 +1,6 @@
 //! Per-assistant keying for the `MemoryStore` palaces (#7443, epic #7425).
 //!
-//! Why: the palace-backed store [`crate::memory::trusty_client`] used to derive
+//! Why: the palace-backed store `TrustyMemoryClient` (removed, #13059) derived
 //! a palace id from the content-type [`Segment`] alone, so `Segment::AgentMemory`
 //! resolved to ONE process-global `trusty-agents-mem` palace. The native memory
 //! tool `memory_recall` addresses exactly that segment, so the moment a backend
@@ -49,7 +49,7 @@ pub enum MemoryScopeError {
 /// One assistant's share of the memory-store keyspace.
 ///
 /// Why: a palace id is joined onto a data root as a directory name by the
-/// daemon [`crate::memory::trusty_client`] addresses, so an unvalidated
+/// trusty-memory daemon, so an unvalidated
 /// component could name
 /// somewhere other than a fresh child of that root — `..` escapes it and `.` IS
 /// it, which puts every assistant back in one shared directory. Validating once,

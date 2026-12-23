@@ -84,12 +84,14 @@ pub enum Command {
         #[arg(long = "oauth-client", value_name = "PATH")]
         oauth_client: Option<PathBuf>,
         /// Request a named scope preset instead of the full default set.
-        /// The only preset is `readonly`: `openid`, `userinfo.email`,
-        /// `gmail.readonly`, `drive.readonly` and `documents.readonly`. Any
-        /// other value is refused. `readonly` requires a `--profile` other
-        /// than `gworkspace-mcp`, so the default profile keeps its
-        /// full-scope token.
+        /// Presets: `readonly` (`openid`, `userinfo.email`,
+        /// `gmail.readonly`, `drive.readonly`, `documents.readonly`) and
+        /// `readonly-calendar` (those five plus `calendar.readonly`). Any
+        /// other value is refused. Both require a `--profile` other than
+        /// `gworkspace-mcp`, so the default profile keeps its full-scope
+        /// token.
         // #10746: ok-T20 read-only scope preset; #10873: needs --profile.
+        // #13118: readonly-calendar preset.
         #[arg(long, value_name = "PRESET", value_parser = parse_scope_preset)]
         scopes: Option<ScopePreset>,
     },
@@ -351,6 +353,20 @@ mod tests {
             cli.command,
             Some(Command::Setup {
                 scopes: Some(ScopePreset::ReadOnly),
+                ..
+            })
+        ));
+    }
+
+    // #13118: readonly-calendar preset
+    #[test]
+    fn setup_scopes_readonly_calendar_parses() {
+        let cli = Cli::try_parse_from(["gworkspace-mcp", "setup", "--scopes", "readonly-calendar"])
+            .expect("parse");
+        assert!(matches!(
+            cli.command,
+            Some(Command::Setup {
+                scopes: Some(ScopePreset::ReadOnlyCalendar),
                 ..
             })
         ));

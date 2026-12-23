@@ -1,0 +1,5 @@
+# Standalone package: pnpm >=9.15 requires `packages: []` whenever this file
+# exists (see crates/trusty-console/ui-search/pnpm-workspace.yaml).
+packages: []
+allowBuilds:
+  esbuild: true

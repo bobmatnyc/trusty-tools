@@ -237,6 +237,8 @@ pub struct ReviewOptions {
     pub(crate) repo_skills: Option<crate::pipeline::repo_skills::RepoSkillsInput>,
     /// #11899 step 2: how `repo_skills` reads the base commit.
     pub(crate) repo_skills_reader: crate::pipeline::repo_skills::SkillsReader,
+    /// #13456: the repository and base commit a diff file or stdin names.
+    pub(crate) repo_skills_pin: Option<crate::pipeline::repo_skills::SkillsPin>,
 }
 
 /// Builds the external context sources a review gathers from (#9194 seam).
@@ -254,6 +256,7 @@ impl ReviewOptions {
             prompts: None,
             repo_skills: None, // #11899
             repo_skills_reader: Default::default(),
+            repo_skills_pin: None, // #13456
         }
     }
 
@@ -285,6 +288,21 @@ impl ReviewOptions {
     ) -> Self {
         self.repo_skills = Some(input);
         self
+    }
+
+    /// Reviews with the skills of the repository and base commit `pin` names.
+    ///
+    /// Why: #13456 — a diff file or stdin carries no base commit, so `run
+    /// --skills-repo --skills-base-sha` names one (DOC-93 RS-53).
+    /// What: the `[[review.skills]]` entries and each `SKILL.md` are read at
+    /// the pinned SHA through the hosted Contents API reader, never as a
+    /// fork, never from a checkout, under the same rules as the hosted path.
+    /// Test: `runner_pinned_skill_reaches_the_reviewer_prompt`,
+    /// `pinned_options_read_through_the_contents_api_and_no_checkout`.
+    pub fn with_pinned_repo_skills(self, pin: crate::pipeline::repo_skills::SkillsPin) -> Self {
+        let mut options = self.with_hosted_repo_skills();
+        options.repo_skills_pin = Some(pin);
+        options
     }
 
     /// Reviews with `prompts` instead of loading them from content (#9015).

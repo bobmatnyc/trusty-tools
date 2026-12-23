@@ -1,0 +1,4 @@
+repo: trusty-tools
+commit: 6ef3c3d5ada7955f6fab54f114d2a09b26fa525d
+scripts_tree: e2d959fd99d548a45f51efcb777ad935fafc7a49
+architect_config.py: 10c5cd11bec7c0b6aee6094bed64036e5bbe05fb

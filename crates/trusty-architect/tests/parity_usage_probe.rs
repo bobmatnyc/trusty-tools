@@ -257,6 +257,33 @@ fn golden_calls(v: &Value) -> Vec<Vec<String>> {
         .unwrap_or_default()
 }
 
+/// #12301: `send_guarded`'s re-read, the `-e` and `-J` captures just before
+/// the first `send-keys`, dropped so the argv compares with the 2088d57a4b
+/// freeze, whose `rc_send_cmd` had no re-read (it came later, #12301; the
+/// 3422ecff goldens in `tests/fixtures/send_guarded_reread_12301` carry it).
+/// Only that exact pair is dropped; any other shape is left to fail.
+fn without_reread(mut calls: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    // The argv from the verb on, past a `-S <socket>` prefix.
+    let verb = |c: &[String]| -> Vec<String> {
+        let at = c
+            .iter()
+            .position(|a| a == "capture-pane" || a == "send-keys");
+        at.map(|i| c[i..].to_vec()).unwrap_or_default()
+    };
+    let Some(i) = calls
+        .iter()
+        .position(|c| verb(c).first().is_some_and(|v| v == "send-keys"))
+    else {
+        return calls;
+    };
+    let boxed = ["capture-pane", "-t", "%1", "-p", "-e"];
+    let screen = ["capture-pane", "-t", "%1", "-p", "-J", "-S", "-200"];
+    if i >= 2 && verb(&calls[i - 2]) == boxed && verb(&calls[i - 1]) == screen {
+        calls.drain(i - 2..i);
+    }
+    calls
+}
+
 /// Every `probe` case gives the prototype's exit code, stdout, stderr, tmux
 /// argv and ledger bytes. A missing argument's stderr is compared from the
 /// argument number on: the script's names its own path and line.
@@ -282,7 +309,11 @@ fn probe_matches_python_goldens() -> TestResult {
         } else {
             assert_eq!(stderr, s(&g["stderr"]), "{name}: stderr");
         }
-        assert_eq!(calls, golden_calls(&g["calls"]), "{name}: calls");
+        assert_eq!(
+            without_reread(calls),
+            golden_calls(&g["calls"]),
+            "{name}: calls"
+        );
         assert_eq!(ledger.as_deref(), g["ledger"].as_str(), "{name}: ledger");
     }
     Ok(())
@@ -511,10 +542,13 @@ fn pane_text(above: &str, input: &str) -> String {
 }
 
 /// #12195: one probe run over a scripted pane. The capture-pane answers are
-/// the box read, the pre-send capture and the echo read, then `after` for
-/// every later capture. `(code, stdout, ledger)`.
+/// the box read, the pre-send capture, `send_guarded`'s two re-read
+/// captures (#12301) and the echo read, then `after` for every later
+/// capture. `(code, stdout, ledger)`.
 fn run_scripted(above: &str, after: &str) -> TestResult<(i32, String, Option<String>)> {
     let tmux = trusty_architect::ScriptedTmux::new()
+        .script("capture-pane", &pane_text(above, ""))
+        .script("capture-pane", &pane_text(above, ""))
         .script("capture-pane", &pane_text(above, ""))
         .script("capture-pane", &pane_text(above, ""))
         .script("capture-pane", &pane_text(above, "/usage"))

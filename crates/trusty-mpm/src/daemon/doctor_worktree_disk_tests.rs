@@ -465,3 +465,61 @@ fn worktree_disk_timeout_is_a_bounded_constant() {
         "budget+grace ({worst_case:?}) must stay under the client request timeout"
     );
 }
+
+/// #12500 (D-B): a partial walk is a bounded `Unknown` that states the measured
+/// floor and what went unmeasured — never `Ok`, and inside the row's ceiling.
+///
+/// Why: acceptance 1 of #12500 allows a bounded partial result that states what
+/// was not measured. This row already gives one; the test pins it so a later
+/// change cannot turn it back into a bare timeout or a healthy-looking `Ok`.
+/// What: two real worktrees, one of whose directories is gone, so its bytes
+/// cannot be measured. The slow case also holds the pull-request lookup past
+/// the classify budget, so the later worktrees go uninspected; the fast case
+/// resolves the live branch as open, which reaches the UNDETERMINED branch.
+#[tokio::test]
+async fn a_partial_worktree_disk_walk_is_a_bounded_unknown_naming_what_was_not_measured() {
+    let ceiling = SURVEY_TIMEOUT + SURVEY_TIMEOUT + SURVEY_TIMEOUT_GRACE;
+    for slow in [true, false] {
+        let fx = GitWorktreeFixture::new();
+        let live = fx.add_worktree("disk-12500-live");
+        std::fs::write(live.join("payload.bin"), vec![0u8; 64 * 1024]).expect("payload");
+        let gone = fx.add_worktree("disk-12500-gone");
+        std::fs::remove_dir_all(&gone).expect("remove the second worktree's directory");
+
+        let started = std::time::Instant::now();
+        let check = check_worktree_disk_with_index(
+            Some(&fx.repos_root),
+            &LiveClaims::foreign(Vec::new()),
+            move |_: &Path| {
+                if slow {
+                    // Longer than the classify budget: the rest go uninspected.
+                    std::thread::sleep(SURVEY_TIMEOUT + std::time::Duration::from_millis(300));
+                }
+                PrIndex::from_json(
+                    r#"[{"number": 12500, "headRefName": "session/disk-12500-live", "state": "OPEN"}]"#,
+                    400,
+                )
+            },
+            &[],
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        let msg = &check.message;
+        assert_eq!(check.status, CheckStatus::Unknown, "slow={slow}: {msg}");
+        assert!(
+            elapsed < ceiling,
+            "slow={slow}: took {elapsed:?}, ceiling {ceiling:?}"
+        );
+        assert!(
+            msg.contains("total disk use UNKNOWN — at least"),
+            "slow={slow}: {msg}"
+        );
+        assert!(msg.contains("went unmeasured"), "slow={slow}: {msg}");
+        if slow {
+            assert!(msg.contains("NOT INSPECTED"), "slow={slow}: {msg}");
+        } else {
+            assert!(msg.contains("UNDETERMINED"), "slow={slow}: {msg}");
+        }
+    }
+}

@@ -51,11 +51,14 @@ use crate::formatters::session::{delegation_roster_line, deploy_summary_line};
 /// behavior ([`start_session_in_place`]) is preserved unchanged.
 /// Test: `session_start_dispatches_managed_new_for_github_repo`,
 /// `session_start_in_place_refuses_an_unreachable_daemon_before_any_write_10101`
-/// in `start_tests.rs`.
+/// in `start_tests.rs`; `an_opted_in_session_start_without_claude_config_dir_is_refused_12501`
+/// for the #12501 refusal.
 pub(crate) async fn start_session(
     daemon: &trusty_mpm::client::DaemonClient,
     dir: Option<String>,
 ) -> anyhow::Result<()> {
+    // #12501: the #10102 criterion 1 refusal #12077 dropped; this path uses the ambient dir.
+    trusty_mpm::core::claude_sandbox::require_config_dir_for_opt_in()?;
     let path = resolve_dir(dir)?;
     let path = path.canonicalize().unwrap_or(path);
 

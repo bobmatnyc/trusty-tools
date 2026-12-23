@@ -572,28 +572,30 @@ fn apply_down_is_noop_when_not_navigating_history() {
     assert!(app.history_idx.is_none());
 }
 
-/// Direct port of tagent's `repl_app_up_arrow_when_busy_signals_cancel` —
-/// the busy-cancel half of Up survives #8181's change to what Up recalls.
+/// #12453 (I2): was tagent's `repl_app_up_arrow_when_busy_signals_cancel`.
+/// A busy Up still recalls the newest entry but no longer cancels; Ctrl-C
+/// is the cancel key (DOC-50, DOC-76).
 #[test]
-fn apply_up_signals_cancel_and_recalls_when_busy() {
+fn apply_up_recalls_without_cancelling_when_busy() {
     let mut app = ReplApp::new("demo", "u");
     submit(&mut app, "long task");
     app.busy = true;
     apply(&mut app, key(KeyCode::Up));
-    assert!(app.pending_cancel, "busy Up must signal cancel");
+    assert!(!app.pending_cancel, "busy Up must NOT signal cancel");
+    assert!(app.busy, "the turn is still running");
     assert_eq!(app.input_buf, "long task", "must recall the newest entry");
 }
 
-/// tagent's cancel signal fires unconditionally on `thinking`, ahead of
-/// (and independent of) the recall — pins that the ordering isn't
-/// accidentally coupled to history being non-empty.
+/// #12453 (I2): with nothing to recall, a busy Up is a full no-op — it
+/// neither cancels nor touches the composer.
 #[test]
-fn apply_up_signals_cancel_even_with_no_history() {
+fn apply_up_does_not_cancel_when_busy_with_no_history() {
     let mut app = ReplApp::new("demo", "u");
     app.busy = true;
     assert!(app.history.is_empty());
     apply(&mut app, key(KeyCode::Up));
-    assert!(app.pending_cancel);
+    assert!(!app.pending_cancel);
+    assert!(app.busy);
     assert!(app.input_buf.is_empty());
 }
 
@@ -1970,7 +1972,9 @@ fn permission_key_escape_answers_deny() {
 #[test]
 fn permission_unbound_key_leaves_the_prompt_pending() {
     let mut app = app_with_prompt();
-    for unbound in [key(KeyCode::Char('q')), key(KeyCode::Tab), ctrl_key('c')] {
+    // #12453 (I2-f1): Ctrl-C is no longer unbound here — it denies and
+    // cancels. Ctrl-Y stands in: a modified `y` must not grant anything.
+    for unbound in [key(KeyCode::Char('q')), key(KeyCode::Tab), ctrl_key('y')] {
         apply(&mut app, unbound);
     }
     assert!(
@@ -1978,9 +1982,38 @@ fn permission_unbound_key_leaves_the_prompt_pending() {
         "the prompt must still be open"
     );
     assert_eq!(app.pending_permission_response, None);
-    assert!(
-        !app.pending_cancel,
-        "Ctrl-C is swallowed by the modal prompt"
-    );
+    assert!(!app.pending_cancel, "an unbound key stages no cancel");
     assert!(app.input_buf.is_empty(), "no key reached the line editor");
+}
+
+/// #12453 (I2-f1): Ctrl-C in the prompt denies the held call AND stages the
+/// cancel Ctrl-C stages everywhere else, closing the prompt.
+#[test]
+fn ctrl_c_in_a_permission_prompt_denies_and_cancels() {
+    let mut app = app_with_prompt();
+    app.busy = true;
+    apply(&mut app, ctrl_key('c'));
+    assert!(app.pending_permission.is_none(), "the prompt closes");
+    assert!(app.pending_cancel, "the turn's cancel is staged");
+    let response = app
+        .take_pending_permission_response()
+        .expect("a deny is staged");
+    assert_eq!(response.request_id(), "req-1");
+    assert_eq!(response.answer, PermissionAnswer::Deny);
+    assert!(app.input_buf.is_empty(), "no key reached the line editor");
+}
+
+/// #12453 (I2-f1): with no prompt open Ctrl-C stages the cancel and nothing
+/// else — no answer, no quit, the typed line untouched.
+#[test]
+fn ctrl_c_without_a_prompt_only_stages_the_cancel() {
+    let mut app = ReplApp::new("demo", "u");
+    app.busy = true;
+    app.input_buf = "draft".to_string();
+    app.cursor_pos = 5;
+    apply(&mut app, ctrl_key('c'));
+    assert!(app.pending_cancel);
+    assert_eq!(app.pending_permission_response, None);
+    assert!(!app.quit, "Ctrl-C never quits");
+    assert_eq!(app.input_buf, "draft");
 }

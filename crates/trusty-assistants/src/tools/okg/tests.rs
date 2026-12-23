@@ -612,6 +612,62 @@ async fn docstore_tool_reports_actionable_errors() {
     );
 }
 
+/// Why: an excluded file is never observed, so with `tombstone_deleted` on the
+/// deletion sweep would mark it deleted (#12453).
+/// What: ingests two files into a tombstoning source, re-runs with an exclude
+/// covering one, and asserts the run is refused and a plain re-run then finds
+/// both items live (nothing tombstoned, nothing re-ingested).
+/// Test: self-contained.
+#[tokio::test]
+async fn an_exclude_never_tombstones_skipped_files() {
+    let guard = KnowledgeDirGuard::new();
+    let corpus = guard.dir.path().join("corpus-x");
+    std::fs::create_dir_all(&corpus).unwrap();
+    std::fs::write(corpus.join("keep.md"), "a kept note").unwrap();
+    std::fs::write(corpus.join("draft.md"), "a draft note").unwrap();
+    let root = guard.root().to_string_lossy().to_string();
+    let tool = OkgIngestDocstoreTool::new();
+
+    let first = payload(
+        &tool
+            .execute(json!({
+                "root": &root,
+                "source_id": "corpus-x",
+                "path": corpus.to_string_lossy(),
+                "tombstone_deleted": true,
+            }))
+            .await,
+    );
+    assert_eq!(first["ingest"]["ingested"], 2);
+
+    let excluded = tool
+        .execute(json!({
+            "root": &root,
+            "source_id": "corpus-x",
+            "exclude": ["draft.md"],
+        }))
+        .await;
+    assert!(
+        excluded.is_error(),
+        "an exclude on a tombstoning source must be refused, got: {}",
+        excluded.content()
+    );
+    assert!(
+        excluded.content().contains("tombstone_deleted"),
+        "got: {}",
+        excluded.content()
+    );
+
+    let rerun = payload(
+        &tool
+            .execute(json!({ "root": &root, "source_id": "corpus-x" }))
+            .await,
+    );
+    assert_eq!(rerun["ingest"]["tombstoned"], 0, "{rerun}");
+    assert_eq!(rerun["ingest"]["ingested"], 0, "{rerun}");
+    assert_eq!(rerun["ingest"]["skipped"], 2, "{rerun}");
+}
+
 // ───────────────────────── pure Gmail adapters ─────────────────────────
 // #10746 S13: the query, body-decoding, soft-error and encoder tests moved
 // with that code to trusty-gworkspace (`api::bulk::tests`).

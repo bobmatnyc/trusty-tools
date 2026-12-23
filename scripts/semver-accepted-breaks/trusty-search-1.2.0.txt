@@ -1,0 +1,13 @@
+crate   trusty-search
+version 1.2.0
+reason  Auto-recorded by preflight-publish.sh CHECK 5 under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  constructible_struct_adds_field field PythonBootstrapHealth.active
+accept  constructible_struct_adds_field field PythonBootstrapHealth.intended
+accept  constructible_struct_adds_field field SearchTimings.chunk_fetch_ms
+accept  constructible_struct_adds_field field SearchTimings.chunk_fetch_queue_ms
+accept  constructible_struct_adds_field field SearchTimings.hnsw_view
+accept  constructible_struct_adds_field field SearchTimings.kg_ms
+accept  constructible_struct_adds_field field SearchTimings.rerank_ms
+accept  constructible_struct_adds_field field SearchTimings.vector_lock_ms
+accept  constructible_struct_adds_field field SearchTimings.vector_map_ms
+accept  constructible_struct_adds_field field SearchTimings.vector_traverse_ms

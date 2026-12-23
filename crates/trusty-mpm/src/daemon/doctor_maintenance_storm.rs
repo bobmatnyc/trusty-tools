@@ -55,12 +55,13 @@ fn count_worktrees(base: &Path) -> usize {
 /// moment that global override is ever removed.
 /// What: `false` when unset, unreadable, or not exactly `"false"`.
 fn maintenance_is_pinned_off(base: &Path) -> bool {
-    trusty_common::git::command_in(base)
-        .args(["config", "--local", "--get", "maintenance.auto"])
-        .output()
+    let mut cmd = trusty_common::git::command_in(base);
+    cmd.args(["config", "--local", "--get", "maintenance.auto"]);
+    // #12689: killed at the budget; the row reads Unknown through its wrapper.
+    crate::core::doctor_bounded::run_child(cmd)
         .ok()
         .filter(|out| out.status.success())
-        .is_some_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "false")
+        .is_some_and(|out| out.stdout.trim() == "false")
 }
 
 /// Scan `repos_root` (`<repos_root>/<owner>/<repo>`, the layout
@@ -174,10 +175,24 @@ pub(super) fn count_maintenance_processes(ps_output: &str) -> usize {
 /// call; `check_live_maintenance_processes_reports_unknown_when_ps_is_unavailable`
 /// covers the spawn-failure branch.
 pub(super) fn check_live_maintenance_processes() -> DoctorCheck {
+    // #12689: a hung `ps` is killed at the budget; the row reads Unknown.
     check_live_maintenance_processes_with(|| {
-        std::process::Command::new("ps")
-            .args(["-A", "-o", "command="])
-            .output()
+        let mut cmd = std::process::Command::new("ps");
+        cmd.args(["-A", "-o", "command="]);
+        let budget = crate::core::doctor_bounded::CHILD_BUDGET;
+        crate::core::bounded_proc::run_bounded(cmd, budget)
+            .map(|out| std::process::Output {
+                status: out.status,
+                stdout: out.stdout.into_bytes(),
+                stderr: out.stderr.into_bytes(),
+            })
+            .map_err(|e| match e {
+                crate::core::bounded_proc::BoundedError::TimedOut => std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("`ps` timed out after {}s and was killed", budget.as_secs()),
+                ),
+                other => std::io::Error::other(format!("`ps` {other}")),
+            })
     })
 }
 

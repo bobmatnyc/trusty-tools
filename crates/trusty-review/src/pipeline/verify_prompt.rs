@@ -289,6 +289,7 @@ pub(crate) fn verifier_request(
         temperature,
         max_tokens,
         response_schema: Some(schema),
+        reasoning: None,
     }
 }
 

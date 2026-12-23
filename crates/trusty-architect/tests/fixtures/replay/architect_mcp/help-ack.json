@@ -1,0 +1,18 @@
+{
+  "version": 3,
+  "argv": [
+    "ack",
+    "-h"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "usage: architect-mcp.py ack [-h] --note NOTE ids [ids ...]\n\npositional arguments:\n  ids\n\noptions:\n  -h, --help   show this help message and exit\n  --note NOTE\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

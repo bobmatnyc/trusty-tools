@@ -116,6 +116,7 @@ fn observe(state: &SearchAppState, set: ActiveProjectSet, now: Instant) {
 /// AC1, pure: the cap never returns a pinned entry, even the coldest, and the
 /// pinned residents use up their share of the cap.
 #[test]
+#[serial_test::parallel]
 fn ids_to_park_never_chooses_an_active_set_member() {
     let entries = vec![
         entry("member", Some(1)),
@@ -266,6 +267,7 @@ async fn running_reindex_blocks_an_active_set_grace_park() {
 
 /// The empty set is "no evictions" (design section 3), like stale and absent.
 #[test]
+#[serial_test::parallel]
 fn members_is_none_for_a_stale_absent_or_empty_set() {
     let pins = ResidencyPins::new(STALE, GRACE);
     let t0 = Instant::now();
@@ -283,6 +285,7 @@ fn members_is_none_for_a_stale_absent_or_empty_set() {
 /// After a stale gap the grace clock restarts at the first trusted pull, so a
 /// recovered producer cannot cause an immediate mass park.
 #[test]
+#[serial_test::parallel]
 fn absence_restarts_after_a_stale_gap() {
     let pins = ResidencyPins::new(STALE, GRACE);
     let t0 = Instant::now();
@@ -302,6 +305,7 @@ fn absence_restarts_after_a_stale_gap() {
 /// The pull ticker body: a good pull pins, a failed one keeps the pin while
 /// the set is fresh.
 #[tokio::test]
+#[serial_test::parallel]
 async fn apply_pull_records_a_set_and_keeps_it_across_a_failure() {
     let mut state = SearchAppState::new(IndexRegistry::new());
     state.residency_pins = Arc::new(ResidencyPins::new(STALE, GRACE));
@@ -326,6 +330,7 @@ async fn apply_pull_records_a_set_and_keeps_it_across_a_failure() {
 
 /// Only a member that is registered, cold-parked and not failed is woken.
 #[test]
+#[serial_test::parallel]
 fn prewake_targets_names_only_cold_registered_members() {
     let state = SearchAppState::new(IndexRegistry::new());
     state.registry.register(bare_handle("hot"));
@@ -441,6 +446,7 @@ async fn a_set_naming_only_unknown_ids_parks_nothing_under_the_cap() {
 /// Finding 3: an empty set inside the stale window was never trusted, so the
 /// first non-empty set restarts the absence clock.
 #[test]
+#[serial_test::parallel]
 fn absence_restarts_after_an_empty_set() {
     let pins = ResidencyPins::new(Duration::from_secs(7_200), GRACE);
     let t0 = Instant::now();
@@ -453,6 +459,7 @@ fn absence_restarts_after_an_empty_set() {
 /// Design choice 1: active-set members take their cap slots, so only
 /// `cap - members` non-members stay.
 #[test]
+#[serial_test::parallel]
 fn active_set_members_count_against_the_cap() {
     let entries = vec![
         entry("m1", Some(1)),
@@ -551,6 +558,7 @@ async fn a_recent_reindex_counts_as_activity_for_the_grace_period() {
 /// Design choice 4: a pull interval of `0`, or `TRUSTY_RESIDENCY=off`,
 /// disables the ticker.
 #[test]
+#[serial_test::parallel]
 fn pull_interval_zero_disables_the_ticker() {
     assert_eq!(pull_interval(None, Some("0")), None);
     assert_eq!(pull_interval(Some("off"), None), None);
@@ -562,6 +570,7 @@ fn pull_interval_zero_disables_the_ticker() {
 
 /// Design choice 5: one `mpm.residency.active` fetch waits at most 5 s.
 #[test]
+#[serial_test::parallel]
 fn active_set_pull_timeout_is_five_seconds() {
     assert_eq!(ACTIVE_SET_PULL_TIMEOUT, Duration::from_secs(5));
 }
@@ -569,6 +578,7 @@ fn active_set_pull_timeout_is_five_seconds() {
 /// Ruling (b): pre-wake keeps resident members at `cap - 1` at most; with the
 /// cap off it wakes every cold member.
 #[test]
+#[serial_test::parallel]
 fn prewake_leaves_one_slot_for_a_non_member() {
     let state = SearchAppState::new(IndexRegistry::new());
     state.registry.register(bare_handle("r"));
@@ -616,6 +626,7 @@ async fn health_reports_the_active_set_pin_count_and_trust() {
 
 /// Finding 6: each fresh/stale change is reported once.
 #[test]
+#[serial_test::parallel]
 fn freshness_change_reports_each_transition_once() {
     let pins = ResidencyPins::new(STALE, GRACE);
     let t0 = Instant::now();
@@ -629,10 +640,71 @@ fn freshness_change_reports_each_transition_once() {
 
 /// Ruling (b): the members-fill-the-cap warning fires once per change.
 #[test]
+#[serial_test::parallel]
 fn over_cap_warns_once_per_state_change() {
     let pins = ResidencyPins::new(STALE, GRACE);
     assert!(pins.note_over_cap(true));
     assert!(!pins.note_over_cap(true));
     assert!(!pins.note_over_cap(false));
     assert!(pins.note_over_cap(true));
+}
+
+/// #13265 AC1: a restore that ran longer than the grace period is not parked
+/// by the sweep that follows it.
+///
+/// Why: the restored indexer's idle clock started at construction, so the
+/// whole restore read as idle time. A restore slower than the grace period
+/// was parked by the next sweep, before its first query.
+/// What: holds the colocated corpus for longer than a 2 s grace period, so
+/// the real `restore_index_on_demand` waits in its open retry; then runs one
+/// tick at `t0 + grace` with a trusted set that omits the restored index.
+/// Against the pre-fix commit the index is parked and the assertion fails.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_just_restored_non_member_is_not_parked_by_the_next_sweep() {
+    const RESTORED: &str = "restored-13265";
+    let grace = Duration::from_secs(2);
+    clear_env();
+    let t0 = Instant::now();
+    let (_root_dir, root) =
+        crate::service::server::test_support::allowlisted_index_root("ts-13265-restore-");
+    let mut restored = PersistedIndex::new(RESTORED.to_string(), root);
+    restored.colocated = true;
+    let member = entry("member", Some(1));
+    let _tmp = isolate_and_seed_toml(&[member.clone(), restored.clone()]);
+    let mut state = resident_state(&[member]);
+    state.residency_pins = Arc::new(ResidencyPins::new(STALE, grace));
+    let embedder: Arc<dyn crate::core::Embedder> =
+        Arc::new(crate::core::embed::MockEmbedder::new(8));
+    state.install_embedder(Arc::clone(&embedder)).await;
+    let state = Arc::new(state);
+    observe(&state, set_of(&["member"]), t0);
+
+    // A restore slower than the grace period: the open retries while held.
+    let redb =
+        crate::service::persistence::corpus_redb_path_for_entry(&restored).expect("corpus path");
+    std::fs::create_dir_all(redb.parent().expect("corpus dir")).expect("create corpus dir");
+    let held = crate::core::corpus::CorpusStore::open(&redb).expect("hold the corpus");
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(grace + Duration::from_secs(1)).await;
+        drop(held);
+    });
+    state
+        .cold_store
+        .register_cold_entries(vec![restored.clone()]);
+    crate::service::lazy_restore::restore_index_on_demand(&state, &embedder, restored).await;
+    release.await.expect("release task");
+    assert!(
+        resident(&state, RESTORED),
+        "fixture: the restore registered"
+    );
+
+    run_residency_sweep_tick_at(&state, t0 + grace, NOW_UNIX, |_| {}).await;
+    assert!(
+        resident(&state, RESTORED),
+        "#13265: a restore that just finished is activity, not idle time"
+    );
+    assert!(resident(&state, "member"), "the member never parks");
+    clear_env();
 }

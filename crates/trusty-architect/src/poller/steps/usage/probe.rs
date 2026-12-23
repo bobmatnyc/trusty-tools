@@ -7,9 +7,10 @@
 //! The script's ingest ran the unlocked Python writer; this port records
 //! through [`super::cli::run`], which takes the ledger lock.
 //! What: [`run`] reads the box as `input-state.py` does and skips (exit 2)
-//! unless it is `empty` or `suggestion` and no turn runs; types `/usage`,
-//! presses Enter once the box echoes it (else C-u when the box holds only
-//! its own text, exit 1); waits for a `Resets` line below the capture taken
+//! unless it is `empty` or `suggestion` and no turn runs; types `/usage`
+//! unless [`send_guarded`]'s re-read finds a draft or a turn first (#12301:
+//! `SKIP send: <reason>`, exit 1, no key), presses Enter once the box echoes
+//! it (else C-u when the box holds only its own text, exit 1); waits for a `Resets` line below the capture taken
 //! before the send (`fresh_lines`, #12195); presses Escape; and ingests
 //! only those new lines with `--source usage-cmd`: exit 0 when a reading was
 //! recorded, else 1. Log lines go to stdout as `<UTC> usage-probe <s> <pane>:
@@ -31,14 +32,15 @@
 //! Test: `probe_matches_python_goldens`, `a_tmux_timeout_is_reaped_and_records_nothing`,
 //! `a_stale_usage_screen_in_scrollback_records_nothing`,
 //! `a_failed_pre_send_capture_sends_and_records_nothing`
-//! (`tests/parity_usage_probe.rs`).
+//! (`tests/parity_usage_probe.rs`),
+//! `probe_matches_python_at_3422ecff_when_the_box_changes_before_the_first_key`
+//! (`tests/send_guarded_reread_12301.rs`).
 
 use super::cli;
 use super::{UsageError, UsagePaths, UtcTime};
 use crate::classify::input_state_for_send;
-use crate::classify::matchers::strip_sgr;
+use crate::error::SendError;
 use crate::input::send_guarded;
-use crate::pystr::{is_space, splitlines, strip};
 use crate::rc::{box_is_ours, box_line, echoed, sleep_env, tries};
 use crate::tmux::{Keys, NamedKey, PaneId, SystemTmux, Tmux, send_keys};
 use crate::writers::{Outcome, outcome};
@@ -181,10 +183,17 @@ impl Run<'_, '_> {
     }
 
     /// `rc_send_cmd "/usage"`: type, wait for the echo, Enter. False when
-    /// it never echoed (after C-u when the box holds only our own text).
+    /// it never echoed (after C-u when the box holds only our own text), or
+    /// when the re-read before the first key skipped the send (return 2).
     fn send_cmd(&mut self, pane: &PaneId, reading: SendReading) -> Result<bool, UsageError> {
-        // The script ignores a failed send; the echo check then fails.
-        let _ = send_guarded(self.p.tmux, pane, reading, Keys::Literal(CMD));
+        // #12301: `rc_send_cmd` logs the skip and returns 2; the script then
+        // logs `fail: /usage not echoed` and exits 1, no key sent. It ignores
+        // any other failed send; the echo check then fails.
+        let sent = send_guarded(self.p.tmux, pane, reading, Keys::Literal(CMD));
+        if let Err(SendError::Changed { reason, .. }) = sent {
+            self.log(&format!("SKIP send: {reason}"))?;
+            return Ok(false);
+        }
         for _ in 0..self.tries("RC_ECHO_TRIES", 20) {
             self.sleep("RC_ECHO_SLEEP");
             if echoed(&self.read_box(pane).line, CMD) {
@@ -295,32 +304,11 @@ fn fresh_lines(before: &str, after: &str) -> String {
     a[seen..].join("\n")
 }
 
-/// `input-state.py`'s `turn_running`: "esc to interrupt" on or below the
-/// last `❯` row, or the nearest column-0 row above it is a status line
-/// (`<glyph> ` and a `…`).
-pub(crate) fn turn_running(capture: &str) -> bool {
-    let plain: Vec<String> = splitlines(capture).into_iter().map(strip_sgr).collect();
-    let Some(idx) = plain.iter().rposition(|l| l.contains('❯')) else {
-        return false;
-    };
-    if plain[idx..].iter().any(|l| l.contains("esc to interrupt")) {
-        return true;
-    }
-    for l in plain[..idx].iter().rev() {
-        let first = l.chars().next();
-        if strip(l).is_empty() || first.is_some_and(is_space) || l.contains('─') {
-            continue;
-        }
-        let mut c = l.chars();
-        let glyph = c.next().is_some_and(|g| "·✢✳✶✻✽*∗".contains(g));
-        return glyph && c.next() == Some(' ') && l.contains('…');
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    // #12433: the one turn reading lives with the input-state port.
+    use crate::input::turn_running;
 
     #[test]
     fn echo_and_own_text_rules_match_rc_lib() {

@@ -40,6 +40,7 @@
 //! | `mpm.managed.delete` | `POST /api/v1/sessions/managed/{id}/delete` |
 //! | `mpm.managed.rebind` | `POST /api/v1/sessions/managed/{id}/rebind` |
 //! | `mpm.managed.rebind_all` | `POST /api/v1/sessions/managed/rebind` |
+//! | `mpm.managed.settle` | `POST /api/v1/sessions/managed/{id}/settle` |
 //!
 //! `mpm.managed.stop` and `mpm.managed.runtime_stop` name the same body, because
 //! the `DELETE` route is a legacy alias that delegates to runtime-stop. Both
@@ -56,7 +57,7 @@ use crate::daemon::managed_routes::prune::{PruneRequest, PruneWorktreesRequest};
 use crate::daemon::managed_routes::{
     AdoptExistingRequest, AnswerRequest, ReactivateQuery, RenameRequest, SendInputRequest,
     SpawnRequest, activity, architect, cores, delete, fleet, output, provision_status, prune,
-    prune_stream, reactivate, rebind, reconcile, rename, residency, sync_assets,
+    prune_stream, reactivate, rebind, reconcile, rename, residency, settle, sync_assets,
 };
 use crate::daemon::state::DaemonState;
 
@@ -111,6 +112,9 @@ pub struct SendParams {
     pub id: String,
     /// The text to inject.
     pub text: String,
+    /// #12897: the HTTP body's optional `origin`.
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
 /// `mpm.managed.answer` parameters: the id plus the HTTP body.
@@ -208,10 +212,15 @@ pub struct RebindParams {
     pub tmux: Option<String>,
 }
 
-/// #9313: the two `tm sessions rebind` methods.
+/// #9313: the two `tm sessions rebind` methods; #13708: `settle`.
 fn register_rebind(router: RpcRouter, state: &Arc<DaemonState>) -> RpcRouter {
     let (one_s, all_s) = (Arc::clone(state), Arc::clone(state));
+    let settle_s = Arc::clone(state);
     router
+        .typed("mpm.managed.settle", move |req: SessionParams| {
+            let state = Arc::clone(&settle_s);
+            async move { settle::settle_core(&state, &req.id).await.into_rpc() }
+        })
         .typed("mpm.managed.rebind", move |req: RebindParams| {
             let state = Arc::clone(&one_s);
             async move {
@@ -382,9 +391,11 @@ fn register_per_session(router: RpcRouter, state: &Arc<DaemonState>) -> RpcRoute
         .typed("mpm.managed.send", move |req: SendParams| {
             let state = Arc::clone(&send_s);
             async move {
-                cores::send_core(&state, &req.id, SendInputRequest { text: req.text })
-                    .await
-                    .into_rpc()
+                let body = SendInputRequest {
+                    text: req.text,
+                    origin: req.origin,
+                };
+                cores::send_core(&state, &req.id, body).await.into_rpc()
             }
         })
         .typed("mpm.managed.provision_status", move |req: SessionParams| {

@@ -92,10 +92,28 @@ impl ManifestSources {
     /// manifest the whole project shares.
     /// Test: `manifest_sources_resolve_canonical_paths`.
     pub fn resolve(project_dir: &Path, catalog_root: &Path) -> Self {
+        Self::resolve_memo(
+            project_dir,
+            catalog_root,
+            &mut crate::core::harness_root::HarnessRootMemo::default(),
+        )
+    }
+
+    /// [`Self::resolve`] resolving the harness root through a caller's memo.
+    ///
+    /// Why: #13115. A pass over many session records calls this once per
+    /// record; the memo keeps the harness-root git probes to one set per
+    /// workspace for the pass.
+    /// What: identical to [`Self::resolve`] with a fresh memo.
+    /// Test: `one_workspace_probes_git_once_per_pass_13115`,
+    /// `manifest_sources_resolve_canonical_paths`.
+    pub fn resolve_memo(
+        project_dir: &Path,
+        catalog_root: &Path,
+        memo: &mut crate::core::harness_root::HarnessRootMemo,
+    ) -> Self {
         Self {
-            project: Some(
-                crate::core::harness_root::framework_dir(project_dir).join(MANIFEST_FILE),
-            ),
+            project: Some(memo.framework_dir(project_dir).join(MANIFEST_FILE)),
             catalog: Some(
                 catalog_root
                     .join("repo")

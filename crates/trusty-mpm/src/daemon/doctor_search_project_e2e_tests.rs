@@ -35,6 +35,10 @@ async fn doctor_row<F>(handler: F, name: &str) -> DoctorCheck
 where
     F: Fn(&str, serde_json::Value) -> MockFuture + Send + Sync + 'static,
 {
+    // #12689: the rest of the battery reaches no `$HOME`, live socket or real
+    // `gh`; the search socket is then repointed at the mock, and the guard
+    // restores it on drop.
+    let _env = super::hang_tests::HermeticDoctorEnv::enter();
     let daemon = uds_mock::spawn(handler).await;
     // SAFETY: `#[serial]` on every caller keeps env writers apart.
     unsafe {
@@ -56,7 +60,9 @@ where
 /// A live worktree index beside its group's pinned main checkout is a
 /// duplicate the operator should park (#9169 B2 red-first).
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn duplicate_index_group_is_warn() {
     let handler = |method: &str, _params: serde_json::Value| -> MockFuture {
         let answer = match method {
@@ -83,7 +89,9 @@ async fn duplicate_index_group_is_warn() {
 /// Fail-Open error arm: a map the daemon cannot read is `Fail`, and the
 /// checks that need it say they did not run instead of reporting `Ok`.
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn unreadable_project_map_is_fail_not_ok() {
     let handler = |method: &str, _params: serde_json::Value| -> MockFuture {
         let answer = match method {

@@ -45,7 +45,8 @@ fn make_palace(state: &AppState, id: &str) {
 /// leaves its directory and its drawers on disk; a reopen reads them back.
 /// Test: this test. Fails if the palace directory or its data is deleted, or
 /// if the handle stays resident.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unload_releases_the_handle_and_keeps_the_palace_on_disk() {
     let (state, tmp) = fixture();
     make_palace(&state, "decom");
@@ -92,7 +93,7 @@ async fn unload_releases_the_handle_and_keeps_the_palace_on_disk() {
 /// palace with no explicit reload: the next tool call reopens it lazily.
 /// Test: this test. Fails if an unloaded palace refuses a write, or if the
 /// write lands anywhere but the palace's kept data.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unloaded_palace_reopens_on_its_next_tool_call() {
     let (state, _tmp) = fixture();
     make_palace(&state, "back");
@@ -130,7 +131,7 @@ async fn an_unloaded_palace_reopens_on_its_next_tool_call() {
 /// Why: a palace that is not on disk cannot be loaded, so tm's shutdown must
 /// read "nothing loaded", not an error that blocks the decommission.
 /// Test: this test.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unload_of_an_absent_palace_reports_nothing_loaded() {
     let (state, _tmp) = fixture();
     let out = MemoryService::new(state)
@@ -143,7 +144,7 @@ async fn unload_of_an_absent_palace_reports_nothing_loaded() {
 /// Why: Fail-Open Check — an unload that cannot take the write lock must fail
 /// by name and leave the handle resident, never report `unloaded`.
 /// Test: this test. Fails if the lock-timeout arm is removed.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unload_while_a_write_holds_the_lock_is_busy_and_releases_nothing() {
     let (state, _tmp) = fixture();
     make_palace(&state, "busy");
@@ -171,7 +172,7 @@ async fn unload_while_a_write_holds_the_lock_is_busy_and_releases_nothing() {
 
 /// Why: an id that cannot name a palace is a caller error, not "not loaded".
 /// Test: this test.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unload_refuses_an_invalid_id() {
     let (state, _tmp) = fixture();
     let err = MemoryService::new(state)

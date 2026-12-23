@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::stale::{StaleReason, StaleReport};
+use super::stale::{StaleReason, StaleReport, TreeView};
 
 /// What `git symbolic-ref -q HEAD` said about one tree (gate F1).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,12 +113,17 @@ pub fn f1_refusal(head: &HeadAnswer, branch: &str) -> Option<String> {
 /// unresolved lookup is left out; one with an unresolved lookup is kept with
 /// it. A candidate is kept when F1 refuses. A merged-PR candidate is kept when
 /// the PR's head commit is unknown or the branch holds commits after it. A
-/// branch-gone candidate that passes F1 is eligible.
-/// Test: `a_merged_candidate_with_commits_after_the_merge_is_kept`,
+/// branch-gone candidate that passes F1 is eligible. #12640: once a
+/// merged-head lookup is refused for a rate limit, no later tree's PR is
+/// looked up in this plan; those trees are kept, naming the refusal.
+/// Test: `a_refused_merged_head_lookup_stops_every_later_lookup_12640`,
+/// `a_merged_candidate_with_commits_after_the_merge_is_kept`,
 /// `a_candidate_whose_head_moved_is_kept_and_a_clean_one_is_eligible`,
 /// `every_unanswered_probe_keeps_the_tree`.
 pub fn plan_reclaim(report: &StaleReport, probe: &dyn ReclaimProbe) -> Vec<PlannedTree> {
     let mut out = Vec::new();
+    // #12640: the first rate-limit refusal; no PR is looked up after it.
+    let mut refused: Option<String> = None;
     for tree in &report.trees {
         let planned = |action| PlannedTree {
             path: tree.path.clone(),
@@ -143,25 +148,50 @@ pub fn plan_reclaim(report: &StaleReport, probe: &dyn ReclaimProbe) -> Vec<Plann
         }
         let action = match stale {
             StaleReason::BranchGone => PlanAction::Eligible { pr_head: None },
-            StaleReason::MergedPr { pr } => match probe.merged_head(&tree.repo, *pr) {
-                Err(why) => keep(format!("PR #{pr}'s head commit is unknown: {why}")),
-                // #8994 S3a: a branch that moved on after its merge is kept.
-                Ok(head) => match probe.post_merge(&tree.path, branch, &head) {
-                    PostMerge::NothingAfter => PlanAction::Eligible {
-                        pr_head: Some(head),
+            StaleReason::MergedPr { pr } => {
+                match merged_head_once(probe, tree, *pr, &mut refused) {
+                    Err(why) => keep(format!("PR #{pr}'s head commit is unknown: {why}")),
+                    // #8994 S3a: a branch that moved on after its merge is kept.
+                    Ok(head) => match probe.post_merge(&tree.path, branch, &head) {
+                        PostMerge::NothingAfter => PlanAction::Eligible {
+                            pr_head: Some(head),
+                        },
+                        PostMerge::CommitsAfter => {
+                            keep(format!("`{branch}` gained commits after PR #{pr} merged"))
+                        }
+                        PostMerge::Unresolved(why) => keep(format!(
+                            "whether `{branch}` gained commits after PR #{pr} is unknown: {why}"
+                        )),
                     },
-                    PostMerge::CommitsAfter => {
-                        keep(format!("`{branch}` gained commits after PR #{pr} merged"))
-                    }
-                    PostMerge::Unresolved(why) => keep(format!(
-                        "whether `{branch}` gained commits after PR #{pr} is unknown: {why}"
-                    )),
-                },
-            },
+                }
+            }
         };
         out.push(planned(action));
     }
     out
+}
+
+/// [`ReclaimProbe::merged_head`], unless an earlier lookup in this plan was
+/// refused for a rate limit (#12640): then not asked, and `Err` names that
+/// refusal. A rate-limit refusal from this lookup is remembered in `refused`.
+fn merged_head_once(
+    probe: &dyn ReclaimProbe,
+    tree: &TreeView,
+    pr: u64,
+    refused: &mut Option<String>,
+) -> Result<String, String> {
+    if let Some(reason) = refused {
+        return Err(format!(
+            "not asked: GitHub refused an earlier lookup in this sweep ({reason})"
+        ));
+    }
+    let answer = probe.merged_head(&tree.repo, pr);
+    if let Err(why) = &answer
+        && crate::core::gh_rate_limit::classify_any(&anyhow::anyhow!("{why}")).is_some()
+    {
+        *refused = Some(why.clone());
+    }
+    answer
 }
 
 #[cfg(test)]

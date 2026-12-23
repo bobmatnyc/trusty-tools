@@ -139,6 +139,10 @@ pub struct CreateIndexRequest {
     /// Extension allow-list (e.g. `["rs", "py"]`, without leading dot).
     #[serde(default)]
     pub extensions: Option<Vec<String>>,
+    /// #12936: extensions admitted beyond the walker's built-in list (e.g.
+    /// `["sql"]`, leading dot optional). Absent: none.
+    #[serde(default)]
+    pub extra_extensions: Option<Vec<String>>,
     /// Domain vocabulary for the per-index intent classifier.
     #[serde(default)]
     pub domain_terms: Option<Vec<String>>,

@@ -159,7 +159,18 @@ fn unresolvable_calls_are_reported_not_guessed() {
     for command in cases {
         let parsed = parse(command);
         assert!(parsed.ops.is_empty(), "{command}: {parsed:?}");
-        assert_eq!(parsed.errors.len(), 1, "{command}: {parsed:?}");
+        // #12664: an unresolved remove is reported apart from the others.
+        let (errors, removals) = if command.contains("remove") {
+            (0, 1)
+        } else {
+            (1, 0)
+        };
+        assert_eq!(parsed.errors.len(), errors, "{command}: {parsed:?}");
+        assert_eq!(
+            parsed.unresolved_removals.len(),
+            removals,
+            "{command}: {parsed:?}"
+        );
     }
     let no_cwd = parse_worktree_command("git worktree add wt", None);
     assert!(

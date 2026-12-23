@@ -3,9 +3,10 @@
 //! Why: the prototype, the dashboard and the store each carried their own id
 //! regex; DOC-82 LDG-1.1 wants one definition every caller imports.
 //! What: [`Code`] (`^[a-z][a-z0-9]{1,7}$`), [`Prefix`] (the PM ledger's
-//! G, D, A, T, B), [`LedgerId`] (`<code>-<Prefix><hex2>`, lowercase hex) and
-//! [`is_bare_id`] (`^[A-Z][0-9a-f]{2}$`, the ledger's hex bare form; live
-//! dashboard ids are base 34, judged by `pyderive::ids::id_number`, #12029).
+//! G, D, A, T, B), [`LedgerId`] (`<code>-<Prefix><2 base-34 digits>`; hex is
+//! a subset, #12622) and [`is_bare_id`] (`^[A-Z][0-9a-f]{2}$`, the ledger's
+//! hex bare form; live dashboard ids are base 34, judged by
+//! `pyderive::ids::id_number`, #12029).
 //! Hand parsers, not regexes: the crate takes no regex dependency (#9171 A1).
 //! Test: `ledger_id_grammar_accepts_exactly_the_one_form`.
 
@@ -14,6 +15,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::error::LedgerError;
+use crate::ids36;
 
 /// A per-session id namespace, unique per host (LDG-2.2.2).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -105,37 +107,56 @@ impl Prefix {
     }
 }
 
-/// `<code>-<Prefix><hex2>`: a PM-ledger id (LDG-2.2.2).
+/// `<code>-<Prefix><2 base-34 digits>`: a PM-ledger id (LDG-2.2.2).
+///
+/// Why: `datg.py` allocates base-34 suffixes (#11135), so `show` prints ids
+/// such as `tt-D0g` that `close` and `update` must take (#12622).
+/// What: the code, the prefix and the two digits as written; hex ids are a
+/// subset of the alphabet, so every existing id keeps its text.
+/// Test: `ledger_id_grammar_accepts_exactly_the_one_form`,
+/// `ledger_writer_closes_a_base34_id_that_show_prints`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LedgerId {
     code: Code,
     prefix: Prefix,
-    number: u8,
+    // #12622: the digits as written; `10` reads differently in hex and base 34.
+    digits: String,
 }
 
 impl LedgerId {
-    /// An id from its parts.
+    /// An id with the hex digits of `number` (the allocator's form).
     pub fn new(code: Code, prefix: Prefix, number: u8) -> Self {
         Self {
             code,
             prefix,
-            number,
+            digits: format!("{number:02x}"),
         }
     }
 
-    /// Parses `^[a-z][a-z0-9]{1,7}-[GDATB][0-9a-f]{2}$`.
+    /// Parses `^[a-z][a-z0-9]{1,7}-[GDATB][0-9a-km-np-z]{2}$`.
     ///
     /// # Errors
     /// [`LedgerError::Invalid`] for any other string.
     pub fn parse(s: &str) -> Result<Self, LedgerError> {
-        let bad =
-            || LedgerError::Invalid(format!("bad id {s:?}; expected <code>-<G|D|A|T|B><hex2>"));
+        let bad = || {
+            LedgerError::Invalid(format!(
+                "bad id {s:?}; expected <code>-<G|D|A|T|B><2 base-34 digits>"
+            ))
+        };
         let (code, tail) = s.split_once('-').ok_or_else(bad)?;
         let code = Code::parse(code).map_err(|_| bad())?;
         let mut chars = tail.chars();
         let prefix = chars.next().and_then(Prefix::from_letter).ok_or_else(bad)?;
-        let number = hex2(chars.as_str()).ok_or_else(bad)?;
-        Ok(Self::new(code, prefix, number))
+        let digits = chars.as_str();
+        // #12622: base 34 (0-9, a-z without o and l); hex ids stay valid.
+        if !is_base34_pair(digits) {
+            return Err(bad());
+        }
+        Ok(Self {
+            code,
+            prefix,
+            digits: digits.to_owned(),
+        })
     }
 
     /// The namespace code.
@@ -148,9 +169,9 @@ impl LedgerId {
         self.prefix
     }
 
-    /// The two-hex-digit number.
-    pub fn number(&self) -> u8 {
-        self.number
+    /// The two digits, as written.
+    pub fn digits(&self) -> &str {
+        &self.digits
     }
 }
 
@@ -158,10 +179,10 @@ impl fmt::Display for LedgerId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}-{}{:02x}",
+            "{}-{}{}",
             self.code.as_str(),
             self.prefix.letter(),
-            self.number
+            self.digits
         )
     }
 }
@@ -171,6 +192,11 @@ impl fmt::Display for LedgerId {
 pub fn is_bare_id(s: &str) -> bool {
     let mut chars = s.chars();
     chars.next().is_some_and(|c| c.is_ascii_uppercase()) && hex2(chars.as_str()).is_some()
+}
+
+/// Exactly two base-34 digits (`ids36::dec` alone also takes a trailing `\n`).
+fn is_base34_pair(s: &str) -> bool {
+    s.len() == 2 && ids36::dec(s).is_ok()
 }
 
 /// Two lowercase hex digits, as a number.

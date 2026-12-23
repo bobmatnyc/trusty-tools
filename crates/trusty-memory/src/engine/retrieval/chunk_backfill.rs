@@ -222,6 +222,8 @@ impl PalaceHandle {
             report.stop = SliceStop::ReadOnly;
             return report;
         }
+        // #12271: so a fresh palace's first backfilled vector stamps it.
+        self.ensure_embedder_identity(embedder.as_ref());
         let health = self.embed_health_with(Some(embedder.as_ref()));
         if let Some(reason) = health.chunk_check.unavailable_reason() {
             report.stop = SliceStop::ChunkCheckUnavailable(reason.to_string());

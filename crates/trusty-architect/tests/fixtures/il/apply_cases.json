@@ -1,0 +1,47 @@
+{
+ "pct_unchanged_no_stored_remaining": [
+  [
+   "```il\ntask: fx-T04\ndone: started\npct: 10\nnext: y\n```\n",
+   "wrote 2 op(s)\n",
+   0
+  ],
+  [
+   "```il\ntask: fx-T04\ndone: more\npct: 10\nnext: y\n```\n",
+   "IL-REJECT PCT-STALE pct: pct 10 is unchanged for fx-T04 but done: claims progress; move pct or give remaining:\n",
+   1
+  ]
+ ],
+ "pct_unchanged_after_stored_remaining": [
+  [
+   "```il\ntask: fx-T04\ndone: started\npct: 10\nremaining: 2h\nnext: y\n```\n",
+   "wrote 2 op(s)\n",
+   0
+  ],
+  [
+   "```il\ntask: fx-T04\ndone: more\npct: 10\nnext: y\n```\n",
+   "wrote 2 op(s)\n",
+   0
+  ]
+ ],
+ "pct_unchanged_stored_on_base": [
+  [
+   "```il\ntask: fx-T01\ndone: more\npct: 40\nnext: y\n```\n",
+   "wrote 2 op(s)\n",
+   0
+  ]
+ ],
+ "act_unknown_part": [
+  [
+   "```il\ntask: fx-T01\ndone: x\npct: 41\nnext: y\nact: pushed | colour: blue\n```\n",
+   "IL-REJECT APPLY act: act: unknown part 'colour: blue'; use | owner: | ev: | goal: | refs:\n",
+   1
+  ]
+ ],
+ "two_bad_new_lines": [
+  [
+   "```il\ntask: fx-T01\ndone: x\npct: 42\nnew: T \"First\"\nnew: T \"Second\" subs=\"k: why\"\nnext: y\n```\n",
+   "IL-REJECT APPLY new[1]: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"First\"\nIL-REJECT APPLY new[2]: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"Second\" subs=\"k: why\"\n",
+   1
+  ]
+ ]
+}

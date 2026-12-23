@@ -67,7 +67,7 @@ class TestSections(unittest.TestCase):
             s = open(page, encoding="utf-8").read()
             a, b, c = (s.index(f'id="{i}"') for i in ("sec-decisions", "sec-questions", "sec-asks"))
             self.assertTrue(a < b < c, page)
-            for needle in ("No answered questions.", 'id="ques-clear-all"', 'id="sub-quz"', 'db.collection("questions").onSnapshot', "renderQuestions();"):
+            for needle in ("No answered questions.", 'id="ques-clear-all"', 'id="sub-quz"', 'db.collection("questions").onSnapshot', "renderQuestions);"):
                 self.assertIn(needle, s, page)
 
 

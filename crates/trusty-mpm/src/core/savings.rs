@@ -40,6 +40,7 @@
 //! | [`crate::core::savings_repair`] | none — not a producer | never appends; rewrites the ledger atomically (temp file + rename) from the kept rows' original bytes | N/A — quarantines already-written rows to a sidecar, never adds new ones |
 //! | [`crate::core::savings_divert`] | `divert` | `record_divert` calls [`append_row`] directly | none — a second diversion of the same file is a second real saving, so suppressing it would delete data |
 //! | [`crate::core::savings_compress`] | `compress` | `record_compress` calls [`append_row`] directly | none, same reasoning as `savings_divert` |
+//! | [`crate::core::savings_summarizer`] | `summarizer` (#13629) | `record_once` calls [`append_row`] under the ledger lock | `read_id` for a read row, `doc_version` for a build row; folded only by `fold_summarizer`, never by the folds here |
 //!
 //! Only the two `instruction-compression` producers route through
 //! `append_row_once`; `divert` and `compress` keep the unguarded [`append_row`]
@@ -122,6 +123,15 @@ pub const TECHNIQUE_DIVERT: &str = "divert";
 /// bash and tool output.
 /// Test: `a_compress_row_carries_the_named_technique`.
 pub const TECHNIQUE_COMPRESS: &str = "compress";
+
+/// `technique` value of a Trusty Summarizer read or build row (#13629).
+///
+/// Why: a summarizer row is signed — a loss and a build cost are negative — so
+/// it must never reach the positive-only folds below. [`visit_accepted_rows`]
+/// drops it before the skip rules; only
+/// [`crate::core::savings_summarizer::fold_summarizer`] reads it.
+/// Test: `summarizer_rows_leave_every_existing_fold_unchanged`.
+pub const TECHNIQUE_SUMMARIZER: &str = "summarizer";
 
 /// The techniques the `💸` statusline segment folds (owner ruling 2026-09-14,
 /// #7867).
@@ -930,6 +940,12 @@ fn visit_accepted_rows(
             }
         };
         if session_id.is_some_and(|wanted| row.session_id != wanted) {
+            continue;
+        }
+        // #13629: a summarizer row is signed and has its own fold; returning
+        // before the skip rules keeps every total here unchanged and logs no
+        // warning for a loss or build row that is valid there.
+        if row.technique == TECHNIQUE_SUMMARIZER {
             continue;
         }
         if row.tokens_saved <= 0 {

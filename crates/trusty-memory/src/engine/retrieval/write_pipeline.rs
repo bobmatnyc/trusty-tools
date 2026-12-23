@@ -320,6 +320,8 @@ async fn run_pipeline(
         let embedder = super::embedder::shared_embedder()
             .await
             .context("acquire shared embedder for remember")?;
+        // #12271: so this write records its precision and a mismatch is seen.
+        handle.ensure_embedder_identity(embedder.as_ref());
         // #9275: one vector per window-sized chunk, so a fact late in a long
         // drawer is findable; the embed ceiling scales with the chunk count.
         let vecs = super::embed_store::embed_chunks_within(

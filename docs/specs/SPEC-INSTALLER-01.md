@@ -45,7 +45,7 @@ Rename `trusty-controller` (binary `tctl`, crate v0.2.0, `crates/trusty-controll
 - Extend upgrade flow to prebuilt path (GitHub Release tag comparison, download+verify+swap).
 - Validate external prerequisites (claude, git, tmux on PATH) at startup.
 - Handle macOS Developer-ID code-signing handoff for `trusty-search` (reuse `scripts/install-trusty-search-signed.sh` pattern).
-- Handle macOS FDA (Full Disk Access) grant guidance for launchd daemons (issue #873).
+- Handle macOS FDA (Full Disk Access) guidance for launchd daemons (issue #873): FDA is needed only for trusty-search index roots on external or network volumes (#12587).
 - Update all blast-radius references (Cargo.toml, CLI, tests, docs, CI).
 
 ### Non-Goals
@@ -75,7 +75,7 @@ Rename `trusty-controller` (binary `tctl`, crate v0.2.0, `crates/trusty-controll
 - Validates external prerequisites (claude, git, tmux)
 - Performs platform-specific setup per chosen component
 - Wires launchd plists, MCP socket, supervisor, etc.
-- Prompts for macOS code-signing + FDA re-grant if applicable
+- Prompts for macOS code-signing; FDA applies only to trusty-search index roots on external or network volumes (#12587)
 - Saves config to new `~/.trusty-tools/trusty-installer/` directory
 
 ---
@@ -85,7 +85,7 @@ Rename `trusty-controller` (binary `tctl`, crate v0.2.0, `crates/trusty-controll
 | Component | Binaries Bundled | Setup Command | Launchd Plist | macOS Concerns |
 |---|---|---|---|---|
 | **memory** | `trusty-memory`, `trusty-bm25-daemon` | `trusty-memory setup` | Auto-generated from template, bootstrapped | FDA not typically needed (reads model files, writes to `~/.trusty-tools/`) |
-| **search** | `trusty-search`, `trusty-embedderd` | `trusty-search service install` | Auto-generated, bootstrapped | **Developer-ID signing required** (issue #873 context); installer calls `scripts/install-trusty-search-signed.sh`; prompts for FDA re-grant after install |
+| **search** | `trusty-search`, `trusty-embedderd` | `trusty-search service install` | Auto-generated, bootstrapped | **Developer-ID signing required** (issue #873 context); installer calls `scripts/install-trusty-search-signed.sh`; prints one conditional FDA line: needed only for index roots on external or network volumes (#12587) |
 | **trusty-mpm** | `tm`, `trusty-mpm` (supervisor not binary) | `tm install` + plist bootstrap | `crates/trusty-mpm/deploy/supervisor/com.trusty.mpm.supervisor.plist` (fill placeholders + `launchctl bootstrap`) | `tm install` does NOT bootstrap supervisor plist; installer must do it |
 | **claude-mpm bridge** | None | MCP/hook wiring only | N/A (claude-mpm manages its own launchd if any) | Detect existing install, wire trusty-* servers into claude-mpm's `.mcp.json` or config if applicable |
 
@@ -102,7 +102,7 @@ The work breaks into 8 independent phases (can ship in any order after Phase 1):
 **Phase 5:** Config-dir migration + startup (idempotent old→new state move).  
 **Phase 6:** External prerequisite validation (claude, git, tmux checks).  
 **Phase 7:** Supervisor plist bootstrap (template fill, launchctl invocation).  
-**Phase 8:** macOS code-signing + FDA guidance (cert detection, script invocation).  
+**Phase 8:** macOS code-signing + FDA guidance (cert detection, script invocation); the FDA line applies only to index roots on external or network volumes (#12587).  
 
 ---
 
@@ -158,7 +158,7 @@ This invariant is structural and MUST be preserved as new hooks are added (e.g.,
 - Component picker: Guided UX, transitive-dep resolution, claude-mpm optional.
 - Self-update: Atomic binary swap, clean exit.
 - Config migration: Automatic on first run, idempotent, logged.
-- macOS: Developer-ID + FDA guidance integrated; users can use search daemon post-install.
+- macOS: Developer-ID + FDA guidance integrated; FDA is needed only for search index roots on external or network volumes (#12587); users can use search daemon post-install.
 - Docs: ADR-0013 explains reasoning; spec clear; CLAUDE.md abbrev updated.
 
 ---

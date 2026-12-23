@@ -46,6 +46,13 @@ struct HostFake {
     port_clear: bool,
     port_guard_calls: RefCell<Vec<String>>,
     installs: RefCell<Vec<String>>,
+    /// #12849: every `enable`, `bootstrap_fallback` and `service install`, in
+    /// call order.
+    launchctl: RefCell<Vec<String>>,
+    /// #12849: `enable` answers with this launchctl stderr.
+    enable_error: Option<&'static str>,
+    /// #12849: `bootstrap_fallback` answers with this launchctl stderr.
+    bootstrap_error: Option<&'static str>,
 }
 
 impl ServiceEnv for HostFake {
@@ -58,13 +65,29 @@ impl ServiceEnv for HostFake {
         _exe_path: Option<&std::path::Path>,
     ) -> anyhow::Result<()> {
         self.installs.borrow_mut().push(binary.to_owned());
+        self.launchctl
+            .borrow_mut()
+            .push(format!("install {binary}"));
         Ok(())
     }
     fn is_loaded(&self, binary: &str) -> bool {
         self.loaded.contains(&binary)
     }
     fn bootstrap_fallback(&self, binary: &str) -> anyhow::Result<()> {
-        anyhow::bail!("lifecycle never calls bootstrap_fallback ({binary})")
+        self.launchctl
+            .borrow_mut()
+            .push(format!("bootstrap {binary}"));
+        match self.bootstrap_error {
+            Some(stderr) => anyhow::bail!("launchctl bootstrap failed: {stderr}"),
+            None => Ok(()),
+        }
+    }
+    fn enable(&self, binary: &str) -> anyhow::Result<()> {
+        self.launchctl.borrow_mut().push(format!("enable {binary}"));
+        match self.enable_error {
+            Some(stderr) => anyhow::bail!("`launchctl enable` exited with 1: {stderr}"),
+            None => Ok(()),
+        }
     }
     fn port_guard(&self, binary: &str) -> Result<(), String> {
         self.port_guard_calls.borrow_mut().push(binary.to_owned());
@@ -485,4 +508,90 @@ fn bare_verb_acts_on_present_and_skips_absent_members() {
         "is not in the install directory"
     };
     assert!(search.detail.contains(acted), "{search:?}");
+}
+
+/// REGRESSION (#12849): `tctl start` of a disabled console enables the label
+/// before it bootstraps the existing plist, and never reinstalls it.
+///
+/// Why: launchd refuses to bootstrap a disabled label, so after a reboot the
+/// console stayed down and `tctl start` could not recover it.
+/// What: plist present, not loaded; the launchctl record is enable then
+/// bootstrap, and `service install` never runs.
+/// Test: This is the test.
+#[test]
+fn start_enables_before_it_bootstraps_12849() {
+    let host = HostFake {
+        binaries: vec!["trusty-console"],
+        plists: vec!["trusty-console"],
+        port_clear: true,
+        ..HostFake::default()
+    };
+    let detail = launchd_start(&host, "trusty-console").expect("start");
+    assert_eq!(
+        *host.launchctl.borrow(),
+        vec![
+            "enable trusty-console".to_owned(),
+            "bootstrap trusty-console".to_owned()
+        ]
+    );
+    assert!(host.installs.borrow().is_empty(), "never reinstalls");
+    assert!(detail.contains("bootstrapped"), "{detail}");
+}
+
+/// REGRESSION (#12849): a refused bootstrap is an error carrying launchctl's
+/// stderr, never a "started" report.
+/// Test: This is the test.
+#[test]
+fn start_reports_a_failed_bootstrap_12849() {
+    let host = HostFake {
+        binaries: vec!["trusty-console"],
+        plists: vec!["trusty-console"],
+        port_clear: true,
+        bootstrap_error: Some("Bootstrap failed: 5: Input/output error"),
+        ..HostFake::default()
+    };
+    let err = launchd_start(&host, "trusty-console").expect_err("bootstrap refused");
+    assert!(err.to_string().contains("Input/output error"), "{err}");
+}
+
+/// #12849: a failed enable stops the start before any bootstrap or install.
+/// Test: This is the test.
+#[test]
+fn start_with_a_failed_enable_loads_nothing_12849() {
+    for plists in [vec!["trusty-console"], Vec::new()] {
+        let host = HostFake {
+            binaries: vec!["trusty-console"],
+            plists,
+            port_clear: true,
+            enable_error: Some("Not privileged to set domain overrides."),
+            ..HostFake::default()
+        };
+        let err = launchd_start(&host, "trusty-console").expect_err("enable refused");
+        assert!(err.to_string().contains("Not privileged"), "{err}");
+        assert_eq!(
+            *host.launchctl.borrow(),
+            vec!["enable trusty-console".to_owned()]
+        );
+        assert!(host.installs.borrow().is_empty());
+    }
+}
+
+/// #12849: an absent plist is installed after the enable, so a disabled label
+/// does not refuse the bootstrap `service install` runs.
+/// Test: This is the test.
+#[test]
+fn start_enables_before_service_install_12849() {
+    let host = HostFake {
+        binaries: vec!["trusty-console"],
+        port_clear: true,
+        ..HostFake::default()
+    };
+    launchd_start(&host, "trusty-console").expect("start");
+    assert_eq!(
+        *host.launchctl.borrow(),
+        vec![
+            "enable trusty-console".to_owned(),
+            "install trusty-console".to_owned()
+        ]
+    );
 }

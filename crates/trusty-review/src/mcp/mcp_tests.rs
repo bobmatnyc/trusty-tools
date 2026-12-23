@@ -46,8 +46,9 @@ impl LlmProvider for FakeLlm {
             input_tokens: 1,
             output_tokens: 1,
             latency_ms: 0,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -408,92 +409,134 @@ async fn deferred_dispatch_tool_call_times_out_warming_up() {
     );
 }
 
-/// Binary stdio smoke test: spawn `trusty-review serve --stdio`, send MCP
-/// `initialize` + `tools/list`, assert exactly 4 tools are listed (#1163
-/// adds console_metrics).
+// #13723: the stdio binary smoke test moved to
+// `tests/stdio_serve_tools_list.rs`, where `CARGO_BIN_EXE_trusty-review` is set.
+
+/// AC3 (#13701): a registered but unconfigured server makes zero provider
+/// requests, still answers `initialize`, and every review tool returns the
+/// same not-configured error.
 ///
-/// Why: validates the end-to-end `serve --stdio` path as an integration
-/// test — subprocess spawn, JSON-RPC framing, and tool registration —
-/// without needing credentials or a running daemon (closes #950
-/// binary-level requirement).
-/// What: locates the `trusty-review` binary via `CARGO_BIN_EXE_trusty-review`
-/// (set by Cargo when running `cargo test --test`), spawns it in stdio MCP
-/// mode, writes two JSON-RPC requests on stdin, reads two responses on
-/// stdout, and asserts `tools/list` returns 3 tools.
-/// Test: gated `#[ignore]` because it requires a compiled binary; run
-/// explicitly with `cargo test -p trusty-review -- --include-ignored
-/// stdio_serve_tools_list_returns_three_tools`.
+/// Why: with no model connector the background build — the provider factory
+/// and the verifier liveness call inside it — must never run.
+/// What: strips every connector from a loaded config, hands
+/// `build_if_configured` a factory that counts its calls, feeds the outcome to
+/// the deferred dispatcher, and calls `initialize` plus the three tools.
+/// Test: this test; no network.
 #[tokio::test]
-#[ignore = "requires compiled binary (run with --include-ignored)"]
-async fn stdio_serve_tools_list_returns_three_tools() {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt as _, BufReader};
-    use tokio::process::Command;
+async fn unconfigured_server_makes_zero_provider_requests() {
+    use crate::config::connector::{NOT_CONFIGURED_MESSAGE, build_if_configured};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    // CARGO_BIN_EXE_trusty-review is set by Cargo when running `cargo test`.
-    // Fall back to searching $PATH so developers can run this manually too.
-    let bin = option_env!("CARGO_BIN_EXE_trusty-review")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("trusty-review"));
+    let mut config = ReviewConfig::load(None);
+    config.openrouter_api_key.clear();
+    config.role_models.explicit_provider = None;
 
-    let mut child = Command::new(&bin)
-        .arg("serve")
-        .arg("--stdio")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("failed to spawn trusty-review binary");
-
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let stdout = child.stdout.take().expect("piped stdout");
-    let mut reader = BufReader::new(stdout).lines();
-
-    // Send initialize request.
-    let init = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {}
-    });
-    stdin
-        .write_all(format!("{}\n", init).as_bytes())
-        .await
-        .expect("write initialize");
-    // Skip initialize response line.
-    let _init_resp = reader.next_line().await.expect("read init response");
-
-    // Send tools/list request.
-    let list_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/list",
-        "params": {}
-    });
-    stdin
-        .write_all(format!("{}\n", list_req).as_bytes())
-        .await
-        .expect("write tools/list");
-
-    let list_line = reader
-        .next_line()
-        .await
-        .expect("read tools/list response")
-        .expect("non-EOF tools/list line");
-
-    // Parse and collect results before killing the child so an assertion
-    // panic cannot orphan the subprocess.
-    let resp: Value =
-        serde_json::from_str(&list_line).expect("tools/list response must be valid JSON");
-    let tool_count = resp["result"]["tools"]
-        .as_array()
-        .map(|a| a.len())
-        .unwrap_or(0);
-
-    // Unconditional kill — runs before any assertion can panic.
-    child.kill().await.ok();
-
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let built = build_if_configured(config, move |_config, _connector| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        async move { Err::<AppState, anyhow::Error>(anyhow::anyhow!("factory reached")) }
+    })
+    .await;
+    let reason = built.err().expect("no connector must refuse the build");
     assert_eq!(
-        tool_count, 4,
-        "serve --stdio tools/list must return 4 tools (review_pr, review_diff, review_health, console_metrics)"
+        calls.load(Ordering::SeqCst),
+        0,
+        "provider factory was reached"
     );
+    assert_eq!(reason, NOT_CONFIGURED_MESSAGE);
+
+    let (tx, rx) = tokio::sync::watch::channel::<DeferredStateValue>(None);
+    tx.send(Some(Err(reason))).unwrap();
+
+    let init = dispatch_deferred(make_req("initialize", json!({})), rx.clone()).await;
+    assert!(
+        init.result.is_some(),
+        "initialize must answer with no connector"
+    );
+
+    for tool in ["review_pr", "review_diff", "review_health"] {
+        let params = json!({ "name": tool, "arguments": {} });
+        let resp = dispatch_deferred(make_req("tools/call", params), rx.clone()).await;
+        let err = resp.error.expect("an unconfigured tool call must error");
+        assert!(
+            err.message.contains(NOT_CONFIGURED_MESSAGE),
+            "{tool} must return the not-configured status, got: {}",
+            err.message
+        );
+    }
+}
+
+/// F1 (#13701): a Fireworks connector whose roles name no model is refused
+/// before the provider factory runs, so no Bedrock provider is built.
+///
+/// Why: the built-in role ids route to Bedrock by shape, and running them
+/// there on ambient AWS credentials is the fallback #13701 forbids.
+/// What: loads a `--config` file with `[models.reviewer] provider =
+/// "fireworks"` and `FIREWORKS_API_KEY` set, hands `build_if_configured` a
+/// factory that records any role it would build on Bedrock, then asserts the
+/// factory never ran and the refusal names the roles.
+/// Test: this test; unkeyed serial plus `CredentialSandbox`; no network.
+#[tokio::test]
+#[serial_test::serial]
+async fn fireworks_connector_with_default_roles_builds_no_provider() {
+    use crate::config::connector::build_if_configured;
+    use std::sync::Mutex;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "[models.reviewer]\nprovider = \"fireworks\"\n").expect("config");
+    let mut sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    sandbox.set("FIREWORKS_API_KEY", "fw-13701");
+    for var in [
+        "OPENROUTER_API_KEY",
+        "TRUSTY_REVIEW_PROVIDER",
+        "TRUSTY_REVIEW_REVIEWER_MODEL",
+        "TRUSTY_REVIEW_VERIFIER_MODEL",
+        "TRUSTY_REVIEW_SUMMARIZER_MODEL",
+    ] {
+        sandbox.remove(var);
+    }
+    let config = ReviewConfig::from_env_and_file(Some(&path), None);
+    drop(sandbox);
+
+    let built_on_bedrock = Arc::new(Mutex::new(Vec::<String>::new()));
+    let record = Arc::clone(&built_on_bedrock);
+    let built = build_if_configured(config, move |config, _connector| {
+        let roles = &config.role_models;
+        for (name, role) in [
+            ("reviewer", &roles.reviewer),
+            ("verifier", &roles.verifier),
+            ("summarizer", &roles.summarizer),
+        ] {
+            let (provider, model) =
+                crate::llm::resolve_provider_and_model(&role.model, &role.provider)
+                    .unwrap_or_else(|e| panic!("{name}: resolution failed: {e}"));
+            if provider == crate::config::Provider::Bedrock
+                && let Ok(mut seen) = record.lock()
+            {
+                seen.push(format!("{name}={model}"));
+            }
+        }
+        async move { Err::<AppState, anyhow::Error>(anyhow::anyhow!("factory reached")) }
+    })
+    .await;
+    let bedrock = built_on_bedrock
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    assert!(
+        bedrock.is_empty(),
+        "a Bedrock provider was built under the Fireworks connector: {bedrock:?}"
+    );
+    let reason = built
+        .err()
+        .expect("a Bedrock-routed role must refuse the build");
+    assert!(reason.contains("would run on AWS Bedrock"), "{reason}");
+    for role in ["reviewer", "verifier", "summarizer"] {
+        assert!(
+            reason.contains(&format!("  - {role}: us.")),
+            "{role}: {reason}"
+        );
+    }
 }

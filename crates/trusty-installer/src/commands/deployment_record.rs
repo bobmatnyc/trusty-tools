@@ -10,6 +10,8 @@
 //! dir. [`audit`] compares the record with the disk, the running daemons and the
 //! installed content, and returns a [`DeploymentAudit`]. `stack health`,
 //! `stack doctor`, `install` and `upgrade` fold that audit into their verdicts.
+//! #12488: `install` also folds in tm's own deployment check (`tm validate`),
+//! so its tail and `tm doctor`'s `deployment` row read the same check.
 //! A check that cannot run yields an undetermined finding, never a clean state.
 //!
 //! Test: `deployment_record_tests.rs`, `tests/deployment_drift_e2e.rs`.
@@ -122,6 +124,8 @@ pub enum RunningVersion {
     /// Something may be running and its version could not be read; the text is
     /// the probe outcome (#10607).
     Unprobed(String),
+    /// #12875: the probe was not run; the text says why.
+    Skipped(String),
 }
 
 /// Why one member does not match the record.
@@ -148,6 +152,8 @@ pub enum DriftKind {
     RunningUnreported,
     /// A daemon's probe could not read its version (#10607).
     RunningUnprobed,
+    /// #12875: a daemon's probe was skipped, e.g. a member it needs to start is down.
+    RunningSkipped,
     /// The content check could not run.
     ContentUnverified,
     /// A placed member's binary predates the content check verb.
@@ -156,6 +162,10 @@ pub enum DriftKind {
     NoRecord,
     /// The record could not be written.
     RecordWriteFailed,
+    /// tm's own deployment check (`tm validate`) found a gap (#12488).
+    TmDeploymentIncomplete,
+    /// tm's own deployment check did not run or could not answer (#12488).
+    TmDeploymentUnverified,
 }
 
 impl DriftKind {
@@ -167,11 +177,18 @@ impl DriftKind {
                 | Self::Unverified
                 | Self::RunningUnreported
                 | Self::RunningUnprobed
+                | Self::RunningSkipped
                 | Self::ContentUnverified
                 | Self::ContentUncheckable
                 | Self::NoRecord
                 | Self::RecordWriteFailed
+                | Self::TmDeploymentUnverified
         )
+    }
+
+    /// Whether a finding of this kind fails an install (#10588, #12875).
+    fn blocks_install(self) -> bool {
+        !matches!(self, Self::ContentUncheckable | Self::RunningSkipped)
     }
 
     /// Whether the finding is about a running daemon, so the remedy is a restart.
@@ -182,6 +199,7 @@ impl DriftKind {
                 | Self::RunningBelowFloor
                 | Self::RunningUnreported
                 | Self::RunningUnprobed
+                | Self::RunningSkipped
         )
     }
 }
@@ -221,6 +239,17 @@ impl DeploymentAudit {
         Self { state, findings }
     }
 
+    /// Adds `finding` and re-derives the state (#12488).
+    ///
+    /// Why: `tctl install` folds tm's own deployment check into its audit, so
+    /// the tail reads `clean` only when that check passed too.
+    /// Test: `a_real_tm_deployment_gap_is_never_reported_clean_12488`.
+    pub fn with_finding(self, finding: DriftFinding) -> Self {
+        let mut findings = self.findings;
+        findings.push(finding);
+        Self::from_findings(findings)
+    }
+
     /// Keeps the findings about `members` and the record itself.
     ///
     /// Why: `stack doctor <member>` triages one member.
@@ -238,12 +267,12 @@ impl DeploymentAudit {
     ///
     /// Why: every finding blocks except a binary older than the content check
     /// verb, which #10588 reports as not checked and lets the install pass.
-    /// Health still reads that finding as undetermined.
-    /// Test: `an_older_review_blocks_no_install_but_health_is_undetermined`.
+    /// #12875: a probe skipped for a stated reason is the same "not checked".
+    /// Health still reads both findings as undetermined.
+    /// Test: `an_older_review_blocks_no_install_but_health_is_undetermined`,
+    /// `deployment_probe_tests::analyze_is_not_checked_while_search_is_down_12875`.
     pub fn blocks_install(&self) -> bool {
-        self.findings
-            .iter()
-            .any(|f| f.kind != DriftKind::ContentUncheckable)
+        self.findings.iter().any(|f| f.kind.blocks_install())
     }
 }
 
@@ -265,6 +294,15 @@ pub fn fold_verdict(rows: &'static str, audit: &DeploymentAudit) -> &'static str
 /// The record's default path.
 pub fn default_record_path() -> Result<PathBuf, String> {
     trusty_common::data_dir::resolve_data_dir(APP)
+        .map(|dir| dir.join(RECORD_FILE))
+        .map_err(|e| format!("could not resolve the installer's data dir: {e:#}"))
+}
+
+/// [`default_record_path`] without creating the data dir (#13842).
+///
+/// Why: `tctl uninstall --dry-run` must change nothing, not even a directory.
+pub fn record_path_no_create() -> Result<PathBuf, String> {
+    trusty_common::data_dir::resolve_data_dir_no_create(APP)
         .map(|dir| dir.join(RECORD_FILE))
         .map_err(|e| format!("could not resolve the installer's data dir: {e:#}"))
 }
@@ -364,6 +402,32 @@ fn write(path: &Path, record: &DeploymentRecord) -> Result<(), String> {
     std::fs::write(tmp.path(), body).map_err(|e| failed(&e))?;
     tmp.persist(path).map_err(|e| failed(&e))?;
     Ok(())
+}
+
+/// Removes `crate_name`'s entry from the record at `path` (#13842).
+///
+/// Why: `tctl uninstall` must stop the audit expecting a binary it removed. An
+/// empty record reads as [`DriftKind::NoRecord`], which blocks installs, so the
+/// file is rewritten and never deleted.
+/// What: `Ok(true)` when the entry was removed and the remaining members were
+/// rewritten; `Ok(false)` when there is no record or it lacks the member (no
+/// write). A corrupt record is refused with `Err` and left as it is.
+/// Test: `forget_member_rewrites_only_the_other_members_13842`,
+/// `forget_member_refuses_a_corrupt_record_13842`,
+/// `forget_member_writes_nothing_when_absent_13842`.
+pub fn forget_member(path: &Path, crate_name: &str) -> Result<bool, String> {
+    match load(path) {
+        RecordLoad::Absent => Ok(false),
+        RecordLoad::Corrupt(why) => Err(format!(
+            "install record unusable, refused and not rewritten ({why}); {REMEDY}"
+        )),
+        RecordLoad::Loaded(mut record) => {
+            if record.members.remove(crate_name).is_none() {
+                return Ok(false);
+            }
+            write(path, &record).map(|()| true)
+        }
+    }
 }
 
 /// Re-reads one member's digests after `tctl sign` rewrote its binaries.
@@ -527,6 +591,8 @@ fn audit_member(
             DriftKind::RunningUnprobed,
             format!("the daemon's probe could not read its version ({outcome})"),
         ),
+        // #12875: named in the audit, and `blocks_install` lets it pass.
+        RunningVersion::Skipped(why) => find(DriftKind::RunningSkipped, why),
     }
     if present {
         audit_content(member, binaries, runner, &mut find);
@@ -574,6 +640,37 @@ pub fn finish(placements: &[Placement], verify: bool) -> Option<DeploymentAudit>
         &ProcessRunner::probe(),
         &probe_running,
     )
+}
+
+/// The finisher for a run, by its `--no-service` decision (#12485).
+///
+/// Why: the audit's running-version probe starts trusty-analyze (#6350), so an
+/// opted-out install must not take it; digests and `--version` still run.
+/// What: [`finish`] when services are enabled, else [`finish`] with
+/// [`no_daemon_probe`] in place of the daemon probe.
+/// Test: `no_service_audit_probes_no_daemon_12485`.
+pub fn finisher_for(service_enabled: bool) -> &'static Finisher<'static> {
+    if service_enabled {
+        &finish
+    } else {
+        &finish_without_daemons
+    }
+}
+
+/// [`finish`] with [`no_daemon_probe`] in place of the daemon probe (#12485).
+fn finish_without_daemons(placements: &[Placement], verify: bool) -> Option<DeploymentAudit> {
+    finish_at(
+        default_record_path(),
+        placements,
+        verify,
+        &ProcessRunner::probe(),
+        &no_daemon_probe,
+    )
+}
+
+/// The running-version answer under `--no-service`: no daemon is asked (#12485).
+pub fn no_daemon_probe(_crate_name: &str) -> RunningVersion {
+    RunningVersion::NotApplicable
 }
 
 /// [`finish`] with its dependencies named.

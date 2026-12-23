@@ -1,0 +1,498 @@
+[
+ {
+  "name": "get-status",
+  "mode": "architect",
+  "method": "GET",
+  "query": "project=proj-a&path=docs%2Fa.md",
+  "body": "",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"aq00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000002\", \"ts\": \"2026-10-30T09:01:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"failed\"}\n{\"id\": \"aq00000003\", \"ts\": \"2026-10-30T09:02:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}\n{\"id\": \"aq00000004\", \"ts\": \"2026-10-30T09:03:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/other.md\", \"mb_id\": \"\", \"title\": \"Other\", \"status\": \"queued\"}\n{\"id\": \"aq00000010\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000011\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000012\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000013\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n",
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n",
+   "q/.lock": "",
+   "q/meta/settings.json": "{\n  \"notion_share_parent\": \"page-0001\",\n  \"version\": 1\n}\n",
+   "share-log.jsonl": "{\"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"path\": \"proj-a/docs/a.md\", \"url\": \"https://example.invalid/s1\", \"ext_id\": \"S1\"}\n{\"ts\": \"2026-10-31T09:00:00Z\", \"target\": \"notion\", \"path\": \"proj-a/docs/a.md\", \"url\": \"https://example.invalid/n1\", \"ext_id\": \"N1\"}\n{\"ts\": \"2026-10-31T10:00:00Z\", \"target\": \"slack\", \"path\": \"proj-a/docs/a.md\", \"url\": \"https://example.invalid/s2\"}\n"
+  },
+  "status": 200,
+  "reply": "{\"requests\": [{\"id\": \"aq00000013\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}, {\"id\": \"aq00000012\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}, {\"id\": \"aq00000011\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}, {\"id\": \"aq00000010\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}, {\"id\": \"aq00000003\", \"ts\": \"2026-10-30T09:02:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}], \"last\": {\"slack\": {\"url\": \"https://example.invalid/s2\", \"ext_id\": \"\", \"ts\": \"2026-10-31T10:00:00Z\"}, \"notion\": {\"url\": \"https://example.invalid/n1\", \"ext_id\": \"N1\", \"ts\": \"2026-10-31T09:00:00Z\"}}, \"notion_parent_set\": true}",
+  "after": {
+   "inbox/share-requests.jsonl": "{\"id\": \"aq00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000002\", \"ts\": \"2026-10-30T09:01:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"failed\"}\n{\"id\": \"aq00000003\", \"ts\": \"2026-10-30T09:02:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}\n{\"id\": \"aq00000004\", \"ts\": \"2026-10-30T09:03:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/other.md\", \"mb_id\": \"\", \"title\": \"Other\", \"status\": \"queued\"}\n{\"id\": \"aq00000010\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000011\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000012\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000013\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n",
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n",
+   "q/.lock": "",
+   "q/meta/settings.json": "{\n  \"notion_share_parent\": \"page-0001\",\n  \"version\": 1\n}\n",
+   "share-log.jsonl": "{\"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"path\": \"proj-a/docs/a.md\", \"url\": \"https://example.invalid/s1\", \"ext_id\": \"S1\"}\n{\"ts\": \"2026-10-31T09:00:00Z\", \"target\": \"notion\", \"path\": \"proj-a/docs/a.md\", \"url\": \"https://example.invalid/n1\", \"ext_id\": \"N1\"}\n{\"ts\": \"2026-10-31T10:00:00Z\", \"target\": \"slack\", \"path\": \"proj-a/docs/a.md\", \"url\": \"https://example.invalid/s2\"}\n"
+  }
+ },
+ {
+  "name": "get-status-empty",
+  "mode": "architect",
+  "method": "HEAD",
+  "query": "project=proj-a&path=docs/a.md",
+  "body": "",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 200,
+  "reply": "{\"requests\": [], \"last\": {}, \"notion_parent_set\": false}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "get-status-blank-parent",
+  "mode": "architect",
+  "method": "GET",
+  "query": "path=docs/a.md&project=&project=proj-a",
+  "body": "",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n",
+   "q/.lock": "",
+   "q/meta/settings.json": "{\n  \"notion_share_parent\": \"  \",\n  \"version\": 1\n}\n"
+  },
+  "status": 200,
+  "reply": "{\"requests\": [], \"last\": {}, \"notion_parent_set\": false}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n",
+   "q/.lock": "",
+   "q/meta/settings.json": "{\n  \"notion_share_parent\": \"  \",\n  \"version\": 1\n}\n"
+  }
+ },
+ {
+  "name": "get-missing-path",
+  "mode": "architect",
+  "method": "GET",
+  "query": "project=proj-a",
+  "body": "",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 400,
+  "reply": "{\"error\": \"project and path of a readable brief are required\", \"code\": \"bad_request\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "get-unreadable",
+  "mode": "architect",
+  "method": "GET",
+  "query": "project=proj-a&path=docs/b.txt",
+  "body": "",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 400,
+  "reply": "{\"error\": \"project and path of a readable brief are required\", \"code\": \"bad_request\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "get-no-query",
+  "mode": "architect",
+  "method": "GET",
+  "query": "",
+  "body": "",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 400,
+  "reply": "{\"error\": \"project and path of a readable brief are required\", \"code\": \"bad_request\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "not-architect",
+  "mode": "viewer",
+  "method": "GET",
+  "query": "project=proj-a&path=docs/a.md",
+  "body": "",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 404,
+  "reply": "{\"error\": \"no such path\", \"code\": \"not_found\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "extra-parts",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{}",
+  "guard": null,
+  "parts": [
+   "x"
+  ],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 404,
+  "reply": "{\"error\": \"no such path\", \"code\": \"not_found\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-guard-refuses",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\"}",
+  "guard": [
+   403,
+   "permission_denied",
+   "missing or wrong CSRF token"
+  ],
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 403,
+  "reply": "{\"error\": \"missing or wrong CSRF token\", \"code\": \"permission_denied\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-bad-json",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{oops",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 400,
+  "reply": "{\"error\": \"request body is not valid JSON\", \"code\": \"bad_request\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-not-object",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "[1]",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 400,
+  "reply": "{\"error\": \"request body must be a JSON object\", \"code\": \"bad_request\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-empty-body",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 400,
+  "reply": "{\"error\": \"target is slack or notion\", \"code\": \"bad_request\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-bad-target",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\", \"path\": \"docs/a.md\", \"target\": \"email\"}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 400,
+  "reply": "{\"error\": \"target is slack or notion\", \"code\": \"bad_request\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-target-not-str",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\", \"path\": \"docs/a.md\", \"target\": [\"slack\"]}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 400,
+  "reply": "{\"error\": \"target is slack or notion\", \"code\": \"bad_request\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-no-doc",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\", \"path\": \"docs/zz.md\", \"target\": \"slack\"}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 404,
+  "reply": "{\"error\": \"no such document\", \"code\": \"not_found\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-dot-segment",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\", \"path\": \"../a.md\", \"target\": \"slack\"}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 404,
+  "reply": "{\"error\": \"no such document\", \"code\": \"not_found\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-project-number",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": 0, \"path\": \"docs/a.md\", \"target\": \"slack\"}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 404,
+  "reply": "{\"error\": \"no such document\", \"code\": \"not_found\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-notion-unset",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\", \"path\": \"docs/a.md\", \"target\": \"notion\"}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 409,
+  "reply": "{\"error\": \"Set a Notion parent page in settings\", \"code\": \"notion_parent_unset\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-notion-blank",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\", \"path\": \"docs/a.md\", \"target\": \"notion\"}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n",
+   "q/.lock": "",
+   "q/meta/settings.json": "{\n  \"notion_share_parent\": \"  \",\n  \"version\": 1\n}\n"
+  },
+  "status": 409,
+  "reply": "{\"error\": \"Set a Notion parent page in settings\", \"code\": \"notion_parent_unset\"}",
+  "after": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n",
+   "q/.lock": "",
+   "q/meta/settings.json": "{\n  \"notion_share_parent\": \"  \",\n  \"version\": 1\n}\n"
+  }
+ },
+ {
+  "name": "post-notion-ok",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\", \"path\": \"docs/a.md\", \"target\": \"notion\"}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n",
+   "q/.lock": "",
+   "q/meta/settings.json": "{\n  \"notion_share_parent\": \"page-0001\",\n  \"version\": 1\n}\n"
+  },
+  "status": 200,
+  "reply": "{\"ok\": true, \"queued\": true, \"request\": {\"id\": \"sr0a1b2c3d\", \"ts\": \"2026-11-01T12:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}}",
+  "after": {
+   "inbox/share-requests.jsonl": "{\"id\": \"sr0a1b2c3d\", \"ts\": \"2026-11-01T12:00:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}\n",
+   "inbox/share-requests.jsonl.lock": "",
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n",
+   "q/.lock": "",
+   "q/meta/settings.json": "{\n  \"notion_share_parent\": \"page-0001\",\n  \"version\": 1\n}\n"
+  }
+ },
+ {
+  "name": "post-slack-new",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\", \"path\": \"docs/plain.md\", \"target\": \"slack\"}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"aq00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000002\", \"ts\": \"2026-10-30T09:01:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"failed\"}\n{\"id\": \"aq00000003\", \"ts\": \"2026-10-30T09:02:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}\n{\"id\": \"aq00000004\", \"ts\": \"2026-10-30T09:03:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/other.md\", \"mb_id\": \"\", \"title\": \"Other\", \"status\": \"queued\"}\n{\"id\": \"aq00000010\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000011\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000012\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000013\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n",
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 200,
+  "reply": "{\"ok\": true, \"queued\": true, \"request\": {\"id\": \"sr0a1b2c3d\", \"ts\": \"2026-11-01T12:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/plain.md\", \"mb_id\": \"\", \"title\": \"A plain brief\", \"status\": \"queued\"}}",
+  "after": {
+   "inbox/share-requests.jsonl": "{\"id\": \"aq00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000002\", \"ts\": \"2026-10-30T09:01:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"failed\"}\n{\"id\": \"aq00000003\", \"ts\": \"2026-10-30T09:02:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}\n{\"id\": \"aq00000004\", \"ts\": \"2026-10-30T09:03:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/other.md\", \"mb_id\": \"\", \"title\": \"Other\", \"status\": \"queued\"}\n{\"id\": \"aq00000010\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000011\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000012\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000013\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"sr0a1b2c3d\", \"ts\": \"2026-11-01T12:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/plain.md\", \"mb_id\": \"\", \"title\": \"A plain brief\", \"status\": \"queued\"}\n",
+   "inbox/share-requests.jsonl.lock": "",
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ },
+ {
+  "name": "post-slack-repeat",
+  "mode": "architect",
+  "method": "POST",
+  "query": "",
+  "body": "{\"project\": \"proj-a\", \"path\": \"docs/a.md\", \"target\": \"slack\"}",
+  "guard": null,
+  "parts": [],
+  "before": {
+   "inbox/share-requests.jsonl": "{\"id\": \"aq00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000002\", \"ts\": \"2026-10-30T09:01:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"failed\"}\n{\"id\": \"aq00000003\", \"ts\": \"2026-10-30T09:02:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}\n{\"id\": \"aq00000004\", \"ts\": \"2026-10-30T09:03:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/other.md\", \"mb_id\": \"\", \"title\": \"Other\", \"status\": \"queued\"}\n{\"id\": \"aq00000010\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000011\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000012\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000013\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n",
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  },
+  "status": 200,
+  "reply": "{\"ok\": true, \"queued\": false, \"request\": {\"id\": \"aq00000003\", \"ts\": \"2026-10-30T09:02:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}}",
+  "after": {
+   "inbox/share-requests.jsonl": "{\"id\": \"aq00000001\", \"ts\": \"2026-10-30T09:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000002\", \"ts\": \"2026-10-30T09:01:00Z\", \"target\": \"notion\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"failed\"}\n{\"id\": \"aq00000003\", \"ts\": \"2026-10-30T09:02:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"MB0abc\", \"title\": \"Plan the thing\", \"status\": \"queued\"}\n{\"id\": \"aq00000004\", \"ts\": \"2026-10-30T09:03:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/other.md\", \"mb_id\": \"\", \"title\": \"Other\", \"status\": \"queued\"}\n{\"id\": \"aq00000010\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000011\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000012\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n{\"id\": \"aq00000013\", \"ts\": \"2026-10-30T10:00:00Z\", \"target\": \"slack\", \"project\": \"proj-a\", \"path\": \"docs/a.md\", \"mb_id\": \"\", \"title\": \"Plan the thing\", \"status\": \"done\"}\n",
+   "inbox/share-requests.jsonl.lock": "",
+   "projects/proj-a/docs/a.md": "<!-- brief-id: MB0abc -->\n# MB0abc: Plan the thing\n\nBody.\n",
+   "projects/proj-a/docs/b.txt": "x",
+   "projects/proj-a/docs/plain.md": "# A plain brief\r\n\r\nNo marker here.\r\n"
+  }
+ }
+]

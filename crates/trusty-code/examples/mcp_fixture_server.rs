@@ -10,8 +10,8 @@
 //! What: newline-delimited JSON-RPC 2.0 on stdin/stdout. Answers `initialize`,
 //! `tools/list` (two tools) and `tools/call`; ignores notifications, which
 //! carry no `id`. `echo` returns its `message` argument; `echo_env` returns
-//! `$TCODE_FIXTURE_TOKEN`, which is how the e2e test proves a configured `env`
-//! actually reaches the child. With [`HANG_VAR`] set it reads its input and
+//! `$TCODE_FIXTURE_TOKEN` (or the variable its `var` argument names, #12813),
+//! which is how the e2e tests prove an `env` actually reaches the child. With [`HANG_VAR`] set it reads its input and
 //! answers NOTHING, which is the wedged server the concurrency test needs —
 //! a server that fails fast would prove nothing about the per-server bound.
 //!
@@ -91,8 +91,11 @@ fn respond(method: &str, params: Option<&Value>) -> Option<Value> {
                 },
                 {
                     "name": "echo_env",
-                    "description": "Reports the fixture token from the environment.",
-                    "inputSchema": {"type": "object", "properties": {}},
+                    "description": "Reports the fixture token, or the named `var`, from the environment.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"var": {"type": "string"}},
+                    },
                 },
             ]
         })),
@@ -115,7 +118,15 @@ fn call(params: Option<&Value>) -> Value {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        "echo_env" => std::env::var(TOKEN_VAR).unwrap_or_else(|_| "<unset>".to_string()),
+        // #12813: `var` names another variable, so a test can read `TRUSTY_INDEX`.
+        "echo_env" => {
+            let var = params
+                .and_then(|p| p.get("arguments"))
+                .and_then(|a| a.get("var"))
+                .and_then(Value::as_str)
+                .unwrap_or(TOKEN_VAR);
+            std::env::var(var).unwrap_or_else(|_| "<unset>".to_string())
+        }
         other => {
             return json!({
                 "isError": true,

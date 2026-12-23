@@ -267,6 +267,43 @@ pub(super) fn check_rust_build_env(project_dir: Option<&Path>, home: &Path) -> D
     build_check(&gather(project_dir, home))
 }
 
+/// [`check_rust_build_env`], run on the blocking pool.
+///
+/// Why (#12218): the target-directory walk is filesystem work of up to
+/// [`SIZE_BUDGET`]. Run inline it held the doctor task's thread, so the
+/// `worktrees` row's timer, polled on that same task, could not fire.
+/// What: `spawn_blocking` the probe inside
+/// [`crate::core::doctor_bounded::unknown_on_timeout`] (#12689); a probe that
+/// panicked, was cancelled or whose `git` timed out is `Unknown`, never a lost
+/// row.
+/// Test: `doctor_report_includes_rust_build_env_row`,
+/// `run_doctor_in_a_rust_project_returns_timeout_rows_when_git_hangs_12689`.
+pub(super) async fn check_rust_build_env_async(
+    project_dir: Option<&Path>,
+    home: &Path,
+) -> DoctorCheck {
+    let project_dir = project_dir.map(Path::to_path_buf);
+    let home = home.to_path_buf();
+    // #12689: a doctor row on the blocking thread, so a hung `git` in `gather`
+    // gets the 3 s probe budget and the task ends with it, not past the drop.
+    let probe = move || {
+        crate::core::doctor_bounded::unknown_on_timeout(CHECK_NAME, || {
+            check_rust_build_env(project_dir.as_deref(), &home)
+        })
+    };
+    match tokio::task::spawn_blocking(probe).await {
+        Ok(check) => check,
+        Err(e) => DoctorCheck::new(
+            CHECK_NAME,
+            CheckStatus::Unknown,
+            format!(
+                "the Rust build-environment probe did not run ({e}), so this machine's \
+                 build settings are UNKNOWN (#6868)"
+            ),
+        ),
+    }
+}
+
 /// [`check_rust_build_env`]'s fact-gathering half.
 ///
 /// Why: named separately so the wrapper stays one line and the gathering can be
@@ -305,7 +342,17 @@ pub(super) fn gather(project_dir: Option<&Path>, home: &Path) -> BuildEnvFacts {
     ))
     .ok()
     .flatten();
-    let identity = trusty_common::github_path::derive_github_path(project_dir);
+    // #12689: bounded through `run_git_probe`; an origin git could not read
+    // leaves the settings undetermined, never derived from a guess.
+    let identity = match crate::core::git_origin::origin_github_path(project_dir) {
+        Ok(identity) => identity,
+        Err(e) => {
+            return BuildEnvFacts::Undetermined(format!(
+                "the `origin` remote could not be read ({e}), so the build settings were \
+                 never resolved"
+            ));
+        }
+    };
     let env = match resolve_build_env(
         config.as_ref().and_then(|c| c.build.as_ref()),
         home,

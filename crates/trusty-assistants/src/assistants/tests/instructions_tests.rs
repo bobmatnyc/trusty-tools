@@ -145,8 +145,8 @@ fn an_empty_file_is_a_typed_error() {
     );
 }
 
-/// Verbs that order a write or a send. The assistant's tools are read-only,
-/// so no template clause may start with one, or say "you <verb>".
+/// Verbs that order a write or a send. A template proposes writes and never
+/// orders one, so no template clause may start with one, or say "you <verb>".
 const WRITE_VERBS: &[&str] = &[
     "record", "store", "save", "remember", "write", "send", "post", "file", "email", "delegate",
     "dispatch", "persist", "log", "hand", "forward", "publish", "submit", "commit",
@@ -181,9 +181,9 @@ fn write_instructions(template: &str) -> Vec<String> {
     hits
 }
 
-/// #11649 review: the assistant has read-only tools, so its templates may
-/// propose a write to the owner but never order one, and never carry the
-/// "unless an earlier ruling covers it" escape on the send limit.
+/// #11649 review: the templates may propose a write to the owner but never
+/// order one, and never carry the "unless an earlier ruling covers it" escape
+/// on the send limit.
 #[test]
 fn role_templates_never_instruct_a_write_or_send() {
     for role in [AssistantRole::Personal, AssistantRole::Cto] {
@@ -195,7 +195,8 @@ fn role_templates_never_instruct_a_write_or_send() {
         );
         assert!(
             template.contains(
-                "Your tools are read-only; never claim you stored, sent or filed anything."
+                // #13178: the turn's write tools are named only in the ask prompt.
+                "Never claim you stored, sent or filed anything that no tool did in this turn."
             ),
             "{role:?}"
         );

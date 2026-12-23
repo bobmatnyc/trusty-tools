@@ -198,7 +198,7 @@ fn step_tool(text: &str) -> Result<Step, SkipReason> {
 /// Whether `words` runs a read or a build/test step this module trusts.
 ///
 /// Why (#10973): `compressible_tool_decision` matches filters by substring, so
-/// `git checkout` reaches the `check` filter and `catalog-rm` the `cat` one. A
+/// `git checkout` reaches the `check` filter and `catalog-rm` the `log` one. A
 /// chain segment must instead name its program and verb outright.
 /// What: `git` with a read verb in [`GIT_READ_VERBS`]; `cargo` with a
 /// build/test verb in [`CARGO_VERBS`] (no `--fix`, `fmt` only with

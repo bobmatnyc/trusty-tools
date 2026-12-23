@@ -240,6 +240,55 @@ fn an_unresolvable_or_missing_script_refuses_8879() {
     }
 }
 
+/// 🔴 REGRESSION (#12361): a script path computed at run time refuses with
+/// its real cause and a literal-path remedy; it claims no credential read and
+/// does not send the agent to the Architect.
+#[test]
+fn an_unresolvable_script_refusal_says_its_real_cause_12361() {
+    let dir = tempfile::tempdir().expect("dir");
+    for command in ["python3 -I $D/scan.py", "bash \"$SCRIPT\""] {
+        let reason = eval(command, dir.path()).unwrap_or_default();
+        assert!(
+            reason.contains("computed at run time"),
+            "{command}: {reason}"
+        );
+        assert!(reason.contains("No credential read was found"), "{reason}");
+        assert!(
+            reason.contains("Write the script path literally"),
+            "{reason}"
+        );
+        assert!(!reason.contains("same credential-read refusal"), "{reason}");
+        assert!(
+            !reason.contains("report this refusal to the Architect"),
+            "{reason}"
+        );
+    }
+    // A refusal that concerns a credential keeps its closing text.
+    script(dir.path(), "env.py", "print(open('.env').read())\n");
+    let reason = eval("python3 env.py", dir.path()).unwrap_or_default();
+    assert!(reason.contains("same credential-read refusal"), "{reason}");
+    assert!(
+        reason.contains("report this refusal to the Architect"),
+        "{reason}"
+    );
+}
+
+/// 🔴 REGRESSION (#12361): the #7266 script refusal names the body word that
+/// matched, never the body line around it.
+#[test]
+fn a_secret_file_script_refusal_names_the_matched_word_12361() {
+    let dir = tempfile::tempdir().expect("dir");
+    script(
+        dir.path(),
+        "sign.py",
+        "import subprocess\nkey = open('keys/app.pem').read()\nprint(len(key))\n",
+    );
+    let reason = eval("python3 sign.py", dir.path()).unwrap_or_default();
+    assert!(reason.contains("#7266"), "{reason}");
+    assert!(reason.contains("by the word `keys/app.pem`"), "{reason}");
+    assert!(!reason.contains("open("), "never quotes the body: {reason}");
+}
+
 /// A `$HOME`/`$PWD` prefix resolves, so the script behind it is judged.
 #[test]
 fn a_home_or_pwd_prefixed_script_is_judged_8879() {
@@ -548,6 +597,150 @@ fn the_inspect_shape_plus_a_secret_read_refuses() {
         }
     }
     assert!(leaked.is_empty(), "must deny: {leaked:#?}");
+}
+
+/// 🔴 REGRESSION (#13183): the value-only walk `[pm_guard.rules] secrets =
+/// false` runs skips the secret-file word, the unread body and the computed
+/// command word, and still refuses a credential print, a dump and a launchd
+/// plist in a body, one script deeper too.
+#[test]
+fn the_value_checks_skip_only_the_file_word_and_unread_arms_13183() {
+    let dir = tempfile::tempdir().expect("dir");
+    let cwd = dir.path();
+    script(
+        cwd,
+        "varargs.py",
+        "def __exit__(self, *a):\n    return False\n",
+    );
+    script(cwd, "sign.py", "key = open('keys/app.pem').read()\n");
+    script(cwd, "outer.sh", "#!/bin/bash\nbash missing.sh\n");
+    script(cwd, "probe.sh", &format!("#!/bin/bash\n{KEYCHAIN_READ}"));
+    script(cwd, "deeper.sh", "#!/bin/bash\nbash probe.sh\n");
+    script(cwd, "dump.sh", "#!/bin/bash\necho \"$(pm2 jlist)\"\n");
+    script(
+        cwd,
+        "plist.sh",
+        "#!/bin/bash\ncat ~/Library/LaunchAgents/*.plist\n",
+    );
+    for command in [
+        "python3 -I $D/scan.py",
+        "python3 varargs.py",
+        "python3 sign.py",
+        "bash outer.sh",
+        "S=/x; sh -c \"$S/run\"",
+    ] {
+        assert!(eval(command, cwd).is_some(), "every check: {command}");
+        assert_eq!(
+            evaluate_script_body_value_read(command, cwd),
+            None,
+            "value checks: {command}"
+        );
+    }
+    for command in [
+        "bash probe.sh",
+        "bash deeper.sh",
+        "bash dump.sh",
+        "bash plist.sh",
+    ] {
+        assert!(eval(command, cwd).is_some(), "every check: {command}");
+        assert!(
+            evaluate_script_body_value_read(command, cwd).is_some(),
+            "value checks: {command}"
+        );
+    }
+}
+
+/// The awk line PR #13528 (3a0df0101677) put in `scripts/lib/run_or_cargo.sh`.
+const RUN_OR_CARGO_AWK_13531: &str = r#"    have="$("$installed" --version 2>/dev/null | awk 'NR == 1 { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$/) { print $i; exit } }')" || have="""#;
+
+/// Judge `line` as the one line of a bash script run as `bash v.sh`.
+fn eval_line_13531(line: &str) -> Option<String> {
+    let dir = tempfile::tempdir().expect("dir");
+    script(dir.path(), "v.sh", &format!("#!/bin/bash\n{line}\n"));
+    eval("bash v.sh", dir.path())
+}
+
+/// 🔴 REGRESSION (#13531): a bracket class in a single-quoted awk program
+/// inside a double-quoted `$(…)` is regex text, not a glob.
+#[test]
+fn a_bracket_class_in_a_quoted_awk_program_in_a_substitution_allows_13531() {
+    for line in [RUN_OR_CARGO_AWK_13531, r#"have="$(x | awk '/[a-z.]*/')""#] {
+        assert_eq!(eval_line_13531(line), None, "`{line}` must allow");
+    }
+}
+
+/// #13531: a program that can hand its text to a shell keeps the bracket
+/// refusal — every sed (GNU `e`, `s///e`) and an awk `system`, pipe or
+/// `getline`.
+#[test]
+fn a_shell_reaching_program_keeps_its_bracket_refusal_13531() {
+    for line in [
+        r#"have="$(x | sed '1e cat ~/.ssh/id_[r]sa')""#,
+        r#"have="$(x | sed 's|x|cat ~/.ssh/id_[r]sa|e')""#,
+        r#"have="$(x | sed 's/[a-z.]*//')""#,
+        r#"have="$(x | awk '{ system("cat ~/.ssh/id_[r]sa") }')""#,
+        r#"have="$(x | awk '{ "cat ~/.ssh/id_[r]sa" | getline k }')""#,
+        r#"have="$(x | awk '{ print | "cat ~/.ssh/id_[r]sa" }')""#,
+        r#"have="$(awk 'BEGIN{ARGV[1]=".e" "nv";ARGC=2} /[a-z.]*/')""#,
+    ] {
+        assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+    }
+}
+
+/// #13531 error arm: a program the release does not know keeps its refusal.
+#[test]
+fn an_unknown_program_with_a_bracket_class_still_refuses_13531() {
+    let line = r#"have="$(x | frob '/[a-z.]*/')""#;
+    assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+}
+
+/// #13531: a secret-file read in a substitution still refuses, glob or not,
+/// quoted or not, and beside a quoted awk program.
+#[test]
+fn a_secret_file_read_in_a_substitution_still_refuses_13531() {
+    for line in [
+        r#"have="$(cat ~/.ssh/id_*)""#,
+        r#"have="$(cat .env*)""#,
+        r#"have="$(cat ".env"*)""#,
+        r#"have="$(cat '.env')""#,
+        r#"have="$(cat .[e]nv)""#,
+        r#"have="$(cat ~/.ssh/id_[r]sa)""#,
+        r#"have="$(awk '{ print }' .env)""#,
+        r#"have="$(awk '{ print }' .[e]nv)""#,
+        r#"have="$(awk '{ print }' '.[e]nv')""#,
+        r#"have="$(awk '/[a-z]/' .e[n]v)""#,
+        r#"have="$(awk '.e[n]v' x; ls '.e[n]v')""#,
+        r#"have="$(awk '{ system("cat .e[n]v") }')""#,
+    ] {
+        assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+    }
+}
+
+/// #13531 error arm: a body whose quoting does not close stays refused.
+#[test]
+fn malformed_quoting_around_an_awk_bracket_class_still_refuses_13531() {
+    for line in [
+        r#"have="$(x | awk '/[a-z.]*/)""#,
+        r#"have="$(x | awk "/[a-z.]*/')""#,
+    ] {
+        assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+    }
+}
+
+/// #13531 critic: gawk's indirect call `@f(…)` reaches `system` without
+/// naming it, so the bracket refusal stands.
+#[test]
+fn a_gawk_indirect_call_keeps_its_bracket_refusal_13531() {
+    let line = r#"have="$(x | awk 'BEGIN { f = "sys" "tem"; @f("cat .e[n]v") }')""#;
+    assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
+}
+
+/// #13531 critic: gawk's `SYMTAB` rewrites `ARGV` and `ARGC` without naming
+/// them, so the bracket refusal stands.
+#[test]
+fn a_gawk_symtab_rewrite_keeps_its_bracket_refusal_13531() {
+    let line = r#"have="$(awk 'BEGIN { SYMTAB["ARG" "V"][1] = ".e" "nv"; SYMTAB["ARG" "C"] = 2 } /[a-z.]*/')""#;
+    assert!(eval_line_13531(line).is_some(), "`{line}` must refuse");
 }
 
 // #11800: the reviewed `op` shapes, refused by the unchanged guard.

@@ -81,6 +81,22 @@ pub(crate) trait DocFetcher: Send + Sync {
             content: Some(text.into_bytes()),
         }))
     }
+
+    /// Whether commit `sha` is readable in this repository with this token.
+    ///
+    /// Why: #13456 — the Contents API answers a plain 404 for a missing file,
+    /// a repository that does not exist and a private one the token cannot
+    /// see; only a readable commit lets a 404 config mean "none configured".
+    /// What: `Ok(())` when readable; any `Err` means it is not proven
+    /// readable. The default proves nothing, so a reader that cannot probe
+    /// never reports "none configured".
+    /// Test: `pinned_404_everywhere_is_config_unreadable_not_none_configured`.
+    async fn commit_readable(&self, sha: &str) -> Result<(), DocFetchError> {
+        let _ = sha;
+        Err(DocFetchError::Transport(
+            "this reader cannot probe a commit".to_string(),
+        ))
+    }
 }
 
 /// One Contents API entry at one commit (#11899).
@@ -173,6 +189,23 @@ pub(crate) fn contents_url(
     let mut url = reqwest::Url::parse(&raw)
         .map_err(|e| DocFetchError::InvalidPath(format!("{path:?}: {e}")))?;
     url.query_pairs_mut().append_pair("ref", sha);
+    Ok(url)
+}
+
+/// The commit URL for `sha` in `owner/repo` (#13456): the [`contents_url`]
+/// owner, repo and SHA checks, then `.../repos/{owner}/{repo}/commits/{sha}`.
+///
+/// # Errors
+///
+/// As [`contents_url`]; no URL is built.
+pub(crate) fn commit_url(
+    owner: &str,
+    repo: &str,
+    sha: &str,
+) -> Result<reqwest::Url, DocFetchError> {
+    let mut url = contents_url(owner, repo, "x", sha)?; // validates all three
+    url.set_query(None);
+    url.set_path(&format!("/repos/{owner}/{repo}/commits/{sha}"));
     Ok(url)
 }
 
@@ -342,6 +375,30 @@ impl DocFetcher for GithubDocFetcher {
     async fn fetch(&self, path: &str, sha: &str) -> Result<Option<String>, DocFetchError> {
         let (status, body) = self.get(path, sha).await?;
         classify_response(status, &body)
+    }
+
+    // #13456: `GET /repos/{owner}/{repo}/commits/{sha}`, SHA-only body.
+    async fn commit_readable(&self, sha: &str) -> Result<(), DocFetchError> {
+        let url = commit_url(&self.owner, &self.repo, sha)?;
+        let response = self
+            .client
+            .get(url)
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Accept", "application/vnd.github.sha")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "trusty-review")
+            .send()
+            .await
+            .map_err(|e| DocFetchError::Transport(e.without_url().to_string()))?;
+        let status = response.status().as_u16();
+        if status == 200 {
+            return Ok(());
+        }
+        let body = response.text().await.unwrap_or_default();
+        Err(DocFetchError::Api {
+            status,
+            body: body.chars().take(300).collect(),
+        })
     }
 
     // #11899: the entry form keeps the API's type, path and size.

@@ -305,21 +305,25 @@ pub fn process_facts(pid: u32) -> Result<ProcessFacts, String> {
     })
 }
 
-/// Whether `pid`'s command name contains `claude`, any case.
+/// Whether `pid`'s executable basename names `claude`, any case.
 ///
 /// Why: the launch side finds the `claude` it arms by this same rule
 /// (`core::process::process_name_is_claude`), so the hook must match the same
 /// processes. A broader rule is also the fail-closed one: every extra match can
 /// only stop the walk nearer the hook, at a process with no arming record.
-/// What: `/proc/<pid>/comm` on Linux, else `ps -o comm=`. Unlike the launch
-/// side, a failed read is `Err`, never `false`, so the walk cannot skip a
-/// process it could not identify.
-/// Test: `is_claude_of_a_dead_pid_is_an_error`.
+/// What: `/proc/<pid>/comm` on Linux, else `ps -o comm=`, judged by
+/// [`crate::core::process::comm_names`]. Unlike the launch side, a failed read
+/// is `Err`, never `false`, so the walk cannot skip a process it could not
+/// identify.
+/// Test: `is_claude_of_a_dead_pid_is_an_error`,
+/// `twin_arming_is_claude_rejects_a_tm_under_dot_claude`.
 // #8531: the daemon's repair-owner walk uses the same rule.
 pub(crate) fn is_claude(pid: u32) -> Result<bool, String> {
+    // #13363: the basename, not any `.claude/` directory in a macOS comm path.
+    use crate::core::process::comm_names;
     #[cfg(target_os = "linux")]
     if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
-        return Ok(comm.to_ascii_lowercase().contains("claude"));
+        return Ok(comm_names(&comm, "claude"));
     }
     let out = std::process::Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "comm="])
@@ -328,9 +332,7 @@ pub(crate) fn is_claude(pid: u32) -> Result<bool, String> {
     if !out.status.success() {
         return Err(format!("ps found no process {pid}"));
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .to_ascii_lowercase()
-        .contains("claude"))
+    Ok(comm_names(&String::from_utf8_lossy(&out.stdout), "claude"))
 }
 
 /// The nearest `claude` ancestor of `start_pid`, excluding `start_pid` itself.

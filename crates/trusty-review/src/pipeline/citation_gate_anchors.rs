@@ -172,13 +172,38 @@ pub(super) fn same_file(a: &str, b: &str) -> bool {
 /// #10964: a backtick span labelled as a payload, an example input or a fix
 /// (`citation_payload`) is neither required nor a placing anchor.
 pub(super) fn finding_anchors(f: &Finding) -> Anchors {
+    collect_anchors(f, true)
+}
+
+/// The snippets that must each be in the cited file beside a placed
+/// `quoted_snippet` (#9188 B).
+///
+/// Why: #13306 — `consequence` states an effect, and its backtick spans often
+/// name code the file lacks ("`conn.close()` is never called"). Requiring them
+/// withheld findings whose quote holds its cited line.
+/// What: [`finding_anchors`] without the consequence's backtick spans; its
+/// `[code: …]` excerpts for `f.file` stay required. The gate still places the
+/// finding by its quote, so an absent quote is withheld as before.
+/// Test: `a_consequence_span_absent_from_the_file_does_not_withhold_a_placed_quote`,
+/// `an_absent_quote_is_withheld_whatever_the_consequence_quotes`,
+/// `an_excerpt_free_bracket_does_not_require_consequence_spans`.
+pub(super) fn required_anchors(f: &Finding) -> Anchors {
+    collect_anchors(f, false)
+}
+
+/// [`finding_anchors`], reading the consequence's backtick spans only when
+/// `consequence_spans` is set (#13306).
+fn collect_anchors(f: &Finding, consequence_spans: bool) -> Anchors {
     let mut anchors = Anchors::default();
     // #10782: the structured quote is classified like a backtick span, so a
     // bare identifier or path quotes nothing (#9188 E).
     if let Some(quote) = f.quoted_snippet.as_deref() {
         anchors.add_code_span(normalize(quote));
     }
-    for text in [f.description.as_str(), f.consequence.as_str()] {
+    for (field, text) in [f.description.as_str(), f.consequence.as_str()]
+        .into_iter()
+        .enumerate()
+    {
         for caps in CODE_CITATION_RE.captures_iter(text) {
             let locator = caps.get(1).map_or("", |m| m.as_str());
             let path = locator.rsplit_once(':').map_or(locator, |(p, _)| p);
@@ -191,10 +216,13 @@ pub(super) fn finding_anchors(f: &Finding) -> Anchors {
         }
         let prose = BRACKET_CITATION_RE.replace_all(text, " ");
         // #10964: a labelled payload or proposed fix is not a quote of the file.
-        split_backtick_spans(f, &prose)
-            .file
-            .into_iter()
-            .for_each(|s| anchors.add_code_span(s));
+        // #13306: field 1 is the consequence; its spans are not required.
+        if field == 0 || consequence_spans {
+            split_backtick_spans(f, &prose)
+                .file
+                .into_iter()
+                .for_each(|s| anchors.add_code_span(s));
+        }
         let outside_backticks: String = prose.split('`').step_by(2).collect::<Vec<_>>().join(" ");
         // #8949 fix 3: pair quotes outside backticks only, so a string literal
         // inside a code span never opens a prose quote.

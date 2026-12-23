@@ -82,7 +82,41 @@ fn status_json(report: &StatusReport) -> serde_json::Value {
         "unhealthy_indexes": unhealthy_indexes(&report.per_index),
         // #8727: the registrations `indexes` omits but create still checks.
         "parked": report.list.get("parked").cloned().unwrap_or(serde_json::json!([])),
+        // #12582: `/health`'s python embedder object, `null` when none applies.
+        "embedder": report.health.get("python_bootstrap").cloned().unwrap_or(serde_json::json!(null)),
     })
+}
+
+/// The `Embedder:` line `status` prints (#12582).
+///
+/// Why: after a fallback to ort the operator needs to see which backend
+/// serves, which one is intended, and when python is tried again, without
+/// reading the raw `/health` body.
+/// What: from `/health`'s `python_bootstrap` object: `active`, `intended`,
+/// `state`, then `last_error` and `next_retry_at` when set. With no such
+/// object (no python bootstrap applies), the `embedder_info.backend` as both
+/// active and intended. `None` when neither is present.
+/// Test: `embedder_line_reports_a_fallback_rearm`.
+fn embedder_line(health: &serde_json::Value) -> Option<String> {
+    let text =
+        |v: &serde_json::Value, key: &str| v.get(key).and_then(|x| x.as_str()).map(str::to_string);
+    let Some(py) = health.get("python_bootstrap") else {
+        let backend = health.pointer("/embedder_info/backend")?.as_str()?;
+        return Some(format!("active={backend} intended={backend} bootstrap=n/a"));
+    };
+    let mut line = format!(
+        "active={} intended={} bootstrap={}",
+        text(py, "active").unwrap_or_else(|| "unknown".to_string()),
+        text(py, "intended").unwrap_or_else(|| "python".to_string()),
+        text(py, "state").unwrap_or_else(|| "unknown".to_string()),
+    );
+    if let Some(err) = text(py, "last_error") {
+        line.push_str(&format!(" last_error=\"{err}\""));
+    }
+    if let Some(at) = text(py, "next_retry_at") {
+        line.push_str(&format!(" next_retry_at={at}"));
+    }
+    Some(line)
 }
 
 /// Everything `status` prints, read from the daemon.
@@ -178,6 +212,9 @@ fn render_status(report: &StatusReport, json: bool) -> Result<()> {
             base.cyan(),
             version
         );
+        if let Some(line) = embedder_line(health_body) {
+            println!("{} {line}", "Embedder:".bold());
+        }
         if per_index.is_empty() {
             println!("{}", "Indexes:".bold());
             println!("  {}", "(none)".dimmed());
@@ -280,6 +317,41 @@ mod tests {
                 {"id": "d", "status": "degraded"},
             ])
         );
+    }
+
+    /// #12582: the fallback, its cause and the re-arm time reach the CLI.
+    /// Test: this test.
+    #[test]
+    fn embedder_line_reports_a_fallback_rearm() {
+        let health = serde_json::json!({
+            "python_bootstrap": {
+                "active": "ort", "intended": "python", "state": "fell_back_to_ort",
+                "attempts": 2, "last_error": "supervisor gave up",
+                "next_retry_at": "2026-12-03T12:00:00+00:00",
+                "phase": "fell_back_to_ort", "note": "Degraded"
+            },
+            "embedder_info": {"backend": "ort"}
+        });
+        assert_eq!(
+            embedder_line(&health).as_deref(),
+            Some(
+                "active=ort intended=python bootstrap=fell_back_to_ort \
+                 last_error=\"supervisor gave up\" next_retry_at=2026-12-03T12:00:00+00:00"
+            )
+        );
+        let report = StatusReport {
+            location: String::new(),
+            health: health.clone(),
+            list: serde_json::json!({}),
+            per_index: Vec::new(),
+        };
+        assert_eq!(status_json(&report)["embedder"]["active"], "ort");
+        let plain = serde_json::json!({"embedder_info": {"backend": "ort"}});
+        assert_eq!(
+            embedder_line(&plain).as_deref(),
+            Some("active=ort intended=ort bootstrap=n/a")
+        );
+        assert_eq!(embedder_line(&serde_json::json!({})), None);
     }
 
     /// Test: this test.

@@ -107,6 +107,11 @@ fn manifest_pins_exact_pid_and_window_only() {
         "{text}"
     );
     assert!(text.contains("display: false") && text.contains("idle_timeout: 15m"));
+    // #13163 (T15): `scroll` joins the ceiling; the other element pointer tools do not.
+    assert!(text.contains("    - scroll\n"), "{text}");
+    for absent in ["double_click", "right_click", "hotkey"] {
+        assert!(!manifest::TOOLS.contains(&absent), "{absent} must stay out");
+    }
 }
 
 #[test]

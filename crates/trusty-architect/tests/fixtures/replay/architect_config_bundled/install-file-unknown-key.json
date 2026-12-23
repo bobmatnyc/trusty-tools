@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "argv": [
+    "{ROOT}/r"
+  ],
+  "stdin": "",
+  "env": {
+    "CLAUDE_CONFIG_DIR": "/c"
+  },
+  "files": {
+    ".trusty-tools/install.toml": "bogus = \"/x\"\n",
+    "r/local/architect.json": "{\"schema_version\": 1, \"owner_name\": \"Sample Owner\"}\n"
+  },
+  "reads": [
+    ".trusty-tools/install.toml",
+    "r/local/architect.json"
+  ],
+  "stdout": "default_path: {ROOT}/r/local/architect.json\ndefault_claude_config_dir: /c\n",
+  "stderr": "ConfigError: {ROOT}/.trusty-tools/install.toml: bogus: must be one of ['projects_root', 'config_dir', 'claude_config_dir', 'codex_home'] (unknown field)\n",
+  "exit": 1,
+  "writes": {}
+}

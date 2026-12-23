@@ -370,7 +370,8 @@ async fn profile_recall(state: &trusty_memory::AppState) -> (u128, u128) {
 /// `TRUSTY_RECALL_SUPERSESSION_PROFILE=1 cargo test -p trusty-memory --release
 /// --test recall_supersession recall_supersession_latency_profile --
 /// --nocapture` (a debug build spends most of an hour seeding the HNSW index).
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn recall_supersession_latency_profile() {
     use trusty_memory::engine::palace::{Drawer, PalaceId};
     use trusty_memory::engine::share::{SharedMemoryRecord, import_palace_records};

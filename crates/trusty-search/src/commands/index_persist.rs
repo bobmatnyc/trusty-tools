@@ -90,13 +90,16 @@ fn update_existing_allowlist_settings(
     filters: &RegisterFilters,
     allowlist_path: Option<&std::path::Path>,
 ) {
-    if crate::allowlist::is_denied(project_path).is_some() {
-        return;
-    }
     let file = match allowlist_path {
         Some(p) => p.to_path_buf(),
         None => crate::allowlist::AllowlistConfig::default_path(),
     };
+    // #13137: a root the user approved with `--allow-sensitive-path` keeps
+    // its settings; any other denied root is skipped as before.
+    let paths = crate::allowlist::AllowlistPaths::default().with_allowlist(&file);
+    if crate::allowlist::denial_for_root(project_path, &paths, false).is_some() {
+        return;
+    }
     let mut cfg = match crate::allowlist::AllowlistConfig::load_from(&file) {
         Ok(c) => c,
         Err(e) => {
@@ -104,15 +107,17 @@ fn update_existing_allowlist_settings(
             return;
         }
     };
-    if !cfg.contains(project_path) {
+    let Some(existing) = cfg.get(project_path).cloned() else {
         return;
-    }
+    };
+    // #13137: `upsert` replaces the whole entry, so carry the opt-in over.
     cfg.upsert(crate::allowlist::AllowlistEntry {
         path: project_path.to_path_buf(),
         name: Some(index_name.to_string()),
         exclude: filters.exclude_globs.clone(),
         extensions: filters.extensions.clone(),
         skip_kg: filters.skip_kg,
+        ..existing
     });
     if let Err(e) = cfg.save_to(&file) {
         tracing::warn!("could not save allowlist after registering '{index_name}': {e:#}");
@@ -168,6 +173,9 @@ mod tests_767 {
             exclude: Vec::new(),
             extensions: Vec::new(),
             skip_kg: false,
+            allow_sensitive_path: false,
+            sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         });
         cfg.save_to(&file).expect("seed");
 
@@ -178,5 +186,52 @@ mod tests_767 {
         assert_eq!(cfg.entries[0].name.as_deref(), Some("proj"));
         assert_eq!(cfg.entries[0].exclude, vec!["target/".to_string()]);
         assert!(cfg.entries[0].skip_kg);
+    }
+
+    /// #13170: the settings rewrite keeps the cloud-download budget.
+    #[test]
+    fn indexing_preserves_the_download_budget() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("allowlist.toml");
+        let approved = std::path::PathBuf::from("/srv/project");
+        let mut cfg = AllowlistConfig::default();
+        cfg.upsert(AllowlistEntry {
+            path: approved.clone(),
+            download_cloud_docs: Some(1 << 30),
+            ..AllowlistEntry::default()
+        });
+        cfg.save_to(&file).expect("seed");
+
+        update_existing_allowlist_settings("proj", &approved, &filters(), Some(&file));
+
+        let cfg = AllowlistConfig::load_from(&file).expect("load");
+        assert_eq!(cfg.entries[0].name.as_deref(), Some("proj"));
+        assert_eq!(cfg.entries[0].download_cloud_docs, Some(1 << 30));
+    }
+
+    /// #13137: the settings rewrite keeps the user's sensitive-path opt-in.
+    #[test]
+    fn indexing_preserves_the_sensitive_path_opt_in() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("allowlist.toml");
+        let approved = std::path::PathBuf::from("/srv/project");
+        let mut cfg = AllowlistConfig::default();
+        cfg.upsert(AllowlistEntry {
+            path: approved.clone(),
+            allow_sensitive_path: true,
+            sensitive_classes: vec![crate::allowlist::SensitiveClass::HomeTopDir],
+            ..AllowlistEntry::default()
+        });
+        cfg.save_to(&file).expect("seed");
+
+        update_existing_allowlist_settings("proj", &approved, &filters(), Some(&file));
+
+        let cfg = AllowlistConfig::load_from(&file).expect("load");
+        assert_eq!(cfg.entries[0].name.as_deref(), Some("proj"));
+        assert!(cfg.entries[0].allow_sensitive_path, "{cfg:?}");
+        assert_eq!(
+            cfg.entries[0].sensitive_classes,
+            vec![crate::allowlist::SensitiveClass::HomeTopDir]
+        );
     }
 }

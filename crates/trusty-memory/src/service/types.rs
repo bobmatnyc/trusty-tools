@@ -386,6 +386,16 @@ pub enum ServiceError {
     /// from a failure and from "no memories".
     #[error("{0}")]
     PalaceOpening(crate::tools::recall_open::PalaceOpening),
+    /// The drawer was removed, but its audit record could not be written
+    /// (#13235).
+    ///
+    /// Why: a caller must tell "removed, record lost" apart from a failure that
+    /// removed nothing, so it keeps any recovery copy it made first.
+    /// What: the message names the drawer, the palace and the journal failure;
+    /// the wire code is [`crate::transport::CODE_UNAUDITED_REMOVAL`].
+    /// Test: `palace_reclaim_apply_tests::reclaim_keeps_the_export_when_the_removal_audit_record_is_lost`.
+    #[error("{0}")]
+    UnauditedRemoval(String),
 }
 
 impl ServiceError {

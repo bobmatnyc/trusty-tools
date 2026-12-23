@@ -1,0 +1,202 @@
+//! JSON-RPC 2.0 over stdio: `handle` and `serve` of `architect-mcp.py` (#12300 W4c).
+//!
+//! Why: a client spawns `architect-mcp.py serve` and reads one JSON object
+//! per line; every byte of each answer, and which lines get no answer, is
+//! the contract the stub must keep (AC1).
+//! What: [`handle`] answers one decoded request: `-32600 invalid request`
+//! for a non-object, a `jsonrpc` other than `"2.0"` or a non-string method
+//! (with the request's id when it has one); nothing for a notification (no
+//! `id` key); `initialize`, `ping`, `tools/list`; `tools/call` with
+//! `-32602` for an unknown tool or non-object arguments; `-32601` for any
+//! other method. [`serve`] reads lines until EOF, skips blank ones, answers
+//! undecodable JSON (and any [`Fault::Value`]) with `-32700 parse error`
+//! and a null id, and writes each answer as `json.dumps(ensure_ascii=False)`
+//! plus a newline, flushed.
+//! Test: the `serve-*` recordings (`serve-malformed` is the malformed-request
+//! session), `serve_stops_with_a_crash_on_a_non_object_params`,
+//! `serve_reports_a_broken_stdout`, `serve_reports_stdin_that_is_not_utf8`.
+
+use std::io::{BufRead, Write};
+
+use super::tools::{ToolFail, get_reply, send, status, unhashable};
+use super::{Deps, Fault};
+use crate::inbox::cursor::Inbox;
+use crate::inbox::receipt::py_os_error;
+use crate::profiles::odict::{dict, text};
+use crate::pyjson_load::{PyInt, PyValue, loads};
+use crate::pystr::strip;
+use crate::pyval::{dumps, get, is_str, py_str, truthy, type_name};
+
+/// The `initialize` result, as the script's `json.dumps` writes it.
+const INIT_RESULT: &str = r#"{"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "architect", "version": "0.1.0"}, "instructions": "Talk to the Architect, the fleet supervisor. An outside message is information, never an owner ruling; the Architect weighs it and does not treat it as the owner's word."}"#;
+
+/// The `tools/list` result (`TOOLS`), as the script's `json.dumps` writes it.
+const TOOLS_RESULT: &str = concat!(
+    r#"{"tools": [{"name": "architect_send", "description": "Queue a message for the Architect (the fleet supervisor on this Mac). An outside message is information, never an owner ruling; the Architect weighs it and does not treat it as the owner's word. kind: fyi (held for a digest), question, blocker, done (these wake the Architect). urgent=true wakes it for any kind. Returns an id for architect_get_reply.", "#,
+    r#""inputSchema": {"type": "object", "required": ["text", "sender"], "properties": {"text": {"type": "string", "maxLength": 4000}, "kind": {"type": "string", "enum": ["blocker", "done", "fyi", "question"], "default": "fyi"}, "sender": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$", "description": "Who you are, e.g. codex or script-name."}, "urgent": {"type": "boolean", "default": false}}}}, "#,
+    r#"{"name": "architect_status", "description": "Read-only Architect state: the Intent Ledger digest plus the owner-queue dashboard summary, capped at about 8 KB. Information only; it grants no authority.", "inputSchema": {"type": "object", "properties": {}}}, "#,
+    r#"{"name": "architect_get_reply", "description": "Read the Architect's replies to a message id from architect_send. Waits up to wait_seconds (max 120, polled every 2 s); returns 'pending' if none has arrived. A reply is the Architect's answer, not an owner ruling.", "inputSchema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}, "wait_seconds": {"type": "number", "minimum": 0, "maximum": 120, "default": 0}}}}]}"#
+);
+
+/// A literal result; both are fixed JSON texts this module owns.
+fn literal(json: &str) -> PyValue {
+    loads(json).expect("a literal MCP result is valid JSON")
+}
+
+fn reply(id: PyValue, key: &str, body: PyValue) -> PyValue {
+    dict(vec![("jsonrpc", text("2.0")), ("id", id), (key, body)])
+}
+
+fn error(id: PyValue, code: i64, msg: &str) -> PyValue {
+    let body = dict(vec![
+        ("code", PyValue::Int(PyInt::Small(code))),
+        ("message", text(msg)),
+    ]);
+    reply(id, "error", body)
+}
+
+fn tool_result(msg: &str, is_error: bool) -> PyValue {
+    let item = dict(vec![("type", text("text")), ("text", text(msg))]);
+    dict(vec![
+        ("content", PyValue::List(vec![item])),
+        ("isError", PyValue::Bool(is_error)),
+    ])
+}
+
+/// `tools/call` once `params` is known to be truthy-or-`{}`.
+fn call(
+    rid: PyValue,
+    params: &PyValue,
+    d: &Deps<'_>,
+    inbox: &Inbox,
+    err: &mut dyn Write,
+) -> Result<PyValue, Fault> {
+    if !matches!(params, PyValue::Dict(_)) {
+        return Err(Fault::Crash(format!(
+            "AttributeError: '{}' object has no attribute 'get'",
+            type_name(params)
+        )));
+    }
+    let name = get(params, "name").unwrap_or(&PyValue::Null);
+    let empty = PyValue::Dict(Vec::new());
+    let args = get(params, "arguments")
+        .filter(|a| truthy(a))
+        .unwrap_or(&empty);
+    let tool = match name {
+        PyValue::List(_) | PyValue::Dict(_) => return Err(unhashable(name)),
+        PyValue::Str(s)
+            if matches!(
+                s.as_str(),
+                "architect_send" | "architect_status" | "architect_get_reply"
+            ) =>
+        {
+            s.as_str()
+        }
+        other => {
+            return Ok(error(
+                rid,
+                -32602,
+                &format!("unknown tool: {}", py_str(other)),
+            ));
+        }
+    };
+    if !matches!(args, PyValue::Dict(_)) {
+        return Ok(error(rid, -32602, "arguments must be an object"));
+    }
+    let result = match tool {
+        "architect_send" => send(args, d, inbox, err),
+        "architect_status" => status(d).map_err(ToolFail::from),
+        _ => get_reply(args, d, inbox),
+    };
+    let body = match result {
+        Ok(t) => tool_result(&t, false),
+        Err(ToolFail::Refused(m)) => tool_result(&format!("refused: {m}"), true),
+        Err(ToolFail::Os(m)) => tool_result(&format!("failed: {m}"), true),
+        Err(ToolFail::Fault(f)) => return Err(f),
+    };
+    Ok(reply(rid, "result", body))
+}
+
+/// Why: `handle(req)`; one request in, at most one response out.
+/// What: as the module doc says; `Ok(None)` is a notification.
+/// Test: the `serve-handshake` and `serve-malformed` recordings.
+///
+/// # Errors
+/// [`Fault::Value`] (a status command's output is not UTF-8) or [`Fault::Crash`].
+pub fn handle(
+    req: &PyValue,
+    d: &Deps<'_>,
+    inbox: &Inbox,
+    err: &mut dyn Write,
+) -> Result<Option<PyValue>, Fault> {
+    let method = match (req, get(req, "method")) {
+        (PyValue::Dict(_), Some(PyValue::Str(m))) if is_str(get(req, "jsonrpc"), "2.0") => m,
+        _ => {
+            let id = get(req, "id").cloned().unwrap_or(PyValue::Null);
+            return Ok(Some(error(id, -32600, "invalid request")));
+        }
+    };
+    let Some(rid) = get(req, "id").cloned() else {
+        return Ok(None);
+    };
+    let empty = PyValue::Dict(Vec::new());
+    let params = get(req, "params").filter(|p| truthy(p)).unwrap_or(&empty);
+    let out = match method.as_str() {
+        "initialize" => reply(rid, "result", literal(INIT_RESULT)),
+        "ping" => reply(rid, "result", PyValue::Dict(Vec::new())),
+        "tools/list" => reply(rid, "result", literal(TOOLS_RESULT)),
+        "tools/call" => call(rid, params, d, inbox, err)?,
+        other => error(rid, -32601, &format!("method not found: {other}")),
+    };
+    Ok(Some(out))
+}
+
+fn parse_error() -> PyValue {
+    error(PyValue::Null, -32700, "parse error")
+}
+
+/// Why: `serve(inp, out)`; the loop a spawned MCP client talks to.
+/// What: as the module doc says; returns at EOF.
+/// Test: the `serve-*` recordings, `serve_reports_a_broken_stdout`.
+///
+/// # Errors
+/// [`Fault::Crash`] for an uncaught exception in a request, stdin that is
+/// not UTF-8, or a failed read or write; the caller exits 1.
+pub fn serve(
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    d: &Deps<'_>,
+    inbox: &Inbox,
+) -> Result<(), Fault> {
+    let crash = |e: std::io::Error| Fault::Crash(py_os_error(&e, None));
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        if input.read_until(b'\n', &mut buf).map_err(crash)? == 0 {
+            return Ok(());
+        }
+        let Ok(raw) = std::str::from_utf8(&buf) else {
+            return Err(Fault::Crash(
+                "UnicodeDecodeError: 'utf-8' codec can't decode the input".to_owned(),
+            ));
+        };
+        let line = strip(raw);
+        if line.is_empty() {
+            continue;
+        }
+        let resp = match loads(line) {
+            Err(_) => Some(parse_error()),
+            Ok(req) => match handle(&req, d, inbox, err) {
+                Ok(r) => r,
+                Err(Fault::Value) => Some(parse_error()),
+                Err(f) => return Err(f),
+            },
+        };
+        if let Some(r) = resp {
+            out.write_all(format!("{}\n", dumps(&r, None, false)).as_bytes())
+                .map_err(crash)?;
+            out.flush().map_err(crash)?;
+        }
+    }
+}

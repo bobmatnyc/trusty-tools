@@ -6,6 +6,7 @@ All notable changes to `trusty-okf-xberg-worker` are documented here.
 
 ### Changed
 
+- Moved to `xberg = "=1.5.5"`, which resolves calamine 0.39.0 and so fixes RUSTSEC-2026-0628 (a crafted .xls/.xlsb/.ods could exhaust CPU or memory); every lower xberg requires calamine 0.38. The time-boxed RUSTSEC-2026-0628 waiver on the worker's audit and deny steps is removed. `hello` now reports `xberg_version: "1.5.5"`, which changes the configuration hash, so the next `trusty-okf import run` re-extracts every worker-produced concept (#12778).
 - Moved to `xberg = "=1.4.0"`, which resolves calamine 0.38.0 and so fixes RUSTSEC-2026-0436 (a crafted .xls/.xlsb could panic the CFB parser or make it allocate without bound). The vendored calamine 0.36.1 patch from #11093 is gone, `lopdf` follows xberg to 0.47.0, and the worker's `rust-version`, `rust-toolchain.toml` and CI now use Rust 1.99, which xberg 1.4.0 requires; the root workspace toolchain is unchanged. `hello` now reports `xberg_version: "1.4.0"` (#11154).
 
 ### Added

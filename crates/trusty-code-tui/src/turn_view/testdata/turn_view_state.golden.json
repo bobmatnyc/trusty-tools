@@ -1,0 +1,27 @@
+{
+  "turns": [
+    {
+      "turn_id": "turn-1",
+      "started_at_ms": 1767225600000,
+      "prompt": "fix the build",
+      "status": "running",
+      "error": null,
+      "items": [
+        { "kind": "text", "text": "Checking the build." },
+        {
+          "kind": "tools",
+          "summary": "Ran 4 commands (1 failed)",
+          "failed": 1,
+          "calls": [
+            { "call_id": "c1", "tool": "bash", "args_preview": "cargo check", "status": "succeeded", "result_preview": "ok" },
+            { "call_id": "c2", "tool": "read_file", "args_preview": "src/lib.rs", "status": "succeeded", "result_preview": "42 lines" },
+            { "call_id": "c3", "tool": "bash", "args_preview": "cargo test", "status": "failed", "result_preview": "1 test failed" },
+            { "call_id": "c4", "tool": "grep", "args_preview": "fn parse", "status": "succeeded", "result_preview": "3 matches" }
+          ]
+        },
+        { "kind": "text", "text": "One test fails." }
+      ]
+    }
+  ],
+  "queue": ["then run clippy"]
+}

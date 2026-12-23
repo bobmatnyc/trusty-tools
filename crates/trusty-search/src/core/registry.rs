@@ -290,6 +290,10 @@ pub struct IndexHandle {
     /// Empty = all supported extensions are indexed.
     pub extensions: Vec<String>,
 
+    /// #12936: extensions admitted beyond the walker's `SOURCE_EXTS` (without
+    /// leading dot, e.g. `["sql"]`). Empty = none. `extensions` still narrows.
+    pub extra_extensions: Vec<String>,
+
     /// Domain-specific vocabulary fed to `QueryClassifier::classify_with_domain`
     /// at search time. Empty = standard classifier behaviour.
     pub domain_terms: Vec<String>,
@@ -623,6 +627,22 @@ pub struct WalkDiagnostics {
     /// past the `skipped_files` cap.
     #[serde(default)]
     pub skipped_for_size_total: u64,
+    /// #13137: cloud-only (dataless) files the last walk skipped unread.
+    #[serde(default)]
+    pub skipped_cloud_only_total: u64,
+    /// #13170: every file the last walk (and hydrate phase) left out, by
+    /// reason: `cloud_only`, `download_timeout`, `download_error`, `budget`,
+    /// `disk_floor`, `not_yet_downloaded`, `exceeds_size_limit`,
+    /// `unsupported_extension` (files only; its bytes stay 0).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub skipped_by_reason: std::collections::BTreeMap<String, ReasonTally>,
+}
+
+/// #13170: files and bytes skipped for one reason.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ReasonTally {
+    pub files: u64,
+    pub bytes: u64,
 }
 
 /// #11651: most `WalkDiagnostics::skipped_files` entries kept per walk.
@@ -658,6 +678,48 @@ impl WalkDiagnostics {
     pub fn record_refusal(&mut self, reason: String) {
         self.last_walk_error = Some(reason);
         self.walk_refused = true;
+    }
+
+    /// #13170: replace the per-reason skip report with the walk's.
+    ///
+    /// What: `exceeds_size_limit` from `oversized`, `cloud_only` from the
+    /// dataless files, `unsupported_extension` as a file count; zero counts
+    /// are left out.
+    /// Test: `opted_root_downloads_and_indexes`, `skip_summary_note_lists_each_reason`.
+    pub fn record_skip_reasons(
+        &mut self,
+        oversized: &[(std::path::PathBuf, u64)],
+        cloud_only: &[(std::path::PathBuf, u64)],
+        unsupported_ext: usize,
+    ) {
+        self.skipped_by_reason.clear();
+        for (path_list, key) in [
+            (oversized, "exceeds_size_limit"),
+            (cloud_only, "cloud_only"),
+        ] {
+            for (_, len) in path_list {
+                self.add_skip(key, 1, *len);
+            }
+        }
+        self.add_skip("unsupported_extension", unsupported_ext as u64, 0);
+    }
+
+    /// #13170: add `files` and `bytes` to `reason`; zero files adds nothing.
+    pub fn add_skip(&mut self, reason: &str, files: u64, bytes: u64) {
+        if files == 0 {
+            return;
+        }
+        let tally = self
+            .skipped_by_reason
+            .entry(reason.to_string())
+            .or_default();
+        tally.files += files;
+        tally.bytes = tally.bytes.saturating_add(bytes);
+    }
+
+    /// #13170: the one-line summary, e.g. `budget 3 (12 MB), cloud_only 2 (1 MB)`.
+    pub fn skip_summary(&self) -> String {
+        summarize_skips(&self.skipped_by_reason)
     }
 
     /// #11651: replace the size-skip record with `oversized` (path, bytes).
@@ -702,6 +764,7 @@ impl IndexHandle {
             include_paths: Vec::new(),
             exclude_globs: Vec::new(),
             extensions: Vec::new(),
+            extra_extensions: Vec::new(),
             domain_terms: Vec::new(),
             include_docs: true,
             respect_gitignore: true,
@@ -1090,4 +1153,19 @@ impl IndexRegistry {
     pub fn is_empty(&self) -> bool {
         self.indexes.is_empty()
     }
+}
+
+/// #13170: `reason files (size)` pairs joined by commas, largest count first.
+///
+/// Test: `opted_root_downloads_and_indexes`, `skip_summary_note_lists_each_reason`.
+pub fn summarize_skips(map: &std::collections::BTreeMap<String, ReasonTally>) -> String {
+    let mut rows: Vec<(&String, &ReasonTally)> = map.iter().collect();
+    rows.sort_by(|a, b| b.1.files.cmp(&a.1.files).then(a.0.cmp(b.0)));
+    rows.iter()
+        .map(|(reason, t)| match t.bytes {
+            0 => format!("{reason} {}", t.files),
+            b => format!("{reason} {} ({:.1} MB)", t.files, b as f64 / 1_048_576.0),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }

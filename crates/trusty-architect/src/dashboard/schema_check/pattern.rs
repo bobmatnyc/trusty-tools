@@ -567,8 +567,8 @@ mod tests {
         let repos = Pattern::compile("^[^/ ,]+/[^/ ,]+(, [^/ ,]+/[^/ ,]+)*$")?;
         assert!(repos.search("a/b") && repos.search("a/b, c/d"));
         assert!(!repos.search("a/b,c/d") && !repos.search("a b/c"));
-        let brief = Pattern::compile("^[^/]+/docs/briefs/.+[.]md$")?;
-        assert!(brief.search("p/docs/briefs/x.md") && !brief.search("p/docs/briefs/x.mdx"));
+        let brief = Pattern::compile("^[^/]+/docs/notes/.+[.]md$")?;
+        assert!(brief.search("p/docs/notes/x.md") && !brief.search("p/docs/notes/x.mdx"));
         assert!(Pattern::compile("^https?://")?.search("https://x"));
         assert!(Pattern::compile("b+")?.search("abbbc"));
         assert!(Pattern::compile("^(a|ab)c$")?.search("abc"));

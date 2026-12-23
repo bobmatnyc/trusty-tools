@@ -12,7 +12,8 @@ returned: a failure is a fixed sentence with the exit status, and an exit 0 with
 UNPARSEABLE error, never an empty list. The answer groups by GitHub owner:
   {"owners": [{key, owner, vaults: [{vault, names}], projects: [{id, label, vault, names, error}]}],
    "registry_error", "at"}
-The owner vault is listed once per owner, not once per project. Projects with no GitHub URL sit under key "~none".
+The owner vault is listed once per owner, not once per project. A project with no GitHub URL sits under the owner of
+its owner/repo project_key label (as /api/projects labels it), else under key "~none".
 Answers are cached ANSWER_TTL_S; projects are listed MAX_WORKERS at a time.
 Safety: values are never requested (`tm secrets list` prints names only) and never returned (the key-name filter).
 Test: tests/test_dashboard_keynames.py
@@ -23,6 +24,8 @@ import re
 import subprocess
 import threading
 import time
+
+import dashboard_projects
 
 ANSWER_TTL_S = 60.0
 TIMEOUT_S = 30
@@ -100,6 +103,16 @@ def _project_entry(p, runner):
     return row, owners
 
 
+def row_owner(p):
+    """The owner a Projects row is grouped under: its GitHub owner, else the owner of a project_key label, else None."""
+    if p.get("owner") and not p.get("no_github_url"):
+        return p["owner"]
+    # #12422: project_rows sets label = key_label(project_key) or the alias, so a label unlike the id is an owner/repo key
+    label = p.get("label")
+    key = dashboard_projects.key_label(label) if label != p.get("id") else None
+    return key.split("/", 1)[0] if key else None
+
+
 def build(projects, runner=run_tm, workers=MAX_WORKERS):
     """{"owners": [...]} for the Projects view's rows (dashboard_projects.build()["projects"]); see the module doc."""
     projects = [p for p in projects if isinstance(p, dict) and p.get("id")]
@@ -107,7 +120,7 @@ def build(projects, runner=run_tm, workers=MAX_WORKERS):
         results = list(ex.map(lambda p: _project_entry(p, runner), projects))
     groups = {}
     for p, (row, owner_vaults) in zip(projects, results):
-        key = p["owner"] if p.get("owner") and not p.get("no_github_url") else NONE_KEY
+        key = row_owner(p) or NONE_KEY
         g = groups.setdefault(key, {"key": key, "owner": None if key == NONE_KEY else key, "vaults": [], "projects": []})
         g["projects"].append(row)
         for v in owner_vaults:

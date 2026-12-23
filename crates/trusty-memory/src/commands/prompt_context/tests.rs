@@ -1754,7 +1754,8 @@ async fn bounded_blocking_returns_value_when_fast_enough() {
 /// then sleeps is exactly the stall this test exists to survive, and it needs no
 /// HTTP server to build.
 #[cfg(feature = "server")]
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn handle_prompt_context_fails_open_on_slow_daemon() {
     let _guard = crate::commands::env_test_lock().lock().await;
     let tmp = tempfile::tempdir().expect("tempdir");

@@ -92,22 +92,32 @@ pub(crate) fn render(report: &seed_drift::Report) -> String {
     out
 }
 
-/// The `up --strict` refusal text, or `None` when no managed script is edited.
+/// The `up --strict` refusal text, or `None` when no managed script is edited
+/// and the content lacks no seed.
 ///
-/// Why: #11773 — only an edited `scripts/*` seed fails `--strict`.
-/// Test: `strict_refuses_an_edited_script_and_writes_nothing`.
+/// Why: #11773 — only an edited `scripts/*` seed fails `--strict`. #12878 —
+/// a seed the content lacks failed it before the load turned tolerant, and
+/// still does.
+/// Test: `strict_refuses_an_edited_script_and_writes_nothing`,
+/// `a_missing_seed_reads_unshipped_and_fails_strict_12878`.
 pub(crate) fn strict_refusal(report: &seed_drift::Report) -> Option<String> {
     let scripts = report.edited_scripts();
-    if scripts.is_empty() {
+    let unshipped = report.unshipped();
+    if scripts.is_empty() && unshipped.is_empty() {
         return None;
     }
     let mut msg = format!(
-        "tm architect up --strict: refused, {} managed script(s) edited \
-         (see `tm architect drift`):\n",
-        scripts.len()
+        "tm architect up --strict: refused, {} managed script(s) edited and {} Architect \
+         seed(s) missing from the content (see `tm architect drift`; `tm content update` \
+         fetches a missing seed):\n",
+        scripts.len(),
+        unshipped.len()
     );
     for path in scripts {
         msg.push_str(&format!("  edited   {path}\n"));
+    }
+    for path in unshipped {
+        msg.push_str(&format!("  unshipped {path}\n"));
     }
     Some(msg)
 }

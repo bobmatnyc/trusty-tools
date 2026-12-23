@@ -1,0 +1,16 @@
+// Copy to Config/Local.xcconfig (gitignored) and fill in your Apple Team ID.
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+
+// Reverse-domain prefixes. Config/Shared.xcconfig sets both to
+// io.trusty.assistants. An installed app keeps its pairing and Keychain items
+// only while these match the values it was built with, so set them once and
+// keep them. The environment variables of the same names override this file
+// for the Python tools.
+//   TA_APP_ID_PREFIX:     bundle IDs (<prefix>.iphoneprototype, .mobiletests,
+//                         .nativeprototype), the .pair URL name, the
+//                         .attachment type.
+//   TA_SERVICE_ID_PREFIX: Keychain services (.conversation-cache,
+//                         .mobile-pairing), the .mobile-gateway launchd label,
+//                         the .phone-audio-route queue label.
+// TA_APP_ID_PREFIX = org.example.ta
+// TA_SERVICE_ID_PREFIX = org.example.trusty

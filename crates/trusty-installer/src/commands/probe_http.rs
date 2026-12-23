@@ -1076,11 +1076,8 @@ pub async fn probe_daemon_http(app: &str, binary: &str) -> ProbeOutcome {
         if on_demand_member(binary) {
             // #8103: `quiet` — the server's startup lines go to its log, not
             // onto the terminal of the status command that probed it.
-            if let Err(e) = trusty_common::uds::OnDemandAnalyze::at(&socket)
-                .quiet()
-                .ensure_running()
-                .await
-            {
+            // #12486: a failed start carries what the child wrote to that log.
+            if let Err(e) = super::on_demand_start::start_on_demand_analyze(&socket).await {
                 return ProbeOutcome::ProbeFailed {
                     detail: format!("{binary} could not be started on demand: {e}"),
                 };

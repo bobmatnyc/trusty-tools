@@ -73,9 +73,9 @@ fn plant(state_root: &Path, v: &VerifiedLogin, text: &str) -> PathBuf {
     gh
 }
 
-/// The current template for `v` running `real`.
-fn current(v: &VerifiedLogin, real: &Path) -> String {
-    shim_script(v, real, SHIM_TOKEN_BOUND_SECS).expect("renders")
+/// The current template for `v` running `real` under `state_root`.
+fn current(state_root: &Path, v: &VerifiedLogin, real: &Path) -> String {
+    shim_script(v, real, &shim_root(state_root), SHIM_TOKEN_BOUND_SECS).expect("renders")
 }
 
 fn read(path: &Path) -> String {
@@ -86,7 +86,7 @@ fn read(path: &Path) -> String {
 fn parse_shim_reads_back_what_shim_script_wrote() {
     let v = verified("octo-cat.1", Path::new("/x/gh-accounts/octo"));
     let real = Path::new("/opt/homebrew/bin/gh");
-    for text in [current(&v, real), old_text(&v, real)] {
+    for text in [current(Path::new("/x"), &v, real), old_text(&v, real)] {
         let parsed = parse_shim(&text).expect("parses");
         assert_eq!(parsed.verified, v);
         assert_eq!(parsed.real_gh, real);
@@ -105,7 +105,7 @@ fn a_pre_11803_shim_is_rerendered_to_the_current_template() {
 
     assert_eq!(
         read(&gh),
-        current(&v, real),
+        current(tmp.path(), &v, real),
         "the shim holds the current template"
     );
     assert!(
@@ -170,7 +170,7 @@ fn an_unparseable_shim_is_kept_byte_for_byte_and_the_rest_refresh() {
     assert_eq!(read(&bad), bad_text, "the unparseable shim is untouched");
     assert_eq!(
         read(&good),
-        current(&good_v, real),
+        current(tmp.path(), &good_v, real),
         "the next shim still refreshed"
     );
     assert_eq!(report.failed.len(), 1);
@@ -201,7 +201,7 @@ fn a_failed_write_keeps_the_original_and_the_rest_refresh() {
     let report = refresh_gh_shims(tmp.path());
 
     assert_eq!(read(&stuck), stuck_text, "the original shim is intact");
-    assert_eq!(read(&good), current(&good_v, real));
+    assert_eq!(read(&good), current(tmp.path(), &good_v, real));
     assert_eq!(
         report.refreshed,
         vec![good.parent().expect("dir").to_path_buf()]

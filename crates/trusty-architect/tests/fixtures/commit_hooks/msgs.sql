@@ -1,0 +1,5 @@
+CREATE TABLE msgs (ts REAL, task_id TEXT, col TEXT, out_tokens INTEGER);
+INSERT INTO msgs VALUES (1794800000.0, 'zz-Tab', NULL, 100);
+INSERT INTO msgs VALUES (1794900000.0, NULL, 'zz-Tab', 250);
+INSERT INTO msgs VALUES (1794700000.0, 'zz-Tcd', NULL, 7);
+INSERT INTO msgs VALUES (1794950000.0, 'xx-T12', 'other', 40);

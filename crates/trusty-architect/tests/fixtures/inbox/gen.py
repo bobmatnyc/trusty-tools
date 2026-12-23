@@ -1,12 +1,25 @@
 """Records the inbox goldens for tests/inbox_parity.rs (#12288).
 
-Usage: python3 gen.py <architect checkout> <freeze sha> > golden.json
+Usage: python3 gen.py <architect checkout> <freeze sha> [<bundled repo> <bundled sha>] > golden.json
 Exports `scripts/` at the freeze commit (`git archive`) and runs that copy:
 pm_cursor.py / pm_intake.py in process (clock pinned per step) and
 notify-supervisor.sh / install-notify-hook.sh as subprocesses on temp copies.
 Message ids are written `@N` (the Nth entry of JsonlSource().messages()).
 The golden's `source` records the repo (the checkout's directory name, never
 a path), the full freeze sha, and every script that ran with its blob id.
+#12320: with a bundled repo and sha, `pm_intake.py` and `pm_cursor.py` come
+from that repo's `python/trusty-architect/scripts/` at that sha (the port's
+source of truth, see #12320); their `source.scripts`
+entries name that repo and sha instead of the freeze.
+#13477: a `main` op runs `pm_intake.py ARGV` as a process (its own top-level
+usage, which exits 1); no `main` op appends, since that process has no pinned clock.
+#13300: with a render repo and sha as well (`... <render repo> <render sha>`),
+`scripts/architect_panel.py` comes from that pin, `pm_cursor._line` is the
+pin's, the injection block drops its own `[MCP] ` prefix (`_line` carries the
+tag) and `_dashboard_sync` renders the session and `[pm]` title as the pin
+does. The pm_cursor.py `source` entry names that pin under `render`.
+Regenerated for #13300 with: gen.py <architect> 0fbbc81eed <trusty-tools>
+9a363295a6 <architect> 3422ecff.
 """
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -16,6 +29,56 @@ LABEL = os.path.basename(subprocess.check_output(["git", "-C", REPO, "rev-parse"
 EXPORT = os.path.realpath(tempfile.mkdtemp())
 subprocess.run(f"git -C '{REPO}' archive {SHA} scripts | tar -x -C '{EXPORT}'", shell=True, check=True)
 SCRIPTS = os.path.join(EXPORT, "scripts")
+OVERLAY = {}  # "scripts/<name>" -> (repo label, sha, blob) for each script taken from the bundled copy
+if len(sys.argv) > 4:
+    B_REPO = sys.argv[3]
+    B_SHA = subprocess.check_output(["git", "-C", B_REPO, "rev-parse", sys.argv[4] + "^{commit}"], text=True).strip()
+    # The origin's repo name, not the checkout directory (a worktree's directory is a task name).
+    B_URL = subprocess.check_output(["git", "-C", B_REPO, "remote", "get-url", "origin"], text=True).strip()
+    B_LABEL = os.path.basename(B_URL.rstrip("/")).removesuffix(".git")
+    for name in ("pm_intake.py", "pm_cursor.py"):
+        rel = "python/trusty-architect/scripts/" + name
+        with open(os.path.join(SCRIPTS, name), "wb") as f:
+            f.write(subprocess.check_output(["git", "-C", B_REPO, "show", f"{B_SHA}:{rel}"]))
+        blob = subprocess.check_output(["git", "-C", B_REPO, "rev-parse", f"{B_SHA}:{rel}"], text=True).strip()
+        OVERLAY["scripts/" + name] = (B_LABEL, B_SHA, blob)
+RENDER = None  # #13300: the pin the cursor render comes from, when given
+if len(sys.argv) > 6:
+    import ast
+    R_REPO = sys.argv[5]
+    R_SHA = subprocess.check_output(["git", "-C", R_REPO, "rev-parse", sys.argv[6] + "^{commit}"], text=True).strip()
+    R_LABEL = os.path.basename(subprocess.check_output(["git", "-C", R_REPO, "rev-parse", "--show-toplevel"], text=True).strip())
+
+    def r_show(rel):
+        return subprocess.check_output(["git", "-C", R_REPO, "show", f"{R_SHA}:{rel}"], text=True)
+
+    def r_blob(rel):
+        return subprocess.check_output(["git", "-C", R_REPO, "rev-parse", f"{R_SHA}:{rel}"], text=True).strip()
+
+    def fn_src(src, name):
+        node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == name)
+        return ast.get_source_segment(src, node)
+
+    with open(os.path.join(SCRIPTS, "architect_panel.py"), "w", encoding="utf-8") as f:
+        f.write(r_show("scripts/architect_panel.py"))
+    OVERLAY["scripts/architect_panel.py"] = (R_LABEL, R_SHA, r_blob("scripts/architect_panel.py"))
+    cur_path = os.path.join(SCRIPTS, "pm_cursor.py")
+    cur = open(cur_path, encoding="utf-8").read()
+    # The pin's `_line`, the `[MCP]` tag `_line` now carries, and the pin's summary session and title renders.
+    for old, new in [
+        (fn_src(cur, "_line"), fn_src(r_show("scripts/pm_cursor.py"), "_line")),
+        ("import pm_intake  # noqa: E402\n", "import pm_intake  # noqa: E402\nimport architect_panel as apn  # noqa: E402\n"),
+        ('["[MCP] " + _line(m) for m in shown_mcp]', "[_line(m) for m in shown_mcp]"),
+        ('"session": str(o.get("session") or os.environ.get("ARCHITECT_SESSION") or "tm-architect")',
+         '"session": apn.render_session(o.get("session") or os.environ.get("ARCHITECT_SESSION") or "tm-architect")'),
+        ("\"title\": f\"{summary['count']} PM messages unacked 30+ min: oldest {o['id']} {o.get('session')}\"",
+         "\"title\": f\"[pm] {summary['count']} PM messages unacked 30+ min: oldest {o['id']} {apn.render_session(o.get('session'))}\""),
+    ]:
+        assert cur.count(old) == 1, f"render overlay anchor not found once: {old[:60]!r}"
+        cur = cur.replace(old, new)
+    with open(cur_path, "w", encoding="utf-8") as f:
+        f.write(cur)
+    RENDER = {"repo": R_LABEL, "sha": R_SHA, "blob": r_blob("scripts/pm_cursor.py")}
 sys.path.insert(0, SCRIPTS)
 TMP = os.path.realpath(tempfile.mkdtemp())
 INBOX = os.path.join(TMP, "inbox")
@@ -33,6 +96,8 @@ def ids():
 
 
 def expand(a):
+    if a == "@last":
+        return ids()[-1]
     return ids()[int(a[1:])] if a.startswith("@") and a[1:].isdigit() else a
 
 
@@ -57,6 +122,10 @@ def cli(argv):
         try:
             if argv[0] == "pm-notify":
                 pm_intake.notify(argv[1:])
+            elif argv[0] == "receipt":  # #12320: pm_intake.py's __main__ branch for `receipt <id>`
+                rc, line = pm_intake.receipt(argv[1])
+                print(line, file=sys.stderr if rc == 2 else sys.stdout)
+                sys.exit(rc)
             else:
                 pm_intake.cursor_cli(argv[0], argv[1:])
         except SystemExit as e:
@@ -64,6 +133,13 @@ def cli(argv):
             if not isinstance(e.code, int) and e.code is not None:
                 err.write(str(e.code) + "\n")
     return {"stdout": name_ids(out.getvalue()), "stderr": name_ids(err.getvalue()), "code": code}
+
+
+def main_cli(argv):
+    """#13477: `python3 pm_intake.py ARGV` as a process, for its own top-level usage (`sys.exit(str)`, exit 1)."""
+    p = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pm_intake.py"), *argv], capture_output=True,
+                       text=True, env=dict(os.environ, ARCHITECT_INBOX_DIR=INBOX), timeout=30)
+    return {"stdout": name_ids(p.stdout), "stderr": name_ids(p.stderr), "code": p.returncode}
 
 
 def iso(t):
@@ -125,6 +201,22 @@ OPS = [
     {"op": "cli", "argv": ["pm-notify", "a", "--kind", "ack", "--session", "s", "b"], "now": NOW},
     {"op": "cli", "argv": ["pm-notify", "-h"], "now": NOW},
     {"op": "cli", "argv": ["unread", "--wake-only"], "now": NOW + 8000},
+    # #12320: receipt (2 unknown, 0 acked, 3 unacked) and the exit-2 append failure.
+    {"op": "cli", "argv": ["receipt", "0000deadbeef"], "now": NOW + 8100},
+    {"op": "cli", "argv": ["receipt", "@1"], "now": NOW + 8100},
+    {"op": "cli", "argv": ["pm-notify", "--kind", "decision", "--session", "tm-x-02", "pick one?"], "now": NOW + 8200},
+    {"op": "cli", "argv": ["receipt", "@last"], "now": NOW + 8210},
+    {"op": "cli", "argv": ["ack", "@last", "--outcome", "picked"], "now": NOW + 8220},
+    {"op": "cli", "argv": ["receipt", "@last"], "now": NOW + 8230},
+    {"op": "cli", "argv": ["pm-notify", "--kind", "blocker", "--session", "tm-x-02", "stuck"], "now": NOW + 8300, "inbox": "blocked"},
+    # #13477: pm_intake.py's own command line, which the exec shim hands to the binary unchanged.
+    {"op": "main", "argv": [], "now": NOW + 8400},
+    {"op": "main", "argv": ["bogus"], "now": NOW + 8400},
+    {"op": "main", "argv": ["-h"], "now": NOW + 8400},
+    {"op": "main", "argv": ["receipt"], "now": NOW + 8400},
+    {"op": "main", "argv": ["receipt", "@1", "@2"], "now": NOW + 8400},
+    {"op": "main", "argv": ["notify"], "now": NOW + 8400},
+    {"op": "main", "argv": ["receipt", "@last"], "now": NOW + 8400},
 ]
 
 
@@ -137,8 +229,18 @@ def run_ops():
     for op in OPS:
         row = {"op": op}
         CLOCK[0] = op.get("now", CLOCK[0])
-        if op["op"] == "cli":
+        if op["op"] == "cli" and op.get("inbox") == "blocked":
+            # #12320: the inbox's parent is a regular file, so creating the inbox fails.
+            open(os.path.join(TMP, "blocked"), "w").close()
+            os.environ["ARCHITECT_INBOX_DIR"] = os.path.join(TMP, "blocked", "inbox")
+            try:
+                row["got"] = cli([expand(a) for a in op["argv"]])
+            finally:
+                os.environ["ARCHITECT_INBOX_DIR"] = INBOX
+        elif op["op"] == "cli":
             row["got"] = cli([expand(a) for a in op["argv"]])
+        elif op["op"] == "main":
+            row["got"] = main_cli([expand(a) for a in op["argv"]])
         elif op["op"] == "inject":
             calls, script = [], list(op["sync"])
 
@@ -260,8 +362,15 @@ def source(ran):
     """The provenance block: repo label, freeze sha, and each script run with its blob id at that sha."""
     def blob(rel):
         return subprocess.check_output(["git", "-C", REPO, "rev-parse", f"{SHA}:{rel}"], text=True).strip()
-    return {"repo": LABEL, "sha": SHA,
-            "scripts": {rel: {"repo": LABEL, "sha": SHA, "blob": blob(rel)} for rel in sorted(ran)}}
+    def entry(rel):
+        if rel in OVERLAY:
+            label, sha, b = OVERLAY[rel]
+            e = {"repo": label, "sha": sha, "blob": b}
+            if rel == "scripts/pm_cursor.py" and RENDER:
+                e["render"] = RENDER  # #13300: `_line` and the summary renders come from this pin
+            return e
+        return {"repo": LABEL, "sha": SHA, "blob": blob(rel)}
+    return {"repo": LABEL, "sha": SHA, "scripts": {rel: entry(rel) for rel in sorted(ran)}}
 
 
 rows = run_ops()

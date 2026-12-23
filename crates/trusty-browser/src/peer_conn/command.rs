@@ -7,11 +7,11 @@
 //! What: draws the id, writes `{"id","op","email","url","account",...}` with
 //! each expectation as Python's `str()` of the row value (`None` for NULL),
 //! waits 8 s; a lost reply is `OutcomeUnknown` for `click` else
-//! `BrowserDisconnected`; returns `{email,url,account,tab,result}`.
+//! `BrowserDisconnected` (#12660: a wait that runs out keeps the connection);
+//! returns `{email,url,account,tab,result}`.
 //! Test: `indicator_commands_carry_the_route_and_python_reply_rules` in
 //! `src/leases.rs`.
 
-use std::sync::PoisonError;
 use std::time::Duration;
 
 use tokio::sync::oneshot;
@@ -41,10 +41,7 @@ impl Peer {
     ) -> Result<Json, Refusal> {
         let ident = token_urlsafe(entropy, 18);
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(ident.clone(), tx);
+        self.await_reply(ident.clone(), tx);
         let expected = self.expectations();
         let mut frame = Json::object([("id", Json::from(ident.as_str())), ("op", Json::from(op))]);
         for (k, v) in &expected {
@@ -76,11 +73,20 @@ impl Peer {
                 return Err(lost());
             }
         };
-        self.forget_id(&ident);
-        let Ok(Ok(observed)) = observed else {
-            self.kill();
-            return Err(lost());
+        let observed = match observed {
+            Ok(Ok(observed)) => observed,
+            // #12660: a busy page outlasted the wait; the worker stays connected unless wedged.
+            Err(_elapsed) => {
+                self.expire(&ident);
+                return Err(lost());
+            }
+            Ok(Err(_)) => {
+                self.forget_id(&ident);
+                self.kill();
+                return Err(lost());
+            }
         };
+        self.forget_id(&ident);
         if observed.get("ok") != Some(&Json::Bool(true)) {
             let code = observed
                 .get("error")

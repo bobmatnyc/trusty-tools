@@ -188,6 +188,46 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
     pub tmux_socket: Option<PathBuf>,
+    /// The session's own tmux pane, read on its server right after launch
+    /// (#11090).
+    ///
+    /// Why: a `tmux rename-session` keeps the pane; the record names the old
+    /// session until a follow pass reads which session holds this pane now.
+    /// What: `None` until the daemon captures it, and whenever the capture
+    /// failed (fail closed: a session with no identity is never followed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmux_identity: Option<TmuxIdentity>,
+    /// A newer session of the same `claude` (pid + start time) replaced this
+    /// one (#13910).
+    ///
+    /// Why: each `/clear`, resume or startup in one `claude` registers a new
+    /// id; the earlier record is kept, Stopped, and marked so `tm status` can
+    /// count it apart from a session that ended.
+    /// What: set once by `DaemonState::supersede_prior_sessions`; absent from
+    /// older records and from the wire while false.
+    /// Test: `a_newer_session_from_the_same_claude_supersedes_the_older_13910`,
+    /// `a_session_record_without_superseded_still_loads_13910`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub superseded: bool,
+}
+
+/// A legacy session's pane, the server instance it was read on, and its
+/// session's `$N` id (#11090).
+///
+/// Why: a `%N` pane id is unique only within one server instance (#9004);
+/// the follow and the rename trust the pane only on the recorded server.
+/// What: the fields of
+/// [`crate::session_manager::pane_identity::capture`], all present or the
+/// identity is not stored.
+/// Test: `a_launch_session_records_its_pane_identity_11090`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TmuxIdentity {
+    /// The pane's `%N` id.
+    pub pane_id: String,
+    /// The server instance, `<pid>:<start_time>`.
+    pub server: String,
+    /// The `$N` id of the session that held the pane at capture.
+    pub session_id: String,
 }
 
 impl Session {
@@ -228,6 +268,8 @@ impl Session {
             origin: SessionHost::Tmux,
             pid: None,
             tmux_socket: None,
+            tmux_identity: None,
+            superseded: false,
         }
     }
 
@@ -402,5 +444,35 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2));
         session.touch();
         assert!(session.last_seen >= before);
+    }
+
+    /// #13910: a record written before `superseded` existed still loads and
+    /// reads not superseded; a superseded record round-trips, and a false
+    /// flag stays off the wire.
+    #[test]
+    fn a_session_record_without_superseded_still_loads_13910() {
+        let old = serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000001",
+            "workdir": "",
+            "status": "Stopped",
+            "control": "Tmux",
+            "active_delegations": 0,
+            "tmux_name": "tm-old",
+        });
+        let loaded: Session = serde_json::from_value(old).expect("an older record loads");
+        assert!(!loaded.superseded);
+        assert!(
+            serde_json::to_value(&loaded)
+                .unwrap()
+                .get("superseded")
+                .is_none()
+        );
+
+        let mut session = loaded;
+        session.superseded = true;
+        let wire = serde_json::to_value(&session).unwrap();
+        assert_eq!(wire["superseded"], serde_json::json!(true));
+        let back: Session = serde_json::from_value(wire).unwrap();
+        assert!(back.superseded);
     }
 }

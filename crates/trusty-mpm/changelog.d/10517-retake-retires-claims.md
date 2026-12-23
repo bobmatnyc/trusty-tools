@@ -1,2 +1,0 @@
-Fixed
-- The action-event spool no longer drains one buffer's worth of saved events per start: once a delivered flush has retired every replayed file, the daemon takes the files it deferred at start, mid-run, under the same claim rules, so the spool empties without a restart; a failed flush, a stop in progress or a hook buffered meanwhile leaves those files on disk for a later try ([#10517](https://github.com/bobmatnyc/trusty-tools/issues/10517))

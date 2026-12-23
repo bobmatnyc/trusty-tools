@@ -123,18 +123,15 @@ fn assert_serializes_to<T: serde::Serialize>(value: &T, golden: &Value) {
 /// The socket is named after the bus, never its host (ADR-0065 decision 2).
 #[test]
 fn events_socket_path_is_named_after_the_bus() {
-    use crate::data_dir::{DATA_DIR_OVERRIDE_ENV, ENV_LOCK};
-
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().expect("tempdir");
-    // SAFETY: guarded by ENV_LOCK, this crate's lock for env mutation.
-    unsafe { std::env::set_var(DATA_DIR_OVERRIDE_ENV, tmp.path()) };
-
-    let events = events_socket_path();
-    let expected = crate::daemon_addr::daemon_socket_path("trusty-events");
-    let console = crate::daemon_addr::daemon_socket_path("trusty-console");
-
-    unsafe { std::env::remove_var(DATA_DIR_OVERRIDE_ENV) };
+    // #12453: an exported TRUSTY_EVENTS_SOCKET would win over the data dir.
+    let (events, expected, console) = with_events_env(tmp.path(), None, || {
+        (
+            events_socket_path(),
+            crate::daemon_addr::daemon_socket_path("trusty-events"),
+            crate::daemon_addr::daemon_socket_path("trusty-console"),
+        )
+    });
 
     let events = events.expect("resolve events socket");
     assert_eq!(EVENTS_SERVICE, "trusty-events");
@@ -544,17 +541,205 @@ mod frame {
 /// #11667: same path as `events_socket_path`, and nothing created.
 #[test]
 fn events_dial_socket_path_matches_and_creates_nothing() {
-    use crate::data_dir::{DATA_DIR_OVERRIDE_ENV, ENV_LOCK};
-
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().expect("tempdir");
-    // SAFETY: guarded by ENV_LOCK, this crate's lock for env mutation.
-    unsafe { std::env::set_var(DATA_DIR_OVERRIDE_ENV, tmp.path()) };
-    let dial = events_dial_socket_path();
-    let created = tmp.path().join(EVENTS_SERVICE).exists();
-    let bind = events_socket_path();
-    unsafe { std::env::remove_var(DATA_DIR_OVERRIDE_ENV) };
+    // #12453: an exported TRUSTY_EVENTS_SOCKET would win over the data dir.
+    let (dial, created, bind) = with_events_env(tmp.path(), None, || {
+        let dial = events_dial_socket_path();
+        let created = tmp.path().join(EVENTS_SERVICE).exists();
+        (dial, created, events_socket_path())
+    });
 
     assert!(!created, "dial-side lookup created the data dir");
     assert_eq!(dial.expect("dial path"), bind.expect("bind path"));
+}
+
+// ---- the TRUSTY_EVENTS_SOCKET override (#12453) ----
+
+/// Run `f` with the data dir at `data_dir` and [`TRUSTY_EVENTS_SOCKET_ENV`]
+/// set to `socket` (or unset), under the crate's env lock. The override is
+/// put back to its prior value afterwards; `f` must not panic.
+fn with_events_env<T>(
+    data_dir: &std::path::Path,
+    socket: Option<&std::ffi::OsStr>,
+    f: impl FnOnce() -> T,
+) -> T {
+    use crate::data_dir::{DATA_DIR_OVERRIDE_ENV, ENV_LOCK};
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let prior = std::env::var_os(TRUSTY_EVENTS_SOCKET_ENV);
+    // SAFETY: guarded by ENV_LOCK, this crate's lock for env mutation.
+    unsafe {
+        std::env::set_var(DATA_DIR_OVERRIDE_ENV, data_dir);
+        match socket {
+            Some(value) => std::env::set_var(TRUSTY_EVENTS_SOCKET_ENV, value),
+            None => std::env::remove_var(TRUSTY_EVENTS_SOCKET_ENV),
+        }
+    }
+    let out = f();
+    // SAFETY: as above; the lock is still held.
+    unsafe {
+        std::env::remove_var(DATA_DIR_OVERRIDE_ENV);
+        match prior {
+            Some(value) => std::env::set_var(TRUSTY_EVENTS_SOCKET_ENV, value),
+            None => std::env::remove_var(TRUSTY_EVENTS_SOCKET_ENV),
+        }
+    }
+    out
+}
+
+/// Unset, both helpers resolve the data-dir path they resolved before #12453.
+#[test]
+fn events_socket_path_unset_override_is_the_default() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (bind, dial) = with_events_env(tmp.path(), None, || {
+        (events_socket_path(), events_dial_socket_path())
+    });
+    let expected = tmp.path().join(EVENTS_SERVICE).join("trusty-events.sock");
+    assert_eq!(bind.expect("bind path"), expected);
+    assert_eq!(dial.expect("dial path"), expected);
+}
+
+/// Set, both helpers return the value byte for byte and create nothing:
+/// neither the data dir nor the override's own directory.
+#[test]
+fn events_socket_override_wins_and_creates_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let named = tmp.path().join("elsewhere").join("bus.sock");
+    let (bind, dial) = with_events_env(tmp.path(), Some(named.as_os_str()), || {
+        (events_socket_path(), events_dial_socket_path())
+    });
+    let bind = bind.expect("bind path");
+    let dial = dial.expect("dial path");
+    assert_eq!(bind.as_os_str(), named.as_os_str());
+    assert_eq!(dial.as_os_str(), named.as_os_str());
+    assert!(
+        !tmp.path().join(EVENTS_SERVICE).exists(),
+        "the override must not create the data dir"
+    );
+    assert!(
+        !tmp.path().join("elsewhere").exists(),
+        "the override must not create its own directory"
+    );
+}
+
+/// Every bad value is an error that names the variable and the fault.
+#[test]
+fn events_socket_override_rejects_a_bad_value() {
+    use super::subscribe::parse_events_socket_override as parse;
+    use std::ffi::OsStr;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let existing_dir = tmp.path().to_str().expect("a UTF-8 tempdir").to_owned();
+    let cases: [(&str, &str); 8] = [
+        ("", "empty"),
+        ("   ", "empty"),
+        ("\t\n", "empty"),
+        ("run/bus.sock", "absolute"),
+        ("./bus.sock", "absolute"),
+        (" /run/bus.sock", "whitespace"),
+        ("/run/trusty-events/", "ends in '/'"),
+        (existing_dir.as_str(), "existing directory"),
+    ];
+    for (value, fault) in cases {
+        let Err(err) = parse(Some(OsStr::new(value))) else {
+            panic!("{value:?} must be refused");
+        };
+        let err = err.to_string();
+        assert!(
+            err.contains(TRUSTY_EVENTS_SOCKET_ENV) && err.contains(fault),
+            "{value:?}: error must name the variable and say {fault:?}: {err}"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let err = parse(Some(OsStr::from_bytes(b"/run/bus\xff.sock")))
+            .expect_err("non-Unicode must be refused")
+            .to_string();
+        assert!(
+            err.contains(TRUSTY_EVENTS_SOCKET_ENV) && err.contains("Unicode"),
+            "{err}"
+        );
+    }
+
+    assert_eq!(parse(None).expect("unset is fine"), None);
+    let good = parse(Some(OsStr::new("/run/trusty-events/bus.sock")))
+        .expect("an absolute path is accepted");
+    assert_eq!(
+        good.map(std::path::PathBuf::into_os_string),
+        Some("/run/trusty-events/bus.sock".into())
+    );
+}
+
+/// A bad value fails both helpers; neither falls back to the default path.
+#[test]
+fn a_bad_events_socket_value_never_falls_back_to_the_default() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (bind, dial) = with_events_env(tmp.path(), Some(std::ffi::OsStr::new("")), || {
+        (events_socket_path(), events_dial_socket_path())
+    });
+    for (name, resolved) in [("bind", bind), ("dial", dial)] {
+        let Err(err) = resolved else {
+            panic!("{name}: an empty value must be an error, not a fall-back");
+        };
+        assert!(
+            format!("{err:#}").contains(TRUSTY_EVENTS_SOCKET_ENV),
+            "{name}: {err:#}"
+        );
+    }
+    assert!(
+        !tmp.path().join(EVENTS_SERVICE).exists(),
+        "a refused override must not create the data dir"
+    );
+}
+
+/// The dial's trust checks still apply to an overridden path (#12453).
+#[cfg(all(unix, feature = "uds"))]
+mod override_trust {
+    use super::*;
+    use crate::uds::{UdsSecurityError, bind_hardened, connect_hardened};
+
+    /// A link to a real, hardened, listening socket is refused as a link.
+    #[tokio::test]
+    async fn an_overridden_symlink_is_refused_by_the_dial_check() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let socket = tmp.path().join("s").join("e.sock");
+        let _listener = bind_hardened(&socket).expect("bind");
+        let link = tmp.path().join("s").join("l.sock");
+        std::os::unix::fs::symlink(&socket, &link).expect("plant link");
+
+        let dial = with_events_env(tmp.path(), Some(link.as_os_str()), events_dial_socket_path)
+            .expect("the link path resolves");
+        assert_eq!(dial, link);
+
+        match connect_hardened(&dial).await {
+            Err(UdsSecurityError::UntrustedSocket { reason, .. }) => {
+                assert!(reason.contains("symlink"), "{reason}");
+            }
+            other => panic!("expected the symlink refusal, got {other:?}"),
+        }
+    }
+
+    /// A real socket in a 0700 directory owned by this uid dials.
+    #[tokio::test]
+    async fn an_overridden_hardened_socket_dials() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let socket = tmp.path().join("s").join("e.sock");
+        let listener = bind_hardened(&socket).expect("bind");
+
+        let dial = with_events_env(
+            tmp.path(),
+            Some(socket.as_os_str()),
+            events_dial_socket_path,
+        )
+        .expect("the socket path resolves");
+        assert_eq!(dial, socket);
+
+        let client = connect_hardened(&dial)
+            .await
+            .expect("dial the named socket");
+        let (_accepted, _) = listener.accept().await.expect("accept");
+        drop(client);
+    }
 }

@@ -108,19 +108,20 @@ fn shipped_brief_id_assigns_in_the_working_directory() {
     let brief = dir.path().join("local/briefs/plan.md");
     std::fs::write(&brief, "# Plan\n").unwrap();
     let bin = env!("CARGO_BIN_EXE_trusty-architect-brief-id");
+    // #12294: the 2b2096bf06 allocator issues base-34 ids from MB000g.
     let out = run(bin, dir.path(), &["assign", "local/briefs/plan.md"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "MB0000\tassigned\tlocal/briefs/plan.md\n"
+        "MB000g\tassigned\tlocal/briefs/plan.md\n"
     );
     assert_eq!(
         std::fs::read_to_string(&brief).unwrap(),
-        "<!-- brief-id: MB0000 -->\n# MB0000: Plan\n"
+        "<!-- brief-id: MB000g -->\n# MB000g: Plan\n"
     );
     let registry = std::fs::read_to_string(dir.path().join("local/briefs/registry.jsonl")).unwrap();
     assert!(registry.starts_with(
-        "{\"id\": \"MB0000\", \"path\": \"local/briefs/plan.md\", \"title\": \"Plan\""
+        "{\"id\": \"MB000g\", \"path\": \"local/briefs/plan.md\", \"title\": \"Plan\""
     ));
     let out = run(bin, dir.path(), &["check"]);
     assert_eq!(
@@ -128,7 +129,7 @@ fn shipped_brief_id_assigns_in_the_working_directory() {
         (Some(0), "0 problem(s)\n".to_owned())
     );
     let out = run(bin, dir.path(), &["next"]);
-    assert_eq!(text(&out.stdout), "MB0001\n");
+    assert_eq!(text(&out.stdout), "MB000h\n");
 }
 
 // #12073: the binaries find the Architect checkout (the nearest directory at
@@ -162,9 +163,10 @@ fn shipped_brief_id_finds_the_checkout_from_a_foreign_directory() {
     std::fs::write(co.path().join("local/briefs/registry.jsonl"), row).unwrap();
     let bin = env!("CARGO_BIN_EXE_trusty-architect-brief-id");
     let out = run(bin, &co.path().join("sub"), &["next"]);
+    // #12294: past an old hex id the next brief id is the first non-hex base-34 one.
     assert_eq!(
         (out.status.code(), text(&out.stdout)),
-        (Some(0), "MB0001\n".to_owned()),
+        (Some(0), "MB000g\n".to_owned()),
         "{}",
         text(&out.stderr)
     );

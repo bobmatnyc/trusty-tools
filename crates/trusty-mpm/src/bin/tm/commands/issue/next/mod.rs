@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+use trusty_mpm::core::issue_scan;
 
 use crate::commands::issue::board::client::BoardClient;
 use crate::commands::issue::board::verbs::repo_slug;
@@ -136,6 +137,16 @@ pub(crate) fn run(runner: &dyn CommandRunner, args: NextArgs) -> anyhow::Result<
     let cache = fetch::cache_path(&repo);
     let (snap, cached) =
         fetch::cached_snapshot(&source, &repo, cache.as_deref(), now, args.refresh)?;
+    // Issue-injection scan: banner and warnings go to stderr before the list; text unchanged.
+    let root = super::injection::scan_root();
+    for line in scan_snapshot(
+        root.as_deref(),
+        &snap,
+        cached,
+        &super::injection::reader_id(),
+    ) {
+        eprintln!("{line}");
+    }
     let map = LabelMap::detect(&snap.repo_labels, ovr.as_ref());
     let outcome = model::rank(&snap, &map, goal.as_ref(), args.limit);
     if args.json {
@@ -144,6 +155,39 @@ pub(crate) fn run(runner: &dyn CommandRunner, args: NextArgs) -> anyhow::Result<
         print!("{}", render(&outcome, cached));
     }
     Ok(())
+}
+
+/// Scan every issue's title and body in `snap`; the lines to print on stderr.
+///
+/// Why (issue-injection scan): a cache hit is scanned too — the cache was written before
+/// any scan existed, and the agent can read it directly.
+/// What: [`issue_scan::guard_issue`] per issue, source `cache` or
+/// `tm-issue-next`. The snapshot is only read, never changed.
+/// Test: `a_planted_issue_read_through_next_logs_once_and_passes_text_through`.
+pub(crate) fn scan_snapshot(
+    root: Option<&Path>,
+    snap: &model::Snapshot,
+    cached: bool,
+    reader: &str,
+) -> Vec<String> {
+    let source = if cached { "cache" } else { "tm-issue-next" };
+    snap.issues
+        .iter()
+        .flat_map(|i| {
+            let read = issue_scan::IssueRead {
+                root,
+                repo: &snap.repo,
+                issue: i.number,
+                source,
+                reader,
+            };
+            let fields = [
+                ("title".to_string(), i.title.as_str()),
+                ("body".to_string(), i.body.as_str()),
+            ];
+            issue_scan::guard_issue(&read, &fields).lines()
+        })
+        .collect()
 }
 
 /// The text form of an [`Outcome`].

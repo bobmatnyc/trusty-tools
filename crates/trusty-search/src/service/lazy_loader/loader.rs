@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::service::persistence::PersistedIndex;
+use crate::service::warm_boot::BoundedRestoreOutcome;
 
 use super::store::ColdIndexStore;
 
@@ -41,8 +42,10 @@ use super::store::ColdIndexStore;
 /// via `restore_fn(entry)` inside `tokio::time::timeout`; (6) `mark_loaded(id)`;
 /// (7) return `Err(LazyLoadError::Loading)` on timeout for `503 index_loading`.
 ///
-/// Issue #1106: when `restore_fn` returns `false` (blocked volume, missing
-/// root_path), call `cold_store.mark_failed(id)` to evict the entry from
+/// #12810: `restore_fn` returns anything `Into<LazyRestoreOutcome>`; a
+/// `StillRunning` outcome is `Loading` and never marks the id failed.
+///
+/// Issue #1106: when `restore_fn` reports `Failed` (a panic), call `cold_store.mark_failed(id)` to evict the entry from
 /// `entries` (so `indexes_lazy` decreases and `contains()` returns `false`)
 /// and return `LazyLoadError::RestoreFailed` instead of re-returning `Loading`.
 /// Subsequent calls for the same id go through the search handler's residency
@@ -60,7 +63,8 @@ use super::store::ColdIndexStore;
 /// `get_or_load_index_returns_loading_on_timeout`,
 /// `get_or_load_index_gate_none_but_index_just_became_hot`,
 /// `get_or_load_index_restore_false_marks_failed`,
-/// `get_or_load_index_gate_recheck_is_failed_short_circuits`.
+/// `get_or_load_index_gate_recheck_is_failed_short_circuits`,
+/// `still_running_restore_is_loading_never_ok_nor_failed`.
 pub async fn get_or_load_index<F, Fut>(
     id: &IndexId,
     registry: &IndexRegistry,
@@ -70,7 +74,53 @@ pub async fn get_or_load_index<F, Fut>(
 ) -> Result<Arc<crate::core::registry::IndexHandle>, LazyLoadError>
 where
     F: FnOnce(PersistedIndex) -> Fut,
-    Fut: std::future::Future<Output = bool>,
+    Fut: std::future::Future,
+    Fut::Output: Into<LazyRestoreOutcome>,
+{
+    get_or_load_index_with_gate_wait(
+        id,
+        registry,
+        cold_store,
+        timeout,
+        GateWait::Unbounded,
+        restore_fn,
+    )
+    .await
+}
+
+/// How the loading-gate wait relates to `timeout` (#13392).
+///
+/// Why: a caller with a query deadline must not wait on the gate past it.
+/// What: `Unbounded` waits for the gate, then gives the restore the whole
+/// `timeout` (writes, reloads). `SharesTimeout` makes the gate wait and the
+/// restore share one `timeout`, so the call answers `Loading` within it.
+/// Test: `query_behind_a_gate_holding_write_answers_loading_not_timeout_13392`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateWait {
+    /// Wait for the gate however long its holder takes.
+    Unbounded,
+    /// The gate wait counts against `timeout`.
+    SharesTimeout,
+}
+
+/// [`get_or_load_index`] with an explicit [`GateWait`] policy (#13392).
+///
+/// What: on `SharesTimeout`, a gate not acquired within `timeout` answers
+/// `Loading` without calling `restore_fn`; once acquired, the restore gets
+/// the time the gate wait left.
+/// Test: `query_behind_a_gate_holding_write_answers_loading_not_timeout_13392`.
+pub async fn get_or_load_index_with_gate_wait<F, Fut>(
+    id: &IndexId,
+    registry: &IndexRegistry,
+    cold_store: &ColdIndexStore,
+    timeout: Duration,
+    gate_wait: GateWait,
+    restore_fn: F,
+) -> Result<Arc<crate::core::registry::IndexHandle>, LazyLoadError>
+where
+    F: FnOnce(PersistedIndex) -> Fut,
+    Fut: std::future::Future,
+    Fut::Output: Into<LazyRestoreOutcome>,
 {
     // 1. Hot fast-path.
     if let Some(handle) = registry.get(id) {
@@ -98,7 +148,26 @@ where
             return registry.get(id).ok_or(LazyLoadError::NotFound);
         }
     };
-    let _guard = gate.lock().await;
+    // #13392: a query's gate wait counts against its timeout. Dropping the
+    // `lock()` future on expiry leaves the queue; no guard, no load started.
+    let gate_started = tokio::time::Instant::now();
+    let _guard = match gate_wait {
+        GateWait::Unbounded => gate.lock().await,
+        GateWait::SharesTimeout => match tokio::time::timeout(timeout, gate.lock()).await {
+            Ok(guard) => guard,
+            Err(_elapsed) => {
+                tracing::warn!(
+                    "lazy-load: index '{}' loading gate still held after {:.1}s — \
+                     returning 503 index_loading (issue #13392)",
+                    id.0,
+                    timeout.as_secs_f32()
+                );
+                return Err(LazyLoadError::Loading {
+                    retry_after_secs: timeout.as_secs(),
+                });
+            }
+        },
+    };
 
     // 4a. Re-check hot registry after acquiring the gate.
     if let Some(handle) = registry.get(id) {
@@ -119,13 +188,19 @@ where
         return Err(LazyLoadError::RestoreFailed);
     }
 
-    // 5. Load with timeout.
+    // 5. Load with timeout. #13392: a shared budget gives the restore only
+    // what the gate wait left. A zero wait still polls the restore once, as a
+    // zero `timeout` always has, so a short deadline still starts the load.
+    let restore_wait = match gate_wait {
+        GateWait::Unbounded => timeout,
+        GateWait::SharesTimeout => timeout.saturating_sub(gate_started.elapsed()),
+    };
     tracing::info!(
         "lazy-load: index '{}' not yet warm-booted — loading on demand (issue #993)",
         id.0
     );
-    let loaded = match tokio::time::timeout(timeout, restore_fn(entry)).await {
-        Ok(success) => success,
+    let outcome = match tokio::time::timeout(restore_wait, restore_fn(entry)).await {
+        Ok(outcome) => outcome.into(),
         Err(_elapsed) => {
             tracing::warn!(
                 "lazy-load: index '{}' timed out after {:.0}s — returning 503 (issue #993)",
@@ -138,7 +213,20 @@ where
         }
     };
 
-    if !loaded {
+    // #12810: a restore still running past its deadline is slow, not broken.
+    // Only `Failed` may latch the permanent mark; the cold entry stays and the
+    // detached restore registers the index when it finishes.
+    if outcome == LazyRestoreOutcome::StillRunning {
+        tracing::warn!(
+            "lazy-load: index '{}' restore is still running past its deadline — \
+             returning 503 index_loading, not marking it failed (issue #12810)",
+            id.0
+        );
+        return Err(LazyLoadError::Loading {
+            retry_after_secs: timeout.as_secs(),
+        });
+    }
+    if outcome == LazyRestoreOutcome::Failed {
         // Issue #1106: evict the entry from the cold store immediately so that
         // (a) `indexes_lazy` decreases and stays honest, (b) subsequent queries
         // skip the expensive restore path, and (c) the health metric correctly
@@ -196,6 +284,49 @@ where
             Err(LazyLoadError::Loading {
                 retry_after_secs: timeout.as_secs(),
             })
+        }
+    }
+}
+
+/// What a lazy `restore_fn` reports to [`get_or_load_index`] (#12810).
+///
+/// Why: a bare `bool` folded "the deadline expired while the restore still
+/// runs" into "the restore failed", and the latter is permanent. The detached
+/// restore then registered the index while the id stayed marked failed.
+/// What: `Finished` (the restore returned; the registry says whether it
+/// registered), `StillRunning` (deadline expired or another restore of the id
+/// is running — retryable `Loading`), `Failed` (permanent: `mark_failed`).
+/// Test: `restore_outlasting_the_deadline_answers_loading_then_serves`,
+/// `still_running_restore_is_loading_never_ok_nor_failed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LazyRestoreOutcome {
+    /// The restore returned within its deadline.
+    Finished,
+    /// The restore is still running (detached past its deadline, or another
+    /// caller's restore of the same id).
+    StillRunning,
+    /// The restore failed for a reason no retry fixes (a panic).
+    Failed,
+}
+
+/// `true` is `Finished` and `false` is `Failed`, the pre-#12810 contract.
+impl From<bool> for LazyRestoreOutcome {
+    fn from(finished: bool) -> Self {
+        if finished {
+            Self::Finished
+        } else {
+            Self::Failed
+        }
+    }
+}
+
+/// `TimedOut` is `StillRunning`: the blocking task is detached, not cancelled.
+impl From<BoundedRestoreOutcome> for LazyRestoreOutcome {
+    fn from(outcome: BoundedRestoreOutcome) -> Self {
+        match outcome {
+            BoundedRestoreOutcome::Completed => Self::Finished,
+            BoundedRestoreOutcome::TimedOut => Self::StillRunning,
+            BoundedRestoreOutcome::Panicked => Self::Failed,
         }
     }
 }

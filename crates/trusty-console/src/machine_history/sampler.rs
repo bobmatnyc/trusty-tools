@@ -39,9 +39,10 @@ use std::panic::AssertUnwindSafe;
 use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use trusty_common::host_metrics::HostSampler;
 
+use crate::machine_history::transitions::TransitionLogLevels;
 use crate::server::AppState;
 use crate::service_metrics::{ServiceMetricsSampler, resolve_pid};
 
@@ -190,11 +191,17 @@ pub fn start_with_disk_interval(state: AppState, interval: Duration, disk_interv
         // delta between two refreshes, so it cannot be rebuilt per tick. The
         // disk cache lives on the same sampler, so it also survives the ticks.
         let mut service_metrics = ServiceMetricsSampler::new();
+        // #12849: picks WARN/INFO/DEBUG per transition so flapping logs once.
+        let mut levels = TransitionLogLevels::default();
         loop {
             // #6642: each half is guarded separately, so a panic in one leaves a
             // gap in that series rather than freezing every graph.
             guarded("host", host_tick(&state, &mut sampler)).await;
-            guarded("services", service_tick(&state, &mut service_metrics)).await;
+            guarded(
+                "services",
+                service_tick(&state, &mut service_metrics, &mut levels),
+            )
+            .await;
             tokio::time::sleep(interval).await;
         }
     });
@@ -236,17 +243,26 @@ async fn host_tick(state: &AppState, sampler: &mut HostSampler) {
 ///
 /// Why the status comes from the health poller's cache and not a fresh detection
 /// pass: this runs every second and a detection pass dials six services.
+/// #12849: each change logs at the level [`TransitionLogLevels`] picks.
 /// Test: `service_metrics::tests` for the sampling; `machine_history::tests` for the
-/// log.
-async fn service_tick(state: &AppState, service_metrics: &mut ServiceMetricsSampler) {
+/// log; `a_flapping_service_warns_once_per_window_12849` for the levels.
+async fn service_tick(
+    state: &AppState,
+    service_metrics: &mut ServiceMetricsSampler,
+    levels: &mut TransitionLogLevels,
+) {
     let reports = state.collect_service_reports().await;
     for change in state.machine_history().observe_services(&reports).await {
-        info!(
-            service = %change.service_id,
-            from = ?change.from,
-            to = ?change.to,
-            "machine_history: service changed state"
-        );
+        let (service, from, to) = (&change.service_id, change.from, change.to);
+        match levels.level_for(&change, Instant::now()) {
+            tracing::Level::WARN => {
+                warn!(service = %service, ?from, ?to, "machine_history: service changed state")
+            }
+            tracing::Level::INFO => {
+                info!(service = %service, ?from, ?to, "machine_history: service changed state")
+            }
+            _ => debug!(service = %service, ?from, ?to, "machine_history: service changed state"),
+        }
     }
 
     if let Some(snapshot) = state.poller_cache().snapshot().await {

@@ -430,6 +430,30 @@ pub fn restart_member(binary: &str, manage: ManageStrategy) -> anyhow::Result<St
     apply_to_member(&RealServiceEnv, Verb::Restart, &m)
 }
 
+/// Start ONE launchd member the way `tctl start` does (#12849).
+///
+/// Why: `tctl up`'s console stage spawned `trusty-console start`, a verb the
+/// console has on Linux only (#11085), so on macOS it could not start the
+/// console at all, let alone a disabled one.
+/// What: [`apply_to_member`] with [`Verb::Start`] over [`RealServiceEnv`]: the
+/// launchd preflight, then [`launchd_start`] — enable, then bootstrap or
+/// `service install`.
+/// Test: the decision is `start_enables_before_it_bootstraps_12849` and its
+/// siblings over the fake host; this wrapper only binds the real seam.
+pub fn start_member(binary: &str) -> anyhow::Result<String> {
+    let m = StableMember {
+        crate_name: binary.to_owned(),
+        binary: binary.to_owned(),
+        daemon: true,
+        manage: ManageStrategy::Launchd,
+        required: true,
+        soft: false,
+        internal: false,
+        no_contract_verbs: false,
+    };
+    apply_to_member(&RealServiceEnv, Verb::Start, &m)
+}
+
 /// Restart ONE member on Linux and check that it runs the installed version
 /// (#11086).
 ///
@@ -605,7 +629,6 @@ fn launchd_preflight(
 /// calls are side-effecting and never run in unit tests.
 #[cfg(target_os = "macos")]
 fn launchd_control(env: &dyn ServiceEnv, verb: Verb, binary: &str) -> anyhow::Result<String> {
-    use super::service_bootstrap::{start_plan, StartPlan};
     use trusty_common::launchd::{KeepAlive, LaunchdConfig};
 
     // Only `label` matters for bootout/bootstrap; the rest are inert because we
@@ -627,51 +650,8 @@ fn launchd_control(env: &dyn ServiceEnv, verb: Verb, binary: &str) -> anyhow::Re
             cfg.bootout()?;
             Ok(format!("booted out {}", cfg.label))
         }
-        Verb::Start => {
-            // #2556: relax the "plist must already exist" assumption. If the
-            // plist is present, bootstrap it (existing behaviour); if absent,
-            // run the daemon's own `service install` to write + bootstrap it.
-            // #10975: read through the seam, so a fake host drives this branch.
-            match start_plan(env.plist_present(binary)) {
-                StartPlan::Bootstrap => {
-                    // #2566 review (item 4): `bootstrap()` boots the agent OUT
-                    // before reloading it — a redundant restart when `tctl
-                    // start` runs right after `tctl install` already bootstrapped
-                    // this same daemon seconds earlier. Skip the bounce when the
-                    // agent is already loaded; this is a cheap `launchctl print`
-                    // check (mirrors the daemons' own `service status`).
-                    //
-                    // #2573 (LOW): `is_loaded()` only confirms launchd
-                    // REGISTRATION via `launchctl print` — it says nothing about
-                    // whether the process is actually healthy, so a crash-looping
-                    // agent (`KeepAlive::Always` restarting it every throttle
-                    // interval) still reports "loaded" here. The message says
-                    // "already loaded", not "already running", so it doesn't
-                    // imply a health guarantee it can't back up.
-                    if cfg.is_loaded() {
-                        return Ok(format!("{} already loaded (skipped restart)", cfg.label));
-                    }
-                    // #4470: refuse rather than issue a bootstrap that would
-                    // report success while a foreign process keeps the port.
-                    env.port_guard(binary).map_err(anyhow::Error::msg)?;
-                    cfg.bootstrap()?;
-                    Ok(format!("bootstrapped {}", cfg.label))
-                }
-                StartPlan::ServiceInstall => {
-                    // #4470: `service install` writes the plist AND bootstraps
-                    // it — gate it before it can leave a half-installed member.
-                    env.port_guard(binary).map_err(anyhow::Error::msg)?;
-                    // #4964: `None` — `tctl start` installs no binary, so it has
-                    // no concrete path to offer and keeps the `PATH` lookup.
-                    env.run_service_install(binary, None).map_err(|e| {
-                        anyhow::anyhow!(
-                            "no launchd plist for {binary} and `service install` failed: {e}"
-                        )
-                    })?;
-                    Ok(format!("installed + bootstrapped {}", cfg.label))
-                }
-            }
-        }
+        // #12849: enable, then bootstrap or install, through the seam.
+        Verb::Start => launchd_start(env, binary),
         Verb::Restart => {
             // #4470: gate BEFORE the bootout, never after. Refusing after a
             // successful bootout would stop the daemon and then decline to
@@ -696,6 +676,49 @@ fn launchd_control(env: &dyn ServiceEnv, verb: Verb, binary: &str) -> anyhow::Re
                 restarted.unload.waited_secs(),
                 restarted.attempts
             ))
+        }
+    }
+}
+
+/// `tctl start` for one launchd member: enable, then load it (#12849).
+///
+/// Why: a label launchd has marked disabled is not loaded at login, and
+/// `launchctl bootstrap` refuses it, so the console stayed down after a reboot
+/// and `tctl start` could not bring it back. `tctl up` starts the console
+/// through here too.
+/// What: `launchctl enable` first, always — a no-op on an enabled label, and
+/// its failure is an `Err` carrying launchctl's stderr. Then, with the plist
+/// present (#2556): a loaded label is left running (#2566 review item 4;
+/// "loaded" says nothing about health, #2573), otherwise the #4470 port guard
+/// and a bootstrap of the existing plist, which is never rewritten. With the
+/// plist absent: the port guard, then the daemon's own `service install`
+/// (#4964: `None`, so it keeps the `PATH` lookup).
+/// Test: `start_enables_before_it_bootstraps_12849`,
+/// `start_reports_a_failed_bootstrap_12849`,
+/// `start_with_a_failed_enable_loads_nothing_12849`,
+/// `start_installs_a_member_whose_plist_is_absent`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn launchd_start(env: &dyn ServiceEnv, binary: &str) -> anyhow::Result<String> {
+    use super::service_bootstrap::{start_plan, StartPlan};
+
+    let label = super::plist_label::plist_label_for(binary);
+    env.enable(binary)?;
+    // #10975: read through the seam, so a fake host drives this branch.
+    match start_plan(env.plist_present(binary)) {
+        StartPlan::Bootstrap => {
+            if env.is_loaded(binary) {
+                return Ok(format!("{label} already loaded (skipped restart)"));
+            }
+            env.port_guard(binary).map_err(anyhow::Error::msg)?;
+            env.bootstrap_fallback(binary)?;
+            Ok(format!("bootstrapped {label}"))
+        }
+        StartPlan::ServiceInstall => {
+            env.port_guard(binary).map_err(anyhow::Error::msg)?;
+            env.run_service_install(binary, None).map_err(|e| {
+                anyhow::anyhow!("no launchd plist for {binary} and `service install` failed: {e}")
+            })?;
+            Ok(format!("installed + bootstrapped {label}"))
         }
     }
 }

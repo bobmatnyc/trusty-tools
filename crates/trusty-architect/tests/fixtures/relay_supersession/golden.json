@@ -1,0 +1,1275 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a0c198320b5f20b01194ef8771a703a51ccd77e0",
+  "scripts_tree": "f59e06f1488ea296dfebb52bb934dae6f60a4e70",
+  "scripts": {
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_qual.py": "94484ab98e7139eb57ab5d230f75580956a7106a",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "9eb23d192a4f1244fc739edad8d406907883145d",
+   "pending_hook_dedupe.py": "6c02e3a37a6a186ad57c176d837a697662b8ad68",
+   "relay_provenance.py": "b806e8360eb954d6678d69cdd910593bc9301781",
+   "relay_supersession.py": "b77a3ada717df0303ba47866fb8343abbd434adb"
+  }
+ },
+ "recorded_with": {
+  "python": "3.14.8"
+ },
+ "cases": [
+  {
+   "name": "no-ledger",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[]",
+   "damage": [],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [],
+    "located": false
+   },
+   "touches": []
+  },
+  {
+   "name": "no-chain",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [
+     "'R1'"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "one-hop",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"put it on the top shelf\" (owner turn: dashboard D50); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "one-hop-bounded-flags",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"x y z\", \"until\": \"2999-01-01T00:00Z\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"x y z\", \"until\": \"2999-01-01T00:00Z\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": false,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"x y z\" (owner turn: dashboard D50); cite the current ruling (every successor is bounded, the last until 2999-01-01T00:00Z; flagged, not refused)",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "one-hop-until-passed",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"x y z\", \"until\": \"2001-01-01T00:00:00Z\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"x y z\", \"until\": \"2001-01-01T00:00:00Z\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"x y z\" (owner turn: dashboard D50); cite the current ruling (its until 2001-01-01T00:00:00Z has passed)",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "one-hop-until-unparsed",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\", \"until\": \"tomorrow\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\", \"until\": \"tomorrow\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"move the blue widget\" (owner turn: dashboard D42); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "two-hops",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}, \"superseded_by\": \"R3\"}, {\"id\": \"R3\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D51\", \"quote\": \"leave it on the floor\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}, \"superseded_by\": \"R3\"}, {\"id\": \"R3\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D51\", \"quote\": \"leave it on the floor\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"put it on the top shelf\" (owner turn: dashboard D50); the current ruling is R3; cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "'R3'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "two-hops-bounded-then-unbounded",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\", \"until\": \"2999-01-01T00:00Z\"}, \"superseded_by\": \"R3\"}, {\"id\": \"R3\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D51\", \"quote\": \"leave it on the floor\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\", \"until\": \"2999-01-01T00:00Z\"}, \"superseded_by\": \"R3\"}, {\"id\": \"R3\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D51\", \"quote\": \"leave it on the floor\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"move the blue widget\" (owner turn: dashboard D42); the current ruling is R3; cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "'R3'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "two-hops-all-bounded",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\", \"until\": \"2001-01-01T00:00:00Z\"}, \"superseded_by\": \"R3\"}, {\"id\": \"R3\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\", \"until\": \"2999-06-30T12:00:00Z\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\", \"until\": \"2001-01-01T00:00:00Z\"}, \"superseded_by\": \"R3\"}, {\"id\": \"R3\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\", \"until\": \"2999-06-30T12:00:00Z\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": false,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"move the blue widget\" (owner turn: dashboard D42); the current ruling is R3; cite the current ruling (every successor is bounded, the last until 2999-06-30T12:00:00Z; flagged, not refused)",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "'R3'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "broken-link",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R9\"}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R9\"}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by 'R9'; the chain breaks at 'R9', which no ledger holds; ask the owner for the current ruling",
+    "chain": [
+     "'R1'",
+     "'R9'"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "broken-mid-chain",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}, \"superseded_by\": \"R9\"}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}, \"superseded_by\": \"R9\"}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by 'R2'; the chain breaks at 'R9', which no ledger holds; ask the owner for the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "'R9'"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "cycle",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}, \"superseded_by\": \"R1\"}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}, \"superseded_by\": \"R1\"}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by 'R2'; the chain breaks at 'R1', which no ledger holds; ask the owner for the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "self-loop",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R1\"}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R1\"}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by 'R1'; the chain breaks at 'R1', which no ledger holds; ask the owner for the current ruling",
+    "chain": [
+     "'R1'"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "superseded-by-null",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": null}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": null}]",
+   "damage": [],
+   "superseded": {
+    "error": "IndexError: list index out of range"
+   },
+   "touches": null
+  },
+  {
+   "name": "superseded-by-number",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": 7}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": 7}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by 7; the chain breaks at 7, which no ledger holds; ask the owner for the current ruling",
+    "chain": [
+     "'R1'",
+     "7"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "superseded-by-list",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": [\"R2\"]}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": [\"R2\"]}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]",
+   "damage": [],
+   "superseded": {
+    "error": "TypeError: cannot use 'list' as a set element (unhashable type: 'list')"
+   },
+   "touches": null
+  },
+  {
+   "name": "successor-not-owner-ruling",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"A\", \"title\": \"architect step\"}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"A\", \"title\": \"architect step\"}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"None\" (owner turn: None); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "successor-source-not-object",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"source\": \"the owner said so\"}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"source\": \"the owner said so\"}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"None\" (owner turn: None); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "refusal-wins",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"x y z\", \"until\": \"2999-01-01T00:00Z\"}}, {\"id\": \"R4\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R5\"}, {\"id\": \"R5\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D52\", \"quote\": \"move the blue widget\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"x y z\", \"until\": \"2999-01-01T00:00Z\"}}, {\"id\": \"R4\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R5\"}, {\"id\": \"R5\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D52\", \"quote\": \"move the blue widget\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R4, superseded by R5 \"move the blue widget\" (owner turn: dashboard D52); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "'R4'",
+     "'R5'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "last-id-wins",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"first copy\"}}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"second copy\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"first copy\"}}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"second copy\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"second copy\" (owner turn: dashboard D42); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "unhashable-id",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": [\"R1\"], \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": [\"R1\"], \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]",
+   "damage": [],
+   "superseded": {
+    "error": "TypeError: cannot use 'list' as a dict key (unhashable type: 'list')"
+   },
+   "touches": null
+  },
+  {
+   "name": "other-field-of-same-turn",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"paint the frame green today\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"paint the frame green today\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [],
+    "located": false
+   },
+   "touches": []
+  },
+  {
+   "name": "quote-gone-falls-back-to-cite",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"words never said\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"words never said\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"put it on the top shelf\" (owner turn: dashboard D50); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "turn-gone-cite-text",
+   "files": {
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"Dashboard   D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"Dashboard   D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"put it on the top shelf\" (owner turn: dashboard D50); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "qualified-ledger-cite",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard S1a:D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard S1a:D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"put it on the top shelf\" (owner turn: dashboard D50); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "non-dashboard-cite-text",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"Palace  p-1\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "palace p-1",
+   "quotes": [
+    "anything"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"Palace  p-1\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `palace p-1` is ledger ruling R1, superseded by R2 \"put it on the top shelf\" (owner turn: dashboard D50); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "chat-cite-raises",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "chat 2026-01-02T09:30Z",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]",
+   "damage": [],
+   "superseded": {
+    "error": "AttributeError: module 'pending_hook_dedupe' has no attribute 'owner_turns_path'"
+   },
+   "touches": null
+  },
+  {
+   "name": "chat-ledger-cite-raises",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"chat 2026-01-02T09:30Z\", \"quote\": \"move the blue widget\"}}]}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "Chat 2026-01-02T09:30Z",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"chat 2026-01-02T09:30Z\", \"quote\": \"move the blue widget\"}}]",
+   "damage": [],
+   "superseded": {
+    "error": "AttributeError: module 'pending_hook_dedupe' has no attribute 'owner_turns_path'"
+   },
+   "touches": null
+  },
+  {
+   "name": "unreadable-schedule",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]}"
+   },
+   "dirs": [
+    "sched"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/sched",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]",
+   "damage": [
+    {
+     "path": "{tmp}/sched",
+     "reason": "cannot be read ([Errno 21] Is a directory: '{tmp}/sched'), so its sessions' ledgers were not read",
+     "raw": null
+    }
+   ],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [
+     "'R1'"
+    ],
+    "located": true
+   },
+   "touches": [
+    false
+   ]
+  },
+  {
+   "name": "unreadable-schedule-unlocated",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}"
+   },
+   "dirs": [
+    "sched"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/sched",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[]",
+   "damage": [
+    {
+     "path": "{tmp}/sched",
+     "reason": "cannot be read ([Errno 21] Is a directory: '{tmp}/sched'), so its sessions' ledgers were not read",
+     "raw": null
+    }
+   ],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [],
+    "located": false
+   },
+   "touches": [
+    true
+   ]
+  },
+  {
+   "name": "corrupt-schedule",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]}",
+    "none/il-schedule.json": "{\"sessions\": ["
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]",
+   "damage": [
+    {
+     "path": "{tmp}/none/il-schedule.json",
+     "reason": "cannot be read (Expecting value: line 1 column 15 (char 14)), so its sessions' ledgers were not read",
+     "raw": null
+    }
+   ],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [
+     "'R1'"
+    ],
+    "located": true
+   },
+   "touches": [
+    false
+   ]
+  },
+  {
+   "name": "schedule-session-ledgers",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "none/il-schedule.json": "{\"sessions\": [{\"name\": \"pm-b\", \"project\": \"{tmp}/proj-b\", \"code\": \"B\"}]}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}]}",
+    "proj-b/.trusty-mpm/datg/pm-c/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}",
+    "proj-b/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": []}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]",
+   "damage": [],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"put it on the top shelf\" (owner turn: dashboard D50); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": []
+  },
+  {
+   "name": "corrupt-state-on-chain",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "none/il-schedule.json": "{\"sessions\": [{\"name\": \"pm-b\", \"project\": \"{tmp}/proj-b\", \"code\": \"B\"}]}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}]}",
+    "proj-b/.trusty-mpm/datg/state.json": "{\"items\": [{\"id\": \"R2\", \"kind"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}]",
+   "damage": [
+    {
+     "path": "{tmp}/proj-b/.trusty-mpm/datg/state.json",
+     "reason": "is corrupt (Unterminated string starting at: line 1 column 25 (char 24))",
+     "raw": "7b226974656d73223a205b7b226964223a20225232222c20226b696e64"
+    }
+   ],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by 'R2'; the chain breaks at 'R2', which no ledger holds; ask the owner for the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'"
+    ],
+    "located": true
+   },
+   "touches": [
+    true
+   ]
+  },
+  {
+   "name": "state-not-object",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "[1, 2]"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[]",
+   "damage": [
+    {
+     "path": "{tmp}/arch/.trusty-mpm/datg/state.json",
+     "reason": "is corrupt ('list' object has no attribute 'get')",
+     "raw": "5b312c20325d"
+    }
+   ],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [],
+    "located": false
+   },
+   "touches": [
+    false
+   ]
+  },
+  {
+   "name": "state-items-not-list",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"items\": {\"id\": \"R1\"}}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[]",
+   "damage": [
+    {
+     "path": "{tmp}/arch/.trusty-mpm/datg/state.json",
+     "reason": "is corrupt (no items list)",
+     "raw": "7b226974656d73223a207b226964223a20225231227d7d"
+    }
+   ],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [],
+    "located": false
+   },
+   "touches": [
+    false
+   ]
+  },
+  {
+   "name": "state-is-a-directory",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}"
+   },
+   "dirs": [
+    "arch/.trusty-mpm/datg/state.json"
+   ],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[]",
+   "damage": [
+    {
+     "path": "{tmp}/arch/.trusty-mpm/datg/state.json",
+     "reason": "cannot be read ([Errno 21] Is a directory: '{tmp}/arch/.trusty-mpm/datg/state.json')",
+     "raw": null
+    }
+   ],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [],
+    "located": false
+   },
+   "touches": [
+    true
+   ]
+  },
+  {
+   "name": "archive-lines",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "arch/.trusty-mpm/datg/state.json": "{\"v\": 1, \"items\": [{\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}",
+    "arch/.trusty-mpm/datg/archive.jsonl": "{\"item\": {\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}}\n\n{bad\r\n5\n{\"item\": \"text\"}\r{\"note\": \"dashboard S1a:D42 moved\"\n{\"item\": {\"id\": \"R7\"}, \"x\": \"dashboard D420\"\n"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}, {\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}]",
+   "damage": [
+    {
+     "path": "{tmp}/arch/.trusty-mpm/datg/archive.jsonl:2",
+     "reason": "is a corrupt archive line",
+     "raw": ""
+    },
+    {
+     "path": "{tmp}/arch/.trusty-mpm/datg/archive.jsonl:3",
+     "reason": "is a corrupt archive line",
+     "raw": "7b626164"
+    },
+    {
+     "path": "{tmp}/arch/.trusty-mpm/datg/archive.jsonl:4",
+     "reason": "is a corrupt archive line",
+     "raw": "35"
+    },
+    {
+     "path": "{tmp}/arch/.trusty-mpm/datg/archive.jsonl:6",
+     "reason": "is a corrupt archive line",
+     "raw": "7b226e6f7465223a202264617368626f617264205331613a443432206d6f76656422"
+    },
+    {
+     "path": "{tmp}/arch/.trusty-mpm/datg/archive.jsonl:7",
+     "reason": "is a corrupt archive line",
+     "raw": "7b226974656d223a207b226964223a20225237227d2c202278223a202264617368626f617264204434323022"
+    }
+   ],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"put it on the top shelf\" (owner turn: dashboard D50); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": [
+    false,
+    false,
+    false,
+    true,
+    false
+   ]
+  },
+  {
+   "name": "archive-only-no-state",
+   "files": {
+    "arch/.trusty-mpm/datg/archive.jsonl": "{\"item\": {\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}}\nnope\n",
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store",
+    "IL_SCHEDULE": "{tmp}/none/il-schedule.json",
+    "ARCHITECT_IL": "{tmp}/arch"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}}]",
+   "damage": [
+    {
+     "path": "{tmp}/arch/.trusty-mpm/datg/archive.jsonl:2",
+     "reason": "is a corrupt archive line",
+     "raw": "6e6f7065"
+    }
+   ],
+   "superseded": {
+    "refuse": false,
+    "message": null,
+    "chain": [
+     "'R1'"
+    ],
+    "located": true
+   },
+   "touches": [
+    false
+   ]
+  },
+  {
+   "name": "default-paths",
+   "files": {
+    "store/items/D42.json": "{\"answer\": \"please move the blue widget to the second shelf before noon\", \"cancel_note\": \"paint the frame green today\"}",
+    "checkout/local/il/.trusty-mpm/datg/state.json": "{\"items\": [{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]}",
+    "checkout/local/il-schedule.json": "not json"
+   },
+   "dirs": [],
+   "env": {
+    "DASHBOARD_ROOT": "{tmp}/store"
+   },
+   "cite": "dashboard D42",
+   "quotes": [
+    "move the blue widget"
+   ],
+   "now_us": 1780000000000000,
+   "items": "[{\"id\": \"R1\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D42\", \"quote\": \"move the blue widget\"}, \"superseded_by\": \"R2\"}, {\"id\": \"R2\", \"kind\": \"D\", \"source\": {\"cite\": \"dashboard D50\", \"quote\": \"put it on the top shelf\"}}]",
+   "damage": [
+    {
+     "path": "{tmp}/checkout/local/il-schedule.json",
+     "reason": "cannot be read (Expecting value: line 1 column 1 (char 0)), so its sessions' ledgers were not read",
+     "raw": null
+    }
+   ],
+   "superseded": {
+    "refuse": true,
+    "message": "the owner turn `dashboard D42` is ledger ruling R1, superseded by R2 \"put it on the top shelf\" (owner turn: dashboard D50); cite the current ruling",
+    "chain": [
+     "'R1'",
+     "'R2'",
+     "None"
+    ],
+    "located": true
+   },
+   "touches": [
+    false
+   ]
+  }
+ ]
+}

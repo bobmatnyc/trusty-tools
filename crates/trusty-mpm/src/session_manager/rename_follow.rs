@@ -70,13 +70,31 @@ pub(crate) fn live_name_by_pane(
 ) -> Option<String> {
     let pane_id = record.pane_id.as_deref()?;
     let server = record.tmux_server.as_deref()?;
-    if live.contains(&record.tmux_name) {
+    moved_session_name(pane_id, server, &record.tmux_name, live, tmux)
+}
+
+/// The live session name holding pane `pane_id` on server instance `server`,
+/// when it is not `recorded` (#9238); shared with the legacy follow (#11090).
+///
+/// What: `None` when `recorded` is in `live`, when the identity cannot be
+/// read, names another server or pane, or names a session outside `live` or
+/// equal to `recorded`.
+/// Test: `a_dead_pane_is_never_followed_and_stays_stopped`,
+/// `a_pane_on_a_restarted_server_is_never_followed_11090`.
+pub(crate) fn moved_session_name(
+    pane_id: &str,
+    server: &str,
+    recorded: &str,
+    live: &HashSet<String>,
+    tmux: &dyn ManagedTmuxDriver,
+) -> Option<String> {
+    if live.contains(recorded) {
         return None;
     }
     let identity = tmux.pane_identity(pane_id).ok()?;
     let moved = identity.server == server
         && identity.pane_id == pane_id
-        && identity.session_name != record.tmux_name
+        && identity.session_name != recorded
         && live.contains(&identity.session_name);
     moved.then_some(identity.session_name)
 }
@@ -227,7 +245,7 @@ impl SessionManager {
     /// # Errors
     ///
     /// As [`Self::name_drifts`].
-    async fn name_drifts_skipping(
+    pub(super) async fn name_drifts_skipping(
         &self,
     ) -> Result<(Vec<NameDrift>, HashSet<PathBuf>), ManagedError> {
         let live: HashSet<String> = self.tmux.list_sessions()?.into_iter().collect();

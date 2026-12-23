@@ -98,6 +98,7 @@ async fn stamp_handle_produces_valid_rfc3339_date() {
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: true,
         respect_gitignore: true,
@@ -301,6 +302,7 @@ async fn reconcile_stamps_head_sha_after_delta() {
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: true,
         respect_gitignore: true,
@@ -417,6 +419,7 @@ async fn reconcile_up_to_date_index_is_noop() {
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: true,
         respect_gitignore: true,
@@ -499,6 +502,7 @@ async fn reconcile_stale_index_stamps_new_sha() {
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: true,
         respect_gitignore: true,
@@ -646,6 +650,7 @@ async fn apply_delta_total_failure_does_not_stamp() {
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: true,
         respect_gitignore: true,
@@ -878,6 +883,7 @@ async fn mtime_reconcile_skips_never_indexed_non_git_index() {
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: true,
         respect_gitignore: true,
@@ -960,6 +966,7 @@ async fn reconcile_in_progress_clears_after_tasks_complete() {
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: true,
         respect_gitignore: true,
@@ -1054,6 +1061,7 @@ async fn reconcile_summary_counts_up_to_date() {
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: true,
         respect_gitignore: true,
@@ -1132,6 +1140,7 @@ fn stuck_unwalked_handle(
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: true,
         respect_gitignore: true,
@@ -1496,5 +1505,44 @@ async fn genuinely_non_git_root_still_takes_the_mtime_path() {
     assert_eq!(
         s.fell_back_to_full, 0,
         "no full reindex for a plain directory"
+    );
+}
+
+/// #13035: a Windows-1252 Delphi source added while the daemon was down is
+/// indexed by the boot-reconcile delta, not skipped as unreadable while the
+/// SHA is stamped. A non-UTF-8 `.rs` is still skipped, as before.
+/// Fails with `apply_delta` reading through `read_to_string`.
+#[tokio::test]
+#[serial_test::parallel]
+async fn boot_reconcile_delta_indexes_a_windows_1252_pascal_source() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonical root");
+    std::fs::create_dir_all(root.join("src")).expect("mkdir");
+    std::fs::write(
+        root.join("src/PROJECT.PAS"),
+        b"unit Project;\n// caf\xE9 \x80\nprocedure Connect;\n",
+    )
+    .expect("write pas");
+    std::fs::write(root.join("src/other.rs"), b"// caf\xE9\n").expect("write rs");
+    let indexer = Arc::new(RwLock::new(crate::core::CodeIndexer::new(
+        "pas-13035",
+        &root,
+    )));
+    let handle = Arc::new(crate::core::registry::IndexHandle::bare(
+        crate::core::registry::IndexId::new("pas-13035"),
+        Arc::clone(&indexer),
+        root.clone(),
+    ));
+
+    let delta = vec!["src/PROJECT.PAS".to_string(), "src/other.rs".to_string()];
+    assert!(apply_delta(&handle, "pas-13035", &delta, "sha-13035").await);
+    let idx = indexer.read().await;
+    assert!(
+        !idx.chunk_ids_for_file("src/PROJECT.PAS").await.is_empty(),
+        "the Windows-1252 .PAS must be indexed"
+    );
+    assert!(
+        idx.chunk_ids_for_file("src/other.rs").await.is_empty(),
+        "a non-UTF-8 .rs is still skipped"
     );
 }

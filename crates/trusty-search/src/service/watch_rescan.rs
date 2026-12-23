@@ -54,7 +54,6 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::RwLock;
 
-use crate::core::chunker::chunk_ast;
 use crate::core::registry::IndexId;
 use crate::core::CodeIndexer;
 use crate::service::indexed_files::IndexedFiles;
@@ -201,15 +200,19 @@ pub enum RescanError {
 /// aborts the pass with [`RescanError`], and a refused per-file removal is
 /// counted in [`RescanStats::files_failed`] (#9230).
 ///
-/// The batch path is deliberately not gated on `refuse_incremental_write`: a
+/// #13721: this function is not gated on `refuse_incremental_write`. A
 /// write-quarantined index holds no `CorpusStore`, so a bulk commit writes
-/// nothing durable at all. That is the same reasoning `CodeIndexer::index_file`
-/// documents for leaving `index_files_batch*` ungated.
+/// nothing durable, but it still fills the in-memory chunk map, which search,
+/// status and `chunk_count` then report. The watcher's rescan arm therefore
+/// calls `reconcile_registered`, which refuses a quarantined index before
+/// the walk.
 ///
 /// Test: `rescan_reconcile_indexes_files_written_during_the_gap`,
 /// `rescan_reconcile_drops_files_deleted_during_the_gap`,
 /// `rescan_reconcile_skips_files_whose_content_did_not_change`,
-/// `rescan_reconcile_keys_files_under_a_symlinked_root_alias`.
+/// `rescan_reconcile_keys_files_under_a_symlinked_root_alias`;
+/// #12315 by `a_rescan_records_the_committed_window_ids` and
+/// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`.
 pub async fn reconcile_after_rescan(
     index_id: &IndexId,
     canonical_root: &Path,
@@ -240,8 +243,14 @@ pub async fn reconcile_after_rescan(
 /// What: `registry` absent means this loop was started without one, which is
 /// the pre-#7379 unfiltered behaviour and still reconciles the full root.
 /// `registry` present but holding no handle is the failure above.
+/// #13721: a write-quarantined index is refused first, before the registry
+/// lookup and the walk. The refusal is counted by `refuse_incremental_write`
+/// as op `rescan-reconcile`, nothing is read, written or swept, and the pass
+/// returns `Ok` with zero stats, so [`rescan_follow_up`] answers `InSync` and
+/// no retry is armed. A retry would only be refused again.
 /// Test: `rescan_without_a_registered_handle_schedules_a_retry`,
-/// `a_rescan_from_a_watch_with_a_stale_root_table_keeps_the_new_roots_keys`.
+/// `a_rescan_from_a_watch_with_a_stale_root_table_keeps_the_new_roots_keys`,
+/// `a_rescan_of_a_quarantined_index_writes_nothing_and_arms_no_retry`.
 pub(crate) async fn reconcile_registered(
     index_id: &IndexId,
     // #7434: every root of the index, primary first.
@@ -250,6 +259,18 @@ pub(crate) async fn reconcile_registered(
     indexed_files: &IndexedFiles,
     registry: Option<&crate::core::registry::IndexRegistry>,
 ) -> Result<RescanStats, RescanError> {
+    // #13721: the batch path below fills the in-memory chunk map even with no
+    // corpus wired, so a quarantined index must not reach it.
+    let target = roots
+        .first()
+        .map_or_else(String::new, |r| r.canonical().display().to_string());
+    let refused = indexer
+        .read()
+        .await
+        .refuse_incremental_write("rescan-reconcile", &target);
+    if refused {
+        return Ok(RescanStats::default());
+    }
     let policy = match registry {
         Some(registry) => match registry.get(index_id) {
             Some(handle) => Some(handle),
@@ -327,7 +348,7 @@ pub(crate) async fn reconcile_with_policy(
 
     for batch in walked.chunks(RECONCILE_BATCH) {
         let mut payload: Vec<(String, String)> = Vec::with_capacity(batch.len());
-        let mut recorded: Vec<(PathBuf, Vec<String>)> = Vec::with_capacity(batch.len());
+        let mut recorded: Vec<(PathBuf, String)> = Vec::with_capacity(batch.len());
         let mut fingerprints: Vec<(PathBuf, String)> = Vec::with_capacity(batch.len());
 
         for abs in batch {
@@ -385,10 +406,20 @@ pub(crate) async fn reconcile_with_policy(
                 live.insert(key);
                 continue;
             }
-            let (chunks, _entities) = chunk_ast(&rel, &content);
-            let ids: Vec<String> = chunks.iter().map(|c| c.id.clone()).collect();
             live.insert(key.clone());
-            recorded.push((key.clone(), ids));
+            // #12315: the batch removes this file's old rows before it commits;
+            // forget the hash first, as `index_file` does (#10738), so a failed
+            // commit cannot leave a hash over rows that are gone.
+            let forgot = {
+                let idx = indexer.read().await;
+                crate::service::reindex::hash::forget_file_hash(index_id, &idx, &rel).await
+            };
+            if let Err(err) = forgot {
+                stats.files_failed += 1;
+                tracing::warn!(index_id = %index_id, file = %rel, %err, "rescan reconcile: could not forget the file's hash; not re-indexed (#12315)");
+                continue;
+            }
+            recorded.push((key.clone(), rel.clone()));
             fingerprints.push((key, fingerprint));
             payload.push((rel, content));
         }
@@ -397,20 +428,28 @@ pub(crate) async fn reconcile_with_policy(
             continue;
         }
 
-        let added = {
+        let index_err = |source| RescanError::Index {
+            index_id: index_id.to_string(),
+            files: payload.len(),
+            source,
+        };
+        let (added, committed) = {
             let idx = indexer.read().await;
-            idx.index_files_batch_no_rebuild(&payload)
+            let added = idx
+                .index_files_batch_no_rebuild(&payload)
                 .await
-                .map_err(|source| RescanError::Index {
-                    index_id: index_id.to_string(),
-                    files: payload.len(),
-                    source,
-                })?
+                .map_err(index_err)?;
+            // #12315: the ids the batch committed (windows), not the parse.
+            let mut committed = Vec::with_capacity(recorded.len());
+            for (key, rel) in recorded {
+                committed.push((key, idx.file_chunk_ids(&rel).await.map_err(index_err)?));
+            }
+            (added, committed)
         };
 
         stats.files_reindexed += payload.len();
         stats.chunks_indexed += added;
-        for (key, ids) in recorded {
+        for (key, ids) in committed {
             indexed_files.record(key, ids).await;
         }
         // #6570: recorded only after the batch committed, so a failed batch

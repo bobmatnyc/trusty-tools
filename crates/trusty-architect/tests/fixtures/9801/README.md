@@ -123,6 +123,12 @@ Each one is a named ruling in `rulings.jsonl`;
 - Not a ruling (#12030 P3c4, compared after normalising): the port's tmux
   argv carries a leading `-u` (#11543) and `--` after `send-keys -l`; the
   golden comparison drops both.
+- Not a ruling (#12301): `send_guarded` re-reads the box (`-p -e`) and the
+  screen (`-p -J -S -200`) just before the first key, as `rc_send_cmd` does
+  since a later prototype change, after this freeze. `probe_matches_python_goldens` drops
+  that capture pair before the first `send-keys` (`without_reread`). The
+  re-read is compared against the Python at 3422ecff in
+  `tests/fixtures/send_guarded_reread_12301`.
 - Divergence pending the prototype fix (#12195): the port reads only the
   capture lines below the capture taken before the send, so a `/usage`
   screen already in scrollback is never recorded again. The script at the

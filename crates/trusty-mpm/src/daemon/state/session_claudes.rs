@@ -52,7 +52,7 @@
 //!
 //! Test: `session_claudes_tests.rs`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -103,6 +103,9 @@ pub struct SessionClaudes {
     events: Mutex<HashMap<SessionId, Instant>>,
     /// #9010: the latest `claude` that announced an id already settled.
     announcers: Mutex<HashMap<SessionId, ClaudeProcess>>,
+    /// #9879: ids of `tm prompt` runs whose headless `SessionEnd` arrived,
+    /// oldest first, at most [`MAX_KEPT_HEADLESS_RUNS`].
+    finished_headless: Mutex<VecDeque<SessionId>>,
 }
 
 /// Where and when the daemon relaunched a session's `claude` (#8983).
@@ -128,6 +131,10 @@ pub struct ResumeGrant {
 /// reap intervals. A grant that a failed launch, rebind or HTTP announce
 /// never consumed must not keep a dead session for the daemon's life.
 pub(crate) const RESUME_HOLD_SECS: u64 = 5 * crate::daemon::REAP_INTERVAL_SECS;
+
+/// How many finished `tm prompt` runs keep their Stopped record (#9879); an
+/// older run's record is reaped like any other session's.
+pub(crate) const MAX_KEPT_HEADLESS_RUNS: usize = 256;
 
 impl ResumeGrant {
     /// Whether this grant still holds its session off the reaper at `now`
@@ -164,6 +171,7 @@ impl SessionClaudes {
             resumes: Mutex::new(HashMap::new()),
             events: Mutex::new(HashMap::new()),
             announcers: Mutex::new(HashMap::new()),
+            finished_headless: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -457,6 +465,33 @@ impl SessionClaudes {
     pub(crate) fn forget_events_before(&self, quiet: Duration) {
         self.events.lock().retain(|_, at| at.elapsed() < quiet);
     }
+
+    /// Note that `session`, a `tm prompt` run, sent its headless `SessionEnd`
+    /// (#9879).
+    ///
+    /// What: appends the mark; past [`MAX_KEPT_HEADLESS_RUNS`] the oldest mark
+    /// is dropped, so the reaper treats that run like any other session.
+    /// Test: `the_oldest_kept_headless_run_is_reaped_past_the_bound_9879`.
+    pub(crate) fn note_finished_headless(&self, session: SessionId) {
+        let mut marks = self.finished_headless.lock();
+        if !marks.contains(&session) {
+            marks.push_back(session);
+        }
+        while marks.len() > MAX_KEPT_HEADLESS_RUNS {
+            marks.pop_front();
+        }
+    }
+
+    /// Whether `session` is a `tm prompt` run that sent its headless
+    /// `SessionEnd` and is still within the bound (#9879).
+    pub(crate) fn is_finished_headless(&self, session: SessionId) -> bool {
+        self.finished_headless.lock().contains(&session)
+    }
+
+    /// Forget the headless mark of a removed `session` (#9879).
+    pub(crate) fn forget_finished_headless(&self, session: SessionId) {
+        self.finished_headless.lock().retain(|id| *id != session);
+    }
 }
 
 impl DaemonState {
@@ -465,9 +500,14 @@ impl DaemonState {
     ///
     /// What: probes each `claude`; on proof it is gone, re-checks
     /// [`SessionClaudes::reap_hold`] just before removing the session and
-    /// staling its live delegations. Returns how many it removed.
+    /// staling its live delegations. Returns how many it removed. #9879: a
+    /// marked `tm prompt` run whose record reads Stopped keeps its record;
+    /// only its live delegations are staled.
     /// Test: `a_settled_session_whose_claude_exited_is_reaped_9010`,
-    /// `a_settled_session_with_a_recent_event_is_kept_9010`.
+    /// `a_settled_session_with_a_recent_event_is_kept_9010`,
+    /// `a_finished_headless_run_outlives_the_reaper_9879`,
+    /// `the_reaper_still_removes_an_ended_interactive_session_9879`,
+    /// `a_kept_headless_run_has_its_delegations_staled_9879`.
     pub(super) fn reap_settled_sessions(
         &self,
         bound: Vec<(SessionId, ClaudeProcess)>,
@@ -477,11 +517,18 @@ impl DaemonState {
         self.session_claudes.forget_events_before(quiet);
         let mut reaped = 0;
         for (id, claude) in bound {
+            // #9879 AC4: a finished headless run keeps its Stopped record.
             if !probe(claude).proves_gone(id) {
                 continue;
             }
             if let Some(why) = self.session_claudes.reap_hold(id, claude, quiet, &probe) {
                 tracing::info!(session = ?id, "kept a settled session: {why} (#9010)");
+                continue;
+            }
+            // #9879 AC4: a finished headless run keeps its Stopped record, but
+            // its agents are gone with it.
+            if self.is_finished_headless_record(id) {
+                self.stale_delegations_of_dead_session(id);
                 continue;
             }
             self.remove_session(id);
@@ -491,6 +538,15 @@ impl DaemonState {
             reaped += 1;
         }
         reaped
+    }
+
+    /// Whether `id` is a `tm prompt` run that ended and whose record still
+    /// reads Stopped (#9879); a record set live again is reaped as usual.
+    fn is_finished_headless_record(&self, id: SessionId) -> bool {
+        self.session_claudes.is_finished_headless(id)
+            && self
+                .session(id)
+                .is_some_and(|s| s.status == crate::core::session::SessionStatus::Stopped)
     }
 }
 

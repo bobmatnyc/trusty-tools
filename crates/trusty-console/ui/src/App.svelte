@@ -32,6 +32,8 @@
   import { fetchServices } from './servicesList.js';
   // #6909: the labels the tab bar used to carry, now the breadcrumb's.
   import { viewLabel } from './consoleNav.js';
+  // #13252: rows that open a separate console page (Trusty Assistants).
+  import { SERVICE_PAGE_MAP, servicePageUrl } from './assistantsNav.js';
   // #6908: the console's version and uptime, read from the one `/health` probe.
   import { fetchConsoleHealth } from './consoleVersion.js';
   // #9474: the Architect dashboard link, shown only while one is live here.
@@ -86,7 +88,11 @@
 
   // Derived set `ServicesList` asks whether a row is clickable. Kept in sync
   // automatically — no manual mirroring required.
-  const tabbedServices = new Set(Object.keys(SERVICE_TAB_MAP));
+  // #13252: a row that opens its own page is clickable too.
+  const tabbedServices = new Set([
+    ...Object.keys(SERVICE_TAB_MAP),
+    ...Object.keys(SERVICE_PAGE_MAP),
+  ]);
 
   // ── data fetch ───────────────────────────────────────────────────────────
 
@@ -167,6 +173,13 @@
 
   /** Open the view for the given service id (if one exists). */
   function handleViewDetails(serviceId) {
+    // #13252: a separate page is a full navigation, root-relative so it
+    // stays on whichever host (loopback or tailnet) served this page.
+    const pageUrl = servicePageUrl(serviceId);
+    if (pageUrl) {
+      window.location.assign(pageUrl);
+      return;
+    }
     const tabKey = SERVICE_TAB_MAP[serviceId];
     if (tabKey) view = tabKey;
   }

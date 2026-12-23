@@ -152,6 +152,11 @@ pub fn build_chat_lines(app: &ReplApp, terminal_width: usize) -> Vec<Line<'stati
         if idx > 0 {
             lines.push(Line::from(""));
         }
+        // #12453 (I2): a folded tool group renders from the turn view.
+        if let Some(group) = app.turns.group_at(idx) {
+            lines.extend(crate::widgets::turn_rows::group_lines(group));
+            continue;
+        }
         // #4596: a tool call renders as a card; its role only says whether
         // the card sits inside a delegation block.
         if let Some(card) = &entry.tool {

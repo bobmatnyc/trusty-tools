@@ -142,7 +142,7 @@ def attach(h, rest, q, digits):
 
 
 def _fleet_snapshot(sv):
-    """The /api/fleet body, from sv.fleet_cache (~4 s); /api/pane reads its managed set from the same build (#11180)."""
+    """The /api/fleet body, from sv.fleet_cache (~15 s); /api/pane reads its managed set from the same build (#11180)."""
     def build():
         live = dashboard_harness.read_json(os.path.join(sv.inbox, "dashboard-live.json"))
         return dashboard_harness.fleet_status([d["data"] for d in sv.store.list_docs("sessions")],
@@ -152,7 +152,7 @@ def _fleet_snapshot(sv):
 
 
 def fleet(h):
-    """GET /api/fleet: {sessions: {name: {status, alive, managed}}, count, inactive}; architect mode only, cached ~4 s."""
+    """GET /api/fleet: {sessions: {name: {status, alive, managed}}, count, inactive}; architect mode only, cached ~15 s."""
     if _architect_get(h):
         return None
     return h._send(200, _fleet_snapshot(h.server))

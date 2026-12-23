@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "argv": [
+    "-h"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "usage: architect-mcp.py [-h] {serve,reply,show,list,ack} ...\n\narchitect-mcp.py: a local stdio MCP server so an outside agent can talk to the\nArchitect.\n\npositional arguments:\n  {serve,reply,show,list,ack}\n    serve               run the MCP server on stdio\n    reply               Architect side: answer a message id\n    show                Architect side: print the full body of a message id\n    list                Architect side: list MCP messages (id ts sender kind\n                        text80)\n    ack                 Architect side: mark messages read with a note; sends\n                        no reply\n\noptions:\n  -h, --help            show this help message and exit\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

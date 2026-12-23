@@ -7,8 +7,9 @@
 //! the same order. Production draws from the OS.
 //! What: [`Entropy`] fills bytes; [`token_hex`], [`token_urlsafe`] and
 //! [`uuid4`] match Python's `secrets.token_hex`, `secrets.token_urlsafe` and
-//! `str(uuid.uuid4())` for the same bytes. [`Monotonic`] is `codes.clock`.
-//! Test: `captured_exchanges_replay_byte_identically` in `tests/parity_broker.rs`.
+//! `str(uuid.uuid4())` for the same bytes. [`OsEntropy`] fails closed. [`Monotonic`] is `codes.clock`.
+//! Test: `captured_exchanges_replay_byte_identically` in `tests/parity_broker.rs`,
+//! `os_entropy_failure_yields_error_and_no_token`.
 
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -22,22 +23,52 @@ pub trait Entropy: Send + Sync {
     fn bytes(&self, n: usize) -> Vec<u8>;
 }
 
-/// The operating system's CSPRNG (`getentropy`).
+/// The operating system's CSPRNG, read through `getrandom`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsEntropy;
 
+impl OsEntropy {
+    /// Why: these bytes become security tokens, so an entropy failure must
+    /// fail closed (#13675).
+    /// What: `n` bytes from `getrandom::fill`, or the error; never a partial,
+    /// zeroed or time-seeded buffer.
+    /// Test: `os_entropy_failure_yields_error_and_no_token`.
+    pub fn try_bytes(&self, n: usize) -> Result<Vec<u8>, getrandom::Error> {
+        let mut out = vec![0u8; n];
+        // #13675: getrandom, not libc::getentropy, which glibc 2.17 lacks.
+        fill(&mut out)?;
+        Ok(out)
+    }
+}
+
 impl Entropy for OsEntropy {
     fn bytes(&self, n: usize) -> Vec<u8> {
-        let mut out = vec![0u8; n];
-        for chunk in out.chunks_mut(256) {
-            // SAFETY: the pointer and length describe a live, writable buffer of
-            // at most 256 bytes, the getentropy limit.
-            let rc = unsafe { libc::getentropy(chunk.as_mut_ptr().cast(), chunk.len()) };
-            // getentropy only fails for a bad buffer or length, both excluded above.
-            assert_eq!(rc, 0, "getentropy failed");
+        // #13675: fail closed. `Entropy::bytes` is infallible, so an OS
+        // entropy error aborts the call and no token is ever built.
+        match self.try_bytes(n) {
+            Ok(b) => b,
+            Err(e) => panic!("OS entropy unavailable, refusing to mint a token: {e}"),
         }
-        out
     }
+}
+
+#[cfg(not(test))]
+fn fill(buf: &mut [u8]) -> Result<(), getrandom::Error> {
+    getrandom::fill(buf)
+}
+
+// Test-only seam: a thread can force the next fills to fail (#13675).
+#[cfg(test)]
+thread_local! {
+    static FORCE_FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn fill(buf: &mut [u8]) -> Result<(), getrandom::Error> {
+    if FORCE_FAIL.with(std::cell::Cell::get) {
+        return Err(getrandom::Error::UNSUPPORTED);
+    }
+    getrandom::fill(buf)
 }
 
 /// `secrets.token_hex(n)`.
@@ -103,5 +134,16 @@ mod tests {
         assert_eq!(token_urlsafe(&e, 18), "AAECAwQFBgcICQoLDA0ODxAR");
         assert_eq!(uuid4(&e), "00010203-0405-4607-8809-0a0b0c0d0e0f");
         assert_eq!(OsEntropy.bytes(300).len(), 300);
+    }
+
+    #[test]
+    fn os_entropy_failure_yields_error_and_no_token() {
+        FORCE_FAIL.with(|f| f.set(true));
+        let direct = OsEntropy.try_bytes(32);
+        let token = std::panic::catch_unwind(|| token_hex(&OsEntropy, 32));
+        FORCE_FAIL.with(|f| f.set(false));
+        assert!(direct.is_err(), "an entropy error must surface: {direct:?}");
+        assert!(token.is_err(), "no token may be minted without entropy");
+        assert_eq!(OsEntropy.try_bytes(32).map(|b| b.len()).ok(), Some(32));
     }
 }

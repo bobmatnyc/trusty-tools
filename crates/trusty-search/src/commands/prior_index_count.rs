@@ -2,20 +2,20 @@
 //!
 //! Why: extracted from `commands/start.rs` to keep that file under the
 //! 500-line cap allowlist budget. Persisting the prior count lets the daemon
-//! detect a macOS TCC FDA regression (caused by `cargo install` changing the
-//! binary cdhash) on the NEXT boot and emit an actionable re-grant hint.
+//! detect a large drop in loaded indexes on the NEXT boot and say so.
+//! #12587: the drop warning names Full Disk Access only when a skipped root is
+//! on an external volume; otherwise it names no permission cause.
 //! What: `prior_index_count_path` (file location), `save_prior_index_count`
 //! (write), `load_prior_index_count` (read, public),
-//! `record_warm_boot_result` (write WarmBootSummary + emit FDA warning).
+//! `record_warm_boot_result` (write WarmBootSummary + emit warnings).
 //! Test: write-then-read round-trip in `commands/start.rs` tests via the
 //! public `load_prior_index_count` function.
 
 /// Path to the file that persists the prior-boot loaded index count (issue #873).
 ///
-/// Why: `cargo install` changes the binary cdhash and silently revokes macOS TCC
-/// Full Disk Access, causing the daemon to load only a few indexes instead of
-/// the full set. Persisting the prior count lets the daemon detect this regression
-/// on the NEXT boot and emit an actionable FDA re-grant hint.
+/// Why: a boot that loads far fewer indexes than the last one is a silent
+/// regression (#873). Persisting the prior count lets the daemon detect the
+/// drop on the NEXT boot and warn.
 /// What: `<daemon_dir>/prior_index_count.txt` — a single ASCII decimal line.
 /// Test: `save_prior_index_count` / `load_prior_index_count` round-trip.
 pub(crate) fn prior_index_count_path() -> Option<std::path::PathBuf> {
@@ -27,8 +27,7 @@ pub(crate) fn prior_index_count_path() -> Option<std::path::PathBuf> {
 /// Write the loaded index count to disk for comparison on the next boot.
 ///
 /// Why (issue #873): the prior count is used by `restore_indexes` to detect
-/// when `cargo install` has revoked FDA and caused a large fraction of indexes
-/// to be skipped.
+/// when a large fraction of indexes was skipped.
 /// What: writes `count\n` to `prior_index_count.txt` in the daemon data dir.
 /// Best-effort: failures are logged at debug level and do not abort warm-boot.
 /// Test: `save_prior_index_count` / `load_prior_index_count` write-read roundtrip.
@@ -48,7 +47,7 @@ pub(crate) fn save_prior_index_count(count: usize) {
 /// Read the prior-boot loaded index count from disk (issue #873).
 ///
 /// Why: called at daemon startup to load the prior count before warm-boot
-/// so `restore_indexes` can detect a large drop (FDA regression).
+/// so `restore_indexes` can detect a large drop.
 /// What: reads `prior_index_count.txt`; returns `0` when absent or unparseable.
 /// Test: write then read roundtrip in the `tests` submodule of `commands/start.rs`.
 pub(crate) fn load_prior_index_count() -> usize {
@@ -61,25 +60,30 @@ pub(crate) fn load_prior_index_count() -> usize {
         .unwrap_or(0)
 }
 
-/// Write the WarmBootSummary onto `state`, emit a loud FDA re-grant warning
-/// when the loaded count dropped below 80% of the prior count, and persist
-/// the new count for the next boot (issues #873, #993).
+/// Write the WarmBootSummary onto `state`, warn when the loaded count dropped
+/// below 80% of the prior count, and persist the new count for the next boot
+/// (issues #873, #993).
 ///
 /// Why: factored out of `restore_indexes` in `commands/start.rs` to keep that
 /// file under the line-cap allowlist budget. Gathers the three counter-update
 /// concerns (summary write, FDA warning, count save) into one callable.
 /// What: writes `WarmBootSummary` to `state.warmboot_summary`, emits
-/// `tracing::error!` with FDA hint when `total < prior * 80%`, persists
+/// `tracing::error!` when `total < prior * 80%`, persists
 /// `total` via `save_prior_index_count`, and updates `state.prior_index_count`.
+/// #12587: reads the probe-skipped roots on an external volume from
+/// `state.cold_store` (parked before this runs) into
+/// `indexes_skipped_external`. Only a non-zero count names Full Disk Access, in
+/// its own error line; [`count_drop_cause`] picks the drop line's cause.
 /// `indexes_lazy` is stored in the summary and reflects the count at warm-boot
 /// completion; the health handler re-reads from `cold_store.len()` live so the
 /// value decreases as lazy loads occur.
 /// `total_skipped_unapproved` (#5926) counts entries the allowlist gate excluded
 /// before restore ever ran. It degrades the boot on its own AND redirects the
-/// 80%-of-prior message away from Full Disk Access, which is never the cause
-/// when it is non-zero.
+/// 80%-of-prior message to the allowlist.
 /// Test: covered indirectly by the warm-boot integration tests in `start.rs`;
-/// `warmboot_summary_unapproved_sets_degraded_flag` below.
+/// `warmboot_summary_unapproved_sets_degraded_flag`,
+/// `count_drop_without_an_external_skip_names_no_permission_cause`,
+/// `external_volume_skip_names_full_disk_access` below.
 pub(crate) fn record_warm_boot_result(
     state: &crate::service::SearchAppState,
     total: usize,
@@ -102,11 +106,15 @@ pub(crate) fn record_warm_boot_result(
     let degraded_by_count = prior_count > 0 && total < prior_count * 4 / 5;
     let warm_boot_degraded =
         degraded_by_tcc || degraded_by_timeout || degraded_by_unapproved || degraded_by_count;
+    // #12587: the probe-skipped roots were parked before this runs; only those
+    // on an external volume may be attributed to Full Disk Access.
+    let skipped_external = state.cold_store.probe_skipped_external_len();
 
     if let Ok(mut summary) = state.warmboot_summary.lock() {
         *summary = crate::service::server::WarmBootSummary {
             indexes_loaded: total,
             indexes_skipped_tcc: total_skipped_tcc,
+            indexes_skipped_external: skipped_external,
             indexes_skipped_timeout: total_skipped_timeout,
             indexes_skipped_unapproved: total_skipped_unapproved,
             warm_boot_degraded,
@@ -156,35 +164,32 @@ pub(crate) fn record_warm_boot_result(
             skipped_unapproved = total_skipped_unapproved,
             "warm-boot DEGRADED: {total_skipped_unapproved} registered index(es) were NOT \
              loaded because the #767 allowlist does not approve their root. This is a \
-             CONFIGURATION decision, not a permissions failure — Full Disk Access is \
-             irrelevant here. The indexes are still registered in indexes.toml and their \
+             CONFIGURATION decision. The indexes are still registered in indexes.toml and their \
              on-disk data is intact. Review the approved set with `trusty-search index list` \
              and re-approve what you want served with `trusty-search index add <path>`. \
              The per-index warn! lines above name each excluded root. (#5926)"
         );
     }
 
+    // #12587: Full Disk Access is named only for a skipped external root.
+    if skipped_external > 0 {
+        tracing::error!(
+            loaded = total,
+            skipped_external,
+            "warm-boot DEGRADED: {skipped_external} index root(s) on an external volume \
+             were skipped because the volume did not answer. {} (#12587)",
+            crate::service::warm_boot::fda::FDA_NOTICE
+        );
+    }
+
     if degraded_by_count {
-        // #5926: the FDA remedy is the right first guess ONLY when nothing else
-        // already explains the drop. Leading with it while
-        // `indexes_skipped_unapproved` was non-zero sent an operator to System
-        // Settings over an allowlist decision, and `skipped_tcc: 0` in the same
-        // line was the evidence against it.
-        let cause = if degraded_by_unapproved {
-            "The allowlist error above already accounts for indexes that were excluded; \
-             re-approve them rather than touching Full Disk Access."
-        } else {
-            "If you just ran `cargo install trusty-search`, macOS TCC likely revoked \
-             Full Disk Access because the new binary has a different cdhash. \
-             ACTION REQUIRED: re-grant Full Disk Access in \
-             System Settings → Privacy & Security → Full Disk Access → \
-             remove and re-add ~/.cargo/bin/trusty-search."
-        };
+        let cause = count_drop_cause(skipped_external, total_skipped_unapproved);
         tracing::error!(
             loaded = total,
             prior = prior_count,
             skipped_tcc = total_skipped_tcc,
             skipped_unapproved = total_skipped_unapproved,
+            skipped_external,
             "warm-boot DEGRADED: only {total}/{prior_count} indexes loaded (< 80% of prior). \
              {cause} \
              This is NOT data loss — all on-disk indexes are intact. (issue #873)"
@@ -196,6 +201,29 @@ pub(crate) fn record_warm_boot_result(
         state
             .prior_index_count
             .store(total, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The cause sentence of the 80%-of-prior count-drop warning.
+///
+/// Why (#5926, #12587): the drop line used to blame a revoked Full Disk Access
+/// grant whenever nothing else explained it, while `skipped_tcc: 0` in the same
+/// line was the evidence against it. Full Disk Access is a cause only for a
+/// root on an external volume.
+/// What: names the allowlist error when it excluded indexes; points at the
+/// external-volume line when a skipped root is external; otherwise names no
+/// cause and points at the per-index lines.
+/// Test: `count_drop_without_an_external_skip_names_no_permission_cause`,
+/// `external_volume_skip_names_full_disk_access`.
+fn count_drop_cause(skipped_external: usize, skipped_unapproved: usize) -> &'static str {
+    if skipped_unapproved > 0 {
+        "The allowlist error above already accounts for indexes that were excluded; \
+         re-approve them."
+    } else if skipped_external > 0 {
+        "The external-volume error above accounts for some or all of the drop."
+    } else {
+        "No skipped root is on an external volume. The per-index warn! lines above name \
+         the indexes that did not load."
     }
 }
 
@@ -322,5 +350,112 @@ mod tests {
             summary.warm_boot_degraded,
             "warm_boot_degraded must be true when loaded < 80% of prior count"
         );
+    }
+
+    /// A `Write` sink the fmt subscriber appends log lines to.
+    #[derive(Clone, Default)]
+    struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("capture lock").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Run `record_warm_boot_result` with this thread's ERROR lines captured.
+    fn logged_errors(
+        state: &SearchAppState,
+        total: usize,
+        tcc: usize,
+        unapproved: usize,
+    ) -> String {
+        let cap = Capture::default();
+        let writer = cap.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_max_level(tracing::Level::ERROR)
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            record_warm_boot_result(state, total, tcc, 0, 0, unapproved);
+        });
+        let bytes = cap.0.lock().expect("capture lock").clone();
+        String::from_utf8(bytes).expect("utf8")
+    }
+
+    /// Words that attribute a warm-boot drop to a permission cause.
+    const PERMISSION_CAUSES: [&str; 5] = ["Full Disk Access", "FDA", "TCC", "cdhash", "re-grant"];
+
+    /// Why (#12587 AC4): a count drop with no skipped root on an external
+    /// volume must name no permission cause. The pre-fix line blamed a revoked
+    /// Full Disk Access grant whenever the allowlist did not explain the drop,
+    /// and the allowlist line itself named Full Disk Access. `skipped_tcc` also
+    /// counts probe stalls on the boot volume, so a local stall is a case too.
+    /// What: prior = 10, loaded = 7, for three inputs — nothing skipped; the
+    /// allowlist excluded 2; one probe stall parked on a local root. Each must
+    /// log the drop and none of [`PERMISSION_CAUSES`].
+    /// Test: this test.
+    #[test]
+    #[serial_test::parallel]
+    fn count_drop_without_an_external_skip_names_no_permission_cause() {
+        for (label, tcc, unapproved, local_stall) in [
+            ("no skip", 0, 0, false),
+            ("allowlist exclusion", 0, 2, false),
+            ("local probe stall", 1, 0, true),
+        ] {
+            let state = make_state();
+            state
+                .prior_index_count
+                .store(10, std::sync::atomic::Ordering::Relaxed);
+            if local_stall {
+                state.cold_store.park_probe_skipped(vec![
+                    crate::service::persistence::PersistedIndex::new(
+                        "local-stall-12587",
+                        "/nonexistent-12587/local-project",
+                    ),
+                ]);
+            }
+            let logged = logged_errors(&state, 7, tcc, unapproved);
+            assert!(
+                logged.contains("< 80% of prior"),
+                "{label}: the drop must still be reported:\n{logged}"
+            );
+            for cause in PERMISSION_CAUSES {
+                assert!(
+                    !logged.contains(cause),
+                    "{label}: `{cause}` named with no external skip:\n{logged}"
+                );
+            }
+        }
+    }
+
+    /// Why (#12587 AC4): a skipped root on an external volume is the one case
+    /// where Full Disk Access may be the cause, and the warm boot must say so
+    /// even when the loaded count did not drop below 80% of the prior.
+    /// What: parks one probe-skipped entry under `/Volumes`, prior = 0; asserts
+    /// an ERROR line names Full Disk Access and the external-volume condition,
+    /// and carries no grant steps.
+    /// Test: this test.
+    #[test]
+    #[serial_test::parallel]
+    fn external_volume_skip_names_full_disk_access() {
+        let state = make_state();
+        state.cold_store.park_probe_skipped(vec![
+            crate::service::persistence::PersistedIndex::new(
+                "external-stall-12587",
+                "/Volumes/ExternalSSD-12587/project",
+            ),
+        ]);
+        let logged = logged_errors(&state, 5, 1, 0);
+        assert!(logged.contains("Full Disk Access"), "{logged}");
+        assert!(logged.contains("external or network volumes"), "{logged}");
+        for step in ["System Settings", "re-grant", "cdhash"] {
+            assert!(!logged.contains(step), "no `{step}` in:\n{logged}");
+        }
     }
 }

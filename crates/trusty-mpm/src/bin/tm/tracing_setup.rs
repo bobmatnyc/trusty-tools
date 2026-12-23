@@ -104,9 +104,34 @@ fn wants_cli_diagnostics(command: &Option<Command>) -> bool {
 /// `declined_overrides_are_reported_without_rust_log_set`,
 /// `a_clean_project_produces_no_override_diagnostics`.
 pub(crate) fn init_cli_diagnostics_if_wanted(command: &Option<Command>) {
-    if wants_cli_diagnostics(command) {
-        init_stderr_only("warn");
+    if let Some(default) = cli_diagnostics_default(command) {
+        init_stderr_only(default);
     }
+}
+
+/// The `tm launch` default filter: the session-launch palace step's warnings
+/// and nothing else (#11823).
+///
+/// Why: `tm launch` reports through `eprintln!` and registered no subscriber,
+/// so the palace step's warnings (a differing `TRUSTY_MEMORY_PALACE`, a
+/// malformed pin, an unreachable trusty-memory) went nowhere, while
+/// `tm sessions start` printed them. A plain `warn` default would also show
+/// every other launch-path warning; these two targets are the palace step.
+const LAUNCH_PALACE_FILTER: &str = "off,\
+     trusty_mpm::core::session_launch::palace_create=warn,\
+     trusty_mpm::core::session_launch::palace_alias=warn";
+
+/// The default filter for `command`'s CLI subscriber, or `None` for no subscriber.
+///
+/// What: `warn` for [`wants_cli_diagnostics`]; [`LAUNCH_PALACE_FILTER`] for
+/// `tm launch` (with or without `--detach`). `RUST_LOG` still overrides it.
+/// Test: `launch_shows_the_palace_warnings_and_nothing_else_11823`.
+fn cli_diagnostics_default(command: &Option<Command>) -> Option<&'static str> {
+    if wants_cli_diagnostics(command) {
+        return Some("warn");
+    }
+    // #11823: `tm launch` gets the palace step's warnings only, not a full log.
+    matches!(command, Some(Command::Launch { .. })).then_some(LAUNCH_PALACE_FILTER)
 }
 
 /// Install a stderr-only `fmt` subscriber, honouring `RUST_LOG` over `default`.
@@ -583,6 +608,55 @@ mod tests {
         .filter(|(_, out)| out.contains("info-key-8948"))
         .collect();
         assert!(leaked.is_empty(), "credential line leaked: {leaked:#?}");
+    }
+
+    /// REGRESSION (#11823): `tm launch` and `tm launch --detach` show the
+    /// palace step's warnings on stderr, and no other launch-path event. RED
+    /// before the fix: `tm launch` got no subscriber (`None`).
+    #[test]
+    fn launch_shows_the_palace_warnings_and_nothing_else_11823() {
+        use tracing_subscriber::Layer as _;
+        use tracing_subscriber::layer::SubscriberExt as _;
+        for argv in [
+            vec!["tm", "launch"],
+            vec!["tm", "launch", "--detach", "/tmp/project"],
+        ] {
+            let default = cli_diagnostics_default(&command_for(&argv))
+                .unwrap_or_else(|| panic!("{argv:?} must get a stderr subscriber (#11823)"));
+            let capture = Capture::default();
+            let layer = tracing_subscriber::fmt::layer()
+                .with_writer(capture.clone())
+                .with_ansi(false)
+                .with_target(false)
+                .with_filter(filter_from_directives(None, default));
+            let subscriber = tracing_subscriber::registry().with(layer);
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::warn!(
+                    target: "trusty_mpm::core::session_launch::palace_create",
+                    "project palace not created: parse palace pin p: bad-11823"
+                );
+                tracing::warn!(
+                    target: "trusty_mpm::core::session_launch::palace_alias",
+                    "alias-warn-11823"
+                );
+                tracing::info!(
+                    target: "trusty_mpm::core::session_launch::palace_create",
+                    "created-info-11823"
+                );
+                tracing::warn!(target: "trusty_mpm::core::session_launch", "other-warn-11823");
+                tracing::info!(target: "trusty_mpm::daemon", "other-info-11823");
+            });
+            let out = String::from_utf8(capture.0.lock().expect("capture lock").clone())
+                .expect("utf8 log output");
+            assert!(
+                out.contains("project palace not created: parse palace pin p: bad-11823"),
+                "{argv:?}: palace warning missing: {out}"
+            );
+            assert!(out.contains("alias-warn-11823"), "{argv:?}: {out}");
+            for noise in ["created-info-11823", "other-warn-11823", "other-info-11823"] {
+                assert!(!out.contains(noise), "{argv:?}: {noise} leaked: {out}");
+            }
+        }
     }
 
     /// The invariant behind the matrix, stated on its own: no combination of

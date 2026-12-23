@@ -56,13 +56,15 @@ fn run_doctor_with_shim(extra: &[&str]) -> (String, String, PathBuf, tempfile::T
         .current_dir(cwd.path())
         .output()
         .expect("failed to spawn `tm doctor`");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    // #12475: a FAIL row exits 1; the run must still exit on its verdict.
     assert!(
-        output.status.success(),
-        "`tm doctor` exited non-zero.\nstderr:\n{}",
+        crate::tm_doctor_standalone::report_completed(&output.status, &stdout),
+        "`tm doctor` did not exit on its verdict.\nstderr:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
     (
-        String::from_utf8_lossy(&output.stdout).into_owned(),
+        stdout,
         String::from_utf8_lossy(&output.stderr).into_owned(),
         marker,
         home,

@@ -186,8 +186,8 @@ fn stop_reason(view: &PrView, required: &[String]) -> Option<String> {
     None
 }
 
-/// Is `name` a hold label?
-fn is_hold_label(name: &str) -> bool {
+/// Is `name` a hold label? #12404: the rollup gate reads the same set.
+pub(crate) fn is_hold_label(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     HOLD_LABELS.iter().any(|h| {
         lower == *h || lower.starts_with(&format!("{h}/")) || lower.starts_with(&format!("{h}:"))

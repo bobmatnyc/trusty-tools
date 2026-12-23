@@ -190,10 +190,19 @@ impl CorpusOpenFailure {
 ///
 /// Why: keeps the marker's construction next to its classification so the two
 /// cannot drift.
-/// What: thin constructor.
+/// What: thin constructor. #12884: `repair_pending` picks the message that
+/// names a repair the open was about to start.
 /// Test: `classify_timeout_marker_is_transient`.
-pub(crate) fn timeout_marker(path: String, timeout: Duration) -> CorpusOpenTimeout {
-    CorpusOpenTimeout { path, timeout }
+pub(crate) fn timeout_marker(
+    path: String,
+    timeout: Duration,
+    repair_pending: bool,
+) -> CorpusOpenTimeout {
+    CorpusOpenTimeout {
+        path,
+        timeout,
+        repair_pending,
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +221,7 @@ mod tests {
         let err = anyhow::Error::new(timeout_marker(
             "/tmp/index.redb".to_string(),
             Duration::from_secs(30),
+            false,
         ))
         .context("warm-boot: opening corpus");
         let kind = CorpusOpenFailure::classify(&err);

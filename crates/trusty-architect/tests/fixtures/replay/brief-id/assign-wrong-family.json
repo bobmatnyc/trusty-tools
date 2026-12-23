@@ -1,0 +1,24 @@
+{
+  "version": 3,
+  "argv": [
+    "assign",
+    "local/briefs/b.md",
+    "--request"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/briefs/b.md": "<!-- brief-id: MB000g -->\n# MB000g: B\n",
+    "local/briefs/registry.jsonl": "{\"id\": \"MB000g\", \"path\": \"local/briefs/b.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n"
+  },
+  "reads": [
+    "local/briefs/b.md"
+  ],
+  "stdout": "",
+  "stderr": "local/briefs/b.md is already marked MB000g, not a request id\n",
+  "exit": 1,
+  "writes": {},
+  "clock": 1795784400
+}

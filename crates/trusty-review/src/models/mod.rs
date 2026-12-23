@@ -878,8 +878,27 @@ pub struct ReviewResult {
     pub input_tokens: u32,
     /// Output token count for the reviewer call.
     pub output_tokens: u32,
+    /// #13849: prompt-cache read tokens, summed like `input_tokens`. Omitted
+    /// from the JSON when 0 so results with no cache use serialise as before.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub cache_read_input_tokens: u32,
+    /// #13849: prompt-cache write tokens, summed like `input_tokens`. Omitted
+    /// from the JSON when 0.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub cache_write_input_tokens: u32,
     /// Estimated USD cost for the reviewer call.
-    pub cost_estimate_usd: f64,
+    ///
+    /// Why: #13849 — an unknown model used to report `0.0`, a cost that read as
+    /// measured. What: `None` (JSON `null`) when any call in the review is
+    /// unpriced; `Some(0.0)` when no model call was made. Set it through
+    /// [`ReviewResult::set_cost_estimate`] so `cost_unpriced` agrees.
+    /// Test: `unknown_bedrock_model_reports_null_cost_through_review_result`,
+    /// `empty_dry_run_still_reports_zero_cost_and_priced`.
+    pub cost_estimate_usd: Option<f64>,
+    /// #13849: `true` when `cost_estimate_usd` is `None` because a call could
+    /// not be priced. Omitted from the JSON when `false`, like the other flags.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cost_unpriced: bool,
     /// Wall-clock latency of the reviewer call in milliseconds.
     pub latency_ms: u64,
 
@@ -995,7 +1014,11 @@ impl ReviewResult {
             model: String::new(),
             input_tokens: 0,
             output_tokens: 0,
-            cost_estimate_usd: 0.0,
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
+            // #13849: no model call made yet, so the cost is a measured zero.
+            cost_estimate_usd: Some(0.0),
+            cost_unpriced: false,
             latency_ms: 0,
             status: ReviewStatus::Completed,
             infra_unavailable: false,
@@ -1011,15 +1034,27 @@ impl ReviewResult {
     /// Copy telemetry fields from an `LlmResponse` onto this result.
     ///
     /// Why: the pipeline applies response fields after a successful LLM call.
-    /// What: copies model, tokens, cost, latency, and the raw review body text.
-    /// Test: covered transitively by pipeline tests.
+    /// What: copies model, tokens (cache tokens included), cost, latency, and
+    /// the raw review body text.
+    /// Test: `unknown_bedrock_model_reports_null_cost_through_review_result`.
     pub fn apply_llm_response(&mut self, resp: &crate::llm::LlmResponse) {
         self.model = resp.model.clone();
         self.input_tokens = resp.input_tokens;
         self.output_tokens = resp.output_tokens;
-        self.cost_estimate_usd = resp.cost_usd;
+        self.cache_read_input_tokens = resp.cache_read_input_tokens;
+        self.cache_write_input_tokens = resp.cache_write_input_tokens;
+        self.set_cost_estimate(resp.cost_usd);
         self.latency_ms = resp.latency_ms;
         self.review_body = resp.text.clone();
+    }
+
+    /// Set the cost estimate and keep `cost_unpriced` in step with it (#13849).
+    ///
+    /// What: `cost_estimate_usd = cost`; `cost_unpriced = cost.is_none()`.
+    /// Test: `aggregate_with_one_unpriced_call_is_unpriced`.
+    pub fn set_cost_estimate(&mut self, cost: Option<f64>) {
+        self.cost_estimate_usd = cost;
+        self.cost_unpriced = cost.is_none();
     }
 }
 
@@ -1031,6 +1066,11 @@ impl ReviewResult {
 /// Test: covered transitively by `review_result_serde_roundtrip`.
 fn is_zero_usize(n: &usize) -> bool {
     *n == 0
+}
+
+/// Serde skip-predicate: true when a `u32` is zero (#13849).
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Serde skip-predicate: true when a `bool` is `false` (#1877).

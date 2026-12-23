@@ -34,10 +34,14 @@
 //! emits a hashed requirements file, which `uv pip sync` installs — so one
 //! committed lock bootstraps reproducibly on either host.
 //!
+//! #12923: every ready return first makes `project/` equal the sources
+//! embedded in this binary (`project_sync`), since the lock-keyed `.ready`
+//! says nothing about them.
+//!
 //! Test: `bootstrap_tests.rs` covers hash stability, layout derivation, both
-//! `.ready` fast paths (cheap and full recheck), and disk/space/uv-missing
-//! error surfaces (no real torch/venv). The full venv build is an `#[ignore]`
-//! e2e test.
+//! `.ready` fast paths (cheap and full recheck), the source refresh, and
+//! disk/space/uv-missing error surfaces (no real torch/venv). The full venv
+//! build is an `#[ignore]` e2e test.
 
 use std::fs;
 use std::io::Write as _;
@@ -51,6 +55,8 @@ use include_dir::{include_dir, Dir};
 use sha2::{Digest, Sha256};
 
 use crate::spawn_retry::run_bounded_python_check;
+// #12923: the embedded sources are synced on every ready return.
+use project_sync::{ensure_project_current, materialize_project, replace_project_locked};
 // #9971: typed build failures, so the caller retries a network failure only.
 use crate::venv_error::{
     human_bytes, smoke_exit_with, step_exit, VenvBuildError, REQUIRED_FREE_BYTES,
@@ -236,6 +242,9 @@ const LIVENESS_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Ensure a ready venv exists and return its layout — the PER-RESPAWN path.
 ///
+/// Ready also means `project/` equals this binary's embedded sources; a
+/// refresh that fails is an error (#12923).
+///
 /// Called by the `trusty-embedderd-py` launcher binary on EVERY spawn
 /// (initial lazy spawn, crash-restart, post-idle-shutdown re-spawn) — a
 /// short-lived process that `exec`s into python immediately after this
@@ -316,6 +325,8 @@ fn ensure_venv_verified(verify: &dyn Fn(&VenvLayout) -> RecheckOutcome) -> Resul
         match verify(&layout) {
             RecheckOutcome::Passed => {
                 tracing::debug!(venv = %layout.venv_dir.display(), "py-embedder venv already ready");
+                // #12923: `.ready` keys the venv only; sync the sources too.
+                ensure_project_current(&layout)?;
                 return Ok(layout);
             }
             // #4125: a recheck that ran out of time is not evidence the venv is
@@ -327,6 +338,8 @@ fn ensure_venv_verified(verify: &dyn Fn(&VenvLayout) -> RecheckOutcome) -> Resul
                      contention, not a failed import) — reusing the venv; a genuinely \
                      broken venv is still caught by the caller's readiness probe (#4125)"
                 );
+                // #12923: `.ready` keys the venv only; sync the sources too.
+                ensure_project_current(&layout)?;
                 return Ok(layout);
             }
             RecheckOutcome::Failed => tracing::warn!(
@@ -337,20 +350,10 @@ fn ensure_venv_verified(verify: &dyn Fn(&VenvLayout) -> RecheckOutcome) -> Resul
         }
     }
 
-    fs::create_dir_all(&layout.base)
-        .with_context(|| format!("create venv base dir {}", layout.base.display()))?;
-
-    // Acquire the cross-process bootstrap lock (flock). A concurrent builder
-    // in another process (or trusty-search instance) holds this while it works;
-    // we block until it releases, then re-check `.ready`.
-    let lock_file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(layout.lock_file())
-        .with_context(|| format!("open bootstrap lock {}", layout.lock_file().display()))?;
-    tracing::info!("py-embedder: acquiring bootstrap lock (flock)…");
-    FileExt::lock_exclusive(&lock_file).context("flock the py-embedder bootstrap lock")?;
+    // A concurrent builder in another process (or trusty-search instance)
+    // holds the flock while it works; we block until it releases, then
+    // re-check `.ready`.
+    let lock_file = acquire_bootstrap_lock(&layout)?;
 
     // Double-checked: another process may have finished while we waited.
     let result = (|| {
@@ -359,7 +362,8 @@ fn ensure_venv_verified(verify: &dyn Fn(&VenvLayout) -> RecheckOutcome) -> Resul
         // starting a second, redundant rebuild.
         if is_ready(&layout) && verify(&layout).trusts_venv() {
             tracing::info!("py-embedder: venv became ready while awaiting lock — reusing");
-            return Ok(());
+            // #12923: already under the flock, so swap without re-locking.
+            return Ok(replace_project_locked(&layout)?);
         }
         build_venv(&layout)
     })();
@@ -367,6 +371,23 @@ fn ensure_venv_verified(verify: &dyn Fn(&VenvLayout) -> RecheckOutcome) -> Resul
     let _ = FileExt::unlock(&lock_file);
     result?;
     Ok(layout)
+}
+
+/// Create the base dir, open `.bootstrap.lock` and take the exclusive
+/// cross-process flock on it. Shared by the venv build and the #12923 source
+/// refresh, so the two never run at once. Unlock with `FileExt::unlock`.
+fn acquire_bootstrap_lock(layout: &VenvLayout) -> Result<fs::File> {
+    fs::create_dir_all(&layout.base)
+        .with_context(|| format!("create venv base dir {}", layout.base.display()))?;
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(layout.lock_file())
+        .with_context(|| format!("open bootstrap lock {}", layout.lock_file().display()))?;
+    tracing::info!("py-embedder: acquiring bootstrap lock (flock)…");
+    FileExt::lock_exclusive(&lock_file).context("flock the py-embedder bootstrap lock")?;
+    Ok(lock_file)
 }
 
 /// The venv's site-packages directory (standard `<venv>/lib/pythonX.Y/site-packages`
@@ -692,37 +713,6 @@ pub fn locate_uv() -> Result<PathBuf> {
     })
 }
 
-/// Materialize the embedded Python project to `dest` (overwrites in place so a
-/// partial prior attempt self-heals). Skips the `tests/` dir — not needed at
-/// runtime, and it carries a large reference-vectors fixture.
-fn materialize_project(dest: &Path) -> Result<()> {
-    fs::create_dir_all(dest).with_context(|| format!("create project dir {}", dest.display()))?;
-    write_dir(&PY_PROJECT, dest)?;
-    Ok(())
-}
-
-fn write_dir(dir: &Dir<'_>, dest: &Path) -> Result<()> {
-    for file in dir.files() {
-        let name = file
-            .path()
-            .file_name()
-            .context("embedded file has no name")?;
-        let out = dest.join(name);
-        fs::write(&out, file.contents()).with_context(|| format!("write {}", out.display()))?;
-    }
-    for sub in dir.dirs() {
-        let name = sub.path().file_name().context("embedded dir has no name")?;
-        // Skip the tests fixture dir at runtime materialization.
-        if name == "tests" {
-            continue;
-        }
-        let out = dest.join(name);
-        fs::create_dir_all(&out).with_context(|| format!("create {}", out.display()))?;
-        write_dir(sub, &out)?;
-    }
-    Ok(())
-}
-
 /// Run one uv subcommand with a bounded timeout and ONE retry on a transient
 /// (non-zero exit / spawn) failure — most bootstrap failures are transient
 /// network hiccups on the first attempt.
@@ -882,6 +872,9 @@ fn smoke_test(layout: &VenvLayout) -> Result<()> {
         }
     }
 }
+
+#[path = "project_sync.rs"]
+mod project_sync;
 
 #[cfg(test)]
 #[path = "bootstrap_tests.rs"]

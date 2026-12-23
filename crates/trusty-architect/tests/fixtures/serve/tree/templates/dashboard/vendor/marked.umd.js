@@ -1,0 +1,2 @@
+/* fixture marked */
+window.marked = {};

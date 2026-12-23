@@ -130,3 +130,45 @@ fn nothing_to_retire_and_nothing_parseable_both_write_nothing() {
         &dir.path().join("absent.channels.json")
     ));
 }
+
+/// A channels file with an accounts table still covers its bindings (#12453).
+///
+/// Why: with an accounts table the file is an object, not an array; read as an
+/// array it would cover nothing and the retirement would never fire.
+#[test]
+fn a_tabled_channels_file_still_covers_its_bindings() {
+    let (_dir, agent_toml, channels_json) = seed(
+        &MANIFEST.replace("gmail-personal", "fixture-mail"),
+        Some(
+            r#"{"bindings":[{"id":"fixture-mail","name":"fixture-mail","provider":"gworkspace","target":"label:INBOX","enabled":true}],"accounts":[{"provider":"gworkspace","identity":"fixture-mail"}]}"#,
+        ),
+    );
+    assert!(
+        retire_agent_listeners(&agent_toml, &channels_json),
+        "a covered binding retires from a tabled file too"
+    );
+}
+
+/// A channels file the loader rejects covers nothing (#12453).
+///
+/// Why: retiring against it would leave the assistant with no loadable
+/// channels. The account row's misspelled `identity` key is the only fault.
+#[test]
+fn a_file_the_loader_rejects_covers_nothing() {
+    let (_dir, agent_toml, channels_json) = seed(
+        &MANIFEST.replace("gmail-personal", "fixture-mail"),
+        Some(
+            r#"{"bindings":[{"id":"fixture-mail","name":"fixture-mail","provider":"gworkspace","target":"label:INBOX","enabled":true}],"accounts":[{"provider":"gworkspace","identiy":"fixture-mail"}]}"#,
+        ),
+    );
+    assert!(
+        !retire_agent_listeners(&agent_toml, &channels_json),
+        "a rejected file blocks the retirement"
+    );
+    assert!(
+        std::fs::read_to_string(&agent_toml)
+            .expect("read back")
+            .contains("[[listeners]]"),
+        "the table is untouched"
+    );
+}

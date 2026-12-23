@@ -1,0 +1,1629 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a2e093f551036500d7933966097d25c001eccd39",
+  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "scripts": {
+   "brief_ids.py": "7c6c44b92136f1aa12be7e84fb17c5d00aa11422",
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "dashboard_tasks.py": "8b93cd1eeb0ce922bc489d2c6ee433ff417d007d",
+   "dashboard_viz.py": "3216d143d8f036a90b046a5388b1d05d6ab5665a",
+   "datg.py": "39f3a8344880f1f54cfb65ced7e915358f15de00",
+   "factory_tasks.py": "74c77b9af8ca80ecac2bd67eacf49a721a4ad2f5",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "il_timeline.py": "541007f3c44b12c998cf5f7ee9393196cd6dd67d",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "view": "tasks",
+ "cases": [
+  {
+   "name": "main",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m01', 1, '{AR}-Tgk', '{AR}-Tgk', 1764690000.5, 120, 's', 10, 1000, 5, 1764690001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m02', 2, '{AR}-Tgk', '{AR}-Tgk', 1764695000.25, 300, 's', 0, 0, 0, 1764695001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m03', 2, 'qa-Tab', '{AR}-Tgk', 1764696000.75, 40, 's', 1, 0, 0, 1764696001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m04', 3, '(no task id)', 'Ggz:unassigned', 1764697000.5, 55, 's', 0, 0, 0, 1764697001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m05', 3, '{AR}-Tgm', '{AR}-Tgm', 1764698000.5, 70, 's', 0, 0, 0, 1764698001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m06', 5, '{AR}-Tzz', '{AR}-Tzz', 1764698500.5, 90, 's', 0, 0, 0, 1764698501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m07', 4, '(no task id)', NULL, 1764699000.5, 11, 's', 2, 0, 0, 1764699501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m08', 6, '(no task id)', NULL, 1764699100.5, 12, 's', 0, 0, 0, 1764699601.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m09', 3, '(no task id)', NULL, 1764699200.5, 13, 's', 0, 0, 0, 1764699701.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m10', 1, '{AR}-Tgk', '{AR}-Tgk', 1764000000.5, 5, 's', 0, 0, 0, 1764000001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m11', 2, 'qa-Tab', 'Gq2:unassigned', 1764699300.25, 7, 's', 0, 0, 0, 1764699801.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m12', 3, '{AR}-Tgk', '{AR}-Tgk', 1764699400.125, 0, 's', 0, 0, 0, 1764699851.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m13', 3, '(no task id)', '', 1764699500.5, 3, 's', 4, 0, 0, 1764699900.0);"
+    },
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}",
+    "il/.trusty-mpm/datg/log-2025-11.jsonl": "{\"t\": \"2025-11-20T10:00Z\", \"id\": \"{AR}-Tgk\", \"ev\": \"open\"}\n{\"t\": \"2025-11-21T10:00:00Z\", \"id\": \"{AR}-Tgm\", \"ev\": \"open\", \"note\": \"factory\"}\n{\"t\": \"2025-11-22T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"open\"}\n{\"t\": \"2025-11-23T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"done\"}\n{\"t\": \"bad\", \"id\": \"{AR}-Tgn\", \"ev\": \"open\"}\nnot json\n",
+    "repos/acme/qa/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tab\",\n   \"title\": \"qa task title\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "repos/acme/qa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2025-12-01T10:00Z\", \"id\": \"qa-Tab\", \"ev\": \"open\"}\n",
+    "inbox/relaunch.log": "2025-12-01T10:00Z tm-alpha rc: https://claude.ai/code/session_OLD1\n2025-12-02T10:00Z tm-alpha rc: https://claude.ai/code/session_NEW2 (relaunch)\ntm-beta rc: https://claude.ai/code/session_B3\nno url here\n rc: https://claude.ai/code/session_NONAME\n",
+    "arch/README": "x"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "sessions": [
+         "tm-beta"
+        ]
+       }
+      }
+     ],
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Ggz"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "inbox": "$ROOT/inbox",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "days": 7
+   },
+   "expect": "{\"generated_at\": 1764700000.25, \"days\": 7, \"columns\": [{\"id\": \"{AR}-Tgk\", \"title\": \"first task for tm-alpha and tm-x\", \"source\": \"il\", \"session\": \"tm-alpha\", \"created\": 1763632800.0, \"pct\": 0, \"closed\": null, \"goal\": \"Ggz\", \"count\": 4, \"tokens\": 460, \"last\": 1764699400.125, \"bricks\": [{\"at\": 1764699400.125, \"tokens\": 0, \"f\": 0, \"t\": \"{AR}-Tgk\"}, {\"at\": 1764696000.75, \"tokens\": 40, \"f\": 1, \"t\": \"qa-Tab\"}, {\"at\": 1764695000.25, \"tokens\": 300, \"f\": 1, \"t\": \"{AR}-Tgk\"}, {\"at\": 1764690000.5, \"tokens\": 120, \"f\": 2, \"t\": \"{AR}-Tgk\"}], \"agents\": {\"PM main\": 2, \"engineer\": 2}, \"children\": [{\"id\": \"{AR}-Tgk\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 0, \"last\": 1764699400.125, \"title\": \"first task for tm-alpha and tm-x\"}, {\"id\": \"qa-Tab\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 40, \"last\": 1764696000.75, \"title\": \"qa task title\"}, {\"id\": \"{AR}-Tgk\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 300, \"last\": 1764695000.25, \"title\": \"first task for tm-alpha and tm-x\"}, {\"id\": \"{AR}-Tgk\", \"session\": \"tm-arch\", \"count\": 1, \"tokens\": 120, \"last\": 1764690000.5, \"title\": \"first task for tm-alpha and tm-x\"}]}, {\"id\": \"{AR}-Tgm\", \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"source\": \"il\", \"session\": \"\", \"created\": 1763719200.0, \"pct\": 100, \"closed\": null, \"goal\": \"\", \"count\": 1, \"tokens\": 70, \"last\": 1764698000.5, \"bricks\": [{\"at\": 1764698000.5, \"tokens\": 70, \"f\": 0, \"t\": \"{AR}-Tgm\"}], \"agents\": {\"PM main\": 1}, \"children\": [{\"id\": \"{AR}-Tgm\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 70, \"last\": 1764698000.5, \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}]}, {\"id\": \"Ggz:unassigned\", \"title\": \"Ggz unassigned: Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Ggz\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"bricks\": [{\"at\": 1764697000.5, \"tokens\": 55, \"f\": 0, \"t\": \"(no task id)\"}], \"agents\": {\"PM main\": 1}, \"children\": [{\"id\": \"(no task id)\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"title\": \"\"}]}, {\"id\": \"Gq2:unassigned\", \"title\": \"Gq2 unassigned: \", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"bricks\": [{\"at\": 1764699300.25, \"tokens\": 7, \"f\": 1, \"t\": \"qa-Tab\"}], \"agents\": {\"engineer\": 1}, \"children\": [{\"id\": \"qa-Tab\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"title\": \"qa task title\"}]}, {\"id\": \"{AR}-Tgn\", \"title\": \"no open event\", \"source\": \"il\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 0, \"tokens\": 0, \"last\": null, \"bricks\": [], \"agents\": {}, \"children\": []}], \"unattributed\": [{\"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"count\": 1, \"tokens\": 13, \"last\": 1764699200.5, \"bricks\": [{\"at\": 1764699200.5, \"tokens\": 13, \"f\": 0}]}, {\"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"count\": 2, \"tokens\": 23, \"last\": 1764699100.5, \"bricks\": [{\"at\": 1764699100.5, \"tokens\": 12, \"f\": 3}, {\"at\": 1764699000.5, \"tokens\": 11, \"f\": 4}]}], \"files\": [{\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"transcript\": \"$ROOT/t/beta.jsonl\", \"chat_url\": \"https://claude.ai/code/session_B3\", \"chat_label\": \"Remote Control of tm-beta\"}, {\"kind\": \"agent\", \"agent\": \"engineer\", \"what\": \"fix the bug\", \"project\": \"$ENCROOT-proj-alpha\", \"tm_session\": \"tm-alpha\", \"transcript\": \"$ROOT/t/alpha-agent.jsonl\", \"chat_url\": \"https://claude.ai/code/session_NEW2\", \"chat_label\": \"Remote Control of tm-alpha\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-arch\", \"tm_session\": \"tm-arch\", \"transcript\": \"$ROOT/missing/s1.jsonl\", \"chat_url\": \"#view/chat\", \"chat_label\": \"Architect chat (#view/chat)\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"transcript\": \"\", \"chat_url\": null, \"chat_label\": \"\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"\", \"transcript\": \"$ROOT/t/gamma.jsonl\", \"chat_url\": null, \"chat_label\": \"\"}], \"gap\": {\"messages\": 12, \"attributed\": 7, \"unattributed\": 4, \"closed_task\": 1, \"capped_per_column\": 200, \"in_unassigned\": 2, \"note\": \"One column per open Architect IL task (dashboard T items route into them); the PM-level work serving it is its drill-down. A message goes to the Architect task named by its Task: line or its project's ledger when that is an open column; else to the task its tm session serves (a dashboard T item of the session that names an IL id, else an IL task naming the session); else to its goal's unassigned column; else it is unattributed. Resolved when the message was ingested (task_ingest.py); chat links go to the session's latest conversation.\"}}"
+  },
+  {
+   "name": "days-zero",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m01', 1, '{AR}-Tgk', '{AR}-Tgk', 1764690000.5, 120, 's', 10, 1000, 5, 1764690001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m02', 2, '{AR}-Tgk', '{AR}-Tgk', 1764695000.25, 300, 's', 0, 0, 0, 1764695001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m03', 2, 'qa-Tab', '{AR}-Tgk', 1764696000.75, 40, 's', 1, 0, 0, 1764696001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m04', 3, '(no task id)', 'Ggz:unassigned', 1764697000.5, 55, 's', 0, 0, 0, 1764697001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m05', 3, '{AR}-Tgm', '{AR}-Tgm', 1764698000.5, 70, 's', 0, 0, 0, 1764698001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m06', 5, '{AR}-Tzz', '{AR}-Tzz', 1764698500.5, 90, 's', 0, 0, 0, 1764698501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m07', 4, '(no task id)', NULL, 1764699000.5, 11, 's', 2, 0, 0, 1764699501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m08', 6, '(no task id)', NULL, 1764699100.5, 12, 's', 0, 0, 0, 1764699601.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m09', 3, '(no task id)', NULL, 1764699200.5, 13, 's', 0, 0, 0, 1764699701.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m10', 1, '{AR}-Tgk', '{AR}-Tgk', 1764000000.5, 5, 's', 0, 0, 0, 1764000001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m11', 2, 'qa-Tab', 'Gq2:unassigned', 1764699300.25, 7, 's', 0, 0, 0, 1764699801.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m12', 3, '{AR}-Tgk', '{AR}-Tgk', 1764699400.125, 0, 's', 0, 0, 0, 1764699851.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m13', 3, '(no task id)', '', 1764699500.5, 3, 's', 4, 0, 0, 1764699900.0);"
+    },
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}",
+    "il/.trusty-mpm/datg/log-2025-11.jsonl": "{\"t\": \"2025-11-20T10:00Z\", \"id\": \"{AR}-Tgk\", \"ev\": \"open\"}\n{\"t\": \"2025-11-21T10:00:00Z\", \"id\": \"{AR}-Tgm\", \"ev\": \"open\", \"note\": \"factory\"}\n{\"t\": \"2025-11-22T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"open\"}\n{\"t\": \"2025-11-23T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"done\"}\n{\"t\": \"bad\", \"id\": \"{AR}-Tgn\", \"ev\": \"open\"}\nnot json\n",
+    "repos/acme/qa/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tab\",\n   \"title\": \"qa task title\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "repos/acme/qa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2025-12-01T10:00Z\", \"id\": \"qa-Tab\", \"ev\": \"open\"}\n",
+    "inbox/relaunch.log": "2025-12-01T10:00Z tm-alpha rc: https://claude.ai/code/session_OLD1\n2025-12-02T10:00Z tm-alpha rc: https://claude.ai/code/session_NEW2 (relaunch)\ntm-beta rc: https://claude.ai/code/session_B3\nno url here\n rc: https://claude.ai/code/session_NONAME\n",
+    "arch/README": "x"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "sessions": [
+         "tm-beta"
+        ]
+       }
+      }
+     ],
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Ggz"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "inbox": "$ROOT/inbox",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "days": 0
+   },
+   "expect": "{\"generated_at\": 1764700000.25, \"days\": 1, \"columns\": [{\"id\": \"{AR}-Tgk\", \"title\": \"first task for tm-alpha and tm-x\", \"source\": \"il\", \"session\": \"tm-alpha\", \"created\": 1763632800.0, \"pct\": 0, \"closed\": null, \"goal\": \"Ggz\", \"count\": 4, \"tokens\": 460, \"last\": 1764699400.125, \"bricks\": [{\"at\": 1764699400.125, \"tokens\": 0, \"f\": 0, \"t\": \"{AR}-Tgk\"}, {\"at\": 1764696000.75, \"tokens\": 40, \"f\": 1, \"t\": \"qa-Tab\"}, {\"at\": 1764695000.25, \"tokens\": 300, \"f\": 1, \"t\": \"{AR}-Tgk\"}, {\"at\": 1764690000.5, \"tokens\": 120, \"f\": 2, \"t\": \"{AR}-Tgk\"}], \"agents\": {\"PM main\": 2, \"engineer\": 2}, \"children\": [{\"id\": \"{AR}-Tgk\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 0, \"last\": 1764699400.125, \"title\": \"first task for tm-alpha and tm-x\"}, {\"id\": \"qa-Tab\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 40, \"last\": 1764696000.75, \"title\": \"qa task title\"}, {\"id\": \"{AR}-Tgk\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 300, \"last\": 1764695000.25, \"title\": \"first task for tm-alpha and tm-x\"}, {\"id\": \"{AR}-Tgk\", \"session\": \"tm-arch\", \"count\": 1, \"tokens\": 120, \"last\": 1764690000.5, \"title\": \"first task for tm-alpha and tm-x\"}]}, {\"id\": \"{AR}-Tgm\", \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"source\": \"il\", \"session\": \"\", \"created\": 1763719200.0, \"pct\": 100, \"closed\": null, \"goal\": \"\", \"count\": 1, \"tokens\": 70, \"last\": 1764698000.5, \"bricks\": [{\"at\": 1764698000.5, \"tokens\": 70, \"f\": 0, \"t\": \"{AR}-Tgm\"}], \"agents\": {\"PM main\": 1}, \"children\": [{\"id\": \"{AR}-Tgm\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 70, \"last\": 1764698000.5, \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}]}, {\"id\": \"Ggz:unassigned\", \"title\": \"Ggz unassigned: Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Ggz\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"bricks\": [{\"at\": 1764697000.5, \"tokens\": 55, \"f\": 0, \"t\": \"(no task id)\"}], \"agents\": {\"PM main\": 1}, \"children\": [{\"id\": \"(no task id)\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"title\": \"\"}]}, {\"id\": \"Gq2:unassigned\", \"title\": \"Gq2 unassigned: \", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"bricks\": [{\"at\": 1764699300.25, \"tokens\": 7, \"f\": 1, \"t\": \"qa-Tab\"}], \"agents\": {\"engineer\": 1}, \"children\": [{\"id\": \"qa-Tab\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"title\": \"qa task title\"}]}, {\"id\": \"{AR}-Tgn\", \"title\": \"no open event\", \"source\": \"il\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 0, \"tokens\": 0, \"last\": null, \"bricks\": [], \"agents\": {}, \"children\": []}], \"unattributed\": [{\"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"count\": 1, \"tokens\": 13, \"last\": 1764699200.5, \"bricks\": [{\"at\": 1764699200.5, \"tokens\": 13, \"f\": 0}]}, {\"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"count\": 2, \"tokens\": 23, \"last\": 1764699100.5, \"bricks\": [{\"at\": 1764699100.5, \"tokens\": 12, \"f\": 3}, {\"at\": 1764699000.5, \"tokens\": 11, \"f\": 4}]}], \"files\": [{\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"transcript\": \"$ROOT/t/beta.jsonl\", \"chat_url\": \"https://claude.ai/code/session_B3\", \"chat_label\": \"Remote Control of tm-beta\"}, {\"kind\": \"agent\", \"agent\": \"engineer\", \"what\": \"fix the bug\", \"project\": \"$ENCROOT-proj-alpha\", \"tm_session\": \"tm-alpha\", \"transcript\": \"$ROOT/t/alpha-agent.jsonl\", \"chat_url\": \"https://claude.ai/code/session_NEW2\", \"chat_label\": \"Remote Control of tm-alpha\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-arch\", \"tm_session\": \"tm-arch\", \"transcript\": \"$ROOT/missing/s1.jsonl\", \"chat_url\": \"#view/chat\", \"chat_label\": \"Architect chat (#view/chat)\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"transcript\": \"\", \"chat_url\": null, \"chat_label\": \"\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"\", \"transcript\": \"$ROOT/t/gamma.jsonl\", \"chat_url\": null, \"chat_label\": \"\"}], \"gap\": {\"messages\": 12, \"attributed\": 7, \"unattributed\": 4, \"closed_task\": 1, \"capped_per_column\": 200, \"in_unassigned\": 2, \"note\": \"One column per open Architect IL task (dashboard T items route into them); the PM-level work serving it is its drill-down. A message goes to the Architect task named by its Task: line or its project's ledger when that is an open column; else to the task its tm session serves (a dashboard T item of the session that names an IL id, else an IL task naming the session); else to its goal's unassigned column; else it is unattributed. Resolved when the message was ingested (task_ingest.py); chat links go to the session's latest conversation.\"}}"
+  },
+  {
+   "name": "days-large",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m01', 1, '{AR}-Tgk', '{AR}-Tgk', 1764690000.5, 120, 's', 10, 1000, 5, 1764690001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m02', 2, '{AR}-Tgk', '{AR}-Tgk', 1764695000.25, 300, 's', 0, 0, 0, 1764695001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m03', 2, 'qa-Tab', '{AR}-Tgk', 1764696000.75, 40, 's', 1, 0, 0, 1764696001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m04', 3, '(no task id)', 'Ggz:unassigned', 1764697000.5, 55, 's', 0, 0, 0, 1764697001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m05', 3, '{AR}-Tgm', '{AR}-Tgm', 1764698000.5, 70, 's', 0, 0, 0, 1764698001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m06', 5, '{AR}-Tzz', '{AR}-Tzz', 1764698500.5, 90, 's', 0, 0, 0, 1764698501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m07', 4, '(no task id)', NULL, 1764699000.5, 11, 's', 2, 0, 0, 1764699501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m08', 6, '(no task id)', NULL, 1764699100.5, 12, 's', 0, 0, 0, 1764699601.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m09', 3, '(no task id)', NULL, 1764699200.5, 13, 's', 0, 0, 0, 1764699701.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m10', 1, '{AR}-Tgk', '{AR}-Tgk', 1764000000.5, 5, 's', 0, 0, 0, 1764000001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m11', 2, 'qa-Tab', 'Gq2:unassigned', 1764699300.25, 7, 's', 0, 0, 0, 1764699801.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m12', 3, '{AR}-Tgk', '{AR}-Tgk', 1764699400.125, 0, 's', 0, 0, 0, 1764699851.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m13', 3, '(no task id)', '', 1764699500.5, 3, 's', 4, 0, 0, 1764699900.0);"
+    },
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}",
+    "il/.trusty-mpm/datg/log-2025-11.jsonl": "{\"t\": \"2025-11-20T10:00Z\", \"id\": \"{AR}-Tgk\", \"ev\": \"open\"}\n{\"t\": \"2025-11-21T10:00:00Z\", \"id\": \"{AR}-Tgm\", \"ev\": \"open\", \"note\": \"factory\"}\n{\"t\": \"2025-11-22T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"open\"}\n{\"t\": \"2025-11-23T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"done\"}\n{\"t\": \"bad\", \"id\": \"{AR}-Tgn\", \"ev\": \"open\"}\nnot json\n",
+    "repos/acme/qa/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tab\",\n   \"title\": \"qa task title\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "repos/acme/qa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2025-12-01T10:00Z\", \"id\": \"qa-Tab\", \"ev\": \"open\"}\n",
+    "inbox/relaunch.log": "2025-12-01T10:00Z tm-alpha rc: https://claude.ai/code/session_OLD1\n2025-12-02T10:00Z tm-alpha rc: https://claude.ai/code/session_NEW2 (relaunch)\ntm-beta rc: https://claude.ai/code/session_B3\nno url here\n rc: https://claude.ai/code/session_NONAME\n",
+    "arch/README": "x"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "sessions": [
+         "tm-beta"
+        ]
+       }
+      }
+     ],
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Ggz"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "inbox": "$ROOT/inbox",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "days": 999
+   },
+   "expect": "{\"generated_at\": 1764700000.25, \"days\": 60, \"columns\": [{\"id\": \"{AR}-Tgk\", \"title\": \"first task for tm-alpha and tm-x\", \"source\": \"il\", \"session\": \"tm-alpha\", \"created\": 1763632800.0, \"pct\": 0, \"closed\": null, \"goal\": \"Ggz\", \"count\": 5, \"tokens\": 465, \"last\": 1764699400.125, \"bricks\": [{\"at\": 1764699400.125, \"tokens\": 0, \"f\": 0, \"t\": \"{AR}-Tgk\"}, {\"at\": 1764696000.75, \"tokens\": 40, \"f\": 1, \"t\": \"qa-Tab\"}, {\"at\": 1764695000.25, \"tokens\": 300, \"f\": 1, \"t\": \"{AR}-Tgk\"}, {\"at\": 1764690000.5, \"tokens\": 120, \"f\": 2, \"t\": \"{AR}-Tgk\"}, {\"at\": 1764000000.5, \"tokens\": 5, \"f\": 2, \"t\": \"{AR}-Tgk\"}], \"agents\": {\"PM main\": 3, \"engineer\": 2}, \"children\": [{\"id\": \"{AR}-Tgk\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 0, \"last\": 1764699400.125, \"title\": \"first task for tm-alpha and tm-x\"}, {\"id\": \"qa-Tab\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 40, \"last\": 1764696000.75, \"title\": \"qa task title\"}, {\"id\": \"{AR}-Tgk\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 300, \"last\": 1764695000.25, \"title\": \"first task for tm-alpha and tm-x\"}, {\"id\": \"{AR}-Tgk\", \"session\": \"tm-arch\", \"count\": 2, \"tokens\": 125, \"last\": 1764690000.5, \"title\": \"first task for tm-alpha and tm-x\"}]}, {\"id\": \"{AR}-Tgm\", \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"source\": \"il\", \"session\": \"\", \"created\": 1763719200.0, \"pct\": 100, \"closed\": null, \"goal\": \"\", \"count\": 1, \"tokens\": 70, \"last\": 1764698000.5, \"bricks\": [{\"at\": 1764698000.5, \"tokens\": 70, \"f\": 0, \"t\": \"{AR}-Tgm\"}], \"agents\": {\"PM main\": 1}, \"children\": [{\"id\": \"{AR}-Tgm\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 70, \"last\": 1764698000.5, \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}]}, {\"id\": \"Ggz:unassigned\", \"title\": \"Ggz unassigned: Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Ggz\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"bricks\": [{\"at\": 1764697000.5, \"tokens\": 55, \"f\": 0, \"t\": \"(no task id)\"}], \"agents\": {\"PM main\": 1}, \"children\": [{\"id\": \"(no task id)\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"title\": \"\"}]}, {\"id\": \"Gq2:unassigned\", \"title\": \"Gq2 unassigned: \", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"bricks\": [{\"at\": 1764699300.25, \"tokens\": 7, \"f\": 1, \"t\": \"qa-Tab\"}], \"agents\": {\"engineer\": 1}, \"children\": [{\"id\": \"qa-Tab\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"title\": \"qa task title\"}]}, {\"id\": \"{AR}-Tgn\", \"title\": \"no open event\", \"source\": \"il\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 0, \"tokens\": 0, \"last\": null, \"bricks\": [], \"agents\": {}, \"children\": []}], \"unattributed\": [{\"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"count\": 1, \"tokens\": 13, \"last\": 1764699200.5, \"bricks\": [{\"at\": 1764699200.5, \"tokens\": 13, \"f\": 0}]}, {\"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"count\": 2, \"tokens\": 23, \"last\": 1764699100.5, \"bricks\": [{\"at\": 1764699100.5, \"tokens\": 12, \"f\": 3}, {\"at\": 1764699000.5, \"tokens\": 11, \"f\": 4}]}], \"files\": [{\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"transcript\": \"$ROOT/t/beta.jsonl\", \"chat_url\": \"https://claude.ai/code/session_B3\", \"chat_label\": \"Remote Control of tm-beta\"}, {\"kind\": \"agent\", \"agent\": \"engineer\", \"what\": \"fix the bug\", \"project\": \"$ENCROOT-proj-alpha\", \"tm_session\": \"tm-alpha\", \"transcript\": \"$ROOT/t/alpha-agent.jsonl\", \"chat_url\": \"https://claude.ai/code/session_NEW2\", \"chat_label\": \"Remote Control of tm-alpha\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-arch\", \"tm_session\": \"tm-arch\", \"transcript\": \"$ROOT/missing/s1.jsonl\", \"chat_url\": \"#view/chat\", \"chat_label\": \"Architect chat (#view/chat)\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"transcript\": \"\", \"chat_url\": null, \"chat_label\": \"\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"\", \"transcript\": \"$ROOT/t/gamma.jsonl\", \"chat_url\": null, \"chat_label\": \"\"}], \"gap\": {\"messages\": 13, \"attributed\": 8, \"unattributed\": 4, \"closed_task\": 1, \"capped_per_column\": 200, \"in_unassigned\": 2, \"note\": \"One column per open Architect IL task (dashboard T items route into them); the PM-level work serving it is its drill-down. A message goes to the Architect task named by its Task: line or its project's ledger when that is an open column; else to the task its tm session serves (a dashboard T item of the session that names an IL id, else an IL task naming the session); else to its goal's unassigned column; else it is unattributed. Resolved when the message was ingested (task_ingest.py); chat links go to the session's latest conversation.\"}}"
+  },
+  {
+   "name": "no-database-store-error",
+   "files": {
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}",
+    "il/.trusty-mpm/datg/log-2025-11.jsonl": "{\"t\": \"2025-11-20T10:00Z\", \"id\": \"{AR}-Tgk\", \"ev\": \"open\"}\n{\"t\": \"2025-11-21T10:00:00Z\", \"id\": \"{AR}-Tgm\", \"ev\": \"open\", \"note\": \"factory\"}\n{\"t\": \"2025-11-22T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"open\"}\n{\"t\": \"2025-11-23T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"done\"}\n{\"t\": \"bad\", \"id\": \"{AR}-Tgn\", \"ev\": \"open\"}\nnot json\n",
+    "repos/acme/qa/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tab\",\n   \"title\": \"qa task title\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "repos/acme/qa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2025-12-01T10:00Z\", \"id\": \"qa-Tab\", \"ev\": \"open\"}\n",
+    "inbox/relaunch.log": "2025-12-01T10:00Z tm-alpha rc: https://claude.ai/code/session_OLD1\n2025-12-02T10:00Z tm-alpha rc: https://claude.ai/code/session_NEW2 (relaunch)\ntm-beta rc: https://claude.ai/code/session_B3\nno url here\n rc: https://claude.ai/code/session_NONAME\n",
+    "arch/README": "x"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "items": "error",
+     "goals": "error",
+     "sessions": "error"
+    },
+    "il_dir": "$ROOT/il",
+    "inbox": "$ROOT/inbox",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "days": 7
+   },
+   "expect": "{\"generated_at\": 1764700000.25, \"days\": 7, \"columns\": [{\"id\": \"{AR}-Tgk\", \"title\": \"first task for tm-alpha and tm-x\", \"source\": \"il\", \"session\": \"tm-alpha\", \"created\": 1763632800.0, \"pct\": null, \"closed\": null, \"goal\": \"Ggz\", \"count\": 0, \"tokens\": 0, \"last\": null, \"bricks\": [], \"agents\": {}, \"children\": []}, {\"id\": \"{AR}-Tgm\", \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"source\": \"il\", \"session\": \"\", \"created\": 1763719200.0, \"pct\": null, \"closed\": null, \"goal\": \"\", \"count\": 0, \"tokens\": 0, \"last\": null, \"bricks\": [], \"agents\": {}, \"children\": []}, {\"id\": \"{AR}-Tgn\", \"title\": \"no open event\", \"source\": \"il\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 0, \"tokens\": 0, \"last\": null, \"bricks\": [], \"agents\": {}, \"children\": []}], \"unattributed\": [], \"files\": [], \"gap\": {\"messages\": 0, \"attributed\": 0, \"unattributed\": 0, \"closed_task\": 0, \"capped_per_column\": 200, \"in_unassigned\": 0, \"note\": \"One column per open Architect IL task (dashboard T items route into them); the PM-level work serving it is its drill-down. A message goes to the Architect task named by its Task: line or its project's ledger when that is an open column; else to the task its tm session serves (a dashboard T item of the session that names an IL id, else an IL task naming the session); else to its goal's unassigned column; else it is unattributed. Resolved when the message was ingested (task_ingest.py); chat links go to the session's latest conversation.\"}}"
+  },
+  {
+   "name": "empty-inbox-missing-transcripts",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m01', 1, '{AR}-Tgk', '{AR}-Tgk', 1764690000.5, 120, 's', 10, 1000, 5, 1764690001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m02', 2, '{AR}-Tgk', '{AR}-Tgk', 1764695000.25, 300, 's', 0, 0, 0, 1764695001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m03', 2, 'qa-Tab', '{AR}-Tgk', 1764696000.75, 40, 's', 1, 0, 0, 1764696001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m04', 3, '(no task id)', 'Ggz:unassigned', 1764697000.5, 55, 's', 0, 0, 0, 1764697001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m05', 3, '{AR}-Tgm', '{AR}-Tgm', 1764698000.5, 70, 's', 0, 0, 0, 1764698001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m06', 5, '{AR}-Tzz', '{AR}-Tzz', 1764698500.5, 90, 's', 0, 0, 0, 1764698501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m07', 4, '(no task id)', NULL, 1764699000.5, 11, 's', 2, 0, 0, 1764699501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m08', 6, '(no task id)', NULL, 1764699100.5, 12, 's', 0, 0, 0, 1764699601.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m09', 3, '(no task id)', NULL, 1764699200.5, 13, 's', 0, 0, 0, 1764699701.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m10', 1, '{AR}-Tgk', '{AR}-Tgk', 1764000000.5, 5, 's', 0, 0, 0, 1764000001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m11', 2, 'qa-Tab', 'Gq2:unassigned', 1764699300.25, 7, 's', 0, 0, 0, 1764699801.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m12', 3, '{AR}-Tgk', '{AR}-Tgk', 1764699400.125, 0, 's', 0, 0, 0, 1764699851.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m13', 3, '(no task id)', '', 1764699500.5, 3, 's', 4, 0, 0, 1764699900.0);"
+    },
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}",
+    "il/.trusty-mpm/datg/log-2025-11.jsonl": "{\"t\": \"2025-11-20T10:00Z\", \"id\": \"{AR}-Tgk\", \"ev\": \"open\"}\n{\"t\": \"2025-11-21T10:00:00Z\", \"id\": \"{AR}-Tgm\", \"ev\": \"open\", \"note\": \"factory\"}\n{\"t\": \"2025-11-22T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"open\"}\n{\"t\": \"2025-11-23T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"done\"}\n{\"t\": \"bad\", \"id\": \"{AR}-Tgn\", \"ev\": \"open\"}\nnot json\n",
+    "repos/acme/qa/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tab\",\n   \"title\": \"qa task title\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "repos/acme/qa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2025-12-01T10:00Z\", \"id\": \"qa-Tab\", \"ev\": \"open\"}\n",
+    "arch/README": "x",
+    "inbox": {
+     "dir": true
+    }
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "sessions": [
+         "tm-beta"
+        ]
+       }
+      }
+     ],
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Ggz"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "inbox": "$ROOT/inbox",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "days": 7
+   },
+   "expect": "{\"generated_at\": 1764700000.25, \"days\": 7, \"columns\": [{\"id\": \"{AR}-Tgk\", \"title\": \"first task for tm-alpha and tm-x\", \"source\": \"il\", \"session\": \"tm-alpha\", \"created\": 1763632800.0, \"pct\": 0, \"closed\": null, \"goal\": \"Ggz\", \"count\": 4, \"tokens\": 460, \"last\": 1764699400.125, \"bricks\": [{\"at\": 1764699400.125, \"tokens\": 0, \"f\": 0, \"t\": \"{AR}-Tgk\"}, {\"at\": 1764696000.75, \"tokens\": 40, \"f\": 1, \"t\": \"qa-Tab\"}, {\"at\": 1764695000.25, \"tokens\": 300, \"f\": 1, \"t\": \"{AR}-Tgk\"}, {\"at\": 1764690000.5, \"tokens\": 120, \"f\": 2, \"t\": \"{AR}-Tgk\"}], \"agents\": {\"PM main\": 2, \"engineer\": 2}, \"children\": [{\"id\": \"{AR}-Tgk\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 0, \"last\": 1764699400.125, \"title\": \"first task for tm-alpha and tm-x\"}, {\"id\": \"qa-Tab\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 40, \"last\": 1764696000.75, \"title\": \"qa task title\"}, {\"id\": \"{AR}-Tgk\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 300, \"last\": 1764695000.25, \"title\": \"first task for tm-alpha and tm-x\"}, {\"id\": \"{AR}-Tgk\", \"session\": \"tm-arch\", \"count\": 1, \"tokens\": 120, \"last\": 1764690000.5, \"title\": \"first task for tm-alpha and tm-x\"}]}, {\"id\": \"{AR}-Tgm\", \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"source\": \"il\", \"session\": \"\", \"created\": 1763719200.0, \"pct\": 100, \"closed\": null, \"goal\": \"\", \"count\": 1, \"tokens\": 70, \"last\": 1764698000.5, \"bricks\": [{\"at\": 1764698000.5, \"tokens\": 70, \"f\": 0, \"t\": \"{AR}-Tgm\"}], \"agents\": {\"PM main\": 1}, \"children\": [{\"id\": \"{AR}-Tgm\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 70, \"last\": 1764698000.5, \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}]}, {\"id\": \"Ggz:unassigned\", \"title\": \"Ggz unassigned: Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Ggz\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"bricks\": [{\"at\": 1764697000.5, \"tokens\": 55, \"f\": 0, \"t\": \"(no task id)\"}], \"agents\": {\"PM main\": 1}, \"children\": [{\"id\": \"(no task id)\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"title\": \"\"}]}, {\"id\": \"Gq2:unassigned\", \"title\": \"Gq2 unassigned: \", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"bricks\": [{\"at\": 1764699300.25, \"tokens\": 7, \"f\": 1, \"t\": \"qa-Tab\"}], \"agents\": {\"engineer\": 1}, \"children\": [{\"id\": \"qa-Tab\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"title\": \"qa task title\"}]}, {\"id\": \"{AR}-Tgn\", \"title\": \"no open event\", \"source\": \"il\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 0, \"tokens\": 0, \"last\": null, \"bricks\": [], \"agents\": {}, \"children\": []}], \"unattributed\": [{\"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"count\": 1, \"tokens\": 13, \"last\": 1764699200.5, \"bricks\": [{\"at\": 1764699200.5, \"tokens\": 13, \"f\": 0}]}, {\"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"count\": 2, \"tokens\": 23, \"last\": 1764699100.5, \"bricks\": [{\"at\": 1764699100.5, \"tokens\": 12, \"f\": 3}, {\"at\": 1764699000.5, \"tokens\": 11, \"f\": 4}]}], \"files\": [{\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"transcript\": \"$ROOT/t/beta.jsonl\", \"chat_url\": null, \"chat_label\": \"\"}, {\"kind\": \"agent\", \"agent\": \"engineer\", \"what\": \"fix the bug\", \"project\": \"$ENCROOT-proj-alpha\", \"tm_session\": \"tm-alpha\", \"transcript\": \"$ROOT/t/alpha-agent.jsonl\", \"chat_url\": null, \"chat_label\": \"\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-arch\", \"tm_session\": \"tm-arch\", \"transcript\": \"$ROOT/missing/s1.jsonl\", \"chat_url\": \"#view/chat\", \"chat_label\": \"Architect chat (#view/chat)\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"transcript\": \"\", \"chat_url\": null, \"chat_label\": \"\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"\", \"transcript\": \"$ROOT/t/gamma.jsonl\", \"chat_url\": null, \"chat_label\": \"\"}], \"gap\": {\"messages\": 12, \"attributed\": 7, \"unattributed\": 4, \"closed_task\": 1, \"capped_per_column\": 200, \"in_unassigned\": 2, \"note\": \"One column per open Architect IL task (dashboard T items route into them); the PM-level work serving it is its drill-down. A message goes to the Architect task named by its Task: line or its project's ledger when that is an open column; else to the task its tm session serves (a dashboard T item of the session that names an IL id, else an IL task naming the session); else to its goal's unassigned column; else it is unattributed. Resolved when the message was ingested (task_ingest.py); chat links go to the session's latest conversation.\"}}"
+  },
+  {
+   "name": "empty-database",
+   "files": {
+    "tasks.db": "",
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}",
+    "il/.trusty-mpm/datg/log-2025-11.jsonl": "{\"t\": \"2025-11-20T10:00Z\", \"id\": \"{AR}-Tgk\", \"ev\": \"open\"}\n{\"t\": \"2025-11-21T10:00:00Z\", \"id\": \"{AR}-Tgm\", \"ev\": \"open\", \"note\": \"factory\"}\n{\"t\": \"2025-11-22T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"open\"}\n{\"t\": \"2025-11-23T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"done\"}\n{\"t\": \"bad\", \"id\": \"{AR}-Tgn\", \"ev\": \"open\"}\nnot json\n",
+    "repos/acme/qa/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tab\",\n   \"title\": \"qa task title\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "repos/acme/qa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2025-12-01T10:00Z\", \"id\": \"qa-Tab\", \"ev\": \"open\"}\n",
+    "inbox/relaunch.log": "2025-12-01T10:00Z tm-alpha rc: https://claude.ai/code/session_OLD1\n2025-12-02T10:00Z tm-alpha rc: https://claude.ai/code/session_NEW2 (relaunch)\ntm-beta rc: https://claude.ai/code/session_B3\nno url here\n rc: https://claude.ai/code/session_NONAME\n",
+    "arch/README": "x"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "sessions": [
+         "tm-beta"
+        ]
+       }
+      }
+     ],
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Ggz"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "inbox": "$ROOT/inbox",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "days": 7
+   },
+   "expect": {
+    "raised": "OperationalError: no such table: msgs"
+   }
+  },
+  {
+   "name": "corrupt-database",
+   "files": {
+    "tasks.db": "garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage ",
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}",
+    "il/.trusty-mpm/datg/log-2025-11.jsonl": "{\"t\": \"2025-11-20T10:00Z\", \"id\": \"{AR}-Tgk\", \"ev\": \"open\"}\n{\"t\": \"2025-11-21T10:00:00Z\", \"id\": \"{AR}-Tgm\", \"ev\": \"open\", \"note\": \"factory\"}\n{\"t\": \"2025-11-22T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"open\"}\n{\"t\": \"2025-11-23T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"done\"}\n{\"t\": \"bad\", \"id\": \"{AR}-Tgn\", \"ev\": \"open\"}\nnot json\n",
+    "repos/acme/qa/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tab\",\n   \"title\": \"qa task title\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "repos/acme/qa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2025-12-01T10:00Z\", \"id\": \"qa-Tab\", \"ev\": \"open\"}\n",
+    "inbox/relaunch.log": "2025-12-01T10:00Z tm-alpha rc: https://claude.ai/code/session_OLD1\n2025-12-02T10:00Z tm-alpha rc: https://claude.ai/code/session_NEW2 (relaunch)\ntm-beta rc: https://claude.ai/code/session_B3\nno url here\n rc: https://claude.ai/code/session_NONAME\n",
+    "arch/README": "x"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "sessions": [
+         "tm-beta"
+        ]
+       }
+      }
+     ],
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Ggz"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "inbox": "$ROOT/inbox",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "days": 7
+   },
+   "expect": {
+    "raised": "DatabaseError: file is not a database"
+   }
+  },
+  {
+   "name": "state-not-an-object",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m01', 1, '{AR}-Tgk', '{AR}-Tgk', 1764690000.5, 120, 's', 10, 1000, 5, 1764690001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m02', 2, '{AR}-Tgk', '{AR}-Tgk', 1764695000.25, 300, 's', 0, 0, 0, 1764695001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m03', 2, 'qa-Tab', '{AR}-Tgk', 1764696000.75, 40, 's', 1, 0, 0, 1764696001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m04', 3, '(no task id)', 'Ggz:unassigned', 1764697000.5, 55, 's', 0, 0, 0, 1764697001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m05', 3, '{AR}-Tgm', '{AR}-Tgm', 1764698000.5, 70, 's', 0, 0, 0, 1764698001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m06', 5, '{AR}-Tzz', '{AR}-Tzz', 1764698500.5, 90, 's', 0, 0, 0, 1764698501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m07', 4, '(no task id)', NULL, 1764699000.5, 11, 's', 2, 0, 0, 1764699501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m08', 6, '(no task id)', NULL, 1764699100.5, 12, 's', 0, 0, 0, 1764699601.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m09', 3, '(no task id)', NULL, 1764699200.5, 13, 's', 0, 0, 0, 1764699701.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m10', 1, '{AR}-Tgk', '{AR}-Tgk', 1764000000.5, 5, 's', 0, 0, 0, 1764000001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m11', 2, 'qa-Tab', 'Gq2:unassigned', 1764699300.25, 7, 's', 0, 0, 0, 1764699801.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m12', 3, '{AR}-Tgk', '{AR}-Tgk', 1764699400.125, 0, 's', 0, 0, 0, 1764699851.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m13', 3, '(no task id)', '', 1764699500.5, 3, 's', 4, 0, 0, 1764699900.0);"
+    },
+    "il/.trusty-mpm/datg/state.json": "[1]",
+    "il/.trusty-mpm/datg/log-2025-11.jsonl": "{\"t\": \"2025-11-20T10:00Z\", \"id\": \"{AR}-Tgk\", \"ev\": \"open\"}\n{\"t\": \"2025-11-21T10:00:00Z\", \"id\": \"{AR}-Tgm\", \"ev\": \"open\", \"note\": \"factory\"}\n{\"t\": \"2025-11-22T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"open\"}\n{\"t\": \"2025-11-23T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"done\"}\n{\"t\": \"bad\", \"id\": \"{AR}-Tgn\", \"ev\": \"open\"}\nnot json\n",
+    "repos/acme/qa/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tab\",\n   \"title\": \"qa task title\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "repos/acme/qa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2025-12-01T10:00Z\", \"id\": \"qa-Tab\", \"ev\": \"open\"}\n",
+    "inbox/relaunch.log": "2025-12-01T10:00Z tm-alpha rc: https://claude.ai/code/session_OLD1\n2025-12-02T10:00Z tm-alpha rc: https://claude.ai/code/session_NEW2 (relaunch)\ntm-beta rc: https://claude.ai/code/session_B3\nno url here\n rc: https://claude.ai/code/session_NONAME\n",
+    "arch/README": "x"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "sessions": [
+         "tm-beta"
+        ]
+       }
+      }
+     ],
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Ggz"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "inbox": "$ROOT/inbox",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "days": 7
+   },
+   "expect": {
+    "raised": "AttributeError: 'list' object has no attribute 'get'"
+   }
+  },
+  {
+   "name": "state-corrupt",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m01', 1, '{AR}-Tgk', '{AR}-Tgk', 1764690000.5, 120, 's', 10, 1000, 5, 1764690001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m02', 2, '{AR}-Tgk', '{AR}-Tgk', 1764695000.25, 300, 's', 0, 0, 0, 1764695001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m03', 2, 'qa-Tab', '{AR}-Tgk', 1764696000.75, 40, 's', 1, 0, 0, 1764696001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m04', 3, '(no task id)', 'Ggz:unassigned', 1764697000.5, 55, 's', 0, 0, 0, 1764697001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m05', 3, '{AR}-Tgm', '{AR}-Tgm', 1764698000.5, 70, 's', 0, 0, 0, 1764698001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m06', 5, '{AR}-Tzz', '{AR}-Tzz', 1764698500.5, 90, 's', 0, 0, 0, 1764698501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m07', 4, '(no task id)', NULL, 1764699000.5, 11, 's', 2, 0, 0, 1764699501.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m08', 6, '(no task id)', NULL, 1764699100.5, 12, 's', 0, 0, 0, 1764699601.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m09', 3, '(no task id)', NULL, 1764699200.5, 13, 's', 0, 0, 0, 1764699701.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m10', 1, '{AR}-Tgk', '{AR}-Tgk', 1764000000.5, 5, 's', 0, 0, 0, 1764000001.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m11', 2, 'qa-Tab', 'Gq2:unassigned', 1764699300.25, 7, 's', 0, 0, 0, 1764699801.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m12', 3, '{AR}-Tgk', '{AR}-Tgk', 1764699400.125, 0, 's', 0, 0, 0, 1764699851.0);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('m13', 3, '(no task id)', '', 1764699500.5, 3, 's', 4, 0, 0, 1764699900.0);"
+    },
+    "il/.trusty-mpm/datg/state.json": "{bad",
+    "il/.trusty-mpm/datg/log-2025-11.jsonl": "{\"t\": \"2025-11-20T10:00Z\", \"id\": \"{AR}-Tgk\", \"ev\": \"open\"}\n{\"t\": \"2025-11-21T10:00:00Z\", \"id\": \"{AR}-Tgm\", \"ev\": \"open\", \"note\": \"factory\"}\n{\"t\": \"2025-11-22T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"open\"}\n{\"t\": \"2025-11-23T10:00Z\", \"id\": \"{AR}-Tzz\", \"ev\": \"done\"}\n{\"t\": \"bad\", \"id\": \"{AR}-Tgn\", \"ev\": \"open\"}\nnot json\n",
+    "repos/acme/qa/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tab\",\n   \"title\": \"qa task title\",\n   \"status\": \"open\"\n  }\n ]\n}",
+    "repos/acme/qa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2025-12-01T10:00Z\", \"id\": \"qa-Tab\", \"ev\": \"open\"}\n",
+    "inbox/relaunch.log": "2025-12-01T10:00Z tm-alpha rc: https://claude.ai/code/session_OLD1\n2025-12-02T10:00Z tm-alpha rc: https://claude.ai/code/session_NEW2 (relaunch)\ntm-beta rc: https://claude.ai/code/session_B3\nno url here\n rc: https://claude.ai/code/session_NONAME\n",
+    "arch/README": "x"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+        "sessions": [
+         "tm-beta"
+        ]
+       }
+      }
+     ],
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Ggz"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "inbox": "$ROOT/inbox",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "days": 7
+   },
+   "expect": "{\"generated_at\": 1764700000.25, \"days\": 7, \"columns\": [{\"id\": \"Ggz:unassigned\", \"title\": \"Ggz unassigned: Goal zed zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Ggz\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"bricks\": [{\"at\": 1764697000.5, \"tokens\": 55, \"f\": 0, \"t\": \"(no task id)\"}], \"agents\": {\"PM main\": 1}, \"children\": [{\"id\": \"(no task id)\", \"session\": \"tm-beta\", \"count\": 1, \"tokens\": 55, \"last\": 1764697000.5, \"title\": \"\"}]}, {\"id\": \"Gq2:unassigned\", \"title\": \"Gq2 unassigned: \", \"source\": \"unassigned\", \"session\": \"\", \"created\": 0, \"pct\": null, \"closed\": null, \"goal\": \"Gq2\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"bricks\": [{\"at\": 1764699300.25, \"tokens\": 7, \"f\": 1, \"t\": \"qa-Tab\"}], \"agents\": {\"engineer\": 1}, \"children\": [{\"id\": \"qa-Tab\", \"session\": \"tm-alpha\", \"count\": 1, \"tokens\": 7, \"last\": 1764699300.25, \"title\": \"qa task title\"}]}], \"unattributed\": [{\"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"count\": 1, \"tokens\": 13, \"last\": 1764699200.5, \"bricks\": [{\"at\": 1764699200.5, \"tokens\": 13, \"f\": 0}]}, {\"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"count\": 2, \"tokens\": 23, \"last\": 1764699100.5, \"bricks\": [{\"at\": 1764699100.5, \"tokens\": 12, \"f\": 2}, {\"at\": 1764699000.5, \"tokens\": 11, \"f\": 3}]}], \"files\": [{\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-beta\", \"tm_session\": \"tm-beta\", \"transcript\": \"$ROOT/t/beta.jsonl\", \"chat_url\": \"https://claude.ai/code/session_B3\", \"chat_label\": \"Remote Control of tm-beta\"}, {\"kind\": \"agent\", \"agent\": \"engineer\", \"what\": \"fix the bug\", \"project\": \"$ENCROOT-proj-alpha\", \"tm_session\": \"tm-alpha\", \"transcript\": \"$ROOT/t/alpha-agent.jsonl\", \"chat_url\": \"https://claude.ai/code/session_NEW2\", \"chat_label\": \"Remote Control of tm-alpha\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"tm-gamma\", \"transcript\": \"\", \"chat_url\": null, \"chat_label\": \"\"}, {\"kind\": \"main\", \"agent\": \"PM main\", \"what\": \"\", \"project\": \"$ENCROOT-proj-gamma\", \"tm_session\": \"\", \"transcript\": \"$ROOT/t/gamma.jsonl\", \"chat_url\": null, \"chat_label\": \"\"}], \"gap\": {\"messages\": 12, \"attributed\": 2, \"unattributed\": 4, \"closed_task\": 6, \"capped_per_column\": 200, \"in_unassigned\": 2, \"note\": \"One column per open Architect IL task (dashboard T items route into them); the PM-level work serving it is its drill-down. A message goes to the Architect task named by its Task: line or its project's ledger when that is an open column; else to the task its tm session serves (a dashboard T item of the session that names an IL id, else an IL task naming the session); else to its goal's unassigned column; else it is unattributed. Resolved when the message was ingested (task_ingest.py); chat links go to the session's latest conversation.\"}}"
+  },
+  {
+   "name": "stream-no-since",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s01', 1, 'x', '{AR}-Tgk', 1764699500.5, 10, 's', 1, 2, 3, 1764699600.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s02', 1, 'x', 'Ggz:unassigned', 1764699600.5, 0, 's', 5, 0, 0, 1764699700.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s03', 1, 'x', NULL, 1764699700.5, 7, 's', 0, 0, 0, 1764699800.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s04', 1, 'x', '{AR}-Tnn', 1764699800.5, 8, 's', 0, 0, 0, 1764699800.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s05', 1, 'x', '{AR}-Tgk', 1764690000.5, 9, 's', 9, 0, 0, 1764699900.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s06', 1, 'x', '{AR}-Tgk', 1764699900.5, 4, 's', 0, 0, 0, 1764699000.5);"
+    },
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}"
+   },
+   "call": {
+    "kind": "stream",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "since": null
+   },
+   "expect": "{\"cursor\": 1764700000.25, \"now\": 1764700000.25, \"events\": []}"
+  },
+  {
+   "name": "stream-since",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s01', 1, 'x', '{AR}-Tgk', 1764699500.5, 10, 's', 1, 2, 3, 1764699600.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s02', 1, 'x', 'Ggz:unassigned', 1764699600.5, 0, 's', 5, 0, 0, 1764699700.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s03', 1, 'x', NULL, 1764699700.5, 7, 's', 0, 0, 0, 1764699800.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s04', 1, 'x', '{AR}-Tnn', 1764699800.5, 8, 's', 0, 0, 0, 1764699800.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s05', 1, 'x', '{AR}-Tgk', 1764690000.5, 9, 's', 9, 0, 0, 1764699900.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s06', 1, 'x', '{AR}-Tgk', 1764699900.5, 4, 's', 0, 0, 0, 1764699000.5);"
+    },
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}"
+   },
+   "call": {
+    "kind": "stream",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "since": 1764699550.5
+   },
+   "expect": "{\"cursor\": 1764699800.5, \"now\": 1764700000.25, \"events\": [{\"at\": 1764699500.5, \"task_id\": \"{AR}-Tgk\", \"title\": \"first task for tm-alpha and tm-x\", \"dir\": \"in\", \"tokens\": 6}, {\"at\": 1764699500.5, \"task_id\": \"{AR}-Tgk\", \"title\": \"first task for tm-alpha and tm-x\", \"dir\": \"out\", \"tokens\": 10}, {\"at\": 1764699600.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"in\", \"tokens\": 5}, {\"at\": 1764699700.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 7}, {\"at\": 1764699800.5, \"task_id\": \"{AR}-Tnn\", \"title\": \"\", \"dir\": \"out\", \"tokens\": 8}]}"
+  },
+  {
+   "name": "stream-since-in-future",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s01', 1, 'x', '{AR}-Tgk', 1764699500.5, 10, 's', 1, 2, 3, 1764699600.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s02', 1, 'x', 'Ggz:unassigned', 1764699600.5, 0, 's', 5, 0, 0, 1764699700.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s03', 1, 'x', NULL, 1764699700.5, 7, 's', 0, 0, 0, 1764699800.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s04', 1, 'x', '{AR}-Tnn', 1764699800.5, 8, 's', 0, 0, 0, 1764699800.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s05', 1, 'x', '{AR}-Tgk', 1764690000.5, 9, 's', 9, 0, 0, 1764699900.5);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, in_tokens, cache_read, cache_write, ing) VALUES ('s06', 1, 'x', '{AR}-Tgk', 1764699900.5, 4, 's', 0, 0, 0, 1764699000.5);"
+    },
+    "il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"{AR}-Tgk\",\n   \"title\": \"first task for tm-alpha and tm-x\",\n   \"status\": \"open\",\n   \"to\": \"tm-alpha\",\n   \"goal\": \"{AR}-Ggz\"\n  },\n  {\n   \"id\": \"{AR}-Tgm\",\n   \"title\": \"factory run ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\n   \"status\": \"running\",\n   \"note\": \"tm-beta runs it\"\n  },\n  {\n   \"id\": \"{AR}-Tgn\",\n   \"title\": \"no open event\",\n   \"status\": \"open\",\n   \"goal\": \"Gq2\"\n  },\n  {\n   \"id\": \"{AR}-Tzz\",\n   \"title\": \"closed one\",\n   \"status\": \"done\"\n  },\n  {\n   \"id\": \"{AR}-Tgp\",\n   \"title\": \"parked\",\n   \"status\": \"parked\"\n  },\n  \"junk\",\n  {\n   \"status\": \"open\"\n  }\n ]\n}"
+   },
+   "call": {
+    "kind": "stream",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "since": 1764703600.25
+   },
+   "expect": "{\"cursor\": 1764703600.25, \"now\": 1764700000.25, \"events\": []}"
+  },
+  {
+   "name": "stream-no-database",
+   "files": {},
+   "call": {
+    "kind": "stream",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "db": "$ROOT/none.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "since": 1764699550.5
+   },
+   "expect": "{\"cursor\": 1764699550.5, \"now\": 1764700000.25, \"events\": []}"
+  },
+  {
+   "name": "stream-limit",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nWITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 401) INSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src, ing) SELECT printf('m%04d', i), 1, 'x', NULL, 1764699950.5, i, 's', 1764699000.0 + i FROM n;"
+    }
+   },
+   "call": {
+    "kind": "stream",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "since": 0.5
+   },
+   "expect": "{\"cursor\": 1764699400.0, \"now\": 1764700000.25, \"events\": [{\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 1}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 2}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 3}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 4}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 5}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 6}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 7}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 8}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 9}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 10}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 11}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 12}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 13}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 14}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 15}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 16}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 17}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 18}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 19}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 20}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 21}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 22}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 23}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 24}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 25}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 26}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 27}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 28}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 29}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 30}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 31}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 32}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 33}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 34}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 35}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 36}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 37}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 38}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 39}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 40}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 41}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 42}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 43}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 44}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 45}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 46}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 47}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 48}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 49}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 50}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 51}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 52}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 53}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 54}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 55}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 56}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 57}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 58}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 59}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 60}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 61}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 62}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 63}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 64}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 65}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 66}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 67}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 68}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 69}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 70}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 71}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 72}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 73}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 74}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 75}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 76}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 77}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 78}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 79}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 80}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 81}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 82}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 83}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 84}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 85}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 86}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 87}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 88}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 89}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 90}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 91}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 92}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 93}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 94}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 95}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 96}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 97}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 98}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 99}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 100}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 101}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 102}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 103}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 104}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 105}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 106}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 107}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 108}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 109}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 110}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 111}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 112}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 113}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 114}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 115}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 116}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 117}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 118}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 119}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 120}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 121}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 122}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 123}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 124}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 125}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 126}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 127}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 128}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 129}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 130}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 131}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 132}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 133}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 134}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 135}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 136}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 137}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 138}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 139}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 140}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 141}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 142}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 143}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 144}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 145}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 146}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 147}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 148}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 149}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 150}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 151}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 152}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 153}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 154}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 155}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 156}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 157}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 158}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 159}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 160}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 161}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 162}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 163}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 164}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 165}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 166}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 167}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 168}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 169}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 170}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 171}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 172}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 173}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 174}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 175}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 176}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 177}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 178}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 179}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 180}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 181}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 182}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 183}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 184}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 185}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 186}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 187}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 188}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 189}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 190}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 191}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 192}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 193}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 194}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 195}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 196}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 197}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 198}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 199}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 200}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 201}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 202}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 203}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 204}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 205}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 206}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 207}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 208}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 209}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 210}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 211}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 212}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 213}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 214}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 215}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 216}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 217}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 218}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 219}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 220}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 221}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 222}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 223}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 224}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 225}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 226}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 227}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 228}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 229}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 230}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 231}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 232}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 233}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 234}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 235}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 236}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 237}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 238}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 239}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 240}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 241}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 242}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 243}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 244}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 245}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 246}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 247}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 248}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 249}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 250}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 251}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 252}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 253}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 254}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 255}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 256}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 257}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 258}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 259}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 260}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 261}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 262}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 263}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 264}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 265}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 266}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 267}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 268}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 269}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 270}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 271}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 272}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 273}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 274}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 275}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 276}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 277}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 278}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 279}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 280}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 281}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 282}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 283}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 284}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 285}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 286}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 287}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 288}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 289}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 290}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 291}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 292}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 293}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 294}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 295}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 296}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 297}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 298}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 299}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 300}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 301}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 302}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 303}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 304}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 305}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 306}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 307}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 308}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 309}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 310}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 311}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 312}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 313}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 314}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 315}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 316}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 317}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 318}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 319}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 320}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 321}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 322}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 323}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 324}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 325}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 326}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 327}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 328}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 329}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 330}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 331}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 332}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 333}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 334}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 335}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 336}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 337}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 338}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 339}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 340}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 341}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 342}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 343}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 344}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 345}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 346}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 347}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 348}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 349}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 350}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 351}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 352}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 353}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 354}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 355}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 356}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 357}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 358}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 359}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 360}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 361}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 362}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 363}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 364}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 365}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 366}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 367}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 368}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 369}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 370}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 371}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 372}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 373}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 374}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 375}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 376}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 377}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 378}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 379}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 380}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 381}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 382}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 383}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 384}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 385}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 386}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 387}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 388}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 389}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 390}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 391}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 392}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 393}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 394}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 395}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 396}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 397}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 398}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 399}, {\"at\": 1764699950.5, \"task_id\": \"unassigned\", \"title\": \"no task\", \"dir\": \"out\", \"tokens\": 400}]}"
+  },
+  {
+   "name": "stream-no-ing-column",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT) WITHOUT ROWID;\n"
+    }
+   },
+   "call": {
+    "kind": "stream",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "since": 1764699550.5
+   },
+   "expect": "{\"cursor\": 1764699550.5, \"now\": 1764700000.25, \"events\": []}"
+  },
+  {
+   "name": "stream-empty-database",
+   "files": {
+    "tasks.db": ""
+   },
+   "call": {
+    "kind": "stream",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "since": 1764699550.5
+   },
+   "expect": "{\"cursor\": 1764699550.5, \"now\": 1764700000.25, \"events\": []}"
+  },
+  {
+   "name": "stream-corrupt-database",
+   "files": {
+    "tasks.db": "garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage "
+   },
+   "call": {
+    "kind": "stream",
+    "store": {
+     "items": [
+      {
+       "id": "T01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "drive {AR}-Tgm",
+        "created": "2025-11-20T10:00Z",
+        "session": "tm-beta",
+        "progress": {
+         "pct": 40
+        },
+        "factory": {
+         "last_run_at": "2025-12-02T10:00:00Z",
+         "next_due": "2025-12-03T10:00:00Z"
+        }
+       }
+      },
+      {
+       "id": "T02",
+       "data": {
+        "status": "open",
+        "summary": "see {AR}-Tgk",
+        "created": "2025-11-21T10:00Z",
+        "progress": {
+         "pct": 55.5
+        }
+       }
+      },
+      {
+       "id": "T03",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "also {AR}-Tgk",
+        "created": "2025-11-22T10:00Z",
+        "progress": {
+         "pct": 99
+        },
+        "factory": {
+         "last_run_at": ""
+        }
+       }
+      },
+      {
+       "id": "T04",
+       "data": {
+        "kind": "task",
+        "status": "done",
+        "title": "{AR}-Tgn"
+       }
+      },
+      {
+       "id": "D01",
+       "data": {
+        "kind": "task",
+        "status": "open",
+        "title": "{AR}-Tgn"
+       }
+      }
+     ]
+    },
+    "il_dir": "$ROOT/il",
+    "db": "$ROOT/tasks.db",
+    "repos_root": "$ROOT/repos",
+    "architect_root": "$ROOT/arch",
+    "since": 1764699550.5
+   },
+   "expect": {
+    "raised": "DatabaseError: file is not a database"
+   }
+  },
+  {
+   "name": "window-pct",
+   "files": {},
+   "call": {
+    "kind": "window_pct",
+    "pairs": [
+     [
+      {},
+      1764700000.25
+     ],
+     [
+      {
+       "last_run_at": ""
+      },
+      1764700000.25
+     ],
+     [
+      {
+       "last_run_at": "2025-12-02T10:00:00Z"
+      },
+      1764700000.25
+     ],
+     [
+      {
+       "last_run_at": "x",
+       "next_due": "2025-12-02T18:26:40Z"
+      },
+      1764700000.25
+     ],
+     [
+      {
+       "last_run_at": "x",
+       "next_due": "2025-12-02T18:26:40Z"
+      },
+      1764700000.0
+     ],
+     [
+      {
+       "last_run_at": "x",
+       "next_due": "2025-12-02T18:26:40.500000Z"
+      },
+      1764700000.25
+     ],
+     [
+      {
+       "last_run_at": "x",
+       "next_due": "2025-12-01T00:00:00Z"
+      },
+      1764700000.25
+     ],
+     [
+      {
+       "last_run_at": "x",
+       "next_due": "tomorrow"
+      },
+      1764700000.25
+     ],
+     [
+      {
+       "last_run_at": "x",
+       "next_due": 5
+      },
+      1764700000.25
+     ],
+     [
+      {
+       "last_run_at": 1,
+       "next_due": "2026-01-01T00:00:00Z"
+      },
+      1764700000.25
+     ]
+    ]
+   },
+   "expect": "[0, 0, 100, 0, 100, 100, 0, 100, 100, 100]"
+  }
+ ]
+}

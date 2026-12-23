@@ -31,7 +31,6 @@
         "hooks": [
           {
             "command": "<BIN> hook --pm-guard",
-            "onFailure": "block",
             "timeout": 10,
             "type": "command"
           }
@@ -143,6 +142,16 @@
           {
             "command": "trusty-memory prompt-context",
             "timeout": 60,
+            "type": "command"
+          }
+        ],
+        "matcher": ""
+      },
+      {
+        "hooks": [
+          {
+            "command": "/usr/local/bin/tm hook --capture-prompt",
+            "timeout": 10,
             "type": "command"
           }
         ],

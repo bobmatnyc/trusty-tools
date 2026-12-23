@@ -166,3 +166,40 @@ fn issue_audit_check_never_fails() {
         assert_eq!(check.name, CHECK_NAME);
     }
 }
+
+/// #12445: the `gh` bound leaves room for the config reads under the row's.
+#[test]
+fn the_gh_budget_fits_inside_the_row_budget() {
+    assert!(
+        AUDIT_GH_BUDGET < crate::core::doctor_bounded::ROW_BUDGET,
+        "{AUDIT_GH_BUDGET:?}"
+    );
+}
+
+/// #12445: a `gh` that hangs is killed at the row's own `gh` bound, and the
+/// row reads Unknown — never Ok — with no `gh` child left running.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hung_gh_is_killed_before_the_row_budget() {
+    // #12964: the stub, its pid wait and its kill guard are the shared copy;
+    // its `Drop` kills a sleeper a red run leaves behind.
+    let mut stub = crate::core::gh_stub_tests::StubGh::hanging();
+    let gh_env = GhEnv::from_identity_vars(vec![(
+        crate::core::gh_session_shim::GH_SHIM_ENV.to_string(),
+        stub.dir().to_string_lossy().into_owned(),
+    )]);
+
+    // The `gh` budget leaves room for a fresh stub's first exec on macOS,
+    // which can take longer than 500 ms; it stays below the row bound.
+    let gh_budget = Duration::from_secs(2);
+    let row_bound = Duration::from_secs(5);
+    let row = crate::core::doctor_bounded::row_within(
+        CHECK_NAME,
+        row_bound,
+        check_issue_audit_recent_with(None, gh_env, gh_budget),
+    )
+    .await;
+
+    assert_eq!(row.name, CHECK_NAME);
+    assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+    stub.assert_reaped(&format!("the row (message: {})", row.message));
+}

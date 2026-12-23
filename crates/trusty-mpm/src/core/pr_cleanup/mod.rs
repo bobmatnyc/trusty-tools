@@ -93,6 +93,8 @@ mod landed;
 // #8301: the ownership gate `remove_one` applies before ending any claim.
 mod ownership;
 pub mod plan;
+// #12409: the sweep's per-tick GitHub read budget and per-entry back-off.
+pub mod read_budget;
 mod recheck;
 // #7771: `remove_one`, split out for the SLOC cap.
 pub mod registry;

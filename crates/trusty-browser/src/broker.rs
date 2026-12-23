@@ -181,6 +181,8 @@ pub struct Inner {
     pub peers: Vec<Arc<Peer>>,
     /// Tab leases.
     pub claims: Vec<Claim>,
+    /// #12716: tabs an ended session opened and left open, by generation; in memory only.
+    pub orphans: Vec<(String, i64)>,
     /// Attached agent sessions.
     pub sessions: Vec<SessionRef>,
     /// Set by `close`; no background task acts after it.
@@ -230,8 +232,8 @@ pub struct Core {
     pub(crate) store_stale: AtomicBool,
     /// #11371: emulated tabs, reset when their lease ends.
     pub(crate) emulation: crate::emulation::State,
-    /// #12246: owner grants to type into secret fields, in memory only.
-    pub(crate) typing: crate::typing_grants::State,
+    /// #13300: the Architect side panel (threads, row records, reply queue).
+    pub(crate) panel: crate::panel::Panel,
     /// Self, for spawned tasks.
     pub this: Weak<Core>,
     inner: Mutex<Inner>,
@@ -302,6 +304,7 @@ impl Broker {
             ended: Vec::new(),
             peers: Vec::new(),
             claims: Vec::new(),
+            orphans: Vec::new(),
             sessions: Vec::new(),
             halted: false,
             next_session: 0,
@@ -322,7 +325,7 @@ impl Broker {
             store_io,
             store_stale: AtomicBool::new(false),
             emulation: Default::default(),
-            typing: Default::default(),
+            panel: crate::panel::Panel::open(&state),
             this: this.clone(),
             inner: Mutex::new(inner),
         });
@@ -350,6 +353,10 @@ impl Broker {
             let core = Arc::clone(&broker.core);
             broker.tasks.spawn(accept_loop(core, listener, name));
         }
+        // #13300: the panel reply tailer; stopped with the listeners in `close`.
+        broker
+            .tasks
+            .spawn(crate::panel_replies::run(Arc::clone(&broker.core)));
         Ok(broker)
     }
 

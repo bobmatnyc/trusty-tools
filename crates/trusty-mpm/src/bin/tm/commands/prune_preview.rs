@@ -138,6 +138,36 @@ pub(crate) fn removed_lines(body: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The lines naming each orphan the open-PR gate kept, and why (#12339).
+///
+/// Why: ruling Q3 — the preview must show the skip, or an open-PR tree reads
+/// as "not found" rather than as kept.
+/// What: a header with the count, then `  <path>: <reason>` per entry of the
+/// reply's `skipped_open_pr`; nothing when that array is absent or empty.
+/// Test: `open_pr_skip_lines_name_each_kept_tree_and_why_12339`.
+pub(crate) fn open_pr_skip_lines(body: &Value) -> Vec<String> {
+    let skips: Vec<&Value> = body
+        .get("skipped_open_pr")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    if skips.is_empty() {
+        return Vec::new();
+    }
+    let field = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("?").to_owned();
+    let mut out = vec![format!(
+        "kept {} worktree(s) for their pull-request state — an open PR, an unreadable \
+         state, or a detached HEAD (#12339):",
+        skips.len()
+    )];
+    out.extend(
+        skips
+            .iter()
+            .map(|s| format!("  {}: {}", field(s, "path"), field(s, "reason"))),
+    );
+    out
+}
+
 /// The preview, grouped by project, one line per path, with a total (#8782).
 ///
 /// What: a scope line, plus a line when the daemon does not scan this

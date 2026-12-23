@@ -326,3 +326,65 @@ async fn search_all_and_legacy_search_dispatch_equivalent_bodies() {
     assert!(bodies[0].get("stage").is_none_or(|v| v.is_null()));
     assert!(bodies[1].get("stage").is_none_or(|v| v.is_null()));
 }
+
+/// The `search_semantic` refusal text for an index with these settings.
+async fn semantic_refusal(lexical_only: bool, skip_vector: bool, semantic: &str) -> String {
+    let status = serde_json::json!({
+        "stages": {
+            "lexical":  { "status": "ready" },
+            "semantic": { "status": semantic },
+            "graph":    { "status": "skipped" },
+        },
+        "search_capabilities": ["bm25", "literal", "exact_match"],
+        "lexical_only": lexical_only,
+        "skip_vector": skip_vector,
+    });
+    let (daemon, bodies, _) = spawn_mock_daemon(status, serde_json::json!({ "results": [] })).await;
+    let resp = daemon
+        .server()
+        .dispatch(req(
+            "search_semantic",
+            serde_json::json!({ "index_id": "demo", "query": "x" }),
+        ))
+        .await;
+    assert!(bodies.lock().expect("captured").is_empty(), "no query sent");
+    let err = resp.error.expect("expected JSON-RPC error");
+    // The code stays: callers fall back to the lexical lane on it.
+    assert_eq!(err.code, STAGE_NOT_READY_CODE);
+    err.message
+}
+
+/// #13424: `search_semantic` refuses from the status snapshot, before the
+/// daemon's 503. On an index with vectors off by configuration it must say so
+/// and give that setting's remedy, not advise a wait that never ends.
+#[tokio::test]
+async fn search_semantic_names_configuration_when_vectors_are_off() {
+    for (lexical_only, skip_vector, remedy) in [
+        (true, false, "without lexical_only"),
+        (false, true, "{\"vector\": true}"),
+    ] {
+        let message = semantic_refusal(lexical_only, skip_vector, "skipped").await;
+        assert!(message.contains("off by configuration"), "{message}");
+        assert!(message.contains(remedy), "{message}");
+        assert!(message.contains("search_lexical"), "{message}");
+        assert!(!message.contains("wait for"), "{message}");
+    }
+}
+
+/// #13424 guard: a lane that can still become ready keeps the wait advice.
+#[tokio::test]
+async fn search_semantic_keeps_the_wait_advice_while_the_stage_can_clear() {
+    for (lexical_only, semantic) in [
+        (false, "pending"),
+        (false, "in_progress"),
+        (false, "failed"),
+        (true, "in_progress"),
+    ] {
+        let message = semantic_refusal(lexical_only, false, semantic).await;
+        assert!(
+            message.contains("wait for the reindex to complete"),
+            "{message}"
+        );
+        assert!(!message.contains("off by configuration"), "{message}");
+    }
+}

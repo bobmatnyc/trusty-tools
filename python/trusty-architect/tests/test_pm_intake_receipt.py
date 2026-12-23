@@ -35,7 +35,7 @@ def test_successful_append_exits_0_and_says_delivery_unconfirmed(tmp_path):
     (line,) = (tmp_path / "pm-messages.jsonl").read_text().splitlines()
     mid = pm_intake.msg_id(line)
     assert r.stdout == (f"queued-local {mid}: appended to {tmp_path / 'pm-messages.jsonl'}, delivery unconfirmed "
-                        f"(not yet acked by the Architect; do not resend; check: pm_intake.py receipt {mid})\n")
+                        f"(not yet acked by the Architect; do not resend; check: trusty-architect-inbox receipt {mid})\n")
     words = r.stdout.lower().replace("queued-local", "").split()
     assert "queued" not in words and "sent" not in words and "delivered" not in words, r.stdout
 

@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.11.5] — 2026-12-06
+
+### Changed
+
+- Republished against trusty-common 0.71.x; no code change.
+
 ## [0.11.4] — 2026-11-28
 
 ### Changed

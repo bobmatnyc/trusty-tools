@@ -5,7 +5,7 @@ and injects a shim, so one page file runs both under claude.ai and on localhost.
 What: `SHIM` defines window.claude.use over this server's JSON endpoints and emulates onSnapshot by polling every 2 s;
 `inject` inserts the shared tokens.css link and then the shim right after the document's own <head> (the /live page
 gets the link only). `page_rev` is sha1[:16] of the page file plus tokens.css and goes out as X-Page-Rev on every response:
-the shim holds the rev it was served with and reloads the tab once when it differs, after window.__stashDrafts(); it
+the shim holds the rev it was served with and reloads the tab once when it differs and no text field holds a draft, after window.__stashDrafts(); it
 also checks /config.json every 60 s and when the tab becomes visible, skipping while a text field holds text.
 `rev_of` is a collection's snapshot rev. `vendor_file` resolves one of the fixed reader-library names: marked and
 DOMPurify ship in templates/dashboard/vendor/; mermaid.min.js is not shipped and comes from the instance tree
@@ -48,19 +48,22 @@ SHIM = r"""<script>
   "use strict";
   var POLL_MS = 2000, FAIL_LIMIT = 5, listeners = new Set();
   var PAGE_REV = "__PAGE_REV__", reloading = false;
-  /* The server sends the served page's hash on every API response. A different hash means index.html changed since this tab loaded it: stash unsent drafts, then reload once. */
+  /* The server sends the served page's hash on every API response. A different hash means index.html changed since this tab loaded it: stash unsent drafts, then reload once. While a text field holds a draft it waits; the next API response checks again, so it reloads once the drafts are empty. */
   function checkRev(res) {
     var rev = res && res.headers && res.headers.get ? res.headers.get("X-Page-Rev") : null;
-    if (!rev || !PAGE_REV || rev === PAGE_REV || reloading) return;
+    if (!rev || !PAGE_REV || rev === PAGE_REV || reloading || hasDraft()) return;
     reloading = true;
     try { if (window.__stashDrafts) window.__stashDrafts(); } catch (_) {}
     location.reload();
   }
-  /* A tab left open with no API response (or a throttled background tab) never sees the new rev. Also check on a 60 s timer and when the tab becomes visible; skip while a text input or textarea holds text, and retry on the next tick. */
+  /* A tab left open with no API response (or a throttled background tab) never sees the new rev. Also check on a 60 s timer and when the tab becomes visible; skip while a draft is typed, and retry on the next tick. */
+  /* A draft: the page's own test (window.__hasDraft: a visible field of an open form or expanded row) when it defines one, else text in a form field. Search and filter boxes never count, so a saved filter cannot hold the reload. */
   function hasDraft() {
-    return Array.prototype.some.call(document.querySelectorAll("input, textarea"), function (el) {
+    if (typeof window !== "undefined" && typeof window.__hasDraft === "function") { try { return !!window.__hasDraft(); } catch (_) { return false; } }
+    if (typeof document === "undefined" || !document.querySelectorAll) return false;
+    return Array.prototype.some.call(document.querySelectorAll("form input, form textarea"), function (el) {
       var t = (el.type || "").toLowerCase();
-      return (el.tagName === "TEXTAREA" || t === "" || t === "text" || t === "search" || t === "url" || t === "email" || t === "password") && String(el.value || "").trim() !== "";
+      return (el.tagName === "TEXTAREA" || t === "" || t === "text" || t === "url" || t === "email" || t === "password") && !/(^q-|find$|filter$)/.test(el.id || "") && String(el.value || "").trim() !== "";
     });
   }
   function revPoll() {

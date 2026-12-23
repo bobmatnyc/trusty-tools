@@ -7,7 +7,7 @@
     "items",
     "B",
     "--json",
-    "{\"title\": \"x\", \"subs\": [{\"key\": \"a\", \"question\": \"q\", \"rec\": \"maybe\"}]}"
+    "{\"title\": \"x\", \"subs\": [{\"key\": \"a\", \"question\": \"q\", \"rec\": \"maybe\"}], \"summary\": \"A sample summary of the item\"}"
   ],
   "stdin": "",
   "env": {

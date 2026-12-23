@@ -1,0 +1,16 @@
+{
+ "expected": {
+  "-arch": "/il/datg",
+  "<E>-repos-a": "<R>/repos/a/.trusty-mpm/datg",
+  "<E>-repos-d-e": "<R>/repos/d.e/.trusty-mpm/datg",
+  "<E>-repos-org-b": "<R>/repos/org/b/.trusty-mpm/datg"
+ },
+ "files": {
+  "repos/.hid/.trusty-mpm/datg/x": "",
+  "repos/a/.trusty-mpm/datg/log.jsonl": "",
+  "repos/c/.trusty-mpm/other": "",
+  "repos/d.e/.trusty-mpm/datg/z": "",
+  "repos/f.txt": "x",
+  "repos/org/b/.trusty-mpm/datg/state.json": "{}"
+ }
+}

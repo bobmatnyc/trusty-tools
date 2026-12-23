@@ -12,7 +12,9 @@ const OKG_EXCLUDE_GLOBS: [&str; 2] = ["_sources/**", "_state/**"];
 async fn call(socket: &Path, method: &str, params: Value) -> anyhow::Result<Value> {
     search_rpc::call_at(socket, method, params, Duration::from_secs(3)).await
 }
-fn matches(root: &Path, value: &Value) -> bool {
+/// Whether `value`'s `root_path` and `root` resolve to one folder.
+// #13620: shared with the ask's bound search (`ask::okg_index`).
+pub(crate) fn matches(root: &Path, value: &Value) -> bool {
     value
         .get("root_path")
         .and_then(Value::as_str)
@@ -291,6 +293,8 @@ fn approve_owned_root(store: &ProtectedStore, config: Option<&Path>) -> anyhow::
             exclude: vec![],
             extensions: vec![],
             skip_kg: false,
+            // #13137: trusty-search added fields; their defaults keep this entry unchanged.
+            ..Default::default()
         },
         Some(&config),
     )
@@ -568,6 +572,7 @@ mod tests {
             exclude: vec!["private/**".into()],
             extensions: vec!["md".into()],
             skip_kg: true,
+            ..Default::default()
         };
         let original = AllowlistConfig {
             entries: vec![entry],

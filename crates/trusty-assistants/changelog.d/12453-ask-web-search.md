@@ -1,0 +1,2 @@
+Added
+- `ta ask`: a read-only `web_search` tool for simple lookups (query, up to 5 results: title, URL, snippet). It uses the internal trusty-websearch library, which needs no key. When a `brave` credential resolves at call time (`BRAVE_API_KEY` or the credential store), the key is passed to trusty-websearch, which adds Brave Search to the same search and ranks its results first. A Brave failure keeps the keyless results and adds one short note with the key redacted; other failures come back as plain error text (#12453).

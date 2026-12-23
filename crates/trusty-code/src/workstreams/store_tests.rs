@@ -585,3 +585,51 @@ async fn bind_session_rejects_closed_workstream() {
         Err(BindError::Closed(_))
     ));
 }
+
+/// #12518 S2a: when trusty-memory could not say which sessions are durable,
+/// the boot pass keeps every `session_id` rather than dropping the
+/// workstream link of a session a later adopt would restore.
+/// Test: this test.
+#[tokio::test]
+async fn reconcile_without_a_durable_answer_prunes_no_session_id() {
+    let dir = TempDir::new().expect("tempdir");
+    let path = store_file(&dir);
+    let mut store = WorkstreamStore::load(&path).await.expect("load");
+    let ws = store.create("A").await.expect("create");
+    store.bind_session(ws, "sess-durable").await.expect("bind");
+
+    let outcome = store
+        .reconcile_on_boot_keeping(None)
+        .await
+        .expect("reconcile");
+    assert_eq!(outcome.sessions_pruned, 0, "nothing is pruned");
+    assert_eq!(
+        store.get(ws).await.expect("get").session_ids,
+        vec!["sess-durable".to_string()]
+    );
+}
+
+/// #12518 S2a: a session id with a durable record is kept at boot even
+/// though the fresh registry holds no session; a dangling sibling is pruned.
+/// Test: this test.
+#[tokio::test]
+async fn reconcile_keeps_durable_session_ids() {
+    let dir = TempDir::new().expect("tempdir");
+    let path = store_file(&dir);
+    let mut store = WorkstreamStore::load(&path).await.expect("load");
+    let ws = store.create("A").await.expect("create");
+    store.bind_session(ws, "sess-durable").await.expect("bind");
+    store.bind_session(ws, "sess-gone").await.expect("bind");
+
+    let durable: HashSet<String> = ["sess-durable".to_string()].into();
+    let keep = crate::session::durable::boot_keep_set(&no_live_sessions(), Some(durable));
+    let outcome = store
+        .reconcile_on_boot_keeping(keep.as_ref())
+        .await
+        .expect("reconcile");
+    assert_eq!(outcome.sessions_pruned, 1, "only the dangling id goes");
+    assert_eq!(
+        store.get(ws).await.expect("get").session_ids,
+        vec!["sess-durable".to_string()]
+    );
+}

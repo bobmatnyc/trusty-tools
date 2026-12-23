@@ -139,6 +139,7 @@ fn deploy(dir: &Path, host: &FakeHost, mode: Mode, version: &str) -> anyhow::Res
 pub(crate) const LIVE: Mode = Mode {
     dry_run: false,
     restart: true,
+    replace_edited: false,
 };
 
 /// Every file below `dir` and its bytes; symlinks by their target.
@@ -347,6 +348,31 @@ fn a_changed_poller_script_restarts_it_exactly_once_11368() {
     assert_eq!(host.restarts.get(), 1);
 }
 
+/// Why: #11844 — the poller session runs `poll-supervise.sh`, so a changed
+/// copy must reach the running poller.
+/// What: only `poll-supervise.sh` differs from the shipped bytes; the deploy
+/// restarts the running poller once and a second deploy restarts nothing.
+/// Test: this test.
+#[test]
+fn a_changed_poll_supervisor_restarts_the_poller_once_11844() {
+    let tmp = seeded_dir();
+    let dir = tmp.path();
+    std::fs::remove_file(dir.join("scripts/poll-supervise.sh")).unwrap();
+    let host = FakeHost {
+        running: true,
+        loaded: true,
+        ..FakeHost::default()
+    };
+    let steps = deploy(dir, &host, LIVE, VERSION).expect("deploy");
+    assert_eq!(
+        (host.restarts.get(), host.kickstarts.get()),
+        (1, 0),
+        "{steps:?}"
+    );
+    deploy(dir, &host, LIVE, VERSION).expect("deploy again");
+    assert_eq!(host.restarts.get(), 1);
+}
+
 /// #11368 Q4: a changed dashboard script kickstarts a loaded agent once.
 #[test]
 fn a_changed_dashboard_script_kickstarts_a_loaded_agent_once_11368() {
@@ -394,6 +420,7 @@ fn inside_claude_code_the_deploy_restarts_nothing_11368() {
     let inside = Mode {
         dry_run: false,
         restart: false,
+        replace_edited: false,
     };
     let steps = deploy(dir, &host, inside, VERSION).expect("deploy");
     assert_eq!((host.restarts.get(), host.kickstarts.get()), (0, 0));
@@ -438,6 +465,7 @@ fn dry_run_writes_nothing_11368() {
     let dry = Mode {
         dry_run: true,
         restart: true,
+        replace_edited: false,
     };
     let steps = deploy(dir, &host, dry, VERSION).expect("plan");
     let text: Vec<String> = steps.iter().map(|s| s.render_line()).collect();
@@ -677,3 +705,7 @@ fn a_failed_deploy_names_the_failed_step_11961() {
     );
     assert_eq!(failed_text(&steps[..1]), None);
 }
+
+// #12406: the stale, current, missing and `--replace-edited` cases.
+#[path = "launch_deploy_12406_tests.rs"]
+mod replace_edited_12406;

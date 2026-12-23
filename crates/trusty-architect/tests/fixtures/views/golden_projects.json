@@ -1,0 +1,462 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a2e093f551036500d7933966097d25c001eccd39",
+  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "scripts": {
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "datg.py": "39f3a8344880f1f54cfb65ced7e915358f15de00",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "view": "projects",
+ "cases": [
+  {
+   "name": "main",
+   "files": {
+    "alpha/Cargo.toml": "[package]\nname = \"alpha\"\nversion = \"1.2.3\"\n",
+    "alpha/package.json": "{\n \"name\": \"alpha-web\",\n \"version\": true\n}",
+    "alpha/pyproject.toml": "[project]\nname = \"alpha-py\"\nrequires-python = \">=3.11\"\n",
+    "alpha/go.mod": "module   example.com/alpha\n\ngo 1.22\n",
+    "alpha/Gemfile": "",
+    "alpha/requirements.txt": "",
+    "alpha/pom.xml": "",
+    "alpha/build.gradle": "",
+    "alpha/.trusty-mpm.toml": "name = \"alpha\"\napi_token = \"x\"\nlong = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nshaped = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\ntags = [\"one\", \"two\"]\nwhen = 1979-05-27\nn = 3\nf = 1.5\nyes = true\n[deep]\nkey = \"v\"\ninner = { a = 1 }\nlist = [\"x\"]\n",
+    "alpha/.trusty-mpm/config.toml": "this is = not toml [",
+    "alpha/.trusty-mpm/secrets.json": "{}",
+    "alpha/.trusty-mpm/notes.md": "",
+    "alpha/.claude/settings.json": "{\n \"model\": \"opus\",\n \"permissions\": {\n  \"defaultMode\": \"plan\"\n },\n \"env\": {\n  \"ZED\": \"value-never-shown\",\n  \"ALPHA\": \"1\"\n },\n \"hooks\": {\n  \"Stop\": [],\n  \"PreToolUse\": []\n },\n \"enabledPlugins\": {\n  \"a\": true,\n  \"b\": false,\n  \"c\": true\n }\n}",
+    "alpha/.claude/settings.local.json": "[1]",
+    "alpha/.mcp.json": "{\n \"mcpServers\": {\n  \"zeta\": {},\n  \"alpha\": {}\n }\n}",
+    "alpha/CLAUDE.md": "# hi\n",
+    "alpha/AGENTS.md": "café\n",
+    "alpha/TICKETING.md": {
+     "symlink": "$ROOT/outside.md"
+    },
+    "outside.md": "x",
+    "alpha/.claude/agents/a.md": "---\nname: \"agent-a\"\ndescription: >\n  first line\n  second line\nmodel: sonnet\n---\nbody\n",
+    "alpha/.claude/agents/b.md": "no front matter\n",
+    "alpha/.claude/agents/token-helper.md": "---\nname: hidden\n---\n",
+    "alpha/.claude/agents/long.md": "---\ndescription: wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n---\n",
+    "alpha/.claude/agents/notes.txt": "x",
+    "alpha/sub/x": "x",
+    "beta-docs/CLAUDE.md": "b\n",
+    "ws/Cargo.toml": "[workspace]\nmembers = [\"a\", \"b\"]\n[workspace.package]\nversion = \"0.9.0\"\n[package]\nversion.workspace = true\n",
+    "home/Documents/x/CLAUDE.md": "never read\n"
+   },
+   "call": {
+    "registry": {
+     "rows": [
+      {
+       "name": "alpha",
+       "path": "$ROOT/alpha",
+       "owner": "acme",
+       "repo": "alpha"
+      },
+      {
+       "name": "Beta",
+       "path": null,
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "gone",
+       "path": "$ROOT/gone",
+       "owner": "acme",
+       "repo": "gone"
+      },
+      {
+       "name": "ws",
+       "path": "$ROOT/ws",
+       "owner": "acme",
+       "repo": ""
+      },
+      {
+       "name": "missing",
+       "path": "$ROOT/nope",
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "icloud",
+       "path": "$ROOT/home/Documents/x",
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "allow": {
+     "beta": "$ROOT/beta-docs",
+     "alpha": "$ROOT/alpha",
+     "stray": "$ROOT/zzz"
+    },
+    "tmux": {
+     "code": 0,
+     "stdout": "tm-alpha\t@1\t%1\t$ROOT/alpha\tclaude\t1\t1764690000\ntm-alpha\t@2\t%2\t$ROOT/alpha/sub\tzsh\t0\tabc\ntm-alpha\t@3\t%3\t/elsewhere\tzsh\t0\t1764690500\ntm-beta\t@4\t%4\t$ROOT/beta-docs\tvim\t0\t1764680000\nshort\tline\ntm-icloud\t@5\t%5\t$ROOT/home/Documents/x\tzsh\t1\t1\n"
+    },
+    "sess_ids": {
+     "tm-alpha": "S07"
+    },
+    "lifecycle": {
+     "gone": {
+      "state": "archived",
+      "label": "acme/gone",
+      "archived_root": "$ROOT/archive/gone",
+      "original_root": "$ROOT/gone",
+      "at": "2025-11-20T10:00:00Z"
+     },
+     "zold": {
+      "state": "decommissioned"
+     },
+     "live": {
+      "state": "active",
+      "label": "Live"
+     }
+    },
+    "home": "$ROOT/home"
+   },
+   "expect": "{\"projects\": [{\"id\": \"alpha\", \"label\": \"acme/alpha\", \"no_github_url\": false, \"registered_path\": \"$ROOT/alpha\", \"roots\": [], \"root\": \"$ROOT/alpha\", \"owner\": \"acme\", \"repo\": \"alpha\", \"scanned\": true, \"sessions\": [{\"name\": \"tm-alpha\", \"id\": \"S07\", \"attached\": true, \"activity\": \"2025-12-02T15:40:00Z\", \"panes\": [{\"window\": \"@1\", \"pane\": \"%1\", \"path\": \"$ROOT/alpha\", \"command\": \"claude\", \"activity\": \"2025-12-02T15:40:00Z\"}, {\"window\": \"@2\", \"pane\": \"%2\", \"path\": \"$ROOT/alpha/sub\", \"command\": \"zsh\", \"activity\": null}]}], \"stack\": [{\"kind\": \"rust\", \"name\": \"alpha\", \"version\": \"1.2.3\"}, {\"kind\": \"node\", \"name\": \"alpha-web\", \"version\": null}, {\"kind\": \"python\", \"name\": \"alpha-py\", \"version\": \">=3.11\"}, {\"kind\": \"go\", \"name\": \"example.com/alpha\", \"version\": \"1.22\"}, {\"kind\": \"ruby\", \"name\": \"Gemfile\", \"version\": null}, {\"kind\": \"java\", \"name\": \"pom.xml\", \"version\": null}], \"config\": [{\"file\": \".trusty-mpm.toml\", \"kind\": \"toml\", \"bytes\": 296, \"fields\": {\"name\": \"alpha\", \"tags\": \"one, two\", \"n\": 3, \"f\": 1.5, \"yes\": true, \"deep.key\": \"v\"}, \"doc\": null}, {\"file\": \".trusty-mpm/config.toml\", \"kind\": \"toml\", \"bytes\": 20, \"fields\": {}, \"doc\": null}, {\"file\": \".claude/settings.json\", \"kind\": \"settings\", \"bytes\": 238, \"fields\": {\"model\": \"opus\", \"permissions.defaultMode\": \"plan\", \"env (names only)\": \"ALPHA, ZED\", \"hooks\": \"PreToolUse, Stop\", \"plugins\": \"2 enabled, 1 disabled\"}, \"doc\": null}, {\"file\": \".claude/settings.local.json\", \"kind\": \"settings\", \"bytes\": 3, \"fields\": {}, \"doc\": null}, {\"file\": \".mcp.json\", \"kind\": \"mcp\", \"bytes\": 51, \"fields\": {\"mcp servers\": \"alpha, zeta\"}, \"doc\": null}, {\"file\": \"CLAUDE.md\", \"kind\": \"md\", \"bytes\": 5, \"fields\": {}, \"doc\": \"#doc/alpha/CLAUDE.md\"}, {\"file\": \"AGENTS.md\", \"kind\": \"md\", \"bytes\": 6, \"fields\": {}, \"doc\": \"#doc/alpha/AGENTS.md\"}, {\"file\": \".trusty-mpm/\", \"kind\": \"dir\", \"bytes\": null, \"fields\": {\"entries\": \"config.toml, notes.md\"}, \"doc\": null}], \"agents\": [{\"file\": \".claude/agents/a.md\", \"name\": \"agent-a\", \"description\": \"first line second line\", \"description_full\": \"first line second line\", \"model\": \"sonnet\"}, {\"file\": \".claude/agents/b.md\", \"name\": \"b\", \"description\": \"\", \"description_full\": \"\", \"model\": null}, {\"file\": \".claude/agents/long.md\", \"name\": \"long\", \"description\": \"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww...\", \"description_full\": \"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"model\": null}, {\"file\": \".claude/agents/token-helper.md\", \"name\": \"token-helper\", \"description\": \"\", \"description_full\": \"\", \"model\": null}]}, {\"id\": \"Beta\", \"label\": \"Beta\", \"no_github_url\": true, \"registered_path\": null, \"roots\": [\"$ROOT/beta-docs\"], \"root\": \"$ROOT/beta-docs\", \"owner\": null, \"repo\": null, \"scanned\": true, \"sessions\": [{\"name\": \"tm-beta\", \"id\": null, \"attached\": false, \"activity\": \"2025-12-02T12:53:20Z\", \"panes\": [{\"window\": \"@4\", \"pane\": \"%4\", \"path\": \"$ROOT/beta-docs\", \"command\": \"vim\", \"activity\": \"2025-12-02T12:53:20Z\"}]}], \"stack\": [], \"config\": [{\"file\": \"CLAUDE.md\", \"kind\": \"md\", \"bytes\": 2, \"fields\": {}, \"doc\": \"#doc/beta/CLAUDE.md\"}], \"agents\": []}, {\"id\": \"icloud\", \"label\": \"icloud\", \"no_github_url\": true, \"registered_path\": \"$ROOT/home/Documents/x\", \"roots\": [], \"root\": \"$ROOT/home/Documents/x\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"missing\", \"label\": \"missing\", \"no_github_url\": true, \"registered_path\": \"$ROOT/nope\", \"roots\": [], \"root\": \"$ROOT/nope\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"ws\", \"label\": \"ws\", \"no_github_url\": true, \"registered_path\": \"$ROOT/ws\", \"roots\": [], \"root\": \"$ROOT/ws\", \"owner\": \"acme\", \"repo\": \"\", \"scanned\": true, \"sessions\": [], \"stack\": [{\"kind\": \"rust\", \"name\": \"workspace (2 members)\", \"version\": \"0.9.0\"}], \"config\": [], \"agents\": []}], \"archived\": [{\"id\": \"gone\", \"label\": \"acme/gone\", \"owner\": null, \"repo\": null, \"state\": \"archived\", \"archived_root\": \"$ROOT/archive/gone\", \"original_root\": \"$ROOT/gone\", \"at\": \"2025-11-20T10:00:00Z\"}, {\"id\": \"zold\", \"label\": \"zold\", \"owner\": null, \"repo\": null, \"state\": \"decommissioned\", \"archived_root\": null, \"original_root\": null, \"at\": null}], \"registry_error\": null}"
+  },
+  {
+   "name": "tmux-timeout",
+   "files": {
+    "alpha/Cargo.toml": "[package]\nname = \"alpha\"\nversion = \"1.2.3\"\n",
+    "alpha/package.json": "{\n \"name\": \"alpha-web\",\n \"version\": true\n}",
+    "alpha/pyproject.toml": "[project]\nname = \"alpha-py\"\nrequires-python = \">=3.11\"\n",
+    "alpha/go.mod": "module   example.com/alpha\n\ngo 1.22\n",
+    "alpha/Gemfile": "",
+    "alpha/requirements.txt": "",
+    "alpha/pom.xml": "",
+    "alpha/build.gradle": "",
+    "alpha/.trusty-mpm.toml": "name = \"alpha\"\napi_token = \"x\"\nlong = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\nshaped = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\ntags = [\"one\", \"two\"]\nwhen = 1979-05-27\nn = 3\nf = 1.5\nyes = true\n[deep]\nkey = \"v\"\ninner = { a = 1 }\nlist = [\"x\"]\n",
+    "alpha/.trusty-mpm/config.toml": "this is = not toml [",
+    "alpha/.trusty-mpm/secrets.json": "{}",
+    "alpha/.trusty-mpm/notes.md": "",
+    "alpha/.claude/settings.json": "{\n \"model\": \"opus\",\n \"permissions\": {\n  \"defaultMode\": \"plan\"\n },\n \"env\": {\n  \"ZED\": \"value-never-shown\",\n  \"ALPHA\": \"1\"\n },\n \"hooks\": {\n  \"Stop\": [],\n  \"PreToolUse\": []\n },\n \"enabledPlugins\": {\n  \"a\": true,\n  \"b\": false,\n  \"c\": true\n }\n}",
+    "alpha/.claude/settings.local.json": "[1]",
+    "alpha/.mcp.json": "{\n \"mcpServers\": {\n  \"zeta\": {},\n  \"alpha\": {}\n }\n}",
+    "alpha/CLAUDE.md": "# hi\n",
+    "alpha/AGENTS.md": "café\n",
+    "alpha/TICKETING.md": {
+     "symlink": "$ROOT/outside.md"
+    },
+    "outside.md": "x",
+    "alpha/.claude/agents/a.md": "---\nname: \"agent-a\"\ndescription: >\n  first line\n  second line\nmodel: sonnet\n---\nbody\n",
+    "alpha/.claude/agents/b.md": "no front matter\n",
+    "alpha/.claude/agents/token-helper.md": "---\nname: hidden\n---\n",
+    "alpha/.claude/agents/long.md": "---\ndescription: wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n---\n",
+    "alpha/.claude/agents/notes.txt": "x",
+    "alpha/sub/x": "x",
+    "beta-docs/CLAUDE.md": "b\n",
+    "ws/Cargo.toml": "[workspace]\nmembers = [\"a\", \"b\"]\n[workspace.package]\nversion = \"0.9.0\"\n[package]\nversion.workspace = true\n",
+    "home/Documents/x/CLAUDE.md": "never read\n"
+   },
+   "call": {
+    "registry": {
+     "rows": [
+      {
+       "name": "alpha",
+       "path": "$ROOT/alpha",
+       "owner": "acme",
+       "repo": "alpha"
+      },
+      {
+       "name": "Beta",
+       "path": null,
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "gone",
+       "path": "$ROOT/gone",
+       "owner": "acme",
+       "repo": "gone"
+      },
+      {
+       "name": "ws",
+       "path": "$ROOT/ws",
+       "owner": "acme",
+       "repo": ""
+      },
+      {
+       "name": "missing",
+       "path": "$ROOT/nope",
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "icloud",
+       "path": "$ROOT/home/Documents/x",
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "allow": {
+     "beta": "$ROOT/beta-docs",
+     "alpha": "$ROOT/alpha",
+     "stray": "$ROOT/zzz"
+    },
+    "tmux": "timeout",
+    "sess_ids": {
+     "tm-alpha": "S07"
+    },
+    "lifecycle": {
+     "gone": {
+      "state": "archived",
+      "label": "acme/gone",
+      "archived_root": "$ROOT/archive/gone",
+      "original_root": "$ROOT/gone",
+      "at": "2025-11-20T10:00:00Z"
+     },
+     "zold": {
+      "state": "decommissioned"
+     },
+     "live": {
+      "state": "active",
+      "label": "Live"
+     }
+    },
+    "home": "$ROOT/home"
+   },
+   "expect": "{\"projects\": [{\"id\": \"alpha\", \"label\": \"acme/alpha\", \"no_github_url\": false, \"registered_path\": \"$ROOT/alpha\", \"roots\": [], \"root\": \"$ROOT/alpha\", \"owner\": \"acme\", \"repo\": \"alpha\", \"scanned\": true, \"sessions\": [], \"stack\": [{\"kind\": \"rust\", \"name\": \"alpha\", \"version\": \"1.2.3\"}, {\"kind\": \"node\", \"name\": \"alpha-web\", \"version\": null}, {\"kind\": \"python\", \"name\": \"alpha-py\", \"version\": \">=3.11\"}, {\"kind\": \"go\", \"name\": \"example.com/alpha\", \"version\": \"1.22\"}, {\"kind\": \"ruby\", \"name\": \"Gemfile\", \"version\": null}, {\"kind\": \"java\", \"name\": \"pom.xml\", \"version\": null}], \"config\": [{\"file\": \".trusty-mpm.toml\", \"kind\": \"toml\", \"bytes\": 296, \"fields\": {\"name\": \"alpha\", \"tags\": \"one, two\", \"n\": 3, \"f\": 1.5, \"yes\": true, \"deep.key\": \"v\"}, \"doc\": null}, {\"file\": \".trusty-mpm/config.toml\", \"kind\": \"toml\", \"bytes\": 20, \"fields\": {}, \"doc\": null}, {\"file\": \".claude/settings.json\", \"kind\": \"settings\", \"bytes\": 238, \"fields\": {\"model\": \"opus\", \"permissions.defaultMode\": \"plan\", \"env (names only)\": \"ALPHA, ZED\", \"hooks\": \"PreToolUse, Stop\", \"plugins\": \"2 enabled, 1 disabled\"}, \"doc\": null}, {\"file\": \".claude/settings.local.json\", \"kind\": \"settings\", \"bytes\": 3, \"fields\": {}, \"doc\": null}, {\"file\": \".mcp.json\", \"kind\": \"mcp\", \"bytes\": 51, \"fields\": {\"mcp servers\": \"alpha, zeta\"}, \"doc\": null}, {\"file\": \"CLAUDE.md\", \"kind\": \"md\", \"bytes\": 5, \"fields\": {}, \"doc\": \"#doc/alpha/CLAUDE.md\"}, {\"file\": \"AGENTS.md\", \"kind\": \"md\", \"bytes\": 6, \"fields\": {}, \"doc\": \"#doc/alpha/AGENTS.md\"}, {\"file\": \".trusty-mpm/\", \"kind\": \"dir\", \"bytes\": null, \"fields\": {\"entries\": \"config.toml, notes.md\"}, \"doc\": null}], \"agents\": [{\"file\": \".claude/agents/a.md\", \"name\": \"agent-a\", \"description\": \"first line second line\", \"description_full\": \"first line second line\", \"model\": \"sonnet\"}, {\"file\": \".claude/agents/b.md\", \"name\": \"b\", \"description\": \"\", \"description_full\": \"\", \"model\": null}, {\"file\": \".claude/agents/long.md\", \"name\": \"long\", \"description\": \"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww...\", \"description_full\": \"wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"model\": null}, {\"file\": \".claude/agents/token-helper.md\", \"name\": \"token-helper\", \"description\": \"\", \"description_full\": \"\", \"model\": null}]}, {\"id\": \"Beta\", \"label\": \"Beta\", \"no_github_url\": true, \"registered_path\": null, \"roots\": [\"$ROOT/beta-docs\"], \"root\": \"$ROOT/beta-docs\", \"owner\": null, \"repo\": null, \"scanned\": true, \"sessions\": [], \"stack\": [], \"config\": [{\"file\": \"CLAUDE.md\", \"kind\": \"md\", \"bytes\": 2, \"fields\": {}, \"doc\": \"#doc/beta/CLAUDE.md\"}], \"agents\": []}, {\"id\": \"icloud\", \"label\": \"icloud\", \"no_github_url\": true, \"registered_path\": \"$ROOT/home/Documents/x\", \"roots\": [], \"root\": \"$ROOT/home/Documents/x\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"missing\", \"label\": \"missing\", \"no_github_url\": true, \"registered_path\": \"$ROOT/nope\", \"roots\": [], \"root\": \"$ROOT/nope\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"ws\", \"label\": \"ws\", \"no_github_url\": true, \"registered_path\": \"$ROOT/ws\", \"roots\": [], \"root\": \"$ROOT/ws\", \"owner\": \"acme\", \"repo\": \"\", \"scanned\": true, \"sessions\": [], \"stack\": [{\"kind\": \"rust\", \"name\": \"workspace (2 members)\", \"version\": \"0.9.0\"}], \"config\": [], \"agents\": []}], \"archived\": [{\"id\": \"gone\", \"label\": \"acme/gone\", \"owner\": null, \"repo\": null, \"state\": \"archived\", \"archived_root\": \"$ROOT/archive/gone\", \"original_root\": \"$ROOT/gone\", \"at\": \"2025-11-20T10:00:00Z\"}, {\"id\": \"zold\", \"label\": \"zold\", \"owner\": null, \"repo\": null, \"state\": \"decommissioned\", \"archived_root\": null, \"original_root\": null, \"at\": null}], \"registry_error\": null}"
+  },
+  {
+   "name": "tmux-missing",
+   "files": {
+    "alpha/x": "x"
+   },
+   "call": {
+    "registry": {
+     "rows": [
+      {
+       "name": "alpha",
+       "path": "$ROOT/alpha",
+       "owner": "acme",
+       "repo": "alpha"
+      },
+      {
+       "name": "Beta",
+       "path": null,
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "gone",
+       "path": "$ROOT/gone",
+       "owner": "acme",
+       "repo": "gone"
+      },
+      {
+       "name": "ws",
+       "path": "$ROOT/ws",
+       "owner": "acme",
+       "repo": ""
+      },
+      {
+       "name": "missing",
+       "path": "$ROOT/nope",
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "icloud",
+       "path": "$ROOT/home/Documents/x",
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "allow": {
+     "beta": "$ROOT/beta-docs",
+     "alpha": "$ROOT/alpha",
+     "stray": "$ROOT/zzz"
+    },
+    "tmux": "missing",
+    "sess_ids": {
+     "tm-alpha": "S07"
+    },
+    "lifecycle": {},
+    "home": "$ROOT/home"
+   },
+   "expect": "{\"projects\": [{\"id\": \"alpha\", \"label\": \"acme/alpha\", \"no_github_url\": false, \"registered_path\": \"$ROOT/alpha\", \"roots\": [], \"root\": \"$ROOT/alpha\", \"owner\": \"acme\", \"repo\": \"alpha\", \"scanned\": true, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"gone\", \"label\": \"acme/gone\", \"no_github_url\": false, \"registered_path\": \"$ROOT/gone\", \"roots\": [], \"root\": \"$ROOT/gone\", \"owner\": \"acme\", \"repo\": \"gone\", \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"Beta\", \"label\": \"Beta\", \"no_github_url\": true, \"registered_path\": null, \"roots\": [\"$ROOT/beta-docs\"], \"root\": \"$ROOT/beta-docs\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"icloud\", \"label\": \"icloud\", \"no_github_url\": true, \"registered_path\": \"$ROOT/home/Documents/x\", \"roots\": [], \"root\": \"$ROOT/home/Documents/x\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"missing\", \"label\": \"missing\", \"no_github_url\": true, \"registered_path\": \"$ROOT/nope\", \"roots\": [], \"root\": \"$ROOT/nope\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"ws\", \"label\": \"ws\", \"no_github_url\": true, \"registered_path\": \"$ROOT/ws\", \"roots\": [], \"root\": \"$ROOT/ws\", \"owner\": \"acme\", \"repo\": \"\", \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}], \"archived\": [], \"registry_error\": null}"
+  },
+  {
+   "name": "tmux-nonzero",
+   "files": {
+    "alpha/x": "x"
+   },
+   "call": {
+    "registry": {
+     "rows": [
+      {
+       "name": "alpha",
+       "path": "$ROOT/alpha",
+       "owner": "acme",
+       "repo": "alpha"
+      },
+      {
+       "name": "Beta",
+       "path": null,
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "gone",
+       "path": "$ROOT/gone",
+       "owner": "acme",
+       "repo": "gone"
+      },
+      {
+       "name": "ws",
+       "path": "$ROOT/ws",
+       "owner": "acme",
+       "repo": ""
+      },
+      {
+       "name": "missing",
+       "path": "$ROOT/nope",
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "icloud",
+       "path": "$ROOT/home/Documents/x",
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "allow": {
+     "beta": "$ROOT/beta-docs",
+     "alpha": "$ROOT/alpha",
+     "stray": "$ROOT/zzz"
+    },
+    "tmux": {
+     "code": 1,
+     "stdout": "tm-alpha\t@1\t%1\t$ROOT/alpha\tclaude\t1\t1764690000\ntm-alpha\t@2\t%2\t$ROOT/alpha/sub\tzsh\t0\tabc\ntm-alpha\t@3\t%3\t/elsewhere\tzsh\t0\t1764690500\ntm-beta\t@4\t%4\t$ROOT/beta-docs\tvim\t0\t1764680000\nshort\tline\ntm-icloud\t@5\t%5\t$ROOT/home/Documents/x\tzsh\t1\t1\n"
+    },
+    "sess_ids": {
+     "tm-alpha": "S07"
+    },
+    "lifecycle": {},
+    "home": "$ROOT/home"
+   },
+   "expect": "{\"projects\": [{\"id\": \"alpha\", \"label\": \"acme/alpha\", \"no_github_url\": false, \"registered_path\": \"$ROOT/alpha\", \"roots\": [], \"root\": \"$ROOT/alpha\", \"owner\": \"acme\", \"repo\": \"alpha\", \"scanned\": true, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"gone\", \"label\": \"acme/gone\", \"no_github_url\": false, \"registered_path\": \"$ROOT/gone\", \"roots\": [], \"root\": \"$ROOT/gone\", \"owner\": \"acme\", \"repo\": \"gone\", \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"Beta\", \"label\": \"Beta\", \"no_github_url\": true, \"registered_path\": null, \"roots\": [\"$ROOT/beta-docs\"], \"root\": \"$ROOT/beta-docs\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"icloud\", \"label\": \"icloud\", \"no_github_url\": true, \"registered_path\": \"$ROOT/home/Documents/x\", \"roots\": [], \"root\": \"$ROOT/home/Documents/x\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"missing\", \"label\": \"missing\", \"no_github_url\": true, \"registered_path\": \"$ROOT/nope\", \"roots\": [], \"root\": \"$ROOT/nope\", \"owner\": null, \"repo\": null, \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}, {\"id\": \"ws\", \"label\": \"ws\", \"no_github_url\": true, \"registered_path\": \"$ROOT/ws\", \"roots\": [], \"root\": \"$ROOT/ws\", \"owner\": \"acme\", \"repo\": \"\", \"scanned\": false, \"sessions\": [], \"stack\": [], \"config\": [], \"agents\": []}], \"archived\": [], \"registry_error\": null}"
+  },
+  {
+   "name": "registry-error",
+   "files": {},
+   "call": {
+    "registry": {
+     "error": [
+      "BridgeError",
+      "tm registry unreadable or malformed: $ROOT/reg.json"
+     ]
+    },
+    "allow": {
+     "beta": "$ROOT/beta-docs",
+     "alpha": "$ROOT/alpha",
+     "stray": "$ROOT/zzz"
+    },
+    "tmux": {
+     "code": 0,
+     "stdout": "tm-alpha\t@1\t%1\t$ROOT/alpha\tclaude\t1\t1764690000\ntm-alpha\t@2\t%2\t$ROOT/alpha/sub\tzsh\t0\tabc\ntm-alpha\t@3\t%3\t/elsewhere\tzsh\t0\t1764690500\ntm-beta\t@4\t%4\t$ROOT/beta-docs\tvim\t0\t1764680000\nshort\tline\ntm-icloud\t@5\t%5\t$ROOT/home/Documents/x\tzsh\t1\t1\n"
+    },
+    "sess_ids": {
+     "tm-alpha": "S07"
+    },
+    "lifecycle": {
+     "gone": {
+      "state": "archived",
+      "label": "acme/gone",
+      "archived_root": "$ROOT/archive/gone",
+      "original_root": "$ROOT/gone",
+      "at": "2025-11-20T10:00:00Z"
+     },
+     "zold": {
+      "state": "decommissioned"
+     },
+     "live": {
+      "state": "active",
+      "label": "Live"
+     }
+    },
+    "home": "$ROOT/home"
+   },
+   "expect": "{\"projects\": [], \"archived\": [{\"id\": \"gone\", \"label\": \"acme/gone\", \"owner\": null, \"repo\": null, \"state\": \"archived\", \"archived_root\": \"$ROOT/archive/gone\", \"original_root\": \"$ROOT/gone\", \"at\": \"2025-11-20T10:00:00Z\"}, {\"id\": \"zold\", \"label\": \"zold\", \"owner\": null, \"repo\": null, \"state\": \"decommissioned\", \"archived_root\": null, \"original_root\": null, \"at\": null}], \"registry_error\": \"BridgeError: tm registry unreadable or malformed: $ROOT/reg.json\"}"
+  },
+  {
+   "name": "manifest-wrong-shape",
+   "files": {
+    "alpha/Cargo.toml": "package = \"x\"\n"
+   },
+   "call": {
+    "registry": {
+     "rows": [
+      {
+       "name": "alpha",
+       "path": "$ROOT/alpha",
+       "owner": "acme",
+       "repo": "alpha"
+      },
+      {
+       "name": "Beta",
+       "path": null,
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "gone",
+       "path": "$ROOT/gone",
+       "owner": "acme",
+       "repo": "gone"
+      },
+      {
+       "name": "ws",
+       "path": "$ROOT/ws",
+       "owner": "acme",
+       "repo": ""
+      },
+      {
+       "name": "missing",
+       "path": "$ROOT/nope",
+       "owner": null,
+       "repo": null
+      },
+      {
+       "name": "icloud",
+       "path": "$ROOT/home/Documents/x",
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "allow": {
+     "beta": "$ROOT/beta-docs",
+     "alpha": "$ROOT/alpha",
+     "stray": "$ROOT/zzz"
+    },
+    "tmux": {
+     "code": 0,
+     "stdout": "tm-alpha\t@1\t%1\t$ROOT/alpha\tclaude\t1\t1764690000\ntm-alpha\t@2\t%2\t$ROOT/alpha/sub\tzsh\t0\tabc\ntm-alpha\t@3\t%3\t/elsewhere\tzsh\t0\t1764690500\ntm-beta\t@4\t%4\t$ROOT/beta-docs\tvim\t0\t1764680000\nshort\tline\ntm-icloud\t@5\t%5\t$ROOT/home/Documents/x\tzsh\t1\t1\n"
+    },
+    "sess_ids": {
+     "tm-alpha": "S07"
+    },
+    "lifecycle": {},
+    "home": "$ROOT/home"
+   },
+   "expect": {
+    "raised": "AttributeError: 'str' object has no attribute 'get'"
+   }
+  }
+ ]
+}

@@ -28,6 +28,7 @@
 mod checks;
 pub mod cli;
 mod help;
+mod item_text; // #12294: Architect b06f75973c, a D/B/A row needs a title and a description
 mod normalize;
 mod reminders;
 mod replay;
@@ -46,7 +47,7 @@ use crate::pyjson_load::{PyInt, PyValue};
 use crate::pyval::get;
 use crate::tasks::store_read::PyDoc;
 
-pub use cli::{Kick, Options, run};
+pub use cli::{FooterLineError, Kick, Options, footer_line, run};
 #[doc(hidden)]
 pub use replay::replay;
 

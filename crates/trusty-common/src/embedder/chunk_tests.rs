@@ -489,6 +489,13 @@ fn default_input_window_is_none() {
     assert_eq!(NoWindow.input_window(), None);
 }
 
+// #12271: an embedder that exposes no identity never claims one.
+#[test]
+fn default_identity_is_none() {
+    assert_eq!(NoWindow.identity(), None);
+    assert_eq!(MockEmbedder::new(8).identity(), None);
+}
+
 #[test]
 fn mock_embedder_input_window_is_configurable() {
     assert_eq!(MockEmbedder::new(8).input_window(), None);

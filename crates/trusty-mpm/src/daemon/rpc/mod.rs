@@ -33,6 +33,11 @@ pub mod sessions_legacy;
 /// HTTP handlers both call, so one route has one implementation.
 pub mod sessions_legacy_ops;
 
+// #13910: the record a SessionStart leaves — its workdir and supersession.
+#[cfg(test)]
+#[path = "session_start_record_tests.rs"]
+mod session_start_record_tests;
+
 /// Registration for the managed-session lifecycle, the SESSCTL control plane,
 /// and the L2 proxy (#6288 slice 4).
 pub mod managed;

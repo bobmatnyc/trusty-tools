@@ -38,13 +38,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use crate::agent_loop::{
-    AgentLoop, AgentLoopConfig, CompactionConfig, ToolEventSink, resolve_cadence_config,
+    AgentLoop, AgentLoopConfig, AgentLoopError, CompactionConfig, ToolEventSink,
+    resolve_cadence_config,
 };
 use crate::agents::AgentConfig;
 use crate::agents::skill_refs::user_skill_refs_dir;
 use crate::binding::ProjectBinding;
 use crate::jsonrpc::RpcError;
-use crate::llm::{DebugCaptureSink, InferenceAdapter, wrap_with_debug_capture};
+use crate::llm::{DebugCaptureSink, InferenceAdapter, charge, wrap_with_debug_capture};
 use crate::mode::HarnessMode;
 use crate::project_context::load_project_context;
 use crate::prompt::assemble_system_prompt_for_mode;
@@ -57,23 +58,18 @@ use crate::run_task::{
     resolve_agent_model_slug,
 };
 use crate::runner::{InProcessAgentRunner, RegistryFactory};
-use crate::session::{SessionRegistry, SessionStatus, TaskResult, TaskResultStatus};
+use crate::session::SessionRegistry;
 use crate::skills::{FsSkillResolver, format_skill_catalog, locate_skills_dir};
-use crate::task::result_capture;
+use crate::task::result_capture::{self, finish_with_failure};
 use crate::tools::{
-    AgentOutput, AgentRunner, BashTool, ClearGoalTool, DelegateToAgentTool, EditTool,
-    FinishTaskTool, GlobTool, GrepTool, ListDirTool, ReadFileTool, RecallSessionTool, RunContext,
-    SetGoalTool, SkillResolver, TodoWriteTool, ToolRegistry, TrustySearchTool, UseSkillTool,
-    WriteFileTool, WriteFilesTool,
+    AgentRunner, BashTool, ClearGoalTool, DelegateToAgentTool, EditTool, FinishTaskTool, GlobTool,
+    GrepTool, ListDirTool, ReadFileTool, RecallSessionTool, RunContext, SetGoalTool, SkillResolver,
+    TodoWriteTool, ToolRegistry, TrustySearchTool, UseSkillTool, WriteFileTool, WriteFilesTool,
 };
 
+use super::micro;
 use super::sink::SessionToolEventSink;
 use super::todo_store::SessionTodoStore;
-
-/// Default bash timeout for the engineer's tools, in seconds (mirrors
-/// `run_task::ENGINEER_BASH_TIMEOUT_SECS` — not exported, so duplicated as a
-/// small constant rather than restructuring that module's visibility).
-const ENGINEER_BASH_TIMEOUT_SECS: u64 = 120;
 
 /// Hardcoded delegated engineer agent name, matching the `run_task`/fixture
 /// convention used across this crate (`<agents_dir>/python-engineer.md`).
@@ -105,6 +101,9 @@ pub struct TaskRunParams {
     pub binding: ProjectBinding,
     pub agents_dir: PathBuf,
     pub model_override: Option<String>,
+    /// (#12518) Backend for the delegated agents, from `task.run`'s
+    /// `provider_override` (see `run_task::pinning::pin_delegates`).
+    pub engineer_provider: Option<crate::provider::RouteProvider>,
     /// (#8030) Per-run override for the TOP-LEVEL agent's own model, carried
     /// from `task.run`'s `pm_model` field (which the CLI's `--pm-model` flag
     /// and `TCODE_PM_MODEL` feed). `None` leaves
@@ -149,6 +148,14 @@ pub struct TaskRunParams {
     pub permission_broker: Option<Arc<crate::permissions::PermissionBroker>>,
     /// (#7948) What this run does with an `ask` it cannot put to a client.
     pub permission_mode: crate::permissions::PermissionMode,
+    /// (#12707) The tm-managed session id `task.run` carried, when it did.
+    /// `Some` makes every tool call of the run pass tm's pm-guard
+    /// (`permissions::pm_guard`). `None` still guards a session the registry
+    /// records as managed (`SessionRegistry::is_managed`).
+    pub managed_session_id: Option<String>,
+    /// (#12707) Tests only: the `PATH` the pm-guard looks `tm` up on (a stub).
+    /// `None`, as every production call site passes, inherits the daemon's.
+    pub pm_guard_path: Option<std::ffi::OsString>,
     /// (#8031) Run `agent_name` ALONE: `true` swaps [`DelegateToAgentTool`]
     /// on this run's registry for `agent_name`'s own tcode tools.
     ///
@@ -186,13 +193,16 @@ pub struct TaskRunParams {
 /// then spawns [`run_and_record`] and immediately attaches the real
 /// `JoinHandle` back onto the registry (see `SessionRegistry::attach_execution_handle`'s
 /// docs for why that is a separate call).
-/// Test: `task::executor::tests::spawn_task_run_rejects_second_overlapping_run`;
+/// Test: `task::executor::tests::spawn_task_run_rejects_second_overlapping_run`,
+/// `task::executor::tests::session_send_during_a_run_reaches_the_pm_loops_next_request`;
 /// the full run is exercised by `tests/task_e2e.rs`.
 pub fn spawn_task_run(
     registry: Arc<SessionRegistry>,
     llm: Arc<dyn InferenceAdapter>,
-    params: TaskRunParams,
+    mut params: TaskRunParams,
 ) -> Result<(), RpcError> {
+    // #13775: a micro run is always solo.
+    params.no_delegate |= params.mode == HarnessMode::Micro;
     let cancel = registry.begin_execution(&params.session_id)?;
     let session_id = params.session_id.clone();
     let registry_for_task = Arc::clone(&registry);
@@ -297,6 +307,11 @@ async fn run_and_record(
         }
     };
 
+    // #13775: before the snapshot below, which reads every file of the root.
+    if micro::refuse_root(&registry, &params, &work_root).await {
+        return;
+    }
+
     // #4351: the "before" half of the run's on-disk footprint, taken before a
     // single turn executes so the after-comparison names THIS run's change and
     // not pre-existing dirty-tree noise. Non-mutating (see `run_task::diff`).
@@ -321,7 +336,8 @@ async fn run_and_record(
     // throwaway scratch root — note the gate is `should_index`, i.e. "is a
     // project bound", NOT "is it git": a non-git directory DOES index
     // (#2728/#2747).
-    if params.binding.should_index() {
+    // #13775: a micro run has no search tool.
+    if params.binding.should_index() && params.mode != HarnessMode::Micro {
         let registry = Arc::clone(&registry);
         let session_id = session_id.clone();
         crate::run_task::ensure_project_indexed_in_background(
@@ -370,6 +386,15 @@ async fn run_and_record(
         }
     };
 
+    // #13775: micro mode's own prompt and tool, or the end of the run.
+    let micro_run = match micro::for_run(&params, &work_root, &pm_config).await {
+        Ok(run) => run,
+        Err(e) => {
+            finish_with_failure(&registry, &session_id, &e.to_string()).await;
+            return;
+        }
+    };
+
     // #7948: one context per run, shared by the PM's gate and every delegated
     // sub-agent's. `ask` is this session's slot in the broker — the state
     // `session.permission.respond` writes into. No broker means headless.
@@ -388,9 +413,16 @@ async fn run_and_record(
         // #8288: a delegating PM writes no source — not itself, and not by
         // delegating to its own card. A solo run keeps its tools.
         delegator: (!params.no_delegate).then(|| pm_config.agent.name.clone()),
+        // #12707: a tm-managed run checks every tool call with tm's pm-guard.
+        pm_guard: run_pm_guard(&registry, &params, &session_id),
     };
 
-    let project_context = load_project_context(&work_root);
+    // #12707: instruction-file warnings go to the session event log.
+    let loaded = load_project_context(&work_root);
+    for warning in &loaded.warnings {
+        let _ = registry.record_log(&session_id, "warn", warning);
+    }
+    let project_context = loaded.render();
     // #8030: the top-level agent's model, with `task.run`'s `pm_model`
     // (`--pm-model`/`TCODE_PM_MODEL`) ahead of its front matter.
     let pm_model = resolve_model_with_override(&pm_config, params.pm_model.as_deref());
@@ -439,20 +471,24 @@ async fn run_and_record(
         permission_ctx.clone(),
     );
 
-    // Catch-up is already git-optional and fail-open (it degrades to `None` for
-    // a directory with no history), so the projectless scratch root needs no
-    // special-casing here — it simply yields no digest.
-    let catchup_ctx = crate::catchup::pm_catchup_context(&work_root).await;
-    let pm_system = assemble_system_prompt_for_mode(
-        params.mode,
-        &pm_config,
-        project_context.as_deref(),
-        catchup_ctx.as_deref(),
-        skills_catalog.as_ref().map(|(catalog, _)| catalog.as_str()),
-        // #4602: `None` on the delegating path — this PM has no filesystem
-        // tool, so its prompt must name none.
-        pm_tools.as_deref(),
-    );
+    let pm_system = if let Some(run) = &micro_run {
+        run.prompt.clone()
+    } else {
+        // Catch-up is already git-optional and fail-open (it degrades to `None` for
+        // a directory with no history), so the projectless scratch root needs no
+        // special-casing here — it simply yields no digest.
+        let catchup_ctx = crate::catchup::pm_catchup_context(&work_root).await;
+        assemble_system_prompt_for_mode(
+            params.mode,
+            &pm_config,
+            project_context.as_deref(),
+            catchup_ctx.as_deref(),
+            skills_catalog.as_ref().map(|(catalog, _)| catalog.as_str()),
+            // #4602: `None` on the delegating path — this PM has no filesystem
+            // tool, so its prompt must name none.
+            pm_tools.as_deref(),
+        )
+    };
 
     // #2344: seed the PM's persistent conversation on this session's FIRST
     // run, or append `params.task` as a new user turn onto its EXISTING,
@@ -498,6 +534,7 @@ async fn run_and_record(
     // never on `run_task`'s one-shot/bake-off registry or a delegated
     // engineer's registry — since goal slots are a session, not sub-agent,
     // feature.
+    let agent_id = micro::top_agent_id(params.mode, &session_id);
     let mut pm_registry = ToolRegistry::new();
     // #8031: `no_delegate` makes this a single-agent run — the tool is never
     // registered, so the named agent cannot hand the task to the engineer.
@@ -518,7 +555,7 @@ async fn run_and_record(
             Arc::clone(&registry),
             session_id.clone(),
             params.agent_name.clone(),
-            format!("pm-{session_id}"),
+            agent_id.clone(),
         ),
     ))));
     if let Some((_, resolver)) = &skills_catalog {
@@ -545,6 +582,11 @@ async fn run_and_record(
     if let Some(tools) = &pm_tools {
         pm_registry.merge_missing(tools);
     }
+    // #13775: replaces the whole registry, so no tool above reaches the model.
+    let drop_file = micro_run.map(|run| {
+        pm_registry = run.tools;
+        run.drop_file
+    });
 
     let pm_llm: Arc<dyn InferenceAdapter> = Arc::new(RecordingLlmClient::new(
         wrap_with_debug_capture(Arc::clone(&llm), "pm", debug_sink.as_ref()),
@@ -554,7 +596,8 @@ async fn run_and_record(
 
     let mut pm_loop_config = AgentLoopConfig {
         model: pm_model.clone(),
-        max_tokens: resolve_max_tokens(&pm_config),
+        // #12738: per-route default; Bedrock turns get an agent-turn limit.
+        max_tokens: resolve_max_tokens(&pm_config, &pm_model),
         mode: params.mode,
         timeout_secs: deadline_secs,
         // #2308: model-aware compaction threshold — see
@@ -579,12 +622,14 @@ async fn run_and_record(
     };
     // #8128: `task.run`'s `max_turns` (`--max-turns`/`TCODE_MAX_TURNS`).
     // Applied after the literal so an ABSENT override leaves
-    // `AgentLoopConfig::default()`'s own cap of 8 untouched.
-    if let Some(turns) = params.max_turns {
+    // `AgentLoopConfig::default()`'s own cap of 8 untouched. #13775: micro
+    // mode has its own default.
+    if let Some(turns) = params.max_turns.or(micro::default_max_turns(params.mode)) {
         pm_loop_config.max_turns = turns;
     }
 
-    let pm_loop = AgentLoop::new(pm_loop_config, pm_llm, Arc::new(pm_registry))
+    let mut pm_loop = AgentLoop::new(pm_loop_config, pm_llm, Arc::new(pm_registry))
+        .with_drop_file(drop_file)
         .with_tool_event_sink(Arc::clone(&sink))
         // (UI Phase 1) Attribute this loop's tool events to the PM. `sink` is the
         // SAME `Arc` handed to `build_engineer_runner` above, so without this the
@@ -602,7 +647,7 @@ async fn run_and_record(
         // call — otherwise the PM's own tool events would spuriously look like a
         // new "spawn" on every run. Namespaced with a `pm-` prefix so it reads
         // distinctly from an engineer's bare UUID in a raw event dump.
-        .with_agent_id(format!("pm-{session_id}"))
+        .with_agent_id(agent_id.clone())
         // (#3867) Stamps this session's real id onto every durable
         // compression-telemetry JSONL record this loop's cadence/threshold
         // instrumentation emits — see `AgentLoop::with_session_id`'s docs.
@@ -610,7 +655,7 @@ async fn run_and_record(
         // #7948: the PM's own calls are gated by the PM agent's `permissions:`
         // block, under the same session-scoped context as its delegations.
         .with_permission_gate(Arc::new(
-            permission_ctx.gate_for(Arc::new(pm_config.clone()), format!("pm-{session_id}")),
+            permission_ctx.gate_for(Arc::new(pm_config.clone()), agent_id),
         ))
         .with_cancel_flag(Arc::clone(&cancel))
         // #2279: mirrors `run_task::execute_run_task`'s own wiring — the PM
@@ -624,6 +669,11 @@ async fn run_and_record(
             Arc::clone(&transcript),
             Some(work_root.clone()),
         ));
+    // #12707: `session.send` during this run reaches the PM loop at its next
+    // turn boundary. `None` only if the session vanished since `begin_execution`.
+    if let Some(inbox) = registry.steer_inbox(&session_id) {
+        pm_loop = pm_loop.with_steer_inbox(inbox);
+    }
 
     // #2345: mark "how much assistant text exists before this run" so the
     // turn recorder can later scope its durable dual-write to just THIS
@@ -637,9 +687,15 @@ async fn run_and_record(
     // needs no second call; this line only marks the current position.
     let turn_mark = pm_transcript.assistant_text_mark();
 
-    let result = pm_loop
-        .run_with_transcript(&mut pm_transcript, &params.task)
-        .await;
+    let started = std::time::Instant::now();
+    let run = pm_loop.run_with_transcript(&mut pm_transcript, &params.task);
+    // #13793: a micro run counts its failed calls that may have been charged.
+    let (result, uncertain) = charge::counting(params.mode == HarnessMode::Micro, run).await;
+    // #13775: how full a micro run's context is and how long it took.
+    let meter = pm_loop.run_meter(&pm_transcript, started.elapsed());
+    // #13775: only the deadline can cut a model call off; a cancel waits for it.
+    let call_cut_off =
+        matches!(result, Err(AgentLoopError::Timeout { .. })) && pm_transcript.awaits_model();
 
     // #2345: capture this run's new assistant text BEFORE `pm_transcript` is
     // moved into `store_pm_transcript` below. Per-turn (not per-run) enqueue
@@ -672,57 +728,29 @@ async fn run_and_record(
     // outcome still persists real telemetry, not zeroed placeholders.
     let turns = transcript.lock().map(|g| g.clone()).unwrap_or_default();
     let (usage, cost) = aggregate_usage_per_role(&turns, &pm_model, &engineer_model);
+    // #13775: a micro run does not report a total that a call left open.
+    if params.mode == HarnessMode::Micro {
+        registry.note_unknown_totals(&session_id, &turns, &pm_model, call_cut_off, uncertain);
+    }
     registry.set_run_outcome(&session_id, turns, usage, Some(cost));
 
-    // #2207/#3888: matched EXHAUSTIVELY over every `AgentLoopError` variant
-    // (not a catch-all) so the compiler forces a decision the next time that
-    // enum grows one — a catch-all is exactly how #3888 happened the first
-    // time (`TurnCapExceeded` silently absorbed into `Failed`). `Llm` is a
-    // genuine failure. `Timeout`/`TurnCapExceeded` are cooperative pauses,
-    // not failures — `pm_transcript` was already persisted unconditionally
-    // above, so the next `task.run` continues right where this one left off;
-    // `DeadlineExceeded`/`TurnCapExceeded` are distinct resumable statuses so
-    // a consumer can tell "timed out" from "used its turn budget".
-    // `StoppedBySignal` is NOT wired into this `pm_loop` today (no
-    // `.with_stop_signal(...)` call below), so this arm is dead code for now
-    // — but its mapping still matters for whoever wires it in later.
-    // Deliberately grouped with `Llm` as `Failed` rather than assumed
-    // resumable: `AgentLoop::with_stop_signal` has exactly one caller in the
-    // crate today (`run_task::mod`, wired to
-    // `RedelegationCapSignal::is_cap_reached()`), and that signal's own doc
-    // (`run_task::redelegation`) is explicit that it fires for "a genuinely
-    // broken run whose delegations keep failing" and "stopping really is
-    // correct" at that point — a stop-and-stay-stopped condition, not a
-    // cooperative pause like the turn cap. Whoever wires a DIFFERENT signal
-    // into this loop must revisit this arm on its own merits rather than
-    // inherit this default.
-    let terminal_status = match result {
-        Ok(_output) => SessionStatus::Finished,
-        Err(crate::agent_loop::AgentLoopError::Cancelled { .. }) => SessionStatus::Cancelled,
-        Err(e @ crate::agent_loop::AgentLoopError::Timeout { .. }) => {
-            let _ = registry.record_log(&session_id, "error", &format!("run failed: {e}"));
-            SessionStatus::DeadlineExceeded
-        }
-        Err(e @ crate::agent_loop::AgentLoopError::TurnCapExceeded { .. }) => {
-            let _ =
-                registry.record_log(&session_id, "info", &format!("run paused (resumable): {e}"));
-            SessionStatus::TurnCapExceeded
-        }
-        Err(
-            e @ (crate::agent_loop::AgentLoopError::Llm(_)
-            | crate::agent_loop::AgentLoopError::StoppedBySignal { .. }),
-        ) => {
-            let _ = registry.record_log(&session_id, "error", &format!("run failed: {e}"));
-            SessionStatus::Failed
-        }
-    };
+    let (terminal_status, run_error) =
+        result_capture::record_ending(&registry, &session_id, result.map(drop));
     // #4351: record the actionable result BEFORE `finish`, so the terminal
     // status and the refs that go with it become visible in the same
     // `session.status` snapshot rather than in two observable steps.
     registry.set_task_result(
         &session_id,
-        result_capture::build_task_result(terminal_status, &before_snapshot, &work_root),
+        result_capture::build_task_result(
+            terminal_status,
+            &before_snapshot,
+            &work_root,
+            run_error.as_deref(),
+        )
+        .with_meter(meter),
     );
+    // #12518: the terminal record is durable before `SessionDone`.
+    registry.durable_end_run(&session_id, terminal_status).await;
     let _ = registry.finish(&session_id, terminal_status);
     registry.finish_execution(&session_id);
 }
@@ -793,7 +821,13 @@ fn build_engineer_runner(
     if let Some(catalog) = skills_catalog {
         runner = runner.with_skills_catalog(catalog);
     }
-    apply_engineer_model_override(Arc::new(runner), params)
+    // #12518: the model pin, or the provider alone routing each delegate.
+    crate::run_task::pin_delegates(
+        Arc::new(runner),
+        &params.agents_dir,
+        params.model_override.as_deref(),
+        params.engineer_provider,
+    )
 }
 
 /// The prompt-context strings (plus the skill resolver the `use_skill` tool
@@ -886,7 +920,8 @@ async fn pm_prompt_tools(
     pm_config: &AgentConfig,
     skill_resolver: Option<Arc<dyn SkillResolver>>,
 ) -> Option<Arc<ToolRegistry>> {
-    if !params.no_delegate {
+    // #13775: a micro run has its own one tool, so nothing is built here.
+    if !params.no_delegate || params.mode == HarnessMode::Micro {
         return None;
     }
     let factory = project_tool_factory(params, work_root, skill_resolver);
@@ -912,6 +947,10 @@ fn project_tool_factory(
         mode: params.mode,
         skill_resolver,
         mcp: tokio::sync::OnceCell::new(),
+        // #12707: a long run deadline lifts the delegate's bash default.
+        bash_timeout: crate::run_task::delegate_bash_timeout(resolve_deadline_secs(
+            params.deadline_secs,
+        )),
     }
 }
 
@@ -938,6 +977,9 @@ struct ProjectToolFactory {
     /// run and shared by every delegation's registry. Mirrors
     /// `run_task::ProjectToolFactory`'s field, which is private to that module.
     mcp: tokio::sync::OnceCell<crate::mcp::McpToolSet>,
+    /// #12707: `bash`'s default timeout, from
+    /// `run_task::delegate_bash_timeout` over the run deadline.
+    bash_timeout: Duration,
 }
 
 #[async_trait]
@@ -984,7 +1026,7 @@ impl RegistryFactory for ProjectToolFactory {
         }
         reg.register(Arc::new(BashTool::new(
             Some(self.project.clone()),
-            Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS),
+            self.bash_timeout,
         )));
         reg.register(Arc::new(FinishTaskTool::new()));
         // #2152: mirrors the PM's own conditional `use_skill` registration —
@@ -995,51 +1037,6 @@ impl RegistryFactory for ProjectToolFactory {
             reg.register(Arc::new(UseSkillTool::new(Arc::clone(resolver))));
         }
         Arc::new(reg)
-    }
-}
-
-/// Apply the per-run engineer-model override, if any (mirrors
-/// `run_task::apply_engineer_model_override` / `ModelPinningRunner`, both
-/// private to that module).
-fn apply_engineer_model_override(
-    runner: Arc<dyn AgentRunner>,
-    params: &TaskRunParams,
-) -> Arc<dyn AgentRunner> {
-    match &params.model_override {
-        Some(model) => Arc::new(ModelPinningRunner {
-            inner: runner,
-            model: model.clone(),
-        }),
-        None => runner,
-    }
-}
-
-/// An `AgentRunner` decorator pinning a fixed model for every delegation
-/// (mirrors `run_task::ModelPinningRunner`).
-struct ModelPinningRunner {
-    inner: Arc<dyn AgentRunner>,
-    model: String,
-}
-
-#[async_trait]
-impl AgentRunner for ModelPinningRunner {
-    async fn run(&self, agent_name: &str, task: &str) -> anyhow::Result<AgentOutput> {
-        let ctx = RunContext {
-            model: Some(self.model.clone()),
-            ..Default::default()
-        };
-        self.inner.run_with_context(agent_name, task, &ctx).await
-    }
-
-    async fn run_with_context(
-        &self,
-        agent_name: &str,
-        task: &str,
-        ctx: &RunContext,
-    ) -> anyhow::Result<AgentOutput> {
-        let mut ctx = ctx.clone();
-        ctx.model = Some(self.model.clone());
-        self.inner.run_with_context(agent_name, task, &ctx).await
     }
 }
 
@@ -1064,24 +1061,30 @@ fn resolve_engineer_model(params: &TaskRunParams) -> String {
     )
 }
 
-/// Record a diagnostic log line and transition the session to `Failed`.
+/// The pm-guard of one run: one for a tm-managed session, none otherwise.
 ///
-/// Why: a PM-config load failure happens before any loop runs, so there is
-/// no transcript/usage to persist — just the terminal state and a reason an
-/// operator (or a future `session.get_transcript`) can see.
-///
-/// #4351: also records a refless `Failed` `TaskResult` carrying `message`, so
-/// a caller reading `session.status` gets the same shaped answer here as it
-/// does from a run that actually executed. No turn ran, so there is nothing on
-/// disk to point at — every ref stays `None` rather than being guessed.
-async fn finish_with_failure(registry: &SessionRegistry, session_id: &str, message: &str) {
-    let _ = registry.record_log(session_id, "error", message);
-    registry.set_task_result(
-        session_id,
-        TaskResult::new(TaskResultStatus::Failed).with_summary(Some(message.to_string())),
-    );
-    let _ = registry.finish(session_id, SessionStatus::Failed);
-    registry.finish_execution(session_id);
+/// Why (#12707): a managed session reused by its strict `session_id` arrives
+/// with no `managed_session_id`, and must be guarded all the same.
+/// What: the managed id `task.run` carried, else the session's own id when
+/// the registry records it as managed. The top-level agent's gate id is
+/// `pm-<session_id>`.
+/// Test: `a_managed_session_reused_by_session_id_is_guarded`,
+/// `an_unmanaged_session_runs_without_a_guard`.
+fn run_pm_guard(
+    registry: &SessionRegistry,
+    params: &TaskRunParams,
+    session_id: &str,
+) -> Option<Arc<crate::permissions::PmGuard>> {
+    let managed = params.managed_session_id.clone().or_else(|| {
+        registry
+            .is_managed(session_id)
+            .then(|| session_id.to_string())
+    })?;
+    let guard = crate::permissions::PmGuard::new(managed, format!("pm-{session_id}"));
+    Some(Arc::new(match &params.pm_guard_path {
+        Some(path) => guard.with_search_path(path.clone()),
+        None => guard,
+    }))
 }
 
 #[cfg(test)]

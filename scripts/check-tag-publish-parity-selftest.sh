@@ -420,6 +420,28 @@ else
   fi
 fi
 
+# ===========================================================================
+# 12. #13646: a prerelease (X.Y.Z-rc.N) manifest version is read standalone
+#     (no version argument) and resolves its `-v2.0.0-rc.1` tag. Exit 0.
+#     A drifted rc tag still fails, and malformed prerelease strings are usage
+#     errors (exit 2) — never a pass, never a finding downgrade.
+# ===========================================================================
+repo="$(mkrepo rc-tag trusty-example trusty-example 2.0.0-rc.1)"
+git -C "$repo" tag trusty-example-v2.0.0-rc.1
+run_case "rc manifest version, tag at HEAD" 0 "-" "$repo" trusty-example
+run_case "rc explicit version, tag at HEAD" 0 "-" "$repo" trusty-example 2.0.0-rc.1
+repo="$(mkrepo rc-drift trusty-example trusty-example 2.0.0-rc.1)"
+git -C "$repo" tag trusty-example-v2.0.0-rc.1
+commit_more "$repo" 1
+run_case "rc tag drift" 1 "TAG-DRIFT" "$repo" trusty-example
+repo="$(mkrepo rc-notag trusty-example trusty-example 2.0.0-rc.1)"
+run_case "rc missing tag" 1 "TAG-MISSING" "$repo" trusty-example
+for bad in "2.0.0-rc..1" "2.0.0-" "2.0.0-rc_1" "2.0.0-.rc"; do
+  repo="$(mkrepo "bad-${bad//[^0-9a-z]/_}" trusty-example trusty-example "$bad")"
+  run_case "malformed manifest version '${bad}'" 2 "could not find version" "$repo" trusty-example
+  run_case "malformed version argument '${bad}'" 2 "invalid version" "$repo" trusty-example "$bad"
+done
+
 echo
 if [ "$FAILED" -ne 0 ]; then
   echo "check-tag-publish-parity-selftest: ${PASSED} passed, ${FAILED} FAILED." >&2

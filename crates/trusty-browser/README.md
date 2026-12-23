@@ -1,5 +1,9 @@
 # trusty-browser
 
+`trusty-browser` is a broker and MCP server that lets local AI agents drive your own Chrome profile through paired, per-workflow grants.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 `trusty-browser` is a local broker that lets AI agents drive your own
 signed-in Google Chrome profiles. A Chrome extension that you pair with each
 profile connects to the broker through a native messaging host. The broker
@@ -65,8 +69,8 @@ Keychain. Later connections to `service.sock` prove the key with an HMAC-SHA256
 handshake over fresh nonces from both sides. A wrong proof is refused and
 audited.
 
-**Enrollment.** Pair, unpair, connect and disconnect arrive from the extension
-popup on `enrollment.sock`. Before it reads a frame, the broker checks that the
+**Enrollment.** Pair, connect and disconnect arrive from the extension popup
+on `enrollment.sock`; `trusty-browser unpair <profile>` removes a pairing. Before it reads a frame, the broker checks that the
 peer is the same user, that the peer is the native host launched by Chrome
 itself, that Chrome did not start it with unsafe flags, and that the host passes a live `codesign` check. Each failure is an `Unauthorized`
 reply with a `reason` code and a line in the audit log.
@@ -79,11 +83,16 @@ extension worker does not end a grant: it waits, with no deadline, for the
 worker to return from the same browser session. A broker restart keeps grants.
 `trusty-browser grants` lists them.
 
-**Site reach.** The grant covers a profile, not a site. Which sites the agent
-can read or act on follows Chrome's own host permission: the extension holds
-`https://*/*` only as an optional permission that you grant in the popup. On a
-tab without that access, page ops answer `PermissionNeeded`. Navigation accepts
-`https` URLs and `http://127.0.0.1` only.
+**Site reach.** The grant covers a profile, not a site. One Connect click in
+the popup grants Chrome host permission for `https://*/*`, `http://127.0.0.1/*`
+and `http://localhost/*` together, on any port. After it, the agent can read and
+act on every https page and every loopback http page in that profile, with no
+per-site step. Other http hosts stay out of reach. A profile that connected
+before loopback http was added gets it at its next Connect click; Chrome grants
+a new host permission only inside a click. Disconnect, or the end of the
+profile's last grant, removes all three. On a tab without that access, page
+ops answer `PermissionNeeded`. Navigation and new tabs accept `https` URLs and
+`http://127.0.0.1` or `http://localhost` on any port, and no other http host.
 
 **Leases.** An agent must lease a tab (`browser_select`) before it acts on it.
 One agent controls a tab at a time; a second claim is refused `TabClaimed`. A
@@ -102,15 +111,20 @@ include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`;
 a workflow-mode claim adds `AmbiguousTab`.
+`InvalidUrl` names its `policy` (`https_or_loopback_http`: https on any host,
+http only on 127.0.0.1 or localhost) and a `next` step that allows the origin.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
 page that carries another extension's frame, or `unknown`), Chrome's `cause`
-with any URL removed, and a `next` step (#12244). A leftover attachment of
+with any URL removed, and a `next` step. A leftover attachment of
 Trusty Browser's own is detached and the action retried once before that.
 An `OutcomeUnknown` from the extension names a `reason` and the `site` that
 raised it, and a frame action's names the `frame`. A click a cross-origin
 child frame did not see adds `landed`: `owner` or `top` when the top document
 received it instead, `none` when it did not, `unknown` when that could not be
-read (#12255).
+read. A click's refusal or `OutcomeUnknown` also names the `stage` it
+reached: `attach`, `page_enable`, `target`, `frame_locate`, `frame_watch` or
+`input_check` before any input was sent; `dispatch`, `settle` or `witness`
+after. A refused click's audit line records a known `holder` and `stage`.
 
 **Audit log.** `~/.trusty/browser/audit.jsonl` is an append-only, owner-only
 (0600) JSON-lines file. It rotates at 5 MiB and keeps two older files. A line
@@ -147,15 +161,16 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_profiles` | Lists the Chrome profiles you connected with the popup's Connect button. |
 | `browser_connect` | Attaches to a connected profile. Omit `profile` when one is connected; pass the id when several are. |
 | `browser_disconnect` | Closes this agent's session. The profile stays connected until you disconnect it. |
-| `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. |
+| `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. A tab an ended session opened and left open carries `orphaned: true`; the broker keeps that list in memory, so a broker restart forgets it. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
 | `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. |
-| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. |
+| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. When Chrome refuses the debugger with `DebuggerBusy` holder `extension-frame` or `unknown`, it falls back to a page-script click (`isTrusted` false); the reply's `path` says `trusted` or `script`. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |
 | `page_drag` | Drags one element ref onto another. |
 | `page_type` | Replaces the text of an editable element, one keystroke per character. |
+| `page_replace_text` | Replaces one range of text inside a rich-text (contenteditable) editor in one edit, keeping links, formatting and the content around it. `find` names the range by its visible text within one block; `occurrence` (1-based) chooses among several matches. An empty `replace` deletes the range and any link whose whole text it holds. `AmbiguousText`, `TextNotFound` and `LinkInRange` (the new text would remove a link it does not start in; replace each side of the link on its own) change nothing. Neither does `EmbeddedContent`: an icon, a button or another element with no text, such as a bookmark, is in or directly beside the text, link or mark being replaced, or an edit at the edge of a link or mark that also holds an image; edit that text in the page instead. The tool then watches the editor until 0.5 s pass with no change, at most 3 s; a later change is not seen. `TextDamaged` means something else changed: `cause`, `before` and `after` say what, and nothing is undone. `TextDropped` means no change was seen while watching; read the editor before a retry. A range at the edge of a link or mark is sent as a paste event with its own data; the system clipboard is not used. In an editor whose paste accepts plain text only, an edit at a link's edge can lose the link; the call then returns `TextDamaged`, never ok. A secret editor is refused with `NotTypable`. |
 | `page_scroll` | Scrolls the tab, then waits up to `wait_ms` for new content. |
 | `page_press` | Presses one key, with optional modifiers, on an element or the focused element. |
 | `page_select` | Chooses an option of a native `<select>` by value or label. |
@@ -167,11 +182,18 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_downloads` | Lists the newest downloads started from the tab's origin, with path and state. |
 | `page_emulate` | Sets the tab's emulation state: `javascript` (false turns it off), `color_scheme` (`light`, `dark`, or null for none), and `width` x `height` (`0` and `0` reset the viewport). Resets when the lease ends. |
 | `browser_open_tab` | Opens a background tab at an `https` URL and returns it already leased to this session. |
-| `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session does not lease answers `TabNotLeased`. |
+| `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`, even after its lease expired. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session did not open, or one another session now leases, answers `TabNotLeased`. |
+| `browser_close_orphans` | Closes the tabs `browser_tabs` marks `orphaned: true` for this session's own profile. `tabs` limits the call to those ids; an id that is not an orphan is skipped `NotOrphaned`. A tab any session leases is skipped `TabClaimed` and stays open. An orphan leaves the list only when the browser confirms the close. The reply lists `closed` ids and `skipped` entries with `tab` and `reason`. |
 | `page_screenshot` | Captures the viewport as a PNG image with a `capture_id` and the viewport metrics. Viewport only. |
-| `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. |
+| `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. Falls back to a script click at the point as `page_click` does; a script click cannot reach into a cross-origin iframe. |
 | `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |
+| `page_timing` | Reports how the leased page renders: navigation, paint, largest contentful paint, interaction and layout-shift timings. Read-only: it never clicks, types, navigates or reloads. Settings are data: `kinds`, `window_ms` (0 to 30000), `max_entries` (1 to 200), `focus_emulation` (default false; true lets a hidden tab draw for the window, then restores it) and `trace_id`. `drawn` false names `hidden_tab`, `debugger_busy` or `background_load`. `page` is origin plus path; elements are tag names. A layout shift within 500 ms of a resize or other input is left out, as in Chrome's own layout-shift score. See DOC-97 section 5. |
+| `page_capture_network` | Captures the leased tab's network requests and responses, child and cross-origin iframes included, to a private JSONL file and returns only a summary: `path`, `entries`, `bytes`, `truncated` and redaction counts, never a URL, header or body. Only JSON bodies are kept. Secrets are stripped in the extension and again in the broker: denied headers (`Authorization`, `Cookie`, `Set-Cookie`, `x-api-key`, secret-named headers), secret-named query values, JWTs and opaque tokens, JSON values under secret-like keys; IDs, dates and numbers are kept. Settings: `window_ms` (0 to 60000), `until` (`idle`, `navigation`, `window`), `include_bodies` (needs `url_filter`; non-JSON bodies skipped, `max_body_bytes` up to 2 MiB, a larger body dropped whole), `out_path`, `trace_id`, `reload` (default false). The file is 0600 under `~/.trusty-tools/trusty-browser/captures/<trace_id>.jsonl` or at `out_path`, never overwritten; caps 20 MB and 2000 entries. See DOC-97 section 4.8.1 (#13580). |
 | `browser_release` | Releases a lease taken with `browser_select`. |
+
+The `page_capture_network` file's entry schema is in [docs/reference/trusty-browser-capture-schema.md](../../docs/reference/trusty-browser-capture-schema.md).
+
+Read-only observe capabilities are specified in [DOC-97](../../docs/specs/DOC-97-trusty-browser-observe-capabilities.md): the timing observer `page_timing` and the network capture `page_capture_network` (section 4.8.1) ship; the click-path explorer and the API crawler are planned.
 
 ### Workflow mode (`--workflow NAME` or `--credential FILE`)
 

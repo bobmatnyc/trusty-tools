@@ -26,6 +26,17 @@
 //! A clipboard call (#11696 Phase C) needs its own grant flag and is run by
 //! [`clipboard::run`] on the broker's pasteboard (size cap, redaction), not
 //! by the daemon.
+//! `list_displays` (#13161) is answered by the broker from [`host::HostProbe`].
+//! `zoom_window` (#13164) is run by `Inner::zoom_window` (`broker_zoom.rs`)
+//! and kept out of the journal as a screenshot is.
+//! `check_permissions` (#13162) is sent [`permissions::driver_args`] only, and
+//! its reply is replaced by [`permissions::report`]. `verify_state` (#13167)
+//! is answered by [`verify::report`]; a reply it cannot read is refused, and
+//! a menu-role selector needs a grant naming `invoke_menu` ([`verify::menu_roles`]).
+//! A counted call (#12941, [`action_cap::is_counted`]) past the grant's cap is
+//! refused `action_cap_reached` after the scope gates; one that passes every
+//! gate writes its count to `grants.json` just before `forward`, and a failed
+//! write refuses it. A replay answers before this point, so it never counts.
 //! A manifest idle-timeout lockout restarts the daemon; a read-only call is
 //! then retried once and a mutating one is answered `driver_restarted`, not run.
 //! Test: `tests/broker_spike.rs`, `tests/broker_fail_closed.rs`.
@@ -34,21 +45,26 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use crate::action_cap;
 use crate::app_identity::check_same;
 use crate::app_quit;
 use crate::audit::summarize_args;
 use crate::broker::{Ctx, Inner, refusal};
 use crate::clipboard;
 use crate::driver::{DriverError, is_manifest_idle};
+use crate::host;
 use crate::journal::{self, Outcome};
 use crate::launcher::Launcher;
 use crate::menu;
+use crate::permissions;
 use crate::pointer;
 use crate::policy::{self, Verdict};
 use crate::redact::{redact_reply, strip_markdown};
 use crate::screenshot::{self, SCREENSHOT_TOOL};
 use crate::supervisor::READ_ONLY_TOOLS;
+use crate::verify;
 use crate::window_mgmt;
+use crate::zoom;
 
 /// Tools that must name a token from the last redacted snapshot.
 pub const TOKEN_TOOLS: [&str; 6] = [
@@ -102,6 +118,10 @@ fn driver_request(tool: &str, args: &Map<String, Value>) -> (&'static str, Value
     }
     if pointer::is_pointer_tool(tool) {
         return pointer::driver_args(tool, args);
+    }
+    if tool == permissions::DRIVER_TOOL {
+        // #13162: never the agent's arguments; a status read cannot prompt.
+        return (permissions::DRIVER_TOOL, permissions::driver_args());
     }
     let mut args = args.clone();
     if IMAGE_READ_TOOLS.contains(&tool) {
@@ -272,6 +292,22 @@ impl<L: Launcher> Inner<L> {
                 "window_id is not the granted window",
             );
         }
+        // #13167: a menu-role selector reads the menu bar computer_read strips.
+        if tool == verify::DRIVER_TOOL
+            && !grant.tools.contains(verify::MENU_GRANT)
+            && let Err(e) = verify::menu_roles(&args_map)
+        {
+            return self.refuse(rec, e.code, &e.detail);
+        }
+        // #12941: a counted call past the cap is refused before the daemon is scoped or called.
+        let counted = action_cap::is_counted(&tool);
+        if counted && grant.actions_remaining() == 0 {
+            let detail = format!(
+                "{} of {} counted actions used",
+                grant.actions_used, grant.max_actions
+            );
+            return self.refuse(rec, "action_cap_reached", &detail);
+        }
         // #11460: the pid must still be the granted process, or the grant dies.
         if let Err(e) = check_same(
             &*self.resolver,
@@ -314,6 +350,13 @@ impl<L: Launcher> Inner<L> {
                 return self.refuse(rec, "menu_path_not_exposed", detail);
             }
         }
+        // #13163 (T14): an element scroll is a wheel event at a screen point; nothing may cover the window.
+        if tool == "scroll" {
+            match self.scroll_clear(grant.scope) {
+                Ok(order) => rec.insert("on_top".into(), order),
+                Err((code, detail)) => return self.refuse(rec, code, &detail),
+            };
+        }
         // #11696: the last gate before the event; the window's frame as it is now.
         if pointer::is_pointer_tool(&tool) {
             match self.pointer_bounds(&tool, &args_map, grant.scope) {
@@ -332,6 +375,10 @@ impl<L: Launcher> Inner<L> {
                 Err((code, detail)) => return self.refuse(rec, code, &detail),
             }
         }
+        // #12941: the count is written before the call runs; a failed write refuses it.
+        if counted && let Err(e) = self.grants.count_action(grant_id) {
+            return self.refuse(rec, e.code(), &e.to_string());
+        }
         // 5. Audit `forward`; a failure refuses before the daemon is called.
         let mut forward = rec.clone();
         forward.insert("phase".into(), json!("forward"));
@@ -340,7 +387,8 @@ impl<L: Launcher> Inner<L> {
         }
         self.grants.touch(grant_id, now);
         // 6. The driver call, then strip, confirm, journal, audit `done`.
-        let shot = tool == SCREENSHOT_TOOL;
+        // #13164: a zoom is an image reply too: no strip, no pixels in the journal.
+        let shot = tool == SCREENSHOT_TOOL || tool == zoom::ZOOM_TOOL;
         let (driver_tool, driver_args) =
             window_call.unwrap_or_else(|| driver_request(&tool, &args_map));
         let (mut reply, outcome) = if clipboard::is_clipboard_tool(&tool) {
@@ -353,9 +401,29 @@ impl<L: Launcher> Inner<L> {
             let (reply, fields) = app_quit::run(&*self.quitter, grant.scope.pid, &grant.bundle_id);
             rec.extend(fields);
             (reply, Outcome::Known)
+        } else if tool == zoom::ZOOM_TOOL {
+            self.zoom_window(&args_map, grant.scope)
+        } else if tool == host::DISPLAYS_TOOL {
+            // #13161: the bounded daemon sees no display; the broker reads CoreGraphics.
+            (host::displays_reply(self.host.displays()), Outcome::Known)
         } else {
             self.drive(driver_tool, &driver_args, grant.scope)
         };
+        if tool == permissions::DRIVER_TOOL && reply["ok"] == json!(true) {
+            // #13162: three statuses, the third from the broker's own preflight.
+            reply["result"] = permissions::report(&reply["result"], self.host.post_event_access());
+        }
+        if tool == verify::DRIVER_TOOL && reply["ok"] == json!(true) {
+            // #13167: only a well-formed outcome for these predicates passes; else an error.
+            let (n, samples) = (
+                verify::predicate_count(&args_map),
+                verify::requested_samples(&args_map),
+            );
+            reply = match verify::report(&reply["result"], n, samples) {
+                Ok(result) => json!({"ok": true, "result": result}),
+                Err(detail) => refusal(verify::MALFORMED, &detail),
+            };
+        }
         if !shot {
             strip_images(&mut reply["result"]);
         }
@@ -388,10 +456,13 @@ impl<L: Launcher> Inner<L> {
             );
         }
         if shot && reply["ok"] == json!(true) {
-            reply = match screenshot::bound(&reply["result"], grant.scope.window_id) {
-                Ok(image) => json!({"ok": true, "result": image}),
-                Err((code, detail)) => refusal(code, &detail),
-            };
+            // #13164: `zoom_window` answers an already bounded image.
+            if tool == SCREENSHOT_TOOL {
+                reply = match screenshot::bound(&reply["result"], grant.scope.window_id) {
+                    Ok(image) => json!({"ok": true, "result": image}),
+                    Err((code, detail)) => refusal(code, &detail),
+                };
+            }
         } else if reply["ok"] == json!(true) {
             screenshot::strip_images(&mut reply["result"]);
             if tool == "get_window_state" {

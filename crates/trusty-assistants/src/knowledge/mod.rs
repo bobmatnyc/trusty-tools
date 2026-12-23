@@ -11,6 +11,21 @@ use chrono::{DateTime, Utc};
 use std::{collections::BTreeMap, path::PathBuf};
 pub use types::*;
 
+/// The protected OKG index id of the assistant at `home`.
+///
+/// Why: #13620 — the ask searches documents only through this index, so the
+/// id must come from the home, never from a caller or a state file.
+/// What: `assistant-okg-` and the first 24 hex digits of the home path's
+/// digest; [`KnowledgeStore::initialize`] registers the same id.
+/// Test: `crate::ask::tests::okg_index_tests::a_wrong_state_file_index_id_is_refused`.
+pub(crate) fn protected_index_id(home: &std::path::Path) -> String {
+    let path = home.to_string_lossy();
+    format!(
+        "assistant-okg-{}",
+        &planning::digest(&[path.as_ref()])[..24]
+    )
+}
+
 /// The API must validate the home belongs to a discovered Assistant instance.
 pub struct KnowledgeStore {
     home: AssistantHome,
@@ -113,10 +128,8 @@ impl KnowledgeStore {
     ) -> Result<KnowledgeState> {
         let store = selected_store.unwrap_or_else(|| ProtectedStore {
             root: self.home.okg_dir(),
-            index_id: format!(
-                "assistant-okg-{}",
-                &planning::digest(&[&self.home.path().to_string_lossy()])[..24]
-            ),
+            // #13620: one formula, shared with the ask's bound search.
+            index_id: protected_index_id(self.home.path()),
             protected: true,
         });
         self.validate_store(&store)?;

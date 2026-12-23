@@ -18,8 +18,8 @@ use trusty_common::inference::registry::{ProviderId, capabilities};
 use trusty_common::inference::test_support::ScriptedAdapter;
 
 use super::{
-    DEFAULT_MANAGER_MODEL, FALLBACK_MODEL_ENV, InferenceUnavailable, Inner, MANAGER_MODEL_ENV,
-    ManagerInference, Source, resolve_manager_model,
+    DEFAULT_MANAGER_MODEL, DIGEST_MODEL_ENV, FALLBACK_MODEL_ENV, InferenceUnavailable, Inner,
+    MANAGER_MODEL_ENV, ManagerInference, Source, resolve_digest_model, resolve_manager_model,
 };
 
 /// Enter the credential sandbox with both manager model env keys cleared too,
@@ -29,6 +29,7 @@ fn credential_sandbox() -> CredentialSandbox {
     let mut sandbox = CredentialSandbox::enter();
     sandbox.remove(MANAGER_MODEL_ENV);
     sandbox.remove(FALLBACK_MODEL_ENV);
+    sandbox.remove(DIGEST_MODEL_ENV);
     sandbox
 }
 
@@ -40,6 +41,7 @@ fn credentialed_over(store: MemoryKeyStore, model: &str) -> ManagerInference {
     ManagerInference {
         inner: Mutex::new(Inner {
             model: model.to_string(),
+            digest_model: None,
             source: Source::Credentialed {
                 configurator,
                 store: Box::new(store),
@@ -111,4 +113,49 @@ fn manager_model_env_precedence() {
     // Primary overrides fallback.
     sandbox.set(MANAGER_MODEL_ENV, "manager/model");
     assert_eq!(resolve_manager_model(), "manager/model");
+}
+
+/// Build a fixed seam whose model fields come from the env, as `provision` does.
+fn env_seam() -> ManagerInference {
+    let caps = capabilities(ProviderId::OpenRouter);
+    let scripted: Arc<dyn InferenceAdapter> = Arc::new(ScriptedAdapter::echo("scripted", caps));
+    ManagerInference {
+        inner: Mutex::new(Inner {
+            model: resolve_manager_model(),
+            digest_model: resolve_digest_model(),
+            source: Source::Fixed(scripted),
+        }),
+    }
+}
+
+/// Why: the digest-only override must reach the digest and nothing else
+/// (Bob ruling D2n, 2026-12-13).
+/// Test: itself.
+#[test]
+#[serial]
+fn digest_model_overrides_digest_only() {
+    let mut sandbox = credential_sandbox();
+    sandbox.set(MANAGER_MODEL_ENV, "manager/model");
+    sandbox.set(DIGEST_MODEL_ENV, "ollama/Qwen4-35B-A3B-Q4");
+    let seam = env_seam();
+    let (digest, _) = seam.resolve_for_digest().expect("digest resolves");
+    assert_eq!(digest, "ollama/Qwen4-35B-A3B-Q4");
+    // Chat and route_task call `resolve`, which must ignore the override.
+    let (shared, _) = seam.resolve().expect("shared resolves");
+    assert_eq!(shared, "manager/model");
+    assert_eq!(resolve_manager_model(), "manager/model");
+}
+
+/// Why: with the override unset or blank the digest keeps today's model.
+/// Test: itself.
+#[test]
+#[serial]
+fn digest_model_unset_matches_manager_model() {
+    let mut sandbox = credential_sandbox();
+    sandbox.set(MANAGER_MODEL_ENV, "manager/model");
+    let (digest, _) = env_seam().resolve_for_digest().expect("digest resolves");
+    assert_eq!(digest, "manager/model");
+    sandbox.set(DIGEST_MODEL_ENV, "  ");
+    let (digest, _) = env_seam().resolve_for_digest().expect("digest resolves");
+    assert_eq!(digest, "manager/model");
 }

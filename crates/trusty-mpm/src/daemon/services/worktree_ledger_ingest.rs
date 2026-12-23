@@ -106,7 +106,7 @@ impl IngestTracker {
     }
 
     /// `true` while a failed record awaits a retry.
-    fn has_pending(&self) -> bool {
+    pub(super) fn has_pending(&self) -> bool {
         !self
             .pending
             .lock()

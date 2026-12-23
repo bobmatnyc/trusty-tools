@@ -14,7 +14,9 @@
 //! hits before the `top_k` cut and reports how many it removed, and
 //! [`project_tags`] hides the `creator:*` namespace using the same
 //! [`crate::attribution::is_creator_tag`] predicate the prompt-context renderer
-//! already filters with. [`serialize_recall`] applies both.
+//! already filters with. [`serialize_recall`] applies both. #13536:
+//! [`attribute_hits`] names each hit's source palace, and [`serialize_recall`]
+//! writes it as `palace_id` on every row.
 //! Test: `tools::tests::recall_projection_tests`.
 
 use crate::engine::decay::DecayConfig;
@@ -22,6 +24,8 @@ use crate::engine::palace::Drawer;
 use crate::engine::retrieval::RecallResult;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 
 use super::recall_rulings::RulingsDegraded;
 
@@ -61,6 +65,31 @@ pub(crate) fn with_access(mut row: Value, drawer: &Drawer) -> Value {
         obj.extend(extra);
     }
     row
+}
+
+/// One drawer's fields as `memory_list` and `memory.drawer_get` show them.
+///
+/// Why (#13438): the listing and the read-by-id must describe a drawer the
+/// same way, so the projection lives once.
+/// What: id, content, importance, tags (creator tags kept, the retirement
+/// marker hidden, #10609), created_at, drawer_type, expires_at, fact_key
+/// (#9340), plus [`access_fields`]. `memory_list` adds its `verify` field.
+/// Test: `a_stored_drawer_is_found_with_its_fields`,
+/// `memory_list_reports_a_slotted_drawers_fact_key`.
+pub(crate) fn drawer_row(d: &Drawer) -> Value {
+    with_access(
+        json!({
+            "drawer_id": d.id.to_string(),
+            "content": d.content(),
+            "importance": d.importance,
+            "tags": project_tags(&d.tags, true),
+            "created_at": d.created_at.to_rfc3339(),
+            "drawer_type": d.drawer_type.as_str(),
+            "expires_at": d.expires_at.map(|t| t.to_rfc3339()),
+            "fact_key": d.fact_key,
+        }),
+        d,
+    )
 }
 
 /// The projection facts a recall response carries beyond its hits.
@@ -229,6 +258,59 @@ pub(crate) fn project_tags(tags: &[String], include_creator_tags: bool) -> Vec<&
         .collect()
 }
 
+/// One recall hit paired with the palace that holds it (#13536).
+///
+/// Why: a folded ruling and an own hit looked the same on the wire, so a
+/// caller that must refuse foreign drawers had nothing to check (#13523).
+/// [`serialize_recall`] takes only this type, so a row without a palace
+/// cannot be built.
+/// What: the hit and its non-empty source palace id. Built by
+/// [`attribute_hits`] on the recall path.
+/// Test: `a_folded_ruling_names_its_source_palace_and_own_hits_the_target`.
+pub(crate) struct AttributedHit {
+    /// The palace the drawer was read from; never empty.
+    pub palace_id: String,
+    /// The hit as the recall cut left it.
+    pub result: RecallResult,
+}
+
+/// Name each hit's source palace from positive evidence only (#13536).
+///
+/// Why: labelling a folded ruling with the target palace would make a foreign
+/// drawer pass a caller's own-palace check, which is the failure #13523 is
+/// about. So no hit is labelled by default.
+/// What: a hit in `owners` with a non-empty palace names that palace; a hit in
+/// `own` names `target`. Any other hit is dropped and logged at error level:
+/// it fails closed rather than ship with a guessed palace. Order is kept.
+/// Test: `a_hit_with_no_provenance_is_dropped_not_labelled_the_target`,
+/// `a_folded_ruling_names_its_source_palace_and_own_hits_the_target`.
+pub(crate) fn attribute_hits(
+    target: &str,
+    results: Vec<RecallResult>,
+    own: &HashSet<Uuid>,
+    owners: &HashMap<Uuid, String>,
+) -> Vec<AttributedHit> {
+    let mut hits = Vec::with_capacity(results.len());
+    for result in results {
+        let id = result.drawer.id;
+        let palace_id = match owners.get(&id) {
+            Some(owner) if !owner.is_empty() => owner.clone(),
+            None if own.contains(&id) => target.to_string(),
+            // #13536: fail closed — never guess the target palace.
+            _ => {
+                tracing::error!(
+                    palace = %target,
+                    drawer = %id,
+                    "#13536: recall hit has no source palace; dropped from the response"
+                );
+                continue;
+            }
+        };
+        hits.push(AttributedHit { palace_id, result });
+    }
+    hits
+}
+
 /// Serialize `recall` results into a JSON shape the MCP client can render.
 ///
 /// Why: the one place `memory_recall` and `memory_recall_deep` turn hits into
@@ -236,37 +318,46 @@ pub(crate) fn project_tags(tags: &[String], include_creator_tags: bool) -> Vec<&
 /// count land on both tools by construction rather than by two edits that can
 /// drift. Moved here from `tools::bm25` (owner ruling 2026-09-14) — the
 /// lexical lane was never its subject.
-/// What: one object per hit with the drawer's fields hoisted, `tags` narrowed
-/// by [`project_tags`], wrapped in the `palace`/`query` envelope.
+/// What: one object per hit with its `palace_id` (#13536) and the drawer's
+/// fields hoisted, `tags` narrowed by [`project_tags`], wrapped in the
+/// `palace`/`query` envelope. Taking [`AttributedHit`]s means every row has a
+/// palace, and the `max_bytes` fold measures rows that already carry it.
 /// `dropped_below_floor` is always present, so `0` states "the floor removed
 /// nothing" rather than leaving the caller to guess from a missing key.
 /// `rulings_degraded` is the opposite: present only when a rulings palace
 /// failed, so clients written before #9143 see no new key.
 /// Test: `recall_response_reports_the_dropped_count`,
 /// `creator_tags_are_hidden_by_default`,
-/// `an_absent_rulings_palace_degrades_and_is_not_retried_at_once`.
+/// `an_absent_rulings_palace_degrades_and_is_not_retried_at_once`,
+/// `a_truncated_recall_keeps_palace_id_on_every_kept_hit`.
 pub(crate) fn serialize_recall(
     palace: &str,
     query: &str,
-    results: Vec<RecallResult>,
+    hits: Vec<AttributedHit>,
     projection: &RecallProjection,
 ) -> Value {
-    let payload: Vec<Value> = results
+    let payload: Vec<Value> = hits
         .iter()
-        .map(|r| {
-            with_access(
-                json!({
-                    "drawer_id": r.drawer.id.to_string(),
-                    "content":   r.drawer.content(),
-                    "score":     r.score,
-                    "layer":     r.layer,
-                    "tags":      project_tags(&r.drawer.tags, projection.include_creator_tags),
-                    "importance": r.drawer.importance,
-                    "drawer_type": r.drawer.drawer_type.as_str(),
-                }),
-                &r.drawer,
-            )
-        })
+        .map(
+            |AttributedHit {
+                 palace_id,
+                 result: r,
+             }| {
+                with_access(
+                    json!({
+                        "palace_id": palace_id,
+                        "drawer_id": r.drawer.id.to_string(),
+                        "content":   r.drawer.content(),
+                        "score":     r.score,
+                        "layer":     r.layer,
+                        "tags":      project_tags(&r.drawer.tags, projection.include_creator_tags),
+                        "importance": r.drawer.importance,
+                        "drawer_type": r.drawer.drawer_type.as_str(),
+                    }),
+                    &r.drawer,
+                )
+            },
+        )
         .collect();
     let mut envelope = json!({
         "palace": palace,

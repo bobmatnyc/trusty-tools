@@ -171,6 +171,8 @@ pub(crate) fn evaluate_main_checkout_write(
     tool_input: Option<&serde_json::Value>,
     cwd: &Path,
 ) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     evaluate_main_checkout_write_with(tool_name, tool_input, cwd, home_dir().as_deref())
 }
 
@@ -203,14 +205,19 @@ fn evaluate_main_checkout_write_with(
 ) -> Option<String> {
     // #7228: a bare copy destination is a directory when one exists there,
     // with its base expanded as `deny_reason_for_target` expands the target.
+    // #13887: disk reads, off the text clock.
     let is_dir = |dest: &str| {
-        expand_leading_base(dest, cwd, home).is_some_and(|dest| cwd.join(dest).is_dir())
+        expand_leading_base(dest, cwd, home).is_some_and(|dest| {
+            crate::commands::pm_guard_text_clock::outside(|| cwd.join(dest).is_dir())
+        })
     };
     // #8730: fail closed — a write whose target cannot be placed is refused.
     let targets = match write_targets(tool_name, tool_input, &is_dir) {
         Ok(targets) => targets,
         Err(what) => return Some(unplaceable_write_reason(what)),
     };
+    // #13887: each target's text work is on the clock; only its disk reads,
+    // inside [`deny_reason_for_target`], run outside it.
     targets
         .into_iter()
         .find_map(|target| deny_reason_for_target(&target, cwd, home))
@@ -220,8 +227,13 @@ fn evaluate_main_checkout_write_with(
 /// before #8468 except for its caller now supplying one of several targets
 /// instead of the command's only one.
 ///
-/// Why/What/Test: see [`evaluate_main_checkout_write_with`].
+/// Why/What/Test: see [`evaluate_main_checkout_write_with`]; #13887: the text
+/// work is charged and on the clock, and only the disk reads run outside it
+/// (`a_protected_write_paused_in_its_placing_is_refused_13887`).
 fn deny_reason_for_target(target: &str, cwd: &Path, home: Option<&str>) -> Option<String> {
+    use crate::commands::pm_guard_text_clock::outside;
+    // #13887: about one unit per byte each pass over the target reads.
+    crate::commands::pm_guard_work_budget::spend(4 * (target.len() + cwd.as_os_str().len()));
     // #7838: only the part of the path that decides the BASE directory has to
     // be literal; an expansion deeper in the path lands under a base this
     // guard already knows.
@@ -234,7 +246,7 @@ fn deny_reason_for_target(target: &str, cwd: &Path, home: Option<&str>) -> Optio
     }
     let resolved = resolve_write_target(&resolvable, cwd);
     // One ancestor walk, reused by both halves below.
-    let root = main_checkout_root(&resolved)?;
+    let root = outside(|| main_checkout_root(&resolved))?;
     // #7778: a disposable clone under the session scratchpad is nobody's shared
     // tree, so ADR-0044 has no other session's work to protect there.
     if write_lands_in_a_scratchpad_clone(&resolved, &root) {
@@ -244,8 +256,78 @@ fn deny_reason_for_target(target: &str, cwd: &Path, home: Option<&str>) -> Optio
     if is_documents_repo(&root) {
         return None;
     }
+    // #7737: the cross-repo text only when the caller stands neither inside the
+    // checkout nor in a linked worktree of it, which may sit outside its path
+    // prefix (`<repo>-worktrees/<agent>`). This picks the text; the deny stands.
+    let same_repo = cwd.starts_with(&root) || is_linked_worktree_of(cwd, &root);
+    let cross_repo = (!same_repo).then_some(root.as_path());
     // The message quotes the spelling the caller used, not the expansion.
-    Some(deny_reason(target))
+    Some(deny_reason(target, cross_repo))
+}
+
+/// Upper bound on the bytes read from a linked worktree's `.git` file. Git
+/// writes one `gitdir: <path>` line, so this is many times the real size.
+const GITDIR_FILE_LIMIT: u64 = 4096;
+
+/// Is `cwd` inside a linked worktree of the main checkout at `root`?
+///
+/// Why (#7737 review, HIGH): an agent's worktree need not sit under the
+/// checkout's path. The harness also places it beside the checkout, in
+/// `<repo>-worktrees/<agent>`, so a lexical `cwd.starts_with(root)` alone read
+/// that same-repo caller as standing in another repository, and the deny gave
+/// it the cross-repo remedy.
+/// What: finds the nearest ancestor of `cwd` carrying a `.git` entry. When that
+/// entry is a FILE, reads at most [`GITDIR_FILE_LIMIT`] bytes of it and answers
+/// `true` when its `gitdir:` pointer (resolved against that ancestor when
+/// relative) lies under `<root>/.git/worktrees/`. Compared lexically, then on
+/// canonical forms, so a `/var` against `/private/var` spelling still matches.
+/// No subprocess. Every failure answers `false`; the caller uses the answer
+/// only to choose the deny text, so a failure never turns a deny into an allow.
+/// A `cwd` that reaches the checkout only through a symlink is not
+/// canonicalized and gets the cross-repo text, which stays true for it.
+/// Test: `keeps_the_same_repo_text_for_a_sibling_linked_worktree`,
+/// `gives_the_cross_repo_text_when_the_gitdir_pointer_is_not_into_the_checkout`.
+fn is_linked_worktree_of(cwd: &Path, root: &Path) -> bool {
+    use crate::commands::pm_guard_text_clock::outside;
+    // #13887: the `.git` lookup and read are disk reads; the parse is on the clock.
+    let Some((tree, text)) = outside(|| linked_worktree_pointer_file(cwd)) else {
+        return false;
+    };
+    let Some(pointer) = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|pointer| !pointer.is_empty())
+    else {
+        return false;
+    };
+    let gitdir = tree.join(pointer);
+    let worktrees = root.join(".git").join("worktrees");
+    if gitdir.starts_with(&worktrees) {
+        return true;
+    }
+    matches!(
+        outside(|| (gitdir.canonicalize(), worktrees.canonicalize())),
+        (Ok(gitdir), Ok(worktrees)) if gitdir.starts_with(&worktrees)
+    )
+}
+
+/// The nearest ancestor of `cwd` with a `.git` entry, and that entry's text
+/// when it is a file: at most [`GITDIR_FILE_LIMIT`] bytes. `None` when there
+/// is no such ancestor, the entry is no file, or the read fails.
+/// Test: `keeps_the_same_repo_text_for_a_sibling_linked_worktree`.
+fn linked_worktree_pointer_file(cwd: &Path) -> Option<(&Path, String)> {
+    use std::io::Read as _;
+    let tree = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
+    let dot_git = tree.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(&dot_git)
+        .and_then(|file| file.take(GITDIR_FILE_LIMIT).read_to_string(&mut text))
+        .ok()?;
+    Some((tree, text))
 }
 
 /// The directory name the agent harness gives each session's scratch space.
@@ -299,13 +381,15 @@ const SCRATCHPAD_SEGMENT: &str = "scratchpad";
 // #8339: shared with the ADR-0037 destructive-git rule, so both boundaries
 // exempt the same scratchpad clones by the same proof.
 pub(crate) fn write_lands_in_a_scratchpad_clone(resolved: &Path, root: &Path) -> bool {
-    let Ok(real_root) = root.canonicalize() else {
+    use crate::commands::pm_guard_text_clock::outside;
+    // #13887: the two path lookups are disk reads; the rest is on the clock.
+    let Ok(real_root) = outside(|| root.canonicalize()) else {
         return false;
     };
     if scratchpad_root(&real_root).is_none() {
         return false;
     }
-    canonical_existing_ancestor(resolved).is_some_and(|dir| dir.starts_with(&real_root))
+    outside(|| canonical_existing_ancestor(resolved)).is_some_and(|dir| dir.starts_with(&real_root))
 }
 
 /// The canonical form of the nearest ancestor of `path` that exists on disk.
@@ -347,8 +431,9 @@ pub(crate) fn scratchpad_root(path: &Path) -> Option<PathBuf> {
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component);
+        // #13887: the temp-root lookup reads the disk, off the text clock.
         if component.as_os_str() == SCRATCHPAD_SEGMENT
-            && trusty_common::bin_resolve::is_under_system_temp(&prefix)
+            && super::pm_guard_bash::io_islands::is_under_system_temp(&prefix)
         {
             return Some(prefix);
         }
@@ -537,18 +622,54 @@ fn resolve_write_target(target: &str, cwd: &Path) -> PathBuf {
 /// agent can write to, and the two remedies that actually exist. It says what
 /// IS still writable in the same breath, because "read-only" reads as "you can
 /// do nothing here" and that is not what ADR-0044 decided.
-/// Test: `deny_reason_names_the_file_and_both_remedies`.
-fn deny_reason(target: &str) -> String {
+///
+/// `cross_repo` is the target's checkout root when the caller's cwd is neither
+/// inside it nor in a linked worktree of it (#7737, [`is_linked_worktree_of`]).
+/// `isolation: "worktree"` makes a worktree of the SESSION's repository, so for
+/// another repository that remedy is replaced by the one that works: the PM
+/// runs `git -C <root> worktree add .claude/worktrees/<name>` (ADR-0036's
+/// location) and re-dispatches with the worktree's absolute path. Such a cwd
+/// may still be a separate clone of the same repository, so that text names
+/// the cross-repo case conditionally rather than asserting it.
+/// Test: `deny_reason_names_the_file_and_both_remedies`,
+/// `deny_reason_names_the_cross_repo_case_and_its_remedy`,
+/// `denies_a_cross_repo_source_write_with_the_cross_repo_remedy`.
+fn deny_reason(target: &str, cross_repo: Option<&Path>) -> String {
+    // #7737: the same-repo remedy cannot reach another repository's checkout.
+    let remedy = match cross_repo {
+        None => "Do this work in a worktree instead: if you are a dispatched agent, ask the PM \
+                 to re-dispatch you with `isolation: \"worktree\"`, which gets you your own \
+                 tree; if you are the PM, dispatch the change to an agent rather than writing \
+                 it here."
+            .to_string(),
+        Some(root) => {
+            let root = root.display();
+            // #7737 review: a separate clone of the same repository also lands
+            // here, and the guard cannot tell it apart without a subprocess, so
+            // the text states only what holds for every caller that reaches it.
+            format!(
+                "`{root}` is a checkout you are not standing in: your working directory is \
+                 outside it, and the guard found no linked worktree of it there. If this \
+                 session stands in a different repository (cross-repo), `isolation: \
+                 \"worktree\"` cannot help: it makes a worktree of the session's repository, \
+                 and `EnterWorktree` refuses a path outside it. Do this work in a worktree of \
+                 THIS repository instead: the PM provisions one with `git -C {root} worktree \
+                 add .claude/worktrees/<name>` and re-dispatches you with that worktree's \
+                 absolute path (`{root}/.claude/worktrees/<name>`). If the session does stand \
+                 in this checkout, `isolation: \"worktree\"` works as usual. If you are a \
+                 dispatched agent, report this to the PM rather than retrying; if you are the \
+                 PM, provision the worktree and dispatch the change to an agent."
+            )
+        }
+    };
     format!(
         "Source write denied in a main checkout (ADR-0044): `{target}` is a source file in a \
          project's main checkout, which is read-only apart from documents and configuration. \
          Other sessions stand in this same directory — the reported failure is branches \
          switching under each other and a commit landing on a workstream it did not belong to, \
-         with no error at any step. Do this work in a worktree instead: if you are a dispatched \
-         agent, ask the PM to re-dispatch you with `isolation: \"worktree\"`, which gets you \
-         your own tree; if you are the PM, dispatch the change to an agent rather than writing \
-         it here. Documents (`.md`), configuration (`.toml`, `.json`, `.yaml`), and everything \
-         under `.claude/worktrees/**` stay writable and are not affected by this rule."
+         with no error at any step. {remedy} Documents (`.md`), configuration (`.toml`, \
+         `.json`, `.yaml`), and everything under `.claude/worktrees/**` stay writable and are \
+         not affected by this rule."
     )
 }
 
@@ -1100,20 +1221,25 @@ mod tests {
 
     #[test]
     fn denies_an_absolute_write_from_outside_the_checkout() {
-        // The shape a dispatched agent standing in its own worktree produces
-        // when it reaches back into the shared tree by absolute path. The cwd
-        // is innocent; the target is not.
+        // A caller standing outside the checkout, in a directory that is not a
+        // worktree of it, reaches into the shared tree by absolute path. The
+        // cwd is innocent; the target is not. A linked worktree of the checkout
+        // is `keeps_the_same_repo_text_for_a_sibling_linked_worktree`.
         let checkout = main_checkout();
         let elsewhere = tempfile::tempdir().expect("tempdir");
-        assert!(
-            evaluate_main_checkout_write(
-                "Write",
-                Some(&write_input(&checkout.path().join("src/lib.rs"))),
-                elsewhere.path()
-            )
-            .is_some(),
-            "the target decides, not the caller's directory"
+        let reason = evaluate_main_checkout_write(
+            "Write",
+            Some(&write_input(&checkout.path().join("src/lib.rs"))),
+            elsewhere.path(),
+        )
+        .expect("the target decides, not the caller's directory");
+        // #7737 review: which text, not only that it denies.
+        assert!(reason.contains("cross-repo"), "{reason}");
+        let provision = format!(
+            "git -C {} worktree add .claude/worktrees/<name>",
+            checkout.path().display()
         );
+        assert!(reason.contains(&provision), "{reason}");
     }
 
     // #7838: the reported shape is `$SP/v1.zsh`, the session scratchpad written
@@ -1522,9 +1648,154 @@ mod tests {
 
     #[test]
     fn deny_reason_names_the_file_and_both_remedies() {
-        let reason = deny_reason("src/lib.rs");
+        let reason = deny_reason("src/lib.rs", None);
         assert!(reason.contains("src/lib.rs"), "{reason}");
         assert!(reason.contains(r#"isolation: "worktree""#), "{reason}");
         assert!(reason.contains("Documents"), "{reason}");
+        // #7737: a same-repo deny keeps the dispatch remedy, not the cross-repo one.
+        assert!(!reason.contains("cross-repo"), "{reason}");
+        // #7737 review: pinned verbatim, so a change to the same-repo text fails here.
+        assert!(
+            reason.contains(
+                "Do this work in a worktree instead: if you are a dispatched agent, ask the PM \
+                 to re-dispatch you with `isolation: \"worktree\"`, which gets you your own \
+                 tree; if you are the PM, dispatch the change to an agent rather than writing \
+                 it here."
+            ),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn deny_reason_names_the_cross_repo_case_and_its_remedy() {
+        // #7737: `isolation: "worktree"` worktrees the SESSION's repo, so the
+        // deny for another repository must name that case and the PM-provisioned
+        // worktree of the target repository as the remedy.
+        let root = Path::new("/repos/other");
+        let reason = deny_reason("/repos/other/src/lib.rs", Some(root));
+        assert!(reason.contains("ADR-0044"), "{reason}");
+        assert!(reason.contains("cross-repo"), "{reason}");
+        assert!(reason.contains("different repository"), "{reason}");
+        assert!(
+            reason.contains("git -C /repos/other worktree add .claude/worktrees/<name>"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("/repos/other/.claude/worktrees/<name>"),
+            "{reason}"
+        );
+        assert!(reason.contains("re-dispatches you"), "{reason}");
+        assert!(reason.contains("Documents"), "{reason}");
+    }
+
+    #[test]
+    fn denies_a_cross_repo_source_write_with_the_cross_repo_remedy() {
+        // #7737: the session stands in one main checkout and writes into
+        // another; the deny comes through the real evaluation path.
+        let session = main_checkout();
+        let other = main_checkout();
+        let target = other.path().join("scripts/reading_audio.py");
+        let reason =
+            evaluate_main_checkout_write("Write", Some(&write_input(&target)), session.path())
+                .expect("a source write into another main checkout must be denied");
+        assert!(reason.contains("cross-repo"), "{reason}");
+        let provision = format!(
+            "git -C {} worktree add .claude/worktrees/<name>",
+            other.path().display()
+        );
+        assert!(reason.contains(&provision), "{reason}");
+
+        // The same write from inside that checkout keeps the same-repo remedy.
+        let same = evaluate_main_checkout_write("Write", Some(&write_input(&target)), other.path())
+            .expect("a source write into the cwd's own main checkout must be denied");
+        assert!(!same.contains("cross-repo"), "{same}");
+        assert!(same.contains(r#"isolation: "worktree""#), "{same}");
+    }
+
+    #[test]
+    fn allows_a_cross_repo_write_into_a_pm_provisioned_worktree() {
+        // #7737 acceptance: the remedy the deny names works — a linked worktree
+        // at `<other>/.claude/worktrees/<name>` is writable from a session
+        // standing in a different repository.
+        let session = main_checkout();
+        let other = main_checkout();
+        let tree = other.path().join(".claude/worktrees/fix-7737");
+        std::fs::create_dir_all(&tree).expect("mkdir worktree");
+        std::fs::write(tree.join(".git"), "gitdir: /elsewhere").expect("write .git");
+        assert_eq!(
+            evaluate_main_checkout_write(
+                "Write",
+                Some(&write_input(&tree.join("scripts/reading_audio.py"))),
+                session.path()
+            ),
+            None
+        );
+    }
+
+    /// A main checkout at `<parent>/trusty-tools` and a tree beside it at
+    /// `<parent>/trusty-tools-worktrees/agent-x` whose `.git` FILE holds
+    /// `dot_git`. Returns `(parent, checkout root, sibling tree)`.
+    fn checkout_with_sibling_tree(
+        dot_git: impl Fn(&Path) -> String,
+    ) -> (TempDir, PathBuf, PathBuf) {
+        let parent = tempfile::tempdir().expect("tempdir");
+        let root = parent.path().join("trusty-tools");
+        std::fs::create_dir_all(root.join(".git/worktrees/agent-x")).expect("mkdir admin dir");
+        let tree = parent.path().join("trusty-tools-worktrees/agent-x");
+        std::fs::create_dir_all(tree.join("crates/x")).expect("mkdir tree");
+        std::fs::write(tree.join(".git"), dot_git(&root)).expect("write .git");
+        (parent, root, tree)
+    }
+
+    #[test]
+    fn keeps_the_same_repo_text_for_a_sibling_linked_worktree() {
+        // #7737 review (HIGH): an agent worktree in `<repo>-worktrees/<agent>`
+        // sits outside the checkout's path prefix but is the same repository,
+        // so it gets the unchanged same-repo text. Git writes the pointer
+        // absolute; `worktree.useRelativePaths` writes it relative.
+        let pointers: [fn(&Path) -> String; 2] = [
+            |root| {
+                format!(
+                    "gitdir: {}\n",
+                    root.join(".git/worktrees/agent-x").display()
+                )
+            },
+            |_| "gitdir: ../../trusty-tools/.git/worktrees/agent-x\n".to_string(),
+        ];
+        for pointer in pointers {
+            let (_parent, root, tree) = checkout_with_sibling_tree(pointer);
+            let target = root.join("crates/x/src/lib.rs");
+            let target_text = target.to_string_lossy().into_owned();
+            for cwd in [tree.clone(), tree.join("crates/x")] {
+                let reason =
+                    evaluate_main_checkout_write("Write", Some(&write_input(&target)), &cwd)
+                        .expect("a source write into the main checkout must be denied");
+                assert_eq!(
+                    reason,
+                    deny_reason(&target_text, None),
+                    "cwd {}",
+                    cwd.display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gives_the_cross_repo_text_when_the_gitdir_pointer_is_not_into_the_checkout() {
+        // #7737 review: an unreadable, malformed or foreign pointer only picks
+        // the text — the write is still denied.
+        let pointers: [fn(&Path) -> String; 4] = [
+            |_| "not a pointer\n".to_string(),
+            |_| "gitdir:\n".to_string(),
+            |_| "gitdir: /repos/other/.git/worktrees/agent-x\n".to_string(),
+            |root| format!("gitdir: {}\n", root.join(".git/modules/x").display()),
+        ];
+        for pointer in pointers {
+            let (_parent, root, tree) = checkout_with_sibling_tree(pointer);
+            let target = root.join("crates/x/src/lib.rs");
+            let reason = evaluate_main_checkout_write("Write", Some(&write_input(&target)), &tree)
+                .expect("the deny must stand whatever the pointer says");
+            assert!(reason.contains("cross-repo"), "{reason}");
+        }
     }
 }

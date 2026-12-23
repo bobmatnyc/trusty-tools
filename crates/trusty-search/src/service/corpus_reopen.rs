@@ -35,7 +35,9 @@ pub(crate) const REOPEN_SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 /// What: bounds the `DatabaseAlreadyOpen` retry loop only. A single attempt is
 /// one `open_serialized` call, which can itself wait up to
 /// `TRUSTY_CORPUS_OPEN_TIMEOUT_SECS` (default 30 s) on a slow or blocked
-/// volume, so a gate call can take that long. The call is not wrapped in an
+/// volume, or through a corpus repair for up to an hour (#12819), so a gate
+/// call can take that long; the sweep runs each index's call as its own task
+/// for that reason. The call is not wrapped in an
 /// outer timeout: cancelling it would drop the teardown guard while the
 /// detached open task still runs.
 pub(crate) const REOPEN_ATTEMPT_BUDGET: Duration = Duration::from_millis(200);
@@ -238,19 +240,80 @@ async fn reopen_excluded(
     ReopenOutcome::Reopened { chunks }
 }
 
-/// Retry every registered index whose corpus is transiently quarantined, once
-/// (#8085). Returns how many re-opened.
+/// How long one sweep waits for its re-open attempts before it returns
+/// (#12819).
 ///
-/// Test: `the_sweep_lifts_a_contention_quarantine_once_the_lock_is_released`.
+/// Why: an attempt can wait through a corpus repair for up to an hour. A sweep
+/// that awaited each attempt in turn held every other quarantined index's
+/// re-open, and the next tick, behind that one repair.
+/// What: attempts still running at this bound keep running detached; the sweep
+/// returns without counting them.
+const SWEEP_WAIT: Duration = Duration::from_secs(2);
+
+/// Ids whose sweep re-open attempt is still running (#12819).
+fn reopens_in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static IN_FLIGHT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    IN_FLIGHT.get_or_init(Default::default)
+}
+
+/// One running sweep attempt for an index id; dropping it ends the claim.
+struct ReopenClaim(String);
+
+impl ReopenClaim {
+    /// `None` while an earlier sweep's attempt for `id` still runs, so a slow
+    /// attempt never stacks a new task per tick.
+    fn claim(id: &str) -> Option<Self> {
+        let mut in_flight = reopens_in_flight()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        in_flight
+            .insert(id.to_string())
+            .then(|| Self(id.to_string()))
+    }
+}
+
+impl Drop for ReopenClaim {
+    fn drop(&mut self) {
+        reopens_in_flight()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+/// Retry every registered index whose corpus is transiently quarantined, once
+/// (#8085). Returns how many re-opened within [`SWEEP_WAIT`].
+///
+/// Why (#12819): the attempts used to run one after another, so one corpus
+/// repair delayed every other index's re-open by as long as it ran.
+/// What: runs each index's attempt as its own task, skipping an id whose
+/// attempt from an earlier sweep still runs, then waits for all of them up to
+/// one shared [`SWEEP_WAIT`] deadline. A slower attempt finishes detached.
+/// Test: `the_sweep_lifts_a_contention_quarantine_once_the_lock_is_released`,
+/// `a_repair_on_one_index_delays_no_other_reopen_or_restore`.
 pub(crate) async fn reopen_sweep_once(state: &crate::service::SearchAppState) -> usize {
-    let mut reopened = 0;
+    let mut attempts = Vec::new();
     for id in state.registry.list() {
         let Some(handle) = state.registry.get(&id) else {
             continue;
         };
-        if let ReopenOutcome::Reopened { .. } =
-            reopen_guarded(&state.registry, &handle, REOPEN_ATTEMPT_BUDGET).await
-        {
+        let Some(claim) = ReopenClaim::claim(&id.0) else {
+            continue;
+        };
+        let registry = state.registry.clone();
+        attempts.push(tokio::spawn(async move {
+            let _claim = claim;
+            matches!(
+                reopen_guarded(&registry, &handle, REOPEN_ATTEMPT_BUDGET).await,
+                ReopenOutcome::Reopened { .. }
+            )
+        }));
+    }
+    let deadline = tokio::time::Instant::now() + SWEEP_WAIT;
+    let mut reopened = 0;
+    for attempt in attempts {
+        if let Ok(Ok(true)) = tokio::time::timeout_at(deadline, attempt).await {
             reopened += 1;
         }
     }

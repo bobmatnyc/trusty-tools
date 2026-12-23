@@ -35,10 +35,12 @@ use trusty_code_tui::{
 };
 
 use crate::events::SessionEventEnvelope;
+use crate::provider::ModelSelection;
 
 use super::engine::{RECONNECT_BACKOFF, SESSION_STREAM_MAX_RECONNECTS};
 use super::error::EngineError;
-use super::session_events::{forward_session_event, terminal_stream_failure_event};
+use super::session_events::terminal_stream_failure_event;
+use super::turn_feed::{OVERLAP_BACKOFF, OVERLAP_RETRIES, TurnFeed, retry_on_overlap};
 use super::uds_rpc::UdsRpcClient;
 
 /// See module docs.
@@ -66,6 +68,12 @@ pub(super) struct EngineState {
     /// event — see [`EngineState::refresh_workstream_cache`].
     pub(super) picker_cache: Mutex<HashMap<String, Vec<PickerItem>>>,
     pub(super) shutting_down: AtomicBool,
+    /// (#12453 I2) The session's turn-view feed; `setup` replaces it for
+    /// every new session, because `seq` restarts there (review note 4).
+    pub(super) turn_feed: Mutex<TurnFeed>,
+    /// (#12707) The `--pm-model`/`--engineer-model`/provider choice every
+    /// `task.run` carries; the default sends none of the keys.
+    pub(super) models: ModelSelection,
 }
 
 impl EngineState {
@@ -79,7 +87,15 @@ impl EngineState {
             commands_cache: Mutex::new(Vec::new()),
             picker_cache: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
+            turn_feed: Mutex::new(TurnFeed::new()),
+            models: ModelSelection::default(),
         }
+    }
+
+    /// (#12707) Set the model choice every `task.run` carries.
+    pub(super) fn with_models(mut self, models: ModelSelection) -> Self {
+        self.models = models;
+        self
     }
 
     /// `std::sync::Mutex`, not `tokio::sync::Mutex` — see module docs:
@@ -275,6 +291,11 @@ impl EngineState {
 
     /// Send one chat line as a fresh `task.run` against the current session,
     /// then stream its response back via [`Self::pump_session_events`].
+    ///
+    /// (#12453 I2) A `task.run` refused because the previous run has not
+    /// released its slot is retried, bounded (review note 5). A send that
+    /// still fails returns the error; the run loop reports it as a done
+    /// error chunk, which fails the turn and releases the queue (note 1).
     pub(super) async fn run_chat_turn(
         &self,
         line: &str,
@@ -287,15 +308,14 @@ impl EngineState {
                 .clone()
         }
         .ok_or(EngineError::NoSession)?;
-        self.rpc
-            .call(
-                "task.run",
-                json!({
-                    "task_description": line,
-                    "session_id": session_id,
-                }),
-            )
-            .await?;
+        self.feed().begin_turn(chrono::Utc::now());
+        let params = chat_turn_params(line, &session_id, &self.models);
+        retry_on_overlap(
+            || self.rpc.call("task.run", params.clone()),
+            OVERLAP_RETRIES,
+            OVERLAP_BACKOFF,
+        )
+        .await?;
         self.pump_session_events(&session_id, tx).await
     }
 
@@ -321,14 +341,21 @@ impl EngineState {
     /// `attempts` resets only on genuine progress — a forwarded frame — never
     /// on a merely-successful reconnect. Resetting on the dial let a daemon
     /// that accepts and immediately closes loop forever (HIGH finding, #3411).
+    ///
+    /// (#12453 I2) The cursor lives in the session's [`TurnFeed`], so a turn's
+    /// stream resumes after the previous turn's events instead of replaying
+    /// them, and every envelope goes through [`TurnFeed::forward`], which
+    /// also feeds the TUI's turn view.
+    /// Test: `session_events_tests::stream_client_reconnects_after_a_truncated_tail`,
+    /// `session_events_tests::a_second_turn_resumes_after_the_first_turns_last_seq`.
     pub(super) async fn pump_session_events(
         &self,
         session_id: &str,
         tx: &UnboundedSender<ReplEvent>,
     ) -> Result<(), EngineError> {
         let mut attempts = 0u32;
-        let mut after_seq: Option<u64> = None;
         'reconnect: loop {
+            let after_seq = self.feed().after_seq();
             let mut stream = match self
                 .rpc
                 .open_stream::<SessionEventEnvelope>(
@@ -359,8 +386,7 @@ impl EngineState {
                 match stream.next_frame().await {
                     Some(Ok(envelope)) => {
                         attempts = 0;
-                        after_seq = Some(envelope.seq);
-                        if forward_session_event(envelope, tx) {
+                        if self.feed().forward(envelope, tx) {
                             return Ok(());
                         }
                     }
@@ -409,6 +435,29 @@ impl EngineState {
     }
 }
 
+impl EngineState {
+    /// The session's turn feed, locked only for one synchronous step.
+    pub(super) fn feed(&self) -> std::sync::MutexGuard<'_, TurnFeed> {
+        self.turn_feed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 #[cfg(test)]
 #[path = "session_events_tests.rs"]
 mod session_events_tests;
+
+/// The `task.run` params for one chat line.
+///
+/// Why (#12707): a TUI turn sent only the line and the session, so the PM ran
+/// the card default whatever model the operator asked for.
+/// What: `task_description` and `session_id`, plus each model and provider
+/// key [`ModelSelection::insert_task_run_params`] sets; unset keys are
+/// omitted, so the default selection sends what it sent before.
+/// Test: `tui_client::engine::engine_tests::chat_turn_params_carry_the_model_choice_only_when_set`.
+pub(super) fn chat_turn_params(line: &str, session_id: &str, models: &ModelSelection) -> Value {
+    let mut params = serde_json::Map::new();
+    params.insert("task_description".to_string(), json!(line));
+    params.insert("session_id".to_string(), json!(session_id));
+    models.insert_task_run_params(&mut params);
+    Value::Object(params)
+}

@@ -166,6 +166,7 @@ fn the_shim_script_names_the_login_and_never_a_token() {
     let script = shim_script(
         &verified("github.com", Path::new("/home/me/.config/gh")),
         Path::new("/opt/homebrew/bin/gh"),
+        Path::new("/state/gh-shim"),
         5,
     )
     .expect("script");
@@ -191,6 +192,7 @@ fn a_ghes_shim_exports_gh_enterprise_token() {
     let script = shim_script(
         &verified("ghe.corp", Path::new("/gh")),
         Path::new("/bin/gh"),
+        Path::new("/state/gh-shim"),
         5,
     )
     .expect("script");
@@ -203,14 +205,22 @@ fn a_ghes_shim_exports_gh_enterprise_token() {
 fn the_shim_refuses_a_login_it_cannot_quote() {
     let mut bad = verified("github.com", Path::new("/gh"));
     bad.login = "octo'; rm -rf ~; '".into();
-    assert!(shim_script(&bad, Path::new("/bin/gh"), 5).is_err());
+    assert!(shim_script(&bad, Path::new("/bin/gh"), Path::new("/state/gh-shim"), 5).is_err());
     let dir = verified("github.com", Path::new("/it's/gh"));
-    assert!(shim_script(&dir, Path::new("/bin/gh"), 5).is_err());
+    assert!(shim_script(&dir, Path::new("/bin/gh"), Path::new("/state/gh-shim"), 5).is_err());
     let leading_dash = VerifiedLogin {
         login: "-u".into(),
         ..verified("github.com", Path::new("/gh"))
     };
-    assert!(shim_script(&leading_dash, Path::new("/bin/gh"), 5).is_err());
+    assert!(
+        shim_script(
+            &leading_dash,
+            Path::new("/bin/gh"),
+            Path::new("/state/gh-shim"),
+            5
+        )
+        .is_err()
+    );
 }
 
 /// Two pins for one login on one host but different dirs never share a shim.
@@ -1143,11 +1153,12 @@ fn a_large_buffered_output_passes_through_whole() {
     assert!(out.stdout.ends_with(b"000299999\n"));
 }
 
-/// 🔴 #10550 item 4: a watch command keeps the plain `exec` path, so its
-/// streamed stdout is never held back — not even on a rate-limit exit.
+/// 🔴 #10550 item 4: a watch command runs gh unbuffered (#13083: as a reaped
+/// child, no longer `exec`), so its streamed stdout is never held back — not
+/// even on a rate-limit exit.
 #[cfg(unix)]
 #[test]
-fn a_watch_command_keeps_the_exec_path() {
+fn a_watch_command_streams_unbuffered() {
     let (_tmp, dir) = rate_limit_shim("echo 1767225600; exit 0", GRAPHQL_REFUSAL);
     for args in [
         &["run", "watch", "7"][..],
@@ -1162,11 +1173,11 @@ fn a_watch_command_keeps_the_exec_path() {
     }
 }
 
-/// 🔴 #10550 item 3: a tty stdout keeps the plain `exec` path — gh itself sees
-/// the terminal.
+/// 🔴 #10550 item 3: a tty stdout runs gh unbuffered — gh itself sees the
+/// terminal.
 #[cfg(unix)]
 #[test]
-fn a_tty_stdout_keeps_the_exec_path() {
+fn a_tty_stdout_streams_unbuffered() {
     let call = "[ -t 1 ] && echo stdout-is-tty >&2; exit 0";
     let (_tmp, dir) = rate_limit_shim("exit 1", call);
     let (mut master, mut slave) = (0, 0);
@@ -1430,3 +1441,13 @@ fn reap_falls_back_to_the_forked_pid_when_child_is_unset() {
     assert!(forked_gone, "the forked pid {forked} outlived reap");
     assert_eq!(status.code(), Some(143), "{status:?}");
 }
+
+// #13083: the per-login GraphQL cooldown stamp and call log.
+#[cfg(unix)]
+#[path = "gh_shim_cooldown_tests.rs"]
+mod gh_shim_cooldown_tests;
+
+// #13083: the unbuffered (tty, `--watch`, failed `mktemp`) gh child's signals.
+#[cfg(unix)]
+#[path = "gh_shim_direct_tests.rs"]
+mod gh_shim_direct_tests;

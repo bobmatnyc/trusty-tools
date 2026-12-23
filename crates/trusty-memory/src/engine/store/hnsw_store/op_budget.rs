@@ -30,7 +30,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use hnsw_rs::prelude::{DistCosine, Hnsw};
-use parking_lot::{MutexGuard, RwLockReadGuard};
+use parking_lot::{MutexGuard, RwLockReadGuard, RwLockWriteGuard};
 use thiserror::Error;
 use tokio::sync::oneshot;
 
@@ -451,6 +451,21 @@ impl HnswStore {
         self.breaker.check(&self.palace)?;
         self.index
             .try_read_for(self.breaker.budget())
+            .ok_or_else(|| self.breaker.exceeded(op, &self.palace).into())
+    }
+
+    /// Take the exclusive graph guard within the budget, or trip the breaker.
+    ///
+    /// Why (#12271): the identity rebuild swaps the whole graph; an unbounded
+    /// write lock behind a wedged reader held the rebuild permit forever.
+    /// Test: `a_rebuild_behind_a_parked_insert_gate_fails_within_the_budget`.
+    pub(super) fn bounded_graph_mut(
+        &self,
+        op: &'static str,
+    ) -> Result<RwLockWriteGuard<'_, Hnsw<'static, f32, DistCosine>>> {
+        self.breaker.check(&self.palace)?;
+        self.index
+            .try_write_for(self.breaker.budget())
             .ok_or_else(|| self.breaker.exceeded(op, &self.palace).into())
     }
 

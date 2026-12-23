@@ -517,7 +517,11 @@ fn an_opted_in_isolated_spec_carries_the_sandbox_inline_12077() {
         crate::core::claude_sandbox::SANDBOX_OPT_IN_ENV.to_owned(),
         "1".to_owned(),
     );
-    let payload = serde_json::json!({ "sandbox": { "enabled": true } });
+    // #12077 AC5: a sandboxing payload names its unix-socket reach.
+    let payload = serde_json::json!({ "sandbox": {
+        "enabled": true,
+        "network": { "allowAllUnixSockets": false, "allowUnixSockets": [] },
+    } });
     let spec =
         super::isolated_spec_sandboxed(Path::new("/work"), &launch, Some(&payload)).expect("spec");
     let values: Vec<&String> = spec

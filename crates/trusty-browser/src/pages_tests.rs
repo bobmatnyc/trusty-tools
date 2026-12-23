@@ -210,6 +210,39 @@ fn page_find_takes_role_or_name_alone_and_names_a_bad_argument() {
     }
 }
 
+// #12639 AC6: a URL below the floor is refused InvalidUrl naming the policy and how to allow the
+// origin, never bare; that holds for the broker's own check and for a worker's relayed refusal.
+#[test]
+fn an_invalid_url_names_the_policy_and_how_to_allow_the_origin() {
+    use crate::refusal::{URL_NEXT, URL_POLICY, with_url_policy};
+    let want = format!(
+        r#"{{"ok":false,"error":"InvalidUrl","policy":"{URL_POLICY}","next":"{URL_NEXT}"}}"#
+    );
+    for url in [
+        "http://example.com/",
+        "http://[::1]:7890/",
+        "ftp://a.test/",
+        "http://10.0.0.5:8080/",
+    ] {
+        for frame in [
+            format!(r#"{{"op":"open_tab","request_id":"r","url":"{url}"}}"#),
+            format!(r#"{{"op":"page_navigate","lease":"L","request_id":"r","url":"{url}"}}"#),
+        ] {
+            assert_eq!(outcome(&frame), want, "{frame}");
+        }
+    }
+    // The remedy names both admitted shapes.
+    for part in ["https", "127.0.0.1", "localhost"] {
+        assert!(URL_NEXT.contains(part), "{part}");
+    }
+    let relayed = with_url_policy(Refusal::new("InvalidUrl"));
+    assert_eq!(relayed.response().dumps(false).unwrap_or_default(), want);
+    let other = Refusal::new("StaleElement");
+    assert_eq!(with_url_policy(other.clone()), other);
+    let named = Refusal::new("InvalidUrl").with("policy", "x");
+    assert_eq!(with_url_policy(named.clone()), named);
+}
+
 #[test]
 fn key_allowed_matches_python_categories() {
     let cases = [
@@ -261,6 +294,35 @@ fn clicked_and_shaped_match_python() {
     assert!(shaped(&parse(r#"{"window":1,"focused":true}"#), SWITCHED).is_ok());
 }
 
+/// #12446: a click result's `path` is `trusted` or `script`; only `script`
+/// carries the refused attach's `holder`, one of the two that fall back.
+#[test]
+fn a_click_result_names_its_path() {
+    let ok = [
+        r#"{"document":"d","path":"trusted"}"#,
+        r#"{"document":"d","path":"script","holder":"extension-frame"}"#,
+        r#"{"document":"d","path":"script","holder":"unknown","dialog":{"type":"alert","message":"","accepted":false}}"#,
+    ];
+    for raw in ok {
+        assert_eq!(clicked(&parse(raw)), Ok(parse(raw)), "{raw}");
+    }
+    let refused = [
+        r#"{"document":"d","path":"cdp"}"#,
+        r#"{"document":"d","path":"script"}"#,
+        r#"{"document":"d","path":"script","holder":"trusty-browser"}"#,
+        r#"{"document":"d","path":"trusted","holder":"unknown"}"#,
+        r#"{"document":"d","holder":"unknown"}"#,
+        r#"{"document":"d","path":1}"#,
+    ];
+    for raw in refused {
+        assert_eq!(
+            clicked(&parse(raw)),
+            Err(Refusal::new("BrowserRefused")),
+            "{raw}"
+        );
+    }
+}
+
 #[test]
 fn journal_copy_and_equality_follow_python() {
     let request =
@@ -277,4 +339,50 @@ fn journal_copy_and_equality_follow_python() {
     ));
     assert!(!py_eq(&parse(r#"{"a":"1"}"#), &parse(r#"{"a":1}"#)));
     assert!(!py_eq(&parse(r#"{"a":1}"#), &parse(r#"{"a":1,"b":null}"#)));
+}
+
+/// #14053: `page_replace_text` needs a non-empty `find`, a one-line `replace`
+/// that may be empty, and an `occurrence` of 1 or more; a refusal names the field.
+#[test]
+fn page_replace_text_names_the_field_it_refuses() {
+    let frame = |rest: &str| {
+        format!(r#"{{"op":"page_replace_text","lease":"L","request_id":"r","ref":"e"{rest}}}"#)
+    };
+    let x8193 = "x".repeat(8193);
+    let named =
+        |field: &str| format!(r#"{{"ok":false,"error":"InvalidRequest","field":"{field}"}}"#);
+    let ok = "page_replace_text".to_owned();
+    let cases = [
+        (r#","find":"a","replace":"b""#.to_owned(), ok.clone()),
+        (
+            r#","find":"a","replace":"","occurrence":null"#.into(),
+            ok.clone(),
+        ),
+        (r#","find":"a","replace":"b","occurrence":2"#.into(), ok),
+        (r#","find":"","replace":"b""#.into(), named("find")),
+        (r#","find":7,"replace":"b""#.into(), named("find")),
+        (format!(r#","find":"{x8193}","replace":"b""#), named("find")),
+        (r#","find":"a","replace":"b\nc""#.into(), named("replace")),
+        (r#","find":"a","replace":null"#.into(), named("replace")),
+        (
+            format!(r#","find":"a","replace":"{x8193}""#),
+            named("replace"),
+        ),
+        (
+            r#","find":"a","replace":"b","occurrence":0"#.into(),
+            named("occurrence"),
+        ),
+        (
+            r#","find":"a","replace":"b","occurrence":"1""#.into(),
+            named("occurrence"),
+        ),
+        (
+            r#","find":"a","replace":"b","text":"c""#.into(),
+            BARE.to_owned(),
+        ),
+        (r#","find":"a""#.into(), BARE.to_owned()),
+    ];
+    for (rest, want) in cases {
+        assert_eq!(outcome(&frame(&rest)), want, "{rest}");
+    }
 }

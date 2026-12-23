@@ -2893,6 +2893,7 @@ fn merge_args() -> PrMergeArgs {
         no_cleanup: false,
         allow_failing: Vec::new(),
         allow_no_checks: false,
+        allow_single_merge: false,
         repo: None,
     }
 }
@@ -3044,6 +3045,12 @@ fn merge_other_merge_states_fall_through_to_gh() {
     }
 }
 
+/// A `gh` for a merge test: the repo resolves to `o/r` and no other PR waits
+/// for the base (#12404).
+fn merge_gh() -> FakeGh {
+    FakeGh::new().on("repo view", "o/r").on("pr list", "[]")
+}
+
 /// A `gh pr view` stdout payload for PR 42.
 fn merge_view_json(body: &str, patch: serde_json::Value) -> String {
     let mut v = serde_json::json!({
@@ -3056,6 +3063,8 @@ fn merge_view_json(body: &str, patch: serde_json::Value) -> String {
         "mergeStateStatus": "CLEAN",
         "mergeable": "MERGEABLE",
         "headRefName": "feat/6808-x",
+        // #12404: the rollup gate lists the PRs waiting for this base.
+        "baseRefName": "main",
         // #8614: a passing check, so the checks gate lets a clean PR through.
         "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI gate",
             "status": "COMPLETED", "conclusion": "SUCCESS"}],
@@ -3069,7 +3078,7 @@ fn merge_view_json(body: &str, patch: serde_json::Value) -> String {
 
 #[test]
 fn merge_argv_carries_squash_delete_and_body_file() {
-    let gh = FakeGh::new()
+    let gh = merge_gh()
         .on(
             "pr view",
             &merge_view_json(&full_body(), serde_json::json!({})),
@@ -3112,7 +3121,7 @@ fn merge_argv_carries_squash_delete_and_body_file() {
 
 #[test]
 fn merge_argv_honours_auto_and_no_delete_branch() {
-    let gh = FakeGh::new()
+    let gh = merge_gh()
         .on(
             "pr view",
             &merge_view_json(&full_body(), serde_json::json!({})),
@@ -3125,6 +3134,7 @@ fn merge_argv_honours_auto_and_no_delete_branch() {
         no_cleanup: false,
         allow_failing: Vec::new(),
         allow_no_checks: false,
+        allow_single_merge: false,
         repo: Some("o/r".to_string()),
     };
     assert_eq!(merge::run(&gh, &args).expect("runs"), super::EXIT_OK);
@@ -3139,7 +3149,7 @@ fn merge_argv_honours_auto_and_no_delete_branch() {
 
 #[test]
 fn merge_refuses_without_calling_gh_merge() {
-    let gh = FakeGh::new().on(
+    let gh = merge_gh().on(
         "pr view",
         &merge_view_json(&full_body(), serde_json::json!({"isDraft": true})),
     );
@@ -3159,7 +3169,7 @@ fn merge_refuses_without_calling_gh_merge() {
 /// A failed `gh pr view` is an error, not a silent merge (#6808).
 #[test]
 fn merge_errors_when_gh_view_fails() {
-    let gh = FakeGh::new().on_fail("pr view", "could not resolve to a PullRequest");
+    let gh = merge_gh().on_fail("pr view", "could not resolve to a PullRequest");
     let err = merge::run(&gh, &merge_args()).expect_err("must not swallow the failure");
     assert!(format!("{err:#}").contains("could not resolve"), "{err:#}");
     assert!(
@@ -3174,7 +3184,7 @@ fn merge_errors_when_gh_view_fails() {
 /// A failed `gh pr merge` is an error, never a reported success (#6808).
 #[test]
 fn merge_errors_when_gh_merge_fails() {
-    let gh = FakeGh::new()
+    let gh = merge_gh()
         .on(
             "pr view",
             &merge_view_json(&full_body(), serde_json::json!({})),
@@ -3198,7 +3208,7 @@ const WORKTREE_HELD_STDERR: &str = "failed to delete local branch feat/6808-x: e
 /// cleanup is what reclaims the worktree that blocked the delete.
 #[test]
 fn pr_7945_a_worktree_held_branch_does_not_fail_a_landed_merge() {
-    let gh = FakeGh::new()
+    let gh = merge_gh()
         // Registered first: the confirmation read is also a `pr view`.
         .on_exact(
             "pr view 42 --json state,mergeCommit",
@@ -3227,7 +3237,7 @@ fn pr_7945_a_worktree_held_branch_does_not_fail_a_landed_merge() {
 /// #7945: a merge that did NOT land still fails, even on a cleanup-shaped error.
 #[test]
 fn pr_7945_a_merge_that_did_not_land_still_fails() {
-    let gh = FakeGh::new()
+    let gh = merge_gh()
         .on_exact(
             "pr view 42 --json state,mergeCommit",
             &serde_json::json!({"state": "OPEN"}).to_string(),
@@ -3256,7 +3266,7 @@ fn pr_7945_a_merge_that_did_not_land_still_fails() {
 /// as this run's success would hide a real error behind a green exit.
 #[test]
 fn pr_7945_a_non_cleanup_failure_on_a_merged_pr_still_fails() {
-    let gh = FakeGh::new()
+    let gh = merge_gh()
         .on_exact(
             "pr view 42 --json state,mergeCommit",
             &serde_json::json!({"state": "MERGED", "mergeCommit": {"oid": "686f9bb03"}})
@@ -3279,7 +3289,7 @@ fn pr_7945_a_non_cleanup_failure_on_a_merged_pr_still_fails() {
 /// #7945 round 2: with `--no-delete-branch` a local-cleanup failure is impossible.
 #[test]
 fn pr_7945_no_delete_branch_never_downgrades_a_failure() {
-    let gh = FakeGh::new()
+    let gh = merge_gh()
         .on_exact(
             "pr view 42 --json state,mergeCommit",
             &serde_json::json!({"state": "MERGED"}).to_string(),
@@ -3296,6 +3306,7 @@ fn pr_7945_no_delete_branch_never_downgrades_a_failure() {
         no_cleanup: false,
         allow_failing: Vec::new(),
         allow_no_checks: false,
+        allow_single_merge: false,
         repo: None,
     };
     let err = merge::run(&gh, &args).expect_err("no delete was asked for, so none can have failed");
@@ -3313,7 +3324,7 @@ fn pr_7945_no_delete_branch_never_downgrades_a_failure() {
 /// began, which is what this refusal establishes.
 #[test]
 fn pr_7945_a_pr_already_merged_at_start_is_refused() {
-    let gh = FakeGh::new().on(
+    let gh = merge_gh().on(
         "pr view",
         &merge_view_json(&full_body(), serde_json::json!({"state": "MERGED"})),
     );
@@ -3370,7 +3381,7 @@ fn confirmation_was_read(gh: &FakeGh) -> bool {
 /// stands rather than being upgraded to success.
 #[test]
 fn pr_7945_an_unreadable_confirmation_still_fails() {
-    let gh = FakeGh::new()
+    let gh = merge_gh()
         .on_exact_fail(
             "pr view 42 --json state,mergeCommit",
             "HTTP 502: Bad gateway",

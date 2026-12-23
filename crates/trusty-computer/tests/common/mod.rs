@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 pub mod dialog;
 pub mod live;
+pub mod pty;
 pub mod rig;
 
 /// A pid (or window id) the fake answers with a bounded `isError` refusal, as the real daemon does.
@@ -173,6 +174,14 @@ struct Shared {
     frame: Option<(f64, f64)>,
     /// #11696 Phase B: `structuredContent.windows` of every later `list_windows`.
     windows: Option<Value>,
+    /// #13164: a `zoom` switches every later snapshot to `"secure"`.
+    secure_after_zoom: bool,
+    /// #13164: every `zoom` answers `ok: false` with a JPEG part.
+    zoom_refused: bool,
+    /// #13164: a `zoom` breaks every later `get_window_state`.
+    readback_broken_after_zoom: bool,
+    /// #13167: `structuredContent` of every later `verify_state`.
+    verify: Option<Value>,
 }
 
 /// A fake daemon serving NDJSON on a Unix socket.
@@ -196,6 +205,10 @@ impl FakeDaemon {
             snapshot_mode: None,
             frame: None,
             windows: None,
+            secure_after_zoom: false,
+            zoom_refused: false,
+            readback_broken_after_zoom: false,
+            verify: None,
         }));
         let (state, version_owned) = (Arc::clone(&shared), version.to_owned());
         thread::spawn(move || {
@@ -253,6 +266,26 @@ impl FakeDaemon {
     /// Answer every later `list_windows` with `windows` (#11696 Phase B).
     pub fn set_windows(&self, windows: Value) {
         self.lock().windows = Some(windows);
+    }
+
+    /// Show a password field in every snapshot after the next `zoom` (#13164).
+    pub fn secure_after_zoom(&self) {
+        self.lock().secure_after_zoom = true;
+    }
+
+    /// Answer every later `zoom` with `ok: false` that still carries pixels (#13164).
+    pub fn refuse_zoom(&self) {
+        self.lock().zoom_refused = true;
+    }
+
+    /// Refuse every `get_window_state` after the next `zoom` (#13164).
+    pub fn break_readback_after_zoom(&self) {
+        self.lock().readback_broken_after_zoom = true;
+    }
+
+    /// Answer every later `verify_state` with `structured` (#13167).
+    pub fn set_verify(&self, structured: Value) {
+        self.lock().verify = Some(structured);
     }
 
     /// The fixture's current state.
@@ -379,6 +412,50 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
     }
     if let (true, Some(windows)) = (name == "list_windows", &state.windows) {
         return json!({"ok": true, "result": {"structuredContent": {"windows": windows}}});
+    }
+    if name == "zoom" {
+        // #13164: the 0.23.2 shape, a text line and one JPEG part.
+        if state.secure_after_zoom {
+            state.snapshot_mode = Some("secure");
+        }
+        state.readback_broken |= state.readback_broken_after_zoom;
+        if state.zoom_refused {
+            return json!({"ok": false, "code": "zoom_failed", "error": "capture failed",
+                "result": {"content": [{"type": "image", "data": FAKE_PNG, "mimeType": "image/jpeg"}]}});
+        }
+        return json!({"ok": true, "result": {"content": [{"type": "text", "text": "Zoom region"},
+            {"type": "image", "data": FAKE_PNG, "mimeType": "image/jpeg"}],
+            "structuredContent": {"mime_type": "image/jpeg"}}});
+    }
+    if name == "check_permissions" {
+        // #13162: the 0.23.2 read-only shape (booleans from the TCC preflights).
+        return json!({"ok": true, "result": {"content": [{"type": "text", "text": "permissions"}],
+            "structuredContent": {"accessibility": true, "screen_recording": false,
+                "screen_recording_capturable": null, "direct_capture_status": "not_checked",
+                "source": "daemon"}}});
+    }
+    if name == "verify_state" {
+        // #13167: the 0.23.2 `VerifyStateOutput`; by default every predicate is satisfied.
+        let n = args["expect"].as_array().map_or(0, Vec::len);
+        let outcomes: Vec<Value> = (0..n)
+            .map(|i| {
+                json!({"index": i, "status": "satisfied", "unknown_reason": null,
+                "observed_json": "{\"label\":\"Fixture secret label\"}"})
+            })
+            .collect();
+        let sc = state.verify.clone().unwrap_or_else(|| {
+            json!({"status": "satisfied", "stable": true, "elapsed_ms": 100, "samples": 2,
+                "predicates": outcomes})
+        });
+        let text =
+            json!({"type": "text", "text": "verify_state: satisfied after 2 sample(s) in 100 ms"});
+        let mut content = vec![text];
+        if state.snapshot_mode == Some("image_always")
+            || args.get("include_screenshot") != Some(&json!(false))
+        {
+            content.push(json!({"type": "image", "data": FAKE_PNG, "mimeType": "image/png"}));
+        }
+        return json!({"ok": true, "result": {"content": content, "structuredContent": sc}});
     }
     let token = args.get("element_token").and_then(Value::as_str);
     if let Some(fixture) = state.fixture.as_mut() {

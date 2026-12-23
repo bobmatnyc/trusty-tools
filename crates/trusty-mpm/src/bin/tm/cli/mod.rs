@@ -71,7 +71,8 @@ pub(crate) const DEFAULT_URL: &str = trusty_mpm::core::DEFAULT_DAEMON_URL;
 #[derive(Debug, Parser)]
 #[command(
     name = "trusty-mpm",
-    version,
+    // #13522: the version names the build commit when the build knew it.
+    version = trusty_mpm::core::build_identity::version(),
     about = "trusty-mpm — unified binary",
     // #6666: `--help` is where an operator looks after bare `tm` did something
     // they did not expect, so the outside-a-work-tree behaviour is stated here.
@@ -496,6 +497,12 @@ pub(crate) enum Command {
         #[command(subcommand)]
         cmd: SlackCmd,
     },
+    /// Show or change the channel routing table (`tm channels routes`, #10119).
+    Channels {
+        /// Channels action to perform.
+        #[command(subcommand)]
+        action: ChannelsAction,
+    },
     /// Install the bundled framework artifacts to `~/.trusty-mpm/framework/`.
     ///
     /// `--reset-agents` (issue #2504) is the explicit reconciliation path for
@@ -548,6 +555,11 @@ pub(crate) enum Command {
         /// a skill whose name matches nothing bundled.
         #[arg(long)]
         reconcile_skills: bool,
+        /// Build a missing trusty-browser MCP server with `cargo install`
+        /// (#13504). Without it `tm install` builds nothing and says so; it
+        /// still registers a server binary that is already installed.
+        #[arg(long)]
+        install_mcp_servers: bool,
     },
     /// Redeploy the bundled agents and skills to EVERY deploy destination,
     /// and optionally reinstall the binary.
@@ -650,6 +662,11 @@ pub(crate) enum Command {
         /// invented size target. Warn-only; always exits 0.
         #[arg(long)]
         completion_evidence: bool,
+        /// Run in prompt-capture mode (#9389): on `UserPromptSubmit`, store a
+        /// human prompt in the `owner-profile` palace's `prompts` room. PM
+        /// sessions only. Always exits 0.
+        #[arg(long)]
+        capture_prompt: bool,
     },
     /// Read back the prompt critiques `tm hook --prompt-feedback` captured
     /// (#7688).
@@ -660,6 +677,14 @@ pub(crate) enum Command {
     /// per-agent-type counts with `--summary`.
     /// Test: `cli_parses_prompt_feedback`, `cli_parses_prompt_feedback_summary`.
     PromptFeedback(crate::commands::prompt_feedback_cli::PromptFeedbackArgs),
+    /// Run one prompt through the PM headlessly and print the result (#9879).
+    ///
+    /// Like `claude -p`: deploys what `tm launch` deploys into the project's
+    /// checkout, runs `claude -p` with the PM instructions, prints the final
+    /// result on stdout and exits. Non-zero on any failure (124 on timeout).
+    /// No tmux, no TTY, no session left behind.
+    // #9879. Test: `cli_parses_prompt_with_text`, `cli_parses_prompt_defaults`.
+    Prompt(crate::commands::prompt::PromptArgs),
     /// Bulk-read diversion worker (issue #6887).
     ///
     /// Why: a session that reads a 2000-line file pays for every line on its
@@ -676,13 +701,22 @@ pub(crate) enum Command {
     /// Tool-output savings read side (#11033).
     ///
     /// Why: compress and opportunity rows were written but never shown.
-    /// What: `tm savings status [--by tool|subagent] [--days N] [--json]`.
-    /// Test: `cli_parses_savings_status`.
+    /// What: `tm savings status [--by tool|subagent] [--days N] [--json]`;
+    /// `tm savings record read|build`, the summarizer reader's writer (#13629).
+    /// Test: `cli_parses_savings_status`, `cli_parses_savings_record_read_and_build`.
     Savings {
         /// Action to run.
         #[command(subcommand)]
         action: SavingsAction,
     },
+    /// Per-turn records: session, turn, task and tokens (#12897).
+    ///
+    /// Why: each PM turn and agent dispatch writes a row to
+    /// `usage/turns/<day>.jsonl`; this is its reader.
+    /// What: `tm turns [--session <id>] [--json] [--limit <n>]`, oldest first;
+    /// a day whose rows were dropped at the cap is flagged UNDERCOUNTED.
+    /// Test: `cli_parses_turns`.
+    Turns(TurnsArgs),
     /// Native palace access and maintenance (#4837, #8352).
     ///
     /// USE `recall`, `remember` and `note` in every mpm session; MCP adapters
@@ -1019,6 +1053,16 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: ContentAction,
     },
+    /// Copy closed Claude transcripts and prompt logs to the S3 archive.
+    ///
+    /// `run` uploads text only, with credentials removed; `run --dry-run`
+    /// prints what it would upload.
+    // #12739. Test: `cli_parses_archive_run_and_dry_run`.
+    Archive {
+        /// Archive action to perform.
+        #[command(subcommand)]
+        action: ArchiveAction,
+    },
     /// Inspect the session overseer.
     Overseer {
         /// Overseer action to perform.
@@ -1128,6 +1172,18 @@ pub(crate) enum Command {
         /// Catalog action to perform.
         #[command(subcommand)]
         action: CatalogAction,
+    },
+
+    /// Pull skills from external git repositories into the user tier (#10184).
+    ///
+    /// What: `source add|list|remove` edits `[skills.sources.<name>]` in
+    /// `~/.trusty-mpm/config.toml`; `sync` clones or refreshes every source
+    /// into `~/.trusty-mpm/skills/`. Session prep also refreshes due sources.
+    /// Test: `cli_parses_skills_source_add`, `cli_parses_skills_sync`.
+    Skills {
+        /// Skills action to perform.
+        #[command(subcommand)]
+        action: SkillsAction,
     },
 
     /// One-shot issue → branch → PR → close workflow (#1237).
@@ -2061,27 +2117,7 @@ pub struct DoctorFlags {
 /// What: the three `tm reinstall` flags, flattened by clap so the parsed CLI
 /// surface is identical to the inline struct-variant form it replaces.
 /// Test: `cli_parses_reinstall`, `cli_parses_reinstall_binary`.
-/// Flags for [`Command::CommitTrailers`] (`tm commit-trailers`, #7074).
-///
-/// Why: the same one-line-dispatch-arm reason as [`ReinstallArgs`] — `main.rs`
-/// sits against the 500-SLOC production cap.
-/// What: the one optional path the `prepare-commit-msg` hook passes.
-/// Test: `cli_parses_commit_trailers`.
-#[derive(Debug, Clone, clap::Args)]
-pub(crate) struct CommitTrailersArgs {
-    /// Commit message file to splice the trailers into, as git hands one to a
-    /// `prepare-commit-msg` hook. Omitted, the trailers go to stdout.
-    #[arg(long, value_name = "PATH")]
-    pub(crate) message_file: Option<std::path::PathBuf>,
-    /// Git's commit source — its second `prepare-commit-msg` argument (#7249).
-    ///
-    /// `merge` and `squash` write nothing; `commit` (cherry-pick, revert,
-    /// amend, `-c`/`-C`) strips any inherited block before stamping; anything
-    /// else, the empty string included, stamps as usual.
-    #[arg(long, value_name = "SOURCE")]
-    pub(crate) commit_source: Option<String>,
-}
-
+// #12897: `CommitTrailersArgs` moved to `cli/actions/commit_trailers.rs` (cap).
 #[derive(Debug, Clone, clap::Args)]
 pub(crate) struct ReinstallArgs {
     /// Overwrite files you own or edited, backing each one up first.

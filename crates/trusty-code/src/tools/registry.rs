@@ -1,4 +1,4 @@
-//! Tool registry — HashMap dispatcher + schema emitter.
+//! Tool registry — name-ordered dispatcher + schema emitter.
 //!
 //! Why: Replaces hardcoded `if name == "delegate_to_agent"` dispatch with a
 //! polymorphic registry so new tools (`web_search`, `load_skill`, etc.) plug in
@@ -10,11 +10,12 @@
 //! `dispatch("mock")` returns the mock's output and `schemas()` contains the
 //! mock's schema.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::mcp::tool::is_unambiguous_segment;
 use crate::rbac::UserIdentity;
 use crate::tools::traits::{ToolExecutor, ToolResult};
 
@@ -22,12 +23,15 @@ use crate::tools::traits::{ToolExecutor, ToolResult};
 ///
 /// Why: Centralizes tool lookup and schema emission so the PM loop and
 /// multi-turn sub-agent loop stay short and test-friendly.
-/// What: `HashMap<String, Arc<dyn ToolExecutor>>` with `register`, `dispatch`,
+/// What: `BTreeMap<String, Arc<dyn ToolExecutor>>` with `register`, `dispatch`,
 /// `dispatch_gated`, `dispatch_for_user`, `schemas`, and `filter_tools_for_user`.
 /// Test: See unit tests below.
 #[derive(Default)]
 pub struct ToolRegistry {
-    tools: HashMap<String, Arc<dyn ToolExecutor>>,
+    // #12518: a BTreeMap, not a HashMap, so every iteration (schemas, gated,
+    // merge, RBAC filter) walks tools sorted by name and the request's tool
+    // list is byte-stable across registry instances — a prompt-cache prefix.
+    tools: BTreeMap<String, Arc<dyn ToolExecutor>>,
 }
 
 impl ToolRegistry {
@@ -38,7 +42,7 @@ impl ToolRegistry {
     /// Test: `new_registry_is_empty`.
     pub fn new() -> Self {
         Self {
-            tools: HashMap::new(),
+            tools: BTreeMap::new(),
         }
     }
 
@@ -81,7 +85,7 @@ impl ToolRegistry {
     /// Whether a tool with the given name is registered.
     ///
     /// Why: Lets callers skip registration when a tool already exists.
-    /// What: HashMap membership check.
+    /// What: Map membership check.
     /// Test: `contains_after_register`.
     pub fn contains(&self, name: &str) -> bool {
         self.tools.contains_key(name)
@@ -116,8 +120,9 @@ impl ToolRegistry {
         args: Value,
         allowed: Option<&[String]>,
     ) -> ToolResult {
+        // #12707: a bare `mcp__<server>` entry permits that server's tools.
         if let Some(list) = allowed
-            && !list.iter().any(|a| a == name)
+            && !list.iter().any(|a| allowlist_permits(a, name))
         {
             return ToolResult::err(format!(
                 "Tool '{name}' is not permitted for this agent. Allowed: {}",
@@ -162,26 +167,35 @@ impl ToolRegistry {
     /// Unknown names in `allowed` are ignored (they register nothing); this keeps
     /// a typo in an agent config from being a hard error.
     /// What: Returns a fresh `ToolRegistry` whose map holds cloned `Arc`s for
-    /// exactly the registered tools whose `name()` appears in `allowed`,
-    /// preserving the shared executors (no re-construction). Order-independent.
-    /// Test: `gated_keeps_only_allowed`, `gated_ignores_unknown_names`.
+    /// exactly the registered tools some `allowed` entry permits (see
+    /// [`allowlist_permits`]: an exact name, or a bare `mcp__<server>` grant
+    /// covering that server's tools), preserving the shared executors (no
+    /// re-construction). Order-independent.
+    /// Test: `gated_keeps_only_allowed`, `gated_ignores_unknown_names`,
+    /// `gated_bare_mcp_server_grant_keeps_only_that_servers_tools`.
     pub fn gated(&self, allowed: &[String]) -> ToolRegistry {
         let tools = self
             .tools
             .iter()
-            .filter(|(name, _)| allowed.iter().any(|a| a == *name))
+            // #12707: a bare `mcp__<server>` entry grants that server's tools.
+            .filter(|(name, _)| allowed.iter().any(|a| allowlist_permits(a, name)))
             .map(|(name, tool)| (name.clone(), Arc::clone(tool)))
             .collect();
         ToolRegistry { tools }
     }
 
-    /// Emit all registered tool schemas as raw JSON values.
+    /// Emit all registered tool schemas as raw JSON values, sorted by name.
     ///
     /// Why: The sub-agent tool-calling loop attaches raw JSON schemas to LLM
-    /// requests; the OpenAI-compatible schema is produced by each tool.
-    /// What: Collects `tool.schema()` for every registered tool.
-    /// Test: Registering two tools returns a vector of length 2.
+    /// requests, and a provider prompt cache keys on the exact request prefix,
+    /// which the tool list leads (#12518). A per-instance `HashMap` order gave
+    /// two requests in one session different tool orders and no cache read.
+    /// What: Collects `tool.schema()` for every registered tool in ascending
+    /// tool-name order, so the same tool set always yields the same vector.
+    /// Test: `schemas_are_sorted_by_name`,
+    /// `request_tool_list_is_byte_identical_and_sorted_across_requests`.
     pub fn schemas(&self) -> Vec<Value> {
+        // #12518: BTreeMap iteration is name-ordered; never collect from a hash map here.
         self.tools.values().map(|t| t.schema()).collect()
     }
 
@@ -214,6 +228,36 @@ impl ToolRegistry {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+/// Whether one allowlist `entry` permits the tool called `name`.
+///
+/// Why: a Claude Code grant names an MCP server (`mcp__trusty-memory`), while
+/// tcode registers each of its tools as `mcp__<server>__<tool>`; exact
+/// matching dropped every such tool (#12707).
+/// What: `true` when `entry == name`, or when `entry` is a bare
+/// `mcp__<server>` (no further `__`) and `name` is `mcp__<server>__<tool>`.
+/// A full `mcp__<server>__<tool>` entry stays exact, and one server's grant
+/// never reaches another server's tools: both segments must pass
+/// `mcp::tool::is_unambiguous_segment`, so a tool whose own name holds `__` or
+/// starts or ends with `_` is reachable only through an exact grant.
+/// Test: `allowlist_permits_bare_server_prefix_only`,
+/// `gated_bare_mcp_server_grant_keeps_only_that_servers_tools`.
+fn allowlist_permits(entry: &str, name: &str) -> bool {
+    if entry == name {
+        return true;
+    }
+    let Some(server) = entry.strip_prefix("mcp__") else {
+        return false;
+    };
+    // #12707: both segments must be unambiguous, so `mcp__a` reaches neither
+    // `mcp__a___x` nor `mcp__a__b__x`.
+    if !is_unambiguous_segment(server) {
+        return false;
+    }
+    name.strip_prefix(entry)
+        .and_then(|rest| rest.strip_prefix("__"))
+        .is_some_and(is_unambiguous_segment)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -221,7 +265,7 @@ mod tests {
     use async_trait::async_trait;
     use serde_json::{Value, json};
 
-    use super::ToolRegistry;
+    use super::{ToolRegistry, allowlist_permits};
     use crate::rbac::{ServiceTier, UserIdentity};
     use crate::tools::traits::{ToolExecutor, ToolResult};
 
@@ -326,6 +370,47 @@ mod tests {
         reg.register(Arc::new(MockTool::new("tool_a")));
         reg.register(Arc::new(MockTool::new("tool_b")));
         assert_eq!(reg.schemas().len(), 2);
+    }
+
+    /// Every emitting path yields tools in ascending name order (#12518).
+    ///
+    /// Why: `schemas`, `gated`, `merge_missing` and `filter_tools_for_user`
+    /// all feed a provider request; each must be order-stable for its cache.
+    /// What: registers tools out of order, then checks the order each path
+    /// emits is the sorted one.
+    /// Test: this test.
+    #[test]
+    fn schemas_are_sorted_by_name() {
+        let names = ["zeta", "alpha", "mu", "beta", "omega", "kappa"];
+        let mut sorted = names.to_vec();
+        sorted.sort_unstable();
+        let mut reg = ToolRegistry::new();
+        for name in names {
+            reg.register(Arc::new(MockTool::new(name)));
+        }
+        let schema_names = |r: &ToolRegistry| -> Vec<String> {
+            r.schemas()
+                .iter()
+                .filter_map(|s| s["function"]["name"].as_str().map(str::to_string))
+                .collect()
+        };
+        assert_eq!(schema_names(&reg), sorted);
+
+        let allowed: Vec<String> = ["mu", "alpha", "zeta"].map(String::from).to_vec();
+        assert_eq!(schema_names(&reg.gated(&allowed)), ["alpha", "mu", "zeta"]);
+
+        let mut merged = ToolRegistry::new();
+        merged.register(Arc::new(MockTool::new("omega")));
+        merged.merge_missing(&reg);
+        assert_eq!(schema_names(&merged), sorted);
+
+        let user = UserIdentity::default();
+        let filtered: Vec<String> = reg
+            .filter_tools_for_user(&user)
+            .iter()
+            .map(|t| t.name().to_string())
+            .collect();
+        assert_eq!(filtered, sorted);
     }
 
     /// `schema_for` returns the registered tool's schema.
@@ -459,6 +544,67 @@ mod tests {
 
         assert!(gated.contains("read_file"));
         assert_eq!(gated.schemas().len(), 1, "unknown name registers nothing");
+    }
+
+    /// #12707: a bare `mcp__<server>` grant keeps that server's tools and no
+    /// other server's.
+    ///
+    /// Why: Claude Code cards grant MCP access per server; exact matching
+    /// dropped every `mcp__<server>__<tool>` from the gated registry.
+    /// What: registers tools of three servers plus a built-in, gates with one
+    /// bare server grant and asserts only that server's tool survives;
+    /// `dispatch_gated` agrees.
+    /// Test: This test.
+    #[tokio::test]
+    async fn gated_bare_mcp_server_grant_keeps_only_that_servers_tools() {
+        let mut reg = ToolRegistry::new();
+        reg.register(Arc::new(MockTool::new("mcp__trusty-memory__memory_recall")));
+        reg.register(Arc::new(MockTool::new("mcp__trusty-mpm__status")));
+        reg.register(Arc::new(MockTool::new("mcp__trusty-memory-x__other")));
+        reg.register(Arc::new(MockTool::new("bash")));
+
+        let allowed = vec!["mcp__trusty-memory".to_string()];
+        let gated = reg.gated(&allowed);
+
+        assert!(gated.contains("mcp__trusty-memory__memory_recall"));
+        assert!(!gated.contains("mcp__trusty-mpm__status"));
+        assert!(!gated.contains("mcp__trusty-memory-x__other"));
+        assert!(!gated.contains("bash"));
+        let denied = reg
+            .dispatch_gated("mcp__trusty-mpm__status", json!({}), Some(&allowed))
+            .await;
+        assert!(denied.is_error());
+        let permitted = reg
+            .dispatch_gated(
+                "mcp__trusty-memory__memory_recall",
+                json!({}),
+                Some(&allowed),
+            )
+            .await;
+        assert!(!permitted.is_error(), "{}", permitted.content());
+    }
+
+    /// `allowlist_permits`: exact names and bare-server prefixes, nothing else.
+    /// Test: This test.
+    #[test]
+    fn allowlist_permits_bare_server_prefix_only() {
+        let cases = [
+            ("bash", "bash", true),
+            ("bash", "bash_output", false),
+            ("mcp__srv", "mcp__srv__tool", true),
+            ("mcp__srv", "mcp__srv__", false),
+            ("mcp__srv", "mcp__srvx__tool", false),
+            ("mcp__srv__tool", "mcp__srv__tool", true),
+            ("mcp__srv__tool", "mcp__srv__other", false),
+            ("mcp__", "mcp__srv__tool", false),
+            // #12707: server `a_` and server `a__b` are not server `a`.
+            ("mcp__a", "mcp__a___x", false),
+            ("mcp__a", "mcp__a__b__x", false),
+            ("mcp__a_", "mcp__a___x", false),
+        ];
+        for (entry, name, want) in cases {
+            assert_eq!(allowlist_permits(entry, name), want, "{entry} vs {name}");
+        }
     }
 
     /// `gated` with an empty allowlist produces an empty registry.

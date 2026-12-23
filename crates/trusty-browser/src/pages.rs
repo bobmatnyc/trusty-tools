@@ -32,6 +32,11 @@ pub const OPS: &[(&str, &[&str])] = &[
     ("page_click", &["op", "lease", "request_id", "ref"]),
     ("page_hover", &["op", "lease", "request_id", "ref"]),
     ("page_type", &["op", "lease", "request_id", "ref", "text"]),
+    // #14053: replace one text range inside a rich-text editor.
+    (
+        "page_replace_text",
+        &["op", "lease", "request_id", "ref", "find", "replace"],
+    ),
     (
         "page_scroll",
         &["op", "lease", "request_id", "to", "ref", "wait_ms"],
@@ -71,8 +76,14 @@ pub const OPS: &[(&str, &[&str])] = &[
     // #11208: tab lifecycle; #11211: screenshots and coordinate input.
     ("open_tab", &["op", "request_id", "url"]),
     ("close_tab", &["op", "request_id", "tab"]),
+    // #12977: close the caller's orphans; `tabs` is optional.
+    ("close_orphans", &["op", "request_id"]),
     // #11211: viewport only; element capture is a non-goal.
     ("page_screenshot", &["op", "lease"]),
+    // #13486: read-only rendering timings; every setting is optional data.
+    ("page_timing", &["op", "lease"]),
+    // #13580: a leased tab's network traffic to a private JSONL file; settings are data only.
+    ("page_capture_network", &["op", "lease"]),
     (
         "page_click_at",
         &["op", "lease", "request_id", "capture_id", "x", "y"],
@@ -126,6 +137,10 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
             ("limit", Json::Int(10)),
         ],
         "page_click" => vec![("dialog", Json::from("dismiss"))],
+        "page_replace_text" => vec![("occurrence", Json::Null)], // #14053
+        "close_orphans" => vec![("tabs", Json::Null)],
+        "page_timing" => crate::pages_timing::defaults(), // #13486
+        "page_capture_network" => crate::pages_netcap::defaults(), // #13580
         _ => Vec::new(),
     }
 }
@@ -201,7 +216,29 @@ pub fn controls(request: &Json) -> Result<Vec<(&'static str, Json)>, Refusal> {
     {
         return Err(invalid());
     }
+    if let Some(n) = get(&fields, "occurrence")
+        && !matches!(n, Json::Null | Json::Int(1..=10_000))
+    {
+        return Err(invalid().with("field", "occurrence"));
+    }
     Ok(fields)
+}
+
+/// `find` is 1 to [`MAX_STRING`] code points; `replace` is at most that many, with no
+/// control character, which would press a key or split the block (#14053).
+fn replace_ok(request: &Json) -> Result<(), Refusal> {
+    let line = |s: &str| s.chars().count() <= MAX_STRING && !s.chars().any(char::is_control);
+    if !request
+        .get("find")
+        .is_some_and(|f| str_within(f, MAX_STRING))
+    {
+        return Err(invalid().with("field", "find"));
+    }
+    let replace = request.get("replace").and_then(Json::as_str);
+    if !replace.is_some_and(line) {
+        return Err(invalid().with("field", "replace"));
+    }
+    Ok(())
 }
 
 fn keycat() -> &'static [(u32, u32)] {
@@ -365,7 +402,13 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
     {
         return Err(invalid());
     }
+    if op == "page_replace_text" {
+        replace_ok(request)?; // #14053
+    }
     crate::pages_capture::validate(op, request)?;
+    crate::pages_orphans::validate(request)?; // #12977
+    crate::pages_timing::validate(op, request)?; // #13486: settings as data only.
+    crate::pages_netcap::validate(op, request)?; // #13580
     if let Some(tab) = request.get("tab")
         && !matches!(tab, Json::Int(t) if *t >= 0)
     {
@@ -390,7 +433,7 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
             return Err(invalid());
         }
         if floor_host(Some(url)).is_none() {
-            return Err(Refusal::new("InvalidUrl"));
+            return Err(crate::refusal::url_refusal()); // #12639: name the policy and remedy.
         }
     }
     Ok(op)
@@ -425,16 +468,34 @@ pub fn shaped(value: &Json, shape: Shape) -> Result<Json, Refusal> {
 }
 
 /// A click result: `document`, plus a well-formed `dialog` when one opened (`clicked`).
+///
+/// #12446: plus `path`, the click that ran: `"trusted"`, or `"script"` with the
+/// refused attach's `holder` (`"extension-frame"` or `"unknown"`); a `holder`
+/// on any other path is refused.
+/// Test: `clicked_and_shaped_match_python`, `a_click_result_names_its_path`.
 pub fn clicked(raw: &Json) -> Result<Json, Refusal> {
     let refused = || Refusal::new("BrowserRefused");
     let Json::Object(pairs) = raw else {
         return Err(refused());
     };
-    let others = pairs.iter().filter(|(k, _)| k.as_str() != "dialog");
+    let optional = ["dialog", "path", "holder"];
+    let others = pairs
+        .iter()
+        .filter(|(k, _)| !optional.contains(&k.as_str()));
     if others.map(|(k, _)| k.as_str()).collect::<Vec<_>>() != ["document"] {
         return Err(refused());
     }
     if !matches!(raw.get("document"), Some(Json::Str(_))) {
+        return Err(refused());
+    }
+    let path = raw.get("path").map(Json::as_str);
+    let holder = raw.get("holder").map(Json::as_str);
+    let path_ok = match (path, holder) {
+        (None | Some(Some("trusted")), None) => true,
+        (Some(Some("script")), Some(Some(h))) => ["extension-frame", "unknown"].contains(&h),
+        _ => false,
+    };
+    if !path_ok {
         return Err(refused());
     }
     if let Some(seen) = raw.get("dialog") {

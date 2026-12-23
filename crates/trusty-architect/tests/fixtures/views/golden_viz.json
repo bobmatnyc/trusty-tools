@@ -1,0 +1,1272 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a2e093f551036500d7933966097d25c001eccd39",
+  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "scripts": {
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "dashboard_viz.py": "3216d143d8f036a90b046a5388b1d05d6ab5665a",
+   "datg.py": "39f3a8344880f1f54cfb65ced7e915358f15de00",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "view": "viz",
+ "cases": [
+  {
+   "name": "main",
+   "files": {
+    "usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"$ENCROOT-projects-acme-alpha\", \"out_tokens\": 100, \"turns\": 2, \"ctx_p50\": 1000}\n{\"hour\": \"2025-12-02T17\", \"project\": \"$ENCROOT-projects-acme-alpha--claude-worktrees-wt1\", \"out_tokens\": \"50\", \"turns\": true, \"ctx_p50\": 7.9}\n{\"hour\": \"2025-12-02T16\", \"project\": \"$ENCROOT-arch\", \"out_tokens\": 30, \"turns\": 1, \"ctx_p50\": 0}\n{\"hour\": \"2025-11-20T10\", \"project\": \"$ENCROOT-projects-acme-old\", \"out_tokens\": 999, \"turns\": 1, \"ctx_p50\": 1}\n{\"hour\": \"2025-12-02T15\", \"project\": \"$ENCROOT-reg-repo\", \"out_tokens\": 41}\n{\"hour\": \"2025-12-02T15\", \"project\": \"$ENCROOT-reg-repo-sub\", \"out_tokens\": 42, \"turns\": 3, \"ctx_p50\": 10}\n{\"hour\": \"2025-12-02T14\", \"project\": \"$ENCROOT-projects-other-gamma-repo\", \"out_tokens\": 43}\n{\"hour\": \"2025-12-02T14\", \"project\": \"$ENCROOT-projects-acme-gamma-repo\", \"out_tokens\": 44}\n{\"hour\": \"2025-12-02T13\", \"project\": \"$ENCROOT-projects-solo\", \"out_tokens\": 45}\n{\"hour\": \"2025-12-02T13\", \"project\": \"$ENCROOT-projects-acme-gone-repo\", \"out_tokens\": 46}\n{\"hour\": \"2025-12-02T12\", \"project\": \"-private-tmp-claude-501-$ENCROOT-reg-repo-12345678-1234-1234-1234-123456789abc-scratchpad\", \"out_tokens\": 47}\n{\"hour\": \"2025-12-02T12\", \"project\": \"-private-tmp-zzqx-w4b2-nope\", \"out_tokens\": 48}\n{\"hour\": \"2025-12-02T11\", \"project\": \"-private-var-folders-zzqxnope-abc\", \"out_tokens\": 49}\n{\"hour\": \"2025-12-02T11\", \"project\": \"-usr\", \"out_tokens\": 51}\n{\"hour\": \"2025-12-02T10\", \"project\": \"-zzqx-none-at-all\", \"out_tokens\": 52}\n{\"hour\": \"2025-12-02T10|x\", \"project\": \"-zzqx-pipe\", \"out_tokens\": 53}\n{\"hour\": \"2025-12-02T09\", \"project\": \"$ENCROOT-zero\", \"out_tokens\": 0, \"turns\": 4, \"ctx_p50\": 9}\nnot json\n[1, 2]\n{\"hour\": \"2025-12-02T09\"}\n{\"hour\": \"2025-12-02T09\", \"project\": 5}\n{\"hour\": \"2025-12-02T09\", \"project\": \"$ENCROOT-bad\", \"out_tokens\": \"abc\"}\n{\"hour\": \"2025-12-02T09\", \"project\": \"$ENCROOT-bad\", \"out_tokens\": [1]}\n{\"hour\": \"2025-12-02T18\", \"project\": \"$ENCROOT-half\", \"out_tokens\": 9}",
+    "projects/acme/alpha/README": "x",
+    "projects/acme/old/README": "x",
+    "projects/acme/gamma-repo/README": "x",
+    "projects/other/gamma-repo/README": "x",
+    "projects/solo": {
+     "dir": true
+    },
+    "arch/README": "x",
+    "reg/repo/sub/README": "x",
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-beta\",\n   \"project\": \"$ROOT/beta\"\n  }\n ]\n}",
+    "archil/.trusty-mpm/datg/state.json": "{\n \"tasks\": []\n}",
+    "archil/.trusty-mpm/datg/archive.jsonl": "{\"kind\": \"task\", \"closed_at\": \"2025-12-01T10:00Z\", \"item\": {\"id\": \"{AR}-Tgk\", \"title\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\"}}\n{\"kind\": \"task\", \"archived_at\": \"2025-11-01T10:00Z\", \"item\": {\"id\": \"{AR}-Tgm\", \"title\": \"old\"}}\n{\"kind\": \"goal\", \"closed_at\": \"2025-12-01T11:00Z\", \"item\": {\"id\": \"x\"}}\n{\"kind\": \"task\", \"closed_at\": \"2025-12-01T12:00Z\", \"item\": \"not a dict\"}\n{\"kind\": \"task\", \"closed_at\": \"2025-12-02T09:00Z\", \"item\": {\"id\": 7, \"title\": null}}\n{\"kind\": \"task\", \"closed_at\": \"2025-12-02T08:00Z\"}\n{bad\n\n",
+    "beta/.trusty-mpm/datg/state.json": "{\n \"tasks\": []\n}",
+    "beta/.trusty-mpm/datg/archive.jsonl": "{\"kind\": \"task\", \"closed_at\": \"2025-12-02T01:00Z\", \"item\": {\"id\": \"qb-Tgk\", \"title\": \"beta done\"}}\n"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-alpha-01",
+        "goal": "Ggz · something",
+        "project": "acme/alpha"
+       }
+      },
+      {
+       "id": "S02",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Standing · fleet",
+        "project": "work on beta-repo"
+       }
+      },
+      {
+       "id": "S03",
+       "data": {
+        "name": "tm-gamma",
+        "goal": "",
+        "project": "other/gamma-repo"
+       }
+      },
+      {
+       "id": "S04",
+       "data": {
+        "name": "tm-regrepo",
+        "goal": "Gab",
+        "project": "acme/regrepo"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal z",
+        "rank": 2,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      },
+      {
+       "id": "Gab",
+       "data": {
+        "rank": true,
+        "sessions": "tm-delta tm-x"
+       }
+      },
+      {
+       "id": "Gcc",
+       "data": {
+        "lifecycle": "removed",
+        "rank": 0,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      }
+     ]
+    },
+    "token_file": "$ROOT/usage/token-hourly.jsonl",
+    "projects": {
+     "alpha": "$ROOT/projects/acme/alpha",
+     "architect": "$ROOT/arch"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/archil",
+    "days": 7,
+    "registry": {
+     "rows": [
+      {
+       "name": "regrepo",
+       "path": "$ROOT/reg/repo",
+       "owner": "acme",
+       "repo": "regrepo"
+      },
+      {
+       "name": "nopath",
+       "path": null,
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "projects_root": "$ROOT/projects",
+    "architect_session_env": "tm-boss"
+   },
+   "expect": "{\"generated_at\": \"2025-12-02T18:26:40Z\", \"since\": \"2025-11-25T18:26:40Z\", \"tokens\": [{\"hour\": \"2025-12-02T09\", \"goal\": \"\", \"out\": 0}, {\"hour\": \"2025-12-02T10\", \"goal\": \"\", \"out\": 105}, {\"hour\": \"2025-12-02T11\", \"goal\": \"\", \"out\": 100}, {\"hour\": \"2025-12-02T12\", \"goal\": \"\", \"out\": 48}, {\"hour\": \"2025-12-02T12\", \"goal\": \"Gab\", \"out\": 47}, {\"hour\": \"2025-12-02T13\", \"goal\": \"\", \"out\": 91}, {\"hour\": \"2025-12-02T14\", \"goal\": \"\", \"out\": 44}, {\"hour\": \"2025-12-02T14\", \"goal\": \"Ggz\", \"out\": 43}, {\"hour\": \"2025-12-02T15\", \"goal\": \"Gab\", \"out\": 83}, {\"hour\": \"2025-12-02T16\", \"goal\": \"\", \"out\": 30}, {\"hour\": \"2025-12-02T17\", \"goal\": \"Ggz\", \"out\": 150}], \"projects\": [{\"name\": \"alpha\", \"goal\": \"Ggz\", \"sessions\": [\"tm-alpha-01\"], \"basis\": \"session name\", \"dir\": \"$ENCROOT-projects-acme-alpha\", \"out\": 150}, {\"name\": \"unresolved: x|-zzqx-pipe\", \"goal\": \"\", \"sessions\": [], \"basis\": \"unresolved: directory not found on disk\", \"dir\": \"x|-zzqx-pipe\", \"out\": 53}, {\"name\": \"unresolved: zzqx-none-at-all\", \"goal\": \"\", \"sessions\": [], \"basis\": \"unresolved: directory not found on disk\", \"dir\": \"-zzqx-none-at-all\", \"out\": 52}, {\"name\": \"usr\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; outside the projects root\", \"dir\": \"-usr\", \"out\": 51}, {\"name\": \"temp: var/folders/abc\", \"goal\": \"\", \"sessions\": [], \"basis\": \"OS temp dir\", \"dir\": \"-private-var-folders-zzqxnope-abc\", \"out\": 49}, {\"name\": \"temp: zzqx-w4b2-nope\", \"goal\": \"\", \"sessions\": [], \"basis\": \"OS temp dir\", \"dir\": \"-private-tmp-zzqx-w4b2-nope\", \"out\": 48}, {\"name\": \"acme/regrepo (scratch)\", \"goal\": \"Gab\", \"sessions\": [\"tm-regrepo\"], \"basis\": \"Claude scratchpad of acme/regrepo (tm registry (path match))\", \"dir\": \"-private-tmp-claude-501-$ENCROOT-reg-repo-12345678-1234-1234-1234-123456789abc-scratchpad\", \"out\": 47}, {\"name\": \"acme/gone-repo\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; checkout not on disk; no session found\", \"dir\": \"$ENCROOT-projects-acme-gone-repo\", \"out\": 46}, {\"name\": \"solo\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; no session found\", \"dir\": \"$ENCROOT-projects-solo\", \"out\": 45}, {\"name\": \"acme/gamma-repo\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; no session found\", \"dir\": \"$ENCROOT-projects-acme-gamma-repo\", \"out\": 44}, {\"name\": \"other/gamma-repo\", \"goal\": \"Ggz\", \"sessions\": [\"tm-gamma\"], \"basis\": \"path, not registered\", \"dir\": \"$ENCROOT-projects-other-gamma-repo\", \"out\": 43}, {\"name\": \"acme/regrepo\", \"goal\": \"Gab\", \"sessions\": [\"tm-regrepo\"], \"basis\": \"tm registry (path match)\", \"dir\": \"$ENCROOT-reg-repo-sub\", \"out\": 42}, {\"name\": \"acme/regrepo\", \"goal\": \"Gab\", \"sessions\": [\"tm-regrepo\"], \"basis\": \"tm registry (path match)\", \"dir\": \"$ENCROOT-reg-repo\", \"out\": 41}, {\"name\": \"architect\", \"goal\": \"\", \"sessions\": [\"tm-boss\"], \"basis\": \"this repo is the Architect's\", \"dir\": \"$ENCROOT-arch\", \"out\": 30}], \"ctx_hours\": [{\"hour\": \"2025-12-02T09\", \"dir\": \"$ENCROOT-zero\", \"turns\": 4, \"ctx\": 36, \"out\": 0}, {\"hour\": \"2025-12-02T10\", \"dir\": \"-zzqx-none-at-all\", \"turns\": 0, \"ctx\": 0, \"out\": 52}, {\"hour\": \"2025-12-02T10\", \"dir\": \"x|-zzqx-pipe\", \"turns\": 0, \"ctx\": 0, \"out\": 53}, {\"hour\": \"2025-12-02T11\", \"dir\": \"-private-var-folders-zzqxnope-abc\", \"turns\": 0, \"ctx\": 0, \"out\": 49}, {\"hour\": \"2025-12-02T11\", \"dir\": \"-usr\", \"turns\": 0, \"ctx\": 0, \"out\": 51}, {\"hour\": \"2025-12-02T12\", \"dir\": \"-private-tmp-claude-501-$ENCROOT-reg-repo-12345678-1234-1234-1234-123456789abc-scratchpad\", \"turns\": 0, \"ctx\": 0, \"out\": 47}, {\"hour\": \"2025-12-02T12\", \"dir\": \"-private-tmp-zzqx-w4b2-nope\", \"turns\": 0, \"ctx\": 0, \"out\": 48}, {\"hour\": \"2025-12-02T13\", \"dir\": \"$ENCROOT-projects-acme-gone-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 46}, {\"hour\": \"2025-12-02T13\", \"dir\": \"$ENCROOT-projects-solo\", \"turns\": 0, \"ctx\": 0, \"out\": 45}, {\"hour\": \"2025-12-02T14\", \"dir\": \"$ENCROOT-projects-acme-gamma-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 44}, {\"hour\": \"2025-12-02T14\", \"dir\": \"$ENCROOT-projects-other-gamma-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 43}, {\"hour\": \"2025-12-02T15\", \"dir\": \"$ENCROOT-reg-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 41}, {\"hour\": \"2025-12-02T15\", \"dir\": \"$ENCROOT-reg-repo-sub\", \"turns\": 3, \"ctx\": 30, \"out\": 42}, {\"hour\": \"2025-12-02T16\", \"dir\": \"$ENCROOT-arch\", \"turns\": 1, \"ctx\": 0, \"out\": 30}, {\"hour\": \"2025-12-02T17\", \"dir\": \"$ENCROOT-projects-acme-alpha\", \"turns\": 3, \"ctx\": 2007, \"out\": 150}], \"il_closed\": [{\"at\": \"2025-12-01T10:00Z\", \"session\": \"tm-boss\", \"id\": \"{AR}-Tgk\", \"title\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\", \"goal\": \"\"}, {\"at\": \"2025-12-02T01:00Z\", \"session\": \"tm-beta\", \"id\": \"qb-Tgk\", \"title\": \"beta done\", \"goal\": \"Standing \\u00b7 fleet\"}, {\"at\": \"2025-12-02T09:00Z\", \"session\": \"tm-boss\", \"id\": \"7\", \"title\": \"\", \"goal\": \"\"}]}"
+  },
+  {
+   "name": "days-zero",
+   "files": {
+    "usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"$ENCROOT-projects-acme-alpha\", \"out_tokens\": 100, \"turns\": 2, \"ctx_p50\": 1000}\n{\"hour\": \"2025-12-02T17\", \"project\": \"$ENCROOT-projects-acme-alpha--claude-worktrees-wt1\", \"out_tokens\": \"50\", \"turns\": true, \"ctx_p50\": 7.9}\n{\"hour\": \"2025-12-02T16\", \"project\": \"$ENCROOT-arch\", \"out_tokens\": 30, \"turns\": 1, \"ctx_p50\": 0}\n{\"hour\": \"2025-11-20T10\", \"project\": \"$ENCROOT-projects-acme-old\", \"out_tokens\": 999, \"turns\": 1, \"ctx_p50\": 1}\n{\"hour\": \"2025-12-02T15\", \"project\": \"$ENCROOT-reg-repo\", \"out_tokens\": 41}\n{\"hour\": \"2025-12-02T15\", \"project\": \"$ENCROOT-reg-repo-sub\", \"out_tokens\": 42, \"turns\": 3, \"ctx_p50\": 10}\n{\"hour\": \"2025-12-02T14\", \"project\": \"$ENCROOT-projects-other-gamma-repo\", \"out_tokens\": 43}\n{\"hour\": \"2025-12-02T14\", \"project\": \"$ENCROOT-projects-acme-gamma-repo\", \"out_tokens\": 44}\n{\"hour\": \"2025-12-02T13\", \"project\": \"$ENCROOT-projects-solo\", \"out_tokens\": 45}\n{\"hour\": \"2025-12-02T13\", \"project\": \"$ENCROOT-projects-acme-gone-repo\", \"out_tokens\": 46}\n{\"hour\": \"2025-12-02T12\", \"project\": \"-private-tmp-claude-501-$ENCROOT-reg-repo-12345678-1234-1234-1234-123456789abc-scratchpad\", \"out_tokens\": 47}\n{\"hour\": \"2025-12-02T12\", \"project\": \"-private-tmp-zzqx-w4b2-nope\", \"out_tokens\": 48}\n{\"hour\": \"2025-12-02T11\", \"project\": \"-private-var-folders-zzqxnope-abc\", \"out_tokens\": 49}\n{\"hour\": \"2025-12-02T11\", \"project\": \"-usr\", \"out_tokens\": 51}\n{\"hour\": \"2025-12-02T10\", \"project\": \"-zzqx-none-at-all\", \"out_tokens\": 52}\n{\"hour\": \"2025-12-02T10|x\", \"project\": \"-zzqx-pipe\", \"out_tokens\": 53}\n{\"hour\": \"2025-12-02T09\", \"project\": \"$ENCROOT-zero\", \"out_tokens\": 0, \"turns\": 4, \"ctx_p50\": 9}\nnot json\n[1, 2]\n{\"hour\": \"2025-12-02T09\"}\n{\"hour\": \"2025-12-02T09\", \"project\": 5}\n{\"hour\": \"2025-12-02T09\", \"project\": \"$ENCROOT-bad\", \"out_tokens\": \"abc\"}\n{\"hour\": \"2025-12-02T09\", \"project\": \"$ENCROOT-bad\", \"out_tokens\": [1]}\n{\"hour\": \"2025-12-02T18\", \"project\": \"$ENCROOT-half\", \"out_tokens\": 9}",
+    "projects/acme/alpha/README": "x",
+    "projects/acme/old/README": "x",
+    "projects/acme/gamma-repo/README": "x",
+    "projects/other/gamma-repo/README": "x",
+    "projects/solo": {
+     "dir": true
+    },
+    "arch/README": "x",
+    "reg/repo/sub/README": "x",
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-beta\",\n   \"project\": \"$ROOT/beta\"\n  }\n ]\n}",
+    "archil/.trusty-mpm/datg/state.json": "{\n \"tasks\": []\n}",
+    "archil/.trusty-mpm/datg/archive.jsonl": "{\"kind\": \"task\", \"closed_at\": \"2025-12-01T10:00Z\", \"item\": {\"id\": \"{AR}-Tgk\", \"title\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\"}}\n{\"kind\": \"task\", \"archived_at\": \"2025-11-01T10:00Z\", \"item\": {\"id\": \"{AR}-Tgm\", \"title\": \"old\"}}\n{\"kind\": \"goal\", \"closed_at\": \"2025-12-01T11:00Z\", \"item\": {\"id\": \"x\"}}\n{\"kind\": \"task\", \"closed_at\": \"2025-12-01T12:00Z\", \"item\": \"not a dict\"}\n{\"kind\": \"task\", \"closed_at\": \"2025-12-02T09:00Z\", \"item\": {\"id\": 7, \"title\": null}}\n{\"kind\": \"task\", \"closed_at\": \"2025-12-02T08:00Z\"}\n{bad\n\n",
+    "beta/.trusty-mpm/datg/state.json": "{\n \"tasks\": []\n}",
+    "beta/.trusty-mpm/datg/archive.jsonl": "{\"kind\": \"task\", \"closed_at\": \"2025-12-02T01:00Z\", \"item\": {\"id\": \"qb-Tgk\", \"title\": \"beta done\"}}\n"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-alpha-01",
+        "goal": "Ggz · something",
+        "project": "acme/alpha"
+       }
+      },
+      {
+       "id": "S02",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Standing · fleet",
+        "project": "work on beta-repo"
+       }
+      },
+      {
+       "id": "S03",
+       "data": {
+        "name": "tm-gamma",
+        "goal": "",
+        "project": "other/gamma-repo"
+       }
+      },
+      {
+       "id": "S04",
+       "data": {
+        "name": "tm-regrepo",
+        "goal": "Gab",
+        "project": "acme/regrepo"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal z",
+        "rank": 2,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      },
+      {
+       "id": "Gab",
+       "data": {
+        "rank": true,
+        "sessions": "tm-delta tm-x"
+       }
+      },
+      {
+       "id": "Gcc",
+       "data": {
+        "lifecycle": "removed",
+        "rank": 0,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      }
+     ]
+    },
+    "token_file": "$ROOT/usage/token-hourly.jsonl",
+    "projects": {
+     "alpha": "$ROOT/projects/acme/alpha",
+     "architect": "$ROOT/arch"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/archil",
+    "days": 0,
+    "registry": {
+     "rows": [
+      {
+       "name": "regrepo",
+       "path": "$ROOT/reg/repo",
+       "owner": "acme",
+       "repo": "regrepo"
+      },
+      {
+       "name": "nopath",
+       "path": null,
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "projects_root": "$ROOT/projects",
+    "architect_session_env": "tm-boss"
+   },
+   "expect": "{\"generated_at\": \"2025-12-02T18:26:40Z\", \"since\": \"2025-12-01T18:26:40Z\", \"tokens\": [{\"hour\": \"2025-12-02T09\", \"goal\": \"\", \"out\": 0}, {\"hour\": \"2025-12-02T10\", \"goal\": \"\", \"out\": 105}, {\"hour\": \"2025-12-02T11\", \"goal\": \"\", \"out\": 100}, {\"hour\": \"2025-12-02T12\", \"goal\": \"\", \"out\": 48}, {\"hour\": \"2025-12-02T12\", \"goal\": \"Gab\", \"out\": 47}, {\"hour\": \"2025-12-02T13\", \"goal\": \"\", \"out\": 91}, {\"hour\": \"2025-12-02T14\", \"goal\": \"\", \"out\": 44}, {\"hour\": \"2025-12-02T14\", \"goal\": \"Ggz\", \"out\": 43}, {\"hour\": \"2025-12-02T15\", \"goal\": \"Gab\", \"out\": 83}, {\"hour\": \"2025-12-02T16\", \"goal\": \"\", \"out\": 30}, {\"hour\": \"2025-12-02T17\", \"goal\": \"Ggz\", \"out\": 150}], \"projects\": [{\"name\": \"alpha\", \"goal\": \"Ggz\", \"sessions\": [\"tm-alpha-01\"], \"basis\": \"session name\", \"dir\": \"$ENCROOT-projects-acme-alpha\", \"out\": 150}, {\"name\": \"unresolved: x|-zzqx-pipe\", \"goal\": \"\", \"sessions\": [], \"basis\": \"unresolved: directory not found on disk\", \"dir\": \"x|-zzqx-pipe\", \"out\": 53}, {\"name\": \"unresolved: zzqx-none-at-all\", \"goal\": \"\", \"sessions\": [], \"basis\": \"unresolved: directory not found on disk\", \"dir\": \"-zzqx-none-at-all\", \"out\": 52}, {\"name\": \"usr\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; outside the projects root\", \"dir\": \"-usr\", \"out\": 51}, {\"name\": \"temp: var/folders/abc\", \"goal\": \"\", \"sessions\": [], \"basis\": \"OS temp dir\", \"dir\": \"-private-var-folders-zzqxnope-abc\", \"out\": 49}, {\"name\": \"temp: zzqx-w4b2-nope\", \"goal\": \"\", \"sessions\": [], \"basis\": \"OS temp dir\", \"dir\": \"-private-tmp-zzqx-w4b2-nope\", \"out\": 48}, {\"name\": \"acme/regrepo (scratch)\", \"goal\": \"Gab\", \"sessions\": [\"tm-regrepo\"], \"basis\": \"Claude scratchpad of acme/regrepo (tm registry (path match))\", \"dir\": \"-private-tmp-claude-501-$ENCROOT-reg-repo-12345678-1234-1234-1234-123456789abc-scratchpad\", \"out\": 47}, {\"name\": \"acme/gone-repo\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; checkout not on disk; no session found\", \"dir\": \"$ENCROOT-projects-acme-gone-repo\", \"out\": 46}, {\"name\": \"solo\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; no session found\", \"dir\": \"$ENCROOT-projects-solo\", \"out\": 45}, {\"name\": \"acme/gamma-repo\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; no session found\", \"dir\": \"$ENCROOT-projects-acme-gamma-repo\", \"out\": 44}, {\"name\": \"other/gamma-repo\", \"goal\": \"Ggz\", \"sessions\": [\"tm-gamma\"], \"basis\": \"path, not registered\", \"dir\": \"$ENCROOT-projects-other-gamma-repo\", \"out\": 43}, {\"name\": \"acme/regrepo\", \"goal\": \"Gab\", \"sessions\": [\"tm-regrepo\"], \"basis\": \"tm registry (path match)\", \"dir\": \"$ENCROOT-reg-repo-sub\", \"out\": 42}, {\"name\": \"acme/regrepo\", \"goal\": \"Gab\", \"sessions\": [\"tm-regrepo\"], \"basis\": \"tm registry (path match)\", \"dir\": \"$ENCROOT-reg-repo\", \"out\": 41}, {\"name\": \"architect\", \"goal\": \"\", \"sessions\": [\"tm-boss\"], \"basis\": \"this repo is the Architect's\", \"dir\": \"$ENCROOT-arch\", \"out\": 30}], \"ctx_hours\": [{\"hour\": \"2025-12-02T09\", \"dir\": \"$ENCROOT-zero\", \"turns\": 4, \"ctx\": 36, \"out\": 0}, {\"hour\": \"2025-12-02T10\", \"dir\": \"-zzqx-none-at-all\", \"turns\": 0, \"ctx\": 0, \"out\": 52}, {\"hour\": \"2025-12-02T10\", \"dir\": \"x|-zzqx-pipe\", \"turns\": 0, \"ctx\": 0, \"out\": 53}, {\"hour\": \"2025-12-02T11\", \"dir\": \"-private-var-folders-zzqxnope-abc\", \"turns\": 0, \"ctx\": 0, \"out\": 49}, {\"hour\": \"2025-12-02T11\", \"dir\": \"-usr\", \"turns\": 0, \"ctx\": 0, \"out\": 51}, {\"hour\": \"2025-12-02T12\", \"dir\": \"-private-tmp-claude-501-$ENCROOT-reg-repo-12345678-1234-1234-1234-123456789abc-scratchpad\", \"turns\": 0, \"ctx\": 0, \"out\": 47}, {\"hour\": \"2025-12-02T12\", \"dir\": \"-private-tmp-zzqx-w4b2-nope\", \"turns\": 0, \"ctx\": 0, \"out\": 48}, {\"hour\": \"2025-12-02T13\", \"dir\": \"$ENCROOT-projects-acme-gone-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 46}, {\"hour\": \"2025-12-02T13\", \"dir\": \"$ENCROOT-projects-solo\", \"turns\": 0, \"ctx\": 0, \"out\": 45}, {\"hour\": \"2025-12-02T14\", \"dir\": \"$ENCROOT-projects-acme-gamma-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 44}, {\"hour\": \"2025-12-02T14\", \"dir\": \"$ENCROOT-projects-other-gamma-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 43}, {\"hour\": \"2025-12-02T15\", \"dir\": \"$ENCROOT-reg-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 41}, {\"hour\": \"2025-12-02T15\", \"dir\": \"$ENCROOT-reg-repo-sub\", \"turns\": 3, \"ctx\": 30, \"out\": 42}, {\"hour\": \"2025-12-02T16\", \"dir\": \"$ENCROOT-arch\", \"turns\": 1, \"ctx\": 0, \"out\": 30}, {\"hour\": \"2025-12-02T17\", \"dir\": \"$ENCROOT-projects-acme-alpha\", \"turns\": 3, \"ctx\": 2007, \"out\": 150}], \"il_closed\": [{\"at\": \"2025-12-02T01:00Z\", \"session\": \"tm-beta\", \"id\": \"qb-Tgk\", \"title\": \"beta done\", \"goal\": \"Standing \\u00b7 fleet\"}, {\"at\": \"2025-12-02T09:00Z\", \"session\": \"tm-boss\", \"id\": \"7\", \"title\": \"\", \"goal\": \"\"}]}"
+  },
+  {
+   "name": "days-large",
+   "files": {
+    "usage/token-hourly.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"$ENCROOT-projects-acme-alpha\", \"out_tokens\": 100, \"turns\": 2, \"ctx_p50\": 1000}\n{\"hour\": \"2025-12-02T17\", \"project\": \"$ENCROOT-projects-acme-alpha--claude-worktrees-wt1\", \"out_tokens\": \"50\", \"turns\": true, \"ctx_p50\": 7.9}\n{\"hour\": \"2025-12-02T16\", \"project\": \"$ENCROOT-arch\", \"out_tokens\": 30, \"turns\": 1, \"ctx_p50\": 0}\n{\"hour\": \"2025-11-20T10\", \"project\": \"$ENCROOT-projects-acme-old\", \"out_tokens\": 999, \"turns\": 1, \"ctx_p50\": 1}\n{\"hour\": \"2025-12-02T15\", \"project\": \"$ENCROOT-reg-repo\", \"out_tokens\": 41}\n{\"hour\": \"2025-12-02T15\", \"project\": \"$ENCROOT-reg-repo-sub\", \"out_tokens\": 42, \"turns\": 3, \"ctx_p50\": 10}\n{\"hour\": \"2025-12-02T14\", \"project\": \"$ENCROOT-projects-other-gamma-repo\", \"out_tokens\": 43}\n{\"hour\": \"2025-12-02T14\", \"project\": \"$ENCROOT-projects-acme-gamma-repo\", \"out_tokens\": 44}\n{\"hour\": \"2025-12-02T13\", \"project\": \"$ENCROOT-projects-solo\", \"out_tokens\": 45}\n{\"hour\": \"2025-12-02T13\", \"project\": \"$ENCROOT-projects-acme-gone-repo\", \"out_tokens\": 46}\n{\"hour\": \"2025-12-02T12\", \"project\": \"-private-tmp-claude-501-$ENCROOT-reg-repo-12345678-1234-1234-1234-123456789abc-scratchpad\", \"out_tokens\": 47}\n{\"hour\": \"2025-12-02T12\", \"project\": \"-private-tmp-zzqx-w4b2-nope\", \"out_tokens\": 48}\n{\"hour\": \"2025-12-02T11\", \"project\": \"-private-var-folders-zzqxnope-abc\", \"out_tokens\": 49}\n{\"hour\": \"2025-12-02T11\", \"project\": \"-usr\", \"out_tokens\": 51}\n{\"hour\": \"2025-12-02T10\", \"project\": \"-zzqx-none-at-all\", \"out_tokens\": 52}\n{\"hour\": \"2025-12-02T10|x\", \"project\": \"-zzqx-pipe\", \"out_tokens\": 53}\n{\"hour\": \"2025-12-02T09\", \"project\": \"$ENCROOT-zero\", \"out_tokens\": 0, \"turns\": 4, \"ctx_p50\": 9}\nnot json\n[1, 2]\n{\"hour\": \"2025-12-02T09\"}\n{\"hour\": \"2025-12-02T09\", \"project\": 5}\n{\"hour\": \"2025-12-02T09\", \"project\": \"$ENCROOT-bad\", \"out_tokens\": \"abc\"}\n{\"hour\": \"2025-12-02T09\", \"project\": \"$ENCROOT-bad\", \"out_tokens\": [1]}\n{\"hour\": \"2025-12-02T18\", \"project\": \"$ENCROOT-half\", \"out_tokens\": 9}",
+    "projects/acme/alpha/README": "x",
+    "projects/acme/old/README": "x",
+    "projects/acme/gamma-repo/README": "x",
+    "projects/other/gamma-repo/README": "x",
+    "projects/solo": {
+     "dir": true
+    },
+    "arch/README": "x",
+    "reg/repo/sub/README": "x",
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-beta\",\n   \"project\": \"$ROOT/beta\"\n  }\n ]\n}",
+    "archil/.trusty-mpm/datg/state.json": "{\n \"tasks\": []\n}",
+    "archil/.trusty-mpm/datg/archive.jsonl": "{\"kind\": \"task\", \"closed_at\": \"2025-12-01T10:00Z\", \"item\": {\"id\": \"{AR}-Tgk\", \"title\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\"}}\n{\"kind\": \"task\", \"archived_at\": \"2025-11-01T10:00Z\", \"item\": {\"id\": \"{AR}-Tgm\", \"title\": \"old\"}}\n{\"kind\": \"goal\", \"closed_at\": \"2025-12-01T11:00Z\", \"item\": {\"id\": \"x\"}}\n{\"kind\": \"task\", \"closed_at\": \"2025-12-01T12:00Z\", \"item\": \"not a dict\"}\n{\"kind\": \"task\", \"closed_at\": \"2025-12-02T09:00Z\", \"item\": {\"id\": 7, \"title\": null}}\n{\"kind\": \"task\", \"closed_at\": \"2025-12-02T08:00Z\"}\n{bad\n\n",
+    "beta/.trusty-mpm/datg/state.json": "{\n \"tasks\": []\n}",
+    "beta/.trusty-mpm/datg/archive.jsonl": "{\"kind\": \"task\", \"closed_at\": \"2025-12-02T01:00Z\", \"item\": {\"id\": \"qb-Tgk\", \"title\": \"beta done\"}}\n"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-alpha-01",
+        "goal": "Ggz · something",
+        "project": "acme/alpha"
+       }
+      },
+      {
+       "id": "S02",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Standing · fleet",
+        "project": "work on beta-repo"
+       }
+      },
+      {
+       "id": "S03",
+       "data": {
+        "name": "tm-gamma",
+        "goal": "",
+        "project": "other/gamma-repo"
+       }
+      },
+      {
+       "id": "S04",
+       "data": {
+        "name": "tm-regrepo",
+        "goal": "Gab",
+        "project": "acme/regrepo"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal z",
+        "rank": 2,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      },
+      {
+       "id": "Gab",
+       "data": {
+        "rank": true,
+        "sessions": "tm-delta tm-x"
+       }
+      },
+      {
+       "id": "Gcc",
+       "data": {
+        "lifecycle": "removed",
+        "rank": 0,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      }
+     ]
+    },
+    "token_file": "$ROOT/usage/token-hourly.jsonl",
+    "projects": {
+     "alpha": "$ROOT/projects/acme/alpha",
+     "architect": "$ROOT/arch"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/archil",
+    "days": 999,
+    "registry": {
+     "rows": [
+      {
+       "name": "regrepo",
+       "path": "$ROOT/reg/repo",
+       "owner": "acme",
+       "repo": "regrepo"
+      },
+      {
+       "name": "nopath",
+       "path": null,
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "projects_root": "$ROOT/projects",
+    "architect_session_env": "tm-boss"
+   },
+   "expect": "{\"generated_at\": \"2025-12-02T18:26:40Z\", \"since\": \"2025-11-18T18:26:40Z\", \"tokens\": [{\"hour\": \"2025-11-20T10\", \"goal\": \"\", \"out\": 999}, {\"hour\": \"2025-12-02T09\", \"goal\": \"\", \"out\": 0}, {\"hour\": \"2025-12-02T10\", \"goal\": \"\", \"out\": 105}, {\"hour\": \"2025-12-02T11\", \"goal\": \"\", \"out\": 100}, {\"hour\": \"2025-12-02T12\", \"goal\": \"\", \"out\": 48}, {\"hour\": \"2025-12-02T12\", \"goal\": \"Gab\", \"out\": 47}, {\"hour\": \"2025-12-02T13\", \"goal\": \"\", \"out\": 91}, {\"hour\": \"2025-12-02T14\", \"goal\": \"\", \"out\": 44}, {\"hour\": \"2025-12-02T14\", \"goal\": \"Ggz\", \"out\": 43}, {\"hour\": \"2025-12-02T15\", \"goal\": \"Gab\", \"out\": 83}, {\"hour\": \"2025-12-02T16\", \"goal\": \"\", \"out\": 30}, {\"hour\": \"2025-12-02T17\", \"goal\": \"Ggz\", \"out\": 150}], \"projects\": [{\"name\": \"acme/old\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; no session found\", \"dir\": \"$ENCROOT-projects-acme-old\", \"out\": 999}, {\"name\": \"alpha\", \"goal\": \"Ggz\", \"sessions\": [\"tm-alpha-01\"], \"basis\": \"session name\", \"dir\": \"$ENCROOT-projects-acme-alpha\", \"out\": 150}, {\"name\": \"unresolved: x|-zzqx-pipe\", \"goal\": \"\", \"sessions\": [], \"basis\": \"unresolved: directory not found on disk\", \"dir\": \"x|-zzqx-pipe\", \"out\": 53}, {\"name\": \"unresolved: zzqx-none-at-all\", \"goal\": \"\", \"sessions\": [], \"basis\": \"unresolved: directory not found on disk\", \"dir\": \"-zzqx-none-at-all\", \"out\": 52}, {\"name\": \"usr\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; outside the projects root\", \"dir\": \"-usr\", \"out\": 51}, {\"name\": \"temp: var/folders/abc\", \"goal\": \"\", \"sessions\": [], \"basis\": \"OS temp dir\", \"dir\": \"-private-var-folders-zzqxnope-abc\", \"out\": 49}, {\"name\": \"temp: zzqx-w4b2-nope\", \"goal\": \"\", \"sessions\": [], \"basis\": \"OS temp dir\", \"dir\": \"-private-tmp-zzqx-w4b2-nope\", \"out\": 48}, {\"name\": \"acme/regrepo (scratch)\", \"goal\": \"Gab\", \"sessions\": [\"tm-regrepo\"], \"basis\": \"Claude scratchpad of acme/regrepo (tm registry (path match))\", \"dir\": \"-private-tmp-claude-501-$ENCROOT-reg-repo-12345678-1234-1234-1234-123456789abc-scratchpad\", \"out\": 47}, {\"name\": \"acme/gone-repo\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; checkout not on disk; no session found\", \"dir\": \"$ENCROOT-projects-acme-gone-repo\", \"out\": 46}, {\"name\": \"solo\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; no session found\", \"dir\": \"$ENCROOT-projects-solo\", \"out\": 45}, {\"name\": \"acme/gamma-repo\", \"goal\": \"\", \"sessions\": [], \"basis\": \"path, not registered; no session found\", \"dir\": \"$ENCROOT-projects-acme-gamma-repo\", \"out\": 44}, {\"name\": \"other/gamma-repo\", \"goal\": \"Ggz\", \"sessions\": [\"tm-gamma\"], \"basis\": \"path, not registered\", \"dir\": \"$ENCROOT-projects-other-gamma-repo\", \"out\": 43}, {\"name\": \"acme/regrepo\", \"goal\": \"Gab\", \"sessions\": [\"tm-regrepo\"], \"basis\": \"tm registry (path match)\", \"dir\": \"$ENCROOT-reg-repo-sub\", \"out\": 42}, {\"name\": \"acme/regrepo\", \"goal\": \"Gab\", \"sessions\": [\"tm-regrepo\"], \"basis\": \"tm registry (path match)\", \"dir\": \"$ENCROOT-reg-repo\", \"out\": 41}, {\"name\": \"architect\", \"goal\": \"\", \"sessions\": [\"tm-boss\"], \"basis\": \"this repo is the Architect's\", \"dir\": \"$ENCROOT-arch\", \"out\": 30}], \"ctx_hours\": [{\"hour\": \"2025-11-20T10\", \"dir\": \"$ENCROOT-projects-acme-old\", \"turns\": 1, \"ctx\": 1, \"out\": 999}, {\"hour\": \"2025-12-02T09\", \"dir\": \"$ENCROOT-zero\", \"turns\": 4, \"ctx\": 36, \"out\": 0}, {\"hour\": \"2025-12-02T10\", \"dir\": \"-zzqx-none-at-all\", \"turns\": 0, \"ctx\": 0, \"out\": 52}, {\"hour\": \"2025-12-02T10\", \"dir\": \"x|-zzqx-pipe\", \"turns\": 0, \"ctx\": 0, \"out\": 53}, {\"hour\": \"2025-12-02T11\", \"dir\": \"-private-var-folders-zzqxnope-abc\", \"turns\": 0, \"ctx\": 0, \"out\": 49}, {\"hour\": \"2025-12-02T11\", \"dir\": \"-usr\", \"turns\": 0, \"ctx\": 0, \"out\": 51}, {\"hour\": \"2025-12-02T12\", \"dir\": \"-private-tmp-claude-501-$ENCROOT-reg-repo-12345678-1234-1234-1234-123456789abc-scratchpad\", \"turns\": 0, \"ctx\": 0, \"out\": 47}, {\"hour\": \"2025-12-02T12\", \"dir\": \"-private-tmp-zzqx-w4b2-nope\", \"turns\": 0, \"ctx\": 0, \"out\": 48}, {\"hour\": \"2025-12-02T13\", \"dir\": \"$ENCROOT-projects-acme-gone-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 46}, {\"hour\": \"2025-12-02T13\", \"dir\": \"$ENCROOT-projects-solo\", \"turns\": 0, \"ctx\": 0, \"out\": 45}, {\"hour\": \"2025-12-02T14\", \"dir\": \"$ENCROOT-projects-acme-gamma-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 44}, {\"hour\": \"2025-12-02T14\", \"dir\": \"$ENCROOT-projects-other-gamma-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 43}, {\"hour\": \"2025-12-02T15\", \"dir\": \"$ENCROOT-reg-repo\", \"turns\": 0, \"ctx\": 0, \"out\": 41}, {\"hour\": \"2025-12-02T15\", \"dir\": \"$ENCROOT-reg-repo-sub\", \"turns\": 3, \"ctx\": 30, \"out\": 42}, {\"hour\": \"2025-12-02T16\", \"dir\": \"$ENCROOT-arch\", \"turns\": 1, \"ctx\": 0, \"out\": 30}, {\"hour\": \"2025-12-02T17\", \"dir\": \"$ENCROOT-projects-acme-alpha\", \"turns\": 3, \"ctx\": 2007, \"out\": 150}], \"il_closed\": [{\"at\": \"2025-12-01T10:00Z\", \"session\": \"tm-boss\", \"id\": \"{AR}-Tgk\", \"title\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\", \"goal\": \"\"}, {\"at\": \"2025-12-02T01:00Z\", \"session\": \"tm-beta\", \"id\": \"qb-Tgk\", \"title\": \"beta done\", \"goal\": \"Standing \\u00b7 fleet\"}, {\"at\": \"2025-12-02T09:00Z\", \"session\": \"tm-boss\", \"id\": \"7\", \"title\": \"\", \"goal\": \"\"}]}"
+  },
+  {
+   "name": "missing-token-file-store-and-registry-errors",
+   "files": {
+    "sched.json": "[1,"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "sessions": "error",
+     "goals": "error"
+    },
+    "token_file": "$ROOT/usage/token-hourly.jsonl",
+    "projects": {
+     "alpha": "$ROOT/projects/acme/alpha",
+     "architect": "$ROOT/arch"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/archil",
+    "days": 7,
+    "registry": {
+     "error": "registry unreadable"
+    },
+    "projects_root": "$ROOT/projects",
+    "architect_session_env": null
+   },
+   "expect": "{\"generated_at\": \"2025-12-02T18:26:40Z\", \"since\": \"2025-11-25T18:26:40Z\", \"tokens\": [], \"projects\": [], \"ctx_hours\": [], \"il_closed\": []}"
+  },
+  {
+   "name": "token-hour-not-a-string",
+   "files": {
+    "usage/token-hourly.jsonl": "{\"hour\": 17, \"project\": \"-zzqx\", \"out_tokens\": 1}\n"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-alpha-01",
+        "goal": "Ggz · something",
+        "project": "acme/alpha"
+       }
+      },
+      {
+       "id": "S02",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Standing · fleet",
+        "project": "work on beta-repo"
+       }
+      },
+      {
+       "id": "S03",
+       "data": {
+        "name": "tm-gamma",
+        "goal": "",
+        "project": "other/gamma-repo"
+       }
+      },
+      {
+       "id": "S04",
+       "data": {
+        "name": "tm-regrepo",
+        "goal": "Gab",
+        "project": "acme/regrepo"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal z",
+        "rank": 2,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      },
+      {
+       "id": "Gab",
+       "data": {
+        "rank": true,
+        "sessions": "tm-delta tm-x"
+       }
+      },
+      {
+       "id": "Gcc",
+       "data": {
+        "lifecycle": "removed",
+        "rank": 0,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      }
+     ]
+    },
+    "token_file": "$ROOT/usage/token-hourly.jsonl",
+    "projects": {
+     "alpha": "$ROOT/projects/acme/alpha",
+     "architect": "$ROOT/arch"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/archil",
+    "days": 7,
+    "registry": {
+     "rows": [
+      {
+       "name": "regrepo",
+       "path": "$ROOT/reg/repo",
+       "owner": "acme",
+       "repo": "regrepo"
+      },
+      {
+       "name": "nopath",
+       "path": null,
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "projects_root": "$ROOT/projects",
+    "architect_session_env": "tm-boss"
+   },
+   "expect": {
+    "raised": "TypeError: unsupported operand type(s) for +: 'int' and 'str'"
+   }
+  },
+  {
+   "name": "archive-not-utf8",
+   "files": {
+    "archil/.trusty-mpm/datg/state.json": "{}",
+    "archil/.trusty-mpm/datg/archive.jsonl": {
+     "hex": "7b7d0aff0a"
+    }
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-alpha-01",
+        "goal": "Ggz · something",
+        "project": "acme/alpha"
+       }
+      },
+      {
+       "id": "S02",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Standing · fleet",
+        "project": "work on beta-repo"
+       }
+      },
+      {
+       "id": "S03",
+       "data": {
+        "name": "tm-gamma",
+        "goal": "",
+        "project": "other/gamma-repo"
+       }
+      },
+      {
+       "id": "S04",
+       "data": {
+        "name": "tm-regrepo",
+        "goal": "Gab",
+        "project": "acme/regrepo"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal z",
+        "rank": 2,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      },
+      {
+       "id": "Gab",
+       "data": {
+        "rank": true,
+        "sessions": "tm-delta tm-x"
+       }
+      },
+      {
+       "id": "Gcc",
+       "data": {
+        "lifecycle": "removed",
+        "rank": 0,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      }
+     ]
+    },
+    "token_file": "$ROOT/usage/token-hourly.jsonl",
+    "projects": {
+     "alpha": "$ROOT/projects/acme/alpha",
+     "architect": "$ROOT/arch"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/archil",
+    "days": 7,
+    "registry": {
+     "rows": [
+      {
+       "name": "regrepo",
+       "path": "$ROOT/reg/repo",
+       "owner": "acme",
+       "repo": "regrepo"
+      },
+      {
+       "name": "nopath",
+       "path": null,
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "projects_root": "$ROOT/projects",
+    "architect_session_env": "tm-boss"
+   },
+   "expect": {
+    "raised": "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 3: invalid start byte"
+   }
+  },
+  {
+   "name": "archive-at-not-a-string",
+   "files": {
+    "archil/.trusty-mpm/datg/state.json": "{}",
+    "archil/.trusty-mpm/datg/archive.jsonl": "{\"kind\": \"task\", \"closed_at\": 5, \"item\": {}}\n"
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-alpha-01",
+        "goal": "Ggz · something",
+        "project": "acme/alpha"
+       }
+      },
+      {
+       "id": "S02",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Standing · fleet",
+        "project": "work on beta-repo"
+       }
+      },
+      {
+       "id": "S03",
+       "data": {
+        "name": "tm-gamma",
+        "goal": "",
+        "project": "other/gamma-repo"
+       }
+      },
+      {
+       "id": "S04",
+       "data": {
+        "name": "tm-regrepo",
+        "goal": "Gab",
+        "project": "acme/regrepo"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal z",
+        "rank": 2,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      },
+      {
+       "id": "Gab",
+       "data": {
+        "rank": true,
+        "sessions": "tm-delta tm-x"
+       }
+      },
+      {
+       "id": "Gcc",
+       "data": {
+        "lifecycle": "removed",
+        "rank": 0,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      }
+     ]
+    },
+    "token_file": "$ROOT/usage/token-hourly.jsonl",
+    "projects": {
+     "alpha": "$ROOT/projects/acme/alpha",
+     "architect": "$ROOT/arch"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/archil",
+    "days": 7,
+    "registry": {
+     "rows": [
+      {
+       "name": "regrepo",
+       "path": "$ROOT/reg/repo",
+       "owner": "acme",
+       "repo": "regrepo"
+      },
+      {
+       "name": "nopath",
+       "path": null,
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "projects_root": "$ROOT/projects",
+    "architect_session_env": "tm-boss"
+   },
+   "expect": {
+    "raised": "TypeError: 'int' object is not subscriptable"
+   }
+  },
+  {
+   "name": "archive-too-big",
+   "files": {
+    "archil/.trusty-mpm/datg/state.json": "{}",
+    "archil/.trusty-mpm/datg/archive.jsonl": {
+     "repeat": " ",
+     "count": 8388609
+    },
+    "archil/.trusty-mpm/datg/sub/state.json": "{}",
+    "archil/.trusty-mpm/datg/sub/archive.jsonl": {
+     "dir": true
+    }
+   },
+   "call": {
+    "kind": "build",
+    "store": {
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-alpha-01",
+        "goal": "Ggz · something",
+        "project": "acme/alpha"
+       }
+      },
+      {
+       "id": "S02",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Standing · fleet",
+        "project": "work on beta-repo"
+       }
+      },
+      {
+       "id": "S03",
+       "data": {
+        "name": "tm-gamma",
+        "goal": "",
+        "project": "other/gamma-repo"
+       }
+      },
+      {
+       "id": "S04",
+       "data": {
+        "name": "tm-regrepo",
+        "goal": "Gab",
+        "project": "acme/regrepo"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal z",
+        "rank": 2,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      },
+      {
+       "id": "Gab",
+       "data": {
+        "rank": true,
+        "sessions": "tm-delta tm-x"
+       }
+      },
+      {
+       "id": "Gcc",
+       "data": {
+        "lifecycle": "removed",
+        "rank": 0,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      }
+     ]
+    },
+    "token_file": "$ROOT/usage/token-hourly.jsonl",
+    "projects": {
+     "alpha": "$ROOT/projects/acme/alpha",
+     "architect": "$ROOT/arch"
+    },
+    "schedule": "$ROOT/sched.json",
+    "architect_il": "$ROOT/archil",
+    "days": 7,
+    "registry": {
+     "rows": [
+      {
+       "name": "regrepo",
+       "path": "$ROOT/reg/repo",
+       "owner": "acme",
+       "repo": "regrepo"
+      },
+      {
+       "name": "nopath",
+       "path": null,
+       "owner": null,
+       "repo": null
+      }
+     ]
+    },
+    "projects_root": "$ROOT/projects",
+    "architect_session_env": "tm-boss"
+   },
+   "expect": "{\"generated_at\": \"2025-12-02T18:26:40Z\", \"since\": \"2025-11-25T18:26:40Z\", \"tokens\": [], \"projects\": [], \"ctx_hours\": [], \"il_closed\": []}"
+  },
+  {
+   "name": "tokens-full-scan",
+   "files": {
+    "t.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-a\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-a\", \"out_tokens\": 7, \"turns\": 2, \"ctx_p50\": 3}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-c\", \"out_tokens\": 8}"
+   },
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/t.jsonl"
+   },
+   "expect": "{\"offset\": 247, \"head\": \"bd9e6eeb8c61d26af055676d043247ca5158cff5\", \"tail\": \"bd9e6eeb8c61d26af055676d043247ca5158cff5\", \"cells\": {\"2025-12-02T17|-zzqx-a\": [1, 2, 5], \"2025-12-02T17|-zzqx-b\": [0, 0, 6], \"2025-12-02T18|-zzqx-a\": [2, 6, 7]}}"
+  },
+  {
+   "name": "tokens-cursor-at-end",
+   "files": {
+    "t.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-a\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n"
+   },
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/t.jsonl",
+    "prev_file": "$ROOT/t.jsonl"
+   },
+   "expect": "{\"offset\": 156, \"head\": \"e8e5e9c6d7b32b78ac911ea06fb86e9307b34e30\", \"tail\": \"e8e5e9c6d7b32b78ac911ea06fb86e9307b34e30\", \"cells\": {\"2025-12-02T17|-zzqx-a\": [1, 2, 5], \"2025-12-02T17|-zzqx-b\": [0, 0, 6]}}"
+  },
+  {
+   "name": "tokens-cursor-mid-file",
+   "files": {
+    "t.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-a\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-a\", \"out_tokens\": 7, \"turns\": 2, \"ctx_p50\": 3}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-c\", \"out_tokens\": 8}",
+    "head.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-a\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n"
+   },
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/t.jsonl",
+    "prev_file": "$ROOT/head.jsonl"
+   },
+   "expect": "{\"offset\": 247, \"head\": \"bd9e6eeb8c61d26af055676d043247ca5158cff5\", \"tail\": \"bd9e6eeb8c61d26af055676d043247ca5158cff5\", \"cells\": {\"2025-12-02T17|-zzqx-a\": [1, 2, 5], \"2025-12-02T17|-zzqx-b\": [0, 0, 6], \"2025-12-02T18|-zzqx-a\": [2, 6, 7]}}"
+  },
+  {
+   "name": "tokens-cursor-past-4k",
+   "files": {
+    "t.jsonl": {
+     "seq": "{\"hour\": \"2025-12-02T1{i}\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n",
+     "count": 120
+    },
+    "head.jsonl": {
+     "seq": "{\"hour\": \"2025-12-02T1{i}\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n",
+     "count": 70
+    }
+   },
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/t.jsonl",
+    "prev_file": "$ROOT/head.jsonl"
+   },
+   "expect": "{\"offset\": 11640, \"head\": \"13f19df7337490efeee09d9a8fc62b134aab779a\", \"tail\": \"bb0bd13564a443173ade5854dd667a0de0339d1f\", \"cells\": {\"2025-12-02T100000|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100001|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100002|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100003|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100004|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100005|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100006|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100007|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100008|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100009|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100010|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100011|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100012|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100013|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100014|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100015|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100016|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100017|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100018|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100019|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100020|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100021|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100022|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100023|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100024|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100025|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100026|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100027|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100028|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100029|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100030|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100031|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100032|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100033|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100034|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100035|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100036|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100037|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100038|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100039|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100040|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100041|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100042|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100043|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100044|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100045|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100046|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100047|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100048|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100049|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100050|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100051|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100052|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100053|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100054|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100055|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100056|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100057|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100058|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100059|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100060|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100061|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100062|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100063|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100064|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100065|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100066|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100067|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100068|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100069|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100070|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100071|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100072|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100073|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100074|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100075|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100076|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100077|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100078|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100079|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100080|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100081|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100082|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100083|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100084|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100085|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100086|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100087|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100088|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100089|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100090|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100091|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100092|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100093|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100094|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100095|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100096|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100097|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100098|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100099|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100100|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100101|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100102|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100103|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100104|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100105|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100106|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100107|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100108|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100109|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100110|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100111|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100112|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100113|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100114|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100115|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100116|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100117|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100118|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100119|-zzqx-seq\": [1, 2, 3]}}"
+  },
+  {
+   "name": "tokens-head-changed-past-4k",
+   "files": {
+    "t.jsonl": {
+     "seq": "{\"hour\": \"2025-12-02T1{i}\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n",
+     "count": 120
+    },
+    "head.jsonl": "{\"hour\": \"2025-12-02T100000\", \"project\": \"-zzqx-seq\", \"out_tokens\": 4, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100001\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100002\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100003\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100004\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100005\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100006\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100007\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100008\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100009\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100010\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100011\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100012\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100013\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100014\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100015\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100016\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100017\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100018\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100019\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100020\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100021\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100022\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100023\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100024\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100025\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100026\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100027\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100028\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100029\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100030\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100031\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100032\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100033\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100034\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100035\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100036\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100037\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100038\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100039\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100040\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100041\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100042\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100043\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100044\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100045\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100046\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100047\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100048\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100049\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100050\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100051\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100052\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100053\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100054\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100055\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100056\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100057\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100058\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100059\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100060\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100061\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100062\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100063\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100064\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100065\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100066\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100067\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100068\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T100069\", \"project\": \"-zzqx-seq\", \"out_tokens\": 3, \"turns\": 1, \"ctx_p50\": 2}\n"
+   },
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/t.jsonl",
+    "prev_file": "$ROOT/head.jsonl"
+   },
+   "expect": "{\"offset\": 11640, \"head\": \"13f19df7337490efeee09d9a8fc62b134aab779a\", \"tail\": \"bb0bd13564a443173ade5854dd667a0de0339d1f\", \"cells\": {\"2025-12-02T100000|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100001|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100002|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100003|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100004|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100005|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100006|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100007|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100008|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100009|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100010|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100011|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100012|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100013|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100014|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100015|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100016|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100017|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100018|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100019|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100020|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100021|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100022|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100023|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100024|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100025|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100026|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100027|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100028|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100029|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100030|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100031|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100032|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100033|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100034|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100035|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100036|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100037|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100038|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100039|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100040|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100041|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100042|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100043|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100044|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100045|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100046|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100047|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100048|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100049|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100050|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100051|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100052|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100053|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100054|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100055|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100056|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100057|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100058|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100059|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100060|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100061|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100062|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100063|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100064|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100065|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100066|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100067|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100068|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100069|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100070|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100071|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100072|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100073|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100074|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100075|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100076|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100077|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100078|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100079|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100080|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100081|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100082|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100083|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100084|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100085|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100086|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100087|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100088|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100089|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100090|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100091|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100092|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100093|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100094|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100095|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100096|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100097|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100098|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100099|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100100|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100101|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100102|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100103|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100104|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100105|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100106|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100107|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100108|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100109|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100110|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100111|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100112|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100113|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100114|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100115|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100116|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100117|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100118|-zzqx-seq\": [1, 2, 3], \"2025-12-02T100119|-zzqx-seq\": [1, 2, 3]}}"
+  },
+  {
+   "name": "tokens-prefix-changed",
+   "files": {
+    "t.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-a\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-a\", \"out_tokens\": 7, \"turns\": 2, \"ctx_p50\": 3}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-c\", \"out_tokens\": 8}",
+    "head.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-z\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n"
+   },
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/t.jsonl",
+    "prev_file": "$ROOT/head.jsonl"
+   },
+   "expect": "{\"offset\": 247, \"head\": \"bd9e6eeb8c61d26af055676d043247ca5158cff5\", \"tail\": \"bd9e6eeb8c61d26af055676d043247ca5158cff5\", \"cells\": {\"2025-12-02T17|-zzqx-a\": [1, 2, 5], \"2025-12-02T17|-zzqx-b\": [0, 0, 6], \"2025-12-02T18|-zzqx-a\": [2, 6, 7]}}"
+  },
+  {
+   "name": "tokens-cursor-past-end",
+   "files": {
+    "t.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-a\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n",
+    "long.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-a\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-a\", \"out_tokens\": 7, \"turns\": 2, \"ctx_p50\": 3}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-c\", \"out_tokens\": 8}\n"
+   },
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/t.jsonl",
+    "prev_file": "$ROOT/long.jsonl"
+   },
+   "expect": "{\"offset\": 156, \"head\": \"e8e5e9c6d7b32b78ac911ea06fb86e9307b34e30\", \"tail\": \"e8e5e9c6d7b32b78ac911ea06fb86e9307b34e30\", \"cells\": {\"2025-12-02T17|-zzqx-a\": [1, 2, 5], \"2025-12-02T17|-zzqx-b\": [0, 0, 6]}}"
+  },
+  {
+   "name": "tokens-corrupt-cursor-digests",
+   "files": {
+    "t.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-a\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n"
+   },
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/t.jsonl",
+    "prev": {
+     "offset": 10,
+     "head": "x",
+     "tail": "y",
+     "cells": {
+      "h|d": [
+       1,
+       2,
+       3
+      ]
+     }
+    }
+   },
+   "expect": "{\"offset\": 156, \"head\": \"e8e5e9c6d7b32b78ac911ea06fb86e9307b34e30\", \"tail\": \"e8e5e9c6d7b32b78ac911ea06fb86e9307b34e30\", \"cells\": {\"2025-12-02T17|-zzqx-a\": [1, 2, 5], \"2025-12-02T17|-zzqx-b\": [0, 0, 6]}}"
+  },
+  {
+   "name": "tokens-missing-file",
+   "files": {},
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/none.jsonl"
+   },
+   "expect": "{\"offset\": 0, \"head\": \"\", \"tail\": \"\", \"cells\": {}}"
+  },
+  {
+   "name": "tokens-corrupt-bytes",
+   "files": {
+    "t.jsonl": {
+     "hex": "fffe0a7b22686f7572223a2022323032352d31322d3032543137222c202270726f6a656374223a20222d7a7a71782d61222c20226f75745f746f6b656e73223a20352c20227475726e73223a20312c20226374785f703530223a20327d0a7b22686f7572223a2022323032352d31322d3032543137222c202270726f6a656374223a20222d7a7a71782d62222c20226f75745f746f6b656e73223a20367d0a"
+    }
+   },
+   "call": {
+    "kind": "tokens",
+    "file": "$ROOT/t.jsonl"
+   },
+   "expect": "{\"offset\": 159, \"head\": \"4e098905a32b1cd1211d6ece86fff7d89b612bbd\", \"tail\": \"4e098905a32b1cd1211d6ece86fff7d89b612bbd\", \"cells\": {\"2025-12-02T17|-zzqx-a\": [1, 2, 5], \"2025-12-02T17|-zzqx-b\": [0, 0, 6]}}"
+  },
+  {
+   "name": "cached-twice",
+   "files": {
+    "t.jsonl": "{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-a\", \"out_tokens\": 5, \"turns\": 1, \"ctx_p50\": 2}\n{\"hour\": \"2025-12-02T17\", \"project\": \"-zzqx-b\", \"out_tokens\": 6}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-a\", \"out_tokens\": 7, \"turns\": 2, \"ctx_p50\": 3}\n{\"hour\": \"2025-12-02T18\", \"project\": \"-zzqx-c\", \"out_tokens\": 8}\n",
+    "arch/README": "x"
+   },
+   "call": {
+    "kind": "cached",
+    "store": {
+     "sessions": [
+      {
+       "id": "S01",
+       "data": {
+        "name": "tm-alpha-01",
+        "goal": "Ggz · something",
+        "project": "acme/alpha"
+       }
+      },
+      {
+       "id": "S02",
+       "data": {
+        "name": "tm-beta",
+        "goal": "Standing · fleet",
+        "project": "work on beta-repo"
+       }
+      },
+      {
+       "id": "S03",
+       "data": {
+        "name": "tm-gamma",
+        "goal": "",
+        "project": "other/gamma-repo"
+       }
+      },
+      {
+       "id": "S04",
+       "data": {
+        "name": "tm-regrepo",
+        "goal": "Gab",
+        "project": "acme/regrepo"
+       }
+      }
+     ],
+     "goals": [
+      {
+       "id": "Ggz",
+       "data": {
+        "title": "Goal z",
+        "rank": 2,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      },
+      {
+       "id": "Gab",
+       "data": {
+        "rank": true,
+        "sessions": "tm-delta tm-x"
+       }
+      },
+      {
+       "id": "Gcc",
+       "data": {
+        "lifecycle": "removed",
+        "rank": 0,
+        "sessions": [
+         "tm-gamma"
+        ]
+       }
+      }
+     ]
+    },
+    "token_file": "$ROOT/t.jsonl",
+    "projects": {
+     "zzqx-a": "/zzqx/a",
+     "zzqx-b": "/zzqx/b",
+     "zzqx-c": "/zzqx/c"
+    },
+    "schedule": "$ROOT/none.json",
+    "architect_il": null,
+    "days": 99,
+    "registry": {
+     "rows": []
+    },
+    "projects_root": "$ROOT/projects"
+   },
+   "expect": "{\"name\": \"viz-14\", \"schema\": 2, \"payload\": {\"generated_at\": \"2025-12-02T18:26:40Z\", \"since\": \"2025-11-18T18:26:40Z\", \"tokens\": [{\"hour\": \"2025-12-02T17\", \"goal\": \"\", \"out\": 11}, {\"hour\": \"2025-12-02T18\", \"goal\": \"\", \"out\": 15}], \"projects\": [{\"name\": \"zzqx-a\", \"goal\": \"\", \"sessions\": [], \"basis\": \"no session found\", \"dir\": \"-zzqx-a\", \"out\": 12}, {\"name\": \"zzqx-c\", \"goal\": \"\", \"sessions\": [], \"basis\": \"no session found\", \"dir\": \"-zzqx-c\", \"out\": 8}, {\"name\": \"zzqx-b\", \"goal\": \"\", \"sessions\": [], \"basis\": \"no session found\", \"dir\": \"-zzqx-b\", \"out\": 6}], \"ctx_hours\": [{\"hour\": \"2025-12-02T17\", \"dir\": \"-zzqx-a\", \"turns\": 1, \"ctx\": 2, \"out\": 5}, {\"hour\": \"2025-12-02T17\", \"dir\": \"-zzqx-b\", \"turns\": 0, \"ctx\": 0, \"out\": 6}, {\"hour\": \"2025-12-02T18\", \"dir\": \"-zzqx-a\", \"turns\": 2, \"ctx\": 6, \"out\": 7}, {\"hour\": \"2025-12-02T18\", \"dir\": \"-zzqx-c\", \"turns\": 0, \"ctx\": 0, \"out\": 8}], \"il_closed\": []}}"
+  },
+  {
+   "name": "items-tm-list",
+   "files": {
+    "mpm/session-manager/sessions.json": "{\n \"sessions\": {\n  \"a\": {\n   \"tmux_name\": \"tm-gone\",\n   \"state\": \"deleted\",\n   \"source_id\": \"acme/old-repo\"\n  },\n  \"b\": {\n   \"tmux_name\": \"tm-gone\",\n   \"state\": \"running\",\n   \"source_id\": \"acme/new-repo \"\n  },\n  \"c\": {\n   \"tmux_name\": \"tm-ws\",\n   \"workspace_path\": \"$ROOT/w/./alpha/\",\n   \"source_id\": \"acme/ignored\"\n  },\n  \"d\": {\n   \"tmux_name\": \"tm-alpha\",\n   \"cwd\": \"$ROOT/w/beta\",\n   \"source_id\": \"no-slash\"\n  },\n  \"e\": {\n   \"tmux_name\": \"\",\n   \"source_id\": \"acme/x\"\n  },\n  \"f\": \"not a record\"\n }\n}",
+    "mpm/project-paths.json": "[\n {\n  \"alias\": \"alpha-alias\",\n  \"path\": \"$ROOT/w/alpha\"\n },\n {\n  \"alias\": \"beta-alias\",\n  \"path\": \"$ROOT/w/link\"\n },\n {\n  \"alias\": 5,\n  \"path\": \"$ROOT/w/x\"\n },\n \"junk\"\n]",
+    "w/beta/README": "x",
+    "w/link": {
+     "symlink": "$ROOT/w/beta"
+    }
+   },
+   "call": {
+    "kind": "items",
+    "mpm_root": "$ROOT/mpm",
+    "docs": [
+     {
+      "id": "T01",
+      "version": 3,
+      "data": {
+       "title": "a",
+       "session": "tm-alpha"
+      }
+     },
+     {
+      "id": "T02",
+      "version": 1,
+      "data": {
+       "session": "  tm-zeta-12 ",
+       "project": "stale",
+       "x": 1
+      }
+     },
+     {
+      "id": "T03",
+      "version": 1,
+      "data": {
+       "session": "   "
+      }
+     },
+     {
+      "id": "T04",
+      "version": 1
+     },
+     {
+      "id": "T05",
+      "version": 1,
+      "data": {
+       "session": 5
+      }
+     },
+     {
+      "id": "T06",
+      "version": 1,
+      "data": {
+       "session": "tm-ws"
+      }
+     },
+     {
+      "id": "T07",
+      "version": 1,
+      "data": {
+       "session": "tm-gone"
+      }
+     },
+     {
+      "id": "T08",
+      "version": 1,
+      "data": {
+       "session": "tm-12"
+      }
+     },
+     {
+      "id": "T09",
+      "version": 1,
+      "data": {}
+     }
+    ]
+   },
+   "expect": "[{\"id\": \"T01\", \"version\": 3, \"data\": {\"title\": \"a\", \"session\": \"tm-alpha\", \"project\": \"beta-alias\"}}, {\"id\": \"T02\", \"version\": 1, \"data\": {\"session\": \"  tm-zeta-12 \", \"project\": \"zeta\", \"x\": 1}}, {\"id\": \"T03\", \"version\": 1, \"data\": {\"session\": \"   \"}}, {\"id\": \"T04\", \"version\": 1}, {\"id\": \"T05\", \"version\": 1, \"data\": {\"session\": 5}}, {\"id\": \"T06\", \"version\": 1, \"data\": {\"session\": \"tm-ws\", \"project\": \"alpha-alias\"}}, {\"id\": \"T07\", \"version\": 1, \"data\": {\"session\": \"tm-gone\", \"project\": \"new-repo\"}}, {\"id\": \"T08\", \"version\": 1, \"data\": {\"session\": \"tm-12\", \"project\": \"12\"}}, {\"id\": \"T09\", \"version\": 1, \"data\": {}}]"
+  },
+  {
+   "name": "items-no-session-list",
+   "files": {},
+   "call": {
+    "kind": "items",
+    "mpm_root": "$ROOT/mpm",
+    "docs": [
+     {
+      "id": "T01",
+      "version": 3,
+      "data": {
+       "title": "a",
+       "session": "tm-alpha"
+      }
+     },
+     {
+      "id": "T02",
+      "version": 1,
+      "data": {
+       "session": "  tm-zeta-12 ",
+       "project": "stale",
+       "x": 1
+      }
+     },
+     {
+      "id": "T03",
+      "version": 1,
+      "data": {
+       "session": "   "
+      }
+     },
+     {
+      "id": "T04",
+      "version": 1
+     },
+     {
+      "id": "T05",
+      "version": 1,
+      "data": {
+       "session": 5
+      }
+     },
+     {
+      "id": "T06",
+      "version": 1,
+      "data": {
+       "session": "tm-ws"
+      }
+     },
+     {
+      "id": "T07",
+      "version": 1,
+      "data": {
+       "session": "tm-gone"
+      }
+     },
+     {
+      "id": "T08",
+      "version": 1,
+      "data": {
+       "session": "tm-12"
+      }
+     },
+     {
+      "id": "T09",
+      "version": 1,
+      "data": {}
+     }
+    ]
+   },
+   "expect": "[{\"id\": \"T01\", \"version\": 3, \"data\": {\"title\": \"a\", \"session\": \"tm-alpha\", \"project\": \"alpha\"}}, {\"id\": \"T02\", \"version\": 1, \"data\": {\"session\": \"  tm-zeta-12 \", \"project\": \"zeta\", \"x\": 1}}, {\"id\": \"T03\", \"version\": 1, \"data\": {\"session\": \"   \"}}, {\"id\": \"T04\", \"version\": 1}, {\"id\": \"T05\", \"version\": 1, \"data\": {\"session\": 5}}, {\"id\": \"T06\", \"version\": 1, \"data\": {\"session\": \"tm-ws\", \"project\": \"ws\"}}, {\"id\": \"T07\", \"version\": 1, \"data\": {\"session\": \"tm-gone\", \"project\": \"gone\"}}, {\"id\": \"T08\", \"version\": 1, \"data\": {\"session\": \"tm-12\", \"project\": \"12\"}}, {\"id\": \"T09\", \"version\": 1, \"data\": {}}]"
+  },
+  {
+   "name": "items-corrupt-session-list",
+   "files": {
+    "mpm/session-manager/sessions.json": "{oops"
+   },
+   "call": {
+    "kind": "items",
+    "mpm_root": "$ROOT/mpm",
+    "docs": [
+     {
+      "id": "T01",
+      "version": 3,
+      "data": {
+       "title": "a",
+       "session": "tm-alpha"
+      }
+     },
+     {
+      "id": "T02",
+      "version": 1,
+      "data": {
+       "session": "  tm-zeta-12 ",
+       "project": "stale",
+       "x": 1
+      }
+     },
+     {
+      "id": "T03",
+      "version": 1,
+      "data": {
+       "session": "   "
+      }
+     },
+     {
+      "id": "T04",
+      "version": 1
+     },
+     {
+      "id": "T05",
+      "version": 1,
+      "data": {
+       "session": 5
+      }
+     },
+     {
+      "id": "T06",
+      "version": 1,
+      "data": {
+       "session": "tm-ws"
+      }
+     },
+     {
+      "id": "T07",
+      "version": 1,
+      "data": {
+       "session": "tm-gone"
+      }
+     },
+     {
+      "id": "T08",
+      "version": 1,
+      "data": {
+       "session": "tm-12"
+      }
+     },
+     {
+      "id": "T09",
+      "version": 1,
+      "data": {}
+     }
+    ]
+   },
+   "expect": "[{\"id\": \"T01\", \"version\": 3, \"data\": {\"title\": \"a\", \"session\": \"tm-alpha\", \"project\": \"alpha\"}}, {\"id\": \"T02\", \"version\": 1, \"data\": {\"session\": \"  tm-zeta-12 \", \"project\": \"zeta\", \"x\": 1}}, {\"id\": \"T03\", \"version\": 1, \"data\": {\"session\": \"   \"}}, {\"id\": \"T04\", \"version\": 1}, {\"id\": \"T05\", \"version\": 1, \"data\": {\"session\": 5}}, {\"id\": \"T06\", \"version\": 1, \"data\": {\"session\": \"tm-ws\", \"project\": \"ws\"}}, {\"id\": \"T07\", \"version\": 1, \"data\": {\"session\": \"tm-gone\", \"project\": \"gone\"}}, {\"id\": \"T08\", \"version\": 1, \"data\": {\"session\": \"tm-12\", \"project\": \"12\"}}, {\"id\": \"T09\", \"version\": 1, \"data\": {}}]"
+  }
+ ]
+}

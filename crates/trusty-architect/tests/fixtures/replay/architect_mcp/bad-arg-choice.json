@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "argv": [
+    "bogus"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "",
+  "stderr": "usage: architect-mcp.py [-h] {serve,reply,show,list,ack} ...\narchitect-mcp.py: error: argument cmd: invalid choice: 'bogus' (choose from 'serve', 'reply', 'show', 'list', 'ack')\n",
+  "exit": 2,
+  "writes": {},
+  "clock": 1795784400
+}

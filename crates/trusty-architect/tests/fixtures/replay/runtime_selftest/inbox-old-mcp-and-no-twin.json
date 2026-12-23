@@ -1,0 +1,52 @@
+{
+  "version": 3,
+  "argv": [
+    "--only",
+    "sync,inbox"
+  ],
+  "stdin": "",
+  "env": {
+    "QUESTIONS_RC_KICK": "off",
+    "TZ": "UTC"
+  },
+  "files": {
+    ".git/hooks/commit-msg": "#!/bin/sh\n",
+    ".git/hooks/post-commit": "#!/bin/sh\n",
+    "case.json": "{\"http\": {\"/\": \"HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\n\\r\\n\", \"/api/chat/threads\": \"HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\n\\r\\n\"}, \"exec\": [\".git/hooks/commit-msg\", \".git/hooks/post-commit\"], \"ages\": {\"inbox/poll-state.json\": 30, \"inbox/factory-check.json\": 30}}\n",
+    "inbox/factory-check.json": "{\"overdue\": []}\n",
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-11-27T12:00:00Z\", \"source\": \"mcp\", \"session\": \"mcp:example\", \"kind\": \"note\", \"text\": \"still waiting\"}\n{\"ts\": \"2026-11-27T12:55:00Z\", \"source\": \"mcp\", \"session\": \"mcp:example\", \"kind\": \"note\", \"text\": \"fresh\"}\n{\"ts\": \"2026-11-27T11:00:00Z\", \"source\": \"mcp\", \"session\": \"mcp:example\", \"kind\": \"note\", \"text\": \"acked\"}\n",
+    "inbox/poll-state.json": "{}\n",
+    "local/cache/tasks.sql": "CREATE TABLE msgs (ts REAL);\nINSERT INTO msgs VALUES (1795784340.5);\nCREATE TABLE events (eid INTEGER PRIMARY KEY, ts REAL, real INTEGER, src TEXT, task TEXT);\nINSERT INTO events (ts, real, src, task) VALUES (1795780800, 1, 'stamp', 'zq-T01');\n",
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"zq\",\"v\":2,\"config\":{},\"goals\":[{\"id\":\"zq-G01\",\"rank\":1,\"title\":\"sample goal\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"G01\"}],\"items\":[{\"id\":\"zq-D01\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"zq-G01\",\"title\":\"Ship the sample release?\",\"opts\":[{\"l\":\"Yes\",\"rec\":true},{\"l\":\"No\"}],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"zq-D02\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"zq-G01\",\"title\":\"Keep the old host?\",\"opts\":[{\"l\":\"Yes\",\"rec\":true},{\"l\":\"No\"}],\"answer\":\"\",\"outcome\":\"\",\"esc\":null}],\"tasks\":[],\"next\":{\"G\":\"02\",\"D\":\"05\",\"A\":\"01\",\"T\":\"01\"},\"session\":{\"written_at\":\"2026-11-27T12:30Z\",\"written_epoch\":1795782600}}",
+    "scripts/ilio.py": "\"\"\"Stand-in for ilio.py in the runtime_selftest recordings (#12087): `new: D` and `close:` only.\"\"\"\nimport json, os, re, shlex, subprocess, sys\n\n\nclass BlockError(ValueError):\n    pass\n\n\ndef _run(var, args, text=\"\"):\n    r = subprocess.run(shlex.split(os.environ[var]) + args, input=text, capture_output=True, text=True)\n    if r.returncode:\n        raise BlockError(f\"{var} failed: {r.stderr.strip()}\")\n    return r.stdout\n\n\ndef apply_block(text, project):\n    new = re.search(r'^new: D \"(.+?)\" goal (\\S+) detail=\"(.+?)\"', text, re.M)\n    if new:\n        title, _, detail = new.groups()\n        doc = {\"title\": title, \"goal\": \"G01\", \"detail\": detail, \"kind\": \"decision\", \"status\": \"open\", \"selftest\": True,\n               \"summary\": title, \"options\": [{\"label\": \"Accept\", \"desc\": \"Nothing to do.\", \"recommended\": True},\n                                             {\"label\": \"Ignore\", \"desc\": \"Nothing to do either.\", \"recommended\": False}]}\n        did = json.loads(_run(\"DASHBOARD_DB_CMD\", [\"create\", \"items\", \"D\", \"--json\", json.dumps(doc)]))[\"id\"]\n        ops = [{\"op\": \"add\", \"kind\": \"D\", \"title\": title, \"goal\": \"zq-G01\", \"dash\": did,\n                \"opts\": [{\"l\": \"Accept\", \"rec\": True}, {\"l\": \"Ignore\", \"rec\": False}]}]\n        print(f\"ilio stand-in: linked {did}\", file=sys.stderr)\n    else:\n        did = None\n        ops = [{\"op\": \"update\", \"id\": re.search(r\"^close: (\\S+)\", text, re.M).group(1), \"status\": \"done\", \"outcome\": \"selftest\"}]\n    _run(\"DATG_CMD\", [\"--project\", project, \"batch\"], json.dumps(ops))\n    if did:\n        il = json.loads(_run(\"DATG_CMD\", [\"--project\", project, \"show\"]))\n        ilid = next(i[\"id\"] for i in il[\"items\"] if i.get(\"dash\") == did)\n        _run(\"DASHBOARD_DB_CMD\", [\"update\", \"items\", did, \"--json\", json.dumps({\"il\": ilid})])\n",
+    "scripts/ledger_spec_check.py": "import sys\nsys.stdout.write('L-1 ok\\nL-2 ok\\n')\nsys.stderr.write('')\nsys.exit(0)\n"
+  },
+  "reads": [
+    "case.json",
+    "inbox/pm-messages.jsonl",
+    "local/cache/tasks.sql",
+    "scripts/ilio.py",
+    "scripts/ledger_spec_check.py"
+  ],
+  "stdout": "sync: second run is not a no-op: il_dashboard_sync (dry-run): would_create=2 would_close=0 errors=0\ninbox: 2 unread MCP message(s) over 30 min (oldest 1e569fee77fc); IL D/A without a dashboard twin: zq-D01, zq-D02\n",
+  "stderr": "",
+  "exit": 1,
+  "writes": {},
+  "fakes": {
+    "stubs": {
+      "ps": [
+        {
+          "argv": [
+            "-axo",
+            "command"
+          ],
+          "stdout": "COMMAND\n/usr/bin/python3 /opt/example/scripts/fleet-poll.py --interval 60\n",
+          "stderr": "",
+          "exit": 0
+        }
+      ]
+    },
+    "calls": []
+  },
+  "clock": 1795784400
+}

@@ -4,18 +4,21 @@
 //! with `input-state.py '=<session>:'` and read its one-line answer (#9822).
 //! What: [`input_state`] captures each target with the script's argv
 //! (`capture-pane -t <target> -p -e`), classifies it with
-//! [`crate::classify_input`], and prints the script's line:
+//! [`crate::classify_turn`] (#12433: a running turn reads `busy`, as the
+//! Architect checkout's script prints), and prints the script's line:
 //! `<target> <state> | <text, first 100 characters>`, `<target> no-prompt |`,
 //! or `<target> missing |` when the capture fails. The script exits 0 after a
 //! failed capture; the verb prints the same line and then fails.
 //! [`InputTarget`] accepts only an exact target: a `%N` pane id or an
 //! `=`-prefixed session target.
 //! Test: `input_state_cli_matches_python` (tests/verbs_parity.rs),
+//! `input_state_turn_matches_checkout_golden`, `a_running_turn_reads_busy_never_empty`
+//! (tests/input_state_turn_parity.rs),
 //! `input_target_accepts_only_exact_targets`,
 //! `a_failed_capture_prints_missing_and_fails`.
 
 use super::{Output, VerbError};
-use crate::input::{InputState, classify_input};
+use crate::input::{InputState, classify_turn};
 use crate::tmux::{PaneId, Tmux};
 
 /// The characters of input text the script prints (`text[:100]`).
@@ -62,7 +65,7 @@ pub fn input_state<T: Tmux + ?Sized>(tmux: &T, targets: &[InputTarget]) -> Outpu
                 stdout.push_str(&format!("{t} missing |\n"));
                 failed.push(format!("{t}: {e}"));
             }
-            Ok(capture) => match classify_input(&capture) {
+            Ok(capture) => match classify_turn(&capture) {
                 (InputState::NoPrompt, _) => stdout.push_str(&format!("{t} no-prompt |\n")),
                 (state, text) => {
                     let shown: String = text.chars().take(TEXT_MAX).collect();

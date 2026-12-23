@@ -278,3 +278,82 @@ fn finish_records_under_the_data_dir_10607() {
     let members: Vec<&String> = loaded.members.keys().collect();
     assert_eq!(members, ["other", "tool"]);
 }
+
+/// Audits one recorded trusty-analyze whose running version `running` reads.
+fn audit_analyze(running: &dyn Fn(&str) -> RunningVersion) -> DeploymentAudit {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin = dir.path().join("trusty-analyze");
+    std::fs::write(&bin, b"build one").expect("write binary");
+    let path = dir.path().join(RECORD_FILE);
+    let placed = [Placement::new("trusty-analyze", &bin, "1.0.0")];
+    finish_at(Ok(path), &placed, true, &Answers, running).expect("audited")
+}
+
+/// The trusty-analyze start failure the #12875 Linux run logged.
+fn analyze_start_failed() -> ProbeOutcome {
+    ProbeOutcome::ProbeFailed {
+        detail: "trusty-analyze instance trusty-analyze exited before binding".to_owned(),
+    }
+}
+
+/// Why: #12875 AC2 — on Linux, with trusty-search down, the audit's probe
+/// started trusty-analyze, the start failed, and the install exited 2.
+/// What: with trusty-search refused, trusty-analyze's probe never runs; the
+/// audit names it as not checked, with trusty-search as the reason, and does
+/// not block the install.
+/// Test: This is the test.
+#[test]
+fn analyze_is_not_checked_while_search_is_down_12875() {
+    let probed = std::cell::Cell::new(0u32);
+    let search_down = |_: &str| ProbeOutcome::Refused;
+    let probe = |_: &StableMember| {
+        probed.set(probed.get() + 1);
+        analyze_start_failed()
+    };
+    let running = |name: &str| probe_running_with(name, &search_down, &probe);
+
+    let result = audit_analyze(&running);
+
+    assert_eq!(probed.get(), 0, "trusty-analyze must not be started");
+    let kinds: Vec<DriftKind> = result.findings.iter().map(|f| f.kind).collect();
+    assert_eq!(kinds, [DriftKind::RunningSkipped], "{result:?}");
+    assert_eq!(result.findings[0].member, "trusty-analyze");
+    assert!(
+        result.findings[0]
+            .detail
+            .contains("trusty-search is not reachable"),
+        "{result:?}"
+    );
+    assert!(!result.blocks_install(), "{result:?}");
+}
+
+/// Why: #12875 error arm (Fail-Open Check) — the skip must not hide a real
+/// trusty-analyze failure.
+/// What: with trusty-search serving, the failed trusty-analyze probe still runs,
+/// is named in the audit with its detail, and blocks the install.
+/// Test: This is the test.
+#[test]
+fn analyze_failing_while_search_is_up_still_blocks_12875() {
+    let probed = std::cell::Cell::new(0u32);
+    let search_up = |_: &str| ProbeOutcome::Serving {
+        status: "ok".to_owned(),
+        version: Some("1.0.0".to_owned()),
+    };
+    let probe = |_: &StableMember| {
+        probed.set(probed.get() + 1);
+        analyze_start_failed()
+    };
+    let running = |name: &str| probe_running_with(name, &search_up, &probe);
+
+    let result = audit_analyze(&running);
+
+    assert_eq!(probed.get(), 1, "trusty-analyze must be probed");
+    let kinds: Vec<DriftKind> = result.findings.iter().map(|f| f.kind).collect();
+    assert_eq!(kinds, [DriftKind::RunningUnprobed], "{result:?}");
+    assert_eq!(result.findings[0].member, "trusty-analyze");
+    assert!(
+        result.findings[0].detail.contains("exited before binding"),
+        "{result:?}"
+    );
+    assert!(result.blocks_install(), "{result:?}");
+}

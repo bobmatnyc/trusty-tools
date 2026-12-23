@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 
-import {cdpSteps, codeFixture, connectGrant, plain, seedRow, settle} from "./fixture.mjs";
+import {READ, cdpSteps, codeFixture, connectGrant, plain, seedRow, settle} from "./fixture.mjs";
 
 const email = "qa@example.org";
 const M = {css_width:800, css_height:600, device_pixel_ratio:2, scroll_x:0, scroll_y:40};
@@ -112,14 +112,16 @@ test("coordinate input refuses a changed viewport or an outside point and types 
   withView(f);
   const metrics = {...M, zoom:1};
   const ok = await f.command("page_click_at", {grant, tab:7, document:"doc-7", x:100.25, y:50.25, metrics, dialog:"dismiss"});
-  assert.deepEqual(ok.result, {document:"doc-7"});
+  // #12446: a click names the path that ran.
+  assert.deepEqual(ok.result, {document:"doc-7", path:"trusted"});
   assert.deepEqual(cdpSteps(f), ["attach", "Page.enable", "Input.dispatchMouseEvent:mouseMoved",
     "Input.dispatchMouseEvent:mousePressed", "Input.dispatchMouseEvent:mouseReleased", "Runtime.evaluate", "detach"]);
   assert.equal(f.cdp[2].params.x, 100.25);
   f.cdp.length = 0;
   const moved = await f.command("page_click_at", {grant, tab:7, document:"doc-7", x:1, y:1,
     metrics:{...metrics, scroll_y:41}, dialog:"dismiss"});
-  assert.deepEqual(moved, {id:moved.id, ok:false, error:"StaleCapture", tab:7});
+  // #12438: a refused click names the step it reached.
+  assert.deepEqual(moved, {id:moved.id, ok:false, error:"StaleCapture", tab:7, stage:"target"});
   assert.ok(!f.cdp.some(c => c.method === "Input.dispatchMouseEvent"));
   const out = await f.command("page_click_at", {grant, tab:7, document:"doc-7", x:800, y:1, metrics, dialog:"dismiss"});
   assert.equal(out.error, "OutOfViewport");
@@ -129,6 +131,40 @@ test("coordinate input refuses a changed viewport or an outside point and types 
   assert.deepEqual(plain(f.cdp.find(c => c.method === "Input.insertText").params), {text:"hi"});
   const bad = await f.command("page_click_at", {grant, tab:7, document:"doc-7", x:5, y:5, metrics:{}, dialog:"dismiss"});
   assert.equal(bad.error, "InvalidRequest");
+});
+
+// #12660: a hidden tab acks CDP input only at a frame; real Chromium in tests/extension/test_background_click.mjs.
+test("a click in a hidden tab turns focus emulation on first and off on a shared attachment", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  withView(f);
+  f.tabs.get(7).visibility = "hidden";
+  const metrics = {...M, zoom:1}, click = () => f.command("page_click_at", {grant, tab:7, document:"doc-7", x:5, y:5,
+    metrics, dialog:"dismiss"});
+  const own = await click();
+  assert.equal(own.ok, true, JSON.stringify(own));
+  // Our own attachment: the detach drops the override, so nothing turns it off.
+  assert.deepEqual(cdpSteps(f), ["attach", "Page.enable", "Emulation.setFocusEmulationEnabled",
+    "Input.dispatchMouseEvent:mouseMoved", "Input.dispatchMouseEvent:mousePressed",
+    "Input.dispatchMouseEvent:mouseReleased", "Runtime.evaluate", "detach"]);
+  assert.deepEqual({...f.cdp[2].params}, {enabled:true});
+  const held = await f.command("page_emulate", {grant, tab:7, javascript:true, color_scheme:"dark", width:0, height:0});
+  assert.equal(held.ok, true, JSON.stringify(held));
+  f.cdp.length = 0;
+  const shared = await click();
+  assert.equal(shared.ok, true, JSON.stringify(shared));
+  // The emulation attachment stays, so the click turns focus emulation off again and does not detach.
+  const focus = f.cdp.filter(c => c.method === "Emulation.setFocusEmulationEnabled").map(c => c.params.enabled);
+  assert.deepEqual(focus, [true, false]);
+  assert.equal(f.cdp.at(-1).method, "Emulation.setFocusEmulationEnabled");
+  assert.ok(!f.cdp.some(c => c.method === "detach"));
+  // A visible tab is clicked as before, with no focus emulation.
+  f.tabs.get(7).visibility = "visible";
+  f.cdp.length = 0;
+  await click();
+  assert.ok(!f.cdp.some(c => c.method === "Emulation.setFocusEmulationEnabled"));
+  // The tab is never activated and its window never focused.
+  assert.deepEqual([f.switches, f.focused], [[], []]);
 });
 
 test("an opened tab is a background tab and a closed tab is gone", async () => {
@@ -145,6 +181,35 @@ test("an opened tab is a background tab and a closed tab is gone", async () => {
   const closed = await f.command("page_close_tab", {grant, tab:12});
   assert.deepEqual(closed.result, {closed:true});
   assert.deepEqual(removed, [12]);
+});
+
+// #12619: an agent opens loopback http pages on any port, localhost as well as 127.0.0.1, and no other http.
+test("a tab opens on loopback http on any port and on no other http host", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const {created} = tabSeams(f);
+  for (const url of ["http://localhost:47617/app", "http://localhost/", "http://127.0.0.1:7890/"]) {
+    const r = await f.command("page_open_tab", {grant, url});
+    assert.equal(r.ok, true, url + " " + JSON.stringify(r));
+  }
+  // Built at runtime: the public-leaks EMAIL pattern matches literal userinfo URLs.
+  const USERINFO_AT = "@";
+  for (const url of ["http://localhost.evil.test/", "http://evil.localhost/", `http://localhost${USERINFO_AT}evil.test/`,
+    `http://u:p${USERINFO_AT}localhost/`, "http://example.test/"]) {
+    assert.equal((await f.command("page_open_tab", {grant, url})).error, "InvalidUrl", url);
+  }
+  assert.deepEqual(created.map(c => c.url), ["http://localhost:47617/app", "http://localhost/", "http://127.0.0.1:7890/"]);
+});
+
+// #12639: an installed extension whose manifest predates a host never reaches that host; the refusal tells
+// the owner to reload the extension, then click Connect, and never asks for a per-site grant.
+test("a tab without access is refused with the reload and Connect remedy", async () => {
+  const f = await codeFixture({tabs:{7:{origin:"http://127.0.0.1:8080", title:"Local", active:true}}});
+  const {grant} = await connectGrant(f);
+  const r = await f.command("page_read", {grant, tab:7, document:"doc-7", ...READ});
+  assert.equal(r.error, "PermissionNeeded", JSON.stringify(r));
+  assert.equal(r.next, "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup");
+  assert.doesNotMatch(r.next, /allow/i);
 });
 
 test("a close for a tab the worker cannot find answers TabNotFound and removes nothing", async () => {
@@ -180,27 +245,28 @@ test("a tab that fails after it is created is closed and answers OutcomeUnknown"
   assert.deepEqual(removed, [12]);
 });
 
-// #12246: the click's focus is classified before Input.insertText; no grant, no text.
-test("page_type_at into a secret field needs a typing grant", async () => {
+// #12246: the click's focus is checked before Input.insertText; a refusal sends no text. #12437: the check
+//   gets the click point only, and a refusal names no origin.
+test("page_type_at sends only the click point to the focus check and relays its refusal", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
   withView(f);
   const at = {grant, tab:7, document:"doc-7", x:5, y:5, metrics:{...M, zoom:1}, dialog:"dismiss", text:"typed-secret"};
   const t = f.tabs.get(7);
-  t.byFunc = {pageFocus:{error:"NotTypable", origin:"https://a.test"}};
+  t.byFunc = {pageFocus:{error:"NotTypable"}};
   const refused = await f.command("page_type_at", at);
-  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test"});
+  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, stage:"dispatch"});
   assert.ok(!f.cdp.some(c => c.method === "Input.insertText"));
   assert.equal(f.cdp.at(-1).method, "detach");
   t.byFunc = {pageFocus:{ok:false}};
   const unresolved = await f.command("page_type_at", at);
-  assert.deepEqual(unresolved, {id:unresolved.id, ok:false, error:"NotTypable", tab:7, origin:null});
+  assert.deepEqual(unresolved, {id:unresolved.id, ok:false, error:"NotTypable", tab:7, stage:"dispatch"});
   assert.ok(!f.cdp.some(c => c.method === "Input.insertText"));
   t.byFunc = {pageFocus:{ok:true}};
-  const typed = await f.command("page_type_at", {...at, secret_origins:["https://a.test"]});
+  const typed = await f.command("page_type_at", at);
   assert.deepEqual(typed.result, {document:"doc-7"});
   assert.deepEqual(plain(f.ran.filter(r => r.func === "pageFocus").map(r => r.args)),
-    [[[], {x:5, y:5}], [[], {x:5, y:5}], [["https://a.test"], {x:5, y:5}]]);
+    [[{x:5, y:5}], [{x:5, y:5}], [{x:5, y:5}]]);
   assert.deepEqual(plain(f.cdp.find(c => c.method === "Input.insertText").params), {text:"typed-secret"});
 });
 
@@ -212,13 +278,14 @@ const typeAt = async () => {
   const at = {grant, tab:7, document:"doc-7", x:150, y:80, metrics:{...M, zoom:1}, dialog:"dismiss", text:"typed-secret"};
   return {f, at, t:f.tabs.get(7), typed:() => f.cdp.some(c => c.method === "Input.insertText")};
 };
-const nullOrigin = r => ({id:r.id, ok:false, error:"NotTypable", tab:7, origin:null});
+// #12438: the focus check runs after the click, so the refusal names stage `dispatch`.
+const notTypable = r => ({id:r.id, ok:false, error:"NotTypable", tab:7, stage:"dispatch"});
 
 test("page_type_at refuses when the focus check injection fails", async () => {
   const {f, at, t, typed} = await typeAt();
   t.byFunc = {pageFocus:() => { throw new Error("Frame was removed"); }};
   const r = await f.command("page_type_at", at);
-  assert.deepEqual(r, nullOrigin(r));
+  assert.deepEqual(r, notTypable(r));
   assert.ok(!typed());
 });
 
@@ -227,7 +294,7 @@ test("page_type_at refuses when the focus check answers for another document", a
   t.byFunc = {pageFocus:{ok:true}};
   t.docOf = {pageFocus:"doc-7-other"};
   const r = await f.command("page_type_at", at);
-  assert.deepEqual(r, nullOrigin(r));
+  assert.deepEqual(r, notTypable(r));
   assert.ok(!typed());
 });
 
@@ -255,16 +322,13 @@ test("page_type_at refuses when the focus does not hold the click point", async 
   t.byFunc = {pageFocus:realFocus(page)};
   // The click landed on the child's password field; the top document's focus still names the earlier field.
   page.top.activeElement = page.user;
-  const lag = await f.command("page_type_at", {...at, secret_origins:["https://a.test"]});
-  assert.deepEqual(lag, nullOrigin(lag));
+  const lag = await f.command("page_type_at", at);
+  assert.deepEqual(lag, notTypable(lag));
   assert.ok(!typed());
-  // Once the focus holds the point, the field is classified as before.
+  // #12437: once the focus holds the point, the password field types with no grant.
   page.top.activeElement = page.frame;
   page.child.activeElement = page.pw;
-  const refused = await f.command("page_type_at", at);
-  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test"});
-  assert.ok(!typed());
-  const ok = await f.command("page_type_at", {...at, secret_origins:["https://a.test"]});
+  const ok = await f.command("page_type_at", at);
   assert.deepEqual(ok.result, {document:"doc-7"});
   assert.ok(typed());
 });
@@ -318,7 +382,7 @@ test("page_type_at refuses when a wrapper forwards focus by script", async () =>
     const wrapper = el("div", body), field = el("input", wrapper, {type:"text"});
     return {hit:wrapper, focus:field};
   });
-  assert.deepEqual(r, nullOrigin(r));
+  assert.deepEqual(r, notTypable(r));
   assert.ok(!typed);
 });
 
@@ -333,23 +397,128 @@ test("the focus check is the last step before Input.insertText", async () => {
     ["pageProbe", "pageFocus", "Input.insertText"]);
 });
 
-test("typing ops pass the granted origins to the page and relay NotTypable", async () => {
+// #12437: typing ops carry no granted origins; `secret_origins` is an unknown key on every op.
+test("typing ops pass no granted origins to the page and relay NotTypable", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
   const base = {grant, tab:7, document:"doc-7", ref:"1.0"};
-  const ok = await f.command("page_type", {...base, text:"x", secret_origins:["https://a.test"]});
+  const ok = await f.command("page_type", {...base, text:"x"});
   assert.equal(ok.ok, true, JSON.stringify(ok));
   await f.command("page_press", {...base, key:"x", modifiers:[]});
-  assert.deepEqual(plain(f.ran.filter(r => r.func === "pageKeys").map(r => r.args[3])), [["https://a.test"], []]);
-  f.tabs.get(7).byFunc = {pageKeys:{error:"NotTypable", origin:"https://a.test"}};
+  assert.deepEqual(plain(f.ran.filter(r => r.func === "pageKeys").map(r => r.args.length)), [3, 3]);
+  f.tabs.get(7).byFunc = {pageKeys:{error:"NotTypable"}};
   const refused = await f.command("page_type", {...base, text:"typed-secret"});
-  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test"});
+  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7});
   assert.ok(!JSON.stringify(refused).includes("typed-secret"));
-  // Only the broker sends secret_origins, only on typing ops, and only well-formed.
-  for (const bad of [[], ["ftp://a.test"], ["https://a.test/x"], "https://a.test"]) {
-    const r = await f.command("page_type", {...base, text:"x", secret_origins:bad});
-    assert.equal(r.error, "InvalidRequest", JSON.stringify(bad));
+  const valid = {page_type:{...base, text:"x"}, page_press:{...base, key:"x", modifiers:[]}, page_click:base};
+  for (const [op, req] of Object.entries(valid)) {
+    const r = await f.command(op, {...req, secret_origins:["https://a.test"]});
+    assert.equal(r.error, "InvalidRequest", op);
   }
-  const click = await f.command("page_click", {...base, secret_origins:["https://a.test"]});
-  assert.equal(click.error, "InvalidRequest");
+});
+
+// #12440: a hidden tab draws no frames, so a streamed page's Suspense swap waits; one capture draws a frame.
+const readHidden = async (visibility = "hidden") => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  f.tabs.get(7).visibility = visibility;
+  const order = [], exec = f.chrome.scripting.executeScript, cmd = f.chrome.debugger.sendCommand;
+  f.chrome.scripting.executeScript = async o => { order.push(o.func.name); return exec(o); };
+  f.chrome.debugger.sendCommand = async (d, method, params) => { order.push(method); return cmd(d, method, params); };
+  return {f, order, req:{grant, tab:7, document:"doc-7", ...READ, include_text:true}};
+};
+
+test("a read of a hidden tab forces one frame before it reads", async () => {
+  const {f, order, req} = await readHidden();
+  const r = await f.command("page_read", req);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.text, "private page text");
+  assert.equal("unpainted" in r.result, false);
+  assert.deepEqual(cdpSteps(f), ["attach", "Page.captureScreenshot", "detach"]);
+  assert.deepEqual({...f.cdp[1].params}, {format:"jpeg", quality:1, captureBeyondViewport:false});
+  assert.ok(order.indexOf("Page.captureScreenshot") < order.indexOf("pageInspect"), order.join());
+  // The tab is never activated and its window never focused.
+  assert.deepEqual([f.switches, f.focused], [[], []]);
+});
+
+test("a read of a visible tab never attaches the debugger", async () => {
+  for (const visibility of ["visible", null]) {
+    const {f, req} = await readHidden(visibility);
+    const r = await f.command("page_read", req);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal("unpainted" in r.result, false);
+    assert.deepEqual([...f.cdp], [], String(visibility));
+  }
+});
+
+test("a read of a hidden tab whose debugger is busy still reads and names why", async () => {
+  const {f, req} = await readHidden();
+  f.tabs.get(7).busy = true;
+  const r = await f.command("page_read", req);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.unpainted, "debugger_busy");
+  assert.equal(r.result.text, "private page text");
+  assert.equal(shots(f).length, 0);
+});
+
+test("a read whose frame capture hangs reads after the bound and detaches", async () => {
+  const {f, req} = await readHidden();
+  f.tabs.get(7).hang = "Page.captureScreenshot";
+  const pending = f.native.onMessage.fire({id:"slow", op:"page_read", email, ...req});
+  await settle();
+  assert.equal(f.ran.filter(r => r.func === "pageInspect").length, 0);
+  const [key, bound] = [...f.timers].findLast(([, t]) => t.ms === 2000);
+  f.timers.delete(key);
+  bound.fn();
+  await pending;
+  await settle();
+  const r = plain(f.sent.findLast(m => m.id === "slow"));
+  assert.equal(r.result.unpainted, "timed_out", JSON.stringify(r));
+  assert.equal(r.result.text, "private page text");
+  assert.equal(f.cdp.at(-1).method, "detach");
+  f.tabs.get(7).release();
+  await settle();
+  assert.deepEqual(cdpSteps(f), ["attach", "Page.captureScreenshot", "detach"]);
+});
+
+// #14053: page_replace_text's fields, its result and its refusals through the worker.
+const RANGE = {tab:7, document:"doc-7", ref:"1.0", find:"a", replace:"b", occurrence:null};
+test("page_replace_text checks its fields before the page runs", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  for (const bad of [{find:""}, {find:"x".repeat(8193)}, {replace:"a\nb"}, {replace:null}, {occurrence:0},
+    {occurrence:"1"}, {occurrence:1.5}, {ref:null}, {extra:1}]) {
+    const r = await f.command("page_replace_text", {grant, ...RANGE, ...bad});
+    assert.equal(r.error, "InvalidRequest", JSON.stringify(bad).slice(0, 60));
+  }
+  assert.ok(!f.ran.some(r => r.func === "pageReplaceText"));
+});
+
+test("page_replace_text relays a refusal with its own fields only", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const t = f.tabs.get(7);
+  const reply = async result => {
+    t.byFunc = {pageReplaceText:result};
+    const {id, email:_, ...rest} = await f.command("page_replace_text", {grant, ...RANGE, occurrence:2});
+    return plain(rest);
+  };
+  const view = {matches:2, before:"<p>a</p>", after:"<p>b</p>"};
+  assert.deepEqual(await reply({ok:true, view}), {ok:true, result:{document:"doc-7", ...view}, tab:7});
+  assert.deepEqual(plain(f.ran.find(r => r.func === "pageReplaceText").args), ["1.0", "a", "b", 2]);
+  assert.deepEqual(await reply({error:"TextNotFound", matches:1, before:"stray"}),
+    {ok:false, error:"TextNotFound", tab:7, matches:1});
+  assert.deepEqual(await reply({error:"LinkInRange", matches:2, after:"stray"}),
+    {ok:false, error:"LinkInRange", tab:7, matches:2});
+  assert.deepEqual(await reply({error:"EmbeddedContent", matches:1}),
+    {ok:false, error:"EmbeddedContent", tab:7, matches:1});
+  const damaged = await reply({error:"TextDamaged", cause:"A link was lost, split or changed", ...view, stray:1});
+  assert.match(damaged.next, /nothing was undone/);
+  delete damaged.next;
+  assert.deepEqual(damaged, {ok:false, error:"TextDamaged", tab:7, cause:"A link was lost, split or changed", ...view});
+  assert.deepEqual(await reply({error:"EditorReplaced"}),
+    {ok:false, error:"OutcomeUnknown", reason:"editor_replaced", site:"inject.text"});
+  // An injected function that answered nothing is never a success.
+  t.byFunc = {pageReplaceText:() => null};
+  assert.equal((await f.command("page_replace_text", {grant, ...RANGE})).error, "OutcomeUnknown");
 });

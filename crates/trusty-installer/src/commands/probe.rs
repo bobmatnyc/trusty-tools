@@ -75,7 +75,17 @@ pub(super) fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
     if let Ok(p) = which::which(binary) {
         return Some(p);
     }
-    let candidate = crate::download::default_install_dir()?.join(binary);
+    installed_executable(&crate::download::default_install_dir()?, binary)
+}
+
+/// [`resolve_binary_path`]'s install-directory half: `<dir>/<binary>` when it
+/// is an executable file.
+///
+/// Why (#13842): `tctl uninstall`'s final check reads the same rule over an
+/// injected install directory.
+/// Test: `uninstall_tests::final_check_names_a_dangling_symlink_or_a_directory_13842`.
+pub(crate) fn installed_executable(dir: &Path, binary: &str) -> Option<PathBuf> {
+    let candidate = dir.join(binary);
     is_executable(&candidate).then_some(candidate)
 }
 
@@ -99,6 +109,8 @@ pub mod health_str {
     pub const NOT_INSTALLED: &str = "not_installed";
     /// Daemon health is not probeable via the standard contract (e.g. mpm).
     pub const UNKNOWN: &str = "unknown";
+    /// #14016: not checked, because the check cannot run on this host.
+    pub const SKIPPED: &str = "skipped";
 }
 
 /// Map a [`MemberHealth`] to the rollup commands' coarse string.
@@ -226,7 +238,8 @@ pub fn probe_member_health(binary: &str, manage: ManageStrategy) -> ProbeOutcome
 /// Why (#5805): matches `trusty_common::update::verify_installed_binary_at_path`'s
 /// health-gate window, so the two subprocess probes `tctl` performs on a member
 /// binary give up after the same wait rather than each picking a number.
-const VERB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+// #12484: shared with the `self_check_probe` `--version` probe.
+pub(crate) const VERB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Spawn `<binary> <verb> --json` and return the parsed JSON value.
 ///
@@ -277,7 +290,8 @@ pub fn spawn_member_json(binary: &str, verb: &str) -> anyhow::Result<serde_json:
 ///
 /// Test: `tests::spawn_json_at_path_gives_up_on_a_child_that_never_exits`,
 /// `tests::spawn_json_at_path_parses_a_well_formed_envelope`.
-async fn spawn_json_at_path(
+// #12484: `self_check_probe` spawns a resolved path, so it can test fakes.
+pub(crate) async fn spawn_json_at_path(
     path: &Path,
     label: &str,
     verb: &str,

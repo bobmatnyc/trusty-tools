@@ -1,0 +1,2 @@
+Fixed
+- `cargo install trusty-console --features architect-dashboard` builds from crates.io: the Architect dashboard page is embedded from `src/assets/architect-dashboard/` inside the crate instead of from `python/trusty-architect/`, which the packaged crate does not contain. `scripts/check_architect_subproject.sh` keeps the copy byte-identical to its source, and the `trusty-architect` requirement is `0.4.9` for `live_views` (#13390).

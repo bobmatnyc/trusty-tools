@@ -22,7 +22,7 @@ exclude = ["tests/fixtures/labels/**"]
 default = ["types"]
 types = [
     "dep:hex",
-    "dep:regex",
+    "dep:trusty-common",
     "dep:serde",
     "dep:serde_json",
     "dep:sha2",
@@ -32,7 +32,9 @@ types = [
 
 [dependencies]
 hex = { workspace = true, optional = true }
-regex = { workspace = true, optional = true }
+# #12739: the credential-shape detectors now live in trusty-common (published);
+# `redact` re-exports them so this crate's behaviour is unchanged.
+trusty-common = { workspace = true, optional = true, features = ["credentials"] }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }

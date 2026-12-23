@@ -90,14 +90,19 @@ fn tmux_with(caps: &[String]) -> ScriptedTmux {
 /// The capture sequence of a full checkpointed restart.
 fn checkpointed_caps() -> Vec<String> {
     let i = || IDLE.to_owned();
-    // 3 idle, reading + echo, 3 idle after the turn, 1 pre-relaunch,
-    // box wait + reading + resume echo.
+    // 3 idle, reading + re-read + echo, 3 idle after the turn,
+    // 1 pre-relaunch, box wait + reading + re-read + resume echo. Each
+    // re-read is send_guarded's two captures (#12301).
     vec![
         i(),
         i(),
         i(),
         i(),
+        i(),
+        i(),
         echo(CHECKPOINT),
+        i(),
+        i(),
         i(),
         i(),
         i(),
@@ -196,7 +201,7 @@ fn a_checkpoint_timeout_refuses_with_exit_4() {
     // The last write predates the request: no checkpoint lands.
     ledger(tmp.path(), NOW - 600.0);
     let caps = checkpointed_caps();
-    let tmux = tmux_with(&caps[..5]);
+    let tmux = tmux_with(&caps[..7]);
     let (r, relaunches) = run_gate(tmp.path(), &tmux, REQUEST, &ok_relaunch);
     assert_eq!((r.exit, relaunches), (4, 0), "{:?}", r.lines);
     assert!(
@@ -223,7 +228,7 @@ fn a_ledger_without_an_exact_epoch_is_not_a_checkpoint() {
         tmp.path(),
         serde_json::json!({"written_at": format!("{}Z", &minute[..16])}),
     );
-    let tmux = tmux_with(&checkpointed_caps()[..5]);
+    let tmux = tmux_with(&checkpointed_caps()[..7]);
     let (r, relaunches) = run_gate(tmp.path(), &tmux, REQUEST, &ok_relaunch);
     assert_eq!((r.exit, relaunches), (4, 0), "{:?}", r.lines);
     assert!(last(&r).starts_with("NOT restarted"), "{:?}", r.lines);
@@ -261,7 +266,7 @@ fn no_checkpoint_sends_no_request() {
     ledger(tmp.path(), NOW - 600.0);
     let caps = checkpointed_caps();
     let mut no_ck: Vec<String> = caps[..3].to_vec();
-    no_ck.extend_from_slice(&caps[8..]);
+    no_ck.extend_from_slice(&caps[10..]);
     let tmux = tmux_with(&no_ck);
     let (r, _) = run_gate(tmp.path(), &tmux, Gate::default(), &ok_relaunch);
     assert_eq!(r.exit, 0, "{:?}", r.lines);
@@ -279,7 +284,7 @@ fn a_failed_relaunch_reports_not_restarted() {
     let tmp = tempfile::tempdir().expect("tmp");
     ledger(tmp.path(), NOW + 30.0);
     let caps = checkpointed_caps();
-    let tmux = tmux_with(&caps[..9]);
+    let tmux = tmux_with(&caps[..11]);
     let failed = || Err(anyhow::anyhow!("tmux new-session failed"));
     let (r, relaunches) = run_gate(tmp.path(), &tmux, REQUEST, &failed);
     assert_eq!((r.exit, relaunches), (1, 1), "{:?}", r.lines);

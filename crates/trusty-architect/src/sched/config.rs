@@ -202,7 +202,8 @@ pub struct Check {
 /// `check.artifact`; every field but `type` and `max_age_h` is loose.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Artifact {
-    /// `glob`, `jsonl_event`, `json_field` or `stamp`.
+    /// `glob`, `jsonl_event`, `json_field`, `stamp` or `ids_headroom` (#12294;
+    /// test `ids_headroom_artifact_is_a_known_type`).
     #[serde(rename = "type")]
     pub kind: String,
     /// Fresh = newer than this many hours.

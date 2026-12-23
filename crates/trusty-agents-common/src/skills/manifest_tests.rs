@@ -329,10 +329,49 @@ fn skill_manifest_save_merging_applies_this_runs_removals() {
     );
 }
 
+/// A file's inode and mtime — what a rewrite by `rename` would change.
+#[cfg(unix)]
+fn identity(path: &Path) -> (u64, std::time::SystemTime) {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path).unwrap();
+    (meta.ino(), meta.modified().unwrap())
+}
+
+/// A skill ledger of `n` entries, inserted in forward or reverse key order.
+fn skill_manifest_of(n: usize, reverse: bool) -> SkillManifest {
+    let mut keys: Vec<String> = (0..n).map(|i| format!("skill-{i:03}")).collect();
+    if reverse {
+        keys.reverse();
+    }
+    let mut manifest = SkillManifest::default();
+    for key in keys {
+        manifest.managed.insert(key, sample_entry());
+    }
+    manifest
+}
+
+/// #12443: `managed` serializes in sorted key order whatever the insertion
+/// order, so equal ledgers are equal bytes.
 #[test]
-fn skill_manifest_save_merging_writes_when_unchanged() {
-    // The uncontended path: an unraced save publishes as-is, and a first-ever
-    // save (no file on disk, snapshot = empty default) publishes too.
+fn skill_manifest_serializes_managed_in_sorted_key_order() {
+    let forward = serde_json::to_string_pretty(&skill_manifest_of(64, false)).unwrap();
+    let reverse = serde_json::to_string_pretty(&skill_manifest_of(64, true)).unwrap();
+    assert_eq!(forward, reverse, "equal ledgers serialized differently");
+
+    let positions: Vec<usize> = (0..64)
+        .map(|i| forward.find(&format!("\"skill-{i:03}\"")).unwrap())
+        .collect();
+    assert!(
+        positions.windows(2).all(|w| w[0] < w[1]),
+        "keys are not in sorted order"
+    );
+}
+
+/// The uncontended path: an unraced save publishes as-is, and a first-ever save
+/// (no file on disk, snapshot = empty default) publishes too. #12443: a save
+/// whose ledger is unchanged reports `Written` and leaves the file untouched.
+#[test]
+fn skill_manifest_save_merging_writes_only_changed_bytes() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path();
 
@@ -355,6 +394,20 @@ fn skill_manifest_save_merging_writes_when_unchanged() {
     let on_disk = SkillManifest::load(dir).unwrap();
     assert!(on_disk.is_managed("tm-doctor"));
     assert!(on_disk.is_managed("tm-workflow"));
+
+    let path = dir.join(SKILL_MANIFEST_FILE);
+    let bytes = std::fs::read(&path).unwrap();
+    #[cfg(unix)]
+    let before = identity(&path);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let unchanged = on_disk.clone();
+    assert_eq!(
+        unchanged.save_merging(dir, &on_disk).unwrap(),
+        SkillManifestSave::Written
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), bytes, "bytes changed");
+    #[cfg(unix)]
+    assert_eq!(identity(&path), before, "unchanged ledger was rewritten");
 }
 
 #[test]

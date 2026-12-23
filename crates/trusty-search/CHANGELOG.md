@@ -6,6 +6,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.2] — 2026-12-07
+
+### Breaking
+
+- trusty-search 1.2.0 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-search-1.2.0.txt` (Refs #8699).
+
+### Fixed
+
+- BM25 corpus truncation is no longer silent after the first index (#12809). Every warm boot, chunk-snapshot restore and rehydrate that drops chunks over `TRUSTY_BM25_CORPUS_CAP` now logs one warning per load naming the index, the cap, the total and dropped counts, and the variable to raise. The `search.query.all` fan-out reports `bm25_truncated`, `bm25_docs_dropped` and `bm25_truncated_index_ids`, as the per-index `meta` block already did. The baseline relevance test fails on a truncated corpus.
+- A cold-parked index whose restore takes longer than the 10 s lazy-load deadline no longer latches `index_restore_failed` until a restart. The query answers the retryable `index_loading`; the restore keeps running and registers the index, and the next query is served. A second query during that restore waits for it and starts no competing restore on the same corpus. A registration clears any failed mark on the id, so a later residency park no longer brings the failure back. During warm boot, a query for an index whose restore is running answers `index_loading` instead of `unknown index` (#12810).
+- A corpus left unclosed by a stop is no longer refused for as long as its repair runs. An open that has to run redb's repair after an unclean shutdown now waits for the repair instead of failing at `TRUSTY_CORPUS_OPEN_TIMEOUT_SECS`, so the index comes back when the open returns, with no daemon restart. Other opens of that corpus are refused while it runs, as before (#3659), and an open already queued behind the repair is released at its own timeout instead of waiting for the repair. A query against a cold index whose corpus open is still running answers `index_loading` without starting a restore, and the refusal logs once per index per minute instead of on every query. A timeout that fires as the open ends can no longer leave the path refused with nothing left to clear it (#12819).
+- The background re-open of quarantined indexes runs each index's attempt as its own task and waits at most 2 s for them, so a corpus repair on one index no longer delays the re-open of any other index or the next sweep. An index whose attempt is still running is skipped until it ends (#12819).
+- Two concurrent requests to a cold-parked index both succeed again. The second request waits for the first one's load and uses the same index; it no longer answers `index_loading` while the first load runs. A restore past its deadline still answers `index_loading`, and an index in neither store whose warm-boot restore is running still answers `index_loading` instead of `unknown index` (#12827).
+
+### Changed
+
+- The Large memory tier (32–63 GB RAM) now defaults the BM25 keyword corpus cap to 400,000 chunks, up from 200,000 (#12844). An index of up to 400,000 chunks now keeps every chunk in the lexical lane instead of truncating at 200,000. Only Large-tier hosts change; the Degraded, Medium and XLarge defaults are unchanged, and `TRUSTY_BM25_CORPUS_CAP` still overrides the tier default.
+- Memory cost: the 2026-12-05 measurement read 6.56 GB after load against 4.53 GB on a 352,284-chunk index. A second data point, `docs/trusty-search/research/bm25-memory-2026-05-28.md`, puts BM25 `doc_terms` at about 1.5–2.3 KB per chunk (35–55 MB for 23,513 chunks). A host that cannot afford the extra memory sets `TRUSTY_BM25_CORPUS_CAP=200000`.
+
 ## [1.2.0] — 2026-11-30
 
 ### Added
@@ -31,6 +51,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The file watcher now indexes a new file only while the index stays inside the same `IndexBudget` the reindex walk uses (`TRUSTY_MAX_INDEX_FILES`, `TRUSTY_MAX_INDEX_BYTES`), so a bulk drop into a watched root no longer grows the index past it. The dropped-event rescan follows the same rule. An edit to a file the index already holds is always indexed. Each burst of refusals logs one WARN naming the index, the limits and the skipped count, and `GET /indexes/:id/status` reports `watcher.budget_skipped_total` and `watcher.budget_skip_reason` (`over_budget` or `budget_check_failed`). If the index's file set cannot be read, a new file is refused (Refs #12159).
 - `trusty-search index <path> -i <id>` now registers and indexes under `<id>` instead of silently using the path basename. A typed `-i` that differs from `--name` is refused with an error naming both; an env-only `TRUSTY_INDEX` does not rename the registration. In a repo with a `trusty-search.yaml` manifest, `-i <id>` also selects that one declared index, as `--name` does (#12161).
 - Stabilised the dead-entries budget test in the `trusty-search` start command tests (closes [#12170](https://github.com/bobmatnyc/trusty-tools/issues/12170))
+- On macOS, `trusty-search stop` now stops only the daemon listening on the socket this environment resolves (`TRUSTY_DATA_DIR` aware), found by the kernel's peer pid, instead of every process named `trusty-search`. With nothing bound to the socket, `stop` signals nothing, exits non-zero and names the socket. It also exits non-zero, naming the pid and the socket, when a signal cannot be sent or the daemon is still alive after SIGKILL (#12227).
+- The usearch re-link sweep now converges on an f16 index holding near-duplicate vectors. A key missing from its own top-10 self-search counts as a duplicate tie when every hit's stored vector is within one f16 step of its own (the step of the larger vector's largest component, about 1e-4 at embedding scale), not only on an exact match, so a group of more than 10 near-identical copies no longer re-inserts on every pass and warns "still stranded". Copies two or more steps away, and f32 or i8 indexes, still need an exact match, so a real strand is still re-linked (Refs #12235).
+- The watcher's dropped-event rescan no longer leaves a file's old chunks beside its new ones. The batch writer it uses now removes each file's chunks from an earlier chunking before it commits, so a long function committed whole and later split at the embedder window keeps only its windows, and a line-shift edit leaves no old-span chunk. A file that now parses to no chunks loses its old ones. The rescan forgets each re-admitted file's content hash before the write, so a failed commit cannot leave a hash over removed chunks, and it records the chunk ids the batch committed. Rows already written by earlier builds stay until the file is next re-indexed (Refs #12315).
+- An index whose warm-boot volume probe stalled is now parked in the cold store instead of dropped, so it loads on the first request after its volume answers, with no daemon restart. A request while the volume still stalls answers a retryable `503 index_loading`; the lazy load re-probes the root on one bounded probe thread per root and never marks the entry failed for the stall. A root that answers but cannot be restored (a TCC denial) fails once and is reported under `indexes_failed` (#12365).
+- A tracked `roots.toml` root that the warm-boot discovery scan skipped because its volume probe stalled is now held and rescanned by the warm-boot retry ticker (`TRUSTY_WARMBOOT_RETRY_SECS`, default 60 s) once its volume answers; its colocated indexes are then parked cold and load on first request (#12365).
+- `/health` `warmboot_summary.indexes_skipped_tcc` is now the live count of probe-skipped indexes and roots still held back, and `warm_boot_degraded` clears once none remain and nothing else is degraded (#12365).
+- `trusty-search upgrade` no longer reports "already up to date" when the crates.io lookup fails; it exits non-zero with "could not check crates.io" (#12480).
+- After the python embedder's supervisor gives up and the daemon falls back to ort, the daemon now retries python on a bounded backoff (2, 5, 10, then every 30 minutes) while ort serves, and switches back when python answers. A re-arm that fails permanently is retried too, and a python that served at least 30 minutes before dying restarts the backoff at 2 minutes. Before, the fallback lasted until a restart. `/health`'s `python_bootstrap` object gains `active` and `intended`, shows the last error and `next_retry_at` during the re-arm, and `trusty-search health` prints an `Embedder:` line and an `embedder` key in `--json` (#12582).
+- `/health` `disk_bytes` no longer walks the daemon's data directory. The 60 s ticker now sums the store directories of each `indexes.toml` row, in both layouts (`<data_dir>/indexes/<id>/` and a colocated `<root>/.trusty-search/`), the same figure `GET /indexes/:id/status` reports. The data-dir walk also visited directories no registry row names, such as leaked `indexes/.tmp*` stores and the python embedder venv; on a large data dir it ran past its 30 s budget on every pass, logged `directory walk exceeded its 30s budget`, and stored a truncated total. A pass that cannot read `indexes.toml` keeps the previous figure and logs a warning (#12652).
 
 ### Changed
 
@@ -41,6 +70,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The "vectors still stranded after N re-link passes" warning now carries
   `left=` (the count still stranded) and `passes=` (the stranded count of
   each sweep) beside `path=` (Refs #11891).
+- Test builds only: the 1.5 s delete quiesce timeout is now crate-visible, so the keep-data delete/re-open race tests drive a paused clock by its real value. Release builds are unchanged (#10938).
 
 ## [1.1.3] — 2026-11-28
 

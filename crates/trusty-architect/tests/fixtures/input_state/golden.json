@@ -1,0 +1,267 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+  "scripts_tree": "0d88d5becd12cf8dccff96a2c2277101c0967fa9",
+  "scripts": {
+   "input-state.py": "70bcdb10d362284ffbf8db9ceb38eb0c82ec0dd7",
+   "testdata/input_busy_empty.raw": "8e0adae62f1b18a9932154b546670cf93cbd6713",
+   "testdata/input_idle_empty.raw": "1a7165775d5b257db0b3a9df4e10cb21f59fbf67",
+   "testdata/input_idle_suggestion.raw": "24c126245b423ba68cf0785c1fc8ede9566526c4",
+   "testdata/input_waiting_agents_empty.raw": "afc568796ab1579598e99ff24ba4a46e19e87d14"
+  }
+ },
+ "checkout": {
+  "head": "d422a5039a91099afa392d52459f18ef74bdc850",
+  "same_blobs": true
+ },
+ "cases": [
+  {
+   "name": "busy_empty",
+   "capture": "\u001b[38;5;174m✢\u001b[39m \u001b[38;5;174mImagining… \u001b[38;5;246m(6s · ↓\u001b[39m \u001b[38;5;246m436 tokens)\u001b[39m\n\u001b[38;5;246m  ⎿  Tip: tm launch — start a configured claude session for this project\u001b[39m\n\n\u001b[38;5;244m───────────────────────────────────────────────────────── tm-fixture ─\n\u001b[38;5;246m❯ \u001b[39m\n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ● | owner/project ⎇ tm-fixture | @acct\n  \u001b[38;5;211m⏵⏵ bypass permissions on\u001b[38;5;246m (shift+tab to cycle) · /tasks to see subagents · ←…\u001b[39m\n                                        \u001b[38;5;114m✔ Update installed · Restart to update\u001b[39m\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "busy",
+    ""
+   ],
+   "cli": "=tm-fixture: busy | \n"
+  },
+  {
+   "name": "busy_suggestion",
+   "capture": "\u001b[38;5;174m✢\u001b[39m \u001b[38;5;174mImagining… \u001b[38;5;246m(6s · ↓\u001b[39m \u001b[38;5;246m436 tokens)\u001b[39m\n\u001b[38;5;246m  ⎿  Tip: tm launch — start a configured claude session for this project\u001b[39m\n\n\u001b[38;5;244m───────────────────────────────────────────────────────── tm-fixture ─\n\u001b[38;5;246m❯ \u001b[2mrun the gate\u001b[22m\n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ● | owner/project ⎇ tm-fixture | @acct\n  \u001b[38;5;211m⏵⏵ bypass permissions on\u001b[38;5;246m (shift+tab to cycle) · /tasks to see subagents · ←…\u001b[39m\n                                        \u001b[38;5;114m✔ Update installed · Restart to update\u001b[39m\n",
+   "classify": [
+    "suggestion",
+    "run the gate"
+   ],
+   "classify_turn": [
+    "busy",
+    "run the gate"
+   ],
+   "cli": "=tm-fixture: busy | run the gate\n"
+  },
+  {
+   "name": "busy_typed",
+   "capture": "\u001b[38;5;174m✢\u001b[39m \u001b[38;5;174mImagining… \u001b[38;5;246m(6s · ↓\u001b[39m \u001b[38;5;246m436 tokens)\u001b[39m\n\u001b[38;5;246m  ⎿  Tip: tm launch — start a configured claude session for this project\u001b[39m\n\n\u001b[38;5;244m───────────────────────────────────────────────────────── tm-fixture ─\n\u001b[38;5;246m❯ my half-written draft\n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ● | owner/project ⎇ tm-fixture | @acct\n  \u001b[38;5;211m⏵⏵ bypass permissions on\u001b[38;5;246m (shift+tab to cycle) · /tasks to see subagents · ←…\u001b[39m\n                                        \u001b[38;5;114m✔ Update installed · Restart to update\u001b[39m\n",
+   "classify": [
+    "typed",
+    "my half-written draft"
+   ],
+   "classify_turn": [
+    "typed",
+    "my half-written draft"
+   ],
+   "cli": "=tm-fixture: typed | my half-written draft\n"
+  },
+  {
+   "name": "busy_poll_line",
+   "capture": "\u001b[38;5;174m✢\u001b[39m \u001b[38;5;174mImagining… \u001b[38;5;246m(6s · ↓\u001b[39m \u001b[38;5;246m436 tokens)\u001b[39m\n\u001b[38;5;246m  ⎿  Tip: tm launch — start a configured claude session for this project\u001b[39m\n\n\u001b[38;5;244m───────────────────────────────────────────────────────── tm-fixture ─\n\u001b[38;5;246m❯ [poll12:00Z] 3 new alerts -> /tmp/alerts.jsonl\n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ● | owner/project ⎇ tm-fixture | @acct\n  \u001b[38;5;211m⏵⏵ bypass permissions on\u001b[38;5;246m (shift+tab to cycle) · /tasks to see subagents · ←…\u001b[39m\n                                        \u001b[38;5;114m✔ Update installed · Restart to update\u001b[39m\n",
+   "classify": [
+    "poll",
+    "[poll12:00Z] 3 new alerts -> /tmp/alerts.jsonl"
+   ],
+   "classify_turn": [
+    "poll",
+    "[poll12:00Z] 3 new alerts -> /tmp/alerts.jsonl"
+   ],
+   "cli": "=tm-fixture: poll | [poll12:00Z] 3 new alerts -> /tmp/alerts.jsonl\n"
+  },
+  {
+   "name": "idle_empty",
+   "capture": "\u001b[38;5;246m✻\u001b[39m \u001b[38;5;246mBrewed\u001b[39m \u001b[38;5;246mfor\u001b[39m \u001b[38;5;246m1m\u001b[39m \u001b[38;5;246m6s\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246mdone\u001b[39m \u001b[38;5;246m3:38\u001b[39m \u001b[38;5;246mPM\u001b[39m\n\n\u001b[38;5;244m──────────────────────────────────────────────────────────────────────\u001b[39m \u001b[38;5;244mtm-fixture\u001b[39m \u001b[38;5;244m─\n\u001b[39m❯ \n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ●\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mowner/project\u001b[39m \u001b[38;5;246m⎇\u001b[39m \u001b[38;5;246mtm-fixture\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m@acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m✻acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mOp…\u001b[39m\n  \u001b[38;5;211m⏵⏵\u001b[39m \u001b[38;5;211mbypass\u001b[39m \u001b[38;5;211mpermissions\u001b[39m \u001b[38;5;211mon\u001b[38;5;246m (shift+tab\u001b[39m \u001b[38;5;246mto\u001b[39m \u001b[38;5;246mcycle)\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246m← 9 agents\u001b[39m\n                                        \u001b[38;5;114m✔\u001b[39m \u001b[38;5;114mUpdate\u001b[39m \u001b[38;5;114minstalled\u001b[39m \u001b[38;5;114m·\u001b[39m \u001b[38;5;114mRestart\u001b[39m \u001b[38;5;114mto\u001b[39m \u001b[38;5;114mupdate\u001b[39m\n                                                                           \u001b[38;5;114m/rc\u001b[39m\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "empty",
+    ""
+   ],
+   "cli": "=tm-fixture: empty | \n"
+  },
+  {
+   "name": "idle_suggestion",
+   "capture": "\u001b[38;5;246m✻\u001b[39m \u001b[38;5;246mBrewed\u001b[39m \u001b[38;5;246mfor\u001b[39m \u001b[38;5;246m1m\u001b[39m \u001b[38;5;246m6s\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246mdone\u001b[39m \u001b[38;5;246m3:38\u001b[39m \u001b[38;5;246mPM\u001b[39m\n\n\u001b[38;5;244m──────────────────────────────────────────────────────────────────────\u001b[39m \u001b[38;5;244mtm-fixture\u001b[39m \u001b[38;5;244m─\n\u001b[39m❯ \u001b[2mrun the gate\u001b[22m\n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ●\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mowner/project\u001b[39m \u001b[38;5;246m⎇\u001b[39m \u001b[38;5;246mtm-fixture\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m@acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m✻acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mOp…\u001b[39m\n  \u001b[38;5;211m⏵⏵\u001b[39m \u001b[38;5;211mbypass\u001b[39m \u001b[38;5;211mpermissions\u001b[39m \u001b[38;5;211mon\u001b[38;5;246m (shift+tab\u001b[39m \u001b[38;5;246mto\u001b[39m \u001b[38;5;246mcycle)\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246m← 9 agents\u001b[39m\n                                        \u001b[38;5;114m✔\u001b[39m \u001b[38;5;114mUpdate\u001b[39m \u001b[38;5;114minstalled\u001b[39m \u001b[38;5;114m·\u001b[39m \u001b[38;5;114mRestart\u001b[39m \u001b[38;5;114mto\u001b[39m \u001b[38;5;114mupdate\u001b[39m\n                                                                           \u001b[38;5;114m/rc\u001b[39m\n",
+   "classify": [
+    "suggestion",
+    "run the gate"
+   ],
+   "classify_turn": [
+    "suggestion",
+    "run the gate"
+   ],
+   "cli": "=tm-fixture: suggestion | run the gate\n"
+  },
+  {
+   "name": "idle_suggestion_raw",
+   "capture": "\u001b[38;5;246m✻\u001b[39m \u001b[38;5;246mBrewed\u001b[39m \u001b[38;5;246mfor\u001b[39m \u001b[38;5;246m1m\u001b[39m \u001b[38;5;246m6s\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246mdone\u001b[39m \u001b[38;5;246m3:38\u001b[39m \u001b[38;5;246mPM\u001b[39m\n\n\u001b[38;5;244m──────────────────────────────────────────────────────────────────────\u001b[39m \u001b[38;5;244mtm-fixture\u001b[39m \u001b[38;5;244m─\n\u001b[39m❯ \u001b[2mrun the chat tests and open a PR\u001b[0m\n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ●\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mowner/project\u001b[39m \u001b[38;5;246m⎇\u001b[39m \u001b[38;5;246mtm-fixture\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m@acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m✻acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mOp…\u001b[39m\n  \u001b[38;5;211m⏵⏵\u001b[39m \u001b[38;5;211mbypass\u001b[39m \u001b[38;5;211mpermissions\u001b[39m \u001b[38;5;211mon\u001b[38;5;246m (shift+tab\u001b[39m \u001b[38;5;246mto\u001b[39m \u001b[38;5;246mcycle)\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246m← 9 agents\u001b[39m\n                                        \u001b[38;5;114m✔\u001b[39m \u001b[38;5;114mUpdate\u001b[39m \u001b[38;5;114minstalled\u001b[39m \u001b[38;5;114m·\u001b[39m \u001b[38;5;114mRestart\u001b[39m \u001b[38;5;114mto\u001b[39m \u001b[38;5;114mupdate\u001b[39m\n                                                                           \u001b[38;5;114m/rc\u001b[39m\n",
+   "classify": [
+    "suggestion",
+    "run the chat tests and open a PR"
+   ],
+   "classify_turn": [
+    "suggestion",
+    "run the chat tests and open a PR"
+   ],
+   "cli": "=tm-fixture: suggestion | run the chat tests and open a PR\n"
+  },
+  {
+   "name": "idle_typed",
+   "capture": "\u001b[38;5;246m✻\u001b[39m \u001b[38;5;246mBrewed\u001b[39m \u001b[38;5;246mfor\u001b[39m \u001b[38;5;246m1m\u001b[39m \u001b[38;5;246m6s\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246mdone\u001b[39m \u001b[38;5;246m3:38\u001b[39m \u001b[38;5;246mPM\u001b[39m\n\n\u001b[38;5;244m──────────────────────────────────────────────────────────────────────\u001b[39m \u001b[38;5;244mtm-fixture\u001b[39m \u001b[38;5;244m─\n\u001b[39m❯ my half-written draft\n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ●\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mowner/project\u001b[39m \u001b[38;5;246m⎇\u001b[39m \u001b[38;5;246mtm-fixture\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m@acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m✻acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mOp…\u001b[39m\n  \u001b[38;5;211m⏵⏵\u001b[39m \u001b[38;5;211mbypass\u001b[39m \u001b[38;5;211mpermissions\u001b[39m \u001b[38;5;211mon\u001b[38;5;246m (shift+tab\u001b[39m \u001b[38;5;246mto\u001b[39m \u001b[38;5;246mcycle)\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246m← 9 agents\u001b[39m\n                                        \u001b[38;5;114m✔\u001b[39m \u001b[38;5;114mUpdate\u001b[39m \u001b[38;5;114minstalled\u001b[39m \u001b[38;5;114m·\u001b[39m \u001b[38;5;114mRestart\u001b[39m \u001b[38;5;114mto\u001b[39m \u001b[38;5;114mupdate\u001b[39m\n                                                                           \u001b[38;5;114m/rc\u001b[39m\n",
+   "classify": [
+    "typed",
+    "my half-written draft"
+   ],
+   "classify_turn": [
+    "typed",
+    "my half-written draft"
+   ],
+   "cli": "=tm-fixture: typed | my half-written draft\n"
+  },
+  {
+   "name": "waiting_agents_empty",
+   "capture": "\u001b[38;5;246m✻\u001b[39m \u001b[38;5;246mWaiting for \u001b[1m2\u001b[0m\u001b[38;5;246m background agents to finish\u001b[39m\n\n\u001b[38;5;244m─────────────────────────────────────────────────────────────────── tm-fixture ─\n\u001b[39m❯ \n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ● | owner/project ⎇ tm-fixture | @acct | ✻acct …\u001b[39m\n  \u001b[38;5;211m⏵⏵ bypass permissions on\u001b[38;5;246m · \u001b[38;5;44m2 shells\u001b[38;5;246m · ← 9 agents\u001b[39m\n                                        \u001b[38;5;114m✔ Update installed · Restart to update\u001b[39m\n                                                                           \u001b[38;5;114m/rc\u001b[39m\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "empty",
+    ""
+   ],
+   "cli": "=tm-fixture: empty | \n"
+  },
+  {
+   "name": "esc_to_interrupt_footer",
+   "capture": "\u001b[38;5;246m✻\u001b[39m \u001b[38;5;246mBrewed\u001b[39m \u001b[38;5;246mfor\u001b[39m \u001b[38;5;246m1m\u001b[39m \u001b[38;5;246m6s\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246mdone\u001b[39m \u001b[38;5;246m3:38\u001b[39m \u001b[38;5;246mPM\u001b[39m\n\n\u001b[38;5;244m──────────────────────────────────────────────────────────────────────\u001b[39m \u001b[38;5;244mtm-fixture\u001b[39m \u001b[38;5;244m─\n\u001b[39m❯ \n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ●\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mowner/project\u001b[39m \u001b[38;5;246m⎇\u001b[39m \u001b[38;5;246mtm-fixture\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m@acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m✻acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mOp…\u001b[39m\n  \u001b[38;5;211m⏵⏵\u001b[39m \u001b[38;5;211mbypass\u001b[39m \u001b[38;5;211mpermissions\u001b[39m \u001b[38;5;211mon\u001b[38;5;246m (shift+tab\u001b[39m \u001b[38;5;246mto\u001b[39m \u001b[38;5;246mcycle)\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246m← 9 agents\u001b[39m\n                                        \u001b[38;5;114m✔\u001b[39m \u001b[38;5;114mUpdate\u001b[39m \u001b[38;5;114minstalled\u001b[39m \u001b[38;5;114m·\u001b[39m \u001b[38;5;114mRestart\u001b[39m \u001b[38;5;114mto\u001b[39m \u001b[38;5;114mupdate\u001b[39m\n                                                                           \u001b[38;5;114m/rc\u001b[39m\n  esc to interrupt\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "busy",
+    ""
+   ],
+   "cli": "=tm-fixture: busy | \n"
+  },
+  {
+   "name": "stale_spinner_in_scrollback",
+   "capture": "\u001b[38;5;174m✢\u001b[39m \u001b[38;5;174mImagining… \u001b[38;5;246m(6s · ↓\u001b[39m \u001b[38;5;246m436 tokens)\u001b[39m\n\n\u001b[38;5;246m✻\u001b[39m \u001b[38;5;246mBrewed\u001b[39m \u001b[38;5;246mfor\u001b[39m \u001b[38;5;246m1m\u001b[39m \u001b[38;5;246m6s\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246mdone\u001b[39m \u001b[38;5;246m3:38\u001b[39m \u001b[38;5;246mPM\u001b[39m\n\n\u001b[38;5;244m──────────────────────────────────────────────────────────────────────\u001b[39m \u001b[38;5;244mtm-fixture\u001b[39m \u001b[38;5;244m─\n\u001b[39m❯ \n\u001b[38;5;244m────────────────────────────────────────────────────────────────────────────────\n\u001b[39m  \u001b[38;5;246mTM 1.12.1 ●\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mowner/project\u001b[39m \u001b[38;5;246m⎇\u001b[39m \u001b[38;5;246mtm-fixture\u001b[39m \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m@acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246m✻acct \u001b[38;5;246m|\u001b[39m \u001b[38;5;246mOp…\u001b[39m\n  \u001b[38;5;211m⏵⏵\u001b[39m \u001b[38;5;211mbypass\u001b[39m \u001b[38;5;211mpermissions\u001b[39m \u001b[38;5;211mon\u001b[38;5;246m (shift+tab\u001b[39m \u001b[38;5;246mto\u001b[39m \u001b[38;5;246mcycle)\u001b[39m \u001b[38;5;246m·\u001b[39m \u001b[38;5;246m← 9 agents\u001b[39m\n                                        \u001b[38;5;114m✔\u001b[39m \u001b[38;5;114mUpdate\u001b[39m \u001b[38;5;114minstalled\u001b[39m \u001b[38;5;114m·\u001b[39m \u001b[38;5;114mRestart\u001b[39m \u001b[38;5;114mto\u001b[39m \u001b[38;5;114mupdate\u001b[39m\n                                                                           \u001b[38;5;114m/rc\u001b[39m\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "empty",
+    ""
+   ],
+   "cli": "=tm-fixture: empty | \n"
+  },
+  {
+   "name": "rel_busy_box",
+   "capture": "✶ Thinking… (3s · ↓ 10 tokens)\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "busy",
+    ""
+   ],
+   "cli": "=tm-fixture: busy | \n"
+  },
+  {
+   "name": "rel_plain",
+   "capture": "Done.\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "empty",
+    ""
+   ],
+   "cli": "=tm-fixture: empty | \n"
+  },
+  {
+   "name": "rel_suggestion_box",
+   "capture": "Done.\n────────────────────────────────────────\n❯ \u001b[2mrun the tests\u001b[0m\n────────────────────────────────────────\n  ? for shortcuts\n",
+   "classify": [
+    "suggestion",
+    "run the tests"
+   ],
+   "classify_turn": [
+    "suggestion",
+    "run the tests"
+   ],
+   "cli": "=tm-fixture: suggestion | run the tests\n"
+  },
+  {
+   "name": "turn_spinner",
+   "capture": "Earlier output\n\n✶ Thinking… (3s · ↓ 10 tokens)\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "busy",
+    ""
+   ],
+   "cli": "=tm-fixture: busy | \n"
+  },
+  {
+   "name": "turn_idle",
+   "capture": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "empty",
+    ""
+   ],
+   "cli": "=tm-fixture: empty | \n"
+  },
+  {
+   "name": "turn_esc_to_interrupt",
+   "capture": "Earlier output\n\n✶ Thinking… (3s · esc to interrupt)\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+   "classify": [
+    "empty",
+    ""
+   ],
+   "classify_turn": [
+    "busy",
+    ""
+   ],
+   "cli": "=tm-fixture: busy | \n"
+  },
+  {
+   "name": "turn_spinner_typed",
+   "capture": "Earlier output\n\n✶ Thinking… (3s · ↓ 10 tokens)\n────────────────────────────────────────\n❯ a draft\n────────────────────────────────────────\n  ? for shortcuts\n",
+   "classify": [
+    "typed",
+    "a draft"
+   ],
+   "classify_turn": [
+    "typed",
+    "a draft"
+   ],
+   "cli": "=tm-fixture: typed | a draft\n"
+  },
+  {
+   "name": "no_prompt",
+   "capture": "plain output\n",
+   "classify": [
+    "no-prompt",
+    ""
+   ],
+   "classify_turn": [
+    "no-prompt",
+    ""
+   ],
+   "cli": "=tm-fixture: no-prompt |\n"
+  }
+ ]
+}

@@ -46,11 +46,12 @@ pub fn bootstrap_state_str(state: BootstrapState) -> &'static str {
 }
 
 /// The bootstrap step: `state`'s own string, refined to `installing_venv`
-/// or `probing` while an attempt runs (startup or background).
+/// or `probing` while an attempt runs (startup, background, or a #12582
+/// re-arm after a fallback to ort).
 fn bootstrap_step(state: BootstrapState, phase: BootstrapPhase) -> &'static str {
     let running = matches!(
         state,
-        BootstrapState::Bootstrapping | BootstrapState::Retrying
+        BootstrapState::Bootstrapping | BootstrapState::Retrying | BootstrapState::FellBackToOrt
     );
     match phase {
         BootstrapPhase::InstallingVenv if running => "installing_venv",
@@ -137,16 +138,26 @@ fn note(active: &str, bootstrap: &str, report: &BootstrapReport) -> String {
              TRUSTY_EMBEDDER=stdio to choose ort."
         ),
         // #9970: name the cause when one was recorded (the eager path's
-        // fallback latch records it; the swap-back watchdog does not).
+        // fallback latch and, since #12582, the swap-back watchdog record it).
         "fell_back_to_ort" => {
             let cause = report
                 .last_error
                 .as_deref()
                 .map_or_else(String::new, |e| format!(" ({e})"));
-            format!(
-                "{head}: the python embedder stopped and could not be restarted{cause}. \
-                 Restart the daemon to try python again."
-            )
+            // #12582: the graceful path re-arms python and says when; only
+            // the eager path's latch, which schedules nothing, still needs a
+            // restart.
+            match report.next_retry_at {
+                Some(at) => format!(
+                    "{head}: the python embedder stopped and could not be restarted{cause}. \
+                     The daemon tries python again at {}.",
+                    rfc3339(at)
+                ),
+                None => format!(
+                    "{head}: the python embedder stopped and could not be restarted{cause}. \
+                     Restart the daemon to try python again."
+                ),
+            }
         }
         _ => format!("{head} while the python embedder bootstrap starts."),
     }

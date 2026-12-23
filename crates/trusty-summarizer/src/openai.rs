@@ -197,8 +197,9 @@ impl OpenAiBackend {
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
             .tls_config(
+                // #12262: rustls, so the binary links no system libssl.
                 ureq::tls::TlsConfig::builder()
-                    .provider(ureq::tls::TlsProvider::NativeTls)
+                    .provider(ureq::tls::TlsProvider::Rustls)
                     .build(),
             )
             .build()

@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 // --- Opt-out env vars ---
 
@@ -239,58 +239,22 @@ struct CrateInfo {
 
 // --- Network check ---
 
-/// Query crates.io for the latest stable version of `crate_name`.
+/// Query crates.io for a newer release, folding every failure into `None`.
 ///
-/// Why: One canonical place to encode the User-Agent requirement, timeout,
-/// JSON parse, and graceful fallback so callers only see `Option<UpdateInfo>`.
-/// What: GETs `https://crates.io/api/v1/crates/{crate_name}` with a
-/// descriptive User-Agent (required by crates.io policy; a missing or generic
-/// UA returns 403). Parses `crate.max_stable_version`, falls back to
-/// `newest_version` / `max_version`. Returns `Some(UpdateInfo)` only when the
-/// parsed version is strictly newer than `current_version`. Returns `None` on
-/// any error — network failure, timeout, 4xx/5xx, or JSON parse failure.
-/// Test: covered by integration; unit tests mock the network path via the
-/// throttle + cache layer.
+/// Why: the best-effort callers (startup notices, `tctl` candidate probing)
+/// must never fail or stall on crates.io trouble.
+/// What: [`lookup_crates_io`] with its `Err` logged at `info` and mapped to
+/// `None`. A caller that reports "up to date" to an operator must call
+/// [`lookup_crates_io`] instead, because `None` here also means "lookup
+/// failed" (#12480).
+/// Test: `lookup_failures_are_errors`, `lookup_distinguishes_newer_from_current`.
 pub async fn check_crates_io(crate_name: &str, current_version: &str) -> Option<UpdateInfo> {
-    let url = format!("https://crates.io/api/v1/crates/{crate_name}");
-    let user_agent =
-        format!("{crate_name}/{current_version} (https://github.com/bobmatnyc/trusty-tools)");
-
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(NETWORK_TIMEOUT_SECS))
-        .user_agent(&user_agent)
-        .build()
-        .ok()?;
-
-    let resp = client.get(&url).send().await.ok()?;
-
-    if !resp.status().is_success() {
-        tracing::debug!(
-            status = %resp.status(),
-            crate_name,
-            "crates.io update check returned non-2xx; skipping"
-        );
-        return None;
-    }
-
-    let payload: CratesIoResponse = resp.json().await.ok()?;
-
-    let latest = payload
-        .krate
-        .max_stable_version
-        .or(payload.krate.newest_version)
-        .or(payload.krate.max_version)?;
-
-    if !is_newer(&latest, current_version) {
-        tracing::debug!(crate_name, current_version, latest, "already up to date");
-        return None;
-    }
-
-    Some(UpdateInfo {
-        crate_name: crate_name.to_owned(),
-        current: current_version.to_owned(),
-        latest,
-    })
+    // #12480: log the failure instead of dropping it silently.
+    lookup_crates_io(crate_name, current_version)
+        .await
+        .inspect_err(|e| tracing::info!(crate_name, "update check skipped: {e}"))
+        .ok()
+        .flatten()
 }
 
 // --- Current Unix timestamp ---
@@ -410,6 +374,11 @@ pub mod upgrade;
 /// What: see `cargo_guard.rs`'s module doc.
 /// Test: `cargo test -p trusty-common --features update-check cargo_guard`.
 pub(crate) mod cargo_guard;
+
+/// Fallible crates.io lookup (#12480): see `lookup.rs`'s module doc.
+mod lookup;
+
+pub use lookup::{LookupError, lookup_crates_io};
 
 pub use upgrade::{
     is_launchd_supervised, perform_upgrade, perform_upgrade_captured,

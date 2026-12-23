@@ -67,14 +67,20 @@ trusty-architect = { workspace = true }
 #   `intent-source`  — the real ISR the cross-gate test resolves through (A).
 #   `uds`            — `socket_is_serving` / `daemon_socket_path` (B, C).
 #   `memory-rpc`     — the shared memory client (C).
+#   `credential-test-sandbox` — `CredentialSandbox` for
+#                      `tests/build_refresh_gh.rs` (E, #12471): trusty-architect's
+#                      `SystemGh` tests set gh token variables (#9123).
 trusty-common = { workspace = true, features = [
     "intent-source",
     "uds",
     "memory-rpc",
+    "credential-test-sandbox",
 ] }
 
 async-trait = { workspace = true }
 axum = { workspace = true }
+# (E): `tests/build_refresh_gh.rs` probes and reaps the fake gh's grandchild.
+libc = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }

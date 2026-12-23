@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
+use tokio::sync::broadcast::error::RecvError;
 use trusty_common::control_bus::{HarnessEvent, HarnessPayload, MessageChannel, MessageEvent};
 use trusty_mpm::core::hook::HookEvent;
 use trusty_mpm::daemon::action_events::ActionPublisher;
@@ -100,8 +101,29 @@ async fn serve(home: &Path, bus: PathBuf) -> Served {
     }
 }
 
-/// Run the hook off the async runtime, as Claude Code would, and require exit 0.
-async fn hook(served: &Served, home: &Path, stdin: String, inbox: Option<PathBuf>) -> Duration {
+/// How long a test waits for the daemon to finish ingesting a relay the hook
+/// sent. A test bound on a condition, not a product timeout: the hook's own
+/// bound is the 2 s exchange in `hook_notify::post_best_effort`.
+const INGEST_WAIT: Duration = Duration::from_secs(30);
+
+/// Run the hook off the async runtime, as Claude Code would, require exit 0,
+/// then wait until the daemon has ingested `event`; return the hook's wall time.
+///
+/// #12533: the hook exiting does not mean the ingest finished. The relay is a
+/// bounded fire-and-forget exchange (`hook_notify::post_best_effort`), and the
+/// socket server runs a write to completion after the client hangs up, so
+/// under load the record landed after the test had already read the history.
+/// The wait is on the daemon's own broadcast, which `push_hook_event` sends
+/// after the publisher and the history hold the record.
+async fn hook(
+    served: &Served,
+    home: &Path,
+    stdin: String,
+    inbox: Option<PathBuf>,
+    event: HookEvent,
+) -> Duration {
+    // #12533: subscribe before the hook runs, so the broadcast cannot be missed.
+    let mut ingested = served.state.event_subscribe();
     let (url, home) = (served.daemon.url.clone(), home.to_path_buf());
     let (out, took) =
         tokio::task::spawn_blocking(move || run_hook(&url, &home, &stdin, inbox.as_deref()))
@@ -111,6 +133,21 @@ async fn hook(served: &Served, home: &Path, stdin: String, inbox: Option<PathBuf
         out.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    let want = serde_json::to_value(event).expect("event name");
+    let arrived = tokio::time::timeout(INGEST_WAIT, async {
+        loop {
+            match ingested.recv().await {
+                Ok(record) if record["event"] == want => return,
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => panic!("the daemon's event channel closed"),
+            }
+        }
+    })
+    .await;
+    assert!(
+        arrived.is_ok(),
+        "the daemon must still ingest the relay: no {want} within {INGEST_WAIT:?}"
     );
     took
 }
@@ -155,7 +192,14 @@ async fn a_send_message_hook_reaches_the_bus_as_one_message_9167() {
     let home = tempfile::tempdir().expect("home");
     let bus = home.path().join("bus.sock");
     let served = serve(home.path(), bus.clone()).await;
-    hook(&served, home.path(), send_message_stdin(), None).await;
+    hook(
+        &served,
+        home.path(),
+        send_message_stdin(),
+        None,
+        HookEvent::PreToolUse,
+    )
+    .await;
 
     let frames = flush_to_bus(&served.publisher, &bus).await;
     let sent = messages(&frames);
@@ -186,6 +230,7 @@ async fn a_notification_push_reaches_the_bus_with_the_inbox_line_digest_9167() {
         home.path(),
         notification_stdin(),
         Some(inbox.path().to_path_buf()),
+        HookEvent::Notification,
     )
     .await;
 
@@ -208,7 +253,14 @@ async fn a_notification_push_reaches_the_bus_with_the_inbox_line_digest_9167() {
 async fn a_down_bus_leaves_the_relay_hook_exit_zero_9167() {
     let home = tempfile::tempdir().expect("home");
     let served = serve(home.path(), home.path().join("no-bus.sock")).await;
-    let took = hook(&served, home.path(), send_message_stdin(), None).await;
+    let took = hook(
+        &served,
+        home.path(),
+        send_message_stdin(),
+        None,
+        HookEvent::PreToolUse,
+    )
+    .await;
     assert!(took < Duration::from_secs(5), "hook took {took:?}");
     let recorded = served
         .state

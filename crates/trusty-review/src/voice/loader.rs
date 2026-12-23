@@ -47,16 +47,16 @@ const SHIPPED: &[&str] = &["house"];
 
 /// Retired shipped voice names and the shipped voice that replaced them.
 ///
-/// Why: #11513 replaced the shipped `duetto` voice with `house`; a config that
-/// still names `duetto` must keep a voice rather than fail or drop it.
+/// Why: #11513 replaced a retired shipped voice with `house`; a config that
+/// still names that retired voice must keep a voice rather than fail or drop it.
 /// What: consulted only after the user-config tiers miss, so a user's own
-/// `duetto` package still wins.
-/// Test: `legacy_duetto_voice_resolves_to_house`.
+/// package of that name still wins.
+/// Test: `legacy_voice_alias_resolves_to_house`.
 const LEGACY_ALIASES: &[(&str, &str)] = &[("duetto", "house")];
 
 /// Maps a retired shipped voice name to its replacement, warning once per call.
 ///
-/// Test: `legacy_duetto_voice_resolves_to_house`.
+/// Test: `legacy_voice_alias_resolves_to_house`.
 pub(crate) fn shipped_name_for(name: &str) -> &str {
     match LEGACY_ALIASES.iter().find(|(old, _)| *old == name) {
         Some((old, new)) => {

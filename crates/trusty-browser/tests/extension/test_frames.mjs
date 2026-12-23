@@ -7,7 +7,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const dir = new URL("../../extension/", import.meta.url);
-const sources = await Promise.all(["pages_read.js", "emulation.js", "pages_frames.js", "pages.js"].map(f => readFile(new URL(f, dir), "utf8")));
+const sources = await Promise.all(["pages_read.js", "emulation.js", "pages_frames.js", "timing.js", "pages.js"].map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const READ = {scope_ref:null, max_chars:50000, viewport_only:false, include_text:false};
 const FIND = {role:null, name:"CHILD-LABEL", text:null, within_ref:null, limit:10};
@@ -319,8 +319,7 @@ test("a granted child frame is typed into, submitted and read back", async () =>
   const typed = plain(await act(cmds, "page_type", {ref:box.ref, text:"hello\n"}, top));
   assert.deepEqual(typed.result, {document:"D0", frame:{id:7, origin:CHILD}});
   const keys = ran(b, "pageKeys");
-  // #12246: the fourth argument is the owner's granted origins; none here.
-  assert.deepEqual(keys.map(c => [c.target.documentIds, c.args]), [[["D7"], ["22.0", "type", "hello\n", []]]]);
+  assert.deepEqual(keys.map(c => [c.target.documentIds, c.args]), [[["D7"], ["22.0", "type", "hello\n"]]]);
   const back = plain(await ask(cmds, "page_read", TEXT_READ)).result;
   assert.ok(back.text.includes("[frame 7]\nEcho: hello"), back.text);
   // The other actions reach the same child document with the child-local ref.
@@ -352,7 +351,10 @@ test("an action on a child origin without permission is refused and never reache
     ["page_hover", {}], ["page_scroll", {to:"element", wait_ms:0}], ["page_click", {dialog:"dismiss"}]];
   for (const [op, fields] of ops) {
     await assert.rejects(act(cmds, op, {ref:"7:22.0", ...fields}, top),
-      e => e.message === "PermissionNeeded" && e.fields.origin === CHILD && e.fields.tab === 1, op);
+      // #12639: the refusal names the reload-and-Connect remedy, never a per-site grant.
+      e => e.message === "PermissionNeeded" && e.fields.origin === CHILD && e.fields.tab === 1 &&
+        e.fields.next === "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup",
+      op);
   }
   const acting = ["pageKeys", "pageSelect", "pageHover", "pageScroll", "pageTarget"];
   assert.deepEqual(b.calls.filter(c => acting.includes(c.func)), [], "no frame and no top document was acted on");
@@ -385,7 +387,7 @@ test("a trusted click in a child frame lands at the top-frame point", async () =
   const cmds = commands(b);
   const top = await lease(cmds);
   const reply = plain(await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top));
-  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}});
+  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}, path:"trusted"}); // #12446
   assert.deepEqual(ran(b, "pageTarget").map(c => [c.target.documentIds, c.args]), [[["D7"], ["22.1"]]]);
   const mouse = b.input.filter(([m]) => m === "Input.dispatchMouseEvent").map(([, p]) => [p.type, p.x, p.y]);
   assert.deepEqual(mouse, [["mouseMoved", 110, 220], ["mousePressed", 110, 220], ["mouseReleased", 110, 220]]);
@@ -409,7 +411,7 @@ test("a click waits for a scrolling owner to hold still", async () => {
   const b = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"], cdp:{moving:[moved]}});
   const cmds = commands(b);
   const reply = plain(await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(cmds)));
-  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}});
+  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}, path:"trusted"}); // #12446
   const press = b.input.find(([m, p]) => m === "Input.dispatchMouseEvent" && p.type === "mousePressed")[1];
   assert.deepEqual([press.x, press.y], [110, 220]);
   // An owner that never holds still is not clicked.
@@ -448,7 +450,7 @@ test("a click is refused when the owner is ambiguous, covered or unconfirmed", a
   const reply = plain(cmds.failure({id:1, op:"page_click"}, await act(cmds, "page_click",
     {ref:"7:22.1", dialog:"dismiss"}).catch(e => e)));
   assert.deepEqual(reply, {id:1, ok:false, error:"OutcomeUnknown", frame:{id:7, origin:CHILD},
-    reason:"click_not_witnessed", site:"act.witness", landed:"none"});
+    reason:"click_not_witnessed", site:"act.witness", landed:"none", stage:"witness"});
 });
 
 // #12255: on a cold start the browser routes input by the child's last drawn frame, so the child must draw,
@@ -477,7 +479,7 @@ test("a click the child missed names where it landed", async () => {
     const cmds = commands(b);
     const error = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(cmds)).catch(e => e);
     assert.deepEqual(plain(cmds.failure({id:1, op:"page_click"}, error)), {id:1, ok:false, error:"OutcomeUnknown",
-      reason:"click_not_witnessed", site:"act.witness", landed, frame:{id:7, origin:CHILD}});
+      reason:"click_not_witnessed", site:"act.witness", landed, frame:{id:7, origin:CHILD}, stage:"witness"});
     // The top witness ran in the lease's top document only, and was read back after the click.
     assert.deepEqual(ran(b, "pageWitnessTop").map(c => c.target.documentIds), [["D0"]]);
     assert.deepEqual(ran(b, "pageWitnessed").map(c => c.target.documentIds), [["D7"], ["D0"]]);
@@ -486,7 +488,7 @@ test("a click the child missed names where it landed", async () => {
   const ok = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"], cdp:{landed:"owner"}});
   const oc = commands(ok);
   const reply = plain(await act(oc, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(oc)));
-  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}});
+  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}, path:"trusted"}); // #12446
 });
 
 // #12255: the child and top witnesses are read back, and so removed, exactly once on every way out of a click,
@@ -531,14 +533,15 @@ test("click witnesses are removed on every exit path", async () => {
 test("each OutcomeUnknown of a frame action names its reason, site and frame", async () => {
   const cases = [
     // The witness could not be installed in the child.
-    [b => { b.fail = {pageWitness:{ok:false}}; }, "witness_not_installed", "frames.watch"],
+    // #12438: the last entry is the click stage each case names.
+    [b => { b.fail = {pageWitness:{ok:false}}; }, "witness_not_installed", "frames.watch", "frame_watch"],
     // The top document's witness could not be installed.
-    [b => { b.fail = {pageWitnessTop:{ok:false}}; }, "top_witness_not_installed", "frames.watch_top"],
+    [b => { b.fail = {pageWitnessTop:{ok:false}}; }, "top_witness_not_installed", "frames.watch_top", "frame_watch"],
     // The child answered no target, though it still answers a probe.
-    [b => { b.fail = {pageTarget:{ok:true, x:"x"}}; }, "target_unconfirmed", "act.target.reply"],
+    [b => { b.fail = {pageTarget:{ok:true, x:"x"}}; }, "target_unconfirmed", "act.target.reply", "target"],
   ];
   const seen = new Set();
-  for (const [arrange, reason, site] of cases) {
+  for (const [arrange, reason, site, stage] of cases) {
     const b = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"]});
     const cmds = commands(b);
     const top = await lease(cmds);
@@ -550,7 +553,7 @@ test("each OutcomeUnknown of a frame action names its reason, site and frame", a
     };
     const error = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top).catch(e => e);
     assert.deepEqual(plain(cmds.failure({id:1, op:"page_click"}, error)),
-      {id:1, ok:false, error:"OutcomeUnknown", reason, site, frame:{id:7, origin:CHILD}}, site);
+      {id:1, ok:false, error:"OutcomeUnknown", reason, site, frame:{id:7, origin:CHILD}, stage}, site);
     assert.ok(!b.input.some(([m]) => m === "Input.dispatchMouseEvent"), "no input for " + site);
     seen.add(reason);
   }
@@ -562,7 +565,8 @@ test("each OutcomeUnknown of a frame action names its reason, site and frame", a
   b.chrome.debugger.sendCommand = async () => { throw new TypeError("boom"); };
   const error = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top).catch(e => e);
   assert.deepEqual(plain(cmds.failure({id:1, op:"page_click"}, error)),
-    {id:1, ok:false, error:"OutcomeUnknown", reason:"frame_exception", site:"frames.tag", frame:{id:7, origin:CHILD}});
+    {id:1, ok:false, error:"OutcomeUnknown", reason:"frame_exception", site:"frames.tag", frame:{id:7, origin:CHILD},
+      stage:"page_enable"});
 });
 
 test("a refused frame action names the frame it had resolved", async () => {

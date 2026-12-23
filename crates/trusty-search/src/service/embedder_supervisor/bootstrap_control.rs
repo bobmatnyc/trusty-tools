@@ -65,6 +65,11 @@ pub struct BootstrapReport {
 /// `python_bootstrap` object.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PythonBootstrapHealth {
+    /// #12582: the backend serving embeddings now (`ort`, `python`, ...).
+    pub active: &'static str,
+    /// #12582: the backend this host intends — `python` whenever this
+    /// object is present.
+    pub intended: &'static str,
     /// Same string as the top-level `embedder_bootstrap` field.
     pub state: &'static str,
     /// Attempts started so far.
@@ -83,16 +88,34 @@ pub struct PythonBootstrapHealth {
 
 impl PythonBootstrapHealth {
     /// Combine the state string `/health` already computed with `report`.
-    /// `phase` starts as `state` and `note` as `None`; `/health` fills both
-    /// from [`super::embedder_view::EmbedderView`].
+    /// `phase` starts as `state`, `note` as `None`, `active` as `unknown` and
+    /// `intended` as `python`; [`Self::with_view`] fills all four.
     pub fn new(state: &'static str, report: &BootstrapReport) -> Self {
         Self {
+            active: "unknown",
+            intended: "python",
             state,
             attempts: report.attempts,
             last_error: report.last_error.clone(),
             next_retry_at: report.next_retry_at.map(rfc3339),
             phase: state,
             note: None,
+        }
+    }
+}
+
+impl PythonBootstrapHealth {
+    /// Fill `active`, `intended`, `phase` and `note` from `view`, the same
+    /// values search responses carry as `meta.embedder` (#9970, #12582).
+    /// Test: `health_reports_a_fallback_rearm_with_active_intended_and_next_retry`
+    /// in `server/tests_health_switchable.rs`.
+    pub fn with_view(self, view: super::embedder_view::EmbedderView) -> Self {
+        Self {
+            active: view.active,
+            intended: view.intended,
+            phase: view.bootstrap,
+            note: view.note,
+            ..self
         }
     }
 }

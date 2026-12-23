@@ -25,7 +25,8 @@
 //! unreadable or malformed file denies every write to it. Deleting, moving or
 //! copying over the `.claude/` directory itself is a write to both files.
 //! Residual: a Bash write that creates `disableAllHooks` in a project whose
-//! settings never carried the entry; a hard link to a project settings file
+//! settings never carried the entry, which is every project tm launches since
+//! #12077 part 4c put the entry in the launch's own body; a hard link to a project settings file
 //! made before this rule (a new `ln` of one is judged as its source);
 //! `xargs rm`, `find -delete`, a glob after a `cd`, an operand whose
 //! parent is an expansion (`rm $F`), and a `cp -r` of a `.claude` tree that
@@ -46,15 +47,15 @@ use trusty_mpm::core::standalone::hooks::egress::{
 use trusty_mpm::core::trusty_tools_config::{CRATE_NAME, managed_claude_config_dir_at};
 
 use super::{
-    AnchorWrite, Anchors, EDIT_TOOLS, FileId, Placed, Resolved, UnplaceableWrite, dequote, file_id,
-    place, resolve, starts_with_ci,
+    AnchorWrite, Anchors, EDIT_TOOLS, FileId, Placed, Resolved, UnplaceableWrite, WorkDirs,
+    dequote, file_id, place, resolve, starts_with_ci,
 };
 
 /// The characters that start a glob or an expansion in a shell word.
 const PATTERN_CHARS: [char; 6] = ['$', '`', '*', '?', '[', '{'];
 
 /// The project settings file names the content rule guards.
-const SETTINGS_NAMES: [&str; 2] = ["settings.json", "settings.local.json"];
+pub(super) const SETTINGS_NAMES: [&str; 2] = ["settings.json", "settings.local.json"];
 
 /// #11463: the sshd key list, relative to the home directory.
 const AUTHORIZED_KEYS: &str = ".ssh/authorized_keys";
@@ -63,7 +64,7 @@ const AUTHORIZED_KEYS: &str = ".ssh/authorized_keys";
 const TRUSTY_COMMON: &str = "trusty-common";
 
 /// The directory a project settings file lives in.
-const CLAUDE_DIR: &str = ".claude";
+pub(super) const CLAUDE_DIR: &str = ".claude";
 
 /// The #8454 anchors under one home, resolved.
 pub(super) struct EgressAnchors {
@@ -87,7 +88,9 @@ impl EgressAnchors {
     /// `egress_anchor_unresolvable_location_denies_every_write`,
     /// `the_install_file_is_an_anchor`,
     /// `the_carrier_body_directory_is_an_anchor_12077`,
-    /// `an_unresolvable_carrier_body_directory_denies_every_write_12077`.
+    /// `an_unresolvable_carrier_body_directory_denies_every_write_12077`,
+    /// `a_home_config_yaml_write_is_denied_when_config_dir_moves_12439`,
+    /// `a_home_trusty_common_config_write_is_denied_when_config_dir_moves_12439`.
     pub(super) fn locate(home: &Path) -> Result<Self, PathBuf> {
         // #11821 P3: under the configured config dir of `home`.
         let base = trusty_mpm::core::config_base::config_base_under(home);
@@ -104,13 +107,23 @@ impl EgressAnchors {
             // #11821: install.toml decides where every other anchor lives.
             trusty_common::install_paths::install_file_path(home),
         ];
+        // #12439: the Slack-read lift (`read_host_ceiling`) and the
+        // trusty-secrets remote-host allowlist read `$HOME`'s config.yaml
+        // whatever `config_dir` says, so guard those copies too.
+        let home_config = (base.as_path() != home)
+            .then(|| {
+                [CRATE_NAME, TRUSTY_COMMON]
+                    .map(|name| trusty_common::crate_config::crate_config_path_at(home, name))
+            })
+            .into_iter()
+            .flatten();
         let mut out = Self {
             guarded: Vec::new(),
             paths: Vec::new(),
             ids: Vec::new(),
             fence: Vec::new(),
         };
-        for path in lexical {
+        for path in lexical.into_iter().chain(home_config) {
             let Resolved::Path(resolved) = resolve(&path) else {
                 return Err(path);
             };
@@ -166,7 +179,7 @@ impl Anchors {
             None => {
                 let last = word.trim_end_matches('/').rsplit('/').next().unwrap_or("");
                 let judged = word.contains('/') && !last.contains(PATTERN_CHARS);
-                return (judged && self.could_be(last)).then(|| super::unknown_reason(&word));
+                return (judged && self.could_be(last)).then(|| self.unknown_reason(&word));
             }
         };
         let Placed::At(path) = place(parent, base, home, true) else {
@@ -185,7 +198,7 @@ impl Anchors {
 
 /// Where a shell word's first glob or expansion starts, a leading `$HOME`
 /// (which `place` resolves) skipped.
-fn pattern_at(word: &str) -> Option<usize> {
+pub(super) fn pattern_at(word: &str) -> Option<usize> {
     let skip = ["${HOME}", "$HOME"]
         .iter()
         .find(|p| {
@@ -198,7 +211,7 @@ fn pattern_at(word: &str) -> Option<usize> {
 
 /// The literal directory before the segment holding byte `at`; `None` when
 /// the pattern is in the first segment.
-fn literal_parent(word: &str, at: usize) -> Option<&str> {
+pub(super) fn literal_parent(word: &str, at: usize) -> Option<&str> {
     match word[..at].rfind('/') {
         Some(0) => Some("/"),
         Some(slash) => Some(&word[..slash]),
@@ -229,11 +242,6 @@ pub(super) fn project_settings_verdict(
         return None;
     };
     let edit = EDIT_TOOLS.contains(&tool_name).then_some(input).flatten();
-    let base = if writes.contains(&AnchorWrite::DirChange) {
-        None
-    } else {
-        cwd
-    };
     let mut targets: Vec<(String, bool)> = Vec::new();
     // #8454 fix round: `(spelling, incoming)` operands that may be a `.claude`
     // directory; `incoming` marks a tree moved into place.
@@ -264,10 +272,12 @@ pub(super) fn project_settings_verdict(
                 dest,
                 names,
                 dest_too,
+                .. // #13016: `parents` is unused here; names arrive pre-read
             } => {
                 targets.push((dest.clone(), true));
                 let dir = dest.trim_end_matches('/');
                 for name in names {
+                    crate::commands::pm_guard_work_budget::spend(2 * (64 + dir.len() + name.len()));
                     targets.push((format!("{dir}/{name}"), true));
                     dirs.push((format!("{dir}/{name}"), false));
                 }
@@ -279,9 +289,24 @@ pub(super) fn project_settings_verdict(
                 let dir = dir.trim_end_matches('/');
                 targets.extend(SETTINGS_NAMES.iter().map(|n| (format!("{dir}/{n}"), true)));
             }
-            AnchorWrite::DirChange => {}
+            AnchorWrite::DirChange(_) | AnchorWrite::ProgramDir { .. } => {}
         }
     }
+    // A wrapper's directory option leaves two bases: the hook cwd and none.
+    let bases = WorkDirs::of(writes, cwd, home);
+    bases
+        .bases()
+        .find_map(|base| judge_settings(edit, &targets, &dirs, base, home))
+}
+
+/// [`project_settings_verdict`] with relative paths placed against `base`.
+fn judge_settings(
+    edit: Option<&Value>,
+    targets: &[(String, bool)],
+    dirs: &[(String, bool)],
+    base: Option<&Path>,
+    home: &Path,
+) -> Option<String> {
     let dir_reason = dirs.iter().find_map(|(spelling, incoming)| {
         let Placed::At(lexical) = place(spelling, base, home, true) else {
             let name = spelling.trim_end_matches('/').rsplit('/').next()?;
@@ -392,7 +417,9 @@ enum Current {
 
 /// Read `path`: `Err(why)` when it is unreadable or not a JSON object.
 fn read_settings(path: &Path) -> Result<Current, String> {
-    let text = match std::fs::read_to_string(path) {
+    // #13887: a disk read, off the text clock.
+    let text = match crate::commands::pm_guard_text_clock::outside(|| std::fs::read_to_string(path))
+    {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Current::Absent),
         Err(e) => return Err(format!("cannot be read ({e})")),

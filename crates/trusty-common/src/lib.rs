@@ -114,6 +114,10 @@ compile_error!(
 /// Test: `cargo test -p trusty-common --features unconditional-only -- banner::tests`.
 pub mod banner;
 
+/// The `ConverseStream` attempt-timeout policy both Bedrock clients share (#12677).
+#[cfg(any(feature = "bedrock", feature = "bedrock-client"))]
+pub(crate) mod bedrock_attempt;
+
 pub mod chat;
 pub mod claude_config;
 
@@ -749,6 +753,17 @@ pub mod load_average;
 #[cfg(feature = "memory-pressure")]
 pub mod memory_pressure;
 
+/// The local presence check: Touch ID, or the login password (#12975).
+///
+/// Why: moved out of trusty-mpm so every crate that gates an action on a
+/// person at this Mac runs the one check, with its SSH refusal and timeout.
+/// What: [`presence_local::Authenticator`], [`presence_local::PresenceOutcome`]
+/// and [`presence_local::LocalAuthenticator`]; off macOS the authenticator
+/// answers `Unavailable`.
+/// Test: `an_ssh_caller_is_headless`.
+#[cfg(feature = "presence-local")]
+pub mod presence_local;
+
 /// Machine-tier detection + the proportional memory budget (#6820).
 ///
 /// Why: the suite's supported-hardware bar — 24 GB supported, 16 GB minimum,
@@ -998,8 +1013,8 @@ pub use registry_index_id::{
 pub mod index_id;
 pub use index_id::{
     IndexRootRefusal, derive_checkout_index_id, derive_index_id, find_git_root,
-    identifies_same_path, refuse_unindexable_root, refuse_unindexable_root_against,
-    resolve_project_root,
+    identifies_same_path, index_skips_vector, refuse_unindexable_root,
+    refuse_unindexable_root_against, resolve_project_root,
 };
 
 /// Project-derived trusty-search index identity — the PARTITIONING key
@@ -1204,8 +1219,9 @@ pub mod url_userinfo;
 /// ephemeral-dir exclusion, and `trusty-memory`'s workstream attribution.
 /// Centralising here — the crate all four already depend on — is CLAUDE.md's
 /// "Common entry point" rule applied to a capability that had four copies.
-/// What: exposes [`workspace_layout::workspace_root`],
-/// [`workspace_layout::worktrees_dirname`], their `resolve_*` cores (which take
+/// What: exposes `workspace_layout::workspace_root` and
+/// `workspace_layout::worktrees_dirname` (feature `crate-config`), their
+/// `resolve_*` cores (which take
 /// an already-loaded config value), [`workspace_layout::WorktreeDirNames`] for
 /// scan paths, and [`workspace_layout::WorkspaceLayoutConfig`].
 /// Test: `cargo test -p trusty-common --features unconditional-only --
@@ -1498,7 +1514,7 @@ pub mod webhook_relay;
 /// override, and (for daemons) the log-buffer + bug-capture layer composition.
 /// What: Exposes [`tracing_init::init_tracing`],
 /// [`tracing_init::init_tracing_with_buffer`],
-/// [`tracing_init::init_tracing_with_buffer_and_capture`] (feature-gated),
+/// `tracing_init::init_tracing_with_buffer_and_capture` (feature `bug-capture`),
 /// and [`tracing_init::maybe_disable_color`].
 /// Test: side-effecting global — covered by downstream integration tests.
 pub mod tracing_init;

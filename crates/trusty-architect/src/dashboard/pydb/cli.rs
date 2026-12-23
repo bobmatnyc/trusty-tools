@@ -396,6 +396,38 @@ fn dispatch(ctx: &Ctx, cmd: usize, a: &Args, stdin: &mut dyn Read) -> R<Out> {
 }
 
 /// The exit and stderr line of a failure.
+/// The footer line could not be built: the script's `StoreError` or
+/// traceback line, as `dashboard-db` would print it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct FooterLineError(pub String);
+
+/// Why: the Stop hook quotes the one footer line (`dash-footer-stop.py`
+/// `footer_line`); the tally logic is not duplicated.
+/// What: `Store($DASHBOARD_ROOT or DEFAULT_ROOT, actor="architect")` then
+/// `footer(store)["footer"]`, with `TAIL_HOST` read as [`run`] reads it. The
+/// reminders line is not read, so no `datg` runs and nothing is written.
+/// Test: `dash_footer_stop_matches_python_goldens`,
+/// `footer_line_error_fails_open_without_output`.
+// #12291: the Stop hook's footer source.
+pub fn footer_line(o: &Options) -> Result<String, FooterLineError> {
+    let mut err = String::new();
+    let tail = tail_host(o, &mut err);
+    let root = (o.env)("DASHBOARD_ROOT")
+        .unwrap_or_else(|| o.default_root().to_string_lossy().into_owned());
+    let opts = StoreOptions {
+        actor: Some("architect".into()),
+        ..StoreOptions::default()
+    };
+    let fail = |f: Fail| FooterLineError(failure(f).0.trim_end().to_owned());
+    let store = PyStore::new(&root, opts, o.env, &o.cwd, o.schema_dir(), o.clock.clone())
+        .map_err(|e| fail(Fail::Store(e)))?;
+    let ctx = Ctx::new(store, o, tail, err);
+    summary::footer_line(&ctx)
+        .map(|(line, _)| line)
+        .map_err(fail)
+}
+
 fn failure(f: Fail) -> (String, i32) {
     match f {
         Fail::Store(e) => match e.http() {

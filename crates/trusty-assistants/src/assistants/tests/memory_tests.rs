@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use crate::assistants::home::AssistantHome;
 use crate::assistants::instance::AssistantInstanceId;
 use crate::assistants::memory::{
-    MemoryConfig, PalaceSource, own_palace, read_memory_config, resolve_palace_plan_in,
-    write_memory_config,
+    MemoryConfig, PalaceSource, derived_palace, own_palace, read_memory_config,
+    resolve_palace_plan_in, write_memory_config,
 };
 use crate::stores::AgentStoreBinding;
 
@@ -92,7 +92,10 @@ fn instance_id_is_the_palace_without_a_binding() {
         &MemoryConfig::default(),
         "cto-assistant",
     );
-    assert_eq!(palace.as_deref(), Some("cto-assistant"));
+    assert_eq!(
+        palace.as_deref(),
+        Some(derived_palace("cto-assistant").as_str())
+    );
     assert_eq!(source, PalaceSource::InstanceId);
 
     // A blank declared palace is the same as an absent one, not a blank palace.
@@ -101,7 +104,7 @@ fn instance_id_is_the_palace_without_a_binding() {
         &MemoryConfig::default(),
         "izzie",
     );
-    assert_eq!(palace.as_deref(), Some("izzie"));
+    assert_eq!(palace.as_deref(), Some(derived_palace("izzie").as_str()));
     assert_eq!(source, PalaceSource::InstanceId);
 }
 
@@ -219,8 +222,8 @@ fn fan_out_ids_resolve_through_the_same_rule() {
     assert!(plan.own_is_bound());
     assert_eq!(
         plan.fan_out,
-        vec!["cto".to_string(), "scout".to_string()],
-        "each target resolved by its own binding, else its instance id"
+        vec!["cto".to_string(), derived_palace("scout")],
+        "each target resolved by its own binding, else its derived palace"
     );
 }
 
@@ -239,10 +242,10 @@ fn fan_out_drops_self_duplicates_and_bad_ids() {
     );
 
     let plan = resolve_palace_plan_in(&agents, &root, "izzie", Some(&binding(None)));
-    assert_eq!(plan.own.as_deref(), Some("izzie"));
+    assert_eq!(plan.own.as_deref(), Some(derived_palace("izzie").as_str()));
     assert_eq!(
         plan.fan_out,
-        vec!["scout".to_string()],
+        vec![derived_palace("scout")],
         "self, the repeat and the unusable id are all dropped"
     );
 }
@@ -258,7 +261,7 @@ fn an_unconfigured_assistant_has_one_palace_and_no_fan_out() {
         "izzie",
         Some(&binding(None)),
     );
-    assert_eq!(plan.own.as_deref(), Some("izzie"));
+    assert_eq!(plan.own.as_deref(), Some(derived_palace("izzie").as_str()));
     assert_eq!(plan.source, PalaceSource::InstanceId);
     assert!(plan.fan_out.is_empty());
     assert!(

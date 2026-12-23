@@ -18,10 +18,11 @@ use trusty_computer::consent::DialogOutcome;
 use trusty_computer::grants::Grants;
 use trusty_computer::operator_cli::{CodeSource, OperatorClient, grant_flow};
 
-struct Typed(String);
+/// A typed line; `None` is a code not entered before it expired.
+struct Typed(Option<String>);
 
 impl CodeSource for Typed {
-    fn read_code(&mut self, _prompt: &str) -> io::Result<String> {
+    fn read_code(&mut self, _prompt: &str, _limit: Duration) -> io::Result<Option<String>> {
         Ok(self.0.clone())
     }
 }
@@ -84,12 +85,11 @@ fn wrong_code_refuses_and_locks_out() {
     let mut client = OperatorClient::connect(&rig.state()).expect("operator");
     let req = grant_req(&[], 1);
     // The CLI flow mints with the code the operator read from the dialog.
-    let mut right = Typed(String::new());
     let reply = client.send(&req).expect("request");
-    right.0 = rig.dialog.last_code();
+    let right = rig.dialog.last_code();
     let challenge = reply["result"]["challenge"].clone();
     let ok = client
-        .send(&json!({"op": "grant_confirm", "challenge": challenge, "code": right.0}))
+        .send(&json!({"op": "grant_confirm", "challenge": challenge, "code": right}))
         .expect("confirm");
     assert!(
         ok["result"]["code"].as_str().is_some_and(|c| c.len() == 33),
@@ -116,8 +116,54 @@ fn wrong_code_refuses_and_locks_out() {
     assert_eq!(rig.dialog.shown(), shown, "no dialog while locked out");
     assert_eq!(grant_count(&rig), 2);
     rig.advance(61.0);
-    let r = grant_flow(&mut client, &req, &mut Typed(String::new())).expect("flow");
+    // The broker still refuses an empty code sent straight to it.
+    let reply = client.send(&req).expect("request");
+    let r = client
+        .send(
+            &json!({"op": "grant_confirm", "challenge": reply["result"]["challenge"],
+            "code": ""}),
+        )
+        .expect("confirm");
     assert_eq!(r["code"], "bad_code", "an empty code is wrong: {r}");
+}
+
+/// The audit records of `op` so far.
+fn audited(rig: &Rig, op: &str) -> usize {
+    rig.audit().iter().filter(|l| l["op"] == op).count()
+}
+
+#[test]
+fn unentered_code_sends_no_confirm() {
+    // #12942: a blank entry or an expired wait refuses locally, sends no
+    // confirm, mints nothing and costs no strike.
+    let rig = Rig::new();
+    let mut client = OperatorClient::connect(&rig.state()).expect("operator");
+    let req = grant_req(&[], 1);
+    let asked = client.send(&req).expect("request");
+    assert_eq!(asked["result"]["code_expires_in"], json!(120.0), "{asked}");
+    let confirms = audited(&rig, "grant_confirm");
+    for _ in 0..6 {
+        let blank = grant_flow(&mut client, &req, &mut Typed(Some(String::new()))).expect("flow");
+        assert_eq!(blank["code"], "no_code", "{blank}");
+        let late = grant_flow(&mut client, &req, &mut Typed(None)).expect("flow");
+        assert_eq!(late["code"], "code_expired", "{late}");
+        assert_eq!(late["ok"], false);
+    }
+    assert_eq!(
+        audited(&rig, "grant_confirm"),
+        confirms,
+        "no confirm was sent"
+    );
+    assert_eq!(grant_count(&rig), 1, "nothing minted");
+    // Twelve abandoned prompts cost no strike: the right code still mints.
+    let reply = client.send(&req).expect("request");
+    let ok = client
+        .send(
+            &json!({"op": "grant_confirm", "challenge": reply["result"]["challenge"],
+            "code": rig.dialog.last_code()}),
+        )
+        .expect("confirm");
+    assert_eq!(ok["ok"], true, "{ok}");
 }
 
 #[test]

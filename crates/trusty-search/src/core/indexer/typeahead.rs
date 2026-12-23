@@ -21,9 +21,11 @@ use super::types::CodeChunk;
 /// Why: lexical-only is safe for per-keystroke use (no ONNX call, <30 ms);
 /// blended adds semantic + KG for richer suggestions when the caller can
 /// afford the latency (intended for debounced invocation).
-/// What: `Lexical` drives `SearchStage::Lexical`; `Blended` drives
-/// `SearchStage::Semantic` with `expand_graph = true`.
-/// Test: `typeahead_blended_mode_returns_results_tagged_by_source` (ignored,
+/// What: `Lexical` drives `SearchStage::Lexical`; `Blended` drives the
+/// unpinned hybrid stage with `expand_graph = false` (#13406: the semantic
+/// stage is vector-only now).
+/// Test: `typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags`,
+/// `typeahead_blended_mode_returns_results_tagged_by_source` (ignored,
 /// needs ONNX).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]

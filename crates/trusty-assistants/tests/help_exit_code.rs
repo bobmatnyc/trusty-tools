@@ -68,8 +68,15 @@ fn subcommand_help_exits_zero_and_prints_usage() {
         (&["config", "profile"], "ta config profile"),
         (&["config"], "ta config"),
         (&["list"], "ta list"),
+        (&["status"], "ta status [--all] [<instance>]"), // #13064
         (&["mcp-serve"], "ta mcp-serve"),
         (&["ask-daemon"], "ta ask-daemon <instance>"),
+        // #12453: the stop and agenda verbs.
+        (&["stop"], "ta stop <instance> --confirm <nonce>"),
+        (&["stop", "izzie"], "ta stop <instance>"),
+        (&["agenda"], "ta agenda <instance> add goal"),
+        (&["agenda", "izzie"], "ta agenda <instance> done <n>"),
+        (&["tui"], "ta tui [--url <server>]"), // #12453 I6
     ];
     for (verb, usage) in cases {
         for flag in ["--help", "-h"] {

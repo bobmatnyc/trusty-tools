@@ -559,3 +559,27 @@ fn resolve_operator_identity_ignores_ambient_env_override() {
         "derivation must stay hermetic: no environment reads in project_index_id.rs"
     );
 }
+
+/// #13137: a git that stalls on the operator probe yields `None` within the
+/// bound, the same as "git unavailable", and the stub is killed and reaped.
+/// Red with the `output_bounded` call in `resolve_operator_identity_with`
+/// reverted to `cmd.output()`: the stub then runs its full 60 s.
+#[cfg(unix)]
+#[test]
+fn operator_identity_is_none_when_git_stalls_13137() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let (stub, pidfile) = crate::git::tests::stall_stub(tmp.path());
+    let started = std::time::Instant::now();
+    let got = resolve_operator_identity_with(
+        tmp.path(),
+        stub.as_os_str(),
+        crate::git::tests::STALL_BOUND,
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(got, None, "a stalled probe yields no operator");
+    assert!(
+        elapsed < crate::git::tests::BOUNDED_CEILING,
+        "operator probe was not bounded: {elapsed:?}"
+    );
+    crate::git::tests::assert_child_gone(&pidfile);
+}

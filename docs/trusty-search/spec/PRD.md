@@ -147,7 +147,57 @@ an inline status tag. Source paths are cited where known.
 **FR-IDX-4 — File watching** ✅
 - *Vision:* Edits on disk update the index without a manual reindex.
 - *Current:* `notify` + `notify-debouncer-mini` (500 ms debounce) drive a watch
-  loop per index (`src/service/watcher.rs`, `watch_loop.rs`).
+  loop per index root (`src/service/watcher.rs`, `watch_loop.rs`). The
+  operating system's watch backend picks how a root is watched, in one place
+  (`watch_mode_for`, see #13721). The per-folder split runs on macOS only. On
+  macOS (FSEvents) the operating system watches each top-level directory of
+  the root, recursively, except `.claude`, `.git`, `.trusty-search`,
+  `.worktrees`, `.venv`, `__pycache__`, `node_modules` and `target`, which it
+  is never asked about. The root itself is not handed to the operating
+  system: a poll reads its direct entries every 2 s
+  (`src/service/split_watcher.rs`, `watch_scope.rs`). When a root's watch
+  starts and at least one top-level directory is watched, one full reconcile
+  of the root runs: macOS recreates its event stream for each directory added
+  during the start, so edits made then are lost. A top-level directory that is
+  deleted and recreated is watched again by the next root-level poll event,
+  and a reconcile runs; one that cannot be watched is logged as a warning, the
+  reconcile still runs, and the next poll event for it retries. On macOS the
+  watch loop judges excluded directory names relative to the root and also
+  drops events under a nested `.worktrees/`. Also on macOS the watcher's raw
+  event callback, before the debounce, drops events under excluded
+  directories nested at any depth (`a/node_modules/`, `pkg/sub/target/`, every
+  name the walker skips), so they queue no index work. Under the Architect's
+  root only (the root whose `.trusty-mpm.toml` sets `profile = "supervisor"`)
+  it also drops `local/cache/`, `local/meta/sched.alive*` and
+  `inbox/statusline-usage.json*`, relative to that root: `local/cache/` there
+  gets no live updates and a full reindex still covers it, while every other
+  root keeps live updates for these paths. A root inside a directory another
+  root's watcher already watches opens no watches of its own and is fed from
+  that stream. On Linux (inotify) and every
+  other backend nothing changes from before #13721: one recursive watch on the
+  root, no root-level poll, no re-arm, no reconcile when the watch starts, and
+  the watch loop's skip-directory check is the whole-path check it was.
+- *Limits:* (a) to (g) apply on macOS only. (a) A change to a file directly in
+  the root, or a new top-level directory, arrives up to 2 s late. (b) When a
+  top-level directory appears or disappears, the watch list changes and macOS
+  recreates its event stream; events in that moment are lost, so a full
+  reconcile of the tree runs after each change. (c) An excluded name below the
+  top level (a `target/` inside a crate) is still delivered by the operating
+  system, because it sits inside a watched top-level directory; the raw
+  callback drops it before the debounce. File-name patterns
+  (`exclude_globs`) do not narrow the operating system's watch list; the
+  indexer applies them to each event after delivery. (d) Each top-level
+  directory added or removed costs one full reconcile of that root. (e) The
+  root-level poll compares modification times at one-second resolution, so
+  two edits to the same root-level file within one second can go unseen until
+  the next change. (f) A re-arm that hangs in the operating system's
+  file-event service stalls that root's root-level poll; it does not block
+  shutdown. (g) A top-level directory whose name is not valid UTF-8 is not
+  watched by the operating system watcher. (h) On Linux the operating system
+  still delivers every event under the root, excluded directories included,
+  and the watch loop drops them after delivery, as before #13721. An index
+  rooted inside a skipped directory such as `.claude/worktrees/<id>` gets no
+  watcher updates there, also as before.
 - *Gap:* None material.
 
 ### 4.2 Lexical search — BM25 (`src/core/bm25.rs` → `trusty_common::bm25`, `src/service/grep.rs`)

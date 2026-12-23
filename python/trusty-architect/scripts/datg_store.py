@@ -26,7 +26,9 @@ STATUS = {
 }
 EVENTS = ("open", "escalated", "answered", "done", "drift", "reprio", "update")
 CODE_RE = re.compile(r"^[a-z][a-z0-9]{1,7}$")
-ID_RE = re.compile(r"^([a-z][a-z0-9]{1,7})-([GDAT])([0-9a-f]{2})$")
+# #11135: a base-34 suffix (0-9, a-z without o and l; ids36.DIGIT_RE); hex-era ids stay valid (hex is a subset).
+ID_DIGITS = "[0-9a-km-np-z]{2}"
+ID_RE = re.compile(rf"^([a-z][a-z0-9]{{1,7}})-([GDAT])({ID_DIGITS})$")
 TITLE_MAX = 120
 
 

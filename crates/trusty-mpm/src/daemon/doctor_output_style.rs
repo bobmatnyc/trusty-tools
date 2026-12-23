@@ -29,6 +29,8 @@
 //! `<home>/.claude/output-styles/`; the report names which scope the resolved
 //! value came from (see [`resolution_layers`]). #12077: with a project, the
 //! launch-settings record (`--settings`, above every file) is read first.
+//! #12488: no style anywhere and no record is the never-launched state, `Ok`
+//! with a note, by the predicate `tm validate` uses.
 //! Test: `output_style_ok_when_style_resolves`,
 //! `output_style_fail_when_id_unknown`, `output_style_warn_when_key_absent`,
 //! `output_style_fail_when_file_missing`, `output_style_fail_on_malformed_json`,
@@ -76,6 +78,7 @@ use std::path::{Path, PathBuf};
 
 use crate::core::bundle::OUTPUT_STYLES;
 use crate::core::claude_config::ClaudeConfigReader;
+use crate::core::deploy_validate::{OUTPUT_STYLE_AT_FIRST_LAUNCH, awaits_first_launch};
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::core::output_style::{
     ActiveStyle, COMPOSITE_STYLE_SUFFIX, ProjectStyleError, composite_path,
@@ -192,22 +195,29 @@ fn resolution_layers(project_dir: Option<&Path>, home: &Path) -> Vec<(PathBuf, &
 /// `<home>/.claude/output-styles/`, reporting `Fail`/`Ok` with the resolved
 /// scope (`"project-local"`/`"project"`/`"user-local"`/`"user"`) named in the
 /// message.
+/// #12488: the record read is the one for `project_dir`, else `home` — the
+/// project the `deployment` row validates. No style in any layer and no
+/// record is `Ok` with [`OUTPUT_STYLE_AT_FIRST_LAUNCH`] (see
+/// [`awaits_first_launch`]); a record without the key still warns, and an
+/// unreadable record still fails.
 /// Test: `output_style_ok_when_style_resolves`, `output_style_fail_when_id_unknown`,
 /// `output_style_warn_when_key_absent`, `output_style_fail_when_file_missing`,
 /// `output_style_falls_back_to_global_when_project_silent`,
-/// `output_style_project_local_wins_even_when_project_settings_correct`.
+/// `output_style_project_local_wins_even_when_project_settings_correct`,
+/// `output_style_is_informational_before_the_first_launch_12488`,
+/// `output_style_warns_when_a_launch_record_carries_no_style_12488`,
+/// `no_doctor_row_warns_on_a_never_launched_home_12488`.
 pub(crate) fn check_output_style(project_dir: Option<&Path>, home: &Path) -> DoctorCheck {
     // #12077: a launch delivers `outputStyle` on the launch-settings record,
     // whose `--settings` tier outranks every file layer below.
-    if let Some(project) = project_dir {
-        match record_style(project) {
-            Ok(Some((id, record))) => {
-                return evaluate_style(&id, project_dir, home, &record, "launch-settings record");
-            }
-            Ok(None) => {}
-            Err(check) => return check,
+    // #12488: with no project, the home's record, as the `deployment` row reads.
+    let record_exists = match record_style(project_dir.unwrap_or(home)) {
+        Ok((Some((id, record)), _)) => {
+            return evaluate_style(&id, project_dir, home, &record, "launch-settings record");
         }
-    }
+        Ok((None, exists)) => exists,
+        Err(check) => return check,
+    };
     let layers = resolution_layers(project_dir, home);
 
     for (path, scope) in &layers {
@@ -225,6 +235,15 @@ pub(crate) fn check_output_style(project_dir: Option<&Path>, home: &Path) -> Doc
         .map(|(p, _)| p.display().to_string())
         .collect::<Vec<_>>()
         .join(", ");
+    // #12488: the never-launched state is a note; the first launch writes the
+    // style on the record. A record without the key falls through to `Warn`.
+    if awaits_first_launch(None, record_exists) {
+        return DoctorCheck::new(
+            "output_style",
+            CheckStatus::Ok,
+            format!("{OUTPUT_STYLE_AT_FIRST_LAUNCH} (checked {checked})"),
+        );
+    }
     DoctorCheck::new(
         "output_style",
         CheckStatus::Warn,
@@ -236,20 +255,24 @@ pub(crate) fn check_output_style(project_dir: Option<&Path>, home: &Path) -> Doc
 }
 
 /// The `outputStyle` on `project`'s launch-settings record, with the record's
-/// path (#12077).
+/// path (#12077), and whether the record exists (#12488).
 ///
-/// What: `Ok(None)` when there is no record or it sets no style; `Err`, a
-/// ready-to-return `Fail` naming the record, when it cannot be read or parsed,
-/// so an unreadable record is never read as "no outputStyle configured".
+/// What: the style is `None` when there is no record or it sets no style;
+/// `Err`, a ready-to-return `Fail` naming the record, when it cannot be read
+/// or parsed, so an unreadable record is never read as "no outputStyle
+/// configured" nor as "never launched".
 /// Test: `output_style_reads_the_launch_settings_record_12077`,
-/// `output_style_fails_on_an_unreadable_launch_settings_record_12077`.
-fn record_style(project: &Path) -> Result<Option<(String, PathBuf)>, DoctorCheck> {
+/// `output_style_fails_on_an_unreadable_launch_settings_record_12077`,
+/// `output_style_warns_when_a_launch_record_carries_no_style_12488`.
+fn record_style(project: &Path) -> Result<(Option<(String, PathBuf)>, bool), DoctorCheck> {
     use crate::core::session_launch::{launch_keys::OUTPUT_STYLE_KEY, launch_keys_record_path};
     let keys = crate::core::session_launch::read_launch_keys(project)
         .map_err(|e| DoctorCheck::new("output_style", CheckStatus::Fail, e.to_string()))?;
-    Ok(keys
+    let exists = keys.is_some();
+    let style = keys
         .and_then(|keys| keys.get(OUTPUT_STYLE_KEY)?.as_str().map(str::to_owned))
-        .map(|id| (id, launch_keys_record_path(project))))
+        .map(|id| (id, launch_keys_record_path(project)));
+    Ok((style, exists))
 }
 
 /// Validate a resolved `outputStyle` id against the known styles and the
@@ -445,7 +468,7 @@ fn evaluate_project_style(
 /// Test: `staleness_orphan_exempts_configured_custom_id`.
 fn resolve_effective_style_id(project_dir: Option<&Path>, home: &Path) -> Option<String> {
     // #12077: the record outranks every file layer, as in `check_output_style`.
-    if let Some(Ok(Some((id, _)))) = project_dir.map(record_style) {
+    if let Some(Ok((Some((id, _)), _))) = project_dir.map(record_style) {
         return Some(id);
     }
     for (path, _) in resolution_layers(project_dir, home) {

@@ -200,6 +200,31 @@ fn validate_reports_each_broken_rule() {
     assert!(broken(&format!("{two},{two}")).contains("duplicate id"));
 }
 
+/// #12294: `OUTPUT_TYPES` at the freeze `2b2096bf06` holds five types; an
+/// `ids_headroom` artifact (no path, as `meta_registry.lint` allows) loads,
+/// and an unknown type is refused with the five-type list.
+#[test]
+fn ids_headroom_artifact_is_a_known_type() {
+    let job = |kind: &str| {
+        format!(
+            r#"{{"version":1,"jobs":[{{"id":"M09","title":"t","owner":"architect","enabled":true,"managed_by":"meta_due","schedule":{{"every":"1d"}},"check":{{"artifact":{{"type":"{kind}","max_age_h":24}},"runner":"skill x"}}}}]}}"#
+        )
+    };
+    let reg = parse(&job("ids_headroom")).expect("ids_headroom is accepted");
+    let art = &reg.jobs[0].check.as_ref().expect("check").artifact;
+    assert_eq!(art.kind, "ids_headroom");
+    assert_eq!(art.path, None);
+    match parse(&job("headroom")) {
+        Err(SchedError::Invalid(p)) => assert_eq!(
+            p,
+            [
+                "M09: check.artifact.type is not glob, jsonl_event, json_field, stamp or ids_headroom"
+            ]
+        ),
+        other => panic!("expected invalid, got {other:?}"),
+    }
+}
+
 #[test]
 fn state_round_trips_through_an_atomic_save() {
     let dir = tempfile::tempdir().unwrap();

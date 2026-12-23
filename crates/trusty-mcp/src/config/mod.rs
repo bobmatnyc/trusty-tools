@@ -33,6 +33,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+pub mod claude_approval;
 pub mod claude_code;
 pub mod file;
 pub mod resolve;

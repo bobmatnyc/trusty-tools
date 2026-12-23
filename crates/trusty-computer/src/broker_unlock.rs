@@ -66,13 +66,16 @@ impl<L: Launcher> Broker<L> {
             tools: Vec::new(),
             ttl_secs: 0,
             code: code.clone(),
+            session: String::new(),
+            window_id: 0,
         };
         let outcome = consent::ask(self.dialog(), prompt, self.dialog_timeout());
         let now = self.now();
         let mut inner = self.lock();
         let refused = match outcome {
             DialogOutcome::Confirmed => None,
-            DialogOutcome::Denied => {
+            // #13489: a dismissal stays a denial on the operator path.
+            DialogOutcome::Denied | DialogOutcome::Dismissed => {
                 Some(("dialog_denied", "the operator denied the unlock".into()))
             }
             DialogOutcome::TimedOut => Some(("dialog_timeout", "no answer in the dialog".into())),
@@ -85,7 +88,9 @@ impl<L: Launcher> Broker<L> {
             Ok(c) => c,
             Err(e) => return inner.refuse(rec, "random_failed", &e.to_string()),
         };
-        let reply = inner.audited(rec, json!({"ok": true, "result": {"challenge": challenge}}));
+        // #12942: the CLI stops waiting for the code when it expires.
+        let result = json!({"challenge": challenge, "code_expires_in": DIALOG_CODE_TTL});
+        let reply = inner.audited(rec, json!({"ok": true, "result": result}));
         if reply["ok"] == json!(true) {
             inner.consent.unlock = Some(UnlockChallenge {
                 challenge,

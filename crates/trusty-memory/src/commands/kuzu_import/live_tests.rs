@@ -342,7 +342,8 @@ fn ms(d: Duration) -> f64 {
 /// daemon probe is faked so the timing never depends on the host's daemon.
 /// Must run alone, or an earlier test may have seeded the mock embedder.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "timing harness; needs TRUSTY_KUZU_PYTHON and the fastembed model"]
 async fn live_import_embedding_time_per_memory() {
     let Some(py) = live_python() else { return };

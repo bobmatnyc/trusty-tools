@@ -112,13 +112,17 @@ pub async fn ensure_daemon_up(client: &DaemonClient) -> Result<()> {
 /// What: fast path on one probe; otherwise spawn `trusty-search start` unless a
 /// daemon process already holds the lockfile, then probe every 500 ms for up to
 /// [`READY_TIMEOUT`] behind a spinner. #9214: the same lines the HTTP guard
-/// printed; it never dials TCP.
+/// printed; it never dials TCP. #12840: before either wait, a socket the
+/// spawned daemon would be refused on (not the production socket, on the
+/// production data dir) fails at once.
 ///
 /// # Errors
 ///
-/// The same set as [`ensure_daemon_up`].
+/// The same set as [`ensure_daemon_up`], plus the #12840 refusal, which names
+/// the lock holder's pid and socket where known.
 ///
-/// Test: `ensure_daemon_up_names_the_socket_when_it_never_answers`.
+/// Test: `ensure_daemon_up_names_the_socket_when_it_never_answers`,
+/// `auto_start_on_a_non_production_socket_fails_fast_naming_the_holder`.
 pub async fn ensure_daemon_up_with_device(
     client: &DaemonClient,
     device: Option<&str>,
@@ -126,6 +130,14 @@ pub async fn ensure_daemon_up_with_device(
     if client.is_up().await {
         return Ok(());
     }
+    // #12840: the daemon we would spawn inherits our env, so it would be
+    // refused; fail now with the holder's pid and socket, not at READY_TIMEOUT.
+    crate::service::start_socket_gate::check_start_socket(Some(client.socket())).map_err(|e| {
+        anyhow!(
+            "no trusty-search daemon answers on {}, and one cannot be started there: {e}",
+            client.socket().display()
+        )
+    })?;
     if crate::service::running_daemon_pid().is_some() {
         eprintln!(
             "{} trusty-search daemon already running, waiting for it to become ready…",

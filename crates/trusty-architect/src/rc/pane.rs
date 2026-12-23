@@ -12,8 +12,7 @@
 use std::path::PathBuf;
 
 use super::RcError;
-use crate::input::{InputState, classify_input};
-use crate::poller::steps::usage::probe::turn_running;
+use crate::input::{InputState, classify_turn};
 use crate::questions::{ExactTarget, QuestionsError, Socket, TmuxCli};
 
 /// Which of the scripts' two tmux paths a call takes.
@@ -91,17 +90,16 @@ impl RcTmux for NoTmux {
 /// `input-state.py <pane>`'s line less the pane: `<state> | <text[:100]>`,
 /// or `no-prompt |`.
 pub(crate) fn box_line(capture: &str) -> String {
-    let (state, text) = classify_input(capture);
-    let name = match state {
-        InputState::NoPrompt => return "no-prompt |".to_owned(),
-        s if s.accepts_input() && turn_running(capture) => "busy",
-        s => s.as_str(),
-    };
+    // #12433: the one `classify_turn` port, shared with the `input-state` verb.
+    let (state, text) = classify_turn(capture);
+    if state == InputState::NoPrompt {
+        return "no-prompt |".to_owned();
+    }
     let shown: String = text.chars().take(100).collect();
-    format!("{name} | {shown}")
+    format!("{state} | {shown}")
 }
 
-/// One session's pane: `=<s>` for `has-session`, `=<s>:` for the rest.
+/// One session's pane: [`ExactTarget::session`] for `has-session`, `=<s>:` for the rest.
 pub(crate) struct Pane<'a> {
     tmux: &'a dyn RcTmux,
     session: ExactTarget,
@@ -209,6 +207,31 @@ mod tests {
         assert_eq!(box_line("no prompt\n"), "no-prompt |");
         let long = format!("❯ {}\n", "é".repeat(150));
         assert_eq!(box_line(&long), format!("typed | {}", "é".repeat(100)));
+    }
+
+    /// Records every call's argv; every call answers exit 0.
+    struct Recorder(std::cell::RefCell<Vec<String>>);
+
+    impl RcTmux for Recorder {
+        fn tmux(&self, _via: Via, args: &[&str]) -> Result<(i32, Vec<u8>), RcError> {
+            self.0.borrow_mut().push(args.join(" "));
+            Ok((0, Vec::new()))
+        }
+    }
+
+    /// #13643: `Pane::new` (rc, `session::fleet`, `session::self_clear`)
+    /// probes a dotted fleet name as `=<name>:`, the form tmux 3.7 reads as
+    /// that session; a name that prefixes it stays the exact `=<name>`.
+    #[test]
+    fn pane_has_session_targets_a_dotted_name_exactly_13643() -> Result<(), RcError> {
+        let rec = Recorder(std::cell::RefCell::new(Vec::new()));
+        assert!(Pane::new(&rec, "tm-x.y").has_session()?);
+        assert!(Pane::new(&rec, "tm-x").has_session()?);
+        assert_eq!(
+            *rec.0.borrow(),
+            ["has-session -t =tm-x.y:", "has-session -t =tm-x"]
+        );
+        Ok(())
     }
 
     #[test]

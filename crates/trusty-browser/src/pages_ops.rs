@@ -37,7 +37,8 @@ pub struct Session {
     pub journal: Journal,
     /// Screenshots a coordinate action may name, oldest first (#11211).
     pub captures: Vec<Capture>,
-    /// Tabs this session opened with `open_tab`, by worker generation; only these close (#11208).
+    /// Tabs this session opened with `open_tab`, by `pages_capture::opener_key`; only these
+    /// close (#11208, #13361).
     pub opened: Vec<(String, i64)>,
 }
 
@@ -49,6 +50,7 @@ const FRAME_OPS: &[&str] = &[
     "page_click",
     "page_hover",
     "page_type",
+    "page_replace_text",
     "page_press",
     "page_select",
     "page_scroll",
@@ -75,8 +77,14 @@ const KEEP_LEASE: &[&str] = &[
     "StaleCapture",
     "OutOfViewport",
     "CaptureTooLarge",
-    // #12246: a refused secret field keeps the lease.
+    // #12246, #12437: a focus the keys cannot reach keeps the lease.
     "NotTypable",
+    // #14053: the tab still shows the lease's document, changed or not.
+    "TextNotFound",
+    "AmbiguousText",
+    "LinkInRange",
+    "EmbeddedContent",
+    "TextDamaged",
 ];
 
 pub(crate) fn hosted(origin: Option<&str>) -> Result<Option<String>, Stop> {
@@ -105,6 +113,10 @@ pub(crate) fn peer_of(core: &Core, grant: &Grant) -> Result<Arc<Peer>, Refusal> 
 }
 
 /// One page command with the contract's grant and lease fate on refusal (`Pages.send`).
+///
+/// Test: `an_unknown_click_naming_its_reason_keeps_the_lease`,
+/// `an_unknown_navigate_naming_its_reason_drops_the_lease`,
+/// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link` in `tests/parity_pages.rs`.
 pub(crate) async fn send(
     core: &Core,
     grant: &Grant,
@@ -125,11 +137,6 @@ pub(crate) async fn send(
             }
         }
     };
-    let mut args = args;
-    // #12246: the granted sites ride along only while the profile holds a typing grant.
-    if let Some(sites) = core.typing_args(&grant.route.profile, op) {
-        args.push(("secret_origins", sites));
-    }
     set_busy(true);
     let result = peer.page(&*core.entropy, op, &grant.ident, args).await;
     set_busy(false);
@@ -140,7 +147,11 @@ pub(crate) async fn send(
         return Err(exc);
     }
     let mut inner = core.lock();
-    if let Some((generation, tab)) = &claim {
+    // #12660: a click the worker answered OutcomeUnknown itself (it names a `reason`) ended
+    // before the reply, and a read the broker stopped waiting for changed nothing, so the
+    // lease stays usable. Any other op, or a lost reply (no `reason`), still drops it.
+    let answered = crate::refusal::unfinished_keeps_lease(op, &exc);
+    if let Some((generation, tab)) = claim.as_ref().filter(|_| !answered) {
         inner
             .claims
             .retain(|c| !(&c.generation == generation && c.tab == *tab));
@@ -279,29 +290,17 @@ pub async fn run(
     if session.journal.len() >= JOURNAL_LIMIT {
         return Err(Refusal::new("SessionFull").into());
     }
-    let field = |k: &str| request.get(k).cloned().unwrap_or(Json::Null);
-    let mut args = vec![("tab", Json::Int(tab))];
-    if op == "page_navigate" {
-        args.push(("url", field("url")));
-    } else if !HISTORY.contains(&op) {
-        let document = claim.document.clone().map_or(Json::Null, Json::from);
-        args.extend([("document", document), ("ref", field("ref"))]);
-        match op {
-            "page_click" => args.extend(pages::controls(request)?),
-            "page_type" => args.push(("text", field("text"))),
-            "page_scroll" => args.extend([("to", field("to")), ("wait_ms", field("wait_ms"))]),
-            "page_upload" => args.push(("files", field("files"))),
-            "page_press" => args.extend([("key", field("key")), ("modifiers", field("modifiers"))]),
-            "page_select" => args.push(("value", field("value"))),
-            "page_drag" => args.push(("target", field("target"))),
-            _ => {}
-        }
-    }
+    let args = crate::pages_args::action(op, request, tab, claim.document.as_deref())?;
     let raw = match send(core, grant, claim.key(), &claim.peer, op, args).await {
         Ok(raw) => raw,
         Err(exc) => {
             // #11352: TextDropped reports typing that ran, so a retry must not type again.
-            if matches!(exc.code.as_str(), "OutcomeUnknown" | "TextDropped") {
+            // #14053: so does TextDamaged.
+            let exc = crate::refusal::with_reload_next(op, exc);
+            if matches!(
+                exc.code.as_str(),
+                "OutcomeUnknown" | "TextDropped" | "TextDamaged"
+            ) {
                 let copy = pages::remembered(request);
                 session.journal.insert(rid, (copy, exc.response()));
             }
@@ -309,7 +308,8 @@ pub async fn run(
         }
     };
     let (result, where_) = if op == "page_navigate" || HISTORY.contains(&op) {
-        let result = pages::shaped(&raw, pages::LANDED)?;
+        let mut result = pages::shaped(&raw, pages::LANDED)?;
+        crate::refusal::name_landed_access_next(&mut result); // #12639
         let document = opt_str(result.get("document"));
         let access = result.get("access") == Some(&Json::Bool(true));
         let origin = opt_str(result.get("origin")).filter(|_| access);
@@ -327,6 +327,7 @@ pub async fn run(
         };
         let cut = matches!(op, "page_type" | "page_press") && raw.get("truncated").is_some();
         let shape: Shape = match op {
+            "page_replace_text" => pages::REPLACED,
             "page_scroll" => pages::SCROLLED,
             "page_select" => pages::SELECTED,
             "page_drag" => pages::DRAGGED,
@@ -371,6 +372,7 @@ async fn tabs(core: &Core, grant: &Grant) -> Result<Ran, Refusal> {
         .filter(in_scope)
         .map(|e| Json::object(keys.map(|k| (k, e.get(k).cloned().unwrap_or(Json::Null)))))
         .collect();
+    let tabs = crate::pages_orphans::marked(core, &peer.generation, entries, tabs); // #12716
     let reply = Json::object([("ok", Json::Bool(true)), ("tabs", Json::Array(tabs))]);
     Ok((reply, None, None))
 }
@@ -391,6 +393,8 @@ async fn query(
     } else {
         pages::FOUND
     };
+    // #12440: a read of a hidden tab may say why it forced no frame first.
+    let (raw, unpainted) = crate::pages_frames::unpainted(&raw, op == "page_read")?;
     // #11301: the optional `frames` and `denied_frames` of a cross-origin child-frame read.
     let result = crate::pages_frames::framed(&raw, shape)?;
     let document = opt_str(result.get("document"));
@@ -404,6 +408,9 @@ async fn query(
     });
     let mut reply = reply_with(ok_tab(claim.tab), result);
     reply.insert("document_changed", Json::Bool(changed));
+    if let Some(note) = unpainted {
+        reply.insert("unpainted", note);
+    }
     Ok((reply, Some(claim.tab), hosted(origin.as_deref())?))
 }
 
@@ -542,7 +549,9 @@ async fn select(core: &Arc<Core>, session: &Session, grant: &Grant, tab: i64) ->
     } else {
         None
     };
-    Ok((reply_with(head, seen), Some(tab), where_))
+    let mut reply = reply_with(head, seen);
+    crate::refusal::name_access_next(&mut reply); // #12639: never a bare `access: false`.
+    Ok((reply, Some(tab), where_))
 }
 
 /// A fresh code-session lease on `tab`, expiring [`TTL`] after `now`.

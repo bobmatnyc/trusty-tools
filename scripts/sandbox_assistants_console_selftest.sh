@@ -12,11 +12,12 @@
 # What: runs the launcher from a caller environment (built with `env -i`)
 #   polluted with fake secrets, against the given binaries, on a free
 #   127.0.0.1 port. Cases:
-#     dry-run       the printed env names are exactly the pinned sets; nothing
-#                   is created
+#     dry-run       the printed env names are exactly the pinned sets; the
+#                   mock is echo by default and `--mock-llm echo-wait` is
+#                   passed on (#12453); nothing is created
 #     refusals      a 0.0.0.0 bind, a --dir under a dot-env-local file, a
-#                   relative binary and an invalid instance exit 1; an
-#                   unknown argument 2
+#                   relative binary, an invalid instance and an unknown
+#                   --mock-llm mode exit 1; an unknown argument 2
 #     list          GET /api/console/assistants names the seeded instance only:
 #                   not OKG, bob-kb or README.md (AC1)
 #     history       the two seeded turns, oldest first
@@ -127,6 +128,14 @@ expect_eq "dry-run daemon env" "$(sed -n 's/.*: daemon env -i (names): //p' "$TM
   "HOME PATH TRUSTY_SANDBOX TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_SOCKET TCODE_MOCK_LLM"
 expect_eq "dry-run console env" "$(sed -n 's/.*: console env -i (names): //p' "$TMP_ROOT/dry.out")" \
   "HOME PATH TRUSTY_SANDBOX TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MPM_ROOT TRUSTY_SECRETS_EXTERNAL"
+expect_eq "dry-run mock default" "$(sed -n 's/.*: mock llm: //p' "$TMP_ROOT/dry.out")" "echo"
+# #12453: the chosen mock mode reaches the daemon's TCODE_MOCK_LLM.
+set +e
+launcher_env --console-bin "$CONSOLE_BIN" --ta-bin "$TA_BIN" --dir "$DRY" --bind "127.0.0.1:$PORT" --mock-llm echo-wait --dry-run > "$TMP_ROOT/dry-wait.out" 2>&1
+S=$?
+set -e
+expect_eq "dry-run --mock-llm exit" "$S" 0
+expect_eq "dry-run --mock-llm echo-wait" "$(sed -n 's/.*: mock llm: //p' "$TMP_ROOT/dry-wait.out")" "echo-wait"
 expect_eq "dry-run created nothing" "$(ls -A "$DRY")" ""
 
 # ── refusals ─────────────────────────────────────────────────────────────
@@ -147,6 +156,7 @@ expect_refusal bind-any 1 --console-bin "$CONSOLE_BIN" --ta-bin "$TA_BIN" --dir 
 expect_refusal env-local 1 --console-bin "$CONSOLE_BIN" --ta-bin "$TA_BIN" --dir "$TMP_ROOT/envlocal/inner" --bind "127.0.0.1:$PORT"
 expect_refusal rel-bin 1 --console-bin trusty-console --ta-bin "$TA_BIN" --dir "$REF"
 expect_refusal bad-instance 1 --console-bin "$CONSOLE_BIN" --ta-bin "$TA_BIN" --dir "$REF" --instance OKG
+expect_refusal bad-mock 1 --console-bin "$CONSOLE_BIN" --ta-bin "$TA_BIN" --dir "$REF" --mock-llm openrouter
 expect_refusal bad-arg 2 --console-bin "$CONSOLE_BIN" --ta-bin "$TA_BIN" --nope
 expect_eq "refusals created nothing" "$(ls -A "$REF")$(ls -A "$TMP_ROOT/envlocal/inner")" ""
 

@@ -1,0 +1,2 @@
+Added
+- `search_with_brave(query, SearchOptions, Option<&Brave>)`: the keyed Brave Search API as one more engine in the same fan-out. The caller passes the key to `Brave::new`; the crate never reads it from the environment or a store, and keeps it out of `Debug` output and failure reasons. Brave's results merge with the keyless engines' and rank first. A Brave failure (HTTP status, timeout, bad JSON) is listed in `SearchReport::failed` and the keyless results still return. Without a `Brave`, search behaves as before (#12453).

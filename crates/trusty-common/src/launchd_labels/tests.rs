@@ -189,6 +189,10 @@ const SCAN_EXEMPT_PATHS: &[&str] = &[
     "trusty-browser/src/vault.rs",
     // #9171 A1: trusty-architect is a leaf; cannot depend on trusty-common
     "trusty-architect/src/sched/plist.rs",
+    // #12873: the ta-chat deploy scripts keep the legacy label
+    // `com.bobmatnyc.ta-chat` until the #12873 rename ships.
+    "scripts/deploy-ta-chat.sh",
+    "scripts/deploy-ta-chat_selftest.sh",
 ];
 
 /// Why (#4919, and #2827 before it): every re-fix so far corrected one literal

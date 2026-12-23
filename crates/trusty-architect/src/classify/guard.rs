@@ -23,6 +23,10 @@ const ESC: char = '\u{1b}';
 /// on the `❯` row and on each wrapped row is printed while dim is on (see
 /// [`all_visible_dim`]). Otherwise it returns `NoPrompt` (no readable box) or
 /// `Typed` (the box holds text it cannot prove is a suggestion).
+/// #12433: it reads the box, not the turn: a running turn is never `Busy`
+/// here, because the poller's wake types into the Architect's running turn by
+/// design (`fleet_poll_wake.py`). A caller that must not queue behind a turn
+/// reads [`crate::classify_turn`] first.
 /// Test: `unrecognised_captures_never_accept_input`,
 /// `test_wake_detects_its_own_stale_pointer_and_does_not_send`.
 pub fn input_state_for_send(capture: &str) -> SendReading {

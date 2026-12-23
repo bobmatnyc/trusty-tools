@@ -15,11 +15,13 @@
 mod test_daemon;
 
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use fs4::FileExt;
+use tokio::net::UnixStream;
+use tokio::sync::oneshot;
 use trusty_search::service::daemon_client::DaemonClient;
 
 const BOOT: Duration = Duration::from_secs(90);
@@ -27,6 +29,11 @@ const POLL: Duration = Duration::from_millis(100);
 
 /// Spawn `start --foreground` on `data_dir`, stderr to `<data_dir>/<log>`.
 fn spawn_start(data_dir: &Path, log: &str, supervised: bool) -> Child {
+    spawn_start_on(data_dir, log, supervised, None)
+}
+
+/// [`spawn_start`], probing the holder at `socket` (`start --socket`) when set.
+fn spawn_start_on(data_dir: &Path, log: &str, supervised: bool, socket: Option<&Path>) -> Child {
     let home = data_dir.join("home");
     std::fs::create_dir_all(&home).expect("create fake HOME");
     let log = File::create(data_dir.join(log)).expect("create log");
@@ -46,6 +53,9 @@ fn spawn_start(data_dir: &Path, log: &str, supervised: bool) -> Child {
         .stderr(log);
     if supervised {
         cmd.env("TRUSTY_SEARCH_TEST_ASSUME_LAUNCHD_SUPERVISED", "1");
+    }
+    if let Some(socket) = socket {
+        cmd.arg("--socket").arg(socket);
     }
     cmd.spawn().expect("spawn trusty-search start --foreground")
 }
@@ -93,6 +103,42 @@ fn wait_exit(child: &mut Child, bound: Duration) -> Option<ExitStatus> {
 
 fn log_of(data_dir: &Path, name: &str) -> String {
     std::fs::read_to_string(data_dir.join(name)).unwrap_or_default()
+}
+
+/// Wait until `child` logs that it is standing by.
+///
+/// Why (#12754): a fixed 1.5 s sleep sent SIGTERM before a loaded standby
+/// reached its wait loop, so the test did not exercise SIGTERM while
+/// standing by. #13062: the standby now also ends on a SIGTERM latched before
+/// its first stop poll, so no extra wait follows the log line.
+/// What: polls `<data_dir>/<log>` for "standing by" up to [`BOOT`], stopping
+/// early if the child exits. `Err` carries the log, so the caller can reap
+/// its processes before it fails.
+fn wait_standing_by(data_dir: &Path, log: &str, child: &mut Child) -> Result<(), String> {
+    wait_for_log(data_dir, log, child, "standing by")
+}
+
+/// Wait until `child` logs `needle`, up to [`BOOT`].
+///
+/// Why (#13062): a test that signals the standby must first know its stop
+/// handlers exist; the "stop handlers armed" line says so.
+/// What: polls `<data_dir>/<log>` for `needle`, stopping early if the child
+/// exits. `Err` carries the log, so the caller can reap before it fails.
+fn wait_for_log(data_dir: &Path, log: &str, child: &mut Child, needle: &str) -> Result<(), String> {
+    let deadline = Instant::now() + BOOT;
+    while !log_of(data_dir, log).contains(needle) {
+        if let Some(st) = child.try_wait().expect("poll standby") {
+            return Err(format!("standby exited {st:?}: {}", log_of(data_dir, log)));
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "no {needle:?} within {BOOT:?}: {}",
+                log_of(data_dir, log)
+            ));
+        }
+        std::thread::sleep(POLL);
+    }
+    Ok(())
 }
 
 /// Why: the core of #10358 - stand by, take over, stop cleanly.
@@ -154,13 +200,123 @@ async fn sigterm_while_standing_by_exits_zero_and_leaves_the_holder() {
     let mut holder = spawn_start(dir, "holder.log", false);
     wait_up(dir).await;
     let mut standby = spawn_start(dir, "standby.log", true);
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // #12754: SIGTERM only once the standby is in its wait loop.
+    if let Err(why) = wait_standing_by(dir, "standby.log", &mut standby) {
+        for child in [&mut standby, &mut holder] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        panic!("{why}");
+    }
     term(standby.id());
     let end = wait_exit(&mut standby, Duration::from_secs(15));
     let holder_up = client(dir).is_up().await;
     let _ = holder.kill();
     let _ = holder.wait();
     assert_eq!(end.map(|s| s.success()), Some(true), "exit: {end:?}");
+    assert!(holder_up, "the holder must keep serving");
+}
+
+/// Copy one client connection to the holder's real socket until both ends close.
+async fn forward(mut client: UnixStream, upstream: PathBuf) {
+    if let Ok(mut holder) = UnixStream::connect(&upstream).await {
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut holder).await;
+    }
+}
+
+/// A socket proxy in front of the holder that holds its FIRST connection.
+///
+/// Why (#13062): the standby's first `search.health` probe runs after
+/// `early_stop::arm` and before the loop first polls its stop future. Holding
+/// that probe's answer keeps the standby inside that window for as long as the
+/// test needs, with no sleep.
+/// What: binds `listen` (hardened, so the standby's client accepts it). The
+/// first connection waits until its request is readable, reports on the
+/// returned receiver, then is forwarded to `upstream` once the returned sender
+/// fires. Every later connection is forwarded at once.
+fn gated_proxy(listen: &Path, upstream: PathBuf) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+    let listener = trusty_common::uds::bind_hardened(listen).expect("bind the gate socket");
+    let (dialled_tx, dialled_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let Ok((first, _)) = listener.accept().await else {
+            return;
+        };
+        let _ = first.readable().await;
+        let _ = dialled_tx.send(());
+        let held = upstream.clone();
+        tokio::spawn(async move {
+            if release_rx.await.is_ok() {
+                forward(first, held).await;
+            }
+        });
+        while let Ok((next, _)) = listener.accept().await {
+            tokio::spawn(forward(next, upstream.clone()));
+        }
+    });
+    (dialled_rx, release_tx)
+}
+
+/// Why (#13062): a SIGTERM that lands after `early_stop::arm` but before the
+/// standby loop first polls its stop future was latched only by `early_stop`,
+/// so the standby never exited. Before the fix this test ends with
+/// `exit: None` (killed at the 15 s bound).
+/// What: a healthy holder sits behind [`gated_proxy`]; the supervised standby
+/// probes it through `--socket`. While its first probe is held (inside the
+/// window), the test waits for "stop handlers armed", sends SIGTERM and waits for the arm task's "received
+/// SIGTERM" log line, so the signal is latched before the stop future exists.
+/// Then the probe is answered. The standby must exit 0 and the holder keep
+/// serving. No "standing by" log line and no sleep time the signal.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sigterm_before_the_first_stop_poll_ends_the_standby() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = tmp.path();
+    let mut holder = spawn_start(dir, "holder.log", false);
+    wait_up(dir).await;
+    let gate = dir.join("gate.sock");
+    let (dialled, release) = gated_proxy(&gate, dir.join("trusty-search.sock"));
+    let mut standby = spawn_start_on(dir, "standby.log", true, Some(&gate));
+
+    if !matches!(tokio::time::timeout(BOOT, dialled).await, Ok(Ok(()))) {
+        let log = log_of(dir, "standby.log");
+        for child in [&mut standby, &mut holder] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        panic!("the standby never probed the holder within {BOOT:?}: {log}");
+    }
+    // #13062: SIGTERM only once `arm` has installed the handlers; before that
+    // the default action kills the standby (wait status 15).
+    if let Err(why) = wait_for_log(dir, "standby.log", &mut standby, "stop handlers armed") {
+        for child in [&mut standby, &mut holder] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        panic!("{why}");
+    }
+    term(standby.id());
+    // The probe times out at 2 s (`PROBE_TIMEOUT`), and a timed-out probe
+    // refuses; release well before that even if the log line is late.
+    let latch_deadline = Instant::now() + Duration::from_millis(1500);
+    while !log_of(dir, "standby.log").contains("received SIGTERM")
+        && Instant::now() < latch_deadline
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let latched = log_of(dir, "standby.log").contains("received SIGTERM");
+    let _ = release.send(());
+
+    let end = wait_exit(&mut standby, Duration::from_secs(15));
+    let standby_log = log_of(dir, "standby.log");
+    let holder_up = client(dir).is_up().await;
+    let _ = holder.kill();
+    let _ = holder.wait();
+    assert_eq!(
+        end.map(|s| s.success()),
+        Some(true),
+        "exit: {end:?} (latched while held: {latched}): {standby_log}"
+    );
     assert!(holder_up, "the holder must keep serving");
 }
 

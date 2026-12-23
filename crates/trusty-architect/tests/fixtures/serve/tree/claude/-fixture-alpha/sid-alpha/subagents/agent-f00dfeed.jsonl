@@ -1,0 +1,1 @@
+{"type": "assistant", "timestamp": "2099-01-01T00:00:30.000Z", "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "tool_use", "id": "toolu_x", "name": "Write", "input": {"file_path": "/fixture/docs/guide.md", "content": "Guide\nline two"}}], "usage": {"input_tokens": 50, "output_tokens": 40}}, "requestId": "d1"}

@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.4.0] — 2026-12-06
+
+### Added
+
+- `slack-mcp --version` (or `-V`) prints `slack-mcp <version>` and exits before any Slack credential lookup, so an install script can check the binary without a token or a Keychain read (#12453).
+- `slack-mcp serve --permalinks` adds a `permalink` to every message `slack_read_channel` and `slack_read_thread` return (`<workspace url>/archives/<channel>/p<ts>`, with `?thread_ts=…&cid=…` on a thread reply). The workspace URL comes from one cached `auth.test` call. With the flag on, a read that cannot build its permalinks fails instead of returning messages without them. Without the flag the output is unchanged and no `auth.test` call is made (#12453).
+- `slack_list_channels`, `slack_search_channels` and `slack_search_messages` carry Slack's `is_im` and `is_mpim` flags on each channel or match when Slack sends them. An answer without the flags is unchanged (#12453).
+- `slack_canvas_create` takes an optional `editor_user_ids` list (up to 20 user IDs). After a successful create it grants those users `write` through `canvases.access.set`, with or without `channel_id`, and returns Slack's reply under `access`. A failed grant still returns the `canvas_id`, with the error under `access`. A list that is not an array of strings, or holds more than 20 ids, is refused before the canvas is created. Without `editor_user_ids` the tool sends the same requests and returns the same result as before (#12627).
+
 ## [0.3.1] — 2026-11-27
 
 ### Changed

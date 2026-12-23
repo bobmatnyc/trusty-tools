@@ -8,7 +8,9 @@ What: builds `base_datg/` (a small synthetic ledger) with `datg.py`, replays `st
 on a copy of it with `datg.py`/`ilio.py`, and records each step's stdout, stderr and exit
 code (`golden/steps.jsonl`) plus the final files (`golden/datg/`). Paths are written as
 `@P@` (project) and `@I@` (ILIO_DIR).
-Usage: generate.py <architect scripts dir> [--steps-only]
+Usage: generate.py <architect scripts dir> [--keep-base]
+--keep-base replays the steps on the committed `base_datg/` instead of rebuilding it, so a
+script change rewrites `steps.jsonl` and `golden/` only; base_datg is an input to many other goldens (#12294).
 Test: `tests/il_golden.rs` replays the same steps with the Rust binary.
 """
 import json
@@ -50,7 +52,8 @@ def base(scripts, work):
         (T0 + 120, ["add", "G", "--title", "Handle ad-hoc tasks (standing)"], None),
         (T0 + 180, ["add", "G", "--title", "Later: tidy the docs", "--rank", "8"], None),
         (T0 + 240, ["add", "D", "--title", "Which path? café ✓", "--goal", "fx-G01", "--opts", "Fast*,Slow"], None),
-        (T0 + 300, ["add", "A", "--title", "Bob: sign the form", "--goal", "fx-G01", "--opts", "done*"], None),
+        # #12294: at the freeze 2b2096bf06 an A needs two options.
+        (T0 + 300, ["add", "A", "--title", "Bob: sign the form", "--goal", "fx-G01", "--opts", "done*,later"], None),
         (T0 + 360, ["add", "D", "--title", "drift: scope creeping", "--goal", "fx-G01"], None),
         (T0 + 420, ["add", "T", "--title", "Write the spec", "--goal", "fx-G01", "--done-when",
                     "spec merged; see local/briefs/2026-11-01-spec.md"], None),
@@ -155,6 +158,13 @@ def steps_list():
     d(["add", "T", "--title", "No done when", "--goal", "fx-G01"], S + 820)
     d(["add", "T", "--title", "Relay the answer", "--goal", "fx-G01", "--done-when", "z"], S + 830)
     d(["add", "D", "--title", "x", "--goal", "nope"], S + 840)
+    # #12294: the freeze's measured refusals: `_lim` ends with ` (got N)`; `_check_opts` names the count and label length.
+    d(["act", "--who", "w" * 61, "--what", "x"], S + 841)
+    d(["add", "D", "--title", "Five options", "--goal", "fx-G01", "--opts", "a,b,c,d,e"], S + 842)
+    d(["add", "D", "--title", "Long option label", "--goal", "fx-G01", "--opts", "y" * 161 + "*,n"], S + 843)
+    # #13005: `_check_opts` at the freeze refuses a label holding `;` and exactly one option.
+    d(["add", "D", "--title", "Semicolon options", "--goal", "fx-G01", "--opts", "Fast*;Slow"], S + 844)
+    d(["add", "A", "--title", "One option", "--goal", "fx-G01", "--opts", "done*"], S + 845)
     d(["close", "fx-T04", "--outcome", ""], S + 850)
     d(["session", "set", "--wait", "bad:thing"], S + 860)
     d(["session", "set", "--owe", "x=latest@r"], S + 870)
@@ -214,15 +224,21 @@ def main():
     tmp = tempfile.mkdtemp(prefix="il-gen-")
     work = os.path.join(tmp, "x" * (PROJECT_LEN - len(tmp) - 3))
     os.makedirs(work)
-    base(scripts, work)
     datg = os.path.join(work, "p", ".trusty-mpm", "datg")
     # Not under a `.trusty-mpm/` directory: the repo ignore rules skip those.
     dest = os.path.join(HERE, "base_datg")
-    shutil.rmtree(dest, ignore_errors=True)
-    os.makedirs(dest)
-    for f in os.listdir(datg):
-        if f != ".lock":
-            shutil.copy(os.path.join(datg, f), dest)
+    if "--keep-base" in sys.argv[2:]:
+        for d in ("dash", "inbox", "ilio"):
+            os.makedirs(os.path.join(work, d))
+        shutil.copytree(dest, datg)
+        shutil.copy(os.path.join(HERE, "ilio", "r-library.json"), os.path.join(work, "ilio", "r-library.json"))
+    else:
+        base(scripts, work)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.makedirs(dest)
+        for f in os.listdir(datg):
+            if f != ".lock":
+                shutil.copy(os.path.join(datg, f), dest)
     steps = steps_list()
     with open(os.path.join(HERE, "steps.jsonl"), "w") as f:
         for s in steps:

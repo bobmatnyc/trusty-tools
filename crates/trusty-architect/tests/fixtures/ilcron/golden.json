@@ -1,0 +1,964 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+  "scripts_tree": "0d88d5becd12cf8dccff96a2c2277101c0967fa9",
+  "scripts": {
+   "ctx-watch.py": "f98892894a3913cce8227c030aca7fb37f130300",
+   "ctx_bar.py": "4eb5dc33567f45b2aacb7dd827730d48a6649ab1",
+   "datg.py": "be14684be9d24901f75e5baa25f83bdfa43ca408",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il-cron.py": "4f0736e06c07086349823a42be5103b04ec1afaa",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "env": {
+  "PATH": "/usr/bin:/bin",
+  "HOME": "<W>",
+  "IL_SCHEDULE": "<W>/sched.json",
+  "IL_CRON_STATE": "<W>/inbox/il-cron-state.json",
+  "DATG_CMD": "/bin/sh <W>/datg.sh",
+  "IL_ARCHIVE_CMD": "/bin/sh <W>/arch.sh",
+  "IL_BRIEFS_DIR": "<W>/briefs"
+ },
+ "now": "2026-10-17T06:00:00Z",
+ "w_len": 72,
+ "cases": [
+  {
+   "name": "all-builtins-first-cycle",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\"\n  },\n  {\n   \"name\": \"rotate\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"7d\",\n   \"command\": \"builtin:rotate\"\n  },\n  {\n   \"name\": \"size-check\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\"\n  },\n  {\n   \"name\": \"pilot-rescore\",\n   \"due\": \"2026-10-16T00:00Z\"\n  },\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-17T05:00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh a 'b c'\"\n  },\n  {\n   \"name\": \"later\",\n   \"due\": \"2026-10-20T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh later\"\n  },\n  {\n   \"name\": \"off\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"enabled\": false,\n   \"command\": \"/bin/sh <W>/job.sh off\"\n  },\n  {\n   \"due\": \"2026-10-16T00:00Z\",\n   \"command\": \"/bin/sh <W>/job.sh nameless\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "ALERT il-cron|pilot-rescore|done: pilot rescore done: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\"\n  },\n  {\n   \"name\": \"rotate\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"7d\",\n   \"command\": \"builtin:rotate\"\n  },\n  {\n   \"name\": \"size-check\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\"\n  },\n  {\n   \"name\": \"pilot-rescore\",\n   \"due\": \"2026-10-16T00:00Z\"\n  },\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-17T05:00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh a 'b c'\"\n  },\n  {\n   \"name\": \"later\",\n   \"due\": \"2026-10-20T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh later\"\n  },\n  {\n   \"name\": \"off\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"enabled\": false,\n   \"command\": \"/bin/sh <W>/job.sh off\"\n  },\n  {\n   \"due\": \"2026-10-16T00:00Z\",\n   \"command\": \"/bin/sh <W>/job.sh nameless\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "datg|<W>/pa/.trusty-mpm/datg|--project <W>/pa prune\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc prune\narch||dashboard prune\narch|<W>/pa/.trusty-mpm/datg|pm-ledger prune --project <W>/pa\narch|<W>/pc/.trusty-mpm/datg/tm-c|pm-ledger prune --project <W>/pc\ndatg|<W>/pa/.trusty-mpm/datg|--project <W>/pa rotate\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc rotate\njob||a b c\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"prune\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: prune ok on 2 projects; skipped tm-b: not initialized; pm-ledger prune ok on 2 projects\", \"last_ok\": 1792216800.0}, \"rotate\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: rotate ok on 2 projects; skipped tm-b: not initialized\", \"last_ok\": 1792216800.0}, \"size-check\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: all within size bars\", \"last_ok\": 1792216800.0}, \"pilot-rescore\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\", \"last_ok\": 1792216800.0}, \"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 2\", \"last_ok\": 1792216800.0}, \"later\": {\"fails\": 0}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n",
+      "briefs/2026-10-17-t08-pilot-rescore.md": "# T08 pilot rescore (il-cron), 2026-10-17T06:00:00Z\n\nMeasures from each project's log.jsonl and state.json. Block-mode false blocks need a manual read of the `hook_block` lines; the count is only the candidate set.\n\n| Session | escalated | drift | hook_warning | hook_block | stale_il | state.json bytes |\n| --- | --- | --- | --- | --- | --- | --- |\n| tm-a | 1 | 1 | 2 | 1 | 1 | 89 |\n| tm-b | 0 | 0 | 0 | 0 | 0 | n/a |\n| tm-c | 1 | 0 | 0 | 0 | 0 | 89 |\n\nTotals: escalated 2, drift 1, hook_warning 2, hook_block 1.\n"
+     }
+    },
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\"\n  },\n  {\n   \"name\": \"rotate\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"7d\",\n   \"command\": \"builtin:rotate\"\n  },\n  {\n   \"name\": \"size-check\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\"\n  },\n  {\n   \"name\": \"pilot-rescore\",\n   \"due\": \"2026-10-16T00:00Z\"\n  },\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-17T05:00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh a 'b c'\"\n  },\n  {\n   \"name\": \"later\",\n   \"due\": \"2026-10-20T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh later\"\n  },\n  {\n   \"name\": \"off\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"enabled\": false,\n   \"command\": \"/bin/sh <W>/job.sh off\"\n  },\n  {\n   \"due\": \"2026-10-16T00:00Z\",\n   \"command\": \"/bin/sh <W>/job.sh nameless\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "datg|<W>/pa/.trusty-mpm/datg|--project <W>/pa prune\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc prune\narch||dashboard prune\narch|<W>/pa/.trusty-mpm/datg|pm-ledger prune --project <W>/pa\narch|<W>/pc/.trusty-mpm/datg/tm-c|pm-ledger prune --project <W>/pc\ndatg|<W>/pa/.trusty-mpm/datg|--project <W>/pa rotate\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc rotate\njob||a b c\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"prune\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: prune ok on 2 projects; skipped tm-b: not initialized; pm-ledger prune ok on 2 projects\", \"last_ok\": 1792216800.0}, \"rotate\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: rotate ok on 2 projects; skipped tm-b: not initialized\", \"last_ok\": 1792216800.0}, \"size-check\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: all within size bars\", \"last_ok\": 1792216800.0}, \"pilot-rescore\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\", \"last_ok\": 1792216800.0}, \"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 2\", \"last_ok\": 1792216800.0}, \"later\": {\"fails\": 0}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n",
+      "briefs/2026-10-17-t08-pilot-rescore.md": "# T08 pilot rescore (il-cron), 2026-10-17T06:00:00Z\n\nMeasures from each project's log.jsonl and state.json. Block-mode false blocks need a manual read of the `hook_block` lines; the count is only the candidate set.\n\n| Session | escalated | drift | hook_warning | hook_block | stale_il | state.json bytes |\n| --- | --- | --- | --- | --- | --- | --- |\n| tm-a | 1 | 1 | 2 | 1 | 1 | 89 |\n| tm-b | 0 | 0 | 0 | 0 | 0 | n/a |\n| tm-c | 1 | 0 | 0 | 0 | 0 | 89 |\n\nTotals: escalated 2, drift 1, hook_warning 2, hook_block 1.\n"
+     }
+    },
+    {
+     "args": [
+      "--now",
+      "2026-10-17T08:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\"\n  },\n  {\n   \"name\": \"rotate\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"7d\",\n   \"command\": \"builtin:rotate\"\n  },\n  {\n   \"name\": \"size-check\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\"\n  },\n  {\n   \"name\": \"pilot-rescore\",\n   \"due\": \"2026-10-16T00:00Z\"\n  },\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-17T05:00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh a 'b c'\"\n  },\n  {\n   \"name\": \"later\",\n   \"due\": \"2026-10-20T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh later\"\n  },\n  {\n   \"name\": \"off\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"enabled\": false,\n   \"command\": \"/bin/sh <W>/job.sh off\"\n  },\n  {\n   \"due\": \"2026-10-16T00:00Z\",\n   \"command\": \"/bin/sh <W>/job.sh nameless\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "datg|<W>/pa/.trusty-mpm/datg|--project <W>/pa prune\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc prune\narch||dashboard prune\narch|<W>/pa/.trusty-mpm/datg|pm-ledger prune --project <W>/pa\narch|<W>/pc/.trusty-mpm/datg/tm-c|pm-ledger prune --project <W>/pc\ndatg|<W>/pa/.trusty-mpm/datg|--project <W>/pa rotate\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc rotate\njob||a b c\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"prune\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: prune ok on 2 projects; skipped tm-b: not initialized; pm-ledger prune ok on 2 projects\", \"last_ok\": 1792216800.0}, \"rotate\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: rotate ok on 2 projects; skipped tm-b: not initialized\", \"last_ok\": 1792216800.0}, \"size-check\": {\"fails\": 0, \"last_run\": 1792224000.0, \"last_result\": \"ok: all within size bars\", \"last_ok\": 1792224000.0}, \"pilot-rescore\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\", \"last_ok\": 1792216800.0}, \"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 2\", \"last_ok\": 1792216800.0}, \"later\": {\"fails\": 0}}, \"last_cycle\": 1792224000.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n",
+      "briefs/2026-10-17-t08-pilot-rescore.md": "# T08 pilot rescore (il-cron), 2026-10-17T06:00:00Z\n\nMeasures from each project's log.jsonl and state.json. Block-mode false blocks need a manual read of the `hook_block` lines; the count is only the candidate set.\n\n| Session | escalated | drift | hook_warning | hook_block | stale_il | state.json bytes |\n| --- | --- | --- | --- | --- | --- | --- |\n| tm-a | 1 | 1 | 2 | 1 | 1 | 89 |\n| tm-b | 0 | 0 | 0 | 0 | 0 | n/a |\n| tm-c | 1 | 0 | 0 | 0 | 0 | 89 |\n\nTotals: escalated 2, drift 1, hook_warning 2, hook_block 1.\n"
+     }
+    },
+    {
+     "args": [
+      "--list"
+     ],
+     "stdout": "{\n \"jobs\": {\n  \"prune\": {\n   \"fails\": 0,\n   \"last_run\": 1792216800.0,\n   \"last_result\": \"ok: prune ok on 2 projects; skipped tm-b: not initialized; pm-ledger prune ok on 2 projects\",\n   \"last_ok\": 1792216800.0\n  },\n  \"rotate\": {\n   \"fails\": 0,\n   \"last_run\": 1792216800.0,\n   \"last_result\": \"ok: rotate ok on 2 projects; skipped tm-b: not initialized\",\n   \"last_ok\": 1792216800.0\n  },\n  \"size-check\": {\n   \"fails\": 0,\n   \"last_run\": 1792224000.0,\n   \"last_result\": \"ok: all within size bars\",\n   \"last_ok\": 1792224000.0\n  },\n  \"pilot-rescore\": {\n   \"fails\": 0,\n   \"last_run\": 1792216800.0,\n   \"last_result\": \"ok: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\",\n   \"last_ok\": 1792216800.0\n  },\n  \"nightly\": {\n   \"fails\": 0,\n   \"last_run\": 1792216800.0,\n   \"last_result\": \"ok: job ran 2\",\n   \"last_ok\": 1792216800.0\n  },\n  \"later\": {\n   \"fails\": 0\n  }\n },\n \"last_cycle\": 1792224000.0\n}\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\"\n  },\n  {\n   \"name\": \"rotate\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"7d\",\n   \"command\": \"builtin:rotate\"\n  },\n  {\n   \"name\": \"size-check\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\"\n  },\n  {\n   \"name\": \"pilot-rescore\",\n   \"due\": \"2026-10-16T00:00Z\"\n  },\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-17T05:00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh a 'b c'\"\n  },\n  {\n   \"name\": \"later\",\n   \"due\": \"2026-10-20T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh later\"\n  },\n  {\n   \"name\": \"off\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"enabled\": false,\n   \"command\": \"/bin/sh <W>/job.sh off\"\n  },\n  {\n   \"due\": \"2026-10-16T00:00Z\",\n   \"command\": \"/bin/sh <W>/job.sh nameless\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "datg|<W>/pa/.trusty-mpm/datg|--project <W>/pa prune\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc prune\narch||dashboard prune\narch|<W>/pa/.trusty-mpm/datg|pm-ledger prune --project <W>/pa\narch|<W>/pc/.trusty-mpm/datg/tm-c|pm-ledger prune --project <W>/pc\ndatg|<W>/pa/.trusty-mpm/datg|--project <W>/pa rotate\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc rotate\njob||a b c\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"prune\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: prune ok on 2 projects; skipped tm-b: not initialized; pm-ledger prune ok on 2 projects\", \"last_ok\": 1792216800.0}, \"rotate\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: rotate ok on 2 projects; skipped tm-b: not initialized\", \"last_ok\": 1792216800.0}, \"size-check\": {\"fails\": 0, \"last_run\": 1792224000.0, \"last_result\": \"ok: all within size bars\", \"last_ok\": 1792224000.0}, \"pilot-rescore\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\", \"last_ok\": 1792216800.0}, \"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 2\", \"last_ok\": 1792216800.0}, \"later\": {\"fails\": 0}}, \"last_cycle\": 1792224000.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n",
+      "briefs/2026-10-17-t08-pilot-rescore.md": "# T08 pilot rescore (il-cron), 2026-10-17T06:00:00Z\n\nMeasures from each project's log.jsonl and state.json. Block-mode false blocks need a manual read of the `hook_block` lines; the count is only the candidate set.\n\n| Session | escalated | drift | hook_warning | hook_block | stale_il | state.json bytes |\n| --- | --- | --- | --- | --- | --- | --- |\n| tm-a | 1 | 1 | 2 | 1 | 1 | 89 |\n| tm-b | 0 | 0 | 0 | 0 | 0 | n/a |\n| tm-c | 1 | 0 | 0 | 0 | 0 | 89 |\n\nTotals: escalated 2, drift 1, hook_warning 2, hook_block 1.\n"
+     }
+    },
+    {
+     "args": [
+      "--dry-run",
+      "--force",
+      "--now",
+      "2026-10-17T08:00:00Z"
+     ],
+     "stdout": "  would run prune (due 2026-10-18T06:00:00Z)\n  would run rotate (due 2026-10-24T06:00:00Z)\n  would run size-check (due 2026-10-17T09:00:00Z)\n  would run nightly (due 2026-10-18T06:00:00Z)\n  would run later (due 2026-10-20T00:00:00Z)\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\"\n  },\n  {\n   \"name\": \"rotate\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"7d\",\n   \"command\": \"builtin:rotate\"\n  },\n  {\n   \"name\": \"size-check\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\"\n  },\n  {\n   \"name\": \"pilot-rescore\",\n   \"due\": \"2026-10-16T00:00Z\"\n  },\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-17T05:00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh a 'b c'\"\n  },\n  {\n   \"name\": \"later\",\n   \"due\": \"2026-10-20T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh later\"\n  },\n  {\n   \"name\": \"off\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"enabled\": false,\n   \"command\": \"/bin/sh <W>/job.sh off\"\n  },\n  {\n   \"due\": \"2026-10-16T00:00Z\",\n   \"command\": \"/bin/sh <W>/job.sh nameless\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "datg|<W>/pa/.trusty-mpm/datg|--project <W>/pa prune\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc prune\narch||dashboard prune\narch|<W>/pa/.trusty-mpm/datg|pm-ledger prune --project <W>/pa\narch|<W>/pc/.trusty-mpm/datg/tm-c|pm-ledger prune --project <W>/pc\ndatg|<W>/pa/.trusty-mpm/datg|--project <W>/pa rotate\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc rotate\njob||a b c\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"prune\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: prune ok on 2 projects; skipped tm-b: not initialized; pm-ledger prune ok on 2 projects\", \"last_ok\": 1792216800.0}, \"rotate\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: rotate ok on 2 projects; skipped tm-b: not initialized\", \"last_ok\": 1792216800.0}, \"size-check\": {\"fails\": 0, \"last_run\": 1792224000.0, \"last_result\": \"ok: all within size bars\", \"last_ok\": 1792224000.0}, \"pilot-rescore\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\", \"last_ok\": 1792216800.0}, \"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 2\", \"last_ok\": 1792216800.0}, \"later\": {\"fails\": 0}}, \"last_cycle\": 1792224000.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n",
+      "briefs/2026-10-17-t08-pilot-rescore.md": "# T08 pilot rescore (il-cron), 2026-10-17T06:00:00Z\n\nMeasures from each project's log.jsonl and state.json. Block-mode false blocks need a manual read of the `hook_block` lines; the count is only the candidate set.\n\n| Session | escalated | drift | hook_warning | hook_block | stale_il | state.json bytes |\n| --- | --- | --- | --- | --- | --- | --- |\n| tm-a | 1 | 1 | 2 | 1 | 1 | 89 |\n| tm-b | 0 | 0 | 0 | 0 | 0 | n/a |\n| tm-c | 1 | 0 | 0 | 0 | 0 | 89 |\n\nTotals: escalated 2, drift 1, hook_warning 2, hook_block 1.\n"
+     }
+    },
+    {
+     "args": [
+      "--dry-run",
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\"\n  },\n  {\n   \"name\": \"rotate\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"7d\",\n   \"command\": \"builtin:rotate\"\n  },\n  {\n   \"name\": \"size-check\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\"\n  },\n  {\n   \"name\": \"pilot-rescore\",\n   \"due\": \"2026-10-16T00:00Z\"\n  },\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-17T05:00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh a 'b c'\"\n  },\n  {\n   \"name\": \"later\",\n   \"due\": \"2026-10-20T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh later\"\n  },\n  {\n   \"name\": \"off\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"enabled\": false,\n   \"command\": \"/bin/sh <W>/job.sh off\"\n  },\n  {\n   \"due\": \"2026-10-16T00:00Z\",\n   \"command\": \"/bin/sh <W>/job.sh nameless\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "datg|<W>/pa/.trusty-mpm/datg|--project <W>/pa prune\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc prune\narch||dashboard prune\narch|<W>/pa/.trusty-mpm/datg|pm-ledger prune --project <W>/pa\narch|<W>/pc/.trusty-mpm/datg/tm-c|pm-ledger prune --project <W>/pc\ndatg|<W>/pa/.trusty-mpm/datg|--project <W>/pa rotate\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc rotate\njob||a b c\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"prune\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: prune ok on 2 projects; skipped tm-b: not initialized; pm-ledger prune ok on 2 projects\", \"last_ok\": 1792216800.0}, \"rotate\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: rotate ok on 2 projects; skipped tm-b: not initialized\", \"last_ok\": 1792216800.0}, \"size-check\": {\"fails\": 0, \"last_run\": 1792224000.0, \"last_result\": \"ok: all within size bars\", \"last_ok\": 1792224000.0}, \"pilot-rescore\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\", \"last_ok\": 1792216800.0}, \"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 2\", \"last_ok\": 1792216800.0}, \"later\": {\"fails\": 0}}, \"last_cycle\": 1792224000.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n",
+      "briefs/2026-10-17-t08-pilot-rescore.md": "# T08 pilot rescore (il-cron), 2026-10-17T06:00:00Z\n\nMeasures from each project's log.jsonl and state.json. Block-mode false blocks need a manual read of the `hook_block` lines; the count is only the candidate set.\n\n| Session | escalated | drift | hook_warning | hook_block | stale_il | state.json bytes |\n| --- | --- | --- | --- | --- | --- | --- |\n| tm-a | 1 | 1 | 2 | 1 | 1 | 89 |\n| tm-b | 0 | 0 | 0 | 0 | 0 | n/a |\n| tm-c | 1 | 0 | 0 | 0 | 0 | 89 |\n\nTotals: escalated 2, drift 1, hook_warning 2, hook_block 1.\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "size-over-bar",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\",\n   \"size_bar\": 100\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"size-check\",\n   \"every\": \"1h\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [{\"id\": \"pa-D01\", \"status\": \"open\", \"title\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}, {\"id\": \"pa-D02\", \"status\": \"open\", \"title\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}, {\"id\": \"pa-D03\", \"status\": \"open\", \"title\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}], \"tasks\": [{\"id\": \"pa-T01\", \"status\": \"done\", \"title\": \"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"}], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "ALERT il-cron|size|2026-10-17T06: state.json over its size bar (8 KB default, per-session size_bar), close or shorten what is named: tm-a 431B (<W>/pa/.trusty-mpm/datg/state.json) [items 267 B (3 entries: 3 open); tasks 79 B (1 entries: 1 done); biggest field items[].title 126 B; largest: pa-D03 (87 B), pa-D02 (87 B), pa-D01 (87 B)]\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\",\n   \"size_bar\": 100\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"size-check\",\n   \"every\": \"1h\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"size-check\": {\"fails\": 1, \"last_run\": 1792216800.0, \"last_result\": \"fail: state.json over its size bar (8 KB default, per-session size_bar), close or shorten what is named: tm-a 431B (<W>/pa/.trusty-mpm/da\"}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [{\"id\": \"pa-D01\", \"status\": \"open\", \"title\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}, {\"id\": \"pa-D02\", \"status\": \"open\", \"title\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}, {\"id\": \"pa-D03\", \"status\": \"open\", \"title\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}], \"tasks\": [{\"id\": \"pa-T01\", \"status\": \"done\", \"title\": \"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"}], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "size-bar-text-number",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\",\n   \"size_bar\": \" 90 \"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"size-check\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\",\n   \"size_bar\": \" 90 \"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"size-check\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"size-check\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: all within size bars\", \"last_ok\": 1792216800.0}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "size-bar-bad-text",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\",\n   \"size_bar\": \"abc\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"size-check\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "ALERT il-cron|error|ValueError: il-cron error ValueError: invalid literal for int() with base 10: 'abc'\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\",\n   \"size_bar\": \"abc\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"size-check\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "job-fails-then-gives-up",
+   "files": {
+    "job.fail": "",
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "job.fail": "",
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "job||x\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 1, \"last_run\": 1792216800.0, \"last_result\": \"fail: job: boom \\u00e9\"}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    },
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "job.fail": "",
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "job||x\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 1, \"last_run\": 1792216800.0, \"last_result\": \"fail: job: boom \\u00e9\"}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    },
+    {
+     "args": [
+      "--force",
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "job.fail": "",
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "job||x\njob||x\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 2, \"last_run\": 1792216800.0, \"last_result\": \"fail: job: boom \\u00e9\"}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    },
+    {
+     "args": [
+      "--force",
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "ALERT il-cron|nightly|2026-10-17T06: job nightly failed 3 times: job: boom é\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "job.fail": "",
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "job||x\njob||x\njob||x\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"fail: job: boom \\u00e9\", \"gave_up_at\": 1792216800.0}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    },
+    {
+     "args": [
+      "--now",
+      "2026-10-17T07:10:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "job.fail": "",
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "job||x\njob||x\njob||x\njob||x\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 1, \"last_run\": 1792221000.0, \"last_result\": \"fail: job: boom \\u00e9\", \"gave_up_at\": 1792216800.0}}, \"last_cycle\": 1792221000.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "datg-fails-prune",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\"\n  }\n ]\n}",
+    "datg.fail": "",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\"\n  }\n ]\n}",
+      "datg.fail": "",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "datg|<W>/pa/.trusty-mpm/datg|--project <W>/pa prune\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc prune\narch||dashboard prune\narch|<W>/pa/.trusty-mpm/datg|pm-ledger prune --project <W>/pa\narch|<W>/pc/.trusty-mpm/datg/tm-c|pm-ledger prune --project <W>/pc\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"prune\": {\"fails\": 1, \"last_run\": 1792216800.0, \"last_result\": \"fail: tm-a: datg: boom \\u00e9; tm-c: datg: boom \\u00e9; skipped tm-b: not initialized; pm-ledger prune ok on 2 projects\"}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "archive-fails-prune",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\"\n  }\n ]\n}",
+    "arch.fail": "",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"prune\"\n  }\n ]\n}",
+      "arch.fail": "",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "datg|<W>/pa/.trusty-mpm/datg|--project <W>/pa prune\ndatg|<W>/pc/.trusty-mpm/datg/tm-c|--project <W>/pc prune\narch||dashboard prune\narch|<W>/pa/.trusty-mpm/datg|pm-ledger prune --project <W>/pa\narch|<W>/pc/.trusty-mpm/datg/tm-c|pm-ledger prune --project <W>/pc\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"prune\": {\"fails\": 1, \"last_run\": 1792216800.0, \"last_result\": \"fail: prune ok on 2 projects; skipped tm-b: not initialized; il-archive: arch: boom \\u00e9; pm-ledger tm-a: arch: boom \\u00e9; pm-ledger tm-c: arch: boom \\u00e9\"}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "unknown-builtin",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"builtin:nope\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"builtin:nope\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 1, \"last_run\": 1792216800.0, \"last_result\": \"fail: unknown builtin nope\"}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "missing-binary",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/nonexistent/il-cron-x arg\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/nonexistent/il-cron-x arg\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 1, \"last_run\": 1792216800.0, \"last_result\": \"fail: FileNotFoundError: [Errno 2] No such file or directory: '/nonexistent/il-cron-x'\"}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "shlex-error",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh 'unclosed\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "ALERT il-cron|error|ValueError: il-cron error ValueError: No closing quotation\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh 'unclosed\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "bad-now",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "next tuesday"
+     ],
+     "stdout": "",
+     "stderr": "il-cron: bad --now\n",
+     "code": 2,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "recurring-due",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"a\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  },\n  {\n   \"name\": \"b\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  },\n  {\n   \"name\": \"c\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  },\n  {\n   \"name\": \"d\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "inbox/il-cron-state.json": "{\"jobs\": {\"a\": {\"fails\": 0, \"last_ok\": 1792044000.0}, \"b\": {\"fails\": 0, \"last_ok\": 1792213200.0}, \"c\": {\"fails\": 0, \"gave_up_at\": 1792130340.0}, \"d\": {\"fails\": 0, \"last_ok\": 1792130400.0}}, \"last_cycle\": 1792200000.0}",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"a\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  },\n  {\n   \"name\": \"b\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  },\n  {\n   \"name\": \"c\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1d\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  },\n  {\n   \"name\": \"d\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "job||x\njob||x\njob||x\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"a\": {\"fails\": 0, \"last_ok\": 1792216800.0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 1\"}, \"b\": {\"fails\": 0, \"last_ok\": 1792213200.0}, \"c\": {\"fails\": 0, \"gave_up_at\": 1792130340.0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 1\", \"last_ok\": 1792216800.0}, \"d\": {\"fails\": 0, \"last_ok\": 1792216800.0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 1\"}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "schedule-missing",
+   "files": {
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "no-sessions-pilot",
+   "files": {
+    "sched.json": "{\n \"sessions\": [],\n \"jobs\": [\n  {\n   \"name\": \"pilot-rescore\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "ALERT il-cron|pilot-rescore|done: pilot rescore done: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [],\n \"jobs\": [\n  {\n   \"name\": \"pilot-rescore\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"pilot-rescore\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: wrote <W>/briefs/2026-10-17-t08-pilot-rescore.md\", \"last_ok\": 1792216800.0}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n",
+      "briefs/2026-10-17-t08-pilot-rescore.md": "# T08 pilot rescore (il-cron), 2026-10-17T06:00:00Z\n\nMeasures from each project's log.jsonl and state.json. Block-mode false blocks need a manual read of the `hook_block` lines; the count is only the candidate set.\n\n| Session | escalated | drift | hook_warning | hook_block | stale_il | state.json bytes |\n| --- | --- | --- | --- | --- | --- | --- |\n\nTotals: escalated 0, drift 0, hook_warning 0, hook_block 0.\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "state-corrupt",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "inbox/il-cron-state.json": "{not json",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "job||x\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 1\", \"last_ok\": 1792216800.0}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "schedule-corrupt",
+   "files": {
+    "sched.json": "{\"jobs\": [",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "inbox/il-cron-state.json": "{}",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\"jobs\": [",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "bad-due",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"next tuesday\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"next tuesday\",\n   \"every\": \"1h\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "job||x\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 1\", \"last_ok\": 1792216800.0}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "bad-every",
+   "files": {
+    "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"weekly\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+    "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+    "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+    "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+    "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+    "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+    "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+   },
+   "dirs": [
+    "pb"
+   ],
+   "runs": [
+    {
+     "args": [
+      "--now",
+      "2026-10-17T06:00:00Z"
+     ],
+     "stdout": "",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "sched.json": "{\n \"sessions\": [\n  {\n   \"name\": \"tm-a\",\n   \"project\": \"<W>/pa\"\n  },\n  {\n   \"name\": \"tm-b\",\n   \"project\": \"<W>/pb\"\n  },\n  {\n   \"name\": \"tm-c\",\n   \"project\": \"<W>/pc\"\n  },\n  {\n   \"name\": \"tm-n\"\n  }\n ],\n \"jobs\": [\n  {\n   \"name\": \"nightly\",\n   \"due\": \"2026-10-16T00:00Z\",\n   \"every\": \"weekly\",\n   \"command\": \"/bin/sh <W>/job.sh x\"\n  }\n ]\n}",
+      "datg.sh": "printf 'datg|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/datg.fail ]; then echo \"datg: boom é\" >&2; exit 1; fi\necho \"datg $3 done\"\n",
+      "calls.log": "job||x\n",
+      "job.sh": "printf 'job|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/job.fail ]; then echo \"job: boom é\" >&2; exit 1; fi\necho \"job ran $#\"\n",
+      "arch.sh": "printf 'arch|%s|%s\\n' \"$DATG_STATE_DIR\" \"$*\" >> <W>/calls.log\nif [ -f <W>/arch.fail ]; then echo \"arch: boom é\" >&2; exit 1; fi\necho \"arch $1 $2 done\"\n",
+      "pc/.trusty-mpm/datg/tm-c/state.json": "{\"code\": \"pc\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pc/.trusty-mpm/datg/tm-c/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"ev\": \"escalated\"}\n",
+      "inbox/il-cron-state.json": "{\"jobs\": {\"nightly\": {\"fails\": 0, \"last_run\": 1792216800.0, \"last_result\": \"ok: job ran 1\", \"last_ok\": 1792216800.0}}, \"last_cycle\": 1792216800.0}",
+      "pa/.trusty-mpm/datg/state.json": "{\"code\": \"pa\", \"v\": 2, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": [], \"session\": {}}\n",
+      "pa/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-10-16T01:00Z\", \"id\": \"pa-D01\", \"ev\": \"escalated\"}\n{\"ts\": \"2026-10-16T02:00Z\", \"session\": \"tm-a\", \"kind\": \"drift\"}\nnot json\n{\"t\": \"2026-10-16T03:00Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T03:30Z\", \"ev\": \"hook_warning\"}\n{\"t\": \"2026-10-16T04:00Z\", \"ev\": \"hook_block\"}\n{\"t\": \"2026-10-16T05:00Z\", \"ev\": \"stale_il\"}\n\n"
+     }
+    }
+   ]
+  }
+ ],
+ "cli": [
+  {
+   "args": [
+    "-h"
+   ],
+   "stdout": "usage: il-cron.py [-h] [--dry-run] [--force] [--now NOW] [--list]\n\nRun due Intent Ledger cadence jobs.\n\noptions:\n  -h, --help  show this help message and exit\n  --dry-run   print due jobs, run nothing\n  --force     ignore the hourly gate and due times\n  --now NOW   ISO time to run at (default: now)\n  --list      print job state and exit\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "args": [
+    "--bogus"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-cron.py [-h] [--dry-run] [--force] [--now NOW] [--list]\nil-cron.py: error: unrecognized arguments: --bogus\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "--now"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-cron.py [-h] [--dry-run] [--force] [--now NOW] [--list]\nil-cron.py: error: argument --now: expected one argument\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "extra"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-cron.py [-h] [--dry-run] [--force] [--now NOW] [--list]\nil-cron.py: error: unrecognized arguments: extra\n",
+   "code": 2
+  }
+ ]
+}

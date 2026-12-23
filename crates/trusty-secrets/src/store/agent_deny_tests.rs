@@ -352,3 +352,44 @@ fn agent_push_denied_admits_the_mark_refuses_a_deny_and_fails_closed() {
         "an unreadable mark is never 'admitted': {refused:?}"
     );
 }
+
+/// Why: #12577 skips the read migration only for a vault that indexes no
+/// key. Red when a read of a non-empty, unmigrated vault stops migrating,
+/// which would leave `KeepClosed` unable to deny an unflagged legacy key.
+/// What: three fresh legacy vaults under `KeepClosed`, no explicit
+/// `migrate_vault`; one read path each (`agents_may_use`, `list`,
+/// `agents_may_push`) must deny `OFF_KEY`, keep `ON_KEY` open, and leave the
+/// marker set.
+/// Test: itself.
+#[test]
+fn a_read_of_a_non_empty_legacy_vault_migrates_it() {
+    // #12577: each read path gets its own vault; the first read migrates.
+    for path in ["agents_may_use", "list", "agents_may_push"] {
+        let (_tmp, backend, index) = legacy_vault();
+        let store = SecretStore::new(backend.clone(), index)
+            .with_agent_deny_migration(AgentDenyMigration::KeepClosed);
+        assert!(!item(&backend, ControlItem::DenyMigrated, None));
+        match path {
+            "agents_may_use" => {
+                assert!(!store.agents_may_use(&vault(), &key("OFF_KEY")).unwrap());
+            }
+            "list" => {
+                let keys = store.list(&vault()).unwrap();
+                let off = keys.iter().find(|k| k.name == key("OFF_KEY")).unwrap();
+                let on = keys.iter().find(|k| k.name == key("ON_KEY")).unwrap();
+                assert!(!off.agents_may_use, "list shows OFF_KEY usable");
+                assert!(on.agents_may_use, "list shows ON_KEY denied");
+            }
+            _ => {
+                assert!(!store.agents_may_push(&vault(), &key("OFF_KEY")).unwrap());
+                assert!(store.agents_may_push(&vault(), &key("ON_KEY")).unwrap());
+            }
+        }
+        assert!(
+            item(&backend, ControlItem::DenyMigrated, None),
+            "{path}: no marker after the read"
+        );
+        assert!(item(&backend, ControlItem::AgentDeny, Some("OFF_KEY")));
+        assert!(!item(&backend, ControlItem::AgentDeny, Some("ON_KEY")));
+    }
+}

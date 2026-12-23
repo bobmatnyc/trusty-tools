@@ -1,0 +1,117 @@
+{
+ "commit_msg": [
+  {
+   "name": "no-id",
+   "rc": 1,
+   "stderr": "commit rejected: the message has no task id (e.g. zz-T5n, or a PM id like xx-T12). Add it to the subject, e.g. `... (zz-T5n)`.\n",
+   "msg": "fix stuff\n"
+  },
+  {
+   "name": "merge",
+   "rc": 0,
+   "stderr": "",
+   "msg": "Merge branch 'x'\n"
+  },
+  {
+   "name": "revert-no-id",
+   "rc": 0,
+   "stderr": "",
+   "msg": "Revert \"thing\"\n"
+  },
+  {
+   "name": "bare-live",
+   "rc": 0,
+   "stderr": "",
+   "msg": "feat: thing (zz-Tab@1116)\n\nbody zz-Tab@1116 again, xzz-Tab not, -zz-Tab not\n\nTask: zz-Tab@1116\nTokens: msgs=2 out=350 since=task-start\n"
+  },
+  {
+   "name": "dated-archived",
+   "rc": 0,
+   "stderr": "",
+   "msg": "fix zz-Tab@1002 old one\n\nTask: zz-Tab@1002\nTokens: msgs=2 out=350 since=task-start\n"
+  },
+  {
+   "name": "dated-bad",
+   "rc": 1,
+   "stderr": "commit rejected: zz-Tab@0101 matches no live or archived task of that id (live: 1116, archived: 1002).\n",
+   "msg": "fix zz-Tab@0101\n"
+  },
+  {
+   "name": "dated-unknown",
+   "rc": 1,
+   "stderr": "commit rejected: zz-Tzz@0101 matches no live or archived task of that id (live: -, archived: -).\n",
+   "msg": "fix zz-Tzz@0101\n"
+  },
+  {
+   "name": "foreign-prefix",
+   "rc": 0,
+   "stderr": "",
+   "msg": "chore xx-T12 work\n\nTask: xx-T12\nTokens: msgs=1 out=40 since=task-start\n"
+  },
+  {
+   "name": "has-tokens",
+   "rc": 0,
+   "stderr": "",
+   "msg": "fix zz-Tab@1116\n\nTokens: msgs=1\n"
+  },
+  {
+   "name": "since-commit",
+   "rc": 0,
+   "stderr": "",
+   "msg": "more zz-Tab@1116\n\nTask: zz-Tab@1116\nTokens: msgs=1 out=250 since=commit@1794830400\n"
+  },
+  {
+   "name": "no-db",
+   "rc": 0,
+   "stderr": "",
+   "msg": "fix zz-Tab@1116\n\nTask: zz-Tab@1116\nTokens: unavailable\n"
+  },
+  {
+   "name": "comment-and-archived",
+   "rc": 0,
+   "stderr": "",
+   "msg": "# zz-Tab is in a comment\nreal zz-Tcd@1110\n\nTask: zz-Tcd@1110\nTokens: msgs=1 out=7 since=task-start\n"
+  },
+  {
+   "name": "null-created",
+   "rc": 0,
+   "stderr": "",
+   "msg": "zz-Tef work\n\nTask: zz-Tef\nTokens: msgs=0 out=0 since=task-start\n"
+  },
+  {
+   "name": "crlf",
+   "rc": 0,
+   "stderr": "",
+   "msg": "fix zz-Tab@1116\n\nbody\n\nTask: zz-Tab@1116\nTokens: msgs=2 out=350 since=task-start\n"
+  }
+ ],
+ "il_note": [
+  "commit 012345678: ",
+  "commit 012345678: a.txt, dir/b.rs",
+  "commit abc: p00/some/longer/path/name.rs, p01/some/longer/path/name.rs, p02/some/longer/path/name.rs, p03/some/longer/path/name.rs, p04/some/longer/path/name.rs +7 more"
+ ],
+ "worker": {
+  "rc": 0,
+  "events": [
+   [
+    1794830400.0,
+    "commit",
+    1,
+    "zz-Tab@1116",
+    null,
+    "",
+    "<SHA>",
+    "stamp"
+   ]
+  ],
+  "datg_calls": "[\"--project\", \"<REPO>/local/il\", \"update\", \"zz-Tab\", \"--note\", \"commit <SHA9>: a.txt, dir/b.txt\"]\n",
+  "progress": "ran\n"
+ },
+ "install": {
+  "stdout": "installed <REPO>/.git/hooks/commit-msg\ninstalled <REPO>/.git/hooks/post-commit\n",
+  "commit-msg": "#!/bin/sh\n# trusty-architect commit hook wrapper (zz-T5n); logic in scripts/commit_hooks.py\nexec python3 \"<REPO>/scripts/commit_hooks.py\" commit-msg \"$@\"\n",
+  "commit-msg-exec": true,
+  "post-commit": "#!/bin/sh\n# trusty-architect commit hook wrapper (zz-T5n); logic in scripts/commit_hooks.py\nexec python3 \"<REPO>/scripts/commit_hooks.py\" post-commit \"$@\"\n",
+  "post-commit-exec": true
+ }
+}

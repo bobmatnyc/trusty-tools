@@ -10,7 +10,7 @@
     "--json",
     "-"
   ],
-  "stdin": "{\"kind\": \"decision\", \"status\": \"open\", \"task\": \"T01\", \"title\": \"From stdin\"}",
+  "stdin": "{\"kind\": \"decision\", \"status\": \"open\", \"task\": \"T01\", \"title\": \"From stdin\", \"summary\": \"A sample summary of the item\"}",
   "env": {
     "TZ": "UTC"
   },
@@ -41,7 +41,7 @@
   "exit": 0,
   "writes": {
     "local/owner-queue/.lock": "",
-    "local/owner-queue/items/D0u.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"task\": \"T01\",\n  \"title\": \"From stdin\",\n  \"version\": 1\n}\n"
+    "local/owner-queue/items/D0u.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"summary\": \"A sample summary of the item\",\n  \"task\": \"T01\",\n  \"title\": \"From stdin\",\n  \"version\": 1\n}\n"
   },
   "clock": 1795784400
 }

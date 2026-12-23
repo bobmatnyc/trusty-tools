@@ -38,10 +38,11 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::agent_loop::Transcript;
+use crate::agent_loop::{SteerInbox, Transcript};
 use crate::binding::ProjectBinding;
 use crate::events::{
     ContextBudgetSnapshot, Event, IndexReadinessSnapshot, SearchAuditRecord, SessionEventEnvelope,
+    TurnStamp,
 };
 use crate::jsonrpc::{NotifySender, RpcError};
 use crate::mode::HarnessMode;
@@ -65,6 +66,9 @@ pub const DEFAULT_RING_CAPACITY: usize = 1000;
 /// background execution state + last completed run's outcome.
 struct SessionEntry {
     session: Session,
+    /// #12707: minted, adopted or restored under a tm-managed id, so every
+    /// run on it is checked by tm's pm-guard, whichever field named it.
+    managed: bool,
     /// Last-assigned per-session sequence number; the next event gets
     /// `seq + 1`. Starts at `0` so the first recorded event is `seq = 1`.
     seq: u64,
@@ -96,6 +100,12 @@ struct SessionEntry {
     /// `run_task::RunReport::cost_usd`). (#2344) CUMULATIVE, same rule as
     /// `usage`.
     cost_usd: Option<f64>,
+    /// #13775: some call of a micro run left the token totals open.
+    tokens_unknown: bool,
+    /// #13775: some call of a micro run left the cost open.
+    cost_unknown: bool,
+    /// #13793: see `TranscriptRecord::uncertain_calls`.
+    uncertain_calls: u32,
     /// (#2344) The PM's persistent, cumulative conversation `Transcript` —
     /// distinct from `transcript` above (which is the flat `TurnRecord`
     /// accounting view). `None` until the session's first `task.run` seeds
@@ -284,6 +294,11 @@ struct Execution {
     /// handle was never attached" — two states that otherwise look identical
     /// (`handle: None`) and mean opposite things.
     confirming: bool,
+    /// #12453 (I1): this run's turn id and start, stamped on every envelope
+    /// recorded while it is tracked.
+    turn: TurnStamp,
+    /// #12707: `session.send` text queued for this run's next turn boundary.
+    steer: SteerInbox,
 }
 
 /// The daemon-owned session registry (Axiom 4).
@@ -296,6 +311,9 @@ struct Execution {
 pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, SessionEntry>>,
     ring_capacity: usize,
+    /// #12518: writes managed sessions to trusty-memory; `None` keeps state
+    /// in memory only (see `registry_durable.rs`).
+    durable: Option<Arc<super::durable::DurableStore>>,
 }
 
 impl Default for SessionRegistry {
@@ -318,6 +336,7 @@ impl SessionRegistry {
         Self {
             sessions: Mutex::new(HashMap::new()),
             ring_capacity,
+            durable: None,
         }
     }
 
@@ -370,59 +389,11 @@ impl SessionRegistry {
         binding: ProjectBinding,
         no_delegate: bool,
     ) -> Session {
-        let id = Uuid::new_v4().to_string();
-        let session = Session {
-            id: id.clone(),
-            task,
-            agent,
-            project: binding.label(),
-            binding,
-            status: SessionStatus::Created,
-            created_at: Utc::now(),
-            mode: None,
-            workstream_id: None,
-            result: None,
-            no_delegate,
-        };
-        {
-            let mut sessions = self.lock();
-            sessions.insert(
-                id.clone(),
-                SessionEntry {
-                    session: session.clone(),
-                    seq: 0,
-                    ring: VecDeque::new(),
-                    attachments: HashMap::new(),
-                    // #8100: nobody is watching a brand-new session yet.
-                    prompters: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-                    execution: None,
-                    transcript: Vec::new(),
-                    usage: TokenUsage::default(),
-                    cost_usd: None,
-                    pm_transcript: None,
-                    memory_sink: None,
-                    memory_durability: MemoryDurabilityStatus::default(),
-                    memory_outcomes: Default::default(),
-                    readiness: None,
-                    context_budget: None,
-                    context_floor: super::registry_context_floor::ContextFloorState::default(),
-                    agents: Vec::new(),
-                    search_audit: VecDeque::new(),
-                },
-            );
-        }
-        self.record(
-            &id,
-            Event::SessionStarted {
-                session_id: id.clone(),
-                // The binding-derived label. Projectless yields `""`, exactly
-                // as an absent `project` label already did before the binding
-                // existed — no wire change for this event.
-                project: session.project.clone().unwrap_or_default(),
-            },
-        );
-        self.transition(&id, SessionStatus::Running);
-        self.status(&id).unwrap_or(session)
+        // #12518: the body moved to `managed_id_ops::mint`, shared with
+        // `create_with_id`. `None` draws a UUIDv4 until vacant, so it never
+        // reports a collision.
+        self.mint(None, task, agent, binding, no_delegate)
+            .expect("an id-less mint draws a vacant UUIDv4 and cannot collide")
     }
 
     /// `session.list`: snapshot every session currently in the registry.
@@ -453,15 +424,23 @@ impl SessionRegistry {
     /// `session.send`: deliver input to a session and publish an observable
     /// event proving the daemon received it.
     ///
-    /// Why: #2054/#2055 do not wire a real agent loop (that is `task.*`,
-    /// #2056); publishing `Event::SessionInput` is what makes `session.send`
-    /// observably reach a `session.attach`ed client NOW, and gives #2056 a
-    /// concrete event to build real echo/ack behaviour on top of.
+    /// Why: `Event::SessionInput` makes `session.send` observable to a
+    /// `session.attach`ed client; (#12707) queueing the text on a running
+    /// task's inbox is what lets the send change what that task does.
     /// What: errors with `session_not_found` if `id` is unknown; otherwise
-    /// records+publishes `Event::SessionInput { session_id, input }`.
+    /// records+publishes `Event::SessionInput { session_id, input }`, then,
+    /// when a task is running, pushes `input` onto its [`SteerInbox`]. The
+    /// loop reads the inbox only at a turn boundary — see
+    /// `AgentLoop::with_steer_inbox` for that limit. Returns `Ok(true)` when
+    /// the text was queued for the run; `Ok(false)` with no task running, or
+    /// when the run's loop has stopped taking input (closed inbox, logged at
+    /// `warn`).
     /// Test: `registry_tests::send_publishes_input_event`,
-    /// `registry_tests::send_unknown_session_errors`.
-    pub fn send(&self, id: &str, input: &str) -> Result<(), RpcError> {
+    /// `registry_tests::send_unknown_session_errors`,
+    /// `registry_tests::send_during_a_running_task_reaches_its_inbox`,
+    /// `registry_tests::send_to_an_idle_session_queues_nothing_for_a_later_run`,
+    /// `protocol::tests::send_after_the_loop_exits_is_refused_not_queued`.
+    pub fn send(&self, id: &str, input: &str) -> Result<bool, RpcError> {
         if !self.lock().contains_key(id) {
             return Err(RpcError::session_not_found(id));
         }
@@ -472,7 +451,19 @@ impl SessionRegistry {
                 input: input.to_string(),
             },
         );
-        Ok(())
+        // #12707: a running task takes the text up at its next turn boundary;
+        // a loop that has stopped taking input has closed its inbox.
+        let Some(inbox) = self.steer_inbox(id) else {
+            return Ok(false);
+        };
+        let queued = inbox.push(input);
+        if !queued {
+            tracing::warn!(
+                session_id = id,
+                "session.send arrived after the run stopped taking input; not delivered to the run"
+            );
+        }
+        Ok(queued)
     }
 
     /// `session.cancel`: send a cancellation signal and mark the session
@@ -692,7 +683,10 @@ impl SessionRegistry {
     /// session was resumable (`is_resumable`), transitions it back to
     /// `Running` and publishes `Event::SessionStatusChanged` — matching the
     /// transition every other status change in this module publishes.
+    /// #12453 (I1): also mints the run's [`TurnStamp`]; `record` stamps it on
+    /// every envelope until `finish_execution` clears the slot.
     /// Test: `registry_tests::begin_execution_rejects_second_overlapping_run`,
+    /// `registry_tests::envelopes_inside_a_run_carry_its_turn_stamp`,
     /// `registry_tests::begin_execution_rejects_terminal_session`,
     /// `registry_tests::begin_execution_unknown_session_errors`,
     /// `registry_tests::begin_execution_resumes_a_finished_session`,
@@ -726,6 +720,11 @@ impl SessionRegistry {
                 cancel: Arc::clone(&cancel),
                 handle: None,
                 confirming: false,
+                turn: TurnStamp {
+                    turn_id: Uuid::new_v4().to_string(),
+                    started_at: Utc::now(),
+                },
+                steer: SteerInbox::default(),
             });
             (cancel, resumed)
         };
@@ -772,6 +771,21 @@ impl SessionRegistry {
         if let Some(entry) = sessions.get_mut(id) {
             entry.execution = None;
         }
+    }
+
+    /// The steering inbox of `id`'s running execution (#12707).
+    ///
+    /// Why: the executor hands this to the run's `AgentLoop`, so text that
+    /// `session.send` queues reaches the loop at its next turn boundary.
+    /// What: a clone of the inbox `begin_execution` minted for this run;
+    /// `None` when `id` is unknown or idle. Each run gets a fresh inbox, so a
+    /// send to an idle session never leaks into a later run.
+    /// Test: `registry_tests::send_during_a_running_task_reaches_its_inbox`,
+    /// `registry_tests::send_to_an_idle_session_queues_nothing_for_a_later_run`.
+    pub fn steer_inbox(&self, id: &str) -> Option<SteerInbox> {
+        let sessions = self.lock();
+        let execution = sessions.get(id)?.execution.as_ref()?;
+        Some(execution.steer.clone())
     }
 
     /// Whether `id` currently has a background execution in flight (#2056).
@@ -916,7 +930,8 @@ impl SessionRegistry {
                 existing.push_user(task);
                 existing
             }
-            None => Transcript::seed(system, task),
+            // #12518: a restored session continues from its text history.
+            None => self.seed_pm_transcript(id, system, task),
         })
     }
 
@@ -934,10 +949,11 @@ impl SessionRegistry {
     /// Test: `registry_tests::begin_pm_transcript_appends_on_second_call`
     /// (exercises both halves of the round trip).
     pub fn store_pm_transcript(&self, id: &str, transcript: Transcript) {
-        let mut sessions = self.lock();
-        if let Some(entry) = sessions.get_mut(id) {
+        if let Some(entry) = self.lock().get_mut(id) {
             entry.pm_transcript = Some(transcript);
         }
+        // #12518 (S2b): goals the model set during the run reach the slot.
+        self.stage_durable_goals(id);
     }
 
     /// `task.run`: persist the resolved `HarnessMode` onto the session
@@ -958,11 +974,14 @@ impl SessionRegistry {
     /// Test: `registry_tests::set_mode_stores_on_session`,
     /// `registry_tests::set_mode_unknown_session_errors`.
     pub fn set_mode(&self, id: &str, mode: HarnessMode) -> Result<(), RpcError> {
-        let mut sessions = self.lock();
-        let entry = sessions
-            .get_mut(id)
-            .ok_or_else(|| RpcError::session_not_found(id))?;
-        entry.session.mode = Some(mode);
+        {
+            let mut sessions = self.lock();
+            let entry = sessions
+                .get_mut(id)
+                .ok_or_else(|| RpcError::session_not_found(id))?;
+            entry.session.mode = Some(mode);
+        }
+        self.stage_durable_record(id); // #12518
         Ok(())
     }
 
@@ -1022,7 +1041,10 @@ impl SessionRegistry {
                 return;
             };
             entry.seq += 1;
-            let envelope = SessionEventEnvelope::new(id.to_string(), entry.seq, Utc::now(), event);
+            let mut envelope =
+                SessionEventEnvelope::new(id.to_string(), entry.seq, Utc::now(), event);
+            // #12453 (I1): an event recorded during a run carries its turn.
+            envelope.turn = entry.execution.as_ref().map(|e| e.turn.clone());
             if entry.ring.len() >= self.ring_capacity {
                 entry.ring.pop_front();
             }
@@ -1049,6 +1071,7 @@ impl SessionRegistry {
                 status: status.as_str().to_string(),
             },
         );
+        self.stage_durable_record(id); // #12518
     }
 
     /// Lock the session map, recovering from poisoning.
@@ -1129,6 +1152,21 @@ mod cancel_confirm;
 /// `events` above.
 #[path = "registry_todos.rs"]
 mod todo_ops;
+
+/// #12518's `SessionRegistry::create_with_id` (a tm-managed session id) and
+/// the shared mint body, split out for the same 500-SLOC-cap reason as
+/// `events` above.
+#[path = "registry_managed_id.rs"]
+mod managed_id_ops;
+
+/// #12518 (S2a): durable-state hooks and the adopt-arm restore.
+#[path = "registry_durable.rs"]
+mod durable_ops;
+
+/// #12518 (S2b): the goals/todos/approvals/budget slot hooks.
+#[path = "registry_durable_slots.rs"]
+mod durable_slot_ops;
+pub(crate) use durable_ops::AdoptLookup;
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

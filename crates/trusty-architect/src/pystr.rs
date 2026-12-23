@@ -9,12 +9,12 @@
 //! decimal (`\d`, every Unicode `Nd` digit) classes, `splitlines`, the strip
 //! family, `split()` with no separator, and `re.IGNORECASE` comparison against
 //! ASCII patterns.
-//! Known gap: `\w` follows Rust's `Alphabetic`, which also admits combining
-//! marks Python's `isalpha` rejects.
 //! Test: `splitlines_matches_python_boundaries`, `strip_uses_python_space`,
-//! `is_digit_matches_python_re_digit_for_every_code_point`.
+//! `is_digit_matches_python_re_digit_for_every_code_point`,
+//! `is_word_rejects_combining_marks_as_python_does`.
 
 use crate::decimal_table::DIGIT_ZEROS;
+use crate::word_table::WORD_RANGES;
 
 /// Python `str.isspace` for one character (also `re`'s `\s` on `str`).
 pub(crate) fn is_space(c: char) -> bool {
@@ -54,8 +54,22 @@ pub(crate) fn py_repr(s: &str) -> String {
 }
 
 /// `re`'s `\w` on `str`: a letter, a number, or `_`.
+///
+/// Why: Rust's `is_alphanumeric` also admits Other_Alphabetic combining marks
+/// (U+064E ARABIC FATHA) that Python's `\w` rejects, which changed
+/// `content_hash` for `*` or `_` next to such a mark (#12279).
+/// What: ASCII by hand, else a binary search over `WORD_RANGES`, the
+/// generated table of Python's `\w` ranges.
+/// Test: `is_word_rejects_combining_marks_as_python_does`.
 pub(crate) fn is_word(c: char) -> bool {
-    c == '_' || c.is_alphanumeric()
+    if c.is_ascii() {
+        return c == '_' || c.is_ascii_alphanumeric();
+    }
+    let cp = u32::from(c);
+    WORD_RANGES
+        .partition_point(|[lo, _]| *lo <= cp)
+        .checked_sub(1)
+        .is_some_and(|i| cp <= WORD_RANGES[i][1])
 }
 
 /// `re`'s `\d` on `str`: any Unicode decimal digit (`Nd`).
@@ -158,7 +172,7 @@ pub(crate) fn collapse_space(s: &str) -> String {
 /// One text character equals one lowercase ASCII pattern character under
 /// `re.IGNORECASE` (simple case folding, plus `re`'s own fixes for `ı`, `İ`,
 /// `ſ` and the Kelvin sign).
-fn fold_eq(c: char, p: char) -> bool {
+pub(crate) fn fold_eq(c: char, p: char) -> bool {
     if c == p {
         return true;
     }
@@ -235,6 +249,28 @@ mod tests {
         assert_eq!(parse_digits(&['\u{664}', '\u{667}']), Some(47));
         assert_eq!(digit_value('\u{1D7FF}'), Some(9));
         Ok(())
+    }
+
+    /// #12279: U+064E ARABIC FATHA is Other_Alphabetic to Rust but not `\w`
+    /// to Python, so `(?<!\w)[*_]` strips the marker after it. Expected hash
+    /// from the frozen script, run from a scratch dir with a loader script:
+    /// `python3 -I -B hash.py <architect>/scripts`, where `hash.py` loads
+    /// `share_links.py` by path and prints `content_hash("aَ_b\n")`
+    /// and `content_hash("aَ*b\n")`.
+    #[test]
+    fn is_word_rejects_combining_marks_as_python_does() {
+        assert!(!is_word('\u{64E}'));
+        assert!(is_word('\u{627}') && is_word('_') && is_word('\u{664}'));
+        assert!(!is_word('-') && !is_word('\u{2500}'));
+        let want = "c5070bb0329d7b094b5d7d8883f6f0666ba2db4ad2ce8ecd781b580c44931a3e";
+        for text in ["a\u{64E}_b\n", "a\u{64E}*b\n"] {
+            assert_eq!(
+                crate::share::normalise::normalise_line(text),
+                "a\u{64E}b",
+                "{text:?}"
+            );
+            assert_eq!(crate::share::links::content_hash(text), want, "{text:?}");
+        }
     }
 
     #[test]

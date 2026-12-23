@@ -35,6 +35,11 @@ def load(name, fname):
 serve = load("dashboard_serve", "dashboard-serve.py")
 
 
+def plain(data):
+    """An items document without the store's own created stamp (#13565: test_dashboard_store_guards pins it)."""
+    return {k: v for k, v in data.items() if k != "created"}
+
+
 class StoreCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -54,7 +59,7 @@ class TestVersions(StoreCase):
         with self.assertRaises(ds.Conflict):
             self.store.update("items", "D01", {"answer": "y"}, if_version=1)
         got = self.store.get("items", "D01")
-        self.assertEqual((got["version"], got["data"]), (2, {"status": "open", "answer": "x"}))
+        self.assertEqual((got["version"], plain(got["data"])), (2, {"status": "open", "answer": "x"}))
 
     def test_if_version_zero_means_create_only(self):
         self.store.set("items", "D01", {"a": 1}, if_version=0)
@@ -94,7 +99,7 @@ class TestBatch(StoreCase):
                {"op": "set", "collection": "items", "id": "B", "data": {"n": 1}, "if_version": 5}]
         with self.assertRaises(ds.Conflict):
             self.store.batch(ops)
-        self.assertEqual(self.store.get("items", "A")["data"], {"n": 1})
+        self.assertEqual(plain(self.store.get("items", "A")["data"]), {"n": 1})
         self.assertFalse(os.path.exists(os.path.join(self.root, "items", "B.json")))
 
     def test_write_failure_midway_restores_previous_files(self):
@@ -114,7 +119,7 @@ class TestBatch(StoreCase):
         with mock.patch.object(ds.os, "replace", flaky):
             with self.assertRaises(OSError):
                 self.store.batch(ops)
-        self.assertEqual(self.store.get("items", "A")["data"], {"n": 1})
+        self.assertEqual(plain(self.store.get("items", "A")["data"]), {"n": 1})
         self.assertEqual(self.store.get("items", "B")["version"], 1)
         self.assertFalse(os.path.exists(os.path.join(self.root, "items", "C.json")))
         leftovers = [n for n in os.listdir(os.path.join(self.root, "items")) if n.endswith(".tmp")]
@@ -295,7 +300,7 @@ class TestCli(StoreCase):
             json.dump({"ops": [{"op": "update", "collection": "items", "id": "D01", "data": {"detail": "b"}},
                                {"op": "delete", "collection": "items", "id": "zzz"}]}, f)
         self.assertEqual(self.run_cli("batch", opsf)[0], 1)
-        self.assertEqual(self.store.get("items", "D01")["data"], {"status": "open"})
+        self.assertEqual(plain(self.store.get("items", "D01")["data"]), {"status": "open"})
 
 
 
@@ -314,7 +319,7 @@ class TestStepValidation(StoreCase):
             self.assertIn("step 1", err)
             self.assertIn("rename it to 'title'", err)
             self.assertIn("id, title, detail, links, values", err)
-        self.assertEqual(self.store.get("items", "D01")["data"], json.loads(good))
+        self.assertEqual(plain(self.store.get("items", "D01")["data"]), json.loads(good))
         opsf = os.path.join(self._tmp.name, "ops.json")
         with open(opsf, "w") as f:
             json.dump([{"op": "set", "collection": "items", "id": "D03", "data": {"steps": [{"id": "s1", "title": "  "}]}},

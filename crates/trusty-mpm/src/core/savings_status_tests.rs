@@ -131,7 +131,9 @@ fn dropped_marker_marks_the_day_undercounted() {
     assert!(report.days[1].undercounted);
     assert_eq!(report.days[1].dropped_rows, 3);
     assert!(!report.days[0].undercounted);
-    assert!(render_text(&report).contains("UNDERCOUNTED (3 rows dropped)"));
+    assert!(render_text(&report).contains(
+        "opportunity ledger: 3 dry-run rows dropped (day cap); savings totals are not affected"
+    ));
 }
 
 #[test]
@@ -180,6 +182,11 @@ fn subagent_grouping_uses_event_class() {
 fn render_labels_upper_bound_and_undercount() {
     let dir = tempfile::tempdir().expect("tmp");
     fixture(dir.path());
+    std::fs::write(
+        opportunity_dir_in(dir.path()).join("2026-11-19.dropped"),
+        "...",
+    )
+    .expect("w");
     let text = render_text(&fold_status(
         dir.path(),
         GroupBy::Tool,
@@ -193,6 +200,16 @@ fn render_labels_upper_bound_and_undercount() {
     );
     assert!(text.contains("chained=2 compressed=1"), "{text}");
     assert!(text.contains("predate tool_type"), "{text}");
+    // #13629: the drop marker names dry-run rows and sits on its own line.
+    let marker = "  opportunity ledger: 3 dry-run rows dropped (day cap); \
+                  savings totals are not affected";
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| *l == marker)
+        .unwrap_or_else(|| panic!("marker line missing: {text}"));
+    assert!(lines[at - 1].starts_with("2026-11-19  sessions:"), "{text}");
+    assert!(!text.contains("UNDERCOUNTED"), "{text}");
 }
 
 #[test]

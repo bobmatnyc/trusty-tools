@@ -140,7 +140,8 @@ pub(crate) fn normalise(word: &str) -> String {
     w
 }
 
-fn words(line: &str) -> Vec<String> {
+// #13630: `followup` matches question key terms with the same words.
+pub(crate) fn words(line: &str) -> Vec<String> {
     tokens(line)
         .into_iter()
         .flat_map(|(_, t)| {
@@ -156,7 +157,8 @@ fn words(line: &str) -> Vec<String> {
         .collect()
 }
 
-const FIND_STOP: &[&str] = &[
+// #13630: `followup` drops the same stop words from a question.
+pub(crate) const FIND_STOP: &[&str] = &[
     "a", "an", "and", "the", "of", "in", "on", "at", "to", "for", "by", "with", "or", "is", "are",
     "was", "were", "be", "as", "from", "that", "this", "it", "its",
 ];

@@ -19,6 +19,8 @@
 // #8545: `common` arms the home-write fence before `main`.
 mod common;
 
+// #12308 AC2: a binder killed between spawn and bind leaves no unbound Architect.
+mod architect_binder_killed_12308;
 // #10571 Phase 2: the Architect's clear chain on a fresh install.
 mod architect_turn_active_chain_10571;
 mod catalog_sync_idempotent;
@@ -40,6 +42,8 @@ mod manager_cli_client;
 mod manager_inference;
 mod manager_routes;
 mod manager_routing;
+// #13438: `tm memory get` — read one drawer by id.
+mod memory_get_socket;
 // #11625: the MCP-only memory tools as `tm memory` verbs.
 mod memory_tool_verbs_socket;
 mod memory_verbs_socket;
@@ -108,6 +112,8 @@ mod tm_hook_egress_pm_dm_11194;
 // #9923: the egress guard taints a hook-less id under a live mark.
 mod tm_hook_egress_lazy_taint_9923;
 mod tm_hook_idle_parking;
+// #13110: the PostToolUse issue-injection banner owns stdout alone.
+mod tm_hook_issue_scan;
 // #9167: relays through `tm hook` reach the bus as `message` events.
 mod tm_hook_message_events_9167;
 mod tm_hook_notification_8392;
@@ -120,11 +126,17 @@ mod tm_hook_pm_guard_binary_operands_10672;
 mod tm_hook_pm_guard_build_lease;
 // #10574: the stale-copy guard, fixture F2.
 mod tm_hook_pm_guard_credential_print;
+// #13599: an agent's read of `credentials.toml` on every tool path.
+mod tm_hook_pm_guard_credential_store_13599;
 mod tm_hook_pm_guard_deny_capture;
 mod tm_hook_pm_guard_false_positives;
 mod tm_hook_pm_guard_stale_copy_10574;
 // #11353: GP-051 on the live `Agent` dispatch path.
 mod tm_hook_pm_guard_fable_11353;
+// #12897: GP-057, the PM dispatch's `Task:` line, in both modes.
+mod tm_hook_pm_guard_task_ref_12897;
+// #12897 AC3: the task-id warning on the egress guard while pm-guard is off.
+mod tm_hook_egress_task_ref_12897;
 // #10033: `tm fleet relaunch` denied for every hooked session, under each bypass.
 mod tm_hook_pm_guard_fleet_relaunch_10033;
 mod tm_hook_pm_guard_head_switch;
@@ -139,27 +151,38 @@ mod tm_hook_pm_guard_live_root_12224;
 // #9720: a `<<`-dense command is judged inside the hook timeout.
 mod tm_hook_pm_guard_architect_8453;
 mod tm_hook_pm_guard_heredoc_density_9720;
+// #13775: the payload of a Trusty Code micro-mode command through the real hook.
+mod tm_hook_pm_guard_micro_13775;
 mod tm_hook_pm_guard_operator_checkouts;
 mod tm_hook_pm_guard_pem_consumers;
 // #8928 step 7: the Write/Edit protected-path check.
 mod tm_hook_pm_guard_protected_paths_8928;
 mod tm_hook_pm_guard_refusing_daemon_9526;
+// #13183: `[pm_guard.rules] secrets = false` through the real hook.
+mod tm_hook_pm_guard_rule_keys_13183;
 mod tm_hook_pm_guard_secret_batch;
 // #9791: `file -f`/`-m` on a secret file under each bypass and for the Architect.
 mod tm_hook_pm_guard_secret_file_list_9791;
 // #10599: the fleet-init Architect's seeded scripts through the real hook.
 mod tm_hook_pm_guard_seed_scripts_10599;
+// #13814: a wildcard delete under a shared temp root is refused.
+mod tm_hook_pm_guard_shared_temp_13814;
 mod tm_hook_pm_guard_stdin_7975;
 // #10665: a whole-server tmux kill needs an explicit scratch `-S` socket.
 mod tm_hook_pm_guard_tmux_kill_server_10665;
 mod tm_hook_pm_guard_tmux_target_9001;
 mod tm_hook_pm_guard_trust_anchor_8878;
 mod tm_hook_pm_guard_unquoted_heredoc_expansion;
+// #13758: a PM or agent session's unreadable payload runs, logged.
+mod tm_hook_pm_guard_unreadable_allow_13758;
+mod tm_hook_work_budget;
 // #10973: a compression-opportunity row per tool result.
 mod tm_hook_opportunity_10973;
 mod tm_hook_pretooluse_rewrite;
 // #7684: the project-rules carrier under each bypass and with pm-guard off.
 mod tm_hook_rules_carrier_7684;
+// #11536: the divert worker's narrower variable keeps the rules carrier.
+mod tm_hook_divert_worker_11536;
 mod tm_hook_session_end_8980;
 mod tm_hook_session_start_8531;
 // #8433 P0 (D09): a tainted session's new id reads tainted at SessionStart.
@@ -168,6 +191,12 @@ mod tm_hook_session_start_taint_8433;
 mod tm_hook_standing_rules_10960;
 // #11398: the PM's per-turn `Task: <id>@<MMDD>` stamp from datg.
 mod tm_hook_turn_task_11398;
+// #12897: per-turn rows written by the hooks, read back by `tm turns`.
+mod tm_turn_ledger_12897;
+// #12715: a trusty-* MCP server older than its installed binary gets a notice.
+mod tm_hook_mcp_drift_12715;
+// #9389: the human-prompt capture exits 0 with the daemon down.
+mod tm_hook_capture_prompt_9389;
 // #10575: the warn-only completion-evidence Stop check.
 mod tm_hook_completion_evidence_10575;
 // #11431: the shadow minimal pm-guard never blocks.

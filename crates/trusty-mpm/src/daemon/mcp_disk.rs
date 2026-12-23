@@ -32,12 +32,17 @@ use crate::disk::size_index::DirSize;
 use crate::disk::survey::GroupBy;
 use crate::disk::survey_run::{self, DiskProbes, run};
 use crate::session_manager::worktree_ownership::AgentWorktreeOwner;
-use crate::session_manager::worktree_reclaim::{
-    BranchPrState, PrIndex, pr_state_for_branch_within,
-};
-use crate::session_manager::worktree_reclaim_gh::GH_TIMEOUT;
+use crate::session_manager::worktree_pr_rest::recent_rest_index;
+use crate::session_manager::worktree_reclaim::{BranchPrState, PrIndex};
+use crate::session_manager::worktree_reclaim_budget::RECLAIM_INDEX_TIMEOUT;
 use crate::session_manager::worktree_registry::ScannedWorktree;
 use crate::session_manager::worktree_safety::inspect_dirt;
+
+// #13194: the warm pass walks at low disk-IO priority. Declared here, its one
+// user, because `daemon/mod.rs` sits at the SLOC cap.
+#[path = "io_throttle.rs"]
+mod io_throttle;
+use io_throttle::ThreadIoThrottle;
 
 /// The largest `budget_seconds` this tool will honour (#7313).
 ///
@@ -145,7 +150,7 @@ pub async fn disk_survey(
         Plan::Live => {
             let started = Instant::now();
             let deadline = budget_seconds.map(|s| started + Duration::from_secs(s));
-            let live = survey_pass(state, project, deadline, group).await?;
+            let live = survey_pass(state, project, deadline, group, false).await?;
             let (answer, refresh) = cache.after_live(&key, live, started, Instant::now());
             if refresh {
                 spawn_background_pass(state, key, group);
@@ -176,7 +181,8 @@ pub async fn disk_survey(
 fn spawn_background_pass(state: &Arc<DaemonState>, key: SurveyKey, group: GroupBy) {
     let pass_state = Arc::clone(state);
     let project = key.project.clone();
-    let pass = async move { survey_pass(&pass_state, project.as_deref(), None, group).await };
+    let pass =
+        async move { survey_pass(&pass_state, project.as_deref(), None, group, false).await };
     drop(settle_in_background(state, key, pass));
 }
 
@@ -208,17 +214,71 @@ where
     })
 }
 
+/// Warm the Architect dashboard's `disk_survey` key once, in the background
+/// (#13194).
+///
+/// Why: the cache lives in memory, so after a daemon start every budgeted
+/// read is cold. The dashboard asks with a 1 s budget and drops a partial
+/// reply, so its rows showed no bytes until some pass overran and landed.
+/// What: takes the refresh slot for the (`None`, `None`) key through
+/// [`DiskSurveyCache::warm`]; when the slot is free, spawns one unbudgeted
+/// pass whose walk runs at low disk-IO priority and settles it like any
+/// background pass. Returns at once: the pass's handle, or `None` when
+/// another pass holds the slot. There is no periodic pass.
+/// Test: `a_warm_pass_answers_the_first_budgeted_call_from_the_cache`,
+/// `spawning_the_warm_pass_does_not_wait_for_it`.
+///
+/// [`DiskSurveyCache::warm`]: crate::daemon::disk_survey_cache::DiskSurveyCache::warm
+pub(crate) fn spawn_warm_pass(state: &Arc<DaemonState>) -> Option<tokio::task::JoinHandle<()>> {
+    let key = SurveyKey {
+        project: None,
+        group_by: None,
+    };
+    if !state.disk_survey_cache().warm(&key) {
+        return None;
+    }
+    let pass_state = Arc::clone(state);
+    let pass = async move { survey_pass(&pass_state, None, None, GroupBy::None, true).await };
+    Some(settle_in_background(state, key, pass))
+}
+
+/// The daemon-start call: warm the cache, or log why not (#13194).
+///
+/// Why: `serve_with_shutdown` passes its host-state decision in, so the
+/// allowed arm is testable without booting a daemon against host state, and
+/// the skip leaves a log line a serve-level test can read.
+/// What: `refusal` is `None` on an allowed root, which runs
+/// [`spawn_warm_pass`]. `Some(reason)` logs the skip and returns `None`
+/// without touching the cache.
+/// Test: `warm_at_start_warms_an_allowed_root_and_skips_a_refused_one`;
+/// `serve_on_a_scratch_root_skips_the_disk_survey_warm_pass` for the call
+/// in `serve_with_shutdown`.
+pub(crate) fn warm_at_start(
+    state: &Arc<DaemonState>,
+    refusal: Option<String>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    match refusal {
+        None => spawn_warm_pass(state),
+        Some(reason) => {
+            tracing::info!("disk_survey warm pass skipped: {reason}");
+            None
+        }
+    }
+}
+
 /// One survey pass under `deadline`, serialized (#6927, #8985).
 ///
 /// What: the body `disk_survey` ran before #8985. With a deadline, each
 /// measurement waits for the shared index no longer than the time left, so a
 /// background pass holding the index for a walk cannot push a live call past
-/// its clamp.
+/// its clamp. `throttle_io` (#13194) runs the blocking walk at low disk-IO
+/// priority, restored before the thread returns to the pool.
 async fn survey_pass(
     state: &Arc<DaemonState>,
     project: Option<&str>,
     deadline: Option<Instant>,
     group_by: GroupBy,
+    throttle_io: bool,
 ) -> Result<Value, String> {
     let config = TrustyToolsConfig::load();
     // #11821: defaulting resolver kept — this survey only displays; the delete path re-resolves.
@@ -244,6 +304,8 @@ async fn survey_pass(
     let adopted = crate::project::adopted_anchors_under(state.framework_root());
 
     tokio::task::spawn_blocking(move || {
+        // #13194: held for the whole walk, dropped on this same thread.
+        let _throttle = throttle_io.then(ThreadIoThrottle::engage);
         let agent_state = |owner: &AgentWorktreeOwner| {
             crate::daemon::services::agent_worktree_reap::delegation_state_for_agent(
                 &state_for_agents,
@@ -319,65 +381,45 @@ fn measure_within_budget(
 
 /// The pull-request state of one scanned worktree's branch.
 ///
-/// Why: named rather than inlined so the truncation fallback is stated once.
-/// The bulk index cannot reach a branch older than its window, and on this
-/// repository that is nearly every worktree the dashboard is about — so an
-/// unresolved branch is retried with a targeted lookup, exactly as the reclaim
-/// survey does. Without it the view would render `review` for worktrees whose
-/// pull requests merged months ago.
-///
-/// What `left` does (#6929): it is the survey's remaining wall clock, and it
-/// bounds BOTH calls rather than each of them separately. `GH_TIMEOUT` is a
-/// fixed ten seconds, and this function can spend it twice, so a worktree the
-/// loop admitted with a millisecond left used to run twenty seconds past the
-/// survey's deadline — past the console's thirty-second transport too, which
-/// is why the Disk view answered 502 with no survey rather than a truncated
-/// one. The fallback is skipped outright when the first call consumed the
-/// budget: the bulk index's own answer (`Unknown` or `LookupFailed`) stands,
-/// and both block, so skipping it can only be conservative.
-/// Test: `a_budgeted_survey_answers_within_its_budget` covers the contract in
-/// `survey_run`; this wiring is exercised by `dispatch_disk_survey_tool`.
+/// Why: named rather than inlined so the lookup is stated once. #12640: the
+/// branch is read from its repository's one REST listing; a branch that
+/// listing does not answer is never asked about on its own, so a refused or
+/// failed listing costs one call, not one per worktree.
+/// What: the listing for `scanned.registry_root`, cached per root for the
+/// survey and shared with the reclaim survey for `INDEX_MAX_AGE`. `left` is
+/// the survey's remaining wall clock (#6929) and bounds the listing, so the
+/// Disk view answers inside its budget; a listing cut short answers `Unknown`
+/// for a branch it did not reach, and `Unknown` blocks.
+/// Test: `n_branches_in_one_repo_cost_one_listing_plus_its_pages_12640`
+/// covers the listing; this wiring is exercised by `dispatch_disk_survey_tool`.
 fn pr_for(
     indexes: &RefCell<BTreeMap<PathBuf, PrIndex>>,
     scanned: &ScannedWorktree,
     left: Option<Duration>,
 ) -> BranchPrState {
-    // A local deadline, so the SECOND call is bounded by what the first one
-    // left rather than by the same figure over again.
     let until = left.map(|l| Instant::now() + l);
     let mut cache = indexes.borrow_mut();
     let index = cache
         .entry(scanned.registry_root.clone())
-        .or_insert_with(|| PrIndex::from_gh_within(&scanned.registry_root, gh_budget(until)));
-    let pr = index.state_for(scanned.branch.as_deref());
-    if matches!(
-        pr,
-        BranchPrState::Unknown | BranchPrState::LookupFailed { .. }
-    ) && !index.is_complete()
-        && let Some(branch) = scanned.branch.as_deref()
-    {
-        let budget = gh_budget(until);
-        if !budget.is_zero() {
-            return pr_state_for_branch_within(&scanned.registry_root, branch, budget);
-        }
-    }
-    pr
+        .or_insert_with(|| recent_rest_index(&scanned.registry_root, gh_budget(until)));
+    index.state_for(scanned.branch.as_deref())
 }
 
-/// How long a `gh` call may run, given the survey's own deadline.
+/// How long the listing may run, given the survey's own deadline.
 ///
-/// What: the time left, capped at [`GH_TIMEOUT`]; [`GH_TIMEOUT`] when the
-/// survey has no deadline; and `Duration::ZERO` when it has none left, which
-/// the caller reads as "do not start this call".
+/// What: the time left, capped at [`RECLAIM_INDEX_TIMEOUT`];
+/// [`RECLAIM_INDEX_TIMEOUT`] when the survey has no deadline; and
+/// `Duration::ZERO` when it has none left, which the listing reads as "send
+/// no page".
 /// Test: `gh_budget_never_exceeds_the_fixed_ceiling`,
 /// `gh_budget_is_zero_once_the_survey_deadline_has_passed`.
 fn gh_budget(until: Option<Instant>) -> Duration {
     match until {
-        None => GH_TIMEOUT,
+        None => RECLAIM_INDEX_TIMEOUT,
         Some(d) => d
             .checked_duration_since(Instant::now())
             .unwrap_or(Duration::ZERO)
-            .min(GH_TIMEOUT),
+            .min(RECLAIM_INDEX_TIMEOUT),
     }
 }
 
@@ -391,9 +433,9 @@ mod tests {
 
     #[test]
     fn gh_budget_never_exceeds_the_fixed_ceiling() {
-        let generous = Instant::now() + GH_TIMEOUT * 10;
-        assert_eq!(gh_budget(Some(generous)), GH_TIMEOUT);
-        assert_eq!(gh_budget(None), GH_TIMEOUT);
+        let generous = Instant::now() + RECLAIM_INDEX_TIMEOUT * 10;
+        assert_eq!(gh_budget(Some(generous)), RECLAIM_INDEX_TIMEOUT);
+        assert_eq!(gh_budget(None), RECLAIM_INDEX_TIMEOUT);
     }
 
     #[test]

@@ -21,7 +21,7 @@ needs, and only that file. A pointer elsewhere that names a section of
 | Task | Sections | File |
 |---|---|---|
 | Resolve a conflict; read history; manage branches and tags; rebase interactively or across several conflicting commits; bisect or blame; add a hook | "Resolving Conflicts", "Viewing History", "Branch Management", "Tags", "Advanced Operations", "Git Hooks" | [references/history-and-advanced.md](references/history-and-advanced.md) |
-| Write a `.gitignore`; look up a common command | ".gitignore Patterns", "Quick Command Reference" | [references/gitignore-and-commands.md](references/gitignore-and-commands.md) |
+| Write a `.gitignore`; look up a common command; run the pre-PR scripts by hand | ".gitignore Patterns", "Quick Command Reference", "Pre-PR Scripts" | [references/gitignore-and-commands.md](references/gitignore-and-commands.md) |
 
 ## Commit Best Practices
 

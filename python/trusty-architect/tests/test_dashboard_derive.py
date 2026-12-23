@@ -109,7 +109,8 @@ def test_golden_derived_values(snap):
 
 def test_no_script_reads_store_files_directly():
     """Only the store, the jsonl codec, the migrator and the server may list or glob a store root."""
-    allowed = {"dashboard_store.py", "dashboard_jsonl.py", "dashboard-migrate.py", "dashboard-serve.py"}
+    allowed = {"dashboard_store.py", "dashboard_jsonl.py", "dashboard-migrate.py", "dashboard-serve.py",
+               "dashboard_list_memo.py"}   # #12717: the store's list reads, split out of dashboard_store.py
     pat = re.compile(r"(os\.listdir|glob\.glob|os\.scandir)\([^\n]*(DEFAULT_ROOT|args\.root|store\.root|cdir|coll|owner-queue)")
     bad = []
     for n in sorted(os.listdir(SCRIPTS)):

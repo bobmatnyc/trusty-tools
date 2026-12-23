@@ -92,7 +92,8 @@ async fn collect_colocated_for_warmboot(
 ///   via `allow_sensitive_path: true` — which is how a bake-off root under
 ///   `/var/folders` legitimately gets indexed. Re-applying the strict form at
 ///   boot would revoke, on the next restart, an approval the caller explicitly
-///   asked for. The credential and home-directory checks are never relaxed.
+///   asked for. The other classes relax only for a root whose own `Explicit`
+///   entry carries `allow_sensitive_path` (#13137, `denial_for_root`).
 /// - An allowlist that cannot be READ keeps every entry. That is a different
 ///   failure from one that denies: un-indexing the whole fleet because a TOML
 ///   file got corrupted would be a self-inflicted outage.
@@ -102,7 +103,7 @@ async fn collect_colocated_for_warmboot(
 /// Test: `warmboot_drops_unapproved_entries`,
 /// `warmboot_keeps_entries_when_allowlist_unreadable`,
 /// `warmboot_counts_every_entry_the_allowlist_excluded`.
-fn retain_approved_entries(
+pub(super) fn retain_approved_entries(
     entries: Vec<PersistedIndex>,
     paths: &crate::allowlist::AllowlistPaths,
 ) -> RetainOutcome {
@@ -115,7 +116,8 @@ fn retain_approved_entries(
             // before either check), so testing the raw stored path here would
             // let a symlinked root answer differently than it does at creation.
             let canonical = crate::service::warm_boot::canonicalize_best_effort(&entry.root_path);
-            if let Some(reason) = crate::allowlist::is_denied_allowing_sensitive_path(&canonical) {
+            // #13137: a flagged exact `Explicit` entry survives restore.
+            if let Some(reason) = crate::allowlist::denial_for_root(&canonical, paths, true) {
                 tracing::warn!(
                     id = %entry.id,
                     root = %canonical.display(),
@@ -165,9 +167,9 @@ fn retain_approved_entries(
 /// the allowlist union. An entry kept because the allowlist was UNREADABLE is
 /// not counted — nothing was excluded in that case.
 /// Test: `warmboot_counts_every_entry_the_allowlist_excluded`.
-struct RetainOutcome {
-    kept: Vec<PersistedIndex>,
-    excluded: usize,
+pub(super) struct RetainOutcome {
+    pub(super) kept: Vec<PersistedIndex>,
+    pub(super) excluded: usize,
 }
 
 /// Restore every index recorded in `indexes.toml` and in colocated roots by
@@ -240,17 +242,24 @@ pub(super) async fn restore_indexes(
         );
     }
 
-    let colocated_inaccessible = {
+    let (colocated_inaccessible, tracked_roots) = {
         use crate::service::roots_registry::load_roots;
         match load_roots() {
             Ok(roots) => {
                 let root_paths: Vec<std::path::PathBuf> =
                     roots.into_iter().map(|r| r.path).collect();
-                probe_warmboot_volumes_from_paths(&root_paths)
+                (probe_warmboot_volumes_from_paths(&root_paths), root_paths)
             }
-            Err(_) => std::collections::HashSet::new(),
+            Err(_) => (std::collections::HashSet::new(), Vec::new()),
         }
     };
+    // #12365: tracked roots the stall keeps out of the discovery scan, held for
+    // a rescan. A root a legacy entry owns is that entry's skip, not a second.
+    let skipped_roots: Vec<std::path::PathBuf> = tracked_roots
+        .into_iter()
+        .filter(|r| !no_auto_discover && !seen_root_paths.contains(r))
+        .filter(|r| is_on_inaccessible_volume(r, &colocated_inaccessible))
+        .collect();
     let colocated_entries = collect_colocated_for_warmboot(
         no_auto_discover,
         &seen_ids,
@@ -344,6 +353,8 @@ pub(super) async fn restore_indexes(
     // parked — tallied separately so the timeout counter stops absorbing them.
     let mut total_panicked: usize = 0;
     let mut total_ok: usize = 0;
+    // #12365: entries a stalled volume probe skipped, parked cold below.
+    let mut probe_skipped: Vec<PersistedIndex> = Vec::new();
 
     // Split eager entries by source so we can probe volumes per-batch.
     let legacy_eager: Vec<_> = eager_entries
@@ -420,6 +431,7 @@ pub(super) async fn restore_indexes(
                     entry.root_path.display(),
                 );
                 legacy_skipped_tcc += 1;
+                probe_skipped.push(entry);
                 continue;
             }
             // #4846: `Unavailable` is correct here, not a limitation — this
@@ -455,6 +467,7 @@ pub(super) async fn restore_indexes(
         for entry in colocated_eager {
             if is_on_inaccessible_volume(&entry.root_path, &colocated_inaccessible) {
                 colocated_skipped_tcc += 1;
+                probe_skipped.push(entry);
                 continue;
             }
             // #4846: see the legacy loop — a present root never consults the
@@ -475,6 +488,12 @@ pub(super) async fn restore_indexes(
              panicked={colo_panicked})"
         );
     }
+
+    // #12365: park probe-skipped entries so the lazy path can load them once
+    // their volume answers, instead of dropping them until a restart.
+    state.cold_store.park_probe_skipped(probe_skipped);
+    total_skipped_tcc += skipped_roots.len();
+    state.cold_store.park_skipped_roots(skipped_roots);
 
     // ── Salvage: entries whose root_path was missing at triage (#4846) ───────
     // Runs strictly AFTER both live phases and under its own global ceiling, so
@@ -584,7 +603,14 @@ async fn restore_eager_entry(
     let e = Arc::clone(embedder);
     // Keep a copy so a TIMED-OUT restore can be parked cold rather than dropped.
     let parked = entry.clone();
+    // #12810: mark the restore in flight until it really ends. A query in the
+    // meantime answers `index_loading`, not `unknown index`, and after a
+    // timeout park the lazy path starts no second restore on the same corpus.
+    let in_flight = state
+        .cold_store
+        .begin_restore(&crate::core::registry::IndexId::new(entry.id.clone()));
     let outcome = restore_one_index_bounded(entry, move |en| async move {
+        let _in_flight = in_flight;
         restore_one_index(&s, &e, en, relocation).await;
     })
     .await;
@@ -883,6 +909,9 @@ mod tests {
                 exclude: Vec::new(),
                 extensions: Vec::new(),
                 skip_kg: false,
+                allow_sensitive_path: false,
+                sensitive_classes: Vec::new(),
+                download_cloud_docs: None,
             },
             Some(&paths.allowlist_file()),
         )
@@ -995,6 +1024,9 @@ mod tests {
             exclude: Vec::new(),
             extensions: Vec::new(),
             skip_kg: false,
+            allow_sensitive_path: false,
+            sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         });
         existing
             .save_to(&paths.allowlist_file())

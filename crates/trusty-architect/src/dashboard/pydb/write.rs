@@ -19,9 +19,11 @@
 use std::io::Read;
 
 use super::checks::{
-    check_prefix_open, check_question, check_recommended, check_set_new, check_settings_level,
-    check_site, check_steps, check_task_goal_projects, check_task_progress, validate,
+    check_inline_command, check_prefix_open, check_question, check_recommended, check_set_new,
+    check_settings_level, check_site, check_steps, check_task_goal_projects, check_task_progress,
+    validate,
 };
+use super::item_text::check_item_text;
 use super::normalize::{
     default_item_fields, has_specs, normalize_options, normalize_specs, normalize_subs,
     with_question_title,
@@ -136,11 +138,13 @@ pub(crate) fn op_value(r: &OpOut) -> PyValue {
         Some(v) => ("version", PyValue::Int(v.clone())),
         None => ("deleted", PyValue::Bool(true)),
     };
-    dict(vec![
-        ("collection", s(&r.collection)),
-        ("id", s(&r.id)),
-        tail,
-    ])
+    let mut pairs = vec![
+        ("collection".to_owned(), s(&r.collection)),
+        ("id".to_owned(), s(&r.id)),
+        (tail.0.to_owned(), tail.1),
+    ];
+    pairs.extend(r.extra.iter().cloned()); // #13516
+    PyValue::Dict(pairs)
 }
 
 /// Why: `set` replaces a document and `update` merges into one, after the
@@ -171,10 +175,12 @@ pub(crate) fn set_or_update(
     match coll {
         "items" => {
             check_steps(&idv, &data)?;
+            check_item_text(ctx, cmd, &idv, &data)?; // #12294: Architect b06f75973c
             check_task_progress(ctx, cmd, &idv, &data)?;
             check_task_goal_projects(ctx, cmd, &idv, &data)?;
             warn_no_task(ctx, cmd, &idv, &data)?;
             check_recommended(ctx, cmd, &idv, &mut data)?;
+            check_inline_command(ctx, cmd, &idv, &data)?; // #12294 C3
             let title = get(&data, "title").map_or(String::new(), crate::pyval::py_str);
             if cmd == "update"
                 && matches!(data, PyValue::Dict(_))
@@ -288,12 +294,14 @@ pub(crate) fn create(
     if coll == "items" {
         data = default_item_fields(ctx, prefix, data)?;
         check_steps(&nv, &data)?;
+        check_item_text(ctx, "create", &nv, &data)?; // #12294: Architect b06f75973c
         check_task_progress(ctx, "create", &nv, &data)?;
         check_task_goal_projects(ctx, "create", &nv, &data)?;
         warn_no_task(ctx, "create", &nv, &data)?;
         data = normalize_specs(normalize_subs(normalize_options(data)?)?, &ctx.tail_host);
         warn_level(ctx, &n, &data);
         check_recommended(ctx, "create", &nv, &mut data)?;
+        check_inline_command(ctx, "create", &nv, &data)?; // #12294 C3
         data = stamp_task(ctx, "create", &nv, data)?;
         if matches!(data, PyValue::Dict(_)) && !get(&data, "updated").is_some_and(truthy) {
             let created = get(&data, "created").filter(|v| truthy(v)).cloned();

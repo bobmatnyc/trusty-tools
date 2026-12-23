@@ -6,7 +6,8 @@
 //! could miss the `-L` prefix, so they live beside the one builder they use.
 //! What: [`TmuxDriver::server_argv`], and [`TmuxDriver::list_sessions`],
 //! [`TmuxDriver::list_claude_panes`], [`TmuxDriver::list_managed_panes`],
-//! [`TmuxDriver::pane_current_path`] and [`TmuxDriver::pane_id`].
+//! [`TmuxDriver::pane_current_path`] and [`TmuxDriver::pane_id`], and the
+//! [`TmuxDriver::session_absent`] probe (#13643).
 //! Test: the `*_reaches_the_named_server` tests in `tmux_tests.rs`.
 
 use std::process::Command;
@@ -50,6 +51,28 @@ impl TmuxDriver {
             new: new.to_owned(),
         };
         crate::core::tmux::run_tmux_on(&self.tmux_path, self.server.as_deref(), &cmd)
+    }
+
+    /// True only when tmux says session `name` does not exist (#13643).
+    ///
+    /// Why: `create_session` renders `-A`, so it adopts a live session of the
+    /// same name. A caller that kills on a failed start must ask first, or it
+    /// kills a session that was there before it.
+    /// What: `has-session -t =<name>` on this driver's server. `true` only for
+    /// a non-zero exit whose stderr is one of tmux's "absent" spellings (see
+    /// [`stderr_means_no_session`]). Exit 0, any other stderr, or a spawn or
+    /// guard error is "cannot answer" and returns `false`.
+    /// Test: `a_failed_start_keeps_a_session_that_was_there_13643`.
+    pub fn session_absent(&self, name: &str) -> bool {
+        let cmd = TmuxCommand::HasSession {
+            name: name.to_owned(),
+        };
+        match crate::core::tmux::run_tmux_on(&self.tmux_path, self.server.as_deref(), &cmd) {
+            Ok(out) if !out.status.success() => {
+                stderr_means_no_session(&String::from_utf8_lossy(&out.stderr))
+            }
+            _ => false,
+        }
     }
 
     /// A `Command` for `command` on this driver's server (#10101).
@@ -217,4 +240,15 @@ impl TmuxDriver {
         let trimmed = raw.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
     }
+}
+
+/// Whether a failed `has-session` stderr says the session is absent (#13643).
+///
+/// What: `can't find session` (server up, no such name), `no server running`,
+/// or `error connecting to … (No such file or directory)` (no server, so no
+/// session). Anything else, a permission error included, is "cannot answer".
+fn stderr_means_no_session(stderr: &str) -> bool {
+    stderr.contains("can't find session")
+        || stderr.contains("no server running")
+        || (stderr.contains("error connecting to") && stderr.contains("No such file or directory"))
 }

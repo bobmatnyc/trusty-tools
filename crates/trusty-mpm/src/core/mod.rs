@@ -37,9 +37,12 @@ pub mod artifact;
 // and the `tm pr open` body validator.
 pub mod attribution;
 pub mod auto_resume;
-// #5069: the base checkout behind a worktree owns the embedding lane that
-// `worktree_index` deliberately skips; this module is what creates it.
+// #5069: the base checkout behind a worktree owns the embedding lane that a
+// worktree index deliberately skips; this module is what creates it.
 pub mod base_facet_index;
+// #12739: `tm archive run` — closed transcripts and prompt logs to S3, text
+// only, redacted, with a ledger of confirmed uploads.
+pub mod archive;
 pub mod binary_provenance;
 // #7965: the one kill-on-timeout subprocess runner every background sweep uses,
 // so a wedged `git`/`gh` child can never pin a blocking-pool thread for the life
@@ -199,6 +202,9 @@ pub(crate) mod gh_account_registry;
 pub mod gh_identity;
 // #9091: asks gh about a login in the daemon's env and in tm's account dirs.
 pub(crate) mod gh_login_probe;
+// #12964: the one copy of the stub `gh` the hang tests run as a real child.
+#[cfg(all(test, unix))]
+pub(crate) mod gh_stub_tests;
 // #10037: a proven gh token goes to gh's keyring entry, never `hosts.yml`.
 pub(crate) mod gh_keyring_token;
 // #9750: the launch-time keyring login check for a pinned project (D6e).
@@ -211,6 +217,10 @@ pub mod gh_session_account;
 pub mod gh_rate_limit;
 // #9750: the per-call gh credential shim a pinned session runs (D6e).
 pub mod gh_session_shim;
+// #13083: the gh shim's per-login GraphQL cooldown stamp and call log.
+pub mod gh_shim_cooldown;
+// #13083: how the gh shim ends an unbuffered (tty, watch) gh call.
+pub(crate) mod gh_shim_direct;
 // #9750: tm's own gh children run the real gh, not a pinned session's shim.
 pub mod gh_shim_path;
 // #12107: the daemon re-renders every existing gh shim to the current template.
@@ -225,6 +235,8 @@ pub mod git_identity;
 // #8511: keep the harness's own files out of every registered project's `git status`.
 pub(crate) mod harness_exclude;
 pub mod harness_root;
+// #9879: the mark a `tm prompt` run's hooks carry.
+pub mod headless_prompt;
 pub mod home_trust_seed;
 // #8545: a test binary's fence around the operator's home config paths.
 pub mod home_write_fence;
@@ -257,6 +269,8 @@ pub mod ipc;
 // `issue_audit_recent` doctor check runs from the library.
 pub mod issue_audit;
 pub mod issue_audit_gh;
+// Issue-injection scan: deterministic prompt-injection scan of issue text read by `tm issue`.
+pub mod issue_scan;
 // #8988: per-owner launch config — owner discovery, schema, extends, last-good.
 // #10102: the sandbox-aware launch home, shared by `tm` and the daemon.
 pub mod launch_home;
@@ -275,6 +289,10 @@ pub mod mcp_provenance;
 // arguments injected into a workspace `.mcp.json` (ADR-0042).
 pub mod mcp_session_env;
 pub mod mcp_test;
+// #12715: a session's trusty-* MCP server older than the installed binary.
+pub mod mcp_version_drift;
+pub mod mcp_version_drift_probe;
+pub mod mcp_version_drift_render;
 pub mod memory;
 pub mod memory_import;
 // #7685: `tm memory import-auto-memory` — the migration that makes zeroing
@@ -290,6 +308,8 @@ pub mod memory_verbs;
 pub mod memory_tool_verbs;
 // #9340: `tm memory forget` — the forget-specific half of `memory_verbs`.
 pub mod memory_forget;
+// #13438: `tm memory get` — the read-by-id half of `memory_verbs`.
+pub mod memory_get;
 // #9544: `tm memory rename` — trusty-memory's `palace_rename` over the socket.
 pub mod memory_rename;
 // #9538: the protocol-checked door to the memory socket.
@@ -360,6 +380,9 @@ mod project_rules_tests;
 // #7892: `.mcp.json` follows Claude Code's own approval flow, so tm reports
 // that state rather than deciding it.
 pub mod project_mcp_approval;
+// #11795: `tm mcp add --project` writes the local `enabledMcpjsonServers`
+// approval an unattended session needs.
+pub mod project_mcp_local_approval;
 // #4880: the project skill tier redeploys on project-manifest change.
 pub mod project_skill_tier;
 // #6649: `tm doctor --fix-agents` sweeps bundled AGENT copies stranded at the
@@ -420,6 +443,8 @@ pub mod savings_opportunity_reason;
 pub mod savings_repair;
 // #11033: read side for `tm savings status` and the doctor rows/day check.
 pub mod savings_status;
+// #13629: Trusty Summarizer read/build rows and their signed net fold.
+pub mod savings_summarizer;
 // #7245: the side files that carry an instruction-compression row from the
 // compiling process to the hook that learns the session id, and that keep the
 // "nothing folded" decline to one warning per project.
@@ -477,6 +502,10 @@ pub mod skill_reconcile;
 pub mod skill_repair;
 pub mod skill_retire;
 pub mod skill_source;
+// #10184: external git skill sources and their sync engine.
+pub mod skill_sources;
+pub mod skill_sources_git;
+pub mod skill_sources_sync;
 pub mod skill_staleness;
 pub mod skill_tiers;
 pub mod skill_unmanaged;
@@ -491,6 +520,15 @@ pub mod standalone;
 pub mod standing_rules;
 // #11398: the PM's per-turn `Task: <id>@<MMDD>` stamp from datg's `current`.
 pub mod turn_task_stamp;
+// #12897: per-turn records (session, turn, task, tokens) and their reader.
+pub mod turn_ledger;
+pub mod turn_ledger_read;
+// #12897: the task-id check on relays and PM dispatches, and its setting.
+pub mod task_ref;
+// #9389: the human-prompt predicate and the `tm hook --capture-prompt` drawer.
+pub mod prompt_capture;
+pub mod prompt_capture_transcript;
+pub mod prompt_shape;
 // #10575: the completion-standard check behind `tm hook --completion-evidence`.
 pub mod completion_evidence;
 #[cfg(test)]
@@ -547,6 +585,8 @@ pub mod presence_key;
 pub mod presence_local;
 // #8878 PR2b-1a: device store, tickets, pending requests, approval verify.
 pub mod presence_config;
+// #13963: the `computer_grant` request kind (off by default).
+pub mod presence_computer;
 pub mod presence_device;
 pub mod presence_enrol;
 pub mod presence_request;

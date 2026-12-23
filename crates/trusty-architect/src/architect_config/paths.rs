@@ -10,7 +10,7 @@
 //! Test: `abspath_and_expanduser_follow_posixpath`.
 
 /// `os.path.expanduser(path)` with `home` as `os.environ.get("HOME")`.
-pub(super) fn expanduser(path: &str, home: Option<&str>) -> String {
+pub(crate) fn expanduser(path: &str, home: Option<&str>) -> String {
     let Some(rest) = path.strip_prefix('~') else {
         return path.to_owned();
     };

@@ -276,11 +276,11 @@ fn every_moved_item_reaches_its_architect_skill() {
             "architect-operating-rules",
             "**verified**",
         ),
-        // #9289: the question-id rule, pinned by its hex wrap step.
+        // #9289: the question-id rule, pinned by its wrap step (#11135: base 34).
         (
             "question ids",
             "architect-operating-rules",
-            "`ff` is followed by `01`",
+            "and `zz` by `01`",
         ),
         (
             "trusty tool priority",

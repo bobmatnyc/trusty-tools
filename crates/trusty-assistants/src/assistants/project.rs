@@ -115,7 +115,10 @@ pub fn canonical_project_dir(raw: &Path) -> Result<PathBuf, AssistantError> {
 ///
 /// Why: a malformed config might hold a claim, so resolution must stop on it
 /// rather than skip it and pick another instance.
-/// Test: `super::tests::project_tests::a_malformed_config_stops_resolution`.
+/// #12453 M22: an `[architect] authority` other than `advisory` is
+/// [`AssistantError::InvalidConfig`] naming the value.
+/// Test: `super::tests::project_tests::a_malformed_config_stops_resolution`,
+/// `crate::handoff::tests::architect_tests::an_unknown_authority_is_refused_at_config_load`.
 pub fn read_home_config(
     home: &AssistantHome,
 ) -> Result<Option<AssistantHomeConfig>, AssistantError> {
@@ -130,10 +133,9 @@ pub fn read_home_config(
             });
         }
     };
-    toml::from_str(&raw)
-        .map(Some)
-        .map_err(|e| AssistantError::InvalidConfig {
-            path,
+    let config: AssistantHomeConfig =
+        toml::from_str(&raw).map_err(|e| AssistantError::InvalidConfig {
+            path: path.clone(),
             // The parser's first line names the position, never the values.
             reason: e
                 .to_string()
@@ -141,7 +143,10 @@ pub fn read_home_config(
                 .next()
                 .unwrap_or("invalid TOML")
                 .into(),
-        })
+        })?;
+    // #12453 M22: an unknown `[architect] authority` is refused at load.
+    config.architect.authority(&path)?;
+    Ok(Some(config))
 }
 
 /// Every `project_dir` declared by a home under `root`, sorted by instance id.
@@ -269,18 +274,59 @@ pub fn set_project_dir(
     home: &AssistantHome,
     raw: &Path,
 ) -> Result<PathBuf, AssistantError> {
+    let written = set_project_dir_if(root, home, raw, |_| true)?;
+    Ok(written.expect("a check that always holds never declines the write"))
+}
+
+/// [`set_project_dir`], written only when `current` accepts the file's text.
+///
+/// Why: #14063 — a caller holding a revision must compare it with the file
+/// and write under one lock, or two writers with the same revision both win.
+/// What: validates and checks claims as [`set_project_dir`], then takes
+/// `config.toml`'s write lock (`state_writer::atomic_update`), hands
+/// `current` the file's text (empty when absent) and writes only when it
+/// returns `true`. `Ok(None)` when it declined; nothing is written then.
+/// Test: `crate::settings::tests::project_tests::a_lost_race_is_stale_and_keeps_the_winner`.
+pub fn set_project_dir_if(
+    root: &Path,
+    home: &AssistantHome,
+    raw: &Path,
+    current: impl FnOnce(&str) -> bool,
+) -> Result<Option<PathBuf>, AssistantError> {
     let dir = canonical_project_dir(raw)?;
     ensure_unclaimed(root, home.id(), &dir)?;
     let path = home.config_path();
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => home.seed_config_body(),
-        Err(source) => return Err(AssistantError::Io { path, source }),
-    };
-    let mut doc = parse_document(&path, &existing)?;
-    doc[PROJECT_DIR_KEY] = toml_edit::value(dir_str(&dir)?);
-    write_config(&path, &doc)?;
-    Ok(dir)
+    let value = dir_str(&dir)?.to_owned();
+    let written = crate::state_writer::atomic_update(&path, |existing| {
+        let text = match existing {
+            Some(bytes) => std::str::from_utf8(bytes)
+                .map_err(|_| AssistantError::InvalidConfig {
+                    path: path.clone(),
+                    reason: "it is not UTF-8 text".into(),
+                })?
+                .to_owned(),
+            None => String::new(),
+        };
+        if !current(&text) {
+            return Ok(None);
+        }
+        let body = if existing.is_some() {
+            text
+        } else {
+            home.seed_config_body()
+        };
+        let mut doc = parse_document(&path, &body)?;
+        doc[PROJECT_DIR_KEY] = toml_edit::value(value.as_str());
+        Ok(Some(doc.to_string().into_bytes()))
+    })
+    .map_err(|e| match e.downcast::<AssistantError>() {
+        Ok(typed) => typed,
+        Err(other) => AssistantError::Io {
+            path: path.clone(),
+            source: std::io::Error::other(other.to_string()),
+        },
+    })?;
+    Ok(written.then_some(dir))
 }
 
 /// Refuse when an instance other than `id` under `root` claims `dir`.

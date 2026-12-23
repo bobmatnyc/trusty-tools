@@ -6,6 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.3.0] — 2026-12-07
+
+### Added
+
+- `turn_view`: a serializable turn view-model shared by the terminal UI, the web chat view and `ta tui`. `TurnView::apply` folds `TurnInput`s so a run of tool calls reads "Ran 4 commands (1 failed)" with each failed call named; `TurnInput::TurnStarted` carries the daemon's turn id and start; `TurnView::submit` queues a message typed during a turn and `TurnView::take_next_submission` releases the queue one message at a time, in order, after the turn. The module uses no terminal library and no product types; its JSON shape is documented on `TurnView` (#12453).
+
+### Changed
+
+- The terminal UI reads its turns from `turn_view::TurnView`. A run of tool calls fed by the new `ReplEvent::Turn` draws as one row, "Ran 4 commands (1 failed)", and Ctrl-O expands or collapses the newest group into one row per call. While a turn runs, a live row above the input shows the current step and the elapsed mm:ss since the daemon's turn start, and a "Queue a message" list shows the lines typed with Enter; they are sent in order after the turn, including after a failed or cancelled turn. The statusline shows `context N%` from the new `ReplEvent::ContextUsage`. The Up arrow no longer cancels a running turn; it only walks the prompt history, Ctrl-C is the cancel key, and the busy hint now reads "Ctrl-C to cancel" (#12453).
+- Ctrl-C while a permission prompt is open now denies the pending tool call and cancels the turn, the same cancel Ctrl-C sends with no prompt open. The deny reaches the daemon before the cancel. If the deny fails, the turn is still cancelled and the failure shows in the scrollback; if the cancel also does not stop the run, the prompt reopens with its retry line (#12453).
+
 ## [0.2.1] — 2026-11-27
 
 ### Changed

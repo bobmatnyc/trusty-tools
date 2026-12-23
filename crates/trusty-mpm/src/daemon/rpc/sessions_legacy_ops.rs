@@ -57,8 +57,8 @@ use crate::core::session::{ControlModel, Session, SessionId, SessionStatus};
 use crate::daemon::api::session_start_correlation::{correlate_session_start, handle_session_end};
 use crate::daemon::api::types::{
     CommandResponse, DiscoverResponse, EventsResponse, HookAcceptedResponse, OutputResponse,
-    PauseResponse, ReapResponse, RegisterSessionResponse, RemoveSessionResponse, ResumeResponse,
-    SessionsResponse, SetPidResponse,
+    PauseResponse, ReapResponse, RegisterSessionResponse, RemoveSessionResponse,
+    RenameSessionResponse, ResumeResponse, SessionsResponse, SetPidResponse,
 };
 use crate::daemon::api::{HookPost, RegisterSession, SessionQuery};
 use crate::daemon::error::DaemonError;
@@ -371,8 +371,8 @@ async fn reconcile_managed_store_on_delete(state: &Arc<DaemonState>, tmux_name: 
 /// `mpm.sessions.reap`).
 ///
 /// Test: `parity_sessions_reap_agrees_across_transports`.
-pub fn reap_sessions(state: &Arc<DaemonState>) -> ReapResponse {
-    let result = SessionService::new(state).reap();
+pub async fn reap_sessions(state: &Arc<DaemonState>) -> ReapResponse {
+    let result = SessionService::new(state).reap().await;
     ReapResponse {
         removed: result.reaped,
         stopped: result.stopped,
@@ -455,6 +455,18 @@ pub async fn discover_sessions(state: &Arc<DaemonState>) -> DiscoverResponse {
 pub fn recent_events(state: &Arc<DaemonState>) -> EventsResponse {
     EventsResponse {
         events: state.recent_hook_events(),
+    }
+}
+
+/// The daemon's own recent events (`GET /events/daemon/poll`,
+/// `mpm.events.daemon_poll`), e.g. `ci_transition` (#12049).
+///
+/// Test: `a_watch_transition_is_readable_where_tm_events_reads_12049`.
+pub fn recent_daemon_events(
+    state: &Arc<DaemonState>,
+) -> crate::daemon::api::types::DaemonEventsResponse {
+    crate::daemon::api::types::DaemonEventsResponse {
+        events: state.action_events().recent_daemon_events(),
     }
 }
 
@@ -687,7 +699,11 @@ where
 /// Test: `parity_hooks_ingest_leaves_the_same_event_log_on_both_transports`,
 /// `parity_hooks_ingest_malformed_id_agrees_across_transports`,
 /// `a_forged_session_start_after_another_event_binds_nothing_8984`,
-/// `an_in_flight_session_start_still_binds_8984`.
+/// `an_in_flight_session_start_still_binds_8984`,
+/// `a_headless_run_is_recorded_and_ends_stopped_9879`,
+/// `a_headless_session_end_without_a_record_leaves_no_mark_9879`,
+/// `a_session_start_records_the_payload_cwd_as_its_workdir_13910`,
+/// `a_newer_session_from_the_same_claude_supersedes_the_older_13910`.
 pub async fn ingest_hook(
     state: &Arc<DaemonState>,
     post: HookPost,
@@ -737,13 +753,22 @@ pub async fn ingest_hook(
     // Auto-register on SessionStart if not already known. This is how a claude
     // session connects itself to the daemon: its first hook event registers it
     // using the incoming UUID, so discovery and `POST /sessions` are not the
-    // only ways a session enters state. The workdir is left empty here and
-    // enriched later by a snapshot or subsequent events.
+    // only ways a session enters state.
+    // #9879 AC4: a `tm prompt` run is registered like any session; only the
+    // cwd correlation and the managed SessionEnd below skip it.
+    let headless = crate::core::headless_prompt::payload_is_headless(&post.payload);
     if post.event == HookEvent::SessionStart && state.session(session).is_none() {
-        let mut new_session = Session::new(session, String::new(), ControlModel::Tmux, None);
+        // #13910: the record's workdir is the payload's canonical `cwd`.
+        let workdir = session_start_workdir(&post.payload);
+        let mut new_session = Session::new(session, workdir, ControlModel::Tmux, None);
         new_session.status = SessionStatus::Active;
         state.register_session(new_session);
         tracing::info!("auto-registered session on SessionStart: {session:?}");
+        // #13910: the same claude's earlier ids are superseded, never deleted.
+        let marked = state.supersede_prior_sessions(session);
+        if marked > 0 {
+            tracing::info!("SessionStart {session:?} superseded {marked} earlier session(s)");
+        }
     }
 
     // #1744: correlate Claude session id → managed session on SessionStart;
@@ -753,8 +778,17 @@ pub async fn ingest_hook(
     if post.event == HookEvent::SessionStart {
         taint = correlate_session_start(state, &post.session_id, &post.payload).await;
     }
-    if post.event == HookEvent::SessionEnd {
+    if post.event == HookEvent::SessionEnd && !headless {
         handle_session_end(state, &post.session_id).await;
+    }
+    // #9879 AC4: a print-mode run has ended for good, so its record reads
+    // Stopped now rather than Active until the reaper removes it.
+    if post.event == HookEvent::SessionEnd && headless {
+        // #9879 AC4: the settled reaper keeps this Stopped record; an id with
+        // no record gets no mark.
+        if state.update_session(&session, |s| s.status = SessionStatus::Stopped) {
+            state.session_claudes().note_finished_headless(session);
+        }
     }
 
     // #2621 (code-critic MEDIUM): the idle-park surface+auto-nudge dispatch
@@ -782,4 +816,62 @@ pub async fn ingest_hook(
             task_binding,
         }),
     }
+}
+
+/// The workdir a `SessionStart`-registered record carries (#13910).
+///
+/// Why: a blank workdir grouped the record under no folder, though the hook
+/// payload names the directory the session runs in.
+/// What: the payload's non-blank `cwd`, canonicalized as
+/// `correlate_session_start` does (`/tmp` and `/private/tmp` agree on macOS);
+/// the raw `cwd` when it cannot be canonicalized; "" when the payload has none.
+/// Test: `a_session_start_records_the_payload_cwd_as_its_workdir_13910`.
+fn session_start_workdir(payload: &serde_json::Value) -> String {
+    match payload["cwd"].as_str() {
+        Some(cwd) if !cwd.trim().is_empty() => std::fs::canonicalize(cwd)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| cwd.to_string()),
+        _ => String::new(),
+    }
+}
+
+/// Rename a legacy session and its tmux session (`PATCH /sessions/{id}/name`,
+/// `mpm.sessions.rename`, #11090).
+///
+/// Why: `tm sessions rename` of a `tm launch` session had no route.
+/// What: resolves `id` (UUID or name) and validates `name` before any tmux
+/// call, then runs `DaemonState::rename_legacy_session_on` through the real
+/// tmux off the executor, against the non-terminal managed names.
+///
+/// # Errors
+///
+/// [`DaemonError::SessionNotFound`], [`DaemonError::InvalidRequest`] (an
+/// invalid name or an unproved ownership), [`DaemonError::TmuxUnavailable`]
+/// (tmux refused, absent or failing), [`DaemonError::Internal`] (the
+/// blocking task failed).
+///
+/// Test: `parity_sessions_rename_unknown_agrees_across_transports`,
+/// `parity_sessions_rename_invalid_name_agrees_across_transports`.
+pub async fn rename_session(
+    state: &Arc<DaemonState>,
+    id: &str,
+    name: &str,
+) -> Result<RenameSessionResponse, DaemonError> {
+    let target = SessionService::new(state).resolve(id)?;
+    crate::session_manager::rename::validate_session_name(name)
+        .map_err(DaemonError::InvalidRequest)?;
+    let managed = state.managed_held_names().await;
+    let (state, key, name) = (Arc::clone(state), target.id.0.to_string(), name.to_owned());
+    let renamed = tokio::task::spawn_blocking(move || {
+        let driver = crate::daemon::tmux::TmuxDriver::discover()
+            .map_err(|e| DaemonError::TmuxUnavailable(e.to_string()))?;
+        let real = crate::session_manager::RealTmuxDriver::from_driver(driver);
+        state.rename_legacy_session_on(&key, &name, &real, &managed)
+    })
+    .await
+    .map_err(|e| DaemonError::Internal(format!("rename task failed: {e}")))??;
+    Ok(RenameSessionResponse {
+        id: renamed.id.0.to_string(),
+        name: renamed.tmux_name,
+    })
 }

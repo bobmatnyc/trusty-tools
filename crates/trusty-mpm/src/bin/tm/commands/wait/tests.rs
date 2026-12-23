@@ -683,6 +683,38 @@ fn loop_returns_timeout_when_budget_exhausted() {
     assert_eq!(b.remaining(clock.now_unix()), 0);
 }
 
+/// Why: #12607 — a `run_in_background` caller has no harness ceiling to stay
+/// under, so `--slice 0` must block in one process to the deadline: no
+/// intermediate `pending` (exit 75) and no `rerun=` line to re-issue.
+#[test]
+fn slice_zero_blocks_to_the_deadline_without_pending() {
+    let mut a = args_for(WaitFor::File);
+    a.slice = 0;
+    a.timeout = 1_800;
+    let p = resolve_plan(&a).unwrap();
+    assert!(
+        p.slice_s >= p.timeout_s,
+        "slice 0 ends before the deadline: {p:?}"
+    );
+
+    let clock = FakeClock::at(1_000);
+    let cond = FakeCondition::pending_forever();
+    let mut b = budget_at(1_000, 1_800);
+    let out = poll_until(&cond, &p, &mut b, &clock).unwrap();
+
+    assert_eq!(
+        out.status,
+        Status::Timeout,
+        "never pending before the deadline"
+    );
+    assert_eq!(clock.now_unix(), 2_800, "one call blocks the whole timeout");
+    assert!(
+        rerun_command(&a, &p).ends_with("--slice 0"),
+        "{}",
+        rerun_command(&a, &p)
+    );
+}
+
 /// Why: a repeated probe failure is a real fault (missing `gh`, deleted PR) and
 /// hiding it behind an endless retry would waste the whole budget.
 #[test]

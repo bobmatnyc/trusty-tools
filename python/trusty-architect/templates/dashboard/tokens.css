@@ -111,7 +111,7 @@
   --kind-d: var(--series-1); --kind-a: var(--series-2); --kind-t: var(--series-3); /* charts only; rows use the id prefix in ink */
 }
 
-/* One control (the owner 2026-10-25: "use one type of control for all buttons"): every header and toolbar button, select trigger,
+/* One control ("use one type of control for all buttons"): every header and toolbar button, select trigger,
    link-button and icon button on both pages is .ctl. Modifiers: .ctl--icon (square), .ctl--caret (dropdown trigger; a select gets the caret itself),
    .dot inside a control (status dot; colour from --st). State shows through aria-pressed, aria-expanded and aria-current, never a new shape. */
 .ctl {

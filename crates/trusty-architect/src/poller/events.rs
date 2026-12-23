@@ -21,7 +21,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::SKIP_SESSIONS;
+use super::skip::skip_sessions;
 use crate::classify::alerts::fingerprint;
 use crate::classify::{Alert, alert};
 use crate::pystr::splitlines;
@@ -60,11 +60,29 @@ fn backlog_end(path: &Path, size: u64) -> io::Result<u64> {
     Ok(0)
 }
 
-/// New alert-worthy events since `offset`; updates `offset`.
+/// New alert-worthy events since `offset`; updates `offset`. Drops the
+/// sessions [`skip_sessions`] names with no environment set (the script's
+/// defaults); the poller passes its configured set to [`read_events_with`].
 ///
 /// # Errors
 /// The file exists but cannot be read (the prototype fails the cycle).
 pub fn read_events(path: &Path, offset: &mut Option<u64>, now: f64) -> io::Result<Vec<Alert>> {
+    let skip = skip_sessions(&|_| None);
+    read_events_with(path, offset, now, &|s| skip.iter().any(|k| k == s))
+}
+
+/// [`read_events`], dropping each event whose session `skips` names.
+///
+/// Why: #12433: the poller's skip set is the env-derived one
+/// ([`super::skip`]), so the caller passes it in.
+/// # Errors
+/// As [`read_events`].
+pub fn read_events_with(
+    path: &Path,
+    offset: &mut Option<u64>,
+    now: f64,
+    skips: &dyn Fn(&str) -> bool,
+) -> io::Result<Vec<Alert>> {
     let size = match std::fs::metadata(path) {
         Ok(m) => m.len(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
@@ -94,7 +112,7 @@ pub fn read_events(path: &Path, offset: &mut Option<u64>, now: f64) -> io::Resul
             };
             let kind = text_field(&ev, "type");
             let session = text_field(&ev, "tmux_session");
-            if !EVENT_TYPES.contains(&kind) || SKIP_SESSIONS.contains(&session) {
+            if !EVENT_TYPES.contains(&kind) || skips(session) {
                 continue;
             }
             let message = match text_field(&ev, "message") {

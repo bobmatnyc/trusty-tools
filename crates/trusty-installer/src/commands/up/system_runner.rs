@@ -81,6 +81,18 @@ pub fn classify_status(status: &str) -> MemberHealth {
     }
 }
 
+/// Whether `tctl up` starts `binary` through launchd rather than its own
+/// `start` verb (#12849).
+///
+/// Why: trusty-console has `start` on Linux only (#11085); on macOS launchd is
+/// its lifecycle, and the launchd path also enables a disabled label.
+/// What: `true` for trusty-console on macOS; `macos` is a parameter so both
+/// arms are testable on every host.
+/// Test: `super::tests::console_starts_through_launchd_on_macos_only_12849`.
+pub fn starts_through_launchd(binary: &str, macos: bool) -> bool {
+    macos && binary == "trusty-console"
+}
+
 impl Runner for SystemRunner {
     /// #4246: routes through the ONE shared probe
     /// (`commands::probe::probe_member_health`) instead of carrying a second,
@@ -111,6 +123,10 @@ impl Runner for SystemRunner {
     }
 
     fn start(&self, member: &BootMember) -> anyhow::Result<()> {
+        // #12849: no `start` verb to spawn; start it as `tctl start` does.
+        if starts_through_launchd(&member.binary, cfg!(target_os = "macos")) {
+            return crate::commands::lifecycle::start_member(&member.binary).map(|_| ());
+        }
         let status = Command::new(&member.binary).arg("start").status()?;
         if status.success() {
             Ok(())

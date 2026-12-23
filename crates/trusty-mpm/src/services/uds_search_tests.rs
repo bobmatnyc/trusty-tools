@@ -152,7 +152,9 @@ fn default_manifest_starts_trusty_search_without_removed_flags() {
 /// probed through the real socket prober.
 /// Test: this test.
 #[test]
+// #12689: the default key, and the search socket it writes.
 #[serial]
+#[serial(search_socket)]
 fn uds_search_is_up_against_a_socket_only_daemon() {
     let dir = tempfile::tempdir().expect("tempdir");
     let socket = dir.path().join("ts.sock");
@@ -198,7 +200,9 @@ fn uds_search_is_up_against_a_socket_only_daemon() {
 /// naming the socket, returned within the probe timeout.
 /// Test: this test.
 #[test]
+// #12689: the default key, and the search socket it writes.
 #[serial]
+#[serial(search_socket)]
 fn uds_search_is_down_on_a_missing_stale_or_hung_socket() {
     let dir = tempfile::tempdir().expect("tempdir");
     let missing = dir.path().join("missing.sock");

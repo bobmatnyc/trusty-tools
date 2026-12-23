@@ -18,6 +18,9 @@ use std::cmp::Reverse;
 use crate::models::{Finding, ReviewResult, Severity, VerdictStatus};
 use crate::pipeline::severity::effective_severity;
 
+/// Error prefix of a reply cut at the reviewer's token ceiling (#13226).
+pub(crate) const TRUNCATED_PARTIAL: &str = "partial: truncated at token ceiling";
+
 /// The summary section of `review_body` for `result` (#9310).
 ///
 /// Why: a summary that is a pure function of the post-gate result can name
@@ -74,6 +77,10 @@ fn lead_sentence(result: &ReviewResult) -> String {
     }
     let withheld = !result.withheld_findings.is_empty();
     let text = match result.verdict_status.unwrap_or(VerdictStatus::Parsed) {
+        // #13226: a truncated reply names the partial result.
+        VerdictStatus::ParseFailed if is_truncated_partial(result) => {
+            "Partial result, no findings: the reviewer's reply was truncated at its token ceiling."
+        }
         VerdictStatus::ParseFailed => "No findings: the reviewer's reply did not parse.",
         VerdictStatus::NoReviewerOutput => "No findings: there was no reviewer reply to read.",
         VerdictStatus::AllWithheld => {
@@ -88,6 +95,14 @@ fn lead_sentence(result: &ReviewResult) -> String {
         VerdictStatus::Parsed => "No findings: the reviewer raised none.",
     };
     text.to_string()
+}
+
+/// Whether `result` records a reply cut at the token ceiling (#13226).
+fn is_truncated_partial(result: &ReviewResult) -> bool {
+    result
+        .error
+        .as_deref()
+        .is_some_and(|e| e.starts_with(TRUNCATED_PARTIAL))
 }
 
 /// `text` on one line, with no control character and no run of three

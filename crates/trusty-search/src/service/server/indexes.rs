@@ -17,8 +17,7 @@ use crate::core::registry::{IndexHandle, IndexId};
 
 use super::helpers::{
     embedder_error_response, embedder_initializing_response, find_root_path_collision,
-    identifies_same_root, root_path_collision_response, root_path_mismatch_response,
-    validate_root_path,
+    identifies_same_root, root_path_collision_response, validate_root_path,
 };
 use super::router::{CreateIndexRequest, IndexDetailEntry};
 use super::state::{DaemonEvent, SearchAppState};
@@ -296,7 +295,8 @@ pub(crate) async fn list_indexes_report(
 /// code.
 /// Test: `create_over_the_socket_matches_the_http_body`,
 /// `a_root_the_allowlist_has_not_approved_is_refused_and_registers_nothing` in
-/// `crate::service::rpc::writes`.
+/// `crate::service::rpc::writes`;
+/// `mcp_create_index_carries_the_fda_notice_for_an_external_root` (#12587).
 pub(crate) async fn create_index_report(
     state: &Arc<SearchAppState>,
     mut req: CreateIndexRequest,
@@ -372,39 +372,14 @@ pub(crate) async fn create_index_report(
     // that tree, so there is no wrong answer to prevent — see
     // `create_index_reaps_stale_cold_entry_for_recreated_id`. A resident handle
     // IS serving, which is the whole difference.
+    // #13265: the cold store is read BEFORE the registry; a restore registers
+    // before it reaps its cold entry, so one of the two is always seen.
+    let parked = super::create_parked::parked_answer(state, &id, &req);
     if let Some(registered) = state.registry.get(&id) {
-        let registered_root = registered.root_path.clone();
-        if !identifies_same_root(&registered_root, &req.root_path) {
-            tracing::warn!(
-                "create_index: refusing to re-register '{}' at {} — that id already \
-                 identifies the tree at {}",
-                req.id,
-                req.root_path.display(),
-                registered_root.display(),
-            );
-            return Err(root_path_mismatch_response(
-                &id,
-                &registered_root,
-                &req.root_path,
-            ));
-        }
-        // #8147: `colocated: false` never silently joins a colocated index.
-        super::create_layout::refuse_layout_change(&req, Some(&*registered)).await?;
-        // #7434: `roots` the index does not hold are refused, never dropped.
-        super::indexes_roots::refuse_unapplied_roots(&req, &registered)?;
-        let mut body = serde_json::json!({
-            "id": req.id,
-            "created": false,
-            "reason": "already exists",
-            // Reported so the caller can verify which tree it was joined to
-            // rather than inferring success from a 2xx alone. Lossy for the
-            // same reason as `root_path_mismatch_response` — serializing a raw
-            // `Path` through `json!` panics on a non-UTF-8 path (#5827).
-            "root_path": registered_root.display().to_string(),
-        });
-        // #11655: caps apply at registration; say so when these were ignored.
-        super::create_size_caps::report_unapplied(&req, &registered, &mut body);
-        return Ok(body);
+        return super::create_parked::registered_answer(&req, &registered).await;
+    }
+    if let Some(answer) = parked {
+        return answer;
     }
     // Issue #2336: reject a second live index over the same canonical
     // root_path. Two registrations sharing one colocated root resolve to the
@@ -557,6 +532,10 @@ pub(crate) async fn create_index_report(
         skip_vector,
         ..Default::default()
     };
+    // #13265: a restore may have registered `id` since the check above.
+    if let Some(registered) = state.registry.get(&id) {
+        return super::create_parked::registered_answer(&req, &registered).await;
+    }
     // Issue #954: propagate HNSW alloc failure (OOM) as a 500 response
     // rather than a panic so the daemon continues serving other requests.
     let mut indexer =
@@ -602,6 +581,8 @@ pub(crate) async fn create_index_report(
             &req.id,
             &req.root_path,
             indexer.corpus_open_failure,
+            // #13265: a lazy load in flight is the holder to name.
+            state.cold_store.is_restore_in_flight(&id),
         ));
     }
     // #8777: a new, empty corpus is already current; unstamped, it migrated on
@@ -637,6 +618,9 @@ pub(crate) async fn create_index_report(
         .map(|e| e.trim_start_matches('.').to_string())
         .filter(|e| !e.is_empty())
         .collect();
+    // #12936: opt-in extensions beyond the walker's built-in list.
+    let extra_extensions =
+        super::index_config::sanitize_extensions(req.extra_extensions.clone().unwrap_or_default());
     let domain_terms: Vec<String> = req.domain_terms.clone().unwrap_or_default();
     let path_filter: Vec<String> = req
         .path_filter
@@ -712,6 +696,7 @@ pub(crate) async fn create_index_report(
             profile: Some(resolved_profile.name.clone()),
             profile_hash: Some(resolved_profile.hash.clone()),
             extensions: extensions.clone(),
+            extra_extensions: extra_extensions.clone(),
             domain_terms: domain_terms.clone(),
             path_filter: path_filter.clone(),
             include_docs,
@@ -847,6 +832,7 @@ pub(crate) async fn create_index_report(
         include_paths,
         exclude_globs,
         extensions,
+        extra_extensions,
         domain_terms,
         include_docs,
         respect_gitignore,
@@ -953,7 +939,7 @@ pub(crate) async fn create_index_report(
     // Push event so connected dashboards refresh their index list without a
     // page reload (mirrors the trusty-memory `palace_created` pattern).
     state.emit(DaemonEvent::IndexRegistered { id: req.id.clone() });
-    Ok(serde_json::json!({
+    let mut body = serde_json::json!({
         "id": req.id,
         "created": true,
         // DOC-37: echo the derived identity so a caller registering an index
@@ -961,5 +947,9 @@ pub(crate) async fn create_index_report(
         "repo_identity": repo_identity,
         // #10532: the resolved exclude profile, `name@hash`.
         "profile": resolved_profile.label(),
-    }))
+    });
+    // #12587 AC3: a root on an external or network volume carries the one
+    // conditional Full Disk Access notice; a local root carries none.
+    crate::service::warm_boot::fda::attach_notice(&registered.root_path, &mut body);
+    Ok(body)
 }

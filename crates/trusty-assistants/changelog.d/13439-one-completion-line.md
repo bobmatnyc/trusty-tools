@@ -1,0 +1,2 @@
+Fixed
+- A memory correction now reads as one completion statement ([#13439](https://github.com/bobmatnyc/trusty-tools/issues/13439)). When a save replaces an earlier fact and the removal of the earlier one is confirmed, the turn's end no longer adds "I've forgotten that." under the model's save line. A plain forget still gets that line when the reply does not already say it is done, and a failed or unconfirmed removal still gets its own line.

@@ -15,6 +15,7 @@ use super::helpers::{
 };
 use crate::engine::decay::DecayConfig;
 use crate::engine::embed::Embedder;
+use crate::engine::excluded_rooms::ExcludedRoomIds;
 use crate::engine::maintenance_log::DeletionReason;
 use crate::engine::palace::Drawer;
 use crate::engine::retrieval::{PalaceHandle, shared_embedder};
@@ -284,7 +285,8 @@ pub(super) async fn dedup_pass(
 /// timeout be tested without mutating the process environment.
 /// Test: `concurrency_tests::dedup_embeds_in_bounded_chunks`,
 /// `concurrency_tests::the_cycle_budget_stops_dedup_between_chunks`,
-/// `concurrency_tests::a_wedged_embedder_ends_the_dedup_pass_with_an_error`.
+/// `concurrency_tests::a_wedged_embedder_ends_the_dedup_pass_with_an_error`,
+/// `dedup_never_merges_a_prompts_drawer`.
 pub(super) async fn dedup_pass_with_embedder(
     handle: &Arc<PalaceHandle>,
     started: std::time::Instant,
@@ -293,7 +295,17 @@ pub(super) async fn dedup_pass_with_embedder(
     embedder: &(dyn Embedder + Send + Sync),
     embed_timeout: Duration,
 ) -> Result<DedupOutcome> {
-    let snapshot: Vec<Drawer> = handle.drawers.read().clone();
+    // #9389: a write-only drawer is neither a merge source nor a neighbour
+    // (`dedup_one` resolves neighbours from this snapshot), so its text is
+    // never folded into a readable drawer.
+    let excluded = ExcludedRoomIds::resolve(&handle.kg);
+    let snapshot: Vec<Drawer> = handle
+        .drawers
+        .read()
+        .iter()
+        .filter(|d| !excluded.contains(d.room_id))
+        .cloned()
+        .collect();
     if snapshot.len() < 2 {
         return Ok(DedupOutcome::default());
     }

@@ -50,6 +50,7 @@ fn response_with(content: &str, prompt_tokens: u32, completion_tokens: u32) -> C
             message: AssistantMessage {
                 content: Some(content.to_owned()),
                 tool_calls: Vec::new(),
+                reasoning: Vec::new(),
             },
             finish_reason: Some("stop".into()),
         }],

@@ -434,6 +434,21 @@ fn test_error_alerts_only_for_lines_new_since_last_cycle() {
     assert!(kinds(&run(&screen(&new, agents_x()), &mut ps, 0.0).1).is_empty());
 }
 
+// #13398: `Error: Exit code N` is a session's own failed command, not a pane error.
+// #12294 C4a: the post-freeze drift test of the same name in the freeze's
+// tests/test_fleet_poll.py (not on the A3 name lists).
+#[test]
+fn test_exit_code_lines_raise_no_error_alert_but_tracebacks_do() {
+    let mut ps = PaneState::default();
+    run(&screen(&PM_TURN, agents_x()), &mut ps, 0.0);
+    let exit = [&PM_TURN[..], &["  ⎿  Error: Exit code 2"]].concat();
+    assert!(kinds(&run(&screen(&exit, agents_x()), &mut ps, 0.0).1).is_empty());
+    let traceback = [&exit[..], &["Traceback (most recent call last):"]].concat();
+    let alerts = run(&screen(&traceback, agents_x()), &mut ps, 0.0).1;
+    assert_eq!(kinds(&alerts), ["error"]);
+    assert!(alerts[0].detail.contains("Traceback"));
+}
+
 // --- scripts/test_fleet_poll_idle.py: agents anywhere, current_waiting -------
 
 fn r40() -> String {
@@ -535,8 +550,8 @@ fn test_account_field_parsed_and_truncation_ignored() {
         ))
         .account
     };
-    assert_eq!(acct("a@x.com").as_deref(), Some("a@x.com"));
-    let cut = parse_pane(&format!("{} · TM 1 ● | p | ✻a@x.co…\n", rc_base()));
+    assert_eq!(acct("a@example.com").as_deref(), Some("a@example.com"));
+    let cut = parse_pane(&format!("{} · TM 1 ● | p | ✻a@example.c…\n", rc_base()));
     assert_eq!(cut.account, None);
 }
 
@@ -567,6 +582,51 @@ fn test_dedup_reemits_ctx_every_30_minutes_but_not_idle_or_dialog() {
     assert_eq!((kinds(&new), sup), (vec!["ctx"], 2));
     let seen = st.get("tm-x|%1|idle|f1").map(|s| (s.first, s.last));
     assert_eq!(seen, Some((0.0, 0.0)));
+}
+
+/// A host `swap` alert carrying `mb`, as `host_alerts` words it.
+fn swap(mb: u32) -> Alert {
+    alert(
+        "swap",
+        "swap",
+        &format!("swap in use: {mb} MB"),
+        "",
+        "",
+        0.0,
+    )
+}
+
+/// #11826: fleet-poll.py REEMIT swap 14400 and SWAP_CHANGE 0.20: a repeat
+/// inside 4 h whose figure moved under 20% is held (the 11-29 case, a 4.6%
+/// fall). Red on origin/main: the 1800 s interval re-emitted it.
+#[test]
+fn swap_repeat_within_four_hours_under_a_fifth_change_is_held() {
+    let mut st = DedupState::default();
+    assert_eq!(dedup(&mut st, &[swap(7494)], 0.0).0.len(), 1);
+    assert_eq!(dedup(&mut st, &[swap(7151)], 7200.0), (vec![], 1));
+    assert_eq!(dedup(&mut st, &[swap(7151)], 14_399.0), (vec![], 1));
+}
+
+/// #11826: a swap figure 20% or more from the last alerted one re-emits at
+/// once. Red on origin/main: no change rule, so it waited out the interval.
+#[test]
+fn swap_figure_change_of_a_fifth_reemits_early() {
+    let mut st = DedupState::default();
+    dedup(&mut st, &[swap(7494)], 0.0);
+    // |5995 - 7494| / 7494 = 0.2000...: at the threshold.
+    let (new, sup) = dedup(&mut st, &[swap(5995)], 60.0);
+    assert_eq!((kinds(&new), sup), (vec!["swap"], 0));
+    // The baseline is now 5995: 5500 is an 8.3% move, held.
+    assert_eq!(dedup(&mut st, &[swap(5500)], 120.0), (vec![], 1));
+    assert_eq!(st.get("||swap|swap").and_then(|s| s.mb), Some(5995.0));
+}
+
+/// #11826: a swap repeat 4 h after the last emission re-emits.
+#[test]
+fn swap_repeat_after_four_hours_reemits() {
+    let mut st = DedupState::default();
+    dedup(&mut st, &[swap(7494)], 0.0);
+    assert_eq!(dedup(&mut st, &[swap(7494)], 14_400.0).0.len(), 1);
 }
 
 #[test]

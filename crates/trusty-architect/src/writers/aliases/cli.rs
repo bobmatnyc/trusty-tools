@@ -259,7 +259,8 @@ fn read_stdin(stdin: &mut dyn Read) -> Option<String> {
 }
 
 /// `load(path)`: the table, or the `OSError` / `ValueError` text.
-fn load(path: &str) -> Result<PyValue, String> {
+// #12291 W3c-5: the hook's live NAMES source loads the table here too.
+pub(crate) fn load(path: &str) -> Result<PyValue, String> {
     let bytes = std::fs::read(path).map_err(|e| errno_text(&e, path))?;
     let text =
         String::from_utf8(bytes).map_err(|_| "'utf-8' codec can't decode the file".to_owned())?;

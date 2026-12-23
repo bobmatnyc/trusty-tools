@@ -26,12 +26,12 @@
  ],
  "lookalike_o_comma": [
   "```il\ntask: fx-T01, fx-D0o\ndone: x\npct: 1\nnext: y\n```\n",
-  "IL-REJECT BADID task: fx-D0o is not base 34 (no o, no l; did you mean 0 or 1)\n",
-  1
+  "OK\n",
+  0
  ],
  "remind_form": [
   "```il\ntask: fx-T01\ndone: x\npct: 1\nremind: oops\nnext: y\n```\n",
-  "IL-REJECT REMIND remind: form <task> at=<ts> [every=14d] \"note\"\n",
+  "IL-REJECT REMIND remind: form <task> at=<ts> [every=14d] \"note\"; at is YYYY-MM-DD or YYYY-MM-DDTHH:MMZ; example: remind: ar-T12 at=2026-12-10 \"check the build\"; or just `remind: 2026-12-10 check the build` for the block task\n",
   1
  ],
  "remind_every": [
@@ -46,8 +46,33 @@
  ],
  "remind_long_note": [
   "```il\ntask: fx-T01\ndone: x\npct: 1\nremind: fx-T01 at=2026-12-01 \"nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\"\nnext: y\n```\n",
-  "IL-REJECT REMIND remind: note must be one line, 1-160 chars\n",
+  "OK\n",
+  0
+ ],
+ "remind_loose_block_task": [
+  "```il\ntask: fx-T01@1118\ndone: x\npct: 1\nremind: 2026-12-10 check the build\nnext: y\n```\n",
+  "OK\n",
+  0
+ ],
+ "remind_loose_task_every": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nremind: fx-T01 at=2026-12-10T09:30Z every=7d say \"hi\" there\nnext: y\n```\n",
+  "OK\n",
+  0
+ ],
+ "remind_loose_stale_task": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nremind: fx-T77 2026-12-10 ping\nnext: y\n```\n",
+  "IL-REJECT REMIND remind: fx-T77 is not a live task in the ledger\n",
   1
+ ],
+ "remind_loose_bad_at": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nremind: 2026-12-10T09:30 ping\nnext: y\n```\n",
+  "IL-REJECT REMIND remind: form <task> at=<ts> [every=14d] \"note\"; at is YYYY-MM-DD or YYYY-MM-DDTHH:MMZ; example: remind: ar-T12 at=2026-12-10 \"check the build\"; or just `remind: 2026-12-10 check the build` for the block task\n",
+  1
+ ],
+ "remind_loose_long_note": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nremind: 2026-12-10 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nnext: y\n```\n",
+  "OK\n",
+  0
  ],
  "arabic_pct": [
   "```il\ntask: fx-T01\ndone: x\npct: ٣\nnext: y\n```\n",
@@ -91,7 +116,7 @@
  ],
  "new_too_long": [
   "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"t\" done_when=\"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\nnext: y\n```\n",
-  "IL-REJECT LONG new: line over 1200 characters\n",
+  "IL-REJECT LONG new: 1223 > 1200\n",
   1
  ],
  "tabbed_fence": [
@@ -108,5 +133,55 @@
   "```il\ntask: fx-T01\ndone: x\npct: 1\nnext: y\nstray words\n```\n",
   "IL-REJECT FIELD ?: unknown field; allowed goal,task,done,pct,est,remaining,open,new,remind,close,next,delta,need,decided,act,evidence,refs,error,feedback,merge\n",
   1
+ ],
+ "pct_over_names_value": [
+  "```il\ntask: fx-T01\ndone: x\npct: 101\nnext: y\n```\n",
+  "IL-REJECT PCT pct: an integer 0-100, got '101'\n",
+  1
+ ],
+ "pct_words_cut_at_20": [
+  "```il\ntask: fx-T01\ndone: x\npct: it's about half done now\nnext: y\n```\n",
+  "IL-REJECT PCT pct: an integer 0-100, got \"it's about half done\"\n",
+  1
+ ],
+ "pct_unchanged_stored_remaining": [
+  "```il\ntask: fx-T01\ndone: x\npct: 40\nnext: y\n```\n",
+  "OK\n",
+  0
+ ],
+ "new_t_no_done_when": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"No acceptance here\"\nnext: y\n```\n",
+  "IL-REJECT APPLY new: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"No acceptance here\"\n",
+  1
+ ],
+ "two_bad_new_lines": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"First\"\nnew: Q \"Second\"\nnext: y\n```\n",
+  "IL-REJECT APPLY new[1]: new: T needs done_when=\"acceptance criteria\" (one line, `;`-separated): T \"First\"\nIL-REJECT APPLY new[2]: new: not in the form K \"title\" [goal G] [session=S] [brief=P] [task=T] [multistep] [done_when=\"acceptance criteria, T requires it\"] [detail=\"plain context, D needs 120+ chars; a backslash-n is a newline, ~~~ a code f\n",
+  1
+ ],
+ "act_unknown_part": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnext: y\nact: pushed | colour: blue\n```\n",
+  "IL-REJECT APPLY act: act: unknown part 'colour: blue'; use | owner: | ev: | goal: | refs:\n",
+  1
+ ],
+ "new_title_too_long": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\" done_when=\"d\"\nnext: y\n```\n",
+  "IL-REJECT LONG new: 130 > 120\n",
+  1
+ ],
+ "new_subs_on_t": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: T \"Sub task\" done_when=\"d\" subs=\"k: why\"\nnext: y\n```\n",
+  "IL-REJECT APPLY new: new: subs= is for D only: T \"Sub task\" done_when=\"d\" subs=\"k: why\"\n",
+  1
+ ],
+ "new_d_detail_escapes": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which output format?\" detail=\"First sentence of the context is here.\\nSecond sentence carries more of the detail.\\n~~~\\nsample output line\\n~~~\\nThird sentence closes the paragraph for the rule.\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: y\n```\n",
+  "OK\n",
+  0
+ ],
+ "new_d_command_in_tilde_fence": [
+  "```il\ntask: fx-T01\ndone: x\npct: 1\nnew: D \"Which output format?\" detail=\"First sentence of the context is here. Second sentence carries more of the detail. Run this:\\n~~~\\ntm status\\n~~~\\nThird sentence closes the paragraph for the rule.\" opts \"Plain :: keep it short\"*|\"Rich :: add colour\"\nnext: y\n```\n",
+  "OK\n",
+  0
  ]
 }

@@ -97,18 +97,32 @@ fn a_source_without_the_seed_files_names_the_first_missing_one() {
     assert!(err.to_string().contains("tm content update"), "{err}");
 }
 
-/// All or nothing: one absent skill fails the whole load.
+/// #12878: an absent skill is optional. The rest load, and each absent
+/// skill or agent is named with the content origin in a warning line.
 #[test]
-fn a_source_missing_one_skill_loads_nothing() {
+fn a_source_missing_one_skill_loads_the_rest_and_names_it_12878() {
     let content = content_with(&[
         (CLAUDE_MD_TEMPLATE, &shipped(CLAUDE_MD_TEMPLATE)),
         (&FLEET_CHECK.source(), &shipped(&FLEET_CHECK.source())),
     ]);
-    let err = ArchitectSeed::load(&content).expect_err("a skill is missing");
+    let seed = ArchitectSeed::load(&content).expect("a missing skill is not a stop");
+    let stems: Vec<&str> = seed.skills.iter().map(|s| s.stem).collect();
+    assert_eq!(stems, ["tm-fleet-check"]);
+    assert!(seed.agents.is_empty());
+    assert_eq!(seed.missing.len(), SHIPPED.len() - 1 + SHIPPED_AGENTS.len());
+    let skill = "instructions/architect/skills/tm-context-refresh.md";
     assert!(
-        matches!(&err, ArchitectSeedError::Missing { path, .. }
-            if path == "instructions/architect/skills/tm-context-refresh.md"),
-        "{err:?}"
+        seed.missing.iter().any(|p| p == skill),
+        "{:?}",
+        seed.missing
+    );
+    let warnings = seed.missing_warnings();
+    assert_eq!(warnings.len(), seed.missing.len());
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains(skill) && w.contains(&seed.origin)),
+        "{warnings:?}"
     );
 }
 
@@ -211,7 +225,7 @@ fn one_more_shipped_entry_and_content_file_load_seed_and_deploy() {
 /// blank one each fail the whole load by name, so `tm fleet init` writes
 /// nothing; the checkout's content seeds all five.
 #[test]
-fn a_missing_or_blank_agent_source_loads_nothing() {
+fn a_missing_agent_is_named_and_a_blank_one_loads_nothing() {
     let seed = ArchitectSeed::load(rc()).expect("the checkout carries the seed");
     let names: Vec<&str> = seed.agents.iter().map(|a| a.stem).collect();
     let want: Vec<&str> = SHIPPED_AGENTS.iter().map(|a| a.name).collect();
@@ -235,12 +249,10 @@ fn a_missing_or_blank_agent_source_loads_nothing() {
             .collect();
         content_with(&refs)
     };
-    let err = ArchitectSeed::load(&view(&files)).expect_err("an agent is missing");
-    assert!(
-        matches!(&err, ArchitectSeedError::Missing { path, .. }
-            if *path == format!("instructions/{last}")),
-        "{err:?}"
-    );
+    // #12878: an absent agent is named, not a stop.
+    let seed = ArchitectSeed::load(&view(&files)).expect("a missing agent is not a stop");
+    assert_eq!(seed.missing, [format!("instructions/{last}")]);
+    assert_eq!(seed.agents.len(), SHIPPED_AGENTS.len() - 1);
     files.push((last.clone(), " \n\n".to_owned()));
     let err = ArchitectSeed::load(&view(&files)).expect_err("an agent is blank");
     assert!(
@@ -293,4 +305,27 @@ fn the_shipped_texts_name_the_250k_bar_and_no_percent_threshold() {
             "{rel} does not name the 250k bar"
         );
     }
+}
+
+/// #12878: the content release gate parses the seed tables from source;
+/// what it prints must be the list this binary loads, in order.
+#[test]
+fn the_release_gate_reads_the_binarys_seed_list_12878() {
+    let root = trusty_common::test_harness::test_repo_root().expect("resolve the checkout");
+    let out = std::process::Command::new(root.join("scripts/check-content-release-coverage.sh"))
+        .arg("--print-seeds")
+        .arg("--source-root")
+        .arg(&root)
+        .output()
+        .expect("run the gate");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(printed, seed_paths());
 }

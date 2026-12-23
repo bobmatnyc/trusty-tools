@@ -8,6 +8,7 @@
 //! [`rotate_plan`] (which lines move). The file writes run under the lock in
 //! `ledger.rs`.
 //! Test: `prune_state_moves_done_and_old_answered`, `prune_reminders_keeps_the_top_number`,
+//! `prune_reminders_archives_the_top_number_and_keeps_remind_n`,
 //! `reconcile_drops_orphans_only`, `archive_lookup_skips_orphans`, `rotate_plan_splits_by_age`.
 
 use super::error::{IlError, IlResult, invalid};
@@ -20,23 +21,28 @@ use std::collections::HashMap;
 use std::fs;
 
 /// Hours a finished reminder stays before it is archived.
-pub const REMINDER_KEEP_HOURS: f64 = 48.0;
+// #12294: 24 h from 2b2096bf06 (was 48 h).
+pub const REMINDER_KEEP_HOURS: f64 = 24.0;
 
 /// `(kind, object)` pairs leaving the state for the archive.
 pub type Gone = Vec<(String, Json)>;
 
-/// `prune_reminders`: finished reminders (done, `at` over 48 h past, not the highest number).
+/// Why: finished reminders grow `state.json`; their numbers must never be reused.
+/// What: `prune_reminders`: every done reminder whose `at` is over 24 h past
+/// leaves its task (the highest number too, from 2b2096bf06); a task that
+/// lost one keeps `remind_n`, the highest number it ever used, which
+/// `remind` numbers past.
+/// Test: `prune_reminders_archives_the_top_number_and_keeps_remind_n`, the `reminders-*` park goldens.
 pub fn prune_reminders(st: &mut Json, now: f64) -> Gone {
     let mut out = Gone::new();
     for t in st.arr_or_insert("tasks").iter_mut() {
         let tid = t.s("id").to_owned();
         let rs: Vec<Json> = t.arr("reminders").to_vec();
-        let top = rs.iter().filter_map(|r| r.i("n")).max().unwrap_or(0);
         let mut keep = Vec::new();
         for r in &rs {
             let age = strptime(r.s("at"), Shape::Minute).map_or(0.0, |a| now - a as f64);
-            if r.s("state") == "done" && age > REMINDER_KEEP_HOURS * 3600.0 && r.i("n") != Some(top)
-            {
+            // #12294: the top number is no longer kept back; `remind_n` keeps it instead.
+            if r.s("state") == "done" && age > REMINDER_KEEP_HOURS * 3600.0 {
                 let mut item = r.clone();
                 item.set("id", format!("{tid}#{}", r.i("n").unwrap_or(0)));
                 item.set("task", tid.clone());
@@ -46,6 +52,9 @@ pub fn prune_reminders(st: &mut Json, now: f64) -> Gone {
             }
         }
         if keep.len() != rs.len() {
+            // #12294: `max(task.remind_n, max n)`, so a moved reminder's number is never reused.
+            let top = rs.iter().map(|r| r.i("n").unwrap_or(0)).max().unwrap_or(0);
+            t.set("remind_n", t.i("remind_n").unwrap_or(0).max(top));
             t.set("reminders", Json::Arr(keep));
         }
     }
@@ -244,6 +253,34 @@ mod tests {
         assert_eq!(gone.len(), 2);
         assert_eq!(gone[0].1.s("id"), "tt-T01#1");
         assert_eq!(st.arr("tasks")[0].arr("reminders").len(), 1);
+    }
+
+    /// #12294: 24 h is the bar (one second either side), the top number goes too, and `remind_n` keeps it.
+    #[test]
+    fn prune_reminders_archives_the_top_number_and_keeps_remind_n() {
+        let rem =
+            |n: i64, at: &str| obj([("n", n.into()), ("at", at.into()), ("state", "done".into())]);
+        let t = obj([
+            ("id", "tt-T01".into()),
+            (
+                "reminders",
+                Json::Arr(vec![
+                    rem(1, "2026-01-01T00:00Z"),
+                    rem(2, "2026-01-01T00:01Z"),
+                ]),
+            ),
+        ]);
+        let mut st = obj([("tasks", Json::Arr(vec![t]))]);
+        let at = crate::il::time::parse_ts("2026-01-01T00:00Z").unwrap() as f64;
+        let now = at + 24.0 * 3600.0 + 1.0; // #1 is 1 s past the bar; #2 is 59 s inside it.
+        let gone = prune_reminders(&mut st, now);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].1.s("id"), "tt-T01#1");
+        assert_eq!(st.arr("tasks")[0].i("remind_n"), Some(2));
+        let gone = prune_reminders(&mut st, now + 60.0);
+        assert_eq!(gone[0].1.s("id"), "tt-T01#2");
+        assert!(st.arr("tasks")[0].arr("reminders").is_empty());
+        assert_eq!(st.arr("tasks")[0].i("remind_n"), Some(2));
     }
 
     #[test]

@@ -69,6 +69,8 @@ fn record(token: &str, tab: i64) -> Record {
         tab,
         token: token.into(),
         grant: "g".into(),
+        failures: 0,
+        retry_at: 0.0,
     }
 }
 

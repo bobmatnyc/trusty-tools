@@ -60,6 +60,13 @@ pub const CUT: Shape = &[
     ("typed", &[Ty::Int]),
     ("accepted", &[Ty::Int]),
 ];
+/// `REPLACED` (`page_replace_text`, #14053): the touched blocks as markup.
+pub const REPLACED: Shape = &[
+    ("document", &[Ty::Str]),
+    ("matches", &[Ty::Int]),
+    ("before", &[Ty::Str]),
+    ("after", &[Ty::Str]),
+];
 /// `SCROLLED`.
 pub const SCROLLED: Shape = &[
     ("document", &[Ty::Str]),

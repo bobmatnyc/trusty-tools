@@ -26,8 +26,8 @@ use super::worktree_ownership::{
     AgentDelegationState, AgentWorktreeOwner, OwnerReadError, SentinelOwner,
 };
 use super::worktree_registry::{
-    harness_lock_pid_in_reason, is_harness_agent_lock_reason, list_registered_worktrees,
-    pid_liveness,
+    RegisteredWorktree, harness_lock_pid_in_reason, is_harness_agent_lock_reason,
+    list_registered_worktrees, pid_liveness,
 };
 
 /// How far a lock's recorded start may sit from the process's own start.
@@ -176,19 +176,42 @@ pub(crate) fn process_start_secs(pid: u32) -> Result<i64, String> {
 
 /// Ask git, then the process table, who holds `path` (#7771 condition a).
 ///
+/// Why: the live probe — one `git worktree list` per call. The destructive
+/// reclaim and `tm pr cleanup` keep calling it, uncached (#13115).
 /// Test: `lock_liveness_of_an_unlocked_tree_is_unlocked`,
 /// `lock_liveness_releases_a_real_lock_whose_pid_is_gone`,
 /// `lock_liveness_holds_a_real_lock_naming_this_process`,
 /// `lock_liveness_refuses_a_path_git_cannot_place`.
 pub(crate) fn lock_liveness(path: &Path) -> LockLiveness {
-    let Some(registered) = list_registered_worktrees(path) else {
+    lock_liveness_in(path, list_registered_worktrees(path).as_deref())
+}
+
+/// A lock probe a caller supplies in place of [`lock_liveness`] (#13115).
+///
+/// Why: the read-only disk survey answers (a) from one list per repository
+/// rather than one `git` fork per tree.
+pub(crate) type LockProbe<'a> = &'a dyn Fn(&Path) -> LockLiveness;
+
+/// [`lock_liveness`] over a registered-worktree list the caller already holds.
+///
+/// Why: #13115 — the list is the expensive part (a `git` fork), so it is
+/// separated from the judgement and can be fetched once per repository.
+/// What: `registered` of `None` means git could not be asked, and refuses
+/// exactly as the live probe does; the rest is the live probe's own logic.
+/// Test: `lock_liveness_in_refuses_a_list_that_could_not_be_read`,
+/// `lock_liveness_of_an_unlocked_tree_is_unlocked`.
+pub(crate) fn lock_liveness_in(
+    path: &Path,
+    registered: Option<&[RegisteredWorktree]>,
+) -> LockLiveness {
+    let Some(registered) = registered else {
         return LockLiveness::Refused(
             "git could not be asked whether this tree is locked (#7771, ADR-0045)".into(),
         );
     };
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let found = registered
-        .into_iter()
+        .iter()
         .find(|w| std::fs::canonicalize(&w.path).unwrap_or_else(|_| w.path.clone()) == canonical);
     let Some(record) = found else {
         return LockLiveness::Refused("git does not list this path as a worktree".into());
@@ -196,7 +219,7 @@ pub(crate) fn lock_liveness(path: &Path) -> LockLiveness {
     if !record.locked {
         return LockLiveness::Unlocked;
     }
-    let reason = record.lock_reason.unwrap_or_default();
+    let reason = record.lock_reason.clone().unwrap_or_default();
     judge_lock(&reason, &pid_liveness, &process_start_secs)
 }
 
@@ -294,10 +317,22 @@ impl OwnerGate<'_> {
         agent_state: &'a dyn Fn(&AgentWorktreeOwner) -> AgentDelegationState,
         session_end: &'a dyn Fn(&str) -> SessionEnd,
     ) -> OwnerGate<'a> {
+        Self::host_with_lock(agent_state, session_end, &lock_liveness)
+    }
+
+    /// [`Self::host`] with (a) answered by `lock` (#13115).
+    ///
+    /// Why: the read-only disk survey injects a per-pass memoised lister here;
+    /// every other caller keeps [`Self::host`] and the live probe.
+    pub(crate) fn host_with_lock<'a>(
+        agent_state: &'a dyn Fn(&AgentWorktreeOwner) -> AgentDelegationState,
+        session_end: &'a dyn Fn(&str) -> SessionEnd,
+        lock: LockProbe<'a>,
+    ) -> OwnerGate<'a> {
         OwnerGate {
             agent_state,
             session_end,
-            lock: &lock_liveness,
+            lock,
             cwd_holder: &super::worktree_liveness::process_holding,
         }
     }

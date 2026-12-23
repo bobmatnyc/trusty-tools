@@ -66,7 +66,7 @@ class TestGoalParkWiring(unittest.TestCase):
     def test_pages_wire_park_confirm_and_links(self):
         for p in PAGES:
             s = open(p, encoding="utf-8").read()
-            for needle in ('id="sub-gp"', "goalParkControl(g, kind)", "parkConfirmText(s.name, deps)", 'addKV(kv, "Goals"',
+            for needle in ('id="sub-gp"', "goalParkControl(g, kind)", "parkConfirmText(s.name, deps)", 'jumpKV(kv, "Goals"',
                            'kind: "pconf"', "parkedGoals()", 'db.collection("goals")'):
                 self.assertIn(needle, s, (os.path.basename(os.path.dirname(p)), needle))
 

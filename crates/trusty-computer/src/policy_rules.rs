@@ -8,14 +8,15 @@
 //! `screenshot_window` (#11694), `click_at` and `drag_at` (#11696), and
 //! `focus_window`, `move_window` and `resize_window` (#11696 Phase B), and
 //! `read_clipboard` and `write_clipboard` (#11696 Phase C), and `quit_app`
-//! (#11696 Phase D).
+//! (#11696 Phase D), `list_displays` (#13161), `zoom_window` (#13164) and
+//! `scroll_at` (#13163).
 //! Test: `every_inventory_tool_is_classified`, `verdict_counts_match_the_plan`
 //! in `tests/spike_policy.rs`; `screenshot_rule_is_filter_and_not_default`.
 
 use crate::policy::{
     Check, Rule, Verdict, background_only, element_addressed, hotkey_safe, launch_in_scope,
-    no_modifiers, no_paths, no_prompt, no_screenshot, pid_in_scope, press_key_safe, text_bounded,
-    window_only, window_scope_only,
+    no_args, no_modifiers, no_paths, no_prompt, no_screenshot, pid_in_scope, press_key_safe,
+    text_bounded, window_only, window_scope_only,
 };
 
 const fn allow(tool: &'static str, reason: &'static str) -> Rule {
@@ -63,10 +64,11 @@ pub static RULES: [Rule; 56] = [
     allow("list_sessions", "content-free session list"),
     allow("start_session", "lifecycle only"),
     allow("end_session", "lifecycle only"),
+    // #13162: the broker sends its own read-only arguments; any other key is refused.
     filter(
         "check_permissions",
         "status only; prompt flags refused",
-        &[no_prompt],
+        &[no_prompt, crate::permissions::permission_args],
     ),
     // Observation scoped to a granted pid.
     filter(
@@ -79,10 +81,11 @@ pub static RULES: [Rule; 56] = [
         "AX tree of a scoped pid, no screenshot",
         &[pid_in_scope, no_screenshot, no_paths],
     ),
+    // #13167: the broker enforces the predicate schema; the driver does not.
     filter(
         "verify_state",
         "predicate check on a scoped window",
-        &[pid_in_scope, no_screenshot],
+        &[pid_in_scope, crate::verify::verify_args],
     ),
     // Input, background and element-addressed only.
     filter(
@@ -99,7 +102,19 @@ pub static RULES: [Rule; 56] = [
     ),
     filter("double_click", "as click", CLICK),
     filter("right_click", "as click", CLICK),
-    filter("scroll", "scroll a scoped element", CLICK),
+    // #13163: direction, unit (line or page) and amount are checked; fail closed.
+    filter(
+        "scroll",
+        "scroll a scoped element by line or page",
+        &[
+            pid_in_scope,
+            background_only,
+            window_scope_only,
+            no_modifiers,
+            element_addressed,
+            crate::pointer::scroll_opts,
+        ],
+    ),
     filter(
         "set_value",
         "AX set on a scoped element",
@@ -174,7 +189,11 @@ pub static RULES: [Rule; 56] = [
         "get_accessibility_tree",
         "every window and app on the desktop, unscoped",
     ),
-    deny("zoom", "screen capture; off until the grant layer exists"),
+    // #13164: driven only as zoom_window, inside the granted window, after two vouched reads.
+    deny(
+        "zoom",
+        "region capture; served only as the bounded zoom_window",
+    ),
     deny(
         "get_cursor_position",
         "real pointer position; not needed for element clicks",
@@ -224,7 +243,7 @@ pub static RULES: [Rule; 56] = [
 ];
 
 /// Broker tools: driven through a driver tool, never named to the daemon.
-pub static BROKER_RULES: [Rule; 9] = [
+pub static BROKER_RULES: [Rule; 12] = [
     // #11694: driven as get_window_state with a screenshot; see `crate::screenshot`.
     filter(
         crate::screenshot::SCREENSHOT_TOOL,
@@ -236,6 +255,12 @@ pub static BROKER_RULES: [Rule; 9] = [
         crate::pointer::CLICK_AT_TOOL,
         "left click at a point inside the granted window's frame at event time",
         &[pid_in_scope, crate::pointer::click_args],
+    ),
+    // #13163: a wheel scroll at a point inside the frame, window on top at the point.
+    filter(
+        crate::pointer::SCROLL_AT_TOOL,
+        "wheel scroll at a point inside the granted window's frame at event time",
+        &[pid_in_scope, crate::pointer::scroll_args],
     ),
     filter(
         crate::pointer::DRAG_TOOL,
@@ -274,5 +299,17 @@ pub static BROKER_RULES: [Rule; 9] = [
         crate::app_quit::QUIT_TOOL,
         "graceful quit of the granted app only; grant flag app_quit",
         &[pid_in_scope, crate::app_quit::quit_args],
+    ),
+    // #13161: read by the broker from CoreGraphics; no pid, window or pixels, no argument.
+    filter(
+        crate::host::DISPLAYS_TOOL,
+        "size, origin and scale of each display; grant name list_displays",
+        &[no_args],
+    ),
+    // #13164: driven as zoom between two vouched reads; see `crate::zoom`.
+    filter(
+        crate::zoom::ZOOM_TOOL,
+        "region image of the granted window only; refused as a screenshot is",
+        &[pid_in_scope, crate::zoom::zoom_args],
     ),
 ];

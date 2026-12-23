@@ -35,6 +35,12 @@
 #       from a checkout that was never merged). Only ever set it when you can
 #       point at the specific reason origin/main equality doesn't apply.
 #
+#       --release-sha <sha> (#11706): when other PRs merged after the release
+#       PR, name the release PR's merge SHA and check it out. CHECK 1 then
+#       passes only when HEAD IS that SHA and the SHA is an ancestor of
+#       origin/main, so a later merge no longer fails it. Mechanical, unlike
+#       PREFLIGHT_ALLOW_DETACHED.
+#
 #   CHECK 2 (identity, #10587): `gh api --hostname github.com user` must
 #     answer that the credential gh is using authenticates as `bobmatnyc`. Any
 #     other login (including a valid, logged-in, but wrong, account such as a
@@ -279,6 +285,9 @@
 #   check-publish-ready.sh does, to avoid a second, divergent lookup
 #   convention in this workspace.
 #
+#   --release-sha <sha>  CHECK 1 accepts HEAD == <sha> when <sha> is an
+#                     ancestor of origin/main, instead of HEAD == the tip
+#                     (#11706). See CHECK 1 above.
 #   --check-only     run all 10 checks unconditionally (never short-circuits)
 #                     and print one [PASS]/[FAIL] line per check, then a
 #                     one-line summary. Useful to preview status without
@@ -376,7 +385,7 @@ cd "$REPO_ROOT"
 CRATE_UA="trusty-tools-preflight-publish (github.com/bobmatnyc/trusty-tools)"
 
 usage() {
-  echo "usage: scripts/preflight-publish.sh [--check-only] <crate-name-or-dir> [version]" >&2
+  echo "usage: scripts/preflight-publish.sh [--check-only] [--release-sha SHA] <crate-name-or-dir> [version]" >&2
   echo "       scripts/preflight-publish.sh -h|--help" >&2
   exit 2
 }
@@ -385,18 +394,27 @@ usage() {
 # Argument parsing
 # ---------------------------------------------------------------------------
 CHECK_ONLY=0
+RELEASE_SHA=""
 POSITIONAL=()
-for arg in "$@"; do
-  case "$arg" in
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --check-only)
       CHECK_ONLY=1
+      shift
+      ;;
+    --release-sha)
+      # #11706: the release PR's merge SHA, passed through to CHECK 1.
+      [ "$#" -ge 2 ] || usage
+      RELEASE_SHA="$2"
+      shift 2
       ;;
     -*)
-      echo "preflight-publish: unknown argument: $arg" >&2
+      echo "preflight-publish: unknown argument: $1" >&2
       usage
       ;;
     *)
-      POSITIONAL+=("$arg")
+      POSITIONAL+=("$1")
+      shift
       ;;
   esac
 done
@@ -461,17 +479,42 @@ fi
 
 # The version `cargo publish` ships and check_semver.sh compares. Read even
 # when a version argument is given, so full mode can refuse a mismatch.
-MANIFEST_VERSION="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' "$MANIFEST" \
-  | sed -E 's/^version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/' || true)"
+# read_manifest_version <manifest> — the first `version = "..."` line, if it is
+# `X.Y.Z[-rc.N]`; empty otherwise. #13578: a prerelease is a publishable version;
+# build metadata is not. Architect ruling (#13646): the only prerelease form is
+# `-rc.N` (N a positive integer, no leading zero). The first line is read loosely
+# and then checked, so a refused package version (`1.2.3-beta.1`) reads as empty
+# and is never replaced by a later dependency-table `version = "..."` line.
+# Test: preflight-check5-selftest.sh case (v).
+read_manifest_version() {
+  local raw
+  raw="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[^"]*"' "$1" \
+    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/' || true)"
+  if [[ "$raw" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+    printf '%s\n' "$raw"
+  fi
+}
+MANIFEST_VERSION="$(read_manifest_version "$MANIFEST")"
 if [ -n "$VERSION_ARG" ]; then
   VERSION="$VERSION_ARG"
 else
   VERSION="$MANIFEST_VERSION"
   if [ -z "$VERSION" ]; then
-    echo "preflight-publish: ERROR: could not find version = \"X.Y.Z\" in ${MANIFEST}" >&2
+    raw_line="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[^"]*"' "$MANIFEST" || true)"
+    if [ -n "$raw_line" ]; then
+      echo "preflight-publish: ERROR: package version refused in ${MANIFEST}: ${raw_line} — only X.Y.Z or X.Y.Z-rc.N may publish" >&2
+    else
+      echo "preflight-publish: ERROR: could not find version = \"X.Y.Z[-rc.N]\" in ${MANIFEST}" >&2
+    fi
     echo "  (pass an explicit version argument instead: scripts/preflight-publish.sh ${CRATE_INPUT} <version>)" >&2
     exit 2
   fi
+fi
+# #13646: an explicit version feeds the crates.io URL and the tag lookup, so it
+# must be X.Y.Z or X.Y.Z-rc.N too. Test: preflight-check5-selftest.sh (v).
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+  echo "preflight-publish: ERROR: '${VERSION}' is not X.Y.Z or X.Y.Z-rc.N" >&2
+  exit 2
 fi
 
 echo "preflight-publish: crate=${CRATE_DIR} package=${PKG_NAME} version=${VERSION}" >&2
@@ -485,10 +528,18 @@ FAILURES=0
 check1_merged_main() {
   # D96 (#10388): HEAD must sit AT the tip of origin/main or of a
   # release/<crate>-<semver> branch. The rule lives in check-tag-ancestry.sh.
+  # #11706: --release-sha accepts HEAD == the named merge SHA on main instead.
   local head_sha
+  local -a release_args=()
   head_sha="$(git rev-parse HEAD)"
-  if bash "${SCRIPT_DIR}/check-tag-ancestry.sh" --at-tip --crate "$CRATE_DIR" --version "$VERSION" HEAD; then
-    echo "[PASS] merged-main: HEAD (${head_sha}) is the tip of a releasable ref" >&2
+  [ -n "$RELEASE_SHA" ] && release_args=(--release-sha "$RELEASE_SHA")
+  if bash "${SCRIPT_DIR}/check-tag-ancestry.sh" --at-tip ${release_args[@]+"${release_args[@]}"} \
+      --crate "$CRATE_DIR" --version "$VERSION" HEAD; then
+    if [ -n "$RELEASE_SHA" ]; then
+      echo "[PASS] merged-main: HEAD (${head_sha}) is the named release SHA on origin/main" >&2
+    else
+      echo "[PASS] merged-main: HEAD (${head_sha}) is the tip of a releasable ref" >&2
+    fi
     return 0
   fi
   if [ "${PREFLIGHT_ALLOW_DETACHED:-0}" = "1" ]; then
@@ -500,6 +551,8 @@ check1_merged_main() {
   fi
   echo "[FAIL] merged-main: HEAD (${head_sha}) is not the tip of origin/main or of a" >&2
   echo "       release/<crate>-<semver> branch. Never publish from an unmerged branch." >&2
+  echo "       Later merges on main? Check out the release PR's merge SHA and pass" >&2
+  echo "       --release-sha <sha> (#11706)." >&2
   echo "       Escape hatch (validated release worktrees only): PREFLIGHT_ALLOW_DETACHED=1" >&2
   return 1
 }

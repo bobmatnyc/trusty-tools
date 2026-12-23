@@ -139,11 +139,14 @@ fn inside_claude_code_restart_is_refused() {
 fn an_idle_box_and_a_fresh_checkpoint_restart_and_send_one_resume_line() {
     let tmp = tempfile::tempdir().expect("tmp");
     ledger(tmp.path(), READY, None);
-    // 3 idle reads, 1 pre-relaunch read, 1 box read, 1 pre-type reading, then the echo.
+    // 3 idle reads, 1 pre-relaunch read, 1 box read, 1 pre-type reading,
+    // send_guarded's 2 re-read captures (#12301), then the echo.
     let tmux = ScriptedTmux::new()
         .script("capture-pane", IDLE)
         .fallback("display-message", "%3\n")
         .fallback("send-keys", "")
+        .script("capture-pane", IDLE)
+        .script("capture-pane", IDLE)
         .script("capture-pane", IDLE)
         .script("capture-pane", IDLE)
         .script("capture-pane", IDLE)

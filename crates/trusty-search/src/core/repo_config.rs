@@ -50,6 +50,11 @@ pub struct IndexConfig {
     #[serde(default)]
     pub languages: Vec<String>,
 
+    /// #12936: extensions to index beyond the built-in source list (e.g.
+    /// `[sql]`). `languages` still narrows. Empty → none.
+    #[serde(default)]
+    pub extra_extensions: Vec<String>,
+
     /// Domain-specific terms injected into the intent classifier for this
     /// index. Queries containing any of these terms (case-insensitive) are
     /// nudged toward `Definition` intent when no other pattern matched.
@@ -208,6 +213,7 @@ impl Default for IndexConfig {
             paths: Vec::new(),
             exclude: Vec::new(),
             languages: Vec::new(),
+            extra_extensions: Vec::new(),
             domain_terms: Vec::new(),
             include_docs: true,
             respect_gitignore: true,

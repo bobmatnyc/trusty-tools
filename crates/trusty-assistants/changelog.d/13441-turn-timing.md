@@ -1,0 +1,2 @@
+Added
+- The ask daemon logs one `ask turn timing:` line per ask turn, on the answer, error and abandoned paths, with millisecond offsets from the request read for the handler start, the first model event, the first event sent to the client (`none`, `not_streamed`: the daemon writes one reply line) and the final reply, plus the instance, thread id, origin and outcome; a stage that never happened reads `none`, and the line carries no question, reply or tool argument ([#13441](https://github.com/bobmatnyc/trusty-tools/issues/13441)).

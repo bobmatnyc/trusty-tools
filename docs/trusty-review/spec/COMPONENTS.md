@@ -407,6 +407,12 @@ default = "bedrock"
 provider = "bedrock"
 model = "us.anthropic.claude-sonnet-4-6"
 temperature = 0.3
+max_tokens = 8192          # optional; every reviewer model
+
+# Optional (#13849): output cap per exact reviewer model id; wins over
+# max_tokens. A model with no entry keeps max_tokens or the built-in default.
+[models.reviewer.max_tokens_by_model]
+"us.anthropic.claude-opus-4-7" = 32000
 
 [models.verifier]
 provider = "bedrock"

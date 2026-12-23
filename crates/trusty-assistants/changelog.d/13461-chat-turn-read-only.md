@@ -1,0 +1,2 @@
+Security
+- A non-owner console (`chat`) ask turn may read but never write ([#13461](https://github.com/bobmatnyc/trusty-tools/issues/13461)): it runs with the read-only tool set, and `save_markdown`, `read_saved_markdown` and `propose_handoff` are not registered for it, so it cannot create, overwrite or read back assistant-saved files or queue a handoff proposal. Owner (`cli`) turns keep all three tools; turns with no origin and `mcp` and `plan` turns are unchanged here (#12975).

@@ -603,3 +603,100 @@ fn finish_at_records_then_audits() {
     let none = dir.path().join("none.json");
     assert_eq!(finish_at(Ok(none), &[], true, &good, &not_applicable), None);
 }
+
+/// REGRESSION (#12485): the `--no-service` audit asks no daemon.
+///
+/// Why: the running-version probe starts trusty-analyze (#6350); an opted-out
+/// install must not, yet a wrong binary must still fail the run.
+/// What: [`no_daemon_probe`] answers without probing; an audit through it is
+/// clean on a matching `--version` and blocks the install on a wrong one.
+/// Test: This is the test.
+#[test]
+fn no_service_audit_probes_no_daemon_12485() {
+    assert_eq!(
+        no_daemon_probe("trusty-analyze"),
+        RunningVersion::NotApplicable
+    );
+    let (dir, bin, _record) = recorded("tool");
+    let path = dir.path().join("fresh.json");
+    let placements = [Placement::new("tool", &bin, "1.0.0")];
+    let good = Scripted::reporting("1.0.0");
+    let clean = finish_at(Ok(path.clone()), &placements, true, &good, &no_daemon_probe);
+    assert_eq!(clean.expect("audited").state, "clean");
+    let bad = Scripted::reporting("0.9.0");
+    let drifted = finish_at(Ok(path), &[], true, &bad, &no_daemon_probe).expect("audited");
+    assert!(
+        drifted.blocks_install(),
+        "--no-service masked a wrong version"
+    );
+}
+
+fn forget_fixture() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join(RECORD_FILE);
+    (dir, path)
+}
+
+fn forget_entry(name: &str) -> Vec<RecordedBinary> {
+    vec![RecordedBinary {
+        name: name.to_owned(),
+        path: PathBuf::from(format!("/bin/{name}")),
+        version: Some("1.0.0".into()),
+        sha256: Some("ab".into()),
+    }]
+}
+
+/// Why (#13842): `tctl uninstall` forgets one member and keeps the rest; an
+/// emptied record is written, never deleted, because no record blocks installs.
+/// What: forgetting review leaves the search entry unchanged; a second forget
+/// is `Ok(false)`; forgetting the last member leaves the record file in place.
+/// Test: This is the test.
+#[test]
+fn forget_member_rewrites_only_the_other_members_13842() {
+    let (_dir, path) = forget_fixture();
+    let members = BTreeMap::from([
+        ("trusty-review".to_owned(), forget_entry("trusty-review")),
+        ("trusty-search".to_owned(), forget_entry("trusty-search")),
+    ]);
+    write(
+        &path,
+        &DeploymentRecord {
+            schema: SCHEMA,
+            members,
+        },
+    )
+    .expect("write");
+    assert_eq!(forget_member(&path, "trusty-review"), Ok(true));
+    let RecordLoad::Loaded(after) = load(&path) else {
+        panic!("record must still load");
+    };
+    assert_eq!(
+        after.members,
+        BTreeMap::from([("trusty-search".to_owned(), forget_entry("trusty-search"))])
+    );
+    assert_eq!(forget_member(&path, "trusty-review"), Ok(false));
+    assert_eq!(forget_member(&path, "trusty-search"), Ok(true));
+    assert!(path.exists(), "the record file is never deleted");
+}
+
+/// Why (#13842): a corrupt record is refused, not rewritten.
+/// What: `Err`, and the bytes are unchanged.
+/// Test: This is the test.
+#[test]
+fn forget_member_refuses_a_corrupt_record_13842() {
+    let (_dir, path) = forget_fixture();
+    let garbage = "[1, 2";
+    std::fs::write(&path, garbage).expect("write");
+    assert!(forget_member(&path, "trusty-review").is_err());
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), garbage);
+}
+
+/// Why (#13842): no record means nothing to forget, and none is created.
+/// What: `Ok(false)` and the file still does not exist.
+/// Test: This is the test.
+#[test]
+fn forget_member_writes_nothing_when_absent_13842() {
+    let (_dir, path) = forget_fixture();
+    assert_eq!(forget_member(&path, "trusty-review"), Ok(false));
+    assert!(!path.exists());
+}

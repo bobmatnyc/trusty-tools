@@ -155,6 +155,12 @@ fn path_verdict(target: &str, cwd: &Path, how: &str) -> Option<String> {
 /// Test: `denies_a_read_through_a_symlink_into_a_store`,
 /// `denies_when_a_tool_path_cannot_be_resolved`.
 fn resolve(path: &Path) -> std::io::Result<PathBuf> {
+    // #13887: path lookups on the disk, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| resolve_on_disk(path))
+}
+
+/// [`resolve`], reading the disk.
+fn resolve_on_disk(path: &Path) -> std::io::Result<PathBuf> {
     let mut existing = path.to_path_buf();
     let mut missing = Vec::new();
     loop {

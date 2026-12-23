@@ -1,8 +1,10 @@
-//! `trusty-memory palace deletions <name>` — the maintenance deletion trail (#8732).
+//! `trusty-memory palace deletions <name>` — the drawer deletion trail (#8732).
 //!
 //! Why: in #8729 drawers left live palaces with no record of which pass removed
 //! them, or which drawer each one duplicated. The dream and purge passes now
 //! append a per-drawer record to the palace's journal; this command reads it.
+//! #13235: user forgets (`memory_forget`, the HTTP/UDS drawer delete) are in the
+//! same journal, and each record names its caller.
 //! What: READ-ONLY. Reads `<data_dir>/maintenance_deletions*.jsonl` and prints
 //! the newest `limit` records, optionally only those naming one drawer as the
 //! removed or the surviving side. It opens no store and takes no lock, so it is
@@ -67,6 +69,10 @@ pub(crate) fn deletions_report(
         }
         if let Some(score) = r.score {
             out.push_str(&format!(" score={score:.4}"));
+        }
+        // #13235: who asked for the removal; absent on a pre-#13235 record.
+        if let Some(caller) = r.caller {
+            out.push_str(&format!(" caller={caller}"));
         }
         out.push_str(&format!(" pid={}\n", r.pid));
     }

@@ -36,7 +36,7 @@ use trusty_mpm::core::manifest::DEFAULT_DIVERT_MIN_LINES;
 use trusty_mpm::core::mcp_session_env::DIVERT_MIN_LINES_ENV;
 
 use crate::commands::divert_worker::{WORKER_BINARY, worker_available};
-use crate::commands::misc::{DISABLE_HOOKS_ENV, read_stdin_hook_payload};
+use crate::commands::misc::{hooks_disabled, read_stdin_hook_payload};
 use crate::commands::pm_guard_response::build_divert_deny_response;
 
 /// Bash commands that read a whole file to stdout.
@@ -100,7 +100,8 @@ pub(crate) enum DivertDecision {
 pub(crate) async fn divert_check() -> anyhow::Result<()> {
     // Same universal opt-out the PM guard honours, and for the same reason: a
     // shell that cannot edit settings.json still needs a way out.
-    if std::env::var_os(DISABLE_HOOKS_ENV).is_some() {
+    // #11536: a divert worker's own variable also keeps it from diverting again.
+    if hooks_disabled() {
         return Ok(());
     }
     let Some(payload) = read_stdin_hook_payload().await else {

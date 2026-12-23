@@ -13,13 +13,17 @@ use trusty_architect::replay::{Target, load, replay};
 
 mod replay_support;
 
+fn target() -> Target {
+    Target {
+        program: replay_support::build_example("replay_port"),
+        prefix: vec!["il_agent".to_owned()],
+    }
+}
+
 #[test]
 fn il_agent_recordings_replay_clean_against_the_port() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay/il_agent");
-    let target = Target {
-        program: replay_support::build_example("replay_port"),
-        prefix: vec!["il_agent".to_owned()],
-    };
+    let target = target();
     let parent = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())]);
     let (mut names, mut failed) = (Vec::new(), Vec::new());
     for entry in std::fs::read_dir(&dir).unwrap() {
@@ -80,6 +84,7 @@ fn il_agent_recordings_replay_clean_against_the_port() {
             "handback-no-created.json",
             "handback-no-stamp.json",
             "handback-ok.json",
+            "handback-pct-stale.json",
             "handback-pulse-fails.json",
             "handback-write-field.json",
             "help-brief.json",
@@ -92,4 +97,17 @@ fn il_agent_recordings_replay_clean_against_the_port() {
             "state-missing.json",
         ]
     );
+}
+
+/// #13041: a handback is checked with `check_all`'s first line, as `ilio.check` is at
+/// the freeze `2b2096bf06`, so a planning reject (here PCT-STALE) reaches it, not only
+/// the grammar pass. Recorded from that freeze's `il_agent.py`.
+#[test]
+fn il_agent_handback_rejects_on_check_all_first_line_at_the_freeze() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/replay/il_agent/handback-pct-stale.json");
+    let rec = load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let parent = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())]);
+    let found = replay(&rec, &target(), &parent, Duration::from_secs(30)).unwrap();
+    assert!(found.is_empty(), "{}: {found:?}", path.display());
 }

@@ -134,6 +134,8 @@ impl ManagedBackend for CommandExecutor {
             .execute(TrustyCommand::ManagedSend {
                 target: id.to_string(),
                 text: text.to_string(),
+                // #12897: the proxy forwards the owner's own text.
+                origin: super::SendAs::Owner,
             })
             .await
         {

@@ -80,9 +80,10 @@ fn an_unplaced_script_run_refuses_11276() {
     let dir = script_dir();
     let command = format!("bash probe.sh {SPAN}");
     let reason = evaluate_script_body_secret_read(&command, dir.path()).unwrap_or_default();
+    // #10567: the bash parser places the span and judges `probe.sh` itself.
     assert!(
-        reason.contains("cannot place the shell operators"),
-        "must deny as unplaceable: {reason}"
+        reason.contains("runs a credential-reading command"),
+        "must deny the script's read: {reason}"
     );
     assert!(!reason.contains("fake-svc"), "never quotes the body");
     assert!(guard(&command, dir.path()).is_some(), "guard pin");
@@ -95,8 +96,9 @@ fn an_unplaced_assignment_before_a_script_refuses_11276() {
     let dir = script_dir();
     let command = "B=. A=$(case x in y) z>f) ; bash $B/probe.sh";
     let reason = evaluate_script_body_secret_read(command, dir.path()).unwrap_or_default();
+    // #10567: the bash parser cannot read the `case` in `$( … )`; it refuses.
     assert!(
-        reason.contains("cannot place the shell operators"),
+        reason.contains("cannot place the shell operators") || reason.contains("bash parser"),
         "must deny as unplaceable: {reason}"
     );
     assert!(guard(command, dir.path()).is_some(), "guard pin");

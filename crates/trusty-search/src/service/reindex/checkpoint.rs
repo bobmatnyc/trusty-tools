@@ -230,8 +230,8 @@ pub(super) fn evaluate(
 /// What: SHA-256 over a LENGTH-PREFIXED rendering of the walk filters
 /// (`include_paths`, `exclude_globs`, `extensions`, `path_filter`,
 /// `extra_skip_dirs`, `include_docs`, `respect_gitignore`, `follow_links`,
-/// `data_file_max_bytes`, and the #11655 size caps when not at their
-/// defaults) and the pipeline flags that decide which stages run
+/// `data_file_max_bytes`, and the #11655 size caps and #12936
+/// `extra_extensions` when not at their defaults) and the pipeline flags that decide which stages run
 /// (`lexical_only`, `skip_kg`, `skip_vector`, `defer_embed`). Collection fields
 /// are sorted so a pure reordering in `indexes.toml` does not force a rebuild.
 ///
@@ -258,6 +258,7 @@ pub(super) fn evaluate(
 ///
 /// Test: `config_fingerprint_is_order_insensitive`,
 /// `config_fingerprint_changes_with_extensions`,
+/// `config_fingerprint_changes_only_when_extra_extensions_are_set`,
 /// `config_fingerprint_distinguishes_list_element_boundaries`,
 /// `config_fingerprint_cannot_be_forged_across_field_boundaries`.
 pub(super) fn config_fingerprint(handle: &IndexHandle) -> String {
@@ -269,6 +270,10 @@ pub(super) fn config_fingerprint(handle: &IndexHandle) -> String {
     absorb_paths(&mut hasher, "include_paths", &handle.include_paths);
     absorb_list(&mut hasher, "exclude_globs", &handle.exclude_globs);
     absorb_list(&mut hasher, "extensions", &handle.extensions);
+    // #12936: absorbed only when set, as for the #11655 caps below.
+    if !handle.extra_extensions.is_empty() {
+        absorb_list(&mut hasher, "extra_extensions", &handle.extra_extensions);
+    }
     absorb_list(&mut hasher, "path_filter", &handle.path_filter);
     absorb_list(&mut hasher, "extra_skip_dirs", &handle.extra_skip_dirs);
     absorb_scalar(&mut hasher, "include_docs", &handle.include_docs);

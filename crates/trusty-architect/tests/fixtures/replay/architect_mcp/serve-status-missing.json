@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "argv": [
+    "serve"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"architect_status\"}}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"architect_status\", \"arguments\": {\"ignored\": 1}}}\n",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"## IL digest\\ncould not run: FileNotFoundError: [Errno 2] No such file or directory: 'datg'\\n\\n## Dashboard summary\\ncould not run: FileNotFoundError: [Errno 2] No such file or directory: 'dashboard-db'\"}], \"isError\": false}}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"## IL digest\\ncould not run: FileNotFoundError: [Errno 2] No such file or directory: 'datg'\\n\\n## Dashboard summary\\ncould not run: FileNotFoundError: [Errno 2] No such file or directory: 'dashboard-db'\"}], \"isError\": false}}\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

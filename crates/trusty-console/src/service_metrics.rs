@@ -31,6 +31,7 @@
 //! | `trusty-console` | `std::process::id()` — the console IS this process (#6908) |
 //! | `trusty-events` | none — no pid lookup is wired for its socket |
 //! | `trusty-analyze`, `trusty-review` | none — on-demand members with no resident process |
+//! | `trusty-assistants` | none — one on-demand ask daemon per instance (#13252) |
 //!
 //! A service with no pid reports `cpu_pct: None`. It does NOT report `0.0`: an
 //! idle bar and an unmeasurable one must look different on the card.

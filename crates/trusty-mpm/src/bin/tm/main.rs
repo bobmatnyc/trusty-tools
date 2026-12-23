@@ -33,7 +33,6 @@ use commands::{
     daemon::{restart, run_daemon, start, stop_daemon},
     generate::generate,
     hooks::clean as hooks_clean,
-    install::install,
     launch::{connect, launch},
     launch_home::launch_home,
     managed_workspace::LaunchDir,
@@ -241,6 +240,8 @@ async fn main() -> anyhow::Result<()> {
     // Why: parse via `try_parse` so we can attach the workspace-shared
     // "did you mean?" suggestion (issue #216) before exiting on a clap error.
     let argv: Vec<String> = std::env::args().collect();
+    // #9171: `tm architect sched` hands its raw tokens to the scheduler.
+    commands::architect_sched::exit_if_sched(&argv);
 
     // #2118: see this function's module doc for why this runs before parsing.
     // Requires BOTH stdin and stdout to be real terminals — stdout alone is
@@ -289,20 +290,24 @@ async fn main() -> anyhow::Result<()> {
     // #8378 PR-C: `tm content` is daemon-less as well.
     match cli.command {
         Some(Command::Fleet { action }) => return commands::fleet::run(action).await,
-        Some(Command::Architect { action }) => {
-            std::process::exit(commands::architect::run_any(action).await)
-        }
+        Some(Command::Architect { action }) => commands::architect::exit_any(action).await,
         Some(Command::Presence { action }) => return commands::presence::run(action),
         Some(Command::Env { action }) => return commands::env_file::run(action),
         Some(Command::Secrets { action }) => return commands::secrets::run(action).await,
         Some(Command::Content { action }) => return commands::content::run(action).await,
+        // #12739: `tm archive` reads files and talks to S3, never the daemon.
+        Some(Command::Archive { action }) => return commands::archive::run(action).await,
         Some(Command::Dbatg(args)) => std::process::exit(commands::dbatg::run(args).await), // #9758
+        // #9879: `tm prompt` registers nothing itself; its hooks record the run.
+        Some(Command::Prompt(args)) => std::process::exit(commands::prompt::run(args).await),
         Some(Command::Il { action }) => return commands::il::run(action), // #11001
         // #11821 P6b: `tm paths` reads and writes install.toml only.
         Some(Command::Paths { action }) => return commands::paths::run(action),
         // #8994: `tm worktrees` reads and appends the worktree ledger only.
         Some(Command::Worktrees(args)) => return commands::worktrees::run(args).await,
         Some(Command::WhatsNew) => return commands::whats_new::run(), // #11003
+        // #10119: `tm channels routes` reads config.yaml and route files only.
+        Some(Command::Channels { action }) => return commands::channels_routes::run(action),
         _ => {}
     }
 
@@ -522,20 +527,8 @@ async fn main() -> anyhow::Result<()> {
         Some(tui @ Command::Tui { .. }) => commands::projects::run_tui(tui).await,
         Some(Command::Telegram { cmd }) => telegram(&url, cmd).await,
         Some(Command::Slack { cmd }) => slack(cmd).await,
-        Some(Command::Install {
-            force,
-            reset_agents,
-            reset_agents_workspaces,
-            reconcile_skills,
-        }) => {
-            install(
-                force,
-                reset_agents,
-                reset_agents_workspaces,
-                reconcile_skills,
-            )
-            .await
-        }
+        // #13504: the whole variant, so a new flag never grows `main.rs` (SLOC cap).
+        Some(cmd @ Command::Install { .. }) => commands::install::run_cli(cmd).await,
         Some(Command::Reinstall(args)) => commands::reinstall::run(args).await,
         // #8454: the mode dispatch lives in `hook_mode` (500-SLOC cap).
         Some(hook @ Command::Hook { .. }) => {
@@ -543,10 +536,12 @@ async fn main() -> anyhow::Result<()> {
         }
         // #7688: the read-back for what the capture above collected.
         Some(Command::PromptFeedback(args)) => commands::prompt_feedback_cli::run(args).await,
+        Some(Command::Prompt(args)) => std::process::exit(commands::prompt::run(args).await),
         // #6887: the cheap worker `--divert-check` steers the agent to.
         Some(Command::Divert { action }) => commands::divert::run(action).await,
         // #11033: the read side of the compress and opportunity ledgers.
         Some(Command::Savings { action }) => commands::savings_status::run(action),
+        Some(Command::Turns(args)) => commands::turns_cli::run(&args), // #12897
         Some(Command::Memory { action }) => memory(action).await,
         // #10973: a command after `--` selects the run mode (`compress_run`).
         Some(compress @ Command::Compress { .. }) => compress_run::dispatch(compress).await,
@@ -612,13 +607,12 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Overseer { action }) => overseer(&client, &url, action).await,
         // #8436: dispatched before daemon resolution above; kept exhaustive.
         Some(Command::Fleet { action }) => commands::fleet::run(action).await,
-        Some(Command::Architect { action }) => {
-            std::process::exit(commands::architect::run_any(action).await)
-        }
+        Some(Command::Architect { action }) => commands::architect::exit_any(action).await,
         Some(Command::Env { action }) => commands::env_file::run(action),
         Some(Command::Presence { action }) => commands::presence::run(action),
         Some(Command::Secrets { action }) => commands::secrets::run(action).await,
         Some(Command::Content { action }) => commands::content::run(action).await,
+        Some(Command::Archive { action }) => commands::archive::run(action).await,
         Some(Command::Dbatg(args)) => std::process::exit(commands::dbatg::run(args).await),
         Some(Command::Worktrees(args)) => commands::worktrees::run(args).await, // #8994
         Some(Command::Coordinator { message, action }) => {
@@ -628,10 +622,9 @@ async fn main() -> anyhow::Result<()> {
                 Some(action) => commands::sm_serve::run_sm_serve(action).await,
                 None => match message {
                     Some(message) => coordinator(&url, message).await,
-                    None => Err(anyhow::anyhow!(
-                        "provide a message (`tm sm <message>`) or a subcommand \
-                         (`tm sm serve --stdio`)"
-                    )),
+                    // #12739: the text moved to a const to keep this file
+                    // under the SLOC cap; the message is unchanged.
+                    None => Err(anyhow::anyhow!(commands::sm_serve::SM_USAGE)),
                 },
             }
         }
@@ -639,6 +632,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Repair { action }) => commands::repair::dispatch(&client, &url, action).await,
         Some(Command::Auth { action }) => commands::auth::dispatch(action),
         Some(Command::Catalog { action }) => commands::managed::catalog(action).await,
+        Some(Command::Skills { action }) => commands::skill_sources::run(action),
         Some(Command::Issue { cmd, system }) => commands::issue::issue(cmd, system),
         Some(Command::Watch { cmd }) => watch_dispatch::dispatch_watch(&client, &url, cmd).await,
         // #1045: the metaharness boots standalone (no daemon, no HTTP client).
@@ -784,7 +778,7 @@ async fn main() -> anyhow::Result<()> {
         // #11001: `tm il` is daemon-less too, dispatched in the early match.
         // #11821 P6b: `tm paths` too; all three are dispatched early.
         Some(Command::Config(_) | Command::Il { .. } | Command::Paths { .. }) => unreachable!(),
-        Some(Command::WhatsNew) => unreachable!("whats-new dispatched before URL resolution"),
+        Some(Command::WhatsNew | Command::Channels { .. }) => unreachable!("dispatched early"),
         // Unreachable for the same reason as `Config`: the #2997 disclaim-exec
         // shim returned early right after `Config` above, before this match.
         Some(Command::InternalSpawnDisclaimed { .. }) => unreachable!("dispatched early"),

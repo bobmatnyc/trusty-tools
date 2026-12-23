@@ -332,6 +332,8 @@ impl DaemonState {
     /// is a no-op; an unexpected removal error is logged, not propagated.
     pub fn remove_session(&self, id: SessionId) -> Option<Session> {
         self.memory.remove(&id);
+        // #9879: an explicitly removed headless run leaves no mark behind.
+        self.session_claudes.forget_finished_headless(id);
         if let Err(e) = self.pid_registry().unregister(&id.0.to_string()) {
             tracing::warn!(session_id = %id.0, "pid-registry: unregister failed: {e}");
         }
@@ -409,17 +411,31 @@ impl DaemonState {
     /// session should be visibly `Stopped`, not silently "active". The daemon's
     /// housekeeping loop calls this periodically, and `DELETE /sessions/dead`
     /// calls it on demand.
-    /// What: discovers the live tmux session names via `driver.list_sessions()`,
-    /// then delegates to [`reap_against_servers`](Self::reap_against_servers).
-    /// A failed tmux listing reaps nothing (returns a zeroed [`ReapResult`])
-    /// rather than wrongly deleting every session. #10101: when a session
-    /// records a workspace server's socket, the workspace servers are listed
-    /// too, so that session is judged on its own server.
+    /// What: #11090: reads the non-terminal managed names when a session
+    /// records a tmux identity, then [`Self::reap_following_on`] over `driver`.
     /// Test: `reap_dead_sessions`, `reap_marks_stopped_when_pid_dead`,
-    /// `the_legacy_reaper_judges_a_socket_session_on_its_own_server_10101`.
-    pub fn reap_dead_sessions(&self, driver: &TmuxDriver) -> ReapResult {
-        let live: std::collections::HashSet<String> = match driver.list_sessions() {
-            Ok(sessions) => sessions.into_iter().map(|s| s.name).collect(),
+    /// `the_legacy_reaper_judges_a_socket_session_on_its_own_server_10101`,
+    /// `a_renamed_launch_session_is_followed_not_reaped_11090`.
+    pub async fn reap_dead_sessions(&self, driver: &TmuxDriver) -> ReapResult {
+        let managed = self.managed_names_for_follow().await;
+        let real = crate::session_manager::RealTmuxDriver::from_driver(driver.clone());
+        self.reap_following_on(&real, &managed)
+    }
+
+    /// The reap over `tmux`: list the live names, then
+    /// [`reap_against_servers`](Self::reap_against_servers).
+    ///
+    /// What: a failed tmux listing reaps nothing (returns a zeroed
+    /// [`ReapResult`]) rather than wrongly deleting every session. #10101:
+    /// when a session records a workspace server's socket, the workspace
+    /// servers are listed too, so that session is judged on its own server.
+    /// Test: `the_legacy_reaper_judges_a_socket_session_on_its_own_server_10101`.
+    pub(crate) fn reap_dead_sessions_on(
+        &self,
+        tmux: &dyn crate::session_manager::ManagedTmuxDriver,
+    ) -> ReapResult {
+        let live: std::collections::HashSet<String> = match tmux.list_sessions() {
+            Ok(names) => names.into_iter().collect(),
             Err(e) => {
                 tracing::warn!("reap skipped — tmux list-sessions failed: {e}");
                 return ReapResult::default();
@@ -430,8 +446,7 @@ impl DaemonState {
             .iter()
             .any(|e| e.value().tmux_socket.is_some())
             .then(|| {
-                let real = crate::session_manager::RealTmuxDriver::from_driver(driver.clone());
-                crate::session_manager::tmux_route::observe_workspace_servers(&real, live.clone())
+                crate::session_manager::tmux_route::observe_workspace_servers(tmux, live.clone())
             });
         self.reap_against_servers(
             &live,

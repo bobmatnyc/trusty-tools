@@ -1,0 +1,2495 @@
+{
+ "shapes": [
+  [
+   [
+    "plain prose about a bearer token"
+   ],
+   null
+  ],
+  [
+   [
+    "cargo test -p trusty-secrets"
+   ],
+   null
+  ],
+  [
+   [
+    "gh",
+    "p_",
+    "xxxxxxxxxxxx"
+   ],
+   "gh-token"
+  ],
+  [
+   [
+    "gh",
+    "p_",
+    "xxxxxxxxxxx"
+   ],
+   null
+  ],
+  [
+   [
+    "agh",
+    "p_",
+    "xxxxxxxxxxxx"
+   ],
+   null
+  ],
+  [
+   [
+    "\u00e9",
+    "gh",
+    "p_",
+    "xxxxxxxxxxxx"
+   ],
+   null
+  ],
+  [
+   [
+    "-gh",
+    "o_",
+    "xxxxxxxxxxxx"
+   ],
+   "gh-token"
+  ],
+  [
+   [
+    "git",
+    "hub_pat_",
+    "xxxxxxxxxxxx"
+   ],
+   "gh-token"
+  ],
+  [
+   [
+    "gh",
+    "x_",
+    "xxxxxxxxxxxx"
+   ],
+   null
+  ],
+  [
+   [
+    "s",
+    "k-",
+    "xxxxxxxxxxxx"
+   ],
+   "api-key"
+  ],
+  [
+   [
+    "s",
+    "k-",
+    "xxxxxxxxxxx"
+   ],
+   null
+  ],
+  [
+   [
+    "as",
+    "k-",
+    "xxxxxxxxxxxx"
+   ],
+   null
+  ],
+  [
+   [
+    "\u00e9s",
+    "k-",
+    "xxxxxxxxxxxx"
+   ],
+   "api-key"
+  ],
+  [
+   [
+    "_s",
+    "k-",
+    "xxxxxxxxxxxx"
+   ],
+   null
+  ],
+  [
+   [
+    "-s",
+    "k-",
+    "xxxxxxxxxxxx"
+   ],
+   "api-key"
+  ],
+  [
+   [
+    "AK",
+    "IA",
+    "xxxxxxxxxxxx"
+   ],
+   "aws-key"
+  ],
+  [
+   [
+    "xAK",
+    "IA",
+    "xxxxxxxxxxxx"
+   ],
+   null
+  ],
+  [
+   [
+    "AS",
+    "IA",
+    "XXXXXXXXXXXXXXXX"
+   ],
+   "aws-key"
+  ],
+  [
+   [
+    "AS",
+    "IA",
+    "XXXXXXXXXXXXXXXX",
+    "Z"
+   ],
+   null
+  ],
+  [
+   [
+    "AS",
+    "IA",
+    "XXXXXXXXXXXXXXXX",
+    "\u00e9"
+   ],
+   null
+  ],
+  [
+   [
+    "AS",
+    "IA",
+    "XXXXXXXXXXXXXXXX",
+    "-"
+   ],
+   "aws-key"
+  ],
+  [
+   [
+    "AS",
+    "IA",
+    "xxxxxxxxxxxxxxxx"
+   ],
+   null
+  ],
+  [
+   [
+    "AI",
+    "za",
+    "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+   ],
+   "google-key"
+  ],
+  [
+   [
+    "AI",
+    "za",
+    "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+   ],
+   null
+  ],
+  [
+   [
+    "(AI",
+    "za",
+    "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    ")"
+   ],
+   "google-key"
+  ],
+  [
+   [
+    "xo",
+    "xb-",
+    "1"
+   ],
+   "slack-token"
+  ],
+  [
+   [
+    "xo",
+    "xz-",
+    "1"
+   ],
+   null
+  ],
+  [
+   [
+    "xa",
+    "pp-",
+    "a-b"
+   ],
+   "slack-token"
+  ],
+  [
+   [
+    "xo",
+    "xp-"
+   ],
+   null
+  ],
+  [
+   [
+    "\u00e9xo",
+    "xb-1"
+   ],
+   null
+  ],
+  [
+   [
+    "ey",
+    "J",
+    "abc.def.",
+    "g"
+   ],
+   "jwt"
+  ],
+  [
+   [
+    "ey",
+    "J",
+    "abc.def"
+   ],
+   null
+  ],
+  [
+   [
+    "ey",
+    "J.def.g"
+   ],
+   null
+  ],
+  [
+   [
+    "xey",
+    "J",
+    "abc.def.g"
+   ],
+   null
+  ],
+  [
+   [
+    "ey",
+    "Jabc..g"
+   ],
+   null
+  ],
+  [
+   [
+    "https",
+    "://us",
+    "er:p",
+    "w@host"
+   ],
+   "url-credentials"
+  ],
+  [
+   [
+    "https",
+    "://us",
+    "er@host"
+   ],
+   null
+  ],
+  [
+   [
+    "x.y",
+    "://u",
+    ":p@h"
+   ],
+   "url-credentials"
+  ],
+  [
+   [
+    "h",
+    "://u:@h"
+   ],
+   null
+  ],
+  [
+   [
+    "https",
+    "://",
+    "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+    ":p@h"
+   ],
+   null
+  ],
+  [
+   [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "://u:p@h"
+   ],
+   "url-credentials"
+  ],
+  [
+   [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "://u:p@h"
+   ],
+   "url-credentials"
+  ],
+  [
+   [
+    "ftp",
+    "://u/v:p@h"
+   ],
+   null
+  ],
+  [
+   [
+    "-----BEG",
+    "IN RSA PRIV",
+    "ATE KEY-----"
+   ],
+   "pem"
+  ],
+  [
+   [
+    "-----E",
+    "ND CERT-----"
+   ],
+   "pem"
+  ],
+  [
+   [
+    "-----BEG",
+    "IN rsa-----"
+   ],
+   null
+  ],
+  [
+   [
+    "-----BEG",
+    "IN -----"
+   ],
+   null
+  ],
+  [
+   [
+    "-----BEG",
+    "IN ",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "-----"
+   ],
+   null
+  ],
+  [
+   [
+    "-----BEG",
+    "IN ",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "-----"
+   ],
+   "pem"
+  ]
+ ],
+ "find": [
+  [
+   [
+    "no block here"
+   ],
+   [
+    null,
+    null,
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: 2h\nremaining: tests\nopen: zyx-D01 zyx-A0f\nevidence: run 1\nevidence: run 2\nerror: none seen\nfeedback: fine\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "est: 2h",
+     "remaining: tests",
+     "open: zyx-D01 zyx-A0f",
+     "evidence: run 1",
+     "evidence: run 2",
+     "error: none seen",
+     "feedback: fine"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\n\ngoal: zyx-G01\n   \ntask: zyx-T0b@1120\ndone: d\npct: 100\nnext: n\n```"
+   ],
+   [
+    0,
+    [
+     "",
+     "goal: zyx-G01",
+     "",
+     "task: zyx-T0b@1120",
+     "done: d",
+     "pct: 100",
+     "next: n"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "~~~~il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n~~~~"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "````  il\t\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n`````\n"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n~~~\n"
+   ],
+   [
+    0,
+    null,
+    "il block has no closing fence"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate"
+   ],
+   [
+    0,
+    null,
+    "il block has no closing fence"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```",
+    "\n```il\nx\n```"
+   ],
+   [
+    0,
+    null,
+    "more than one il block"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```",
+    "\n```il\nx"
+   ],
+   [
+    0,
+    null,
+    "il block has no closing fence"
+   ]
+  ],
+  [
+   [
+    "``` il x\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    null,
+    null,
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\ngoal: zyx-G02\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "goal: zyx-G02"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\ncolour: red\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "colour: red"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nEst: 2h\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "Est: 2h"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest:2h\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "est:2h"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest:\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "est:"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: a\tb\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "est: a\tb"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: a\u001bb\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "est: a\u001bb"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: a\u0085b\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "est: a",
+     "b"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-T01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-T01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: z-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: z-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyxabcdef-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyxabcdef-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G0o\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G0o",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: Zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: Zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: 9yx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: 9yx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G0g\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G0g",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-Tzz@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-Tzz@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-Gl1\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-Gl1",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nopen: zyx-D0m zyx-A0o\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "open: zyx-D0m zyx-A0o"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@112\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@112",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@\u0661\u0661\u0662\u0660\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@\u0661\u0661\u0662\u0660",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-G0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-G0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120@1\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120@1",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 101\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 101",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 007\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 007",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: \u0665\u0660\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: \u0665\u0660",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40%\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40%",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nopen: zyx-D01 zyx-T02\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "open: zyx-D01 zyx-T02"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nopen: zyx-D01\u3000zyx-A02\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "open: zyx-D01\u3000zyx-A02"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick a store | opts: sqlite*; files\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D pick a store | opts: sqlite*; files"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: A fix it\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: A fix it"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | decided: sqlite @ ruling 1 \nnew: A follow up\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D pick | decided: sqlite @ ruling 1",
+     "new: A follow up"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: a*; b*\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D pick | opts: a*; b*"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: a; ; b\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D pick | opts: a; ; b"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: a; *\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D pick | opts: a; *"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: X pick\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: X pick"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D a|b\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D a|b"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: \n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D pick | opts:"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | other: x\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D pick | other: x"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: a **; b  *\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D pick | opts: a **; b  *"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D  spaced title  | opts: a\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D  spaced title  | opts: a"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: x | decided: y\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "new: D pick | opts: x | decided: y"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nevidence: see gh",
+    "p_xxxxxxxxxxxx\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "evidence: see ghp_xxxxxxxxxxxx"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: see -----BEG",
+    "IN KEY-----\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: see -----BEGIN KEY-----"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nevidence: https://u",
+    ":p@h\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "evidence: https://u:p@h"
+    ],
+    null
+   ]
+  ]
+ ],
+ "blocks": [
+  [
+   [
+    "no block here"
+   ],
+   [
+    "none",
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: 2h\nremaining: tests\nopen: zyx-D01 zyx-A0f\nevidence: run 1\nevidence: run 2\nerror: none seen\nfeedback: fine\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": "2h",
+     "remaining": "tests",
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: 2h\nremaining: tests\nopen: zyx-D01 zyx-A0f\nevidence: run 1\nevidence: run 2\nerror: none seen\nfeedback: fine",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [
+      "zyx-D01",
+      "zyx-A0f"
+     ],
+     "new": [],
+     "evidence": [
+      "run 1",
+      "run 2"
+     ],
+     "error": "none seen",
+     "feedback": "fine"
+    }
+   ]
+  ],
+  [
+   [
+    "```il\n\ngoal: zyx-G01\n   \ntask: zyx-T0b@1120\ndone: d\npct: 100\nnext: n\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "d",
+     "est": null,
+     "remaining": null,
+     "pct": 100,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: d\npct: 100\nnext: n",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "n",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "~~~~il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n~~~~"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "````  il\t\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n`````\n"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n~~~\n"
+   ],
+   [
+    "reject",
+    "il block has no closing fence"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate"
+   ],
+   [
+    "reject",
+    "il block has no closing fence"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```",
+    "\n```il\nx\n```"
+   ],
+   [
+    "reject",
+    "more than one il block"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```",
+    "\n```il\nx"
+   ],
+   [
+    "reject",
+    "il block has no closing fence"
+   ]
+  ],
+  [
+   [
+    "``` il x\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "none",
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\n```"
+   ],
+   [
+    "reject",
+    "missing required key 'next'"
+   ]
+  ],
+  [
+   [
+    "```il\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "missing required key 'goal'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\ngoal: zyx-G02\n```"
+   ],
+   [
+    "reject",
+    "line 6: repeated key 'goal'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\ncolour: red\n```"
+   ],
+   [
+    "reject",
+    "line 6: unknown key 'colour'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nEst: 2h\n```"
+   ],
+   [
+    "reject",
+    "line 6: not 'key: value' (key, colon, one space)"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest:2h\n```"
+   ],
+   [
+    "reject",
+    "line 6: not 'key: value' (key, colon, one space)"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest:\n```"
+   ],
+   [
+    "reject",
+    "line 6: not 'key: value' (key, colon, one space)"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: a\tb\n```"
+   ],
+   [
+    "reject",
+    "line 6: control character (C0, C1 or ESC); remove it"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: a\u001bb\n```"
+   ],
+   [
+    "reject",
+    "line 6: control character (C0, C1 or ESC); remove it"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: a\u0085b\n```"
+   ],
+   [
+    "reject",
+    "line 7: not 'key: value' (key, colon, one space)"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\n```"
+   ],
+   [
+    "reject",
+    "line 5: next is 241 characters (max 240)"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 3: done is 201 characters (max 200)"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-T01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 1: goal: bad id 'zyx-T01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: z-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 1: goal: bad id 'z-G01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyxabcdef-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 1: goal: bad id 'zyxabcdef-G01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G0o\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 1: goal: bad id 'zyx-G0o' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: Zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 1: goal: bad id 'Zyx-G01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: 9yx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 1: goal: bad id '9yx-G01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G0g\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G0g\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G0g",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-Tzz@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-Tzz",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-Tzz@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-Gl1\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 1: goal: bad id 'zyx-Gl1' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nopen: zyx-D0m zyx-A0o\n```"
+   ],
+   [
+    "reject",
+    "line 6: open: bad id 'zyx-A0o' (want <code>-<D|A><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 2: task: want <id>@MMDD, got 'zyx-T0b'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@112\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 2: task: want <id>@MMDD, got 'zyx-T0b@112'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@\u0661\u0661\u0662\u0660\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "\u0661\u0661\u0662\u0660",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@\u0661\u0661\u0662\u0660\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-G0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 2: task: bad id 'zyx-G0b' (want <code>-<T><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120@1\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 2: task: want <id>@MMDD, got 'zyx-T0b@1120@1'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 101\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 4: pct must be an integer 0-100, got '101'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 007\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 7,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 007\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: \u0665\u0660\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 50,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: \u0665\u0660\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40%\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 4: pct must be an integer 0-100, got '40%'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nopen: zyx-D01 zyx-T02\n```"
+   ],
+   [
+    "reject",
+    "line 6: open: bad id 'zyx-T02' (want <code>-<D|A><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nopen: zyx-D01\u3000zyx-A02\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nopen: zyx-D01\u3000zyx-A02",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [
+      "zyx-D01",
+      "zyx-A02"
+     ],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick a store | opts: sqlite*; files\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick a store | opts: sqlite*; files",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [
+      {
+       "type": "D",
+       "title": "pick a store",
+       "opts": [
+        {
+         "l": "sqlite",
+         "rec": true
+        },
+        {
+         "l": "files",
+         "rec": false
+        }
+       ],
+       "decided": null
+      }
+     ],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: A fix it\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: A fix it",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [
+      {
+       "type": "A",
+       "title": "fix it",
+       "opts": [],
+       "decided": null
+      }
+     ],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | decided: sqlite @ ruling 1 \nnew: A follow up\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | decided: sqlite @ ruling 1\nnew: A follow up",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [
+      {
+       "type": "D",
+       "title": "pick",
+       "opts": [],
+       "decided": "sqlite @ ruling 1"
+      },
+      {
+       "type": "A",
+       "title": "follow up",
+       "opts": [],
+       "decided": null
+      }
+     ],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: a*; b*\n```"
+   ],
+   [
+    "reject",
+    "line 6: new: more than one recommended option (*)"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: a; ; b\n```"
+   ],
+   [
+    "reject",
+    "line 6: new: an empty option in opts"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: a; *\n```"
+   ],
+   [
+    "reject",
+    "line 6: new: an empty option in opts"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: X pick\n```"
+   ],
+   [
+    "reject",
+    "line 6: new: want 'D|A <title> | opts: a*; b' or 'D <title> | decided: <option> @ <cite>'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D a|b\n```"
+   ],
+   [
+    "reject",
+    "line 6: new: want 'D|A <title> | opts: a*; b' or 'D <title> | decided: <option> @ <cite>'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: \n```"
+   ],
+   [
+    "reject",
+    "line 6: new: want 'D|A <title> | opts: a*; b' or 'D <title> | decided: <option> @ <cite>'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | other: x\n```"
+   ],
+   [
+    "reject",
+    "line 6: new: want 'D|A <title> | opts: a*; b' or 'D <title> | decided: <option> @ <cite>'"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: a **; b  *\n```"
+   ],
+   [
+    "reject",
+    "line 6: new: more than one recommended option (*)"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D  spaced title  | opts: a\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D  spaced title  | opts: a",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [
+      {
+       "type": "D",
+       "title": "spaced title",
+       "opts": [
+        {
+         "l": "a",
+         "rec": false
+        }
+       ],
+       "decided": null
+      }
+     ],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: x | decided: y\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nnew: D pick | opts: x | decided: y",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [
+      {
+       "type": "D",
+       "title": "pick",
+       "opts": [
+        {
+         "l": "x | decided: y",
+         "rec": false
+        }
+       ],
+       "decided": null
+      }
+     ],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nevidence: see gh",
+    "p_xxxxxxxxxxxx\n```"
+   ],
+   [
+    "reject",
+    "line 6: evidence holds a secret-shaped span (gh-token); remove it, never mask it"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: see -----BEG",
+    "IN KEY-----\n```"
+   ],
+   [
+    "reject",
+    "line 5: next holds a secret-shaped span (pem); remove it, never mask it"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nevidence: https://u",
+    ":p@h\n```"
+   ],
+   [
+    "reject",
+    "line 6: evidence holds a secret-shaped span (url-credentials); remove it, never mask it"
+   ]
+  ]
+ ],
+ "handback": [
+  [
+   [
+    "prose\nTask: T93 | pct: 40"
+   ],
+   [
+    "ok",
+    {
+     "kind": "dash",
+     "id": "T93",
+     "stamp": null,
+     "done": null,
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "Task: T93 | pct: 40"
+    }
+   ]
+  ],
+  [
+   [
+    "prose\n```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```\nTask: T93 | pct: 40"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\nunclosed\nTask: T93 | pct: 40"
+   ],
+   [
+    "reject",
+    "il block has no closing fence"
+   ]
+  ],
+  [
+   [
+    ""
+   ],
+   [
+    "none",
+    null
+   ]
+  ],
+  [
+   [
+    "Task: T93 | pct: 40\nlater"
+   ],
+   [
+    "reject",
+    "tag is not the last line"
+   ]
+  ],
+  [
+   [
+    "prose\n```il\ngoal: zyx-G01\ntask: zyx-T0g@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0g",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0g@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "no block here"
+   ],
+   [
+    "none",
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: 2h\nremaining: tests\nopen: zyx-D01 zyx-A0f\nevidence: run 1\nevidence: run 2\nerror: none seen\nfeedback: fine\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": "2h",
+     "remaining": "tests",
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nest: 2h\nremaining: tests\nopen: zyx-D01 zyx-A0f\nevidence: run 1\nevidence: run 2\nerror: none seen\nfeedback: fine",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [
+      "zyx-D01",
+      "zyx-A0f"
+     ],
+     "new": [],
+     "evidence": [
+      "run 1",
+      "run 2"
+     ],
+     "error": "none seen",
+     "feedback": "fine"
+    }
+   ]
+  ]
+ ]
+}

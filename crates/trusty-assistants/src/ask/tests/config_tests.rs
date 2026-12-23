@@ -6,8 +6,8 @@ use std::path::Path;
 
 use crate::agents::FALLBACK_MODEL;
 use crate::ask::{
-    AskError, AskSettings, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS, DEFAULT_MAX_TURNS,
-    DEFAULT_TIMEOUT_SECS,
+    AskError, AskKind, AskSettings, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS,
+    DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_SECS,
 };
 use crate::assistants::AssistantHomeConfig;
 
@@ -66,4 +66,29 @@ fn zero_limits_are_typed_errors() {
             other => panic!("{body}: {other:?}"),
         }
     }
+}
+
+#[test]
+fn a_brief_uses_brief_model_and_falls_back_to_model() {
+    // #12453: brief_model, then model, then the crate default.
+    let path = Path::new("config.toml");
+    for (table, expected) in [
+        ("[ask]\nmodel = \"m\"\nbrief_model = \"b\"\n", "b"),
+        ("[ask]\nmodel = \"m\"\nbrief_model = \" \"\n", "m"),
+        ("[ask]\nmodel = \"m\"\n", "m"),
+        ("", FALLBACK_MODEL),
+    ] {
+        let limits = settings(table).resolve_for(path, AskKind::Brief).unwrap();
+        assert_eq!(limits.model, expected, "{table:?}");
+    }
+}
+
+#[test]
+fn a_plain_ask_ignores_brief_model() {
+    let table = settings("[ask]\nmodel = \"m\"\nbrief_model = \"b\"\n");
+    let path = Path::new("config.toml");
+    assert_eq!(table.resolve_for(path, AskKind::Ask).unwrap().model, "m");
+    assert_eq!(table.resolve(path).unwrap().model, "m");
+    let only_brief = settings("[ask]\nbrief_model = \"b\"\n");
+    assert_eq!(only_brief.resolve(path).unwrap().model, FALLBACK_MODEL);
 }

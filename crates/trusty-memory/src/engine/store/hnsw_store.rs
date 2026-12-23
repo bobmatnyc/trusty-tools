@@ -55,6 +55,8 @@ pub(crate) use op_watch::OpWatch;
 // #9487 AC4: per-operation budget and sticky breaker.
 pub mod op_budget;
 mod quiet_insert;
+// #12271: whole-palace re-embed in one transaction, and the stamp reads.
+mod rebuild;
 mod replay;
 mod row_write;
 mod stranded;
@@ -305,6 +307,8 @@ pub struct HnswStore {
     keys: KeyCache,
     /// #9487: in-flight `upsert`/`search` calls, readable while one is wedged.
     ops: Arc<op_watch::OpWatch>,
+    /// #12271: the embedder-identity check, block and write precision.
+    identity: crate::engine::store::embedder_identity::IdentityGate,
     /// Test-only rendezvous for `compact_orphans` (#6195, review follow-up).
     ///
     /// Why: the TOCTOU the fix closes needs a real `upsert` to commit in the
@@ -371,45 +375,8 @@ impl HnswStore {
         // #9141: single-layer, so hnsw_rs's OS-seeded layer RNG cannot vary it.
         let index = replay::new_index();
 
-        // Load tombstones first so we never insert a deleted point into the
-        // fresh in-memory graph during hydration.
-        let tombstones: std::collections::HashSet<u64> = {
-            let rtx = db.begin_read()?;
-            let table = rtx.open_table(DELETED_VECTORS)?;
-            let mut set = std::collections::HashSet::new();
-            for entry in table.iter()? {
-                let (k, _) = entry?;
-                set.insert(k.value());
-            }
-            set
-        };
-
-        // Replay every live vector into the in-memory graph and find the
-        // largest vector_id ever assigned so `next_id` resumes correctly.
-        let mut max_seen: u64 = 0;
-        let mut live: Vec<(Vec<f32>, usize)> = Vec::new();
-        {
-            let rtx = db.begin_read()?;
-            let table = rtx.open_table(VECTORS)?;
-            for entry in table.iter()? {
-                let (k, v) = entry?;
-                let id = k.value();
-                if id > max_seen {
-                    max_seen = id;
-                }
-                if tombstones.contains(&id) {
-                    continue;
-                }
-                let vec: Vec<f32> = postcard::from_bytes(v.value())?;
-                if vec.len() != dim {
-                    return Err(HnswStoreError::DimensionMismatch {
-                        expected: dim,
-                        got: vec.len(),
-                    });
-                }
-                live.push((vec, id as usize));
-            }
-        }
+        // #12271: shared with the post-rebuild graph reload; see `rebuild`.
+        let (live, mut max_seen) = rebuild::load_live(&db, dim)?;
         // #9141: parallel insert into the single-layer graph (owner ruling
         // 25). See `replay` for what that does and does not guarantee.
         let started = std::time::Instant::now();
@@ -468,6 +435,7 @@ impl HnswStore {
             breaker: Arc::new(op_budget::OpBreaker::from_env()),
             stranded: RwLock::new(stranded),
             ops: Arc::default(),
+            identity: Default::default(),
             #[cfg(test)]
             compact_race_barrier: RwLock::new(None),
             #[cfg(test)]

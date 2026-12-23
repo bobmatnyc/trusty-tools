@@ -37,6 +37,9 @@ mod maintenance_election_tests;
 // #8733: atomic `dream_stats.json` publication.
 #[cfg(test)]
 mod persisted_stats_tests;
+// #9389: the dream passes never read the write-only `prompts` room.
+#[cfg(all(test, feature = "server"))]
+mod prompts_room_tests;
 // #9391: an unchanged palace's second cycle embeds nothing.
 #[cfg(test)]
 mod settled_corpus_tests;

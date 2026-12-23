@@ -24,9 +24,9 @@ use std::path::{Path, PathBuf};
 
 use super::band::BandConfig;
 use super::pyfmt::{py_float, py_int};
+use super::skip::{architect_sessions, is_skipped};
 use super::steps::usage::UsagePaths;
 use super::watchdog::{FROZEN_MIN_DEFAULT, SILENT_MINUTES_DEFAULT};
-use super::{SKIP_SESSIONS, SUPERVISOR};
 use crate::error::ConfigError;
 use crate::install_paths::{self, InstallPathsError};
 use crate::self_ctx::{default_dir, projects_dir};
@@ -78,7 +78,7 @@ pub struct Config {
     /// context bar and the sessions the completion check reads (df-T7i P1b).
     pub il_schedule: PathBuf,
     /// `SELF_CLEAR_SUPPRESS`, else `<inbox>/wake-suppress`: while this marker
-    /// is fresh, self-clear waits for idle and no wake is typed (ar-T0c).
+    /// is fresh, self-clear waits for idle and no wake is typed.
     pub wake_suppress: PathBuf,
     /// `PM_WAKE_ALERT`, else `<inbox>/pm-wake-alert.json`: the failed-wake
     /// record the Architect's hook reads (D39).
@@ -94,6 +94,9 @@ pub struct Config {
     /// `TRIAGE_RULES`, else `<root>/local/triage-rules.json`: the holds
     /// [`super::RuleTriage`] reads.
     pub triage_rules: PathBuf,
+    /// `TRIAGE_LOG`, else `<inbox>/triage.jsonl`: where the PM intake logs
+    /// each held message (#12301 wire-2).
+    pub triage_log: PathBuf,
     /// `SELF_REFRESH_PCT` (default 50): own context percent at which the
     /// poller starts `self-clear.sh`. `None` when bad: the step reports an
     /// error, as the prototype does.
@@ -103,8 +106,12 @@ pub struct Config {
     pub zone_log: PathBuf,
     /// `<read_inbox>/ctx-cycle-alerts.jsonl`: failures `ctx-cycle.py` queues.
     pub ctx_cycle_alerts: PathBuf,
-    /// `<read_inbox>/selftest-state.json`: `runtime_selftest.py`'s result.
+    /// `<read_inbox>/selftest-state.json`: the runtime self-test's result.
     pub selftest_state: PathBuf,
+    /// `ARCHITECT_SELFTEST_CANARY_ROOT`: the directory the self-test's canary
+    /// may write in. No default: unset or empty, the self-test step does not
+    /// start (#13850, `steps::selftest_step`).
+    pub selftest_canary_root: Option<PathBuf>,
     /// `ARCHITECT_PYTHON`, else `python3`: runs the prototype's scripts.
     pub python: String,
     /// The script-step switches set to `off` (`steps::scripts::OFF_SWITCHES`).
@@ -116,14 +123,17 @@ pub struct Config {
     pub band: BandConfig,
     /// `<root>/local/quiet-sessions.txt`: sessions whose `idle` alerts drop.
     pub quiet_sessions: PathBuf,
-    /// The Architect's session: the one pane the poller wakes. [`SUPERVISOR`]
-    /// here; `tm architect poll` sets `ARCHITECT_SESSION` (#9822).
+    /// The Architect's session: the one pane the poller wakes.
+    /// `ARCHITECT_SESSION`, default [`super::SUPERVISOR`] (#9822, #12433).
     pub supervisor: String,
-    /// The poller's own session, never watched: `tm-architect-poll` here;
-    /// `tm architect poll` sets `ARCHITECT_POLL_SESSION` (#9822).
+    /// The poller's own session, never watched: `ARCHITECT_POLL_SESSION`,
+    /// default `<supervisor>-poll` (#9822, #12433).
     pub poll_session: String,
     /// The usage step's ledger, cache, account file and probe (#9801).
     pub usage: UsagePaths,
+    /// `EFFORT_STATE`, else `<root>/inbox/effort-state.json`: the effort
+    /// governor's state, read (never written) by the effort step (#11826).
+    pub effort_state: PathBuf,
     /// The Architect project directory: a relaunched session starts there.
     pub root: PathBuf,
     /// `<root>/scripts/session-relaunch.sh`: the watchdog's relaunch (#9779).
@@ -177,6 +187,8 @@ impl Config {
                 .map_or(default, PathBuf::from)
         };
         let mut problems = Vec::new();
+        // #12433: ARCHITECT_SESSION / ARCHITECT_POLL_SESSION, the governor's derivation.
+        let (supervisor, poll_session) = architect_sessions(get);
         // #9171 A3b-2 ruling Q4: a bad LOAD_FACTOR turns off host alerts only.
         let load_factor = match get("LOAD_FACTOR") {
             None => Some(LOAD_FACTOR_DEFAULT),
@@ -249,8 +261,14 @@ impl Config {
             ),
             ctx_cycle_alerts: read_inbox.join("ctx-cycle-alerts.jsonl"),
             selftest_state: read_inbox.join("selftest-state.json"),
+            // #13850: required, never defaulted; see `steps::selftest_step`.
+            selftest_canary_root: get(super::steps::selftest_step::CANARY_ROOT_VAR)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
             read_inbox,
             triage_rules: path("TRIAGE_RULES", root.join("local/triage-rules.json")),
+            // #12301: fleet-poll.py's `os.environ.get("TRIAGE_LOG") or TRIAGE`.
+            triage_log: path("TRIAGE_LOG", inbox.join("triage.jsonl")),
             python: get("ARCHITECT_PYTHON")
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| "python3".to_owned()),
@@ -276,9 +294,10 @@ impl Config {
                 ),
             },
             quiet_sessions: root.join("local").join("quiet-sessions.txt"),
-            supervisor: SUPERVISOR.to_owned(),
-            poll_session: format!("{SUPERVISOR}-poll"),
+            supervisor,
+            poll_session,
             usage,
+            effort_state: path("EFFORT_STATE", root.join("inbox/effort-state.json")),
             root: root.to_owned(),
             relaunch_script: root.join("scripts/session-relaunch.sh"),
             silent_minutes: lenient("SILENT_MINUTES", SILENT_MINUTES_DEFAULT),
@@ -301,13 +320,13 @@ impl Config {
     }
 
     /// True for a session the poller never watches and whose events it drops:
-    /// [`SKIP_SESSIONS`], plus this config's supervisor and poller sessions.
+    /// this config's supervisor and poller sessions and `tm-supervisor-collector`
+    /// (#12433: [`super::skip`], the governor's set; no fixed instance names).
     ///
-    /// Test: `a_configured_supervisor_is_skipped_and_the_only_pane_woken`.
+    /// Test: `a_configured_supervisor_is_skipped_and_the_only_pane_woken`,
+    /// `skip_sessions_follow_the_environment`.
     pub fn skips(&self, session: &str) -> bool {
-        SKIP_SESSIONS.contains(&session)
-            || session == self.supervisor
-            || session == self.poll_session
+        is_skipped(session, &self.supervisor, &self.poll_session)
     }
 
     /// `<read_inbox>/events.jsonl`: hook events the poller turns into
@@ -338,6 +357,19 @@ impl Config {
     /// `<inbox>/poll-state.json`: dedup and sensor state across cycles.
     pub fn state(&self) -> PathBuf {
         self.out_dir().join("poll-state.json")
+    }
+
+    /// `<inbox>/script-clocks.json`: the script steps' last starts, shared by
+    /// `--once` processes. Its own file, because the Python poller shares
+    /// `poll-state.json` (#12301).
+    pub fn script_clocks(&self) -> PathBuf {
+        self.out_dir().join("script-clocks.json")
+    }
+
+    /// `<inbox>/script-runs`: each timed script's last exit status and stderr
+    /// (#13847).
+    pub fn script_runs(&self) -> PathBuf {
+        self.out_dir().join("script-runs")
     }
 
     /// The state file a run reads: [`Config::dry_run_state`] in a dry run
@@ -371,16 +403,16 @@ mod tests {
     #[test]
     fn config_reads_env_once_like_the_prototype() -> Result<(), InstallPathsError> {
         let none = |_: &str| None;
-        let c = Config::from_env(Path::new("/arch"), Path::new("/home/u"), &none)?;
+        let c = Config::from_env(Path::new("/arch"), Path::new("/home/user"), &none)?;
         assert_eq!(c.inbox, Path::new("/arch/inbox"));
         assert_eq!(c.state(), Path::new("/arch/inbox/poll-state.json"));
         assert_eq!(
             c.sessions_dir,
-            Path::new("/home/u/.trusty-tools/trusty-mpm/claude-config/sessions")
+            Path::new("/home/user/.trusty-tools/trusty-mpm/claude-config/sessions")
         );
         assert_eq!(
             c.self_ctx_dir,
-            Path::new("/home/u/.trusty-tools/trusty-mpm/claude-config/projects/-arch")
+            Path::new("/home/user/.trusty-tools/trusty-mpm/claude-config/projects/-arch")
         );
         assert_eq!(
             (c.load_factor, c.self_ctx_threshold),

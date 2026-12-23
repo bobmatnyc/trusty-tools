@@ -42,7 +42,8 @@ jobs:
           python-version: "3.13"
       - run: python -m pip install playwright pytest
       - run: python -m playwright install chromium
-      - run: node --test crates/trusty-browser/tests/extension/*.mjs
+      # #13420: one file at a time; real Chromiums side by side can slow each other past the product's time bounds.
+      - run: node --test --test-concurrency=1 crates/trusty-browser/tests/extension/*.mjs
       # #11211: the tabs, screenshot and coordinate-input tests on the fake-Chrome harness.
       - run: node --test crates/trusty-browser/tests/js/*.test.mjs
       - run: python -m pytest -q crates/trusty-browser/tests/extension

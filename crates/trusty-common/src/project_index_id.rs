@@ -63,8 +63,10 @@
 //!
 //! [`RepoIdentity`]: crate::repo_identity::RepoIdentity
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use crate::repo_identity::RepoIdentity;
 use crate::slug::slugify_string;
@@ -368,14 +370,40 @@ pub fn derive_project_index_id(start: &Path) -> String {
 /// the LAST entry. The wiring slice must therefore guarantee uniform
 /// environment inheritance across daemon and CLI — a partial rollout partitions
 /// one tree into two indexes.
+/// The probe is bounded at [`crate::git::PROBE_TIMEOUT`] (#13137); a git that
+/// cannot start or outruns it is killed, reaped, logged, and read as `None`.
 /// Test: `resolve_operator_identity_prefers_repo_local_git_identity`,
-/// `resolve_operator_identity_ignores_ambient_env_override`.
+/// `resolve_operator_identity_ignores_ambient_env_override`,
+/// `operator_identity_is_none_when_git_stalls_13137`.
 pub fn resolve_operator_identity(root: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
+    // #13137: bounded; `ensure` reaches this after the origin probe timed out.
+    resolve_operator_identity_with(root, OsStr::new("git"), crate::git::PROBE_TIMEOUT)
+}
+
+/// [`resolve_operator_identity`] with an injectable git program and bound.
+///
+/// Why: the stall arm needs a git that hangs; pointing `PATH` at one is
+/// process-global (#13137).
+/// What: identical to [`resolve_operator_identity`]; a probe error warns with
+/// the root and the bound and returns `None`.
+/// Test: `operator_identity_is_none_when_git_stalls_13137`.
+fn resolve_operator_identity_with(
+    root: &Path,
+    git_bin: &OsStr,
+    timeout: Duration,
+) -> Option<String> {
+    let mut cmd = Command::new(git_bin);
+    cmd.arg("-C")
         .arg(root)
-        .args(["config", "--get", "user.email"])
-        .output()
+        .args(["config", "--get", "user.email"]);
+    let output = crate::git::output_bounded(cmd, timeout)
+        .inspect_err(|e| {
+            tracing::warn!(
+                root = %root.display(),
+                ?timeout,
+                "operator identity probe failed; deriving without one: {e}"
+            );
+        })
         .ok()?;
     if !output.status.success() {
         return None;

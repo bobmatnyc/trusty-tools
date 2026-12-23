@@ -519,7 +519,8 @@ fn gh_pr_list_command_names_the_repository_before_its_filters() {
 /// here spawns `gh`: the refusal happens before the poll.
 #[test]
 fn an_unresolvable_repository_blocks_instead_of_answering() {
-    use crate::session_manager::worktree_reclaim::{BranchPrState, PrIndex, pr_state_for_branch};
+    use crate::session_manager::worktree_pr_rest::pr_state_for_branch;
+    use crate::session_manager::worktree_reclaim::{BranchPrState, PrIndex};
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo = checkout_with_origin(tmp.path(), "local-remote", "/tmp/fixtures/remote.git");
@@ -748,4 +749,33 @@ fn an_unanswerable_repository_denies_when_no_other_found_a_merge() {
     .expect_err("an unanswerable repository must deny");
     assert!(err.contains("fork/r"), "{err}");
     assert_eq!(first_merged(&repos, |_| Ok(0), |c| *c > 0), Ok(0));
+}
+
+/// 🔴 #12640: a rate-limit refusal ends the merged-PR search at that
+/// repository; the next one is not asked, and the lookup denies.
+///
+/// Fails on `origin/main`: `first_merged` went on to the push remote after a
+/// refusal, so one removal check sent a second refused call.
+#[test]
+fn a_refusal_stops_the_merged_search_at_that_repository_12640() {
+    let repos = vec!["org/r".to_string(), "fork/r".to_string()];
+    let mut asked = Vec::new();
+    let err = first_merged(
+        &repos,
+        |repo| {
+            asked.push(repo.to_string());
+            Err::<u64, _>(
+                "`gh` exited 1: GraphQL: API rate limit already exceeded for user ID 1."
+                    .to_string(),
+            )
+        },
+        |count| *count > 0,
+    )
+    .expect_err("a refused lookup must deny");
+    assert!(err.contains("rate limit"), "{err}");
+    assert_eq!(
+        asked,
+        vec!["org/r".to_string()],
+        "no call after the refusal"
+    );
 }

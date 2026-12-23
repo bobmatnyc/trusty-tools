@@ -15,3 +15,5 @@ and the Prohibitions and Circuit Breakers tables at the end, which define every
 
 This `tm`-provisioned workspace is typically an isolated git clone or worktree,
 not the operator's live checkout.
+
+**Mechanical work runs through code.** Anything repeatable or checkable (sends, stamps, counts, scans, ledger writes, routine checks) is done by a script or tool. The model supplies judgment and wording only. A step done by hand twice becomes code.

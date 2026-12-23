@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- #12440: a streamed page in the shape Next.js sends for a route with a loading.tsx fallback. The body first
+     holds the Suspense fallback; a later chunk carries the content in a hidden segment and a `$RC`-style call
+     that swaps it in on the next animation frame, as React's Suspense reveal does. A tab that draws no frames
+     keeps the fallback. Read by tests/extension/test_streamed_read.mjs. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Streamed read QA</title>
+</head>
+<body>
+<main><h1>Access control</h1><div id="B:0">Loading…</div></main>
+<div hidden id="S:0"><table>
+  <thead><tr><th>Role</th><th>Members</th></tr></thead>
+  <tbody><tr><td>Admin role</td><td>3</td></tr><tr><td>Viewer role</td><td>12</td></tr></tbody>
+</table></div>
+<script>
+  // $RC(boundary, segment): put the segment's nodes in place of the fallback on the next rendering frame.
+  function $RC(boundary, segment) {
+    requestAnimationFrame(() => {
+      const fallback = document.getElementById(boundary), streamed = document.getElementById(segment);
+      fallback.replaceWith(...streamed.childNodes);
+      streamed.remove();
+    });
+  }
+  $RC("B:0", "S:0");
+</script>
+</body>
+</html>

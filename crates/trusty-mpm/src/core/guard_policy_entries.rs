@@ -10,6 +10,7 @@
 //! of `crate::core::architect_core::ARCHITECT_CORE`).
 //! Test: `guard_policy_tests.rs`.
 
+use super::dispatch::*;
 use super::egress::*;
 use super::{GuardPolicy, Role, policy};
 
@@ -18,6 +19,8 @@ const PM_AGENT: &[Role] = &[Role::Pm, Role::Agent];
 const PM_ARCHITECT: &[Role] = &[Role::Pm, Role::Architect];
 const PM: &[Role] = &[Role::Pm];
 const AGENT: &[Role] = &[Role::Agent];
+// #12435: a failed guard refuses only in the Architect's session.
+const ARCHITECT: &[Role] = &[Role::Architect];
 
 // The Architect core hard limits an entry cites (`content/instructions/architect/core.md`).
 const GUARD_STAYS_ON: Option<&str> = Some("the guard stays on");
@@ -25,6 +28,9 @@ const SECRET_LOCATIONS: Option<&str> = Some("secret locations only");
 const EXACT_PANE_TARGETS: Option<&str> = Some("exact pane targets");
 const CHECKPOINT_FIRST: Option<&str> = Some("checkpoint first");
 const SHARED_TARGETS: Option<&str> = Some("shared target directories");
+// #13183: the one declaration of the `[pm_guard.rules]` key GP-007 and GP-056 share;
+// it lifts only the arms the cited false positives (#10567, #12361) hit.
+const SECRETS_KEY: &str = "secrets";
 
 /// A refusal whose audit label has no entry; still a refusal (#10641).
 pub static POLICY_LOOKUP_MISS: GuardPolicy = policy(
@@ -40,9 +46,10 @@ pub static POLICY_LOOKUP_MISS: GuardPolicy = policy(
 pub static UNREADABLE_PAYLOAD: GuardPolicy = policy(
     "GP-001",
     "unreadable-payload",
-    "A PreToolUse payload that is empty, unreadable or not a JSON object is denied.",
-    "#7975",
-    ALL,
+    "A PreToolUse payload that is empty, unreadable, truncated or not a JSON object is denied in the Architect's session and in one with no profile stamp; in a stamped PM or agent session the call runs once the guard has logged the reason on stderr, and is denied when that line cannot be written.",
+    "#7975, #13758",
+    // #13758: a PM or agent session allows and logs an unreadable payload.
+    ARCHITECT,
     true,
     GUARD_STAYS_ON,
 );
@@ -60,9 +67,9 @@ pub static UNCLASSIFIABLE_PAYLOAD: GuardPolicy = policy(
 pub static GUARD_FAILURE: GuardPolicy = policy(
     "GP-003",
     "guard-failure",
-    "A guard run that panics or errors before deciding refuses the call, bar the recovery allowlist.",
-    "#10600, #10641",
-    ALL,
+    "In the Architect's session a guard run that panics or errors before deciding refuses the call, bar the recovery allowlist; a PM or agent call runs.",
+    "#10600, #10641, #12435",
+    ARCHITECT,
     true,
     GUARD_STAYS_ON,
 );
@@ -70,7 +77,7 @@ pub static GUARD_FAILURE: GuardPolicy = policy(
 pub static UNCLASSIFIABLE_COMMAND: GuardPolicy = policy(
     "GP-004",
     "unclassifiable-command",
-    "A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes) is denied.",
+    "A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes), or that takes more work to read than one call may spend, is denied, and so is one whose counted text reading runs at the 8 s deadline and took at least half of that time.",
     "#6660, #9001",
     ALL,
     true,
@@ -90,7 +97,8 @@ pub static DESTRUCTIVE_DELETE: GuardPolicy = policy(
 pub static TRUST_ANCHOR_WRITE: GuardPolicy = policy(
     "GP-006",
     "trust-anchor-write",
-    "No write to a guard trust anchor (launch records, user config); the Architect has a narrow exemption.",
+    // #12309: the Architect exemption is intended; state its exact scope.
+    "No write to a guard trust anchor (launch records, user config, tm's own launchd job plists). `tm hook --pm-guard` refuses the launch records and user config; rule 1 of `tm hook --pm-guard-shadow` refuses all three, including the job plists. The only exemption rule 1 grants is intended (#12309, #12420): the bound Architect's main thread may write `~/Library/LaunchAgents/com.trusty.*.plist`. Its subagents, an Architect with no launch record and a binding check that fails stay refused.",
     "#8878 D4",
     ALL,
     true,
@@ -105,6 +113,10 @@ pub static SECRET_FILE_READ: GuardPolicy = policy(
     ALL,
     true,
     SECRET_LOCATIONS,
+)
+.lifted_by(
+    SECRETS_KEY,
+    "in a script the Bash command runs, only: a secret-file name in its body, a body the guard cannot read or parse, a script path computed at run time. Still on: credential print, nested read and env dump, launchd plist (inline and in a script body), a secret file the command itself names, and the Read-tool check",
 );
 
 pub static KUZU_STORE_READ: GuardPolicy = policy(
@@ -423,9 +435,9 @@ pub static PM_TOOL_POLICY: GuardPolicy = policy(
 pub static GUARD_TIMEOUT: GuardPolicy = policy(
     "GP-049",
     "guard-timeout",
-    "Release builds: a guard run that has not decided by its 8 s deadline refuses the call, bar the recovery allowlist.",
-    "#10600, #10641",
-    ALL,
+    "Release builds, Architect's session: a guard run that has not decided by its 8 s deadline refuses the call, bar the recovery allowlist; a PM or agent call runs.",
+    "#10600, #10641, #12435",
+    ARCHITECT,
     true,
     GUARD_STAYS_ON,
 );
@@ -440,18 +452,6 @@ pub static TMUX_KILL_SERVER: GuardPolicy = policy(
     ALL,
     true,
     CHECKPOINT_FIRST,
-);
-
-/// #11353 (owner ruling Dq7): the Fable cap, applied where a live subagent's
-/// model is decided — the PM's `Agent`/`Task` dispatch.
-pub static FABLE_CAP: GuardPolicy = policy(
-    "GP-051",
-    "fable-cap",
-    "Only PM, engineer (incl. any *-engineer) and research agents run on a Fable model; any other dispatch that would is refused.",
-    "#11353 (owner ruling Dq7)",
-    PM_ARCHITECT,
-    false,
-    GUARD_STAYS_ON,
 );
 
 /// #10574: a replacing write to a registered artifact (`[stale_copy] paths`)
@@ -481,11 +481,37 @@ pub static LOCKED_PATH_WRITE: GuardPolicy = policy(
 pub static LIVE_ROOT_REMOVAL: GuardPolicy = policy(
     "GP-054",
     "live-root-removal",
-    "No git worktree remove (with or without --force) or rm of a directory a live session uses as its root or a live tmux pane stands in; an untaken census refuses too.",
+    "No git worktree remove (with or without --force) or rm of a directory a live session uses as its root or a live tmux pane stands in; an untaken census or an unresolved recursive delete target refuses too.",
     "#12224",
     ALL,
     true,
     GUARD_STAYS_ON,
+);
+
+// #12199: a subagent's `pkill -x make` ended another session's gate.
+pub static PROCESS_NAME_KILL: GuardPolicy = policy(
+    "GP-055",
+    "process-name-kill",
+    "A subagent kills only processes it started: no pkill by name or pattern and no killall <name>; kill by recorded pid or process group, or pkill -f an absolute path under the session's own temp dir.",
+    "#12199",
+    AGENT,
+    true,
+    None,
+);
+
+// #10567 phase 2: a computed command word is not a secret read; its own label.
+pub static COMPUTED_COMMAND: GuardPolicy = policy(
+    "GP-056",
+    "computed-command",
+    "No sh -c, bash -c or eval string whose command word is an expansion; a variable is not resolved, even one the same command line set to a plain literal.",
+    "#10567",
+    ALL,
+    true,
+    SECRET_LOCATIONS,
+)
+.lifted_by(
+    SECRETS_KEY,
+    "the whole check: a computed command word in an sh -c, bash -c or eval string. GP-007's credential-print and launchd-plist checks stay on",
 );
 
 /// Every entry once, in id order.
@@ -545,4 +571,7 @@ pub static POLICIES: &[&GuardPolicy] = &[
     &STALE_INPUT_HASH,
     &LOCKED_PATH_WRITE,
     &LIVE_ROOT_REMOVAL,
+    &PROCESS_NAME_KILL,
+    &COMPUTED_COMMAND,
+    &TASK_REF,
 ];

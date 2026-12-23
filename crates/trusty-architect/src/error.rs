@@ -1,6 +1,6 @@
 //! Error types for tmux access and the guarded send path.
 
-use crate::input::InputState;
+use crate::input::{InputState, Recheck};
 
 /// A tmux call that could not run, or ran and failed.
 #[derive(Debug, thiserror::Error)]
@@ -66,6 +66,16 @@ pub enum SendError {
         pane: String,
         /// The input-box state that blocked the send.
         state: InputState,
+    },
+    /// #12301: the caller's reading accepted input, but the re-read just
+    /// before the first key did not (`rc_send_cmd`'s return 2); nothing was
+    /// sent.
+    #[error("skipped the send to {pane}: {reason}")]
+    Changed {
+        /// The pane the keys were meant for.
+        pane: String,
+        /// What the re-read found.
+        reason: Recheck,
     },
     /// The box accepted input, but the tmux call failed.
     #[error(transparent)]
@@ -183,6 +193,66 @@ pub enum StateError {
         #[source]
         source: serde_json::Error,
     },
+}
+
+/// Why a Remote Control or Architect-name book in `poll-state.json` could
+/// not be read (#12294). Each message starts with the exception the
+/// prototype raises in the same case.
+///
+/// Why: a stored time or count read as 0 would bypass the debounce and the
+/// backoff and type into a pane; the step fails instead and writes nothing.
+/// What: `book` is the dotted path of the map read (`state`, `rc`,
+/// `rc.<session>`, `architect_name`), `key` the entry in it.
+/// Test: `corrupt_rc_state_is_an_error_and_writes_nothing`,
+/// `corrupt_architect_name_state_is_an_error_and_types_nothing`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RcStateError {
+    /// A stored value of the wrong JSON type.
+    #[error("TypeError: poll-state {book}[{key:?}] is {value}, not {want}")]
+    WrongType {
+        /// The map read.
+        book: String,
+        /// The entry read.
+        key: String,
+        /// The JSON found.
+        value: String,
+        /// What was wanted (`an object`, `a number`, `an integer`).
+        want: &'static str,
+    },
+    /// A required entry absent from a book that exists.
+    #[error("KeyError: poll-state {book} has no {key:?}")]
+    Missing {
+        /// The map read.
+        book: String,
+        /// The entry wanted.
+        key: String,
+    },
+}
+
+/// Why the PM intake could not append its held messages to `triage.jsonl`
+/// (#12301 wire-2).
+///
+/// The cycle keeps the intake's offset and dedup book as they were, so the
+/// next cycle reads the same messages again, and raises one `pm_intake`
+/// alert in the failing set.
+///
+/// Test: `unwritable_triage_log_fails_open_and_keeps_the_offset`.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum TriageWriteError {
+    /// The file could not be opened, read or written.
+    #[error("triage log {}: {source}", path.display())]
+    Io {
+        /// `triage.jsonl`.
+        path: std::path::PathBuf,
+        /// The underlying error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// A record could not be encoded.
+    #[error("triage record: {0}")]
+    Encode(#[from] serde_json::Error),
 }
 
 /// Why one poll cycle stopped before its alerts were written (#9171 A3b-2).

@@ -251,6 +251,77 @@ impl StableMember {
     fn matches_name(&self, name: &str) -> bool {
         name == self.crate_name || name == self.binary || self.binaries().iter().any(|b| b == name)
     }
+
+    /// Whether `tctl` installs this member only when it is named (#13770).
+    ///
+    /// Why: a bare `tctl install` put trusty-review on every host, and a bare
+    /// `tctl upgrade` re-added it. This is a method over [`OPT_IN_MEMBERS`],
+    /// not a new pub field: the struct is not `#[non_exhaustive]`, so a field
+    /// would be a semver break.
+    /// What: `true` iff [`OPT_IN_MEMBERS`] lists `crate_name`. Bare-scope sites
+    /// read it through [`default_scope`]; a named request ignores it.
+    /// Test: `tests::review_is_the_only_opt_in_member_13770`.
+    pub fn is_opt_in(&self) -> bool {
+        OPT_IN_MEMBERS.contains(&self.crate_name.as_str())
+    }
+}
+
+/// The members `tctl` installs only on request — see
+/// [`StableMember::is_opt_in`] (#13770).
+// #13842: crate-visible so a test pins `tctl uninstall`'s allow-list inside it.
+pub(crate) const OPT_IN_MEMBERS: &[&str] = &["trusty-review"];
+
+/// Whether `m`'s binary is on this host: on `PATH` or in the install directory.
+///
+/// Why (#13770): the one presence test every bare-scope site shares. It looks
+/// for the file instead of running `--version`, and it does not require the
+/// exec bit, so a present but broken binary (one that fails to run, or lost
+/// its mode in an interrupted write) counts as present and a bare `tctl
+/// upgrade` still repairs it. Launch sites keep
+/// [`super::probe::resolve_binary_path`], which does require the exec bit.
+/// What: `true` when `m.binary` resolves on `PATH`, or when any file, or a
+/// symlink, sits at `<default_install_dir>/<binary>`, executable or not.
+/// Test: `bare_runs_still_reach_a_non_executable_review_13770`,
+/// `bare_upgrade_and_updates_skip_an_absent_review_and_reach_a_broken_one_13770`
+/// (both in `review_opt_in_13770.rs`).
+pub(crate) fn is_on_host(m: &StableMember) -> bool {
+    which::which(&m.binary).is_ok()
+        || crate::download::default_install_dir().is_some_and(|dir| present_in(&dir, &m.binary))
+}
+
+/// [`is_on_host`]'s install-directory half: any entry at `<dir>/<binary>`,
+/// including a directory or a dangling symlink.
+///
+/// Why (#13842): `tctl uninstall`'s final check reads the same rule over an
+/// injected install directory.
+/// Test: `uninstall_tests::final_check_names_a_dangling_symlink_or_a_directory_13842`.
+pub(crate) fn present_in(dir: &std::path::Path, binary: &str) -> bool {
+    std::fs::symlink_metadata(dir.join(binary)).is_ok()
+}
+
+/// The members a bare (unnamed) run covers on this host (#13770).
+///
+/// Why: an opt-in member belongs to a host's stack only once it is there.
+/// What: [`default_scope_with`] over [`is_on_host`].
+/// Test: through `default_scope_with`.
+pub(crate) fn default_scope(members: Vec<StableMember>) -> Vec<StableMember> {
+    default_scope_with(members, is_on_host)
+}
+
+/// [`default_scope`] with the presence test injected.
+///
+/// Why (#13770): tests must pin both host states without touching `PATH`.
+/// What: `members` without each opt-in member `present` rejects; order kept.
+/// Every other member passes whatever `present` says.
+/// Test: `tests::default_scope_drops_only_an_absent_opt_in_member_13770`.
+pub(crate) fn default_scope_with(
+    members: Vec<StableMember>,
+    present: impl Fn(&StableMember) -> bool,
+) -> Vec<StableMember> {
+    members
+        .into_iter()
+        .filter(|m| !m.is_opt_in() || present(m))
+        .collect()
 }
 
 /// Fold a per-row verdict over the REQUIRED subset, falling back to every row
@@ -392,6 +463,22 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
     }
 }
 
+/// The release of the stable set as a whole, reported by `tctl version`.
+///
+/// Why: `tctl version` printed a Phase-0 placeholder, `0.0.0-scaffold`, on a
+/// build bound for the 2.0.0 stack release (#12477). The set [`stable_set`]
+/// lists ships as one release, so its version belongs beside the list.
+///
+/// What: The stack release this build of the set belongs to. It is a release
+/// decision: bump it here, in the same change that cuts a new stack release.
+/// trusty-mpm 2.0.0 is that release (docs/reference/semver-gate.md).
+///
+/// Test: `tests::stack_version_is_strict_semver_release`;
+/// `version_human_line_names_tool_and_stack_version`,
+/// `version_json_is_the_capability_discovery_object` (tests/version_output.rs).
+// #12477: one named source; no manifest exists yet to carry the value.
+pub const STACK_VERSION: &str = "2.0.0";
+
 /// The ordered, agreed STABLE trusty tool set (#1316).
 ///
 /// Why: This is the single source of truth for what `tctl install` brings up and
@@ -404,7 +491,8 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// trusty-memory, trusty-analyze, trusty-review, tga (binary `tga`,
 /// non-daemon), trusty-events (the event bus daemon, #10042),
 /// trusty-console (daemon), trusty-architect (non-daemon, #12265),
-/// trusty-summarizer (CLI, non-daemon, #12262), trusty-mpm (the orchestrator,
+/// trusty-summarizer (CLI, non-daemon, #12262), trusty-browser (browser
+/// broker + MCP server, non-daemon, #13675), trusty-mpm (the orchestrator,
 /// process-managed via its own `start`/`stop` verbs), and trusty-installer
 /// itself, LAST. Library crates resolve as cargo dependencies and are not
 /// listed.
@@ -427,7 +515,8 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// = trusty-mpm + its runtime deps trusty-search + trusty-memory +
 /// trusty-review — a from-scratch install on a Tier-1 platform must always be
 /// able to bring these up. OPTIONAL = trusty-analyze, trusty-events,
-/// trusty-architect, trusty-console, trusty-summarizer, tga, trusty-installer
+/// trusty-architect, trusty-console, trusty-summarizer, trusty-browser, tga,
+/// trusty-installer
 /// — members that may lack a prebuilt for a given platform on a host with no
 /// Rust toolchain to fall back to; their absence must not fail the run or
 /// print a scary FAILED/exit-2 verdict. trusty-installer is
@@ -448,6 +537,10 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// stays in this list so `status`, `doctor` and the lifecycle verbs still see a
 /// locally built bus, but `tctl` never installs or upgrades it.
 ///
+/// #13770 — trusty-review is ON REQUEST ([`StableMember::is_opt_in`]): a bare
+/// run covers it only when its binary is on the host ([`default_scope`]).
+/// Named, it stays REQUIRED, so a failed `tctl install trusty-review` fails.
+///
 /// NOTE for future editors: a separate lane may add `trusty-agents` to this
 /// set as REQUIRED — insert it with `required: true` in topological position;
 /// no other code needs to change (`install`/`verify_tail`'s all_ok/verified
@@ -456,13 +549,16 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// Test: `tests::stable_set_is_pinned`, `tests::tga_crate_and_binary_names`,
 /// `tests::daemon_flags_match_spec`, `tests::mpm_uses_own_verb`,
 /// `tests::required_vs_optional_classification`,
+/// `tests::the_architect_is_a_default_member_12443`,
 /// `tests::internal_flag_is_only_trusty_events`,
-/// `tests::summarizer_is_an_optional_cli_member_before_mpm`.
+/// `tests::summarizer_is_an_optional_cli_member_before_mpm`,
+/// `tests::browser_is_an_installable_cli_member_13675`.
 pub fn stable_set() -> Vec<StableMember> {
     vec![
         StableMember::new("trusty-search", "trusty-search", true, true),
         StableMember::new("trusty-memory", "trusty-memory", true, true),
         StableMember::new("trusty-analyze", "trusty-analyze", true, false),
+        // #13770: on request (`is_opt_in`); REQUIRED when named.
         StableMember::new("trusty-review", "trusty-review", true, true),
         StableMember::new("tga", "tga", false, false),
         // #10042: the event bus — a launchd daemon, OPTIONAL, no hard edge.
@@ -471,16 +567,26 @@ pub fn stable_set() -> Vec<StableMember> {
         StableMember::new("trusty-events", "trusty-events", true, false).mark_internal(),
         StableMember::new("trusty-console", "trusty-console", true, false),
         // #12265: the Architect's scheduler and tools, placed before `tm`, which
-        // runs them. Non-daemon (its launchd agent is the Architect's own) and
-        // OPTIONAL (an Architect is opt-in). `trusty-architect-sched` answers
+        // runs them. Non-daemon (its launchd agent is the Architect's own).
+        // #12443: a default member, set up by `tm fleet init` after the
+        // install; OPTIONAL so a host with no prebuilt skips it.
+        // `trusty-architect-sched` answers
         // `--version`, so it is the health-gate binary.
         // Its sched CLI rejects `config`, so no contract verb is forwarded.
         StableMember::new("trusty-architect", "trusty-architect-sched", false, false)
             .without_contract_verbs(),
-        // #12262: 2.0.0 ships the summarizer the agents call. A CLI, not a
+        // #12262: the trusty-mpm 2.0.0 release ships the summarizer the agents
+        // call (crate 0.2.0, tag `trusty-summarizer-v0.2.0`). A CLI, not a
         // daemon; OPTIONAL like tga; before trusty-mpm, whose agents use it.
         // #12262: its CLI has no `config` verb, so no contract verb is forwarded.
         StableMember::new("trusty-summarizer", "trusty-summarizer", false, false)
+            .without_contract_verbs(),
+        // #13675: the browser broker + MCP server tm auto-setup installs. Not a
+        // daemon: its broker is Unix-socket only (an HTTP probe reads `down`)
+        // and `trusty-browser install-service` owns `com.trusty.browser`, so
+        // `tctl start|stop|restart` must never touch it. OPTIONAL; no `config`
+        // verb, so no contract verb is forwarded.
+        StableMember::new("trusty-browser", "trusty-browser", false, false)
             .without_contract_verbs(),
         StableMember::new("trusty-mpm", "trusty-mpm", true, true),
         // #5805: the control plane installs itself. Last, non-daemon, OPTIONAL
@@ -624,8 +730,30 @@ pub fn split_internal(members: Vec<StableMember>) -> (Vec<StableMember>, Vec<Str
 /// `tests::select_transitive_preserves_order_with_explicit_deps`,
 /// `tests::soft_internal_member_is_dropped_from_the_selection`,
 /// `tests::explicit_internal_member_is_reported_unavailable`.
+///
+/// #13770: an empty `names` starts from [`default_scope`], so an absent
+/// opt-in member is not selected; a named request starts from the whole set.
 pub fn select_members_transitive(names: &[String]) -> TransitiveSelection {
-    select_members_transitive_in(stable_set(), names)
+    select_members_transitive_on(names, is_on_host)
+}
+
+/// [`select_members_transitive`] with the presence test injected (#13770).
+///
+/// Why: the bare set depends on the host, so tests pass the answer.
+/// What: a bare request resolves over [`default_scope_with`] of
+/// [`stable_set`]; a named one over the whole set, so
+/// `tctl install trusty-review` still resolves with its dependencies.
+/// Test: `tests::bare_selection_skips_an_absent_opt_in_member_13770`.
+pub(crate) fn select_members_transitive_on(
+    names: &[String],
+    present: impl Fn(&StableMember) -> bool,
+) -> TransitiveSelection {
+    let all = if names.is_empty() {
+        default_scope_with(stable_set(), present)
+    } else {
+        stable_set()
+    };
+    select_members_transitive_in(all, names)
 }
 
 /// [`select_members_transitive`] over a caller-supplied member list.
@@ -733,6 +861,20 @@ pub(crate) fn stable_set_with_published_bus() -> Vec<StableMember> {
 mod tests {
     use super::*;
 
+    /// Why: #12477 — `STACK_VERSION` is hand-bumped at a stack release, so a
+    /// typo or a placeholder must fail here, not reach `tctl version`.
+    /// What: parses it as strict semver with no pre-release and rejects the
+    /// old `0.0.0-scaffold` placeholder.
+    /// Test: This is the test.
+    #[test]
+    fn stack_version_is_strict_semver_release() {
+        assert_ne!(STACK_VERSION, "0.0.0-scaffold");
+        let v = semver::Version::parse(STACK_VERSION)
+            .unwrap_or_else(|e| panic!("STACK_VERSION {STACK_VERSION:?} is not semver: {e}"));
+        assert!(v.pre.is_empty(), "STACK_VERSION has a pre-release: {v}");
+        assert!(v.build.is_empty(), "STACK_VERSION has build metadata: {v}");
+    }
+
     /// Why: The set + its order is the load-bearing contract for install; pin it.
     /// What: Asserts the exact ordered crate-name sequence.
     /// Test: This is the test.
@@ -754,13 +896,15 @@ mod tests {
                 "trusty-architect",
                 // #12262: the summarizer CLI, before the agents that call it.
                 "trusty-summarizer",
+                // #13675: the browser broker + MCP server, before `tm`.
+                "trusty-browser",
                 "trusty-mpm",
                 "trusty-installer",
             ]
         );
     }
 
-    /// Why (#12262): a fresh 2.0.0 install placed no `trusty-summarizer`,
+    /// Why (#12262): a fresh trusty-mpm 2.0.0 install placed no `trusty-summarizer`,
     /// though the shipped agent instructions call it. A bare `tctl install`
     /// installs exactly [`stable_set`] minus internal members, so the
     /// summarizer must be a published, non-internal row.
@@ -795,6 +939,61 @@ mod tests {
                 .iter()
                 .any(|m| m.crate_name == "trusty-summarizer"),
             "a bare `tctl install` must place the summarizer: {bare:?}"
+        );
+    }
+
+    /// Why (#13675, #12503): tm auto-setup installs trusty-browser, but with
+    /// no stable-set row `tctl install trusty-browser` failed with `unknown
+    /// member(s)` and `status`/`updates`/`upgrade` never showed it.
+    /// What: both of its binary names resolve through the install selection
+    /// path with no unknowns; the row is a non-daemon with no lifecycle
+    /// strategy (its launchd broker belongs to `trusty-browser
+    /// install-service`), OPTIONAL, not soft, not internal, forwards no
+    /// contract verb, sorts before trusty-mpm, and a bare `tctl install`
+    /// selects it.
+    /// Test: This is the test.
+    #[test]
+    fn browser_is_an_installable_cli_member_13675() {
+        for name in ["trusty-browser", "trusty-browser-mcp"] {
+            let sel = select_members_transitive(&[name.to_owned()]);
+            assert!(sel.unknown.is_empty(), "`tctl install {name}`: {sel:?}");
+            let names: Vec<&str> = sel.members.iter().map(|m| m.crate_name.as_str()).collect();
+            assert_eq!(names, ["trusty-browser"], "`tctl install {name}`");
+        }
+        let set = stable_set();
+        let pos = |c: &str| {
+            set.iter()
+                .position(|m| m.crate_name == c)
+                .unwrap_or_else(|| panic!("{c} must be a stable-set member"))
+        };
+        let browser = &set[pos("trusty-browser")];
+        assert_eq!(browser.binary, "trusty-browser");
+        assert!(
+            !browser.daemon,
+            "the broker is Unix-socket only, never HTTP-probed"
+        );
+        assert_eq!(
+            browser.manage,
+            ManageStrategy::None,
+            "never touch com.trusty.browser"
+        );
+        assert!(
+            !browser.required,
+            "OPTIONAL: its absence must not fail the run"
+        );
+        let StableMember { soft, internal, .. } = browser;
+        assert!(!soft && !internal, "{browser:?}");
+        assert!(
+            !browser.forwards_contract_verbs(),
+            "it has no `config` verb"
+        );
+        assert!(pos("trusty-browser") < pos("trusty-mpm"));
+        assert!(
+            select_members_transitive(&[])
+                .members
+                .iter()
+                .any(|m| m.crate_name == "trusty-browser"),
+            "a bare `tctl install` must place trusty-browser"
         );
     }
 
@@ -883,7 +1082,8 @@ mod tests {
     /// internal member is refused and skipped here): `internal_skipped` is a
     /// subset of the internal members, and `members` plus `internal_skipped`
     /// equals the hard closure plus the soft additions. The empty subset is
-    /// the full set.
+    /// the full set. #13770: every binary reads as present, so only the
+    /// internal flag can drop a member.
     /// Test: This is the test.
     #[test]
     fn only_the_internal_flag_removes_a_member_from_any_selection() {
@@ -902,7 +1102,7 @@ mod tests {
             if names.iter().any(|x| internal.contains(x)) {
                 continue;
             }
-            let sel = select_members_transitive(&names);
+            let sel = select_members_transitive_on(&names, |_| true);
             assert!(
                 sel.internal_skipped.iter().all(|s| internal.contains(s)),
                 "{names:?}: {sel:?}"
@@ -1033,10 +1233,11 @@ mod tests {
         }
     }
 
-    /// Why (#12265, #12262): `trusty-architect-sched` and `trusty-summarizer`
-    /// reject `config`; forwarding it made bare `tctl config` exit 2.
-    /// What: asserts those two, and only those two, forward no contract verb
-    /// besides the control plane.
+    /// Why (#12265, #12262, #13675): `trusty-architect-sched`,
+    /// `trusty-summarizer` and `trusty-browser` reject `config`; forwarding it
+    /// made bare `tctl config` exit 2.
+    /// What: asserts those three, and only those three, forward no contract
+    /// verb besides the control plane.
     /// Test: This is the test.
     #[test]
     fn the_architect_forwards_no_contract_verb() {
@@ -1046,11 +1247,13 @@ mod tests {
             .map(|m| m.crate_name)
             .collect();
         // #12262: the summarizer CLI has no `config` verb either.
+        // #13675: nor does trusty-browser (crates/trusty-browser/src/cli.rs).
         assert_eq!(
             non_forwarding,
             vec![
                 "trusty-architect".to_owned(),
-                "trusty-summarizer".to_owned()
+                "trusty-summarizer".to_owned(),
+                "trusty-browser".to_owned()
             ]
         );
     }
@@ -1530,8 +1733,11 @@ mod tests {
             "trusty-console",
             // #12262: a host with no prebuilt for it still installs the stack.
             "trusty-summarizer",
+            // #13675: an optional browser tool; its absence fails nothing.
+            "trusty-browser",
             "tga",
-            // #12265: an Architect is opt-in (one per user, `tm fleet init`).
+            // #12443: a default member, OPTIONAL so a host with no prebuilt
+            // for it skips it and still installs the stack.
             "trusty-architect",
             // #5805: a bulk install runs FROM a working installer, so failing
             // to refresh that copy leaves the stack usable. Naming it
@@ -1541,6 +1747,28 @@ mod tests {
         ] {
             assert!(!required(c), "{c} must be OPTIONAL");
         }
+    }
+
+    /// Why (#12443): the installer sets the Architect up by default, so a bare
+    /// `tctl install` must place trusty-architect, and the picker must offer it.
+    /// What: the full-set selection holds it, not internal and not required.
+    /// Test: This is the test.
+    #[test]
+    fn the_architect_is_a_default_member_12443() {
+        let full = select_members_transitive(&[]);
+        let architect = full
+            .members
+            .iter()
+            .find(|m| m.crate_name == "trusty-architect")
+            .expect("a bare `tctl install` selects trusty-architect");
+        let StableMember {
+            internal, required, ..
+        } = architect;
+        assert!(!internal, "an internal member is never fetched");
+        assert!(!required, "no prebuilt must skip, not fail");
+        assert!(crate::commands::picker::pickable_members()
+            .iter()
+            .any(|m| m.crate_name == "trusty-architect"));
     }
 
     /// Why: Upgrade restarts only daemons; the daemon flags drive that.
@@ -1687,18 +1915,89 @@ mod tests {
 
     /// Why: An empty selection means "the whole platform" — same contract as
     /// `select_members`, minus the members `tctl` cannot install (#10130).
-    /// What: Asserts `select_members_transitive(&[])` returns every
-    /// non-internal member, skips trusty-events, and has no unknowns or added.
+    /// What: Asserts a bare selection, with every binary present, returns
+    /// every non-internal member, skips trusty-events, and has no unknowns or
+    /// added. #13770: with trusty-review absent, it is every non-internal
+    /// member but trusty-review.
     /// Test: This is the test.
     #[test]
     fn select_transitive_empty_returns_all() {
-        let sel = select_members_transitive(&[]);
+        let sel = select_members_transitive_on(&[], |_| true);
         let expected: Vec<StableMember> =
             stable_set().into_iter().filter(|m| !m.internal).collect();
         assert_eq!(sel.members, expected);
         assert_eq!(sel.internal_skipped, vec!["trusty-events".to_owned()]);
         assert!(sel.unknown.is_empty());
         assert!(sel.added.is_empty());
+        let without_review: Vec<StableMember> = expected
+            .into_iter()
+            .filter(|m| m.crate_name != "trusty-review")
+            .collect();
+        let absent = select_members_transitive_on(&[], |m| m.crate_name != "trusty-review");
+        assert_eq!(absent.members, without_review);
+    }
+
+    /// Why (#13770): bare `tctl install` put trusty-review on every host.
+    /// What: trusty-review is on request, and nothing else is.
+    /// Test: This is the test.
+    #[test]
+    fn review_is_the_only_opt_in_member_13770() {
+        let opt_in: Vec<String> = stable_set()
+            .into_iter()
+            .filter(StableMember::is_opt_in)
+            .map(|m| m.crate_name)
+            .collect();
+        assert_eq!(opt_in, vec!["trusty-review".to_owned()]);
+    }
+
+    /// Why (#13770): only an absent opt-in member may leave the bare scope; a
+    /// missing required member must still show as a gap.
+    /// What: with nothing present, the bare scope is the set minus each
+    /// opt-in member, in order; with everything present it is the whole set.
+    /// Test: This is the test.
+    #[test]
+    fn default_scope_drops_only_an_absent_opt_in_member_13770() {
+        let names =
+            |v: Vec<StableMember>| -> Vec<String> { v.into_iter().map(|m| m.crate_name).collect() };
+        let all = names(stable_set());
+        let expected: Vec<String> = all
+            .iter()
+            .filter(|c| c.as_str() != "trusty-review")
+            .cloned()
+            .collect();
+        assert_eq!(names(default_scope_with(stable_set(), |_| false)), expected);
+        assert_eq!(names(default_scope_with(stable_set(), |_| true)), all);
+    }
+
+    /// Why (#13770): bare `tctl install` must skip an absent trusty-review,
+    /// and `tctl install trusty-review` must still install it, with
+    /// trusty-search and trusty-analyze, as a REQUIRED member whose failure
+    /// fails the run.
+    /// What: the bare selection without review's binary holds no review; the
+    /// named one is search, analyze, review, review REQUIRED, whatever the
+    /// host holds.
+    /// Test: This is the test.
+    #[test]
+    fn bare_selection_skips_an_absent_opt_in_member_13770() {
+        let bare = select_members_transitive_on(&[], |_| false);
+        assert!(
+            bare.members.iter().all(|m| m.crate_name != "trusty-review"),
+            "{bare:?}"
+        );
+        assert!(bare.internal_skipped.iter().all(|c| c != "trusty-review"));
+        let named = select_members_transitive_on(&["trusty-review".to_owned()], |_| false);
+        let got: Vec<&str> = named
+            .members
+            .iter()
+            .map(|m| m.crate_name.as_str())
+            .collect();
+        assert_eq!(got, ["trusty-search", "trusty-analyze", "trusty-review"]);
+        let review = named
+            .members
+            .iter()
+            .find(|m| m.crate_name == "trusty-review")
+            .expect("named review is selected");
+        assert!(review.required && !review.soft, "{review:?}");
     }
 
     /// Why: trusty-audit left this workspace and install-by-name for it was

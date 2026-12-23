@@ -364,6 +364,17 @@ pub(crate) fn no_paths(args: &Map<String, Value>, _: &Scope) -> Result<(), Polic
     }
 }
 
+/// #13161: a tool that takes no argument refuses any key (fail closed).
+pub(crate) fn no_args(args: &Map<String, Value>, _: &Scope) -> Result<(), PolicyError> {
+    match args.keys().next() {
+        Some(extra) => Err(PolicyError::new(
+            "bad_args",
+            format!("{extra} is not allowed"),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// #11694: a screenshot names exactly one integer `pid` and `window_id`, nothing else.
 pub(crate) fn window_only(args: &Map<String, Value>, _: &Scope) -> Result<(), PolicyError> {
     if !args.get("window_id").is_some_and(|w| w.is_u64()) {

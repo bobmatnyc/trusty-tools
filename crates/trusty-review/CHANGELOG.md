@@ -6,6 +6,63 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.43.0] — 2026-12-19
+
+### Fixed
+
+- `review_pr` resolves a parked index whose id differs from the repository name, such as `trusty-tools-4e2cf878` for `bobmatnyc/trusty-tools`, instead of returning a DEGRADED diff-only review. Only parked indexes the daemon files under the repository's identity count; with several, the session's pinned index wins, then the one named after the repository, then the smallest id. A miss now names the repository identity and the registered and parked index ids it compared, and an unreadable parked listing is still a miss (Refs #13736).
+
+### Changed
+
+- trusty-review is off until the user configures a model connector: a non-empty `OPENROUTER_API_KEY`, or the explicit Bedrock opt-in `TRUSTY_REVIEW_PROVIDER=bedrock` (also `--provider bedrock`, a report manifest's `[inference].provider`, or `provider = "bedrock"` in `[models.*]` of a file passed with `--config`). Only the first provider value trusty-review reads decides, in the order `--provider`, manifest, `TRUSTY_REVIEW_PROVIDER`, `[models.reviewer]`, `[models.verifier]`, `[models.summarizer]`: `[models.reviewer] provider = "openrouter"` with no `OPENROUTER_API_KEY` keeps review off even when `[models.verifier]` names `bedrock`. With no connector, `run`, `compare`, `calibrate`, `report` and `webhook-listen` exit 1 before any search, GitHub or model call, and print how to configure one; `serve --stdio` still answers `initialize`, skips the verifier liveness call, and `review_pr`, `review_diff` and `review_health` return the same "not configured" error. A new `trusty-review status` command prints the configured connector, or how to configure one (Refs #13701).
+- Hosts that embed the review tools get the same refusal: with no connector, trusty-analyze's `tr_review_pr`, `tr_review_diff`, `tr_review_health` and `tr_report` fail with the "not configured" text and call no model (Refs #13701).
+- With a connector configured, every role's default provider is that connector's provider. A host with only `OPENROUTER_API_KEY` set now runs every role on OpenRouter instead of Bedrock, which changes cost: the reviewer moves from `us.anthropic.claude-sonnet-5-5` on Bedrock to `anthropic/claude-opus-4.8`, the verifier from `us.amazon.nova-pro-v1:0` to `google/gemini-2.5-flash`, and the summarizer from `us.anthropic.claude-haiku-4-5-20251001-v1:0` to `anthropic/claude-haiku-4.5`. Set `TRUSTY_REVIEW_REVIEWER_MODEL` (or `[models.reviewer] model`) to keep a cheaper reviewer (Refs #13701).
+- Under a connector other than Bedrock, a run in which any role's model id would run on Bedrock (a `us.` or `bedrock/` id) is refused before any search, GitHub or model call, with the same exit 1 as the not-configured refusal and a message naming each such role, its model id, and the two ways to proceed: name a model the connector serves (`TRUSTY_REVIEW_REVIEWER_MODEL`, `TRUSTY_REVIEW_VERIFIER_MODEL`, `TRUSTY_REVIEW_SUMMARIZER_MODEL`, `--reviewer-model`, or `model` under `[models.<role>]`), or set `TRUSTY_REVIEW_PROVIDER=bedrock`. `run`, `compare`, `calibrate`, `report`, `webhook-listen` and `status` exit 1 with it; the `serve --stdio` tools and embedded hosts return it as their error, and refuse a `review_pr` or `review_diff` call whose own `reviewer_model` would run on Bedrock. An explicit `fireworks` provider with `FIREWORKS_API_KEY` set is a connector, but no built-in role model is a Fireworks model, so it runs only once a Fireworks model is named for each role. A role whose own `[models.<role>]` table sets `provider = "bedrock"`, with no `--provider`, manifest or `TRUSTY_REVIEW_PROVIDER` naming another provider, still runs on Bedrock. `compare` checks its model set too: with no `--models` and no `[models] authorized`, its built-in set is Bedrock ids, so an OpenRouter or Fireworks connector refuses it (Refs #13701).
+- UPGRADE NOTE: deployments that reach Bedrock only through ambient AWS credentials (`AWS_*` variables, `~/.aws`, SSO or an instance role) turn off on upgrade until they set `TRUSTY_REVIEW_PROVIDER=bedrock` (Refs #13701).
+- UPGRADE NOTE: a non-Bedrock connector whose roles ran on the Bedrock default model ids through AWS credentials (for example `[models.reviewer] provider = "fireworks"` with `FIREWORKS_API_KEY` and no role model named, which 0.42.5 ran entirely on Bedrock) now refuses until a model the connector serves is named for each role, or `TRUSTY_REVIEW_PROVIDER=bedrock` is set (Refs #13701).
+
+## [0.42.5] — 2026-12-17
+
+### Fixed
+
+- The line-citation gate no longer withholds a finding for fix code it backticks after a clause-opening fix verb ("…; use `toHaveCount(n)`", "Add `lock: SHARED_ADMIN_LOCK`.", also "prefer", "switch to", "wrap in") or for the `new` span of "replace `old` with `new`" when "replace" opens its clause. A fix verb in mid-clause ("the handlers use `x`", "these lines replace `a` with `b`") cues nothing, so a span after it is still checked against the file (Refs #13652).
+- A finding withheld after the verifier because it does not resolve at the head now names the fragment that failed in `missing_fragment` (Refs #13652).
+- The `body` schema description and the repository-skills closing block say that backticks hold only code from the cited file: fix code goes in `suggested_replacement` or plain words, skill rule text and example code are never backticked, and each rule a finding reports is its own finding (Refs #13652).
+
+## [0.42.4] — 2026-12-15
+
+### Breaking
+
+- trusty-review 0.42.4 ships a public-API break under the internal numbering policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-review-0.42.4.txt` ([#8699](https://github.com/bobmatnyc/trusty-tools/issues/8699))
+
+### Added
+
+- `run --skills-repo <OWNER/REPO> --skills-base-sha <SHA>` loads repo review skills for a `--local-diff` file or stdin diff, read at that commit through the GitHub Contents API. A failure is a named skip in `repo_skills` and never fails the review; loading stops after 30 seconds; a repository with no skills config records `"none_configured": true`. Without the flags, output is unchanged (#13456).
+
+### Fixed
+
+- A degraded trusty-search is reported as "Full Disk Access was denied" only
+  for the indexes trusty-search reports skipped on an external volume
+  (`indexes_skipped_external`); other probe skips are reported as skipped
+  because their volume did not answer (refs
+  [#12587](https://github.com/bobmatnyc/trusty-tools/issues/12587)). Against an
+  older trusty-search that sends no external count, no skip names Full Disk
+  Access. `WarmBootSummary` gained the public field `indexes_skipped_external`;
+  struct literals that end in `..Default::default()` keep compiling.
+- A reviewer reply cut at the output-token ceiling now returns a named partial result instead of an empty `no_reviewer_output`: status `degraded`, verdict `UNKNOWN`, `verdict_status` `parse_failed`, and the error `partial: truncated at token ceiling (n/m), 0 findings parsed`. The CLI still exits non-zero (#13226).
+- The reviewer call now honors `[models.reviewer].max_tokens` when it is set; unset, the per-model default (4096, or 8192 for Gemini) stays (#13226).
+- The citation gate no longer withholds a finding whose quoted snippet holds its cited line because its consequence backtick-quotes code absent from the file, or because the body quotes the code in a fenced block whose language tag was read as part of the code (#13306).
+
+### Changed
+
+- Sample names in voice and config comments, tests and changelogs are now neutral.
+
+## [0.42.3] — 2026-12-07
+
+### Fixed
+
+- A Bedrock review on Amazon Ergo (`us.amazon.ergo-1.0` and its other region and ARN forms) no longer sends `temperature`, which Ergo rejects with HTTP 400, so review calls to Ergo no longer fail. Claude, Nova and other models keep their temperature (#12453).
+
 ## [0.42.2] — 2026-11-27
 
 ### Breaking
@@ -114,7 +171,7 @@ Not published: pre-publish gate failed on RUSTSEC-2026-0436/0429; superseded by 
 
 ### Changed
 
-- `trusty-review` no longer compiles in any instructional content. The stock and coverage-gating reviewer prompts, the `report-technical-dd` and `report-technical-dd-cast` report templates, the `strict-security` review template and the `duetto` voice package are read from content `instructions/trusty-review/` (`prompts/`, `templates/`, `templates/review/`, `voices/duetto/voice.toml`) in the installed content bundle. The cwd is never a content source, so the code under review cannot supply its own prompt; a trusty-tools checkout serves content only when `TRUSTY_REVIEW_CONTENT_CHECKOUT` names its root as an absolute path, and a relative or untrusted value is refused (#9015).
+- `trusty-review` no longer compiles in any instructional content. The stock and coverage-gating reviewer prompts, the `report-technical-dd` and `report-technical-dd-cast` report templates, the `strict-security` review template and the `example-co` voice package are read from content `instructions/trusty-review/` (`prompts/`, `templates/`, `templates/review/`, `voices/example-co/voice.toml`) in the installed content bundle. The cwd is never a content source, so the code under review cannot supply its own prompt; a trusty-tools checkout serves content only when `TRUSTY_REVIEW_CONTENT_CHECKOUT` names its root as an absolute path, and a relative or untrusted value is refused (#9015).
 - `run`, `compare` and `calibrate` refuse to start without the prompts, exiting non-zero with the error and its remedy (`tm content update`, or the offline `tm content install --from`) on stderr, whatever `RUST_LOG` says. `mcp` and `webhook-listen` print the same line on stderr and start; each review then ends `Skipped`/UNKNOWN with `error` set and `isError: true` on the MCP envelope, before any PR fetch, dedup claim or model call. A content release that lacks a prompt, or carries an empty one, fails the same way naming the file. Content released before this change does not carry the prompts: run `tm content update` (#9015).
 - A configured voice package or review template that the content ships but cannot supply (absent, empty, or a voice that does not parse) now ends the review the same way, naming the file, instead of reviewing without that layer; an unknown name still degrades with a warning. `report` refuses before walking any repository when the content lacks or empties the template it renders (#9015).
 - Release order: publish the content release `content-v2.3.4` or later before this `trusty-review`. That release ships `instructions/trusty-review/`, including `prompts/principles_addendum.md` (#9015, #9991).

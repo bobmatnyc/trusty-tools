@@ -1,0 +1,34 @@
+{
+  "version": 3,
+  "argv": [
+    "--cycle",
+    "local/cycle.json"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/cache/shadow/work-driver-state.json": "{\"pm-alpha\": {\"sent\": [1795783800], \"episode\": 1795780800, \"sent_ep\": true}, \"pm-gone\": {\"sent\": [1795784300]}, \"pm-old\": {\"sent\": [1795694400]}}\n",
+    "local/cycle.json": "{\n \"panes\": [\n  [\n   \"pm-alpha\",\n   1795780800\n  ],\n  [\n   \"pm-beta\",\n   1795780800\n  ],\n  [\n   \"pm-gamma\",\n   1795780800\n  ],\n  [\n   \"pm-broken\",\n   1795780800\n  ],\n  [\n   \"pm-nobody\",\n   1795780800\n  ],\n  [\n   \"tm-architect-setup\",\n   1795780800\n  ],\n  [\n   \"pm-short\",\n   1795784340\n  ],\n  [\n   \"pm-busy\",\n   null\n  ]\n ],\n \"band\": \"open\",\n \"projection\": 50.0,\n \"multi\": null,\n \"quiet\": [],\n \"il\": {\n  \"pm-alpha\": \"local/ils/alpha.json\",\n  \"pm-beta\": \"local/ils/beta.json\",\n  \"pm-gamma\": \"local/ils/gamma.json\",\n  \"pm-broken\": \"local/ils/broken.json\"\n }\n}\n",
+    "local/ils/alpha.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"T\": \"3a\"\n },\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T0b\",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"aq-T1c\",\n   \"status\": \"done\"\n  }\n ],\n \"session\": {}\n}\n",
+    "local/ils/beta.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"T\": \"3a\"\n },\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T2d\",\n   \"status\": \"running\"\n  }\n ],\n \"session\": {\n  \"waiting_on\": [\n   {\n    \"who\": \"Owner\",\n    \"what\": \"approve aq-T2d\"\n   }\n  ],\n  \"owed\": [\n   {\n    \"ref\": \"R1\",\n    \"check\": \"ci green\"\n   }\n  ]\n }\n}\n",
+    "local/ils/broken.json": "{not json\n",
+    "local/ils/gamma.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"T\": \"3a\"\n },\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T3e\",\n   \"status\": \"open\"\n  }\n ],\n \"session\": {\n  \"waiting_on\": [\n   {\n    \"who\": \"pat\",\n    \"what\": \"answer on aq-T3e\"\n   }\n  ]\n }\n}\n"
+  },
+  "reads": [
+    "local/cache/shadow/work-driver-state.json",
+    "local/cycle.json",
+    "local/ils/beta.json",
+    "local/ils/broken.json",
+    "local/ils/gamma.json"
+  ],
+  "stdout": "",
+  "stderr": "",
+  "exit": 0,
+  "writes": {
+    "local/cache/shadow/work-driver-state.json": "{\"pm-alpha\": {\"sent\": [1795783800], \"episode\": 1795780800, \"sent_ep\": true}, \"pm-gone\": {\"sent\": [1795784300]}, \"pm-old\": {\"sent\": [1795694400]}, \"pm-beta\": {\"sent\": [1795784400.0], \"episode\": 1795780800, \"sent_ep\": true, \"logged\": null, \"cue_stamp\": 1795780800.0}, \"pm-gamma\": {\"sent\": [1795784400.0], \"episode\": 1795780800, \"sent_ep\": true, \"logged\": null, \"cue_stamp\": 1795780800.0}, \"pm-broken\": {\"sent\": [], \"episode\": 1795780800, \"sent_ep\": false, \"logged\": \"no_unblocked_work (IL missing or unreadable)\"}, \"pm-nobody\": {\"sent\": [], \"episode\": 1795780800, \"sent_ep\": false, \"logged\": \"no_unblocked_work (IL missing or unreadable)\"}, \"tm-architect-setup\": {\"sent\": [], \"episode\": 1795780800, \"sent_ep\": false, \"logged\": \"skip_list\"}, \"pm-short\": {\"sent\": [], \"episode\": 1795784340, \"sent_ep\": false, \"logged\": null}, \"pm-busy\": {\"sent\": []}}",
+    "local/cache/shadow/work-driver.jsonl": "{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"pm-beta\", \"outcome\": \"failed\", \"reason\": \"1 unblocked of 1 tasks, 1 owed\", \"result\": \"not sent: no sender before the poller flip (q8)\", \"idle_min\": 60}\n{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"pm-gamma\", \"outcome\": \"failed\", \"reason\": \"1 unblocked of 1 tasks, 0 owed\", \"result\": \"not sent: no sender before the poller flip (q8)\", \"idle_min\": 60}\n{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"pm-broken\", \"outcome\": \"skip\", \"reason\": \"no_unblocked_work (IL missing or unreadable)\", \"dry_run\": false}\n{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"pm-nobody\", \"outcome\": \"skip\", \"reason\": \"no_unblocked_work (IL missing or unreadable)\", \"dry_run\": false}\n{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"tm-architect-setup\", \"outcome\": \"skip\", \"reason\": \"skip_list\", \"dry_run\": false}\n"
+  },
+  "clock": 1795784400
+}

@@ -2,7 +2,11 @@
 
 mod isolation_tests;
 mod manifest_tests;
+// #12832: the markdown write.
+mod markdown_tests;
 mod model_input_tests;
+// #12795: in-place revision of the assistant's own markdown file.
+mod revise_tests;
 mod store_tests;
 
 use super::AttachmentStore;

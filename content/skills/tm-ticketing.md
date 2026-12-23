@@ -3,7 +3,7 @@ name: tm-ticketing
 description: The single authority on issues — whether one should exist, deduplication disposition, title/body style, labels, milestones, lifecycle comments, attribution, and the project-root TICKETING.md that overrides these defaults
 user-invocable: true
 metadata:
-  version: "2.3.1"
+  version: "2.4.0"
 category: pm-workflow
 tags: [tickets, issues, promotion-gate, deduplication, labels, pm-required]
 effort: medium
@@ -225,6 +225,40 @@ On a pull request it is the convention label every `tm pr open` attaches, which
 is what marks a PR as a trusty-mpm session's. A PR therefore carries
 `trusty-mpm` plus whatever component labels its diff earns, and those can be
 disjoint.
+
+## Other Trackers — JIRA and Linear (unverified)
+
+<!-- rule:tm-ticketing/other-tracker-tables-unverified -->
+🟡 **Every row below is UNVERIFIED.** The standard above is implemented and
+exercised on GitHub only. These tables map each concept to the tracker's likely
+equivalent; none was checked against a live JIRA or Linear workspace. Confirm a
+row against the real tracker before relying on it, and record the result here.
+
+### JIRA (unverified)
+
+| Concept | GitHub (as above) | JIRA equivalent | Verified |
+|---|---|---|---|
+| Type | `type:` label | Issue type | no |
+| Component | `area:` label | Component | no |
+| Session | `ws/<session>` label | Label | no |
+| Milestone | Milestone | Fix version | no |
+| Project | Project | JIRA project or board | no |
+| Parent / child | Native sub-issue | Epic link or parent issue | no |
+| Blocked-by | Native blocked-by | "is blocked by" issue link | no |
+| Status | Project Status plus `status:*` label | Workflow status | no |
+
+### Linear (unverified)
+
+| Concept | GitHub (as above) | Linear equivalent | Verified |
+|---|---|---|---|
+| Type | `type:` label | Label | no |
+| Component | `area:` label | Label (in a label group) | no |
+| Session | `ws/<session>` label | Label | no |
+| Milestone | Milestone | Project milestone | no |
+| Project | Project | Project | no |
+| Parent / child | Native sub-issue | Sub-issue | no |
+| Blocked-by | Native blocked-by | "Blocked by" relation | no |
+| Status | Project Status plus `status:*` label | Workflow state | no |
 
 ## Related Skills
 

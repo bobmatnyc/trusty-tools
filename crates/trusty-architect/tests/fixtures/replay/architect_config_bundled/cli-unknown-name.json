@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "argv": [
+    "palace"
+  ],
+  "stdin": "",
+  "env": {
+    "ARCHITECT_CONFIG": "{ROOT}/cfg/ok.json"
+  },
+  "files": {
+    "cfg/bad.json": "{\"poll_interval_s\": 0}\n",
+    "cfg/ok.json": "{\"poll_interval_s\": 30, \"owner_name\": \"Sample Owner\"}\n"
+  },
+  "reads": [],
+  "stdout": "",
+  "stderr": "usage: architect_config.py poll-interval|owner-name\n",
+  "exit": 2,
+  "writes": {}
+}

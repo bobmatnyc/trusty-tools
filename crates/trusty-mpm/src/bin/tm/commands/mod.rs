@@ -29,6 +29,8 @@ pub(crate) mod architect_restore;
 pub(crate) mod architect_dashboard;
 // #9167: the poller's wakes as trusty-events `message` events.
 pub(crate) mod architect_messages;
+// #9171: `tm architect sched`, the installed scheduler run through `require()`.
+pub(crate) mod architect_sched;
 pub(crate) mod auth;
 // #6274: `tm` in a plain directory initializes a repository there instead of
 // refusing; both the guided default and `tm launch` call it before detection.
@@ -92,6 +94,8 @@ pub(crate) mod build_lease_target;
 pub(crate) mod build_lease_where;
 pub(crate) mod doctor_builder_cap;
 // #8454 S2c: the read-only channel route policy rows.
+// #10119: `tm channels routes list|add|remove`.
+pub(crate) mod channels_routes;
 pub(crate) mod doctor_channels;
 // #9741: the egress guard's policy readiness row.
 pub(crate) mod doctor_channels_egress;
@@ -120,6 +124,8 @@ pub(crate) mod doctor_local;
 pub(crate) mod doctor_orphan;
 // #4948: the `tm doctor --fix` driver — dry-run by default, `--yes` to write.
 pub(crate) mod doctor_repair;
+// #12500: the `hook-interpreter` row's bounded settings walk.
+pub(crate) mod doctor_settings_walk;
 pub(crate) mod doctor_stale;
 // #9007: live records of unbound sessions waiting for the age-based stale.
 pub(crate) mod doctor_unbound_delegations;
@@ -128,6 +134,8 @@ pub(crate) mod first_run;
 pub(crate) mod env_file;
 // #8378 PR-C: `tm content install|update|status`.
 pub(crate) mod content;
+// #12739: `tm archive run`.
+pub(crate) mod archive;
 // #8939 fix round: `tm env`'s no-follow file access and its guard grant.
 pub(crate) mod env_file_fs;
 pub(crate) mod env_file_grant;
@@ -159,6 +167,9 @@ pub(crate) mod hook_notify;
 pub(crate) mod hook_bash_decision;
 // #10973: the per-tool-result compression-opportunity observer.
 pub(crate) mod hook_observer;
+// #13110: the PostToolUse issue-injection banner for issue text read via Bash.
+pub(crate) mod hook_issue_scan;
+pub(crate) mod hook_issue_scan_match;
 pub(crate) mod hook_payload;
 pub(crate) mod il_auto_apply; // See G0b IL auto-apply
 pub(crate) mod il_auto_apply_ilio; // See G0b IL auto-apply
@@ -208,9 +219,11 @@ pub(crate) mod managed_render;
 pub(crate) mod managed_root;
 pub(crate) mod managed_route;
 pub(crate) mod managed_workspace;
+// #10184: `tm skills source|sync`.
 pub(crate) mod manager;
 pub(crate) mod mcp;
 pub(crate) mod memory;
+pub(crate) mod skill_sources;
 // #8782: the per-project prune-worktrees preview and its scope checks.
 pub(crate) mod prune_preview;
 // #7619: the streamed prune-worktrees reader.
@@ -231,6 +244,9 @@ pub(crate) mod pane_identity;
 pub(crate) mod picker_delete;
 pub(crate) mod picker_delete_glob;
 pub(crate) mod picker_launch_new;
+// #9879: `tm prompt`, one headless PM run, and its child runner.
+pub(crate) mod prompt;
+pub(crate) mod prompt_run;
 // #7688: the `tm prompt-feedback` read-back and the capture hook behind it.
 pub(crate) mod prompt_feedback_cli;
 pub(crate) mod prompt_feedback_hook;
@@ -279,6 +295,8 @@ pub(crate) mod pm_guard_enter_worktree;
 // #11353: the Fable cap on the live dispatch path.
 pub(crate) mod pm_guard_fable;
 pub(crate) mod pm_guard_fanout;
+// #12897: GP-057, the PM dispatch's `Task: <id>` line.
+pub(crate) mod pm_guard_task_ref;
 // #8878: the hard floor (D8) and the Architect exemption (D4 remainder, D5).
 pub(crate) mod pm_guard_floor;
 // #8625: no tool call reads a kuzu-memory store, the import venv or its temp export.
@@ -327,6 +345,8 @@ pub(crate) mod pm_guard_secret_nested;
 pub(crate) mod pm_guard_secret_consumers;
 // #9001: a `for` loop whose words reach only `echo` and a gh search.
 pub(crate) mod pm_guard_secret_search_loop;
+// #13599: a search or glob that reaches a credential store through its directory.
+pub(crate) mod pm_guard_secret_store_tree;
 // #8093, #8110, #8520, #8660: same-class copies, tokeninfo URLs, refusal hints.
 pub(crate) mod pm_guard_secret_handling;
 // #10685: the inert operands of a command that only prints.
@@ -343,6 +363,9 @@ pub(crate) mod pm_guard_protected_paths;
 pub(crate) mod pm_guard_accounts;
 pub(crate) mod pm_guard_trust_anchor;
 pub(crate) mod pm_guard_trust_anchor_paths;
+// The time and the work one tool call may take to judge, for every rule.
+pub(crate) mod pm_guard_text_clock;
+pub(crate) mod pm_guard_work_budget;
 pub(crate) mod pm_guard_worktree_grant;
 pub(crate) mod pm_guard_write_boundary;
 // #6653: `tm pr` — the deterministic PR-open and merge-queue gates.
@@ -354,6 +377,8 @@ pub(crate) mod push_guard;
 // #9313: `tm sessions rebind` — re-bind a record to its live tmux pane.
 pub(crate) mod rebind;
 pub(crate) mod reconcile_worktrees;
+// #10329: `tm sessions resume --all` — restore every stopped managed session.
+pub(crate) mod resume_all;
 // #4912: `tm register` positional resolution — URL first, alias optional, with
 // the legacy alias-first order still accepted.
 pub(crate) mod register_args;
@@ -365,6 +390,8 @@ pub(crate) mod repair;
 pub(crate) mod repair_savings_ledger;
 // #11033: `tm savings status`.
 pub(crate) mod savings_status;
+// #13629: `tm savings record`, the summarizer reader's writer.
+pub(crate) mod savings_record;
 // #5007: `tm repair session-store` — back up and truncate a corrupt
 // `sessions.json` so a wedged store no longer needs a human editing JSON.
 pub(crate) mod repair_session_store;
@@ -407,6 +434,13 @@ pub(crate) mod completion_evidence_hook;
 pub(crate) mod pm_guard_stale_copy;
 // #11398: `tm hook --turn-task`, the PM's per-turn task stamp.
 pub(crate) mod turn_task_hook;
+// #12897: the per-turn ledger's hook writers and the `tm turns` reader.
+pub(crate) mod turn_ledger_hook;
+pub(crate) mod turns_cli;
+// #12715: stale trusty-* MCP server record, prompt notice and doctor rows.
+pub(crate) mod mcp_drift_hook;
+// #9389: `tm hook --capture-prompt`.
+pub(crate) mod prompt_capture_hook;
 // #11431: `tm hook --pm-guard-shadow`, the minimal fact-based guard, log-only.
 pub(crate) mod pm_guard_min;
 // #8025: `tm status`'s daemon line, derived from the SAME `/health` probe

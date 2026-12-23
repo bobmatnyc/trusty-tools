@@ -93,6 +93,7 @@ fn make_handle_with(root: &Path, id: &str, indexer: CodeIndexer) -> Arc<IndexHan
         include_paths: vec![],
         exclude_globs: vec![],
         extensions: vec![],
+        extra_extensions: vec![],
         domain_terms: vec![],
         include_docs: false,
         respect_gitignore: true,

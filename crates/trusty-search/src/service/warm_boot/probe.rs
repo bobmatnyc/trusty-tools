@@ -208,7 +208,7 @@ pub(super) fn volume_key(path: &Path) -> PathBuf {
 /// variable is unset. A value of `0` is treated as the default.
 ///
 /// Test: `volume_probe_timeout_parses_env_var` in this module.
-pub(super) fn volume_probe_timeout() -> Duration {
+pub(crate) fn volume_probe_timeout() -> Duration {
     const DEFAULT_PROBE_SECS: u64 = 5;
     let secs = std::env::var("TRUSTY_WARMBOOT_VOLUME_PROBE_SECS")
         .ok()
@@ -433,6 +433,8 @@ pub(super) fn probe_all_volumes(
         let key_owned = vol_key.clone();
         let path_owned = sample_path.clone();
         let _ = std::thread::spawn(move || {
+            // #12365: test seam; a no-op unless a `StallProbe` is armed.
+            super::stall_probe::wait_while_stalled(&probe_owned);
             // Only care whether the call returned at all, not the result.
             let _ = std::fs::metadata(&probe_owned);
             // Ignore send errors: receiver may have timed out and been dropped.

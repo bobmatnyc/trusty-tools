@@ -1,0 +1,171 @@
+//! `_bash` and `_relay`: the Bash allowlist and the relay rule (#12286).
+//!
+//! Why: while a secondary user is served, the Architect may run only a short
+//! list of commands, and every relay to a session must name a whitelisted
+//! session, a granted class and the live request id (SPEC SU-10, SU-16, SU-19).
+//! What: [`bash`] applies `DENY_PATTERNS` to the lowered command, then
+//! `_scan_shell`, then `shlex.split` and the tmux / relay / script rules;
+//! [`relay`] is `_relay`.
+//! Test: the `bash-*` and `relay-*` goldens in `tests/secondary_parity.rs`.
+
+use super::decide::Decision;
+use super::pyerr::PyErr;
+use super::registry::{Context, User};
+use super::shell::{scan_shell, split};
+use super::text::{DENY_PATTERNS, deny_pattern, find_class, find_req};
+use crate::pyjson_load::{PyValue, loads};
+use crate::pyval::{get, py_str, truthy};
+
+fn deny(ctx: &Context, rule: &str, why: &str) -> Decision {
+    Decision::new("deny", rule, why).with(ctx)
+}
+
+fn allow(ctx: &Context) -> Decision {
+    Decision::new("allow", "SU-19", "allowed").with(ctx)
+}
+
+/// `_relay(to, text, user, ctx, deny, allow)`.
+pub(crate) fn relay(
+    to: Option<&PyValue>,
+    text: Option<&PyValue>,
+    user: &User,
+    ctx: &Context,
+) -> Decision {
+    let to = match to {
+        Some(PyValue::Str(t)) if user.sessions.contains(t) => t.clone(),
+        other => {
+            let mut d = deny(ctx, "SU-10", "target session is not whitelisted");
+            d.target_session = other.filter(|v| truthy(v)).map_or_else(String::new, py_str);
+            return d;
+        }
+    };
+    let with_target = |mut d: Decision| {
+        d.target_session.clone_from(&to);
+        d
+    };
+    let Some(PyValue::Str(text)) = text else {
+        return with_target(deny(ctx, "SU-16", "relay text missing"));
+    };
+    let (Some(class), Some(req)) = (find_class(text), find_req(text)) else {
+        return with_target(deny(
+            ctx,
+            "SU-16",
+            "relay lacks the class line or the request id",
+        ));
+    };
+    if req != ctx.request_id {
+        return with_target(deny(
+            ctx,
+            "SU-16",
+            "relay lacks the class line or the request id",
+        ));
+    }
+    let c = class.to_lowercase();
+    let mut d = if user.classes.contains(&c) {
+        allow(ctx)
+    } else {
+        deny(ctx, "SU-16", &format!("class {c} not granted"))
+    };
+    d.cls = c;
+    with_target(d)
+}
+
+/// `_target(raw)`: `raw.lstrip("=").split(":", 1)[0]`.
+fn target(raw: &str) -> String {
+    let t = raw.trim_start_matches('=');
+    t.split(':').next().unwrap_or(t).to_owned()
+}
+
+fn basename(t: &str) -> &str {
+    t.rsplit('/').next().unwrap_or(t)
+}
+
+/// `_bash(cmd, user, ctx, d, deny, allow)`.
+///
+/// # Errors
+/// `IndexError` when `shlex` yields no word, where the script indexes `tok[0]`.
+pub(crate) fn bash(cmd: Option<&PyValue>, user: &User, ctx: &Context) -> Result<Decision, PyErr> {
+    let Some(PyValue::Str(cmd)) =
+        cmd.filter(|c| matches!(c, PyValue::Str(s) if !crate::pystr::strip(s).is_empty()))
+    else {
+        return Ok(deny(ctx, "SU-19", "empty command"));
+    };
+    let low: Vec<char> = cmd.to_lowercase().chars().collect();
+    if let Some((pat, rule)) = (0..DENY_PATTERNS.len())
+        .find(|&n| deny_pattern(n, &low))
+        .map(|n| DENY_PATTERNS[n])
+    {
+        return Ok(deny(
+            ctx,
+            rule,
+            &format!("command matches a denied pattern ({pat})"),
+        ));
+    }
+    if let Some(bad) = scan_shell(cmd) {
+        return Ok(deny(ctx, "SU-19", &format!("{bad} not allowed")));
+    }
+    let Ok(tok) = split(cmd) else {
+        return Ok(deny(ctx, "SU-19", "unparseable command"));
+    };
+    let Some(first) = tok.first() else {
+        return Err(PyErr::msg("IndexError", "list index out of range"));
+    };
+    let names: Vec<&str> = tok.iter().map(|t| basename(t)).collect();
+    if first == "tmux" {
+        let sub = tok.get(1).map_or("", String::as_str);
+        if sub == "list-sessions" || sub == "ls" {
+            return Ok(allow(ctx));
+        }
+        if (sub == "capture-pane" || sub == "send-keys") && tok[2..].iter().any(|t| t == "-t") {
+            let at = tok.iter().position(|t| t == "-t").unwrap_or(0) + 1;
+            let tgt = tok.get(at).map_or_else(String::new, |t| target(t));
+            if sub == "capture-pane" {
+                let mut d = if user.sessions.contains(&tgt) {
+                    allow(ctx)
+                } else {
+                    deny(ctx, "SU-10", "target session is not whitelisted")
+                };
+                d.target_session = tgt;
+                return Ok(d);
+            }
+            let last = tok.last().cloned().map(PyValue::Str);
+            return Ok(relay(Some(&PyValue::Str(tgt)), last.as_ref(), user, ctx));
+        }
+        return Ok(deny(ctx, "SU-19", "tmux verb not allowed"));
+    }
+    if names[0] == "relay.sh" && tok.len() >= 3 {
+        let to = PyValue::Str(tok[1].clone());
+        let text = PyValue::Str(tok[2..].join(" "));
+        return Ok(relay(Some(&to), Some(&text), user, ctx));
+    }
+    let script = match names.as_slice() {
+        [interp, s, ..] if ["python3", "python", "sh", "bash"].contains(interp) => *s,
+        _ => "",
+    };
+    if script == "input-state.py" || script == "posted.sh" {
+        return Ok(allow(ctx));
+    }
+    let create_d = tok.get(2..5).is_some_and(|w| w == ["create", "items", "D"]);
+    if script == "dashboard-db.py" && create_d && tok.iter().any(|t| t == "--json") {
+        let at = tok.iter().position(|t| t == "--json").unwrap_or(0) + 1;
+        let Some(doc) = tok.get(at).and_then(|j| loads(j).ok()) else {
+            return Ok(deny(ctx, "SU-34", "D item payload unparseable"));
+        };
+        let want = format!("secondary:{}", user.name);
+        if matches!(doc, PyValue::Dict(_))
+            && matches!(get(&doc, "source"), Some(PyValue::Str(s)) if *s == want)
+        {
+            return Ok(allow(ctx));
+        }
+        return Ok(deny(
+            ctx,
+            "SU-34",
+            "dashboard write needs source=secondary:<name>",
+        ));
+    }
+    Ok(deny(
+        ctx,
+        "SU-19",
+        "command not on the secondary-user allowlist (default deny)",
+    ))
+}

@@ -9,7 +9,9 @@
 //! simply gone), so only a racing test can catch a regression here.
 //! What:
 //! - `concurrent_merges_of_distinct_keys_never_lose_an_update` — two threads,
-//!   one writer, barrier-aligned rounds.
+//!   one writer, lockstep rounds. Both racing tests run through
+//!   `test_support::round_pair::run_two_party_rounds`, so a dead writer fails
+//!   the test instead of hanging it (#12724).
 //! - `a_concurrent_launch_merge_and_doctor_exclude_lose_neither_write` — two
 //!   DIFFERENT writers of the same file, which is the shape #7762 reported.
 //! - `merge_settings_refuses_when_the_lock_cannot_be_acquired` — the Fail-Open
@@ -18,11 +20,12 @@
 //!
 //! Test: this is the test module.
 
-use std::sync::{Arc, Barrier};
+use std::time::Duration;
 
 use tempfile::TempDir;
 
 use super::*;
+use crate::test_support::round_pair::run_two_party_rounds;
 
 /// Rounds each racing thread runs.
 ///
@@ -30,6 +33,12 @@ use super::*;
 /// to interleave. Against the pre-#7762 writer 64 barrier-aligned rounds lost at
 /// least one key on every run; a smaller count made the red run flaky.
 const ROUNDS: usize = 64;
+
+/// How long one thread waits at a round gate for the other (#12724).
+///
+/// Why: far above the settings lock's 10 s acquisition timeout, so a slow but
+/// live writer never trips it; a dead writer releases its peer at once.
+const ROUND_BUDGET: Duration = Duration::from_secs(120);
 
 /// Read `<project>/.claude/settings.json` as a JSON object.
 fn read_settings(project: &std::path::Path) -> serde_json::Value {
@@ -42,37 +51,30 @@ fn read_settings(project: &std::path::Path) -> serde_json::Value {
 ///
 /// Why this shape: each round's writer preserves whatever it read, so a lost
 /// update leaves a permanent hole — checking every key at the end catches a loss
-/// in any round, not only the last. The barrier is what makes the two cycles
+/// in any round, not only the last. The round gate is what makes the two cycles
 /// overlap; without it the threads drift apart and the race stops reproducing.
 /// Two SEQUENTIAL calls cannot pass this test, because sequential calls never
 /// produce the interleaving it measures.
 #[test]
 fn concurrent_merges_of_distinct_keys_never_lose_an_update() {
     let tmp = TempDir::new().unwrap();
-    let project: Arc<std::path::PathBuf> = Arc::new(tmp.path().to_path_buf());
-    let barrier = Arc::new(Barrier::new(2));
+    let project = tmp.path().to_path_buf();
 
-    let handles: Vec<_> = ["a", "b"]
-        .into_iter()
-        .map(|prefix| {
-            let project = Arc::clone(&project);
-            let barrier = Arc::clone(&barrier);
-            std::thread::spawn(move || {
-                for round in 0..ROUNDS {
-                    barrier.wait();
-                    settings::merge_settings_key(
-                        &project,
-                        &format!("{prefix}{round}"),
-                        serde_json::Value::Bool(true),
-                    )
-                    .expect("merge");
-                }
-            })
-        })
-        .collect();
-    for handle in handles {
-        handle.join().expect("thread");
-    }
+    // #12724: a bounded round gate, so a failed merge fails the test instead
+    // of parking its peer in `Barrier::wait` forever.
+    let project_ref = project.as_path();
+    let merge = move |prefix: &'static str| {
+        move |round: usize| {
+            settings::merge_settings_key(
+                project_ref,
+                &format!("{prefix}{round}"),
+                serde_json::Value::Bool(true),
+            )
+            .expect("merge");
+        }
+    };
+    run_two_party_rounds(ROUNDS, ROUND_BUDGET, ("a", merge("a")), ("b", merge("b")))
+        .unwrap_or_else(|failure| panic!("a racing writer failed: {failure}"));
 
     let settings = read_settings(&project);
     let missing: Vec<String> = (0..ROUNDS)
@@ -96,44 +98,30 @@ fn a_concurrent_launch_merge_and_doctor_exclude_lose_neither_write() {
     let settings_path = project.join(".claude").join("settings.json");
     std::fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
     std::fs::write(&settings_path, b"{}").unwrap();
-    let barrier = Arc::new(Barrier::new(2));
 
-    let launch = {
-        let project = project.clone();
-        let barrier = Arc::clone(&barrier);
-        std::thread::spawn(move || {
-            for round in 0..ROUNDS {
-                barrier.wait();
-                settings::merge_settings_key(
-                    &project,
-                    &format!("launch{round}"),
-                    serde_json::Value::Bool(true),
-                )
-                .expect("merge");
-            }
-        })
+    // #12724: a bounded round gate, so a doctor refusal fails the test with
+    // its outcome instead of parking the launch thread in `Barrier::wait`.
+    let launch = |round: usize| {
+        settings::merge_settings_key(
+            &project,
+            &format!("launch{round}"),
+            serde_json::Value::Bool(true),
+        )
+        .expect("merge");
     };
-    let doctor = {
-        let settings_path = settings_path.clone();
-        let barrier = Arc::clone(&barrier);
-        std::thread::spawn(move || {
-            for round in 0..ROUNDS {
-                barrier.wait();
-                let excluded = std::path::PathBuf::from(format!("/tmp/excluded-{round}.md"));
-                let outcome =
-                    crate::core::claude_md_excludes::add_exclude(&settings_path, &excluded);
-                assert!(
-                    matches!(
-                        outcome,
-                        crate::core::claude_md_excludes::ExcludeWrite::Added
-                    ),
-                    "unexpected outcome: {outcome:?}"
-                );
-            }
-        })
+    let doctor = |round: usize| {
+        let excluded = std::path::PathBuf::from(format!("/tmp/excluded-{round}.md"));
+        let outcome = crate::core::claude_md_excludes::add_exclude(&settings_path, &excluded);
+        assert!(
+            matches!(
+                outcome,
+                crate::core::claude_md_excludes::ExcludeWrite::Added
+            ),
+            "unexpected outcome: {outcome:?}"
+        );
     };
-    launch.join().expect("launch thread");
-    doctor.join().expect("doctor thread");
+    run_two_party_rounds(ROUNDS, ROUND_BUDGET, ("launch", launch), ("doctor", doctor))
+        .unwrap_or_else(|failure| panic!("a racing writer failed: {failure}"));
 
     let settings = read_settings(&project);
     let missing: Vec<String> = (0..ROUNDS)

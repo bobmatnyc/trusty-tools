@@ -13,6 +13,7 @@ use std::path::Path;
 use cycle_support::{Env, QuietHost, TestResult, fleet, screen};
 use sched_support::{T0, layout};
 use serde_json::{Map, Value};
+use trusty_architect::inbox::cursor::Inbox;
 use trusty_architect::poller::PollSession;
 use trusty_architect::poller::pm_intake::pm_intake_alerts;
 use trusty_architect::sched::config::PollJob;
@@ -37,10 +38,13 @@ fn record(slot: i64, woken: u64, haiku: u64) -> ShadowRecord {
         wake_target: None,
         alerts: Vec::<ShadowAlert>::new(),
         digest_sha: "d".into(),
+        band_load15: None,
+        pm_intake: None,
         error: None,
         haiku_woken: Some(haiku),
         alert_keys: None,
         woken_keys: None,
+        ledger: None,
     }
 }
 
@@ -120,6 +124,43 @@ fn shadow_plan_seeds_live_offsets_at_the_current_end_once() -> TestResult {
     Ok(())
 }
 
+/// #11826 R4: the restarted shadow (a fresh reseed) keeps the live poller's
+/// `pm_offset`, so a message that arrived after the live poller's last read
+/// and before the shadow's first cycle is still read. A copied offset past
+/// the end (a rotated queue) falls back to the end.
+/// Red before the fix: `pm_offset` was the end (31), skipping the message.
+#[test]
+fn shadow_restart_keeps_the_live_cursor_for_a_message_the_live_poller_has_not_read() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let l = layout(dir.path());
+    let inbox = dir.path().join("inbox");
+    fs::create_dir_all(&inbox)?;
+    let read = |p: &Path| -> TestResult<Map<String, Value>> {
+        Ok(serde_json::from_str(&fs::read_to_string(p)?)?)
+    };
+    let state = l.shadow_dir().join(shadow::DRY_RUN_STATE);
+    fs::write(
+        inbox.join("poll-state.json"),
+        r#"{"pm_offset": 17, "events_offset": 3}"#,
+    )?;
+    fs::write(
+        inbox.join("pm-messages.jsonl"),
+        "{\"kind\": \"done\"}\n{\"kind\": \"x\"}\n",
+    )?;
+    fs::write(inbox.join("events.jsonl"), "{}\n{}\n")?;
+    shadow::plan_with_seed(&l, &PollJob::default(), Vec::new(), T0, true)?;
+    let doc = read(&state)?;
+    assert_eq!(
+        (doc["pm_offset"].as_u64(), doc["events_offset"].as_u64()),
+        (Some(17), Some(3))
+    );
+    // Negative: a copied cursor past the queue's end is no cursor.
+    fs::write(inbox.join("poll-state.json"), r#"{"pm_offset": 999}"#)?;
+    shadow::plan_with_seed(&l, &PollJob::default(), Vec::new(), T0 + 60, true)?;
+    assert_eq!(read(&state)?["pm_offset"].as_u64(), Some(31));
+    Ok(())
+}
+
 fn fingerprint(p: &Path) -> TestResult<(Vec<u8>, u64, i64, i64)> {
     let m = fs::metadata(p)?;
     Ok((fs::read(p)?, m.ino(), m.mtime(), m.mtime_nsec()))
@@ -184,7 +225,10 @@ fn pm_intake_read_error_keeps_the_offset() {
     let mut st = Map::new();
     st.insert("pm_offset".to_owned(), Value::from(42));
     let mut log = Vec::new();
-    assert!(pm_intake_alerts(&mut st, &path, 1.0e9, true, &mut log).is_empty());
+    let inbox = Inbox {
+        dir: dir.path().to_path_buf(),
+    };
+    assert!(pm_intake_alerts(&mut st, &path, &inbox, 1.0e9, true, &mut log).is_empty());
     assert_eq!(st["pm_offset"], Value::from(42));
 }
 

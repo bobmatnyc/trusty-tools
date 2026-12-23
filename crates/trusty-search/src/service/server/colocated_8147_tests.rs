@@ -38,6 +38,7 @@ fn create_req(
         exclude_globs: None,
         profile: None,
         extensions: None,
+        extra_extensions: None,
         domain_terms: None,
         path_filter: None,
         include_docs: None,

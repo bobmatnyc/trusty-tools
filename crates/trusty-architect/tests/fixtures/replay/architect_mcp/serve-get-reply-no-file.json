@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "argv": [
+    "serve"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"architect_get_reply\", \"arguments\": {\"id\": \"0f90db4f4b4d\"}}}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"architect_get_reply\", \"arguments\": {\"id\": \"564b10bb266b\", \"wait_seconds\": 0}}}\n",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"pending\"}], \"isError\": false}}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"pending\"}], \"isError\": false}}\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

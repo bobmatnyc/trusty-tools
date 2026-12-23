@@ -70,6 +70,13 @@ LANE	features	trusty-common/content-resolver,trusty-common/integrity
 # #9271: gates `log_buffer::capture_logs`, `atomic_file::test_support` and
 # `credentials::env_guard` (cfg sites, so not NO-CFG).
 LANE	features	trusty-common/test-support
+# #12975: gates the `presence_local` module in lib.rs (a cfg site, so not
+# NO-CFG). Its objc2/block2 deps are macOS-only, so off macOS the lane
+# documents the module's non-macOS arm.
+LANE	features	trusty-common/presence-local
+# #12302: the Architect dashboard mount (`architect_dashboard`) behind the
+# default-off `architect-dashboard` feature.
+LANE	features	trusty-console/architect-dashboard
 # #8616: `load-dynamic` joined this row once `ort_probe.rs` (mod-private,
 # `cfg(any(feature = "load-dynamic", feature = "cuda", test))`) gated a cfg
 # site on it, which rotted the prior NO-CFG row. `cargo doc` never runs the
@@ -109,11 +116,13 @@ NO-CFG	trusty-common	embedder-load-dynamic
 NO-CFG	trusty-common	unconditional-only
 NO-CFG	trusty-embedderd	coreml
 NO-CFG	trusty-embedderd	http-server
+NO-CFG	trusty-memory	load-dynamic
 NO-CFG	trusty-mpm	cli
 NO-CFG	trusty-search	bundled-ort
 NO-CFG	trusty-search	coreml
 NO-CFG	trusty-search	cuda
 NO-CFG	trusty-search	load-dynamic
+NO-CFG	trusty-summarizer	load-dynamic
 #
 # ---------------------------------------------------------------------------
 # SKIP — cannot be built on a stock runner. Reason mandatory.

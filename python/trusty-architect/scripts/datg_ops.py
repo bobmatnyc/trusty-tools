@@ -13,6 +13,7 @@ import sys
 import time
 
 import datg_guards
+import ids36
 from datg_task import set_delivery, wip_check
 
 from datg_store import (CODE_RE, DEFAULT_BLOCK_AFTER, ID_RE, PREFIXES, SESSION_MAX, STATUS, TITLE_MAX, VAGUE,
@@ -37,7 +38,7 @@ def _lim(v, name, mx, req=False, ml=False):
 def _find(st, full_id):
     m = ID_RE.match(full_id or "")
     if not m or m.group(1) != st["code"]:
-        raise DatgError(f"bad id {full_id!r}; expected {st['code']}-<G|D|A|T><hex2>")
+        raise DatgError(f"bad id {full_id!r}; expected {st['code']}-<G|D|A|T><2 base-34 digits>")
     pre = m.group(2)
     bucket = {"G": "goals", "D": "items", "A": "items", "T": "tasks"}[pre]
     for o in st[bucket]:
@@ -56,19 +57,26 @@ def _next_id(st, pre, explicit=None):
         m = ID_RE.match(explicit)
         if not m or m.group(1) != st["code"] or m.group(2) != pre:
             raise DatgError(f"bad id {explicit!r} for {pre}")
+        if m.group(3) == "00":   # #11135: 00 is never issued
+            raise DatgError(f"bad id {explicit!r}: 00 is never issued")
         if explicit in used:
             raise DatgError(f"id collision: {explicit} exists")
         return explicit
-    # Why: ids are recycled (the owner 2026-10-24); scan from the pointer, wrap ff -> 01.
-    # What: first free id in pointer..ff then 01..pointer-1; pointer = next hex after it, ff -> 01.
-    # Test: test_datg.py NextIdCase
-    start = int(st["next"].get(pre, "01"), 16) or 1
-    order = list(range(start, 256)) + list(range(1, start))
-    n = next((i for i in order if f"{st['code']}-{pre}{i:02x}" not in used), None)
+    # Why: ids are recycled (the owner 2026-10-24); #11135: the suffix is base 34 (ids36), so the scan wraps at zz.
+    # What: first free id in pointer..zz then 01..pointer-1; pointer = the id after it, zz -> 01; 00 is never issued.
+    # A hex-era pointer reads as base 34. A bad pointer or a full space raises and leaves the pointer.
+    # Test: test_datg.py NextIdCase, tests/test_datg_ids_b34.py
+    pointer = st["next"].get(pre, "01")
+    try:
+        start = ids36.dec(pointer) or 1
+    except ValueError:
+        raise DatgError(f"next.{pre} pointer {pointer!r} is not two base-34 digits") from None
+    order = list(range(start, ids36.SPACE)) + list(range(1, start))
+    n = next((i for i in order if f"{st['code']}-{pre}{ids36.enc(i)}" not in used), None)
     if n is None:
-        raise DatgError(f"no free {pre} id (01-ff exhausted)")
-    st["next"][pre] = f"{n % 255 + 1:02x}"
-    return f"{st['code']}-{pre}{n:02x}"
+        raise DatgError(f"no free {pre} id (01-zz exhausted)")
+    st["next"][pre] = ids36.next_digits(ids36.enc(n))
+    return f"{st['code']}-{pre}{ids36.enc(n)}"
 
 
 def _check_goal(st, goal):

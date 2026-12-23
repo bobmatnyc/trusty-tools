@@ -16,6 +16,7 @@
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+use super::reasoning::ReasoningBlock;
 use super::tool::{CacheControl, ToolCall};
 
 /// A single message in the chat conversation.
@@ -44,6 +45,10 @@ pub struct ChatMessage {
     /// Prompt-cache breakpoint. Request-only, so dropped on deserialise via
     /// `#[serde(skip)]`; see [`Self::serialize`] for its wire effect.
     pub cache_control: Option<CacheControl>,
+    /// #12453: reasoning blocks of an assistant turn, replayed by the Bedrock
+    /// adapter. Never written by [`Self::serialize`] (the OpenAI wire has no
+    /// such field) and empty after a decode.
+    pub reasoning: Vec<ReasoningBlock>,
 }
 
 impl Serialize for ChatMessage {
@@ -175,6 +180,7 @@ impl ChatMessage {
             tool_call_id: Some(tool_call_id.into()),
             name: Some(name.into()),
             cache_control: None,
+            reasoning: Vec::new(),
         }
     }
 
@@ -192,6 +198,7 @@ impl ChatMessage {
             tool_call_id: None,
             name: None,
             cache_control: None,
+            reasoning: Vec::new(),
         }
     }
 }

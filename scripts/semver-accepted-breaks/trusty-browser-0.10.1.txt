@@ -1,0 +1,11 @@
+crate   trusty-browser
+version 0.10.1
+reason  Auto-recorded by preflight-publish.sh CHECK 5 under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  constructible_struct_adds_field field Grant.away
+accept  enum_variant_added variant VaultError:KeychainBusy
+accept  enum_variant_added variant VaultError:KeychainTimeout
+accept  inherent_method_missing Core::arm
+accept  inherent_method_missing Core::expire
+accept  pub_module_level_const_missing RECONNECT_GRACE
+accept  struct_pub_field_missing field grace_until of struct Grant
+accept  struct_pub_field_missing field sweeper of struct Inner

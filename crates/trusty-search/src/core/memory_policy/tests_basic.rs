@@ -250,6 +250,25 @@ fn test_degraded_tier_defaults_are_reduced() {
     assert!(degraded.max_batch_size >= MIN_COMPUTED_BATCH_SIZE);
 }
 
+/// #12844 (D70): the Large tier's BM25 corpus cap is 400,000; the other tiers
+/// keep theirs.
+#[test]
+fn test_bm25_corpus_cap_per_tier() {
+    for (ram_mb, tier, expected) in [
+        (12 * 1024, MemoryTier::Degraded, 50_000),
+        (16 * 1024, MemoryTier::Medium, 100_000),
+        (32 * 1024, MemoryTier::Large, 400_000),
+        (64 * 1024, MemoryTier::XLarge, 400_000),
+    ] {
+        let d = tier_defaults(
+            tier,
+            compute_memory_limit_mb(ram_mb),
+            compute_index_memory_limit_mb(ram_mb),
+        );
+        assert_eq!(d.bm25_corpus_cap, expected, "{tier}: bm25_corpus_cap");
+    }
+}
+
 /// #6820 acceptance criterion, read through trusty-search's own resolution path:
 /// a 24 GB host resolves to Medium with the 6144 MB / 18432 MB pair the
 /// proportional formula already produced, plus the caps derived from it.

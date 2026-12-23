@@ -34,7 +34,7 @@
 //! Prerequisites:
 //!   - dedicated daemon and disposable source copy configured as documented
 //!     in `support/isolated_benchmark.rs`
-//!   - `crates/trusty-agents/` present in the disposable workspace copy
+//!   - `crates/trusty-assistants/` present in the disposable workspace copy
 //!
 //! Like `benchmark_synthetic.rs`, this harness does NOT spin up its own
 //! daemon — the operator starts an isolated fixture instance for this run.
@@ -56,7 +56,7 @@ use trusty_search::service::daemon_client::DaemonClient as Client;
 // ── Constants ───────────────────────────────────────────────────────────────
 
 /// Why: do NOT clash with the existing `open-mpm` index in the daemon's
-/// registry (which points at the old `/Users/masa/Projects/open-mpm` path).
+/// registry (which points at an old local checkout of the open-mpm repo).
 /// What: a benchmark-only index name; cleanup deletes it after the run.
 const INDEX_NAME: &str = "open-mpm-benchmark";
 
@@ -179,14 +179,15 @@ struct QueryResult {
 
 // ── Path helpers ────────────────────────────────────────────────────────────
 
-/// Absolute path of the trusty-agents crate root.
+/// Absolute path of the trusty-assistants crate root.
 ///
 /// Why: the daemon needs an absolute path inside the disposable source copy.
-/// What: resolves crates/trusty-agents within TRUSTY_SEARCH_TEST_CORPUS_ROOT.
+/// What: resolves crates/trusty-assistants within TRUSTY_SEARCH_TEST_CORPUS_ROOT.
 /// Test: `ground_truth_path()` and `open_mpm_root()` resolve to existing
 /// directories — `register_index` panics on a non-existent root.
 fn open_mpm_root() -> PathBuf {
-    isolated_benchmark::corpus_root("crates/trusty-agents")
+    // #11632: crate renamed from trusty-agents
+    isolated_benchmark::corpus_root("crates/trusty-assistants")
 }
 
 /// Absolute path of the ground-truth JSON file.
@@ -291,7 +292,7 @@ async fn register_index(client: &Client) {
     let root = open_mpm_root();
     assert!(
         root.is_dir(),
-        "trusty-agents crate root does not exist at {root:?} — wrong workspace layout?"
+        "trusty-assistants crate root does not exist at {root:?} — wrong workspace layout?"
     );
     let body = json!({
         "id": INDEX_NAME,
@@ -567,14 +568,14 @@ async fn resolve_kg_seed(client: &Client, seed_text: &str) -> Option<String> {
 /// Why: the daemon may return absolute paths or relative paths depending
 /// on index registration; normalising removes the ambiguity.
 /// What: strips leading "./" and everything up to and including the
-///   "trusty-agents/" segment if it appears.
+///   "trusty-assistants/" segment if it appears.
 /// Test: `any_match` relies on this for ground-truth comparison.
 fn normalise_path(file: &str) -> String {
     let trimmed = file.trim_start_matches("./");
-    // If the daemon reported an absolute path inside crates/trusty-agents/, strip
+    // If the daemon reported an absolute path inside crates/trusty-assistants/, strip
     // everything up to and including that segment.
-    if let Some(idx) = trimmed.find("trusty-agents/") {
-        let after = &trimmed[idx + "trusty-agents/".len()..];
+    if let Some(idx) = trimmed.find("trusty-assistants/") {
+        let after = &trimmed[idx + "trusty-assistants/".len()..];
         return after.to_string();
     }
     trimmed.to_string()

@@ -1,0 +1,2 @@
+Fixed
+- The ask daemon's step clock now spans the whole turn, from receiving the ask to its timing line, so a plain chat ask is timed too. New steps: `ask_lock_wait`, `engine_build`, the plain ask's settle steps, `log_plain_turn` and `write_reply`. A turn over 60 s logs one `ask steps:` warn line naming its slowest step; before, a 92 s chat ask logged none (refs [#13419](https://github.com/bobmatnyc/trusty-tools/issues/13419))

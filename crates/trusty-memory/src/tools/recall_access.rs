@@ -40,8 +40,13 @@ impl ServedHits {
     /// What: a drawer in `owners` with a non-empty palace is a ruling; any other
     /// hit at [`FIRST_COUNTED_LAYER`] or deeper is a lane hit; the rest are
     /// dropped.
+    /// #13536: takes an iterator, so the caller can classify the attributed
+    /// hits it serializes rather than a slice it no longer holds.
     /// Test: `served_hits_count_lane_and_ruling_hits_only`.
-    pub(crate) fn from_cut(results: &[RecallResult], owners: &HashMap<Uuid, String>) -> Self {
+    pub(crate) fn from_cut<'a>(
+        results: impl IntoIterator<Item = &'a RecallResult>,
+        owners: &HashMap<Uuid, String>,
+    ) -> Self {
         let mut served = Self::default();
         for hit in results {
             let id = hit.drawer.id;

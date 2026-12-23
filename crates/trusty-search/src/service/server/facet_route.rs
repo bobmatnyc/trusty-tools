@@ -94,7 +94,7 @@ pub(super) async fn resolve_semantic_facet(
             continue;
         }
         let stages = handle.stages.read().await.clone();
-        if super::degraded::vector_lane_unavailable(&id.0, handle.skip_vector, &stages).is_none() {
+        if super::degraded::vector_lane_unavailable(&id.0, &handle, &stages).is_none() {
             return Some((id, handle));
         }
     }

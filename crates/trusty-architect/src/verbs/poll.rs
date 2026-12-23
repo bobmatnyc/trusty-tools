@@ -14,20 +14,29 @@
 //! [`MessageSink`] (`tm` passes its trusty-events producer). #9779: the
 //! watchdog runs every cycle (relaunch via `session-relaunch.sh`), and
 //! `--shadow` redirects every write to `<inbox>/shadow/` and acts on nothing.
+//! #12301 wire-1: the cycle's host steps (account_change, tailscale,
+//! gh_limit, svc_probe, id_headroom, the Architect's rc and name) run on the
+//! real machine, through [`HostSteps`]; with no `HOME` they use the passwd
+//! entry's home, and with none at all each cycle raises a `host_steps` alert.
+//! #12301: a live `--once` keeps the script steps' clocks in
+//! `<inbox>/script-clocks.json`, so one process per minute keeps the cadence.
 //! Test: `poll_config_reads_the_shipped_names`,
 //! `run_single_fails_closed_when_tmux_cannot_list_panes` (tests/verbs_poll.rs).
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::VerbError;
 use crate::clock::SystemClock;
 use crate::error::RunError;
+use crate::gh_limit::poll::run_rate_limit;
+use crate::poller::host_steps::{HostPaths, HostSteps, passwd_home, resolve_home};
 use crate::poller::slack::{SEND_TIMEOUT, SLACK_POST_URL, SlackDm, SystemCurl, env_token};
 use crate::poller::steps::notify_macos::Osascript;
 use crate::poller::steps::scripts::{ScriptSteps, SystemSubprocess};
 use crate::poller::steps::usage::ScriptProbe;
 use crate::poller::watchdog::relaunch::{RELAUNCH_TIMEOUT, ScriptRelauncher, SystemScriptRunner};
-use crate::poller::{Config, MessageSink, RuleTriage, Runner, SUPERVISOR, SystemHostProbe};
+use crate::poller::{Config, MessageSink, RuleTriage, Runner, SystemHostProbe};
 use crate::tmux::SystemTmux;
 
 /// `fleet-poll.py`'s arguments.
@@ -57,14 +66,14 @@ pub fn poll_config(
     get: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Config, VerbError> {
     let set = |name: &str| get(name).filter(|v| !v.is_empty());
-    let supervisor = set("ARCHITECT_SESSION").unwrap_or_else(|| SUPERVISOR.to_owned());
-    let poll_session =
-        set("ARCHITECT_POLL_SESSION").unwrap_or_else(|| format!("{supervisor}-poll"));
+    // #12433: one derivation (`poller::skip`), shared with the governor.
+    let (supervisor, poll_session) = crate::poller::skip::architect_sessions(get);
     for (name, value) in [
         ("ARCHITECT_SESSION", &supervisor),
         ("ARCHITECT_POLL_SESSION", &poll_session),
     ] {
-        if value.contains(|c: char| c == ':' || c == '.' || c.is_whitespace()) {
+        // #13643: the same rule the relauncher applies before `new-session`.
+        if !crate::poller::watchdog::relaunch::is_session_name(value) {
             return Err(VerbError::Usage(format!(
                 "{name}={value:?} is not a tmux session name"
             )));
@@ -81,8 +90,6 @@ pub fn poll_config(
     if let Some(file) = set("ARCHITECT_QUIET_SESSIONS_FILE") {
         config.quiet_sessions = PathBuf::from(file);
     }
-    config.supervisor = supervisor;
-    config.poll_session = poll_session;
     Ok(config)
 }
 
@@ -136,6 +143,27 @@ pub(crate) fn with_live_runner(
     };
     // df-T7i P1b: the run_* scripts, zone watch and self-refresh start.
     let steps = ScriptSteps::new(&SystemSubprocess, config);
+    // #12301 wire-1: the host steps run on the real machine. An unset or
+    // empty HOME falls back to the passwd entry; with no home at all the
+    // poller still runs every other step and each cycle alerts (failing set)
+    // rather than stop the pane watch and the wake too.
+    let env = |k: &str| std::env::var(k).ok();
+    let sleep = |secs: u32| std::thread::sleep(Duration::from_secs(u64::from(secs)));
+    let reader = run_rate_limit;
+    let steps = match resolve_home(std::env::var_os("HOME"), passwd_home) {
+        Some(home) => steps.with_host(HostSteps {
+            run: &SystemSubprocess,
+            gh_reader: &reader,
+            sleep: &sleep,
+            env: &env,
+            paths: HostPaths::resolve(&config.root, &home, &env),
+        }),
+        None => {
+            let why = "no home directory: HOME is unset or empty and the passwd entry names none";
+            tracing::error!("{why}: the poller's host steps are off");
+            steps.with_host_off(format!("{why}; the host steps are off"))
+        }
+    };
     // #9779 D5t: the owner push; sends only with ARCHITECT_PUSH_CHANNEL=slack.
     let slack = SlackDm {
         curl: &SystemCurl,
@@ -171,58 +199,31 @@ pub const POLL_INTERVAL_KEY: &str = "poll_interval_s";
 
 /// The cadence when `local/architect.json` names none; `architect_config.py`'s
 /// `DEFAULT_POLL_INTERVAL_S`.
-pub const DEFAULT_POLL_INTERVAL_S: u64 = 60;
+pub const DEFAULT_POLL_INTERVAL_S: u64 = crate::architect_config::DEFAULT_POLL_INTERVAL_S;
 
 /// The poll interval, as `--interval` text, every start path shares.
 ///
 /// Why: #11369 — the shell start scripts, `fleet-poll.py` and `tm architect
 /// poll` each carried their own default, so the running cadence depended on
 /// who started the poller.
-/// What: reads [`POLL_INTERVAL_KEY`] from the file `ARCHITECT_CONFIG` names
-/// (which must exist), else `<root>/local/architect.json`, the same lookup as
-/// `architect_config.py`. A missing or blank default file, or an absent key,
-/// gives [`DEFAULT_POLL_INTERVAL_S`].
-/// Test: `configured_interval_reads_architect_json` (tests/verbs_poll.rs);
+/// What: [`POLL_INTERVAL_KEY`] as [`crate::architect_config::load`] resolves
+/// it, so the poller starts only on a config the bundled `architect_config.py`
+/// accepts as a whole.
+/// Test: `configured_interval_reads_architect_json`,
+/// `configured_interval_refuses_a_config_the_loader_refuses` (tests/verbs_poll.rs);
 /// the cross-path parity test lives in `tm`'s `commands/architect.rs`.
 ///
 /// # Errors
-/// [`VerbError::Usage`] for an unreadable file, malformed JSON, a top level
-/// that is not an object, or a key that is not a whole number of at least 1;
-/// the message names the path and key, never the value.
+/// [`VerbError::Usage`] with the loader's message (path and key, never the
+/// value) for any config the loader refuses.
 pub fn configured_interval(
     root: &Path,
     get: &dyn Fn(&str) -> Option<String>,
 ) -> Result<String, VerbError> {
-    let named = get("ARCHITECT_CONFIG").filter(|v| !v.is_empty());
-    let path = named
-        .as_ref()
-        .map_or_else(|| root.join("local/architect.json"), PathBuf::from);
-    let shown = path.display();
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && named.is_none() => {
-            return Ok(DEFAULT_POLL_INTERVAL_S.to_string());
-        }
-        // #11369: a named or unreadable file never falls back to the default.
-        Err(e) => return Err(VerbError::Usage(format!("{shown}: cannot read: {e}"))),
-    };
-    if text.trim().is_empty() {
-        return Ok(DEFAULT_POLL_INTERVAL_S.to_string());
-    }
-    let data: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| VerbError::Usage(format!("{shown}: not valid JSON ({e})")))?;
-    let object = data
-        .as_object()
-        .ok_or_else(|| VerbError::Usage(format!("{shown}: the top level must be a JSON object")))?;
-    match object.get(POLL_INTERVAL_KEY) {
-        None => Ok(DEFAULT_POLL_INTERVAL_S.to_string()),
-        Some(value) => match value.as_u64() {
-            Some(secs) if secs >= 1 => Ok(secs.to_string()),
-            _ => Err(VerbError::Usage(format!(
-                "{shown}: {POLL_INTERVAL_KEY}: must be a whole number of seconds, at least 1"
-            ))),
-        },
-    }
+    // #12433: the one loader, not a reader that checked only this key.
+    crate::architect_config::load(root, get)
+        .map(|c| c.poll_interval_s.to_string())
+        .map_err(|e| VerbError::Usage(e.to_string()))
 }
 
 /// A bad interval is a usage error, as argparse's `type=int` makes it.

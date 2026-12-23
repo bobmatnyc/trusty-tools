@@ -5,7 +5,7 @@
 //! What: `serve --state DIR` runs the supervised bounded daemon (Phase 2 form,
 //! see `trusty_computer::serve`); `broker --state DIR` runs the broker on
 //! `agent.sock` and `operator.sock` until SIGTERM or a `lockout`, with the
-//! real `osascript` consent dialog; `grant`, `grants`, `revoke`, `status`,
+//! real `osascript` consent dialog; `grant`, `grants`, `revoke`, `abort`, `status`,
 //! `lease`, `lockout` and `unlock` are the operator verbs (`operator_cli`);
 //! `install-service` and `uninstall-service` manage the launchd job (`service_cli`).
 //! Test: `live_bounded_daemon_drives_fixture`, `no_tty_grant_never_reaches_the_broker`.
@@ -19,9 +19,10 @@ usage: trusty-computer <command>
 commands (issue #11460):
   serve --state DIR        run the supervised bounded daemon (Phase 2 form)
   broker --state DIR       run the broker (agent.sock, operator.sock)
-  grant <bundle-id> --pid N --window N [--ttl 30m] [--idle-ttl 5m] [--tools a,b] [--allow-sensitive]
+  grant <bundle-id> --pid N --window N [--ttl 30m] [--idle-ttl 5m] [--tools a,b] [--max-actions N] [--allow-sensitive]
                            confirm in the dialog, type its code, get a one-use tc- code
   revoke <grant-id>        end a grant and its lease
+  abort [grant-id]         end one grant, or every live grant; agents then get operator_abort
   grants | status | lease  operator queries
   lockout                  revoke every grant, drop the lease, stop the daemon and broker;
                            persists across restarts until `unlock`
@@ -47,7 +48,8 @@ fn main() -> ExitCode {
         }
         [verb, ..]
             if [
-                "grant", "grants", "revoke", "status", "lease", "lockout", "unlock", "--state",
+                "grant", "grants", "revoke", "abort", "status", "lease", "lockout", "unlock",
+                "--state",
             ]
             .contains(&verb.as_str()) =>
         {

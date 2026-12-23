@@ -67,6 +67,11 @@ pub struct PersistedIndex {
     /// Extension allow-list (e.g. `["rs", "py"]`, without leading dot).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extensions: Vec<String>,
+    /// #12936: extensions admitted beyond the walker's built-in list (e.g.
+    /// `["sql"]`). Empty, and not written, for every index that sets none.
+    /// Test: `extra_extensions_round_trip_through_indexes_toml`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_extensions: Vec<String>,
     /// Domain vocabulary for the per-index intent classifier.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub domain_terms: Vec<String>,
@@ -454,6 +459,7 @@ impl Default for PersistedIndex {
             profile: None,
             profile_hash: None,
             extensions: Vec::new(),
+            extra_extensions: Vec::new(),
             domain_terms: Vec::new(),
             path_filter: Vec::new(),
             include_docs: true,

@@ -14,6 +14,7 @@
 
 use serde_json::json;
 
+use crate::mode::HarnessMode;
 use crate::perf::TokenUsage;
 use crate::run_task::recorder::TurnRecord;
 
@@ -123,6 +124,9 @@ pub struct RunReport {
     pub cost_usd: Option<f64>,
     /// Computed process exit outcome.
     pub exit: ExitCode,
+    /// #12707: warnings from loading the `CLAUDE.md` hierarchy, each naming a
+    /// truncated, dropped, unreadable or lossily decoded file.
+    pub context_warnings: Vec<String>,
 }
 
 impl RunReport {
@@ -134,11 +138,15 @@ impl RunReport {
     /// string derived from `exit`, a `cost_usd` that is `null` when pricing is
     /// unavailable, and (#2823) a `build` object naming the binary that produced
     /// the run. Pretty-printed for readability without affecting parseability.
+    /// (#12518) `request_overrides` carries the effective cache placement,
+    /// 1M window and beta flag, and the forced markers dropped.
     /// Test: `run_task::tests::report_renders_json`,
     /// `report::tests::report_json_carries_build_provenance`.
     pub fn render_json(&self) -> String {
         let value = json!({
             "status": self.status_str(),
+            // #13775: this path runs no other mode.
+            "mode": HarnessMode::DailyDriver.as_str(),
             // Build provenance is read from compile-time constants rather than
             // carried on `RunReport`: the binary rendering the report is by
             // construction the binary that produced the run, so threading a
@@ -159,6 +167,10 @@ impl RunReport {
                 "cache_creation_tokens": self.usage.cache_creation_tokens,
             },
             "cost_usd": self.cost_usd,
+            // #12518: read like `build` — this process ran the run.
+            "request_overrides": crate::provider::request_overrides::report_json(),
+            // #12707: instruction-file warnings are never discarded.
+            "context_warnings": self.context_warnings,
         });
         serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string())
     }
@@ -177,9 +189,10 @@ impl RunReport {
     pub fn render_human(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!(
-            "tcode run-task: agent={} status={}\n",
+            "tcode run-task: agent={} status={} mode={}\n",
             self.agent,
-            self.status_str()
+            self.status_str(),
+            HarnessMode::DailyDriver.as_str()
         ));
         out.push_str(&format!(
             "build: {} ({} {})\n",
@@ -187,7 +200,12 @@ impl RunReport {
             crate::build_info::GIT_HASH,
             crate::build_info::COMMIT_DATE,
         ));
-        out.push_str(&format!("task: {}\n\n", self.task));
+        out.push_str(&format!("task: {}\n", self.task));
+        // #12707: one line per instruction-file warning.
+        for warning in &self.context_warnings {
+            out.push_str(&format!("warning: {warning}\n"));
+        }
+        out.push('\n');
 
         out.push_str("── Transcript ──\n");
         if self.transcript.is_empty() {
@@ -370,7 +388,41 @@ mod tests {
             usage: TokenUsage::new(100, 40, 0, 0),
             cost_usd: Some(0.001),
             exit,
+            context_warnings: Vec::new(),
         }
+    }
+
+    /// #12707: instruction-file warnings reach both report forms.
+    ///
+    /// Why: an unreadable or cut `CLAUDE.md` must not vanish with a log line.
+    /// Test: this function IS the test.
+    #[test]
+    fn report_carries_context_warnings() {
+        let mut report = sample_report(ExitCode::Success, "");
+        report.context_warnings = vec!["could not read /p/CLAUDE.md: denied".into()];
+        let json: serde_json::Value =
+            serde_json::from_str(&report.render_json()).expect("json parses");
+        assert_eq!(
+            json["context_warnings"][0],
+            "could not read /p/CLAUDE.md: denied"
+        );
+        assert!(
+            report
+                .render_human()
+                .contains("warning: could not read /p/CLAUDE.md: denied\n")
+        );
+    }
+
+    /// Both report forms state the mode this path ran in (#13775).
+    ///
+    /// Test: this function IS the test.
+    #[test]
+    fn report_states_the_mode() {
+        let report = sample_report(ExitCode::Success, "");
+        let json: serde_json::Value =
+            serde_json::from_str(&report.render_json()).expect("json parses");
+        assert_eq!(json["mode"], "daily-driver");
+        assert!(report.render_human().contains("mode=daily-driver\n"));
     }
 
     /// Exit codes are distinct and stable.

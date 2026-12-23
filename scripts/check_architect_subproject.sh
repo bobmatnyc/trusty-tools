@@ -31,8 +31,9 @@
 #     DRIFT             a shipped copy is missing or differs from its source
 #     UNPAIRED          a file under crates/trusty-mpm/src/assets/architect/,
 #                       or under content/instructions/architect/skills/ or
-#                       templates/, is no pair's shipped copy, so no source
-#                       guards it
+#                       templates/, or under crates/trusty-console/src/assets/
+#                       architect-dashboard/ (#13390), is no pair's shipped
+#                       copy, so no source guards it
 #     HYBRID            a monolith in SPLITS holds more than 500 SLOC (the
 #                       scripts/check_line_cap.sh Python rule) and sits beside
 #                       the split modules it was split into, under the
@@ -97,6 +98,9 @@ TAB="$(printf '\t')"
 # then the six D2 skills (review, drift, provisioning, macOS, improvements,
 # host administration), then the dashboard store set and its schemas (P4a-1),
 # then the serve set, the read-only views, the page, Live and vendor (D3b),
+# #13390: the console's crate-local copy of the page (five files) sits beside
+# the trusty-mpm one, so the packaged trusty-console crate embeds it from
+# inside itself,
 # then the P1 dashboard routes, siblings, pending-answers set and design tokens (#10571),
 # then the five Architect agents, their two skills and the claim checker (D3c),
 # then the poller helpers and the #11369 poll cadence scripts (#10571 S2, the last block).
@@ -119,6 +123,7 @@ skills/architect-macos.md|content/instructions/architect/skills/architect-macos.
 skills/architect-improvements.md|content/instructions/architect/skills/architect-improvements.md
 skills/architect-host-admin.md|content/instructions/architect/skills/architect-host-admin.md
 skills/architect-dashboard.md|content/instructions/architect/skills/architect-dashboard.md
+skills/trusty-tools.md|content/instructions/architect/skills/trusty-tools.md
 agents/runner.md|content/instructions/architect/agents/runner.md
 agents/event-extractor.md|content/instructions/architect/agents/event-extractor.md
 agents/improver.md|content/instructions/architect/agents/improver.md
@@ -173,6 +178,7 @@ scripts/self-clear.sh|crates/trusty-mpm/src/assets/architect/scripts/self-clear.
 scripts/state-archive.py|crates/trusty-mpm/src/assets/architect/scripts/state-archive.py
 scripts/architect-idle.py|crates/trusty-mpm/src/assets/architect/scripts/architect-idle.py
 scripts/dashboard_store.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_store.py
+scripts/dashboard_list_memo.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_list_memo.py
 scripts/dashboard_jsonl.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_jsonl.py
 scripts/dashboard_schema.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_schema.py
 scripts/dashboard_derive.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_derive.py
@@ -193,6 +199,8 @@ scripts/dashboard_viz.py|crates/trusty-mpm/src/assets/architect/scripts/dashboar
 scripts/dashboard_harness.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_harness.py
 scripts/dashboard_routes.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_routes.py
 scripts/dashboard_fleet.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_fleet.py
+scripts/dashboard_former.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_former.py
+scripts/dashboard_agentmeta.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_agentmeta.py
 scripts/dashboard_harness_base.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_harness_base.py
 scripts/dashboard_mask.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_mask.py
 scripts/dashboard_pane_tail.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_pane_tail.py
@@ -217,6 +225,11 @@ templates/dashboard/index.html|crates/trusty-mpm/src/assets/architect/dashboard/
 templates/dashboard/live.html|crates/trusty-mpm/src/assets/architect/dashboard/live.html
 templates/dashboard/vendor/marked.umd.js|crates/trusty-mpm/src/assets/architect/dashboard/vendor/marked.umd.js
 templates/dashboard/vendor/purify.min.js|crates/trusty-mpm/src/assets/architect/dashboard/vendor/purify.min.js
+templates/dashboard/index.html|crates/trusty-console/src/assets/architect-dashboard/index.html
+templates/dashboard/live.html|crates/trusty-console/src/assets/architect-dashboard/live.html
+templates/dashboard/tokens.css|crates/trusty-console/src/assets/architect-dashboard/tokens.css
+templates/dashboard/vendor/marked.umd.js|crates/trusty-console/src/assets/architect-dashboard/vendor/marked.umd.js
+templates/dashboard/vendor/purify.min.js|crates/trusty-console/src/assets/architect-dashboard/vendor/purify.min.js
 templates/dashboard/vendor/VERSIONS.md|crates/trusty-mpm/src/assets/architect/dashboard/vendor/VERSIONS.md
 schemas/dashboard/accounts.schema.json|crates/trusty-mpm/src/assets/architect/schemas/dashboard/accounts.schema.json
 schemas/dashboard/briefs.schema.json|crates/trusty-mpm/src/assets/architect/schemas/dashboard/briefs.schema.json
@@ -239,6 +252,7 @@ scripts/start-fleet-poll.sh|crates/trusty-mpm/src/assets/architect/scripts/start
 scripts/relay.sh|crates/trusty-mpm/src/assets/architect/scripts/relay.sh
 scripts/relay_provenance.py|crates/trusty-mpm/src/assets/architect/scripts/relay_provenance.py
 scripts/relay_supersession.py|crates/trusty-mpm/src/assets/architect/scripts/relay_supersession.py
+scripts/task_steer.py|crates/trusty-mpm/src/assets/architect/scripts/task_steer.py
 scripts/posted.sh|crates/trusty-mpm/src/assets/architect/scripts/posted.sh
 scripts/relay-marker.py|crates/trusty-mpm/src/assets/architect/scripts/relay-marker.py
 scripts/architect_config.py|crates/trusty-mpm/src/assets/architect/scripts/architect_config.py
@@ -265,7 +279,6 @@ templates/local/architect.json|crates/trusty-mpm/src/assets/architect/templates/
 templates/local/il-schedule.json|crates/trusty-mpm/src/assets/architect/templates/local/il-schedule.json
 scripts/architect-start.sh|crates/trusty-mpm/src/assets/architect/scripts/architect-start.sh
 scripts/poll-supervise.sh|crates/trusty-mpm/src/assets/architect/scripts/poll-supervise.sh
-scripts/poll-reset-wake.py|crates/trusty-mpm/src/assets/architect/scripts/poll-reset-wake.py
 scripts/rc-restore.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-restore.sh
 scripts/rc-disconnect.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-disconnect.sh
 scripts/session-relaunch.sh|crates/trusty-mpm/src/assets/architect/scripts/session-relaunch.sh
@@ -510,7 +523,8 @@ NL="
 for unpaired_rel in "crates/trusty-mpm/src/assets/architect" \
                     "content/instructions/architect/skills" \
                     "content/instructions/architect/agents" \
-                    "content/instructions/architect/templates"; do
+                    "content/instructions/architect/templates" \
+                    "crates/trusty-console/src/assets/architect-dashboard"; do
   [ -d "$ROOT/$unpaired_rel" ] || continue
   shipped="$(find "$ROOT/$unpaired_rel" -type f ! -name .DS_Store \
     ! -path '*/__pycache__/*' | LC_ALL=C sort)"

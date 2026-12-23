@@ -8,7 +8,8 @@
 //! 5-1440, 60 only when the key is absent), [`build_ops`], [`apply`]
 //! (`datg show`, the ops, one `datg batch`) and [`post`] (the handler's
 //! answer: 200, 404 for a missing task or reminder, 409 for snoozing a
-//! done one, 502 for a failed ledger read or write). Library only.
+//! done one, 502 for a failed ledger read or write). The console dashboard
+//! serves it (#12717 PR3b).
 //! Intended divergence: the state is read with `datg show` and written with
 //! one `datg batch` on `PATH`, where the script imports `load_state` and
 //! `write_ops_ev` (ruling Q2); a `datg` timeout escapes as the script's

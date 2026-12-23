@@ -57,21 +57,25 @@ impl fmt::Display for PaneId {
     }
 }
 
-/// One window, named exactly: `=<session>:<index>`.
+/// One window, named by its immutable `@N` id.
 ///
 /// Why: `rename-window` needs a window target, and a bare `session:index` is
-/// prefix-matched (#8443). This leaf crate cannot use trusty-common's
-/// `exact_window_target` (#9171 A3b-2).
-/// What: the `=` prefix makes tmux match the session name exactly;
-/// [`WindowTarget::as_target`] passes it to `-t`.
-/// Test: `test_runner_renames_with_exact_target_and_no_send_keys`.
+/// prefix-matched (#8443). `=<session>:<index>` fails too when the session
+/// name holds a `:`, which tmux 3.7 keeps (#13643).
+/// What: a `@` followed by one or more ASCII digits;
+/// [`WindowTarget::as_target`] passes it to `-t` unchanged.
+/// Test: `test_runner_renames_with_exact_target_and_no_send_keys`,
+/// `rename_targets_the_window_id_not_the_session_name_13643`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WindowTarget(String);
 
 impl WindowTarget {
-    /// The exact target for window `index` of `session`.
-    pub(crate) fn exact(session: &str, index: &str) -> Self {
-        Self(format!("={session}:{index}"))
+    /// The target for window id `@N`; `None` for anything else.
+    pub(crate) fn id(value: &str) -> Option<Self> {
+        // #13643: an id names the window whatever its session is called.
+        let digits = value.strip_prefix('@').unwrap_or_default();
+        (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| Self(value.to_owned()))
     }
 
     /// The `-t` target.

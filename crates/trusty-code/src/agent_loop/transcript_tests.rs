@@ -341,6 +341,28 @@ fn maybe_compact_never_compacts_pinned_skill_output() {
     );
 }
 
+/// Micro mode has no `use_skill` tool, so the result of an invented call with
+/// that name is compacted with its call (#13775).
+///
+/// Test: this test.
+#[test]
+fn micro_compaction_keeps_no_result_without_its_call() {
+    let mut t = Transcript::seed("s", "task");
+    t.summarize_as_user();
+    for i in 0..5 {
+        let id = format!("c{i}");
+        t.push_assistant(None, &[sample_call(&id, USE_SKILL_TOOL_NAME)]);
+        t.push_tool_result(&id, USE_SKILL_TOOL_NAME, "unknown tool");
+    }
+    let cfg = CompactionConfig {
+        token_threshold: 1,
+        keep_last_messages: 2,
+    };
+    assert!(t.maybe_compact(&cfg));
+    assert_eq!(t.compacted_count(), 8);
+    assert_view_pairing_intact(&t.to_messages());
+}
+
 /// Non-skill tool results (e.g. `bash`, `read_file`) remain
 /// compaction-eligible — pinning must not accidentally exempt everything
 /// and defeat compaction (#2070).
@@ -890,4 +912,54 @@ fn push_response_keeps_a_tool_call_turn_with_no_text() {
         .expect("the tool call must survive the round trip");
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].function.name, "echo");
+}
+
+/// Why (#12453): a Bedrock reasoning model's reply carries reasoning blocks
+/// (one of them an encrypted `redactedContent`) next to its text and tool
+/// call; Converse wants them back unchanged on the next turn, so the
+/// transcript must keep them on the assistant message it records.
+/// What: `push_response` with reasoning, text and a tool call; the recorded
+/// assistant message, as the next request sees it, carries both blocks.
+/// Test: this test.
+#[test]
+fn push_response_keeps_reasoning_for_the_next_request() {
+    use trusty_common::inference::ReasoningBlock;
+    let resp: crate::llm::ChatResponse = serde_json::from_value(serde_json::json!({
+        "id": "gen-r",
+        "choices": [{
+            "message": {
+                "content": "Listing the files.",
+                "tool_calls": [{
+                    "id": "call-1",
+                    "type": "function",
+                    "function": { "name": "bash", "arguments": "{\"command\":\"ls\"}" }
+                }],
+                // #12453: the internal key; a provider's `reasoning` is ignored.
+                "trusty_reasoning": [
+                    { "type": "redacted", "data": "AAFvcGFxdWU=" },
+                    { "type": "text", "text": "call bash", "signature": "sig-1" }
+                ]
+            },
+            "finish_reason": "tool_use"
+        }]
+    }))
+    .expect("valid ChatResponse fixture");
+    let mut t = Transcript::seed("s", "task");
+    t.push_response(&resp);
+
+    let messages = t.messages();
+    let assistant = messages.last().expect("assistant turn recorded");
+    assert_eq!(assistant.role, "assistant");
+    assert_eq!(
+        assistant.reasoning,
+        vec![
+            ReasoningBlock::Redacted {
+                data: "AAFvcGFxdWU=".into()
+            },
+            ReasoningBlock::Text {
+                text: "call bash".into(),
+                signature: Some("sig-1".into())
+            },
+        ]
+    );
 }

@@ -32,7 +32,8 @@ use crate::app::ReplApp;
 const IDLE_HINT: &str = "Ask anything, or /help for commands";
 
 /// Placeholder shown while busy with an empty input buffer.
-const BUSY_HINT: &str = "↑ to cancel";
+// #12453 (I2): names the real cancel key; Up is history only.
+const BUSY_HINT: &str = "Ctrl-C to cancel";
 
 /// Right-aligned decoration shown whenever `app.busy`, independent of
 /// buffer contents — matches tagent's `thinking_label`.
@@ -100,7 +101,7 @@ fn compose_line(app: &ReplApp, width: usize) -> (Line<'static>, usize) {
 
     let mut spans: Vec<Span<'static>> = vec![Span::raw(prompt.clone())];
     if app.input_buf.is_empty() {
-        // #8207: the cancel window is a held-input state too — `↑ to cancel`
+        // #8207: the cancel window is a held-input state too — `Ctrl-C to cancel`
         // still reads correctly there, since a repeat gesture re-asks.
         let placeholder = if app.accepts_submit() {
             IDLE_HINT
@@ -178,6 +179,9 @@ mod tests {
         app.busy = true;
         let (line, _) = compose_line(&app, WIDE);
         assert!(line_text(&line).contains(BUSY_HINT));
+        // #12453 (I2): the hint names Ctrl-C, the real cancel key.
+        assert!(line_text(&line).contains("Ctrl-C to cancel"));
+        assert!(!line_text(&line).contains('↑'));
     }
 
     #[test]

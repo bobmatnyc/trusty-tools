@@ -115,8 +115,11 @@ fn segment_spans(seg: &StatuslineSegment) -> Vec<Span<'static>> {
 /// delegation is open, one further segment naming the working sub-agent is
 /// appended — derived from [`ReplApp::active_agent`] rather than pushed by
 /// the engine, so it appears and reverts with the delegation itself and no
-/// adapter has to remember to retract it.
-/// Test: `tests::build_statusline_joins_segments_with_separator`,
+/// adapter has to remember to retract it. (#12453 I2) Once the engine has
+/// reported context use, a `context N%` segment follows the engine's
+/// segments, yellow from 70% and red from 90%.
+/// Test: `tests::statusline_renders_context_use_percent`,
+/// `tests::build_statusline_joins_segments_with_separator`,
 /// `tests::build_statusline_empty_when_no_segments`,
 /// `tests::build_statusline_appends_active_agent_while_delegating`,
 /// `tests::build_statusline_omits_active_agent_when_idle`.
@@ -130,6 +133,16 @@ pub fn build_statusline(app: &ReplApp) -> Line<'static> {
             ));
         }
         spans.extend(segment_spans(seg));
+    }
+    // #12453 (I2): context use, from the engine's context budget data.
+    if let Some(pct) = app.turns.context_used_pct {
+        if !spans.is_empty() {
+            spans.push(Span::styled(
+                SEPARATOR,
+                Style::default().fg(Color::DarkGray),
+            ));
+        }
+        spans.push(context_span(pct));
     }
     if let Some(agent) = app.active_agent() {
         if !spans.is_empty() {
@@ -146,6 +159,16 @@ pub fn build_statusline(app: &ReplApp) -> Line<'static> {
         ));
     }
     Line::from(spans)
+}
+
+/// The `context N%` segment, colored by how full the window is.
+fn context_span(pct: u8) -> Span<'static> {
+    let style = match pct {
+        90.. => Style::default().fg(Color::Red),
+        70..=89 => Style::default().fg(Color::Yellow),
+        _ => Style::default(),
+    };
+    Span::styled(format!("context {pct}%"), style)
 }
 
 /// Render the statusline into `area`.
@@ -280,6 +303,36 @@ mod tests {
         ];
         let text = line_text(&build_statusline(&app));
         assert_eq!(text, "session:a1b2 · trusty-tools");
+    }
+
+    /// #12453 (I2, AC-d): the statusline shows context use at the bounds
+    /// and in between, rendered through a real backend.
+    #[test]
+    fn statusline_renders_context_use_percent() {
+        for pct in [0u8, 42, 100] {
+            let mut app = ReplApp::new("demo", "u");
+            app.statusline = vec![StatuslineSegment::Project("trusty-tools".into())];
+            crate::app::apply(
+                &mut app,
+                crate::event::ReplEvent::ContextUsage { used_pct: pct },
+            );
+            let backend = ratatui::backend::TestBackend::new(60, 1);
+            let mut terminal = ratatui::Terminal::new(backend).expect("terminal");
+            terminal
+                .draw(|f| draw_statusline(f, &app, f.area()))
+                .expect("draw");
+            let row: String = (0..60)
+                .map(|x| terminal.backend().buffer()[(x, 0)].symbol().to_string())
+                .collect();
+            assert!(
+                row.contains(&format!("trusty-tools · context {pct}%")),
+                "{pct}% must render after the engine segments: {row:?}"
+            );
+        }
+        let mut app = ReplApp::new("demo", "u");
+        assert_eq!(line_text(&build_statusline(&app)), "");
+        app.turns.context_used_pct = Some(42);
+        assert_eq!(line_text(&build_statusline(&app)), "context 42%");
     }
 
     #[test]

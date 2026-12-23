@@ -10,8 +10,9 @@
 //! the precedence order), `gate` (the runtime decision and the ask/await
 //! round trip), `session` (per-session pending requests and remembered
 //! grants, plus the daemon-wide broker), `redact` (credential scrubbing for
-//! the published subject), and `protocol` (the `session.permission.respond`
-//! JSON-RPC method).
+//! the published subject), `protocol` (the `session.permission.respond`
+//! JSON-RPC method), and `pm_guard` (tm's pm-guard on a tm-managed session's
+//! calls, #12707).
 //!
 //! The legacy `tcode_tools` allowlist is enforced FIRST: a tool absent from it
 //! is denied before the permission map is consulted, so a map can only narrow
@@ -25,6 +26,7 @@
 pub mod config;
 pub mod gate;
 pub mod matcher;
+pub mod pm_guard;
 pub mod protocol;
 pub mod redact;
 pub mod session;
@@ -35,6 +37,7 @@ pub use gate::{
     PERMISSION_MODE_ENV, PermissionContext, PermissionEvents, PermissionGate, PermissionMode,
 };
 pub use matcher::{RuleMatch, subjects_for, subjects_for_in_root};
+pub use pm_guard::PmGuard;
 pub use protocol::{PERMISSION_RESPOND_METHOD, PermissionDecision};
 pub use redact::redact_subject;
 pub use session::{PermissionBroker, SessionPermissions};

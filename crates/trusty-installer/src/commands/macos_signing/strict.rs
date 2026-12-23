@@ -96,8 +96,8 @@ pub(crate) fn codesign_display(codesign: &OsStr, path: &Path) -> anyhow::Result<
     Ok(stderr)
 }
 
-/// The Team ID a Developer ID identity name carries, e.g. `4JH68XUHC5` from
-/// `Developer ID Application: Bob Matsuoka (4JH68XUHC5)`.
+/// The Team ID a Developer ID identity name carries, e.g. `EXAMPLE123` from
+/// `Developer ID Application: Example Developer (EXAMPLE123)`.
 ///
 /// Why (#11587): the attestation compares the signed binary's
 /// `TeamIdentifier` with the team the operator asked for, and the identity

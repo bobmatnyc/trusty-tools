@@ -64,7 +64,13 @@ struct Scratch {
 
 impl Scratch {
     fn new() -> Self {
-        let dir = tempfile::tempdir().expect("tempdir");
+        // #13027: a short fixed root under /tmp, not `$TMPDIR`, so the deepest
+        // socket (`<dir>/locked/s/App Support/trusty-mpm.sock`) fits `sun_path`
+        // however long the checkout or job directory is.
+        let dir = tempfile::Builder::new()
+            .prefix("tm-test-6288-")
+            .tempdir_in("/tmp")
+            .expect("tempdir");
         std::fs::create_dir_all(dir.path().join("home")).expect("home");
         std::fs::create_dir_all(dir.path().join("data")).expect("data");
         Self {

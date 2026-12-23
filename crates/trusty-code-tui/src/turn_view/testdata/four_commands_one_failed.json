@@ -1,0 +1,15 @@
+[
+  { "type": "turn_started", "turn_id": "turn-1", "started_at_ms": 1767225600000 },
+  { "type": "assistant_text", "text": "Checking " },
+  { "type": "assistant_text", "text": "the build." },
+  { "type": "tool_started", "call_id": "c1", "tool": "bash", "args_preview": "cargo check" },
+  { "type": "tool_finished", "call_id": "c1", "tool": "bash", "success": true, "result_preview": "ok" },
+  { "type": "tool_started", "call_id": "c2", "tool": "read_file", "args_preview": "src/lib.rs" },
+  { "type": "tool_finished", "call_id": "c2", "tool": "read_file", "success": true, "result_preview": "42 lines" },
+  { "type": "tool_started", "call_id": "c3", "tool": "bash", "args_preview": "cargo test" },
+  { "type": "tool_finished", "call_id": "c3", "tool": "bash", "success": false, "result_preview": "1 test failed" },
+  { "type": "tool_started", "call_id": "c4", "tool": "grep", "args_preview": "fn parse" },
+  { "type": "tool_finished", "call_id": "c4", "tool": "grep", "success": true, "result_preview": "3 matches" },
+  { "type": "assistant_text", "text": "One test fails." },
+  { "type": "turn_finished", "outcome": { "kind": "completed" } }
+]

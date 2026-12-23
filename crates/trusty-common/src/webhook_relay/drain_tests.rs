@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use super::claim::{Claim, ClaimOutcome};
 use super::drain::{
@@ -217,9 +218,35 @@ fn claim_is_released_when_the_holder_is_dropped() {
     assert!(matches!(claim, ClaimOutcome::Claimed(_)));
     drop(claim);
 
-    match Claim::try_acquire(&path).expect("re-claim") {
+    match reclaim_after_release(&path) {
         ClaimOutcome::Claimed(c) => assert_eq!(c.delivery().delivery_id, "d-1"),
         other => panic!("a released entry must be claimable, got {other:?}"),
+    }
+}
+
+/// How long a dropped claim's lock may take to clear before the test fails.
+const RELEASE_BOUND: Duration = Duration::from_secs(10);
+
+/// Re-claim `path`, retrying while it answers `InFlight`, for at most
+/// [`RELEASE_BOUND`].
+///
+/// Why (#12370): `flock` belongs to the open file description, not the fd. A
+/// child that another test thread spawns while the claim is held inherits that
+/// description until it execs, so dropping the claim's only fd here can leave
+/// the lock held for that window. An immediate re-claim then reads `InFlight`
+/// (about 1 run in 11 on macOS with four threads spawning `true`).
+/// What: returns the first answer that is not `InFlight`, or the last
+/// `InFlight` once the bound passes, so a holder that never releases still
+/// fails the caller's assertion.
+/// Test: `claim_is_released_when_the_holder_is_dropped`.
+fn reclaim_after_release(path: &Path) -> ClaimOutcome {
+    let deadline = Instant::now() + RELEASE_BOUND;
+    loop {
+        let outcome = Claim::try_acquire(path).expect("re-claim");
+        if !matches!(outcome, ClaimOutcome::InFlight) || Instant::now() >= deadline {
+            return outcome;
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -770,7 +797,17 @@ async fn drain_leaves_an_interrupted_entry_claimable() {
         "an interruption is not a failed attempt — it must not spend the budget"
     );
 
-    let after = drain_once(&inbox, processor.as_ref(), DrainPolicy::default()).await;
+    // #12370: a child spawned elsewhere while the claim was held can keep its
+    // lock alive briefly; re-drain while the only thing reported is that lock.
+    let deadline = Instant::now() + RELEASE_BOUND;
+    let after = loop {
+        let pass = drain_once(&inbox, processor.as_ref(), DrainPolicy::default()).await;
+        let only_in_flight = pass.skipped_in_flight == 1 && pass.processed == 0;
+        if !only_in_flight || Instant::now() >= deadline {
+            break pass;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
     assert_eq!(
         after.processed, 1,
         "the next drainer picks it up: {after:?}"

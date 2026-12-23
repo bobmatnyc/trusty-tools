@@ -1,0 +1,34 @@
+[
+ [
+  {
+   "at": 1795168799,
+   "checkpoint": 50,
+   "factor": 0.8,
+   "new": 3200,
+   "old": 4000,
+   "signal": "merged, live check pending",
+   "spent": 2000,
+   "task": "T1a"
+  },
+  {
+   "at": 1795172399,
+   "checkpoint": 100,
+   "factor": 1.42,
+   "new": 4556,
+   "old": 3200,
+   "signal": "merged, live check pending",
+   "spent": 4100,
+   "task": "T1a"
+  },
+  {
+   "at": 1795175999,
+   "checkpoint": 100,
+   "factor": 1.98,
+   "new": 9000,
+   "old": 4556,
+   "signal": "merged, live check pending",
+   "spent": 8100,
+   "task": "T1a"
+  }
+ ]
+]

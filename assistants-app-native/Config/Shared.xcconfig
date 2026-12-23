@@ -1,0 +1,6 @@
+// Committed. Neutral identifier defaults, then the untracked local overrides
+// when the file exists. NativeSession/local_ids.py reads both files the same
+// way. See Config/Local.xcconfig.example. Refs #13125
+TA_APP_ID_PREFIX = io.trusty.assistants
+TA_SERVICE_ID_PREFIX = io.trusty.assistants
+#include? "Local.xcconfig"

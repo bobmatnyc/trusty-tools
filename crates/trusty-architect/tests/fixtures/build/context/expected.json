@@ -1,0 +1,14 @@
+[
+ {
+  "name": "ok",
+  "out": "{\"items\": [{\"id\": \"A2\", \"title\": \"\", \"text\": \"s\", \"created\": null}, {\"id\": \"B6\", \"title\": \"\", \"text\": \"\", \"created\": null}, {\"id\": \"D1\", \"title\": \"pick alpha#5\", \"text\": \"pick alpha#5\\nsee org-a/alpha#5\\n7\\nTrue\", \"created\": 1795137600.0}], \"sessions\": [{\"session\": \"s1\", \"repo\": \"org-a/alpha\", \"waiting_on\": [{\"who\": \"owner\", \"what\": \"review org-a/alpha#3\", \"since\": 1795137605.0}, {\"who\": \"pm\", \"what\": \"\", \"since\": null}], \"owed\": [{\"check\": \"ci\", \"expect\": \"green\", \"ref\": \"#1\"}]}, {\"session\": \"s4\", \"repo\": \"\", \"waiting_on\": [], \"owed\": []}], \"unavailable\": [\"IL ledger s2: [Errno 2] No such file or directory: '<ROOT>/ledgers/missing.json'\", \"IL ledger s3: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)\"]}"
+ },
+ {
+  "name": "discover-fails",
+  "out": "{\"items\": [{\"id\": \"A2\", \"title\": \"\", \"text\": \"s\", \"created\": null}, {\"id\": \"B6\", \"title\": \"\", \"text\": \"\", \"created\": null}, {\"id\": \"D1\", \"title\": \"pick alpha#5\", \"text\": \"pick alpha#5\\nsee org-a/alpha#5\\n7\\nTrue\", \"created\": 1795137600.0}], \"sessions\": [], \"unavailable\": [\"IL ledgers: boom\"]}"
+ },
+ {
+  "name": "bad-store",
+  "out": "{\"items\": [], \"sessions\": [], \"unavailable\": [\"dashboard sessions: unreadable document <ROOT>/store-bad/sessions/x.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)\"]}"
+ }
+]

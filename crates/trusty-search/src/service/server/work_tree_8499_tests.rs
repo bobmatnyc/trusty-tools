@@ -195,11 +195,12 @@ fn a_git_file_marks_the_top_of_a_linked_worktree() {
 /// `POST /indexes` then failed its corpus open with a bare `500`. This is also
 /// how round 1's `index_survives_git_reset_hard_and_clean_fdx` flaked under
 /// full-suite load.
-/// What: a held clone of the registered handle stands in for the parked
-/// embed job, which holds exactly that — waiting on the real, process-wide
-/// queue made the release depend on every other test's jobs. The index is
-/// parked cold as the residency sweep parks it, then re-registered; dropping
-/// the clone releases the store and the retry registers.
+/// What: a held clone of the registered handle stands in for the embed job.
+/// The handle is deregistered without a park: since #13216 a park closes the
+/// corpus, and since #13265 a create on a parked id answers `created: false`
+/// without opening it, so neither reaches this refusal. The clone keeps the
+/// store open; re-registering answers `503`; dropping the clone releases the
+/// file and the retry registers.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
@@ -213,19 +214,9 @@ async fn re_register_while_an_earlier_handle_holds_the_store_is_retryable() {
     let (status, body) = post_create(&state, ID, &root, true).await;
     assert_eq!(status, StatusCode::OK, "create: {body}");
     let earlier = state.registry.get(&id).expect("registered");
-    let entry = crate::service::persistence::find_index_registry_entry(ID)
-        .expect("read indexes.toml")
-        .expect("persisted");
-    let parked = crate::service::lazy_loader::cold_park_index(
-        &id,
-        &state.registry,
-        &state.cold_store,
-        entry,
-        || false,
-    )
-    .await;
-    assert!(parked, "parked");
-    // As `residency_sweep` does after a park.
+    // #13265: deregister without a park, so no cold entry answers the create;
+    // `earlier` keeps the corpus open as the embed job's clone does.
+    assert!(state.registry.unregister(&id), "deregistered");
     state.watcher_manager.stop_for_index(&id).await;
 
     let (status, body) = post_create(&state, ID, &root, true).await;
@@ -359,11 +350,11 @@ fn corpus_open_refusal_names_the_failure_kind_on_both_arms() {
         ),
     ];
     for (kind, want_status, want_kind) in cases {
-        let (status, body) = super::create_layout::corpus_open_refusal("k-8499", root, kind);
+        let (status, body) = super::create_layout::corpus_open_refusal("k-8499", root, kind, false);
         assert_eq!(status, want_status, "{kind:?}: {body}");
         assert_eq!(body["failure_kind"], want_kind, "{kind:?}: {body}");
     }
-    let (status, body) = super::create_layout::corpus_open_refusal("k-8499", root, None);
+    let (status, body) = super::create_layout::corpus_open_refusal("k-8499", root, None, false);
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert!(
         body.as_object()

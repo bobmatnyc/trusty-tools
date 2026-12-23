@@ -35,7 +35,8 @@ use trusty_memory::tools::dispatch_tool;
 /// embedder-warming path — where the lexical lane is the only lane, so a
 /// vector hit cannot mask its result — and asserts the drawer comes back.
 /// Test: this test itself.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_aliased_recall_reads_the_corpus_the_backfill_wrote() {
     let fx = alias_lane::Aliased::new("r");
     let handle = fx

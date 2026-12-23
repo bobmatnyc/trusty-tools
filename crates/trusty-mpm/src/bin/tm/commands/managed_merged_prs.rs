@@ -577,6 +577,11 @@ fn print_prune_reply(body: &serde_json::Value, dry_run: bool, merged_prs: bool) 
         }
     }
 
+    // #12339: orphans kept for an open PR or an unreadable PR state.
+    for line in super::prune_preview::open_pr_skip_lines(body) {
+        eprintln!("{line}");
+    }
+
     // #8782: git failed after deleting content — neither removed nor kept.
     for entry in body
         .get("partially_removed")

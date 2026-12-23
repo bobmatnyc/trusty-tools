@@ -2,7 +2,7 @@
 
 Generated from `Cli::command()` (clap's command-tree introspection) — every `tm <command>` and its nested subcommands, verbatim. Source: `crates/trusty-mpm/src/bin/tm/cli/mod.rs` (top-level `Command` enum) plus one action enum per group under `cli/actions/*.rs`. Regenerate with `tm generate capabilities`.
 
-75 top-level commands.
+80 top-level commands.
 
 - `agent` — Inspect the deployed agent roster's declared skills (DOC-42, issue #2889)
   - `list` — List every deployed agent with its declared skills
@@ -29,9 +29,12 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `quiet` — Print the quiet-session list, sorted, one name per line
   - `restart` — Restart the Architect behind the checkpoint gate (#11365)
   - `restore` — Put back the files the last launch deploy replaced (#11368)
+  - `sched` — Run the installed `trusty-architect-sched` with these arguments (#9171)
   - `self-ctx` — Print the Architect's own context in tokens (`self-ctx.py`)
   - `serve` — The poll cycle as a service, run on local events (#9779)
   - `up` — Bring the Architect up from any state, then attach (#11364)
+- `archive` — Copy closed Claude transcripts and prompt logs to the S3 archive
+  - `run` — Upload closed Claude transcripts and trusty-memory prompt logs
 - `attach` — Attach to an existing session by ID, name prefix, or project path. Opens the multipane TUI focused on the matched session (#6483)
 - `auth` — Manage the tm-managed `CLAUDE_CODE_OAUTH_TOKEN` store (issue #2246)
   - `clear-token` — Remove the stored token, if present
@@ -44,6 +47,11 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `ls` — List the cached agents and skills
   - `status` — Report whether the deployed content has drifted from the synced catalog
   - `sync` — Fetch or refresh the agent/skill catalog from the claude-mpm repo
+- `channels` — Show or change the channel routing table (`tm channels routes`, #10119)
+  - `routes` — Show or change the channel routing table
+    - `add` — Add a route on the current branch; it takes effect after its PR merges
+    - `list` — Print the routing table in effect
+    - `remove` — Remove a route on the current branch; it takes effect after its PR merges
 - `commit-trailers` — Print this session's commit-stats trailers, or splice them into a commit message file (#7074)
 - `compress` — Compress a piped command's stdout — the `tm hook` PreToolUse Bash command-rewrite spike's filter stage (issue #1956, Option 0)
 - `config` — Manage inference provider configuration (API keys) — the universal `config keys set/list/test/unset` surface shared by every trusty-* binary (epic #2400 Wave 1, #2405)
@@ -116,6 +124,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
     - `create` — File an epic tracker and its phase issues from a committed plan document
     - `defer` — Append one row to a tracker's `deferred` block (#8448)
     - `sync` — Regenerate a tracker's `phases` block from its live child issues
+  - `injection-report` — Print the prompt-injection scan's positives, grouped by issue and rule
   - `next` — List the ready issues to take next, ranked by goal, priority and age
   - `repair` — Resolve a mid-transition issue carrying multiple state labels
   - `seed-config` — Write the default lifecycle model and the `agents.ticketing` block to the user config path
@@ -142,6 +151,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `unshare` — Retired by #7892; prints why and does nothing
 - `memory` — Native palace access and maintenance (#4837, #8352)
   - `forget` — Delete one drawer by id or by slot — the native `memory_forget` (#9340)
+  - `get` — Read one drawer by id — trusty-memory's `memory.drawer_get` (#13438)
   - `import` — Bulk-import a directory of memory `.md` files into a palace
   - `import-auto-memory` — Migrate Claude Code's own auto-memory store into the project's palace
   - `kg` — The knowledge graph — `kg_assert`, `kg_query`, `kg_gaps`
@@ -213,6 +223,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `register` — Register (idempotent upsert) a project in registry B
   - `show` — Show a project's config PLUS a read-only nested sessions listing
   - `status` — Show a project's deterministic status rollup (session histogram + flags)
+- `prompt` — Run one prompt through the PM headlessly and print the result (#9879)
 - `prompt-feedback` — Read back the prompt critiques `tm hook --prompt-feedback` captured (#7688)
 - `register` — Register a repo alias for the standalone managed driver (DOC-24)
 - `reinstall` — Redeploy the bundled agents and skills to EVERY deploy destination, and optionally reinstall the binary
@@ -226,6 +237,9 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
 - `rm` — Remove a managed alias: deregister and delete its project dir (DOC-24)
 - `run` — Start a session for a GitHub repo (`<owner>/<repo>`) or a managed alias
 - `savings` — Tool-output savings read side (#11033)
+  - `record` — Record one Trusty Summarizer measurement on the savings ledger
+    - `build` — One summary build: the model tokens and cost it took
+    - `read` — One read: the whole document against what the reader returned
   - `status` — Per-day tool-output tokens seen, compressed and saved, and why the rest was skipped
 - `secrets` — Store project secrets and list key names: `set`, `list`, `remove`, `import`, `copy`, `assign`, `doctor`. No verb prints a value
   - `__exec-stub` — The helper `exec` runs as its child; never run by hand
@@ -286,6 +300,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `rebind` — Re-bind a session's record to its live tmux pane (#9313)
   - `reconcile-worktrees` — Report every git-registered worktree against `sessions.json` (#4288)
   - `rename` — Rename a managed session — from the list OR from within a session
+  - `restart` — Restart a managed session: stop its runtime, then resume it
   - `resume` — Resume a stopped/paused session (managed or project session)
   - `run` — Send a command to a session's tmux pane
   - `runtime-stop` — \[DEPRECATED\] Stop a managed session's runtime — use `stop` instead
@@ -323,6 +338,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `rebind` — Re-bind a session's record to its live tmux pane (#9313)
   - `reconcile-worktrees` — Report every git-registered worktree against `sessions.json` (#4288)
   - `rename` — Rename a managed session — from the list OR from within a session
+  - `restart` — Restart a managed session: stop its runtime, then resume it
   - `resume` — Resume a stopped/paused session (managed or project session)
   - `run` — Send a command to a session's tmux pane
   - `runtime-stop` — \[DEPRECATED\] Stop a managed session's runtime — use `stop` instead
@@ -332,6 +348,12 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `sync-assets` — Re-sync a live managed session's deployed agents/skills/output-styles against the current catalog (issue #2444)
   - `tui` — Launch the coordinator TUI: an input box over a live session list (#1272)
 - `shell-init` — Print a shell wrapper so `tm run <alias>` leaves you in that repo
+- `skills` — Pull skills from external git repositories into the user tier (#10184)
+  - `source` — Manage git repositories that supply skills to the user tier
+    - `add` — Register a git skill source in `config.toml`, then sync
+    - `list` — List configured sources with their last sync
+    - `remove` — Remove a source from `config.toml`; copied skills stay in place
+  - `sync` — Clone or refresh every configured source into `~/.trusty-mpm/skills/`
 - `slack` — Manage the Slack remote-management bot (start, stop) — DOC-20 adapter #1294
   - `start` — Start the Slack bot process (Socket Mode — no public webhook required)
   - `stop` — Stop the Slack bot process if running
@@ -347,6 +369,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `stop` — Stop the Telegram bot process if running
 - `ticket` — One-shot issue → branch → PR → close workflow (#1237)
 - `tui` — Launch the ratatui TUI on the console home screen (one tile per service; Enter on MPM opens the projects dashboard)
+- `turns` — Per-turn records: session, turn, task and tokens (#12897)
 - `update` — Refresh a loaded alias — pull latest and re-deploy managed config (DOC-24)
 - `validate` — Validate a workspace's deployed `.claude/{agents,skills}` payload and `settings.json` against the canonical bundled roster (issue #2158)
 - `wait` — Wait for a condition, in-turn, without blocking past the harness ceiling

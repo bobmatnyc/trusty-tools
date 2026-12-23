@@ -143,3 +143,34 @@ fn an_unparseable_settings_file_is_refused() {
         "a file this cannot parse is never rewritten"
     );
 }
+
+/// #12707: the fixture trusty-code's ported reader also runs
+/// (`project_context::tests::sources::claude_md_excludes_parity_fixture`), so
+/// the two readers cannot drift apart.
+#[test]
+fn claude_md_excludes_parity_fixture() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../testdata/claude_md_excludes_parity.json"
+    ))
+    .unwrap();
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().display().to_string();
+    for (rel, body) in fixture["layers"].as_object().unwrap() {
+        let text = match body {
+            serde_json::Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        write_settings(&tmp.path().join(rel), &text.replace("{root}", &root));
+    }
+    let layers = settings_layers(
+        &tmp.path().join("project"),
+        Some(&tmp.path().join("home")),
+        Some(&tmp.path().join("managed")),
+    );
+    let excludes = merged_excludes(&layers);
+    for case in fixture["cases"].as_array().unwrap() {
+        let path = case["path"].as_str().unwrap().replace("{root}", &root);
+        let want = case["excluded"].as_bool().unwrap();
+        assert_eq!(is_excluded(Path::new(&path), &excludes), want, "{path}");
+    }
+}

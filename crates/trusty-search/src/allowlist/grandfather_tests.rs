@@ -159,6 +159,9 @@ fn grandfather_seeds_roots_missing_from_a_partial_allowlist() {
         exclude: Vec::new(),
         extensions: Vec::new(),
         skip_kg: false,
+        allow_sensitive_path: false,
+        sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
     });
     existing
         .save_to(&paths.allowlist_file())
@@ -404,6 +407,9 @@ fn grandfather_merges_with_a_concurrently_created_allowlist() {
         exclude: Vec::new(),
         extensions: Vec::new(),
         skip_kg: false,
+        allow_sensitive_path: false,
+        sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
     });
     raced
         .save_to(&paths.allowlist_file())

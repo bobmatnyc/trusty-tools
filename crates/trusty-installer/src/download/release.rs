@@ -149,7 +149,7 @@ pub struct ResolvedTag {
 /// What: `tag_name` is the Git tag string.
 /// Test: Deserialisation is exercised by `tests::select_highest_semver`.
 #[derive(Debug, Deserialize)]
-struct GhRelease {
+pub(crate) struct GhRelease {
     tag_name: String,
     #[serde(default)]
     prerelease: bool,
@@ -412,7 +412,10 @@ pub fn asset_filename(crate_name: &str, version: &str, target: &str) -> String {
 /// the highest semver for `crate_name`, or an error if none found.
 ///
 /// Test: `tests::select_highest_semver`, `tests::select_skips_prerelease`.
-fn select_highest_semver(releases: &[GhRelease], crate_name: &str) -> anyhow::Result<ResolvedTag> {
+pub(crate) fn select_highest_semver(
+    releases: &[GhRelease],
+    crate_name: &str,
+) -> anyhow::Result<ResolvedTag> {
     // #6771: match every tag spelling for this crate, not just its own name.
     let all = stable_matches(releases, crate_name);
     let Some(highest) = all.iter().map(|(_, v, _)| v).max().cloned() else {
@@ -473,21 +476,34 @@ pub(crate) async fn resolve_latest_tag_from_url(
     url: &str,
     crate_name: &str,
 ) -> anyhow::Result<ResolvedTag> {
+    let releases = fetch_release_list(client, url).await?;
+    select_highest_semver(&releases, crate_name)
+}
+
+/// Fetch and parse the release list at `url`.
+///
+/// Why (#12262): "the list could not be fetched" and "the list holds no
+/// matching release" need different handling, so the fetch is its own step.
+/// What: GET with the optional GitHub token; a transport error, a non-2xx
+/// status or unparseable JSON is `Err` with the status in its chain.
+/// Test: `commands::install::tests::a_release_list_403_fails_the_install_naming_it`,
+/// `commands::install::tests::a_release_list_500_fails_the_install_naming_it`.
+pub(crate) async fn fetch_release_list(
+    client: &reqwest::Client,
+    url: &str,
+) -> anyhow::Result<Vec<GhRelease>> {
     let mut req = client.get(url).header("User-Agent", "trusty-installer");
     if let Some(token) = github_token() {
         req = req.header("Authorization", format!("Bearer {token}"));
     }
-    let releases: Vec<GhRelease> = req
-        .send()
+    req.send()
         .await
         .with_context(|| format!("fetching GitHub releases from {url}"))?
         .error_for_status()
-        .with_context(|| "GitHub releases API returned an error status")?
+        .context("GitHub releases API returned an error status")?
         .json()
         .await
-        .with_context(|| "deserialising GitHub releases JSON")?;
-
-    select_highest_semver(&releases, crate_name)
+        .context("deserialising GitHub releases JSON")
 }
 
 /// Why a pinned-version lookup failed (#5491).
@@ -611,23 +627,9 @@ pub(crate) async fn resolve_pinned_tag_from_url(
     crate_name: &str,
     version: &str,
 ) -> Result<ResolvedTag, ResolveError> {
-    let mut req = client.get(url).header("User-Agent", "trusty-installer");
-    if let Some(token) = github_token() {
-        req = req.header("Authorization", format!("Bearer {token}"));
-    }
-    let releases: Vec<GhRelease> = req
-        .send()
+    let releases = fetch_release_list(client, url)
         .await
-        .with_context(|| format!("fetching GitHub releases from {url}"))
-        .map_err(ResolveError::Fetch)?
-        .error_for_status()
-        .context("GitHub releases API returned an error status")
-        .map_err(ResolveError::Fetch)?
-        .json()
-        .await
-        .context("deserialising GitHub releases JSON")
         .map_err(ResolveError::Fetch)?;
-
     select_exact_version(&releases, crate_name, version)
 }
 

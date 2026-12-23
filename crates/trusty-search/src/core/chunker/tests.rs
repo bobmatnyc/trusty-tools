@@ -189,6 +189,253 @@ fn test_chunk_markdown_ignores_hash_in_code_fence() {
     );
 }
 
+/// Every field of a markdown chunk, for the #13627 golden comparisons:
+/// (id, file, start, end, content, heading, language, type, relational
+/// fields all empty).
+type MdRow = (
+    String,
+    String,
+    usize,
+    usize,
+    String,
+    Option<String>,
+    Option<String>,
+    ChunkType,
+    bool,
+);
+
+/// Project every field of each chunk into an [`MdRow`].
+fn md_rows(chunks: &[RawChunk]) -> Vec<MdRow> {
+    chunks
+        .iter()
+        .map(|c| {
+            let relational_empty = c.calls.is_empty()
+                && c.inherits_from.is_empty()
+                && c.chunk_depth == 0
+                && c.parent_chunk_id.is_none()
+                && c.child_chunk_ids.is_empty()
+                && c.nlp_keywords.is_empty()
+                && c.nlp_code_refs.is_empty()
+                && c.virtual_terms.is_empty();
+            (
+                c.id.clone(),
+                c.file.clone(),
+                c.start_line,
+                c.end_line,
+                c.content.clone(),
+                c.function_name.clone(),
+                c.language.clone(),
+                c.chunk_type.clone(),
+                relational_empty,
+            )
+        })
+        .collect()
+}
+
+/// Expected [`MdRow`] for a `doc.md` chunk.
+fn md_row(id: &str, start: usize, end: usize, content: &str, heading: Option<&str>) -> MdRow {
+    (
+        id.to_string(),
+        "doc.md".to_string(),
+        start,
+        end,
+        content.to_string(),
+        heading.map(str::to_string),
+        Some("markdown".to_string()),
+        ChunkType::Docstring,
+        true,
+    )
+}
+
+/// #13627: a document with no front matter chunks exactly as before the
+/// front-matter change — full chunk output, field by field.
+#[test]
+fn test_chunk_markdown_golden_without_front_matter() {
+    let content = "intro line\n\n# Title\n\nbody\n\n```\n# not heading\n```\n## Sub\ntext\n";
+    let expected = vec![
+        md_row("doc.md:1:2", 1, 2, "intro line\n", None),
+        md_row(
+            "doc.md::Docstring::Title::3",
+            3,
+            9,
+            "# Title\n\nbody\n\n```\n# not heading\n```",
+            Some("Title"),
+        ),
+        md_row(
+            "doc.md::Docstring::Sub::10",
+            10,
+            11,
+            "## Sub\ntext",
+            Some("Sub"),
+        ),
+    ];
+    assert_eq!(md_rows(&chunk_markdown("doc.md", content)), expected);
+}
+
+/// #13627: a front-matter block with an unquoted `title:` becomes its own
+/// chunk on its real lines, headed by the title; later chunks keep the line
+/// numbers they had before the change.
+#[test]
+fn test_chunk_markdown_front_matter_unquoted_title() {
+    let content = "---\ntitle: My Doc\ntags: [a]\n---\n\nintro\n\n# H\nbody\n";
+    let expected = vec![
+        md_row(
+            "doc.md::Docstring::My Doc::1",
+            1,
+            4,
+            "---\ntitle: My Doc\ntags: [a]\n---",
+            Some("My Doc"),
+        ),
+        md_row("doc.md:5:7", 5, 7, "\nintro\n", None),
+        md_row("doc.md::Docstring::H::8", 8, 9, "# H\nbody", Some("H")),
+    ];
+    assert_eq!(md_rows(&chunk_markdown("doc.md", content)), expected);
+}
+
+/// #13627: double- and single-quoted titles are unquoted; a `:` inside the
+/// quotes stays part of the title.
+#[test]
+fn test_chunk_markdown_front_matter_quoted_title() {
+    for (line, title) in [
+        ("title: \"Quoted: Title\"", "Quoted: Title"),
+        ("title: 'Single'", "Single"),
+    ] {
+        let content = format!("---\n{line}\n---\n# H\nx\n");
+        let chunks = chunk_markdown("doc.md", &content);
+        assert_eq!(chunks.len(), 2, "{line}: {chunks:#?}");
+        assert_eq!(chunks[0].function_name.as_deref(), Some(title), "{line}");
+        assert_eq!((chunks[0].start_line, chunks[0].end_line), (1, 3));
+        assert_eq!(chunks[0].content, format!("---\n{line}\n---"));
+        assert_eq!(chunks[1].function_name.as_deref(), Some("H"));
+        assert_eq!((chunks[1].start_line, chunks[1].end_line), (4, 5));
+    }
+}
+
+/// #13627: a front-matter block with no `title:` still gets its own chunk,
+/// with no heading; an indented `title:` is a nested key, not the title.
+#[test]
+fn test_chunk_markdown_front_matter_without_title() {
+    let content = "---\nauthor: me\nmeta:\n  title: nested\n---\nintro\n# H\nx\n";
+    let expected = vec![
+        md_row(
+            "doc.md:1:5",
+            1,
+            5,
+            "---\nauthor: me\nmeta:\n  title: nested\n---",
+            None,
+        ),
+        md_row("doc.md:6:6", 6, 6, "intro", None),
+        md_row("doc.md::Docstring::H::7", 7, 8, "# H\nx", Some("H")),
+    ];
+    assert_eq!(md_rows(&chunk_markdown("doc.md", content)), expected);
+}
+
+/// #13627: an unclosed `---` block on line 1 is not front matter; the file
+/// chunks as before the change.
+#[test]
+fn test_chunk_markdown_unclosed_front_matter_chunks_as_before() {
+    let content = "---\ntitle: Open\n# H\nbody\n";
+    let expected = vec![
+        md_row("doc.md:1:2", 1, 2, "---\ntitle: Open", None),
+        md_row("doc.md::Docstring::H::3", 3, 4, "# H\nbody", Some("H")),
+    ];
+    assert_eq!(md_rows(&chunk_markdown("doc.md", content)), expected);
+}
+
+/// #13627: a `---` block that does not start on line 1 is not front matter;
+/// the file chunks as before the change.
+#[test]
+fn test_chunk_markdown_dashes_not_on_line_one_chunks_as_before() {
+    let content = "\n---\ntitle: X\n---\n# H\nbody\n";
+    let expected = vec![
+        md_row("doc.md:1:4", 1, 4, "\n---\ntitle: X\n---", None),
+        md_row("doc.md::Docstring::H::5", 5, 6, "# H\nbody", Some("H")),
+    ];
+    assert_eq!(md_rows(&chunk_markdown("doc.md", content)), expected);
+}
+
+/// #13627: a file that opens with a `---` horizontal rule followed by prose
+/// is not front matter, even with a later `---`; it chunks as before.
+#[test]
+fn test_chunk_markdown_leading_horizontal_rule_chunks_as_before() {
+    let content = "---\n\nSome prose here.\n\n# A\ntext\n\n---\n\n## B\nmore\n";
+    let expected = vec![
+        md_row("doc.md:1:4", 1, 4, "---\n\nSome prose here.\n", None),
+        md_row(
+            "doc.md::Docstring::A::5",
+            5,
+            9,
+            "# A\ntext\n\n---\n",
+            Some("A"),
+        ),
+        md_row("doc.md::Docstring::B::10", 10, 11, "## B\nmore", Some("B")),
+    ];
+    assert_eq!(md_rows(&chunk_markdown("doc.md", content)), expected);
+}
+
+/// #13627: `...` closes front matter like `---`; CRLF line endings and a
+/// leading UTF-8 BOM on line 1 are accepted.
+#[test]
+fn test_chunk_markdown_front_matter_dots_crlf_and_bom() {
+    for (content, fm_text, title) in [
+        (
+            "---\ntitle: Dots\nlist:\n  - a\n...\n# H\nx\n",
+            "---\ntitle: Dots\nlist:\n  - a\n...",
+            "Dots",
+        ),
+        (
+            "---\r\ntitle: Crlf\r\n---\r\n# H\r\nx\r\n",
+            "---\ntitle: Crlf\n---",
+            "Crlf",
+        ),
+        (
+            "\u{feff}---\ntitle: Bom\n---\n# H\nx\n",
+            "\u{feff}---\ntitle: Bom\n---",
+            "Bom",
+        ),
+    ] {
+        let chunks = chunk_markdown("doc.md", content);
+        let fm_lines = fm_text.lines().count();
+        assert_eq!(chunks.len(), 2, "{content:?}: {chunks:#?}");
+        assert_eq!(chunks[0].function_name.as_deref(), Some(title));
+        assert_eq!(chunks[0].content, fm_text);
+        assert_eq!((chunks[0].start_line, chunks[0].end_line), (1, fm_lines));
+        assert_eq!(chunks[1].function_name.as_deref(), Some("H"));
+        assert_eq!(
+            (chunks[1].start_line, chunks[1].end_line),
+            (fm_lines + 1, fm_lines + 2)
+        );
+    }
+}
+
+/// #13627: the closer must sit on line 100 or earlier. A closer on line 100
+/// is front matter; one on line 101 is not, and the file chunks as before.
+#[test]
+fn test_chunk_markdown_front_matter_closer_line_bound() {
+    let build = |keys: usize| {
+        let mut s = String::from("---\ntitle: Big\n");
+        for i in 1..keys {
+            s.push_str(&format!("k{i}: v\n"));
+        }
+        s.push_str("---\n# H\nx\n");
+        s
+    };
+    // 98 key lines: closer on line 100.
+    let inside = chunk_markdown("doc.md", &build(98));
+    assert_eq!(inside.len(), 2, "{inside:#?}");
+    assert_eq!(inside[0].function_name.as_deref(), Some("Big"));
+    assert_eq!((inside[0].start_line, inside[0].end_line), (1, 100));
+    assert_eq!((inside[1].start_line, inside[1].end_line), (101, 102));
+    // 99 key lines: closer on line 101, so no front matter.
+    let outside = chunk_markdown("doc.md", &build(99));
+    assert_eq!(outside.len(), 2, "{outside:#?}");
+    assert_eq!(outside[0].function_name, None);
+    assert_eq!(outside[0].id, "doc.md:1:101");
+    assert_eq!((outside[0].start_line, outside[0].end_line), (1, 101));
+    assert_eq!(outside[1].id, "doc.md::Docstring::H::102");
+    assert_eq!((outside[1].start_line, outside[1].end_line), (102, 103));
+}
+
 #[test]
 fn test_chunk_yaml_top_level_keys() {
     let content = "name: foo\nversion: 1.0\n\ndeps:\n  - a\n  - b\n\nscripts:\n  build: x\n";

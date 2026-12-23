@@ -453,7 +453,10 @@ fn count_only_flag_is_required() {
         "--json",
     ])
     .expect("full form parses");
-    let AuditAction::Secrets { palace, json, .. } = cli.audit.action;
+    // #12742: `Hygiene` made this pattern refutable.
+    let AuditAction::Secrets { palace, json, .. } = cli.audit.action else {
+        panic!("parsed as another audit action");
+    };
     assert_eq!((palace.as_deref(), json), (Some("p"), true));
 }
 

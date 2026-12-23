@@ -86,13 +86,27 @@ impl Band {
 /// (i-20261104-07: smaller deltas flapped the band; df-T7i P1b).
 pub const BAND_SWAP_ACTIVE_PAGES: f64 = 256.0;
 
-/// The band for the host inputs. `mem_free` `None` skips the memory test.
-/// `swap_mb` is swap activity in pages (the prototype keeps the old name):
-/// idle swap left over from earlier never stops the band.
+/// Memory free percent: swap activity stops the band only below this.
+// See owner ruling D0w (2026-11-25), fleet-poll.py `BAND_SWAP_MEM_FREE_PCT`.
+// #11826: short swap bursts at 72-78% free flapped open -> stop -> open.
+pub const BAND_SWAP_MEM_FREE_PCT: f64 = 20.0;
+
+/// The band for the host inputs.
 ///
-/// `prev` is the stored band: from `open`, hold only above the rehold line;
-/// from anything else, open only below the open line; with no stored band the
-/// stateless hold line decides.
+/// Why: the Architect opens builder slots only while the host has room; a
+/// swap burst with ample free memory is not pressure (D0w, #11826).
+/// What: stop on load over the stop line, free GiB under the stop line,
+/// memory free under its stop line, or swap activity of
+/// [`BAND_SWAP_ACTIVE_PAGES`] or more while memory free is unknown or under
+/// [`BAND_SWAP_MEM_FREE_PCT`]; else hold on low disk; else the load lines.
+/// `mem_free` `None` skips the memory test but leaves swap activity able to
+/// stop. `swap_mb` is swap activity in pages (the prototype keeps the old
+/// name): idle swap left over from earlier never stops the band. `prev` is the
+/// stored band: from `open`, hold only above the rehold line; from anything
+/// else, open only below the open line; with no stored band the stateless hold
+/// line decides.
+/// Test: `band_matches_python_goldens`, `host_alerts_match_python_goldens`,
+/// `test_idle_swap_does_not_hold_band_at_stop`, `test_builder_band_boundaries`.
 #[allow(clippy::too_many_arguments)] // the prototype's signature, field for field
 pub fn builder_band(
     cfg: &BandConfig,
@@ -105,10 +119,10 @@ pub fn builder_band(
 ) -> Band {
     let cores = cores as f64;
     let low_mem = mem_free.is_some_and(|m| m < cfg.stop_mem_free_pct);
-    if load15 > cfg.stop_load_factor * cores
-        || free_gib < cfg.stop_free_gib
-        || low_mem
-        || swap_mb.unwrap_or(0.0) >= BAND_SWAP_ACTIVE_PAGES
+    // #11826: swap counts only while memory free is unknown or under 20% (D0w).
+    let swapping = swap_mb.unwrap_or(0.0) >= BAND_SWAP_ACTIVE_PAGES
+        && mem_free.is_none_or(|m| m < BAND_SWAP_MEM_FREE_PCT);
+    if load15 > cfg.stop_load_factor * cores || free_gib < cfg.stop_free_gib || low_mem || swapping
     {
         return Band::Stop;
     }

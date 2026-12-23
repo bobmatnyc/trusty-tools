@@ -7,7 +7,7 @@ name = "trusty-embedderd"
 # `struct_pub_field_missing` for `Args.http_addr`, `constructible_struct_adds_field`
 # for `Args.http`, and `feature_not_enabled_by_default` for `http-server`
 # leaving the default set. Consumers' floors move to `0.4` in the same cut.
-version = "0.5.0"
+version = "0.6.0"
 publish = true
 edition = "2021"
 license.workspace = true
@@ -101,6 +101,10 @@ tempfile = { workspace = true }
 trusty-common = { workspace = true, features = ["embedder", "embedder-bundled-ort", "embedder-client", "embedder-test-support"] }
 # #8616: the probe's unit tests run in the default (bundled-ort) test build.
 libloading = { workspace = true }
+# #10674: `tests/no_tcp_listener.rs` asks this process's own sockets whether any
+# is a listening TCP socket (`SO_ACCEPTCONN` + `getsockname`). Already in the
+# graph through tokio, so this adds no compile.
+libc = { workspace = true }
 
 [features]
 # Why (issue #250, renamed #6289): `daemon` gates the crate's startup surface

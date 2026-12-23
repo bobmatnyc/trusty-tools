@@ -1,0 +1,25 @@
+# The 24 queries of the sharp-search test report (2026-12-01), kind<TAB>query.
+news	AI regulation news this week
+news	Federal Reserve interest rate decision December 2026
+news	NASA mission news this week
+news	Premier League results this weekend
+news	climate summit news this week
+docs	Rust tokio spawn_blocking documentation
+docs	Python asyncio TaskGroup documentation
+docs	PostgreSQL CREATE INDEX CONCURRENTLY docs
+docs	Kubernetes PodDisruptionBudget reference
+docs	MDN fetch API AbortController signal
+fact	who designed the Sydney Harbour Bridge
+fact	boiling point of nitrogen in kelvin
+fact	year Rust 1.0 was released
+fact	height of Mount Kilimanjaro in meters
+fact	who wrote the novel Solaris
+ambig	python
+ambig	mercury
+ambig	jaguar speed
+ambig	apple
+long	What is the difference between a mutex and a semaphore and when should I use each one in concurrent programming?
+long	How do I configure nginx as a reverse proxy with websocket support and TLS termination?
+long	Why does the sky appear blue during the day but red at sunset, explain the physics
+long	What are the main causes of the fall of the Western Roman Empire according to historians?
+long	Can you explain how a transformer neural network uses attention to process a sentence?

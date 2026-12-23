@@ -1,0 +1,27 @@
+{
+  "session_id": "<session-id>",
+  "transcript_path": "<transcript-path>",
+  "cwd": "<cwd>",
+  "prompt_id": "<prompt-id>",
+  "permission_mode": "default",
+  "agent_id": "<agent-id>",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "gh issue view 13125 -R bobmatnyc/trusty-tools --json number,title,body,comments",
+    "description": "View GitHub issue 13125"
+  },
+  "tool_response": {
+    "stdout": "{\"body\":\"Request: the gutters are still too narrow, and signing in again should wait for a grace period tied to the phone staying unlocked. A screenshot shows the phone transcript at the screen edge.\\n\\nPart A, gutters (built first, one PR): readable side margins on phone and tablet widths for the transcript, lists, code blocks and the composer, with the composer aligned to the transcript column.\\n\\nPart B, sign-in grace (plan first, then a security read, before any build): reuse of the device unlock where the platform allows it (native versus web limits), a grace default, and what ends the session (a real lock, revocation). The backend token rules do not weaken.\\n\\nAcceptance criteria:\\n- [ ] At about 390 px and at tablet width, no transcript text, list, code block or composer touches the screen edge; the composer aligns with the transcript.\\n- [ ] The user is not asked to sign in again while the phone stays unlocked, within the agreed grace.\\n- [ ] A lock or a revocation still ends the session; the backend token checks are unchanged.\\n- [ ] The Part B design has a recorded security read before it is built.\\n\\n🤖🤖🤖 Generated with trusty-mpm — https://github.com/bobmatnyc/trusty-tools\\n\",\"comments\":[{\"id\":\"IC_kwDOSiXqpM8AAAABwpy82w\",\"author\":{\"login\":\"github-actions\"},\"authorAssociation\":\"NONE\",\"body\":\"<!-- issue-label-check -->\\nThis issue is missing required labels (TICKETING.md):\\n\\n- a component label (a crate or subsystem label, or `area:*`), or a comment starting `no-component-label: <reason>`\\n\\nAdd them and `needs-triage` is removed automatically.\\n\",\"createdAt\":\"2026-12-09T17:30:36Z\",\"includesCreatedEdit\":false,\"isMinimized\":false,\"minimizedReason\":\"\",\"reactionGroups\":[],\"url\":\"https://github.com/bobmatnyc/trusty-tools/issues/13125#issuecomment-7560019163\",\"viewerDidAuthor\":false},{\"id\":\"IC_kwDOSiXqpM8AAAABwp8PrQ\",\"author\":{\"login\":\"bobmatnyc\"},\"authorAssociation\":\"OWNER\",\"body\":\"Evidence from a phone test (trace from the assistants session):\\n- 17:22:54Z: the phone re-authenticated in the middle of a turn and got a new session.\\n- 17:23:02Z: the turn completed server-side (the marker was stored), but the client never re-read the thread, so the reply did not show.\\n\\nAdded to Part B's criteria: a re-authentication during a turn must not orphan the stream, and the client re-reads the thread after it.\\n\\n🤖🤖🤖 Generated with trusty-mpm — https://github.com/bobmatnyc/trusty-tools\\n\",\"createdAt\":\"2026-12-09T17:36:05Z\",\"includesCreatedEdit\":false,\"isMinimized\":false,\"minimizedReason\":\"\",\"reactionGroups\":[],\"url\":\"https://github.com/bobmatnyc/trusty-tools/issues/13125#issuecomment-7560171437\",\"viewerDidAuthor\":true}],\"number\":13125,\"title\":\"feat(ta-chat): wider phone gutters and no repeat sign-in while the phone stays unlocked\"}",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false
+  },
+  "tool_use_id": "<tool-use-id>",
+  "duration_ms": 685
+}

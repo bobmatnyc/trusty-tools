@@ -5,10 +5,9 @@
 //! [`trusty_mpm::core::memory_import`] so it is testable without a CLI.
 //! What: [`memory`] routes [`MemoryAction`] — `import` here,
 //! `import-auto-memory` (#7685) in [`super::memory_auto_import`], and the no-MCP
-//! `recall`/`remember`/`note` verbs (#8352) and `forget` (#9340) in
-//! [`super::memory_verbs`] — and renders
-//! the result either as the machine-readable JSON report (`--json`) or a
-//! per-file human summary.
+//! `recall`/`remember`/`note` verbs (#8352), `forget` (#9340) and `get`
+//! (#13438) in [`super::memory_verbs`] — and renders the result either as the
+//! machine-readable JSON report (`--json`) or a per-file human summary.
 //! Exits non-zero when any file failed, so a script can gate on it.
 //! Test: `cli_parses_memory_import*` in `memory_import_cli_tests.rs`; the import behaviour is
 //! covered by `core::memory_import::tests`.
@@ -155,6 +154,16 @@ pub(crate) async fn memory(action: MemoryAction) -> anyhow::Result<()> {
             // clap enforces exactly one; this arm only guards a parser change.
             _ => anyhow::bail!("pass exactly one of <DRAWER_ID> and --fact-key"),
         },
+        // #13438: read one drawer by id over the same socket.
+        MemoryAction::Get {
+            drawer_id,
+            palace,
+            json,
+            memory_socket,
+        } => {
+            let verb = MemoryVerb::Get { drawer_id };
+            super::memory_verbs::run(verb, palace, memory_socket, json).await
+        }
         // #9544: move a palace to a new id over the socket.
         MemoryAction::Rename {
             old,

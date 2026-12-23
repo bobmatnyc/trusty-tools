@@ -1,0 +1,24 @@
+{
+  "version": 3,
+  "argv": [
+    "assign",
+    "local/briefs/new.md"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/briefs/new.md": "# New\n",
+    "local/briefs/registry.jsonl": "not json\n"
+  },
+  "reads": [
+    "local/briefs/new.md",
+    "local/briefs/registry.jsonl"
+  ],
+  "stdout": "",
+  "stderr": "Expecting value: line 1 column 1 (char 0)\n",
+  "exit": 1,
+  "writes": {},
+  "clock": 1795784400
+}

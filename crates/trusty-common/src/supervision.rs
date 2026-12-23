@@ -20,7 +20,8 @@
 //! because "launchd does not run this PID" and "launchd could not be asked" have
 //! opposite consequences and must never be conflated: an unanswerable question
 //! reports [`LaunchdSupervision::Unknown`], never a confident `Supervised`.
-//! [`is_launchd_supervised`] is the boolean adapter kept for the callers that
+//! `update::is_launchd_supervised` (feature `update-check`) is the boolean
+//! adapter kept for the callers that
 //! genuinely need one; it maps `Unknown` to `false`, which is the conservative
 //! direction for its only decision (whether a self-exit will be respawned).
 //!
@@ -36,7 +37,6 @@
 //! [`launchd_supervision`]: crate::supervision::launchd_supervision
 //! [`LaunchdSupervision`]: crate::supervision::LaunchdSupervision
 //! [`LaunchdSupervision::Unknown`]: crate::supervision::LaunchdSupervision::Unknown
-//! [`is_launchd_supervised`]: crate::update::is_launchd_supervised
 
 /// What launchd says about THIS process — three states, not two.
 ///

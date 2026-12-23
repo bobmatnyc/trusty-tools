@@ -1,13 +1,17 @@
 # trusty-assistants
 
-Formerly `trusty-agents`; #11632 renamed the crate and its binary (`tagent`
-is now `ta`, and `tagent` stays as a deprecated alias for one release).
+`trusty-assistants` (binary `ta`) is the assistant core: channels, listeners, memory, knowledge and OKG, with a stdio MCP dispatch surface.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
+Formerly `trusty-agents`. The binary is `ta`; `tagent` stays as a deprecated
+alias for one release.
 
 The assistant core of the trusty-* tools: per-assistant homes and OKG stores,
 channels and listeners, memory and knowledge, plus one serving surface — a
 stdio MCP server.
 
-#11632 cut the agent harness this crate used to be: the PM orchestrator and
+The crate has no agent harness. It has no PM orchestrator and
 CTRL controller, sub-agent subprocesses and their NDJSON IPC, the REPL, the
 workflow engine, the tmux manager, the HTTP API (`tagent --api`, `--serve`,
 `--port`), its Svelte/Tauri desktop UI, the Slack and Telegram bot gateways,
@@ -26,7 +30,7 @@ ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>
                          Hand a task to trusty-mpm or trusty-code
 ta config <verb> …       Manage inference provider credentials (API keys)
 ta config profile <verb> Show or set the user profile
-ta mcp-serve             Serve the dispatch_task tool as a stdio MCP server
+ta mcp-serve             Serve chat and dispatch_task as a stdio MCP server
 ```
 
 `ta <verb> --help` (or `-h`) prints that verb's usage and exits 0.
@@ -75,6 +79,128 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+Exit codes of `ta ask-daemon <instance>` (#13116): 0 when idle, when another
+daemon already serves the instance, or when the instance has a recorded stop
+(the refusal is on stderr, nothing is bound); 1 when the stop marker is
+unreadable or corrupt (same refusal, but launchd retries); 143 when SIGTERM or
+SIGINT ends it. Under a LaunchAgent with `KeepAlive {SuccessfulExit=false}`
+only a non-zero exit brings it back, so a recorded stop stays down. To load a new binary,
+run `launchctl kickstart -k gui/<uid>/com.trusty.assistants.ask.<instance>`.
+
+To answer through an AMD Lemonade Server, set a `lemonade/<id>` model and the
+server's API root in the instance's `config.toml`. The address is used as
+written, with `/chat/completions` added; each instance has its own, and no
+API key is read. A `lemonade/` model without `base_url` is refused, and so is a
+`base_url` with no `lemonade/` model or with a user name or password in it. A
+failed request names the address tried. `brief_model` may be a `lemonade/`
+model too and uses the same address.
+
+```toml
+[ask]
+model = "lemonade/Qwen3-4B-GGUF"
+base_url = "http://127.0.0.1:8000/api/v1"
+```
+
+MCP clients can call `chat` with `{"instance":"izzie","question":"What did we decide?"}`. It uses the same instance history as `ta ask` and the console API.
+The Architect can call `post_decision` with `{"origin":"architect","instance":"izzie","key":"<key>","decision":"…"}`; each key gets one thread in `stores/threads/`, and a repeat returns the stored reply.
+
+An ask can call the read-only `service_directory` tool. It takes no arguments.
+For each local Trusty service it gives the id, the everyday names ("event
+service" is `trusty-events`), a one-line purpose, its health and what this
+assistant may do with it. The event bus's health is read in that call through
+`events.health` (a version that is not a short plain token prints as
+`unreadable`); the other services come second-hand from `console.fleet_status`.
+Each failure is named: no socket, connect refused, peer hung up, directory mode,
+timeout, RPC error, or a reply that does not decode. The output says when the
+data directory is overridden, and names a socket only relative to the data
+directory. The "may do" part lists the turn's registered tools for that service.
+
+### Write classes
+
+The `[write_classes]` table of an instance's `config.toml` decides how each
+outside write runs: `free` runs it, `approve` records it until the owner runs
+`ta approve <instance> <id> --yes` (with Touch ID), and `refused` never runs it.
+The file is read on every call, so a change applies to the next one.
+
+In the owner's chat, verified by the console, a `yes <wa-id>` reply also
+approves a gated write: the assistant shows a Touch ID or password prompt at
+this Mac and runs the write once, only after the prompt is answered. A pending
+write action (`pa-` id) is still approved with `ta approve` only.
+
+`own_tasks`, `own_calendar` and `workspace_edit` are classed per action, with a
+row for each action. A whole-tool row such as `own_calendar = "free"` refuses
+the whole table, and every write with it; the error names the rows to write
+instead. This includes a row written before per-action rows: an existing
+`own_tasks = "free"` refuses every write of that instance until it is
+rewritten per action. An action with no row takes its default, and an action
+with neither a row nor a default is refused.
+
+```toml
+[write_classes]
+gmail_draft = "free"
+own_tasks.delete = "free"
+"own_calendar.create_with_guests" = "approve"
+```
+
+- An `own_calendar` create or update with `attendees` (or any notification
+  argument) is the `create_with_guests` or `update_with_guests` action. Guests
+  are added to the event, but no invitation email is sent.
+- `gmail_draft`, `drive_create` and `workspace_edit` are offered only to an
+  instance with a bound `[gworkspace] account` whose `[write_classes]` names
+  the tool. `own_tasks` and `own_calendar` still need their `[grants]` row.
+- Every Google write runs only as the instance's bound account. An approve-class
+  write records that account, and `ta approve` refuses it if the binding has
+  changed since.
+- A row for a write no tool runs yet (`gmail_send`, `drive_share`,
+  `drive_upload`) does nothing.
+
+### Slack read channels
+
+An instance whose `[mcp]` table lists `slack-mcp` can read every public or
+private channel the Slack bot can list, but never a direct message. A
+`[slack_read]` table in its `config.toml` limits it to the channels named
+there (#13538):
+
+```toml
+[slack_read]
+channels = ["CEXAMPLEAAA"]
+```
+
+- Only `slack_read_channel` and `slack_read_thread` are offered. The search,
+  list and user tools are not registered.
+- A read of any other channel is refused with an error before Slack is
+  called. A thread is readable only in a listed channel.
+- `channels = []` reads no channel.
+- A channel id must start with `C` or `G`, followed by upper-case letters and
+  digits. A bad id, a missing or non-list `channels`, or any other key in the
+  table refuses every Slack read until it is fixed. The error is in the log
+  and in each refusal.
+- With no `[slack_read]` table, the seven read tools work as before.
+
+## `ta runner`
+
+`ta runner run` serves every assistant instance in one process (#12951). It
+binds each non-stopped instance's existing socket, so `ta ask`, the console
+and ta-chat reach it unchanged. Each instance starts its MCP servers once,
+before the Runner prints `ready`, and never exits idle. An instance that
+fails is retried after a delay doubling from 1 s to 60 s; the others keep
+serving. Each instance's lines go to its own log in the data directory.
+SIGTERM exits 143. Adding, removing or resuming an instance needs a restart.
+
+`ta runner install-agent` writes `~/Library/LaunchAgents/com.trusty.assistants.runner.plist`
+(`KeepAlive` on a failed exit) with the live ask agents' data directory, and
+loads nothing. Unload the per-instance ask agents before loading it; a socket
+another daemon holds is retried until that daemon exits. While the Runner waits
+to retry an instance, `ta ask` can still start that instance's own daemon on
+demand, which then holds the socket until it exits idle.
+
+An instance whose serve ends within 60 s of its bind keeps backing off; only a
+serve that lasted 60 s resets the delay. A stop does not wait for an MCP start.
+launchd discards the Runner's stderr, so a startup failure or a panic is also
+written to the instance logs that already exist in the data directory. A line
+equal to one of a log's last two lines is not written again, so a restart loop
+adds nothing until the state changes.
+
 ## `ta handoff`
 
 `ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>` hands one task
@@ -94,9 +220,24 @@ without one, `tm` uses the instance home.
 ta handoff izzie --to tc -- "add a --dry-run flag to the export script"
 ```
 
+An assistant can also propose a handoff to the Architect (`propose_handoff` target `architect`, no `project_dir` needed); `ta approve <instance> <key> --yes` sends it once with the assistant id, thread, channel and the instance's `[architect] authority` (only `advisory`, the default, is accepted; any other value is refused when `config.toml` loads).
+
+To refuse a proposal instead, run `ta decline <instance> <key>`, or reply
+`decline <key>` or `cancel <key>` in the owner's chat. The decline is
+recorded in the instance's approvals ledger, so it holds across a restart.
+The proposal is never handed off, and a later `ta approve` of the key is
+refused. Declining it again records nothing and prints the same line. A
+proposal that was already dispatched cannot be declined.
+
+A pending write action (`pa-` id) is declined the same way: `ta decline
+<instance> <pa-id>`, or the chat reply `decline <pa-id>`. The decline is
+recorded in the instance's `pending_actions.jsonl`; the write never runs,
+and a later `ta approve` of the id is refused. An action that was already
+approved cannot be declined.
+
 ## Where it keeps data
 
-The rename did not move any data (#11632, owner ruling Dcm):
+The rename did not move any data:
 
 | What | Path |
 |---|---|
@@ -117,7 +258,7 @@ The rename did not move any data (#11632, owner ruling Dcm):
 
 ## Install
 
-Install `ta` only, with `scripts/install-trusty-assistants-signed.sh` (#11650).
+Install `ta` only, with `scripts/install-trusty-assistants-signed.sh`.
 It runs `cargo install ... --bin ta --locked`, signs `ta` alone, and exits 1 if
 the `tagent` in the install root changed. Never install the `tagent` alias:
 the `tagent` in `~/.cargo/bin` comes from the older `trusty-agents` package and
@@ -134,6 +275,21 @@ personal or CTO template. Offline, for both instances:
 ```bash
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role personal izzie "hello"
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role cto cto-assistant "hello"
+```
+
+`--runner OTHER` starts `ta runner run` in the sandbox instead, asks the
+instance and OTHER through it, checks that no per-instance daemon started, and
+requires exit 143 on TERM. It loads no launchd job.
+
+`scripts/e2e_assistants_recovery.sh` checks that one conversation survives a
+switch of transport and a restart. It sends turns through the
+console HTTP API and the MCP `chat` tool, restarts the console, the MCP client
+and the daemon, and asserts the order of the turn log. It runs offline with
+the echo mock, in an empty sandbox. `scripts/e2e_assistants_recovery_selftest.sh`
+covers its arguments and refusals without binaries.
+
+```bash
+scripts/e2e_assistants_recovery.sh --ta-bin "$T/debug/ta" --console-bin "$T/debug/trusty-console"
 ```
 
 ## Build and test

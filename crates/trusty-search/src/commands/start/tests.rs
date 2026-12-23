@@ -439,6 +439,9 @@ fn approving(
                 exclude: Vec::new(),
                 extensions: Vec::new(),
                 skip_kg: false,
+                allow_sensitive_path: false,
+                sensitive_classes: Vec::new(),
+                download_cloud_docs: None,
             })
             .collect(),
     };
@@ -1008,13 +1011,14 @@ fn backend_respects_quantized_env_only_ort_and_in_process() {
 /// Why: env vars are global; leaking changes between tests causes flakiness
 /// in parallel runs. Mirrors `embedder_supervisor::tests::EnvGuard` — kept
 /// local here rather than shared, since that one is private to its module.
-struct EnvGuard {
+// #12754: `pub(super)` so the sibling `tests_12365` restores what it sets.
+pub(super) struct EnvGuard {
     key: String,
     old: Option<String>,
 }
 
 impl EnvGuard {
-    fn set(key: &str, value: &str) -> Self {
+    pub(super) fn set(key: &str, value: &str) -> Self {
         let old = std::env::var(key).ok();
         // SAFETY: `#[serial]` guarantees no other test mutates env concurrently.
         unsafe { std::env::set_var(key, value) }
@@ -1202,7 +1206,7 @@ fn resolve_bootstrap_retries_malformed_or_zero_falls_back_to_default() {
 
 // ── #4125 follow-up: the probe-budget multiplier has a ceiling ─────────────
 
-use super::graceful_bootstrap::probe_budget;
+use super::graceful_bootstrap::{probe_budget, MAX_PROBE_TIMEOUT_MULTIPLIER};
 
 /// Why (#4125 follow-up, review finding 1 on PR #4771): the per-attempt probe
 /// budget scaled by `attempt` with no upper bound, so an operator-raised
@@ -1220,7 +1224,7 @@ fn probe_budget_is_capped_at_the_multiplier_ceiling() {
     let base = std::time::Duration::from_secs(30);
 
     for (attempt, want_secs) in [(0, 30), (1, 30), (2, 60), (3, 90)] {
-        let got = probe_budget(base, attempt);
+        let got = probe_budget(base, attempt, MAX_PROBE_TIMEOUT_MULTIPLIER);
         assert_eq!(
             got.timeout.as_secs(),
             want_secs,
@@ -1230,7 +1234,7 @@ fn probe_budget_is_capped_at_the_multiplier_ceiling() {
     }
 
     for attempt in [4, 10, 100] {
-        let got = probe_budget(base, attempt);
+        let got = probe_budget(base, attempt, MAX_PROBE_TIMEOUT_MULTIPLIER);
         assert_eq!(
             got.timeout.as_secs(),
             90,
@@ -1255,7 +1259,7 @@ fn probe_budget_is_capped_at_the_multiplier_ceiling() {
 #[test]
 fn probe_budget_saturates_instead_of_overflowing() {
     let base = std::time::Duration::from_secs(u64::MAX);
-    let got = probe_budget(base, 3);
+    let got = probe_budget(base, 3, MAX_PROBE_TIMEOUT_MULTIPLIER);
     assert_eq!(
         got.timeout, base,
         "an un-multipliable base is already effectively unbounded — use it as-is"
@@ -2537,3 +2541,14 @@ fn lock_holder_is_stale_only_when_the_image_postdates_its_start() {
         LockHolder::HealthyPeer
     );
 }
+
+// #12582: the graceful python embedder re-arms after a fall back to ort. A
+// child of this module so it reuses the private fakes above.
+#[path = "tests_12582.rs"]
+mod tests_12582;
+
+// #13576: a clean python sidecar exit restarts it or, once restarts run out,
+// falls back to ort; `/health` reports each state. Real child processes.
+#[cfg(unix)]
+#[path = "tests_13576.rs"]
+mod tests_13576;

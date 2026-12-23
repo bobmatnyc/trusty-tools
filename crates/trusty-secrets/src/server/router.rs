@@ -18,7 +18,7 @@ use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -295,6 +295,9 @@ pub struct State {
     /// nothing. #10459 PR1: from the password database, like
     /// `architect_records`.
     pub(crate) tm_bin_dir: Option<PathBuf>,
+    /// Running `secrets.migrate` bodies; the idle exit waits for them.
+    // #12479: see `migrate::keeps_serving`.
+    pub(crate) migrating: Arc<AtomicUsize>,
     /// Where the unlock grant hears of system sleep (#10524).
     // Tests give a fake, so none registers with the OS.
     pub(crate) power: Arc<dyn super::power::PowerSource>,
@@ -384,6 +387,7 @@ impl State {
             tm_bin_dir: super::ticket_checks::tm_bin_dir(account_home),
             power: Arc::new(super::power::OsPower),
             grant_tick: super::unlock::SENTINEL_TICK,
+            migrating: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -778,7 +782,11 @@ pub(crate) async fn serve_state(
         // #9070: an idle window that ends with a live grant starts another;
         // the listener stays bound throughout.
         // #10524: a live unlock grant defers the idle exit too.
-        let unlocked = || matches!(exit, UdsServeExit::Idle) && unlock::grant_keeps_serving(&state);
+        // #12479: and so does a migrate still waiting on a Keychain prompt.
+        let unlocked = || {
+            matches!(exit, UdsServeExit::Idle)
+                && (unlock::grant_keeps_serving(&state) || super::migrate::keeps_serving(&state))
+        };
         if serving_ends(exit, &state.grants) && !unlocked() {
             break exit;
         }

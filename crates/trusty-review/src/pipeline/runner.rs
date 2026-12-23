@@ -59,6 +59,7 @@ use crate::{
         parser::parse_review_reply, // #9310: tool-call replies parse their input only
         post::{FinalizeAction, decide_action},
         prompt::{ReviewPrMeta, build_review_prompt_with_sections}, // #9197
+        reasoning::reviewer_call,                                  // #13849
         runner_context::{gather_context, gather_external_context_md},
         runner_mapreduce::{MapReduceRun, run_mapreduce_branch},
         trigger::TriggerDecision,
@@ -610,6 +611,7 @@ async fn run_pipeline(
             input.caller_context.author_intent.as_deref(),
             applied.prompt_sections(),
         ),
+        &config.role_models.reviewer_output_caps, // #13226, #13849
     );
     debug!(model = %input.reviewer_model, "calling LLM reviewer");
 
@@ -618,7 +620,7 @@ async fn run_pipeline(
     // `output_tokens` against this ceiling.
     let requested_max_tokens = llm_req.max_tokens;
 
-    let llm_resp = match deps.llm.complete(llm_req).await {
+    let llm_resp = match reviewer_call(&deps.llm, llm_req, config, &input.reviewer_model).await {
         Ok(resp) => resp,
         Err(e) => {
             // Fail-CLOSED (#1241 supersedes spec REV-130): an LLM/transport error
@@ -636,7 +638,7 @@ async fn run_pipeline(
         model = %crate::llm::bedrock::arn::mask_account_ids(&llm_resp.model),
         input_tokens = llm_resp.input_tokens,
         output_tokens = llm_resp.output_tokens,
-        cost_usd = llm_resp.cost_usd,
+        cost_usd = ?llm_resp.cost_usd,
         latency_ms = llm_resp.latency_ms,
         "LLM reviewer call complete"
     );
@@ -675,11 +677,12 @@ async fn run_pipeline(
             max_tokens = requested_max_tokens,
             "LLM output hit the token ceiling — treating as truncated → UNKNOWN (fail-closed, #1241)"
         );
-        result.verdict = Verdict::Unknown;
-        result.error = Some(format!(
-            "review output truncated at token ceiling ({}/{} tokens) — could not review",
-            llm_resp.output_tokens, requested_max_tokens
-        ));
+        // #13226: a named partial result (Degraded), never `no_reviewer_output`.
+        truncation::mark_truncated_partial(
+            &mut result,
+            llm_resp.output_tokens,
+            requested_max_tokens,
+        );
         return abort_dry(result, config, &input, &deps, DedupClaim::Held).await;
     }
 
@@ -839,7 +842,7 @@ async fn run_pipeline(
             verdict = %result.verdict,
             diff_len = diff.len(),
             output_tokens = result.output_tokens,
-            cost_usd = result.cost_estimate_usd,
+            cost_usd = ?result.cost_estimate_usd,
             latency_ms = result.latency_ms,
             "flagged shallow clean review — zero findings with implausibly low \
              token spend for this diff size (#1877); grade capped at B-"

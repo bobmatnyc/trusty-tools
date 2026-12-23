@@ -13,7 +13,7 @@
 //! `rehydrate_dedupes_concurrent_callers_onto_one_scan`, and
 //! `rehydrate_is_deterministic_across_repeated_cycles_over_cap` (issue
 //! #3684's determinism guarantee). Also the code-critic review findings
-//! (issue #3683): `rehydrate_gate_clears_after_a_panic_in_the_commit_phase`
+//! (issue #3683): `rehydrate_gate_clears_after_a_panic_before_the_chunk_publish`
 //! (finding 1), `rehydrate_commit_skips_flag_clear_when_evict_races_it` +
 //! `rehydrate_commit_survives_evict_racing_the_generation_critical_section`
 //! (finding 2, the latter round-3's remaining HIGH), and
@@ -324,14 +324,16 @@ async fn rehydrate_is_deterministic_across_repeated_cycles_over_cap() {
 
 // ── Code-critic review round 2 (issue #3683): panic safety + evict race ───
 
-/// Finding 1 (HIGH): a panic anywhere in the detached rehydrate task's
-/// commit phase must NOT permanently wedge `rehydrate_inflight` — the
-/// `RehydrateGateClearOnDrop` guard must clear it regardless, and a
-/// SUBSEQUENT caller must get a fresh, successful rehydrate attempt, not be
-/// denied forever.
+/// Finding 1 (HIGH): a panic in the detached rehydrate task must NOT
+/// permanently wedge `rehydrate_inflight` — the `RehydrateGateClearOnDrop`
+/// guard must clear it regardless, and a SUBSEQUENT caller must get a fresh,
+/// successful rehydrate attempt, not be denied forever. The injection point
+/// is right after the scan, before the #10193 chunk publish; the build-phase
+/// panic after the publish is
+/// `a_panic_in_the_bm25_build_leaves_the_chunks_live_and_the_next_query_rehydrates`.
 #[tokio::test]
 #[serial_test::serial]
-async fn rehydrate_gate_clears_after_a_panic_in_the_commit_phase() {
+async fn rehydrate_gate_clears_after_a_panic_before_the_chunk_publish() {
     let dir = tempfile::tempdir().unwrap();
     let redb_path = dir.path().join("index.redb");
     let idx = make_indexer_with_corpus(&redb_path);
@@ -350,8 +352,8 @@ async fn rehydrate_gate_clears_after_a_panic_in_the_commit_phase() {
     assert!(idx.bm25_entities_evicted.load(Ordering::Relaxed));
     assert!(idx.chunks_evicted.load(Ordering::Relaxed));
 
-    // Inject a panic right after the scan completes — inside the commit
-    // phase, after `RehydrateGateClearOnDrop` is already live.
+    // Inject a panic right after the scan completes — before the chunk
+    // publish, after `RehydrateGateClearOnDrop` is already live.
     let armed = super::idle_evict::CommitPhasePanicArmed::arm(&idx);
 
     // `ensure_bm25_entities_loaded` becomes the leader, spawns the detached

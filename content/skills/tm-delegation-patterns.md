@@ -3,7 +3,7 @@ name: tm-delegation-patterns
 description: Delegation matrices and agent-selection decision trees for the trusty-mpm PM, plus PM re-engagement of a parked or CI-waiting subagent — what to do when an agent hands back with CI pending, checks unsettled, or a backgrounded wait it expects to wake it
 user-invocable: false
 metadata:
-  version: "1.3.1"
+  version: "1.3.2"
 category: pm-reference
 tags: [delegation, agents, patterns, pm-required]
 effort: high
@@ -114,10 +114,10 @@ pushed it past the 250K context notice mid-task.
 ## Structural Delegation Brief
 
 ```
-Task: [Specific measurable action]
+Task: zz-T0x@0101 [your Intent Ledger task id and its @MMDD stamp]
 Agent: [deployed subagent_type]
 Requirements:
-  Objective: [Measurable outcome]
+  Objective: [Specific measurable action and its measurable outcome]
   Findings: [What is already known, with its evidence — not a chosen mechanism]
   Sources (path @ revision, role): [Each file the agent must open first, and why]
   Preserve: [What must not change: behaviour, files, text]
@@ -129,6 +129,12 @@ Requirements:
   Verification: Evidence of criteria met
   Hand-back: Read / Not found / Not read, one line each per source
 ```
+
+**The first line names the task.** It is `Task: <id>@MMDD` with an Intent Ledger
+id, such as `Task: zz-T0x@0101`; `Task: zz-T0x` also passes. A dashboard id
+(`T93`) or a goal id does not. Under `[pm] task_ref_mode` in
+`~/.trusty-mpm/config.toml`, a PM dispatch with no such line gets a warning in
+`warn` (the 2.0 default) and is denied as GP-057 in `refuse`.
 
 <!-- rule:tm-delegation-patterns/brief-sources-preserve-fields -->
 **Sources, Preserve and Hand-back, every brief.** Name each file the agent must

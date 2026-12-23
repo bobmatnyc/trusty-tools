@@ -8,7 +8,7 @@
     "D0y",
     "--allow-id",
     "--json",
-    "{\"kind\": \"decision\", \"status\": \"open\", \"title\": \"Restored\", \"task\": \"T01\"}"
+    "{\"kind\": \"decision\", \"status\": \"open\", \"title\": \"Restored\", \"task\": \"T01\", \"summary\": \"A sample summary of the item\"}"
   ],
   "stdin": "",
   "env": {
@@ -41,7 +41,7 @@
   "exit": 0,
   "writes": {
     "local/owner-queue/.lock": "",
-    "local/owner-queue/items/D0y.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"task\": \"T01\",\n  \"title\": \"Restored\",\n  \"version\": 1\n}\n"
+    "local/owner-queue/items/D0y.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"open\",\n  \"summary\": \"A sample summary of the item\",\n  \"task\": \"T01\",\n  \"title\": \"Restored\",\n  \"version\": 1\n}\n"
   },
   "clock": 1795784400
 }

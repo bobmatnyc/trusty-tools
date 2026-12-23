@@ -1,0 +1,325 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "13d320864616d09fdef923f4016adfd5647ba0f8",
+  "scripts_tree": "b1f1cbfe319c33e4c94f71f5b6aba604386fa46e",
+  "scripts": {
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_feed.py": "aa3f39f6133e455b47f54cd16fbcc3ab194459ee",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "token_watch.py#blob": "a4b4b909eddfa490d0ede52011b7c1a5085ef04f"
+  }
+ },
+ "view": "feed_store",
+ "cases": [
+  {
+   "name": "latest",
+   "files": {
+    "local/usage/ledger.jsonl": "{\"account\": \"Ops@Example.com\", \"pct5h\": 10, \"reset5h\": \"2025-12-02T20:00:00Z\", \"pctwk\": 40, \"resetwk\": \"x\", \"ts\": \"2025-12-02T10:00:00Z\", \"source\": \"probe\"}\n{\"account\": \"ops@example.com\", \"pct5h\": 12, \"ts\": \"2025-12-02T11:00:00Z\", \"source\": \"probe\"}\n{\"account\": \"ops@example.com\", \"pct5h\": 99, \"ts\": \"2025-12-01T11:00:00Z\", \"source\": \"old\"}\n{\"account\": \"acct6\", \"pct5h\": 1, \"ts\": \"2025-12-02T12:00:00Z\"}\n{\"account\": \"\", \"ts\": \"z\"}\n{\"account\": \"dev+bot@host.example.com\", \"pct5h\": 5.5, \"ts\": 3}\n{\"account\": \"dev+bot@host.example.com\", \"pct5h\": 6.5, \"ts\": null}\n{\"account\": \"@\", \"pct5h\": 1}\n[1, 2]\ngarbage\n{\"account\": \"late@example.com\", \"pctwk\": 1, \"ts\": \"2025-12-02T09:00:00Z\"}\r\n"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "latest",
+    "ledger": "$ROOT/local/usage/ledger.jsonl"
+   },
+   "expect": "{\"result\": {\"ops-example-com\": {\"account\": \"ops@example.com\", \"pct5h\": 12, \"reset5h\": null, \"pctwk\": null, \"resetwk\": null, \"ts\": \"2025-12-02T11:00:00Z\", \"source\": \"probe\"}, \"dev-bot-host-example-com\": {\"account\": \"dev+bot@host.example.com\", \"pct5h\": 6.5, \"reset5h\": null, \"pctwk\": null, \"resetwk\": null, \"ts\": null, \"source\": null}, \"late-example-com\": {\"account\": \"late@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 1, \"resetwk\": null, \"ts\": \"2025-12-02T09:00:00Z\", \"source\": null}}, \"docs\": {\"accounts\": [], \"sessions\": [], \"meta\": []}, \"tree\": [\"local/usage/ledger.jsonl\"], \"stderr\": \"\"}"
+  },
+  {
+   "name": "latest-missing",
+   "files": {},
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "latest",
+    "ledger": "$ROOT/local/usage/none.jsonl"
+   },
+   "expect": "{\"result\": {}, \"docs\": {\"accounts\": [], \"sessions\": [], \"meta\": []}, \"tree\": [], \"stderr\": \"\"}"
+  },
+  {
+   "name": "latest-is-dir",
+   "files": {
+    "local/usage/ledger.jsonl": {
+     "dir": true
+    }
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "latest",
+    "ledger": "$ROOT/local/usage/ledger.jsonl"
+   },
+   "expect": "{\"result\": {\"raised\": \"IsADirectoryError: [Errno 21] Is a directory: '$ROOT/local/usage/ledger.jsonl'\"}, \"docs\": {\"accounts\": [], \"sessions\": [], \"meta\": []}, \"tree\": [], \"stderr\": \"\"}"
+  },
+  {
+   "name": "accounts-write-and-drop",
+   "files": {
+    "oq/accounts/ops-example-com.json": "{\n \"account\": \"ops@example.com\",\n \"pct5h\": 12,\n \"reset5h\": null,\n \"pctwk\": null,\n \"resetwk\": null,\n \"ts\": \"2025-12-02T11:00:00Z\",\n \"source\": \"probe\",\n \"version\": 3\n}",
+    "oq/accounts/stale-example-com.json": "{\n \"account\": \"stale@example.com\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "accounts",
+    "accounts": {
+     "ops-example-com": {
+      "account": "ops@example.com",
+      "pct5h": 12,
+      "reset5h": null,
+      "pctwk": null,
+      "resetwk": null,
+      "ts": "2025-12-02T11:00:00Z",
+      "source": "probe"
+     },
+     "new-example-com": {
+      "account": "new@example.com",
+      "pct5h": 12,
+      "reset5h": null,
+      "pctwk": null,
+      "resetwk": null,
+      "ts": "2025-12-02T11:00:00Z",
+      "source": "probe"
+     }
+    }
+   },
+   "expect": "{\"result\": [\"new-example-com\"], \"docs\": {\"accounts\": [{\"id\": \"new-example-com\", \"version\": 1, \"data\": {\"account\": \"new@example.com\", \"pct5h\": 12, \"pctwk\": null, \"reset5h\": null, \"resetwk\": null, \"source\": \"probe\", \"ts\": \"2025-12-02T11:00:00Z\"}}, {\"id\": \"ops-example-com\", \"version\": 3, \"data\": {\"account\": \"ops@example.com\", \"pct5h\": 12, \"reset5h\": null, \"pctwk\": null, \"resetwk\": null, \"ts\": \"2025-12-02T11:00:00Z\", \"source\": \"probe\"}}], \"sessions\": [], \"meta\": []}, \"tree\": [\"oq/accounts/new-example-com.json\", \"oq/accounts/ops-example-com.json\", \"owner-queue-archive/pruned.jsonl\"], \"stderr\": \"dashboard_feed: dropping stale accounts/stale-example-com (not in the ledger's latest readings)\\n\"}"
+  },
+  {
+   "name": "accounts-unchanged",
+   "files": {
+    "oq/accounts/ops-example-com.json": "{\n \"account\": \"ops@example.com\",\n \"pct5h\": 12,\n \"reset5h\": null,\n \"pctwk\": null,\n \"resetwk\": null,\n \"ts\": \"2025-12-02T11:00:00Z\",\n \"source\": \"probe\",\n \"version\": 3\n}",
+    "oq/accounts/stale-example-com.json": "{\n \"account\": \"stale@example.com\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "accounts",
+    "accounts": {
+     "ops-example-com": {
+      "account": "ops@example.com",
+      "pct5h": 12,
+      "reset5h": null,
+      "pctwk": null,
+      "resetwk": null,
+      "ts": "2025-12-02T11:00:00Z",
+      "source": "probe"
+     },
+     "stale-example-com": {
+      "account": "stale@example.com"
+     }
+    }
+   },
+   "expect": "{\"result\": [], \"docs\": {\"accounts\": [{\"id\": \"ops-example-com\", \"version\": 3, \"data\": {\"account\": \"ops@example.com\", \"pct5h\": 12, \"reset5h\": null, \"pctwk\": null, \"resetwk\": null, \"ts\": \"2025-12-02T11:00:00Z\", \"source\": \"probe\"}}, {\"id\": \"stale-example-com\", \"version\": 1, \"data\": {\"account\": \"stale@example.com\"}}], \"sessions\": [], \"meta\": []}, \"tree\": [\"oq/accounts/ops-example-com.json\", \"oq/accounts/stale-example-com.json\"], \"stderr\": \"\"}"
+  },
+  {
+   "name": "accounts-empty-keeps-all",
+   "files": {
+    "oq/accounts/ops-example-com.json": "{\n \"account\": \"ops@example.com\",\n \"pct5h\": 12,\n \"reset5h\": null,\n \"pctwk\": null,\n \"resetwk\": null,\n \"ts\": \"2025-12-02T11:00:00Z\",\n \"source\": \"probe\",\n \"version\": 3\n}",
+    "oq/accounts/stale-example-com.json": "{\n \"account\": \"stale@example.com\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "accounts",
+    "accounts": {}
+   },
+   "expect": "{\"result\": [], \"docs\": {\"accounts\": [{\"id\": \"ops-example-com\", \"version\": 3, \"data\": {\"account\": \"ops@example.com\", \"pct5h\": 12, \"reset5h\": null, \"pctwk\": null, \"resetwk\": null, \"ts\": \"2025-12-02T11:00:00Z\", \"source\": \"probe\"}}, {\"id\": \"stale-example-com\", \"version\": 1, \"data\": {\"account\": \"stale@example.com\"}}], \"sessions\": [], \"meta\": []}, \"tree\": [\"oq/accounts/ops-example-com.json\", \"oq/accounts/stale-example-com.json\"], \"stderr\": \"\"}"
+  },
+  {
+   "name": "accounts-fresh-store",
+   "files": {},
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "accounts",
+    "accounts": {
+     "a-example-com": {
+      "account": "ops@example.com",
+      "pct5h": 1.5,
+      "reset5h": null,
+      "pctwk": null,
+      "resetwk": null,
+      "ts": "2025-12-02T11:00:00Z",
+      "source": "probe"
+     }
+    }
+   },
+   "expect": "{\"result\": [\"a-example-com\"], \"docs\": {\"accounts\": [{\"id\": \"a-example-com\", \"version\": 1, \"data\": {\"account\": \"ops@example.com\", \"pct5h\": 1.5, \"pctwk\": null, \"reset5h\": null, \"resetwk\": null, \"source\": \"probe\", \"ts\": \"2025-12-02T11:00:00Z\"}}], \"sessions\": [], \"meta\": []}, \"tree\": [\"oq/accounts/a-example-com.json\"], \"stderr\": \"\"}"
+  },
+  {
+   "name": "accounts-other-format",
+   "files": {
+    "oq/accounts.jsonl": ""
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "accounts",
+    "accounts": {
+     "a": {
+      "account": "ops@example.com",
+      "pct5h": 12,
+      "reset5h": null,
+      "pctwk": null,
+      "resetwk": null,
+      "ts": "2025-12-02T11:00:00Z",
+      "source": "probe"
+     }
+    }
+   },
+   "expect": "{\"result\": {\"raised\": \"StoreError: $ROOT/oq holds accounts.jsonl: set DASHBOARD_FORMAT=jsonl\"}, \"docs\": {\"accounts\": {\"raised\": \"StoreError: $ROOT/oq holds accounts.jsonl: set DASHBOARD_FORMAT=jsonl\"}, \"sessions\": [], \"meta\": []}, \"tree\": [\"oq/accounts.jsonl\"], \"stderr\": \"\"}"
+  },
+  {
+   "name": "apply",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"usage\": {\n  \"agents_active\": 1,\n  \"measured_at\": \"old\",\n  \"idle_min\": 9\n },\n \"version\": 4\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"usage\": {\n  \"agents_active\": 2,\n  \"measured_at\": \"old\"\n },\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-none\",\n \"version\": 1\n}",
+    "oq/sessions/S04.json": "{\n \"name\": 7,\n \"version\": 1\n}",
+    "oq/meta/state.json": "{\n \"owner_name\": \"Owner\",\n \"fleet_usage\": {\n  \"agents_total\": 1\n },\n \"version\": 2\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "apply",
+    "feed": {
+     "sessions": {
+      "tm-alpha": {
+       "agents_active": 1,
+       "measured_at": "new",
+       "idle_min": 0
+      },
+      "tm-beta": {
+       "agents_active": 3,
+       "measured_at": "new"
+      },
+      "tm-none": null
+     },
+     "fleet": {
+      "agents_total": 4,
+      "measured_at": "new"
+     }
+    }
+   },
+   "expect": "{\"result\": {\"wrote\": [\"S02\", \"meta/state\"], \"conflicts\": [], \"errors\": []}, \"docs\": {\"accounts\": [], \"sessions\": [{\"id\": \"S01\", \"version\": 4, \"data\": {\"name\": \"tm-alpha\", \"usage\": {\"agents_active\": 1, \"measured_at\": \"old\", \"idle_min\": 9}}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"name\": \"tm-beta\", \"usage\": {\"agents_active\": 3, \"measured_at\": \"new\"}}}, {\"id\": \"S03\", \"version\": 1, \"data\": {\"name\": \"tm-none\"}}, {\"id\": \"S04\", \"version\": 1, \"data\": {\"name\": 7}}], \"meta\": [{\"id\": \"state\", \"version\": 3, \"data\": {\"fleet_usage\": {\"agents_total\": 4, \"measured_at\": \"new\"}, \"owner_name\": \"Owner\"}}]}, \"tree\": [\"oq/meta/state.json\", \"oq/sessions/S01.json\", \"oq/sessions/S02.json\", \"oq/sessions/S03.json\", \"oq/sessions/S04.json\"], \"stderr\": \"\"}"
+  },
+  {
+   "name": "apply-unchanged",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"usage\": {\n  \"agents_active\": 1,\n  \"measured_at\": \"old\",\n  \"idle_min\": 9\n },\n \"version\": 4\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"usage\": {\n  \"agents_active\": 2,\n  \"measured_at\": \"old\"\n },\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-none\",\n \"version\": 1\n}",
+    "oq/sessions/S04.json": "{\n \"name\": 7,\n \"version\": 1\n}",
+    "oq/meta/state.json": "{\n \"owner_name\": \"Owner\",\n \"fleet_usage\": {\n  \"agents_total\": 1\n },\n \"version\": 2\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "apply",
+    "feed": {
+     "sessions": {
+      "tm-alpha": {
+       "agents_active": 1,
+       "measured_at": "x",
+       "idle_min": 3
+      }
+     },
+     "fleet": {
+      "agents_total": 1,
+      "measured_at": "y"
+     }
+    }
+   },
+   "expect": "{\"result\": {\"wrote\": [], \"conflicts\": [], \"errors\": []}, \"docs\": {\"accounts\": [], \"sessions\": [{\"id\": \"S01\", \"version\": 4, \"data\": {\"name\": \"tm-alpha\", \"usage\": {\"agents_active\": 1, \"measured_at\": \"old\", \"idle_min\": 9}}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\", \"usage\": {\"agents_active\": 2, \"measured_at\": \"old\"}}}, {\"id\": \"S03\", \"version\": 1, \"data\": {\"name\": \"tm-none\"}}, {\"id\": \"S04\", \"version\": 1, \"data\": {\"name\": 7}}], \"meta\": [{\"id\": \"state\", \"version\": 2, \"data\": {\"owner_name\": \"Owner\", \"fleet_usage\": {\"agents_total\": 1}}}]}, \"tree\": [\"oq/meta/state.json\", \"oq/sessions/S01.json\", \"oq/sessions/S02.json\", \"oq/sessions/S03.json\", \"oq/sessions/S04.json\"], \"stderr\": \"\"}"
+  },
+  {
+   "name": "apply-no-meta",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"usage\": {\n  \"agents_active\": 1,\n  \"measured_at\": \"old\",\n  \"idle_min\": 9\n },\n \"version\": 4\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"usage\": {\n  \"agents_active\": 2,\n  \"measured_at\": \"old\"\n },\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-none\",\n \"version\": 1\n}",
+    "oq/sessions/S04.json": "{\n \"name\": 7,\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "apply",
+    "feed": {
+     "sessions": {
+      "tm-alpha": {
+       "agents_active": 1,
+       "measured_at": "new",
+       "idle_min": 0
+      },
+      "tm-beta": {
+       "agents_active": 3,
+       "measured_at": "new"
+      },
+      "tm-none": null
+     },
+     "fleet": {
+      "agents_total": 4,
+      "measured_at": "new"
+     }
+    }
+   },
+   "expect": "{\"result\": {\"wrote\": [\"S02\"], \"conflicts\": [], \"errors\": []}, \"docs\": {\"accounts\": [], \"sessions\": [{\"id\": \"S01\", \"version\": 4, \"data\": {\"name\": \"tm-alpha\", \"usage\": {\"agents_active\": 1, \"measured_at\": \"old\", \"idle_min\": 9}}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"name\": \"tm-beta\", \"usage\": {\"agents_active\": 3, \"measured_at\": \"new\"}}}, {\"id\": \"S03\", \"version\": 1, \"data\": {\"name\": \"tm-none\"}}, {\"id\": \"S04\", \"version\": 1, \"data\": {\"name\": 7}}], \"meta\": []}, \"tree\": [\"oq/sessions/S01.json\", \"oq/sessions/S02.json\", \"oq/sessions/S03.json\", \"oq/sessions/S04.json\"], \"stderr\": \"\"}"
+  },
+  {
+   "name": "apply-empty-fleet",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"usage\": {\n  \"agents_active\": 1,\n  \"measured_at\": \"old\",\n  \"idle_min\": 9\n },\n \"version\": 4\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"usage\": {\n  \"agents_active\": 2,\n  \"measured_at\": \"old\"\n },\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-none\",\n \"version\": 1\n}",
+    "oq/sessions/S04.json": "{\n \"name\": 7,\n \"version\": 1\n}",
+    "oq/meta/state.json": "{\n \"owner_name\": \"Owner\",\n \"fleet_usage\": {\n  \"agents_total\": 1\n },\n \"version\": 2\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "apply",
+    "feed": {
+     "sessions": {},
+     "fleet": {}
+    }
+   },
+   "expect": "{\"result\": {\"wrote\": [], \"conflicts\": [], \"errors\": []}, \"docs\": {\"accounts\": [], \"sessions\": [{\"id\": \"S01\", \"version\": 4, \"data\": {\"name\": \"tm-alpha\", \"usage\": {\"agents_active\": 1, \"measured_at\": \"old\", \"idle_min\": 9}}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\", \"usage\": {\"agents_active\": 2, \"measured_at\": \"old\"}}}, {\"id\": \"S03\", \"version\": 1, \"data\": {\"name\": \"tm-none\"}}, {\"id\": \"S04\", \"version\": 1, \"data\": {\"name\": 7}}], \"meta\": [{\"id\": \"state\", \"version\": 2, \"data\": {\"owner_name\": \"Owner\", \"fleet_usage\": {\"agents_total\": 1}}}]}, \"tree\": [\"oq/meta/state.json\", \"oq/sessions/S01.json\", \"oq/sessions/S02.json\", \"oq/sessions/S03.json\", \"oq/sessions/S04.json\"], \"stderr\": \"\"}"
+  },
+  {
+   "name": "apply-other-format",
+   "files": {
+    "oq/sessions.jsonl": ""
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "op": "apply",
+    "feed": {
+     "sessions": {
+      "tm-alpha": {
+       "agents_active": 1,
+       "measured_at": "new",
+       "idle_min": 0
+      },
+      "tm-beta": {
+       "agents_active": 3,
+       "measured_at": "new"
+      },
+      "tm-none": null
+     },
+     "fleet": {
+      "agents_total": 4,
+      "measured_at": "new"
+     }
+    }
+   },
+   "expect": "{\"result\": {\"wrote\": [], \"conflicts\": [], \"errors\": [\"$ROOT/oq holds sessions.jsonl: set DASHBOARD_FORMAT=jsonl\"]}, \"docs\": {\"accounts\": [], \"sessions\": {\"raised\": \"StoreError: $ROOT/oq holds sessions.jsonl: set DASHBOARD_FORMAT=jsonl\"}, \"meta\": []}, \"tree\": [\"oq/sessions.jsonl\"], \"stderr\": \"\"}"
+  }
+ ]
+}

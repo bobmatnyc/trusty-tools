@@ -88,9 +88,10 @@ fn apply_llm_response_body_is_rendered_not_dumped() {
         model: "m".to_string(),
         input_tokens: 1,
         output_tokens: 1,
-        cost_usd: 0.0,
+        cost_usd: Some(0.0),
         latency_ms: 1,
         finish_reason: Some("stop".to_string()),
+        ..Default::default()
     };
     result.apply_llm_response(&resp);
     result.review_body = render_review_body(&result.review_body);

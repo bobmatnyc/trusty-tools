@@ -66,6 +66,7 @@ fn result_line(r: &OpOut) -> String {
         Some(v) => pairs.push(("version".into(), PyValue::Int(v.clone()))),
         None => pairs.push(("deleted".into(), PyValue::Bool(true))),
     }
+    pairs.extend(r.extra.iter().cloned()); // #13516
     json(&PyValue::Dict(pairs))
 }
 

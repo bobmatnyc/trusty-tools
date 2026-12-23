@@ -133,7 +133,12 @@ pub struct StartArgs {
     /// auto-starts the daemon, so both sides use one socket. Must be an
     /// absolute path. A missing parent is created at `0700`; an existing one
     /// other than the data directory is never chmodded, and is refused unless `0700`.
-    /// The lockfile stays under the data directory.
+    /// The lockfile stays under the data directory, so a second daemon on
+    /// another socket and the same data directory is refused. #12840: on the
+    /// production data directory (no `--data-dir` / `TRUSTY_DATA_DIR`, or one
+    /// naming the default) a socket other than `<data dir>/trusty-search.sock`
+    /// is refused before the lock is taken; the error names the lock holder's
+    /// pid and socket. Isolate with `--data-dir` to use another socket.
     #[arg(long, value_name = "PATH", value_parser = parse_socket_path)]
     pub(crate) socket: Option<std::path::PathBuf>,
 }

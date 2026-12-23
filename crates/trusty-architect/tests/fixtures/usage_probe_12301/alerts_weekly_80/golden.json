@@ -1,0 +1,37 @@
+{
+ "case": "alerts_weekly_80",
+ "kind": "alerts",
+ "python_source": "usage.py:644 usage_alerts (WEEK_WARN 80)",
+ "source": {
+  "repo": "architect",
+  "commit": "3422ecff70b657b4796d5970f8b4a751b064106e",
+  "scripts_tree": "f476a23cad24bbadbfdbb9d68c2c86f78e776af6",
+  "scripts": {
+   "usage.py": "ba952a9084753492e2b22e0b04b68ed16995aef6"
+  }
+ },
+ "input": {
+  "rows": [
+   {
+    "ts": "2026-10-09T23:30:00Z",
+    "account": "a@x",
+    "pct5h": 10,
+    "reset5h": "2026-10-10T03:00:00Z",
+    "pctwk": 80,
+    "resetwk": "2026-10-14T00:00:00Z",
+    "weekly_models": {},
+    "source": "statusline-cache"
+   }
+  ],
+  "now": "2026-10-10T00:00:00Z",
+  "current": "a@x"
+ },
+ "python": {
+  "ok": [
+   [
+    "wk>=80:a@x:2026-10-14T00:00:00Z",
+    "a@x weekly usage 80% (resets in 4 d 0 h)."
+   ]
+  ]
+ }
+}

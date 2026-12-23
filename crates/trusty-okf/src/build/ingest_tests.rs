@@ -561,3 +561,206 @@ fn reingest_over_a_deprecated_concept_writes_content_and_keeps_status() {
         "{err}"
     );
 }
+
+// #12453: doc-store files whose paths differ only by extension.
+
+/// A doc-store source over `dir`, deletion-tombstoning on, as the assistants' doc-store
+/// ingest verb runs it (a full-corpus walk).
+fn docstore_spec(dir: &std::path::Path) -> SourceSpec {
+    let mut s = SourceSpec::new(
+        "docs",
+        Some("sources"),
+        Locator::DocStore {
+            path: dir.to_string_lossy().into_owned(),
+            extensions: vec![],
+            recursive: true,
+        },
+        "2026-07-24T00:00:00Z",
+    );
+    s.tombstone_deleted = true;
+    s
+}
+
+/// Write `files` under a fresh temp dir.
+fn doc_tree(files: &[(&str, String)]) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    for (rel, text) in files {
+        std::fs::write(tmp.path().join(rel), text).unwrap();
+    }
+    tmp
+}
+
+/// A document over [`crate::build::docstore::DEFAULT_CHUNK_CHARS`], so the
+/// scan splits it into parts.
+fn big(word: &str) -> String {
+    let para = word.repeat(1_000 / word.len().max(1));
+    vec![para.as_str(); 30].join("\n\n")
+}
+
+/// Scan `docs` the way the assistants' doc-store ingest verb does and ingest the items.
+fn ingest_tree(store: &Kb, docs: &tempfile::TempDir, now: &str) -> (usize, IngestReport) {
+    let dir = docs.path().canonicalize().unwrap();
+    let policy = crate::build::policy::DocStorePolicy::new(vec![dir.clone()]);
+    let scan = crate::build::docstore::scan(
+        &dir,
+        &[],
+        true,
+        crate::build::docstore::DEFAULT_CHUNK_CHARS,
+        &policy,
+    )
+    .unwrap();
+    let report = store
+        .ingest_items(&docstore_spec(&dir), &scan.items, true, now)
+        .unwrap();
+    (scan.items.len(), report)
+}
+
+/// The concept path the ledger pins for `item_id`.
+fn pinned(store: &Kb, item_id: &str) -> String {
+    Ledger::load(&store.root, "docs")
+        .unwrap()
+        .get(item_id)
+        .unwrap_or_else(|| panic!("no ledger record for {item_id}"))
+        .entity
+        .clone()
+}
+
+/// Why (#12453): two or three files that differ only by extension slugified
+/// to one concept path, and ingest refused all of them — the files were
+/// silently absent from the store. Split parts collided the same way.
+/// What: a group of two (both over the split threshold) and a group of three
+/// (one over it) plus a lone file; asserts every item ingests to its own
+/// concept and nothing is refused; then a second run is all unchanged.
+/// Test: self-contained.
+#[test]
+fn same_stem_files_of_different_extensions_all_ingest_once() {
+    let (_t, store) = store();
+    let docs = doc_tree(&[
+        ("notes.md", big("m")),
+        ("notes.txt", big("t")),
+        ("report.md", "md report".into()),
+        ("report.json", "{\"json\": true}".into()),
+        ("report.csv", big("c")),
+        ("solo.md", "alone".into()),
+    ]);
+
+    let (n, first) = ingest_tree(&store, &docs, "t1");
+    assert!(n > 6, "the big files split into parts; got {n} items");
+    assert_eq!(first.failed, Vec::new(), "nothing is refused");
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    assert_eq!(first.ingested, n, "every item is written");
+    let ledger = Ledger::load(&store.root, "docs").unwrap();
+    let paths: BTreeSet<String> = ledger.records().map(|r| r.entity.clone()).collect();
+    assert_eq!(paths.len(), n, "one concept per item: {paths:?}");
+    for entity in &paths {
+        let file = store
+            .root
+            .join(ConceptId::parse(entity).unwrap().file_name());
+        assert!(file.is_file(), "{entity} is on disk");
+    }
+    assert_eq!(
+        pinned(&store, "solo.md"),
+        "sources/solo",
+        "a lone file keeps its stem"
+    );
+    assert_eq!(pinned(&store, "report.md"), "sources/report-md");
+    assert_eq!(pinned(&store, "report.csv#0"), "sources/report-csv-part-1");
+    assert_eq!(pinned(&store, "notes.txt#1"), "sources/notes-txt-part-2");
+
+    let (_, second) = ingest_tree(&store, &docs, "t2");
+    assert_eq!(
+        (
+            second.ingested,
+            second.updated,
+            second.skipped,
+            second.tombstoned
+        ),
+        (0, 0, n, 0),
+        "a re-run is all unchanged"
+    );
+    assert_eq!(second.failed, Vec::new());
+}
+
+/// Why (#12453): the fix must not move a concept an existing store already
+/// holds — a renamed path would tombstone and re-create it.
+/// What: ingests a tree with `notes.md` alone, then adds `notes.txt`;
+/// asserts `notes.md` stays unchanged at its old path and `notes.txt` gets
+/// its own concept.
+/// Test: self-contained.
+#[test]
+fn an_existing_concept_keeps_its_path_when_a_same_stem_file_arrives() {
+    let (_t, store) = store();
+    let docs = doc_tree(&[("notes.md", "md".into()), ("solo.md", "alone".into())]);
+    let (_, first) = ingest_tree(&store, &docs, "t1");
+    assert_eq!((first.ingested, first.failed.len()), (2, 0));
+    assert_eq!(pinned(&store, "notes.md"), "sources/notes");
+
+    std::fs::write(docs.path().join("notes.txt"), "txt").unwrap();
+    let (_, second) = ingest_tree(&store, &docs, "t2");
+    assert_eq!(second.failed, Vec::new(), "the new file is not refused");
+    assert_eq!(
+        (second.ingested, second.skipped, second.tombstoned),
+        (1, 2, 0),
+        "only notes.txt is new; nothing is tombstoned"
+    );
+    assert_eq!(pinned(&store, "notes.md"), "sources/notes");
+    assert_eq!(pinned(&store, "solo.md"), "sources/solo");
+    assert_ne!(pinned(&store, "notes.txt"), "sources/notes");
+}
+
+/// Why (#12453, fail-closed): a slug collision that the extension does not
+/// resolve must still be refused, never written over another file.
+/// What: `a b.md` and `a-b.md` slug to one path with or without the
+/// extension; asserts both are refused with `collision` and no concept is
+/// written.
+/// Test: self-contained.
+#[test]
+fn a_collision_the_extension_cannot_resolve_is_still_refused() {
+    let (_t, store) = store();
+    let docs = doc_tree(&[("a b.md", "one".into()), ("a-b.md", "two".into())]);
+    let (_, report) = ingest_tree(&store, &docs, "t1");
+    let mut refused: Vec<(&str, &str)> = report
+        .failed
+        .iter()
+        .map(|f| (f.item_id.as_str(), f.reason.as_str()))
+        .collect();
+    refused.sort_unstable();
+    assert_eq!(
+        refused,
+        vec![("a b.md", "collision"), ("a-b.md", "collision")]
+    );
+    assert_eq!(report.ingested, 0);
+}
+
+/// Why (#12453): an extension-kept name can equal another file's bare slug —
+/// `notes.md` named `notes-md` collided with `notes-md.txt`, which ingested
+/// before the extension rule, and both were refused.
+/// What: for `notes-md.txt` and `notes-md.md` in turn, beside `notes.md` and
+/// `notes.txt`; asserts all three ingest to distinct concepts, the third file
+/// keeps its bare slug, and a second run is all unchanged.
+/// Test: self-contained.
+#[test]
+fn an_extension_kept_name_yields_to_a_bare_slug_it_equals() {
+    for third in ["notes-md.txt", "notes-md.md"] {
+        let (_t, store) = store();
+        let docs = doc_tree(&[
+            ("notes.md", "md".into()),
+            ("notes.txt", "txt".into()),
+            (third, "third".into()),
+        ]);
+        let (n, first) = ingest_tree(&store, &docs, "t1");
+        assert_eq!(first.failed, Vec::new(), "{third}: nothing is refused");
+        assert_eq!((n, first.ingested), (3, 3), "{third}");
+        assert_eq!(pinned(&store, third), "sources/notes-md", "{third}");
+        assert_eq!(pinned(&store, "notes.md"), "sources/notes-md-md");
+        assert_eq!(pinned(&store, "notes.txt"), "sources/notes-txt");
+
+        let (_, second) = ingest_tree(&store, &docs, "t2");
+        assert_eq!(
+            (second.ingested, second.updated, second.skipped),
+            (0, 0, 3),
+            "{third}: a re-run is all unchanged"
+        );
+        assert_eq!(second.failed, Vec::new());
+    }
+}

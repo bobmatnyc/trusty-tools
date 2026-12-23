@@ -1,0 +1,4 @@
+Security
+
+- `POST /api/console/assistants/{id}/ask` never forwards an ask admitted by the loopback listener, which carries `tailscale serve` traffic, as the owner's: the daemon request carries no `origin`, whatever `Tailscale-User-*`, `X-Forwarded-*` or other headers it holds, and a client-supplied `origin` body field is refused with `400` before any dial ([#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453)).
+- The console forwards an ask as the owner's (`origin: "cli"`) only when the tailnet peer gate admitted it and `tailscale whois` reports an untagged node whose login equals the new `TRUSTY_CONSOLE_OWNER_LOGIN` setting. Unset or blank, the default, means no ask is the owner's. The per-ask log line gains an `owner` field ([#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453)).

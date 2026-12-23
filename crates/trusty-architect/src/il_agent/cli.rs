@@ -19,11 +19,14 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::SystemClock;
 use crate::argparse::{Args, HELP, Nargs, Opt, Pos};
 use crate::argparse_sub::{Cli, Cmd, Sub, parse_top};
+use crate::il::Ledger;
 use crate::il::ilio::Lib;
 use crate::il::json::Json;
-use crate::il::store::{Where, resolve_with, shape_ok};
+use crate::il::ops::Ctx;
+use crate::il::store::{Paths, Where, resolve_with, shape_ok};
 use crate::pyjson_file::{LoadError, load};
 use crate::tmux::Tmux;
 use crate::writers::{Outcome, no_checkout, outcome, read_text, universal_newlines};
@@ -121,12 +124,12 @@ fn set(v: Option<&str>) -> Option<&str> {
     v.filter(|s| !s.is_empty())
 }
 
-/// `datg.load_state(project)`: the state, or the `DatgError` text.
+/// `datg.load_state(project)`: the state and its paths, or the `DatgError` text.
 fn load_state(
     project: &Path,
     env: &dyn Fn(&str) -> Option<String>,
     tmux: &dyn Tmux,
-) -> Result<Json, String> {
+) -> Result<(Json, Paths), String> {
     let w = Where {
         project: project.to_path_buf(),
         session: None,
@@ -147,7 +150,7 @@ fn load_state(
     if !shape_ok(&st) {
         return Err("state.json malformed (bad shape); refusing to write".into());
     }
-    Ok(st)
+    Ok((st, paths))
 }
 
 /// `datg._tmux_session`: `display-message -p -t <pane> '#{session_name}'`,
@@ -192,8 +195,8 @@ pub fn run(args: &[String], opts: &mut Options<'_>) -> Outcome {
         (None, Some(root)) => root.join("local").join("ilio"),
         (None, None) => return no_checkout("il_agent.py", hint),
     };
-    let st = match load_state(&project, opts.env, opts.tmux) {
-        Ok(st) => st,
+    let (st, paths) = match load_state(&project, opts.env, opts.tmux) {
+        Ok(loaded) => loaded,
         Err(e) => return outcome(String::new(), format!("il_agent: {e}\n"), 2),
     };
     let lib = Lib::load(Some(&lib_dir));
@@ -218,7 +221,22 @@ pub fn run(args: &[String], opts: &mut Options<'_>) -> Outcome {
                     universal_newlines(String::from_utf8_lossy(&buf).into_owned())
                 }
             };
-            super::handback(&text, &st, &lib, value(&a, 1))
+            // #13041: the check plans and dry-runs the block, as `ilio.check` does.
+            let who = set((opts.env)("ILIO_WHO").as_deref())
+                .unwrap_or("tm-architect")
+                .to_owned();
+            let mut ctx = Ctx {
+                clock: &SystemClock,
+                env_session: (opts.env)("DATG_SESSION").unwrap_or_default(),
+                warnings: Vec::new(),
+            };
+            let ledger = Ledger::new(paths);
+            let mut dry = super::Dry {
+                who: &who,
+                ctx: &mut ctx,
+                ledger: Some(&ledger),
+            };
+            super::handback(&text, &st, &lib, value(&a, 1), &mut dry)
         }
     };
     match result {

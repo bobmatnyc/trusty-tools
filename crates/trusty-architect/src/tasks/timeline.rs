@@ -12,8 +12,9 @@
 //! the current incarnation at a time. The active set is kept ordered, so a
 //! sweep costs O(events log active) rather than the script's
 //! O(events x active).
-//! Known gap: `repo_datg_dirs` (the glob over checkouts) is not ported.
-//! Test: `il_timeline_recordings_replay_clean_against_the_port`.
+//! [`repo_datg_dirs`] is the glob over the watched checkouts (#12292).
+//! Test: `il_timeline_recordings_replay_clean_against_the_port`,
+//! `repo_datg_dirs_matches_python`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -309,4 +310,46 @@ impl Timeline {
     pub fn newest(&self) -> impl Iterator<Item = (&str, f64)> {
         self.newest.iter().map(|(id, k)| (id.as_str(), secs(k.1)))
     }
+}
+
+/// The non-hidden entries of `dir`, sorted (`glob`'s `*`).
+fn visible(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    v.retain(|p| {
+        !p.file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+    });
+    v.sort();
+    v
+}
+
+/// Why: `repo_datg_dirs(root, architect_dir, architect_datg)`: the timeline
+/// input for every watched checkout plus the Architect's own ledger.
+/// What: `{enc(checkout): <checkout>/.trusty-mpm/datg}` for every
+/// `<root>/*/.trusty-mpm/datg` and `<root>/*/*/.trusty-mpm/datg` that exists,
+/// then `architect_dir -> architect_datg`. `root` is a caller input, never a
+/// constant. An unreadable directory reads as empty, as `glob` does.
+/// Test: `repo_datg_dirs_matches_python`.
+// #12292: W3d1, the glob `make_ctx` feeds the timeline.
+pub fn repo_datg_dirs(
+    root: &Path,
+    architect_dir: &str,
+    architect_datg: &Path,
+) -> BTreeMap<String, PathBuf> {
+    let mut out = BTreeMap::new();
+    let mut checkouts = Vec::new();
+    for a in visible(root) {
+        checkouts.push(a.clone());
+        checkouts.extend(visible(&a));
+    }
+    for c in checkouts {
+        let d = c.join(".trusty-mpm").join("datg");
+        if d.exists() {
+            out.insert(crate::tasks::track::dash_ctx::enc(&c.to_string_lossy()), d);
+        }
+    }
+    out.insert(architect_dir.to_owned(), architect_datg.to_path_buf());
+    out
 }

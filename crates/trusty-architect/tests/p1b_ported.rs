@@ -45,12 +45,16 @@ fn info() -> PaneInfo {
 // --- scripts/test_fleet_poll_band.py ---------------------------------------------
 
 fn band(pages: f64) -> &'static str {
+    band_at(Some(60.0), pages)
+}
+
+fn band_at(mem: Option<f64>, pages: f64) -> &'static str {
     builder_band(
         &BandConfig::default(),
         2.0,
         16,
         500.0,
-        Some(60.0),
+        mem,
         Some(pages),
         Some("open"),
     )
@@ -65,11 +69,30 @@ fn test_tiny_swap_deltas_do_not_stop_band() {
     }
 }
 
-// Python: test_large_swap_delta_stops_band
+// #11826: D0w replaced test_large_swap_delta_stops_band with these four.
+// Python: test_swap_burst_with_ample_free_memory_does_not_stop
 #[test]
-fn test_large_swap_delta_stops_band() {
-    assert_eq!(band(BAND_SWAP_ACTIVE_PAGES), "stop");
-    assert_eq!(band(5000.0), "stop");
+fn test_swap_burst_with_ample_free_memory_does_not_stop() {
+    assert_eq!(band_at(Some(95.0), 5000.0), "open");
+}
+
+// Python: test_swap_burst_with_low_free_memory_stops
+#[test]
+fn test_swap_burst_with_low_free_memory_stops() {
+    assert_eq!(band_at(Some(15.0), BAND_SWAP_ACTIVE_PAGES), "stop");
+    assert_eq!(band_at(Some(15.0), 5000.0), "stop");
+}
+
+// Python: test_swap_burst_with_unknown_free_memory_stops
+#[test]
+fn test_swap_burst_with_unknown_free_memory_stops() {
+    assert_eq!(band_at(None, 5000.0), "stop");
+}
+
+// Python: test_low_memory_alone_stops
+#[test]
+fn test_low_memory_alone_stops() {
+    assert_eq!(band_at(Some(5.0), 0.0), "stop");
 }
 
 // --- scripts/test_fleet_poll_ctx.py ----------------------------------------------
@@ -228,19 +251,21 @@ fn test_wake_alerts_deduped_capped_and_counted() {
 // Python: test_idle_swap_does_not_hold_band_at_stop
 #[test]
 fn test_idle_swap_does_not_hold_band_at_stop() {
-    let b = |pages: f64| {
+    let b = |mem: Option<f64>, pages: f64| {
         builder_band(
             &BandConfig::default(),
             2.0,
             16,
             500.0,
-            Some(60.0),
+            mem,
             Some(pages),
             Some("stop"),
         )
     };
-    assert_eq!(b(0.0).as_str(), "open");
-    assert_eq!(b(300.0).as_str(), "stop");
+    assert_eq!(b(Some(60.0), 0.0).as_str(), "open");
+    // #11826 (D0w): activity counts only under 20% free; unknown memory still stops.
+    assert_eq!(b(Some(60.0), 300.0).as_str(), "open");
+    assert_eq!(b(None, 300.0).as_str(), "stop");
 }
 
 /// The delta of two `vm_stat` reads.
@@ -653,6 +678,12 @@ fn wake_alert_record_counts_failures_and_clears_on_sent() -> TestResult {
 
 // --- the run_* script steps --------------------------------------------------------------
 
+/// #13850: the self-test starts only with a canary root; the fakes run nothing.
+const CANARY: (&str, &str) = (
+    "ARCHITECT_SELFTEST_CANARY_ROOT",
+    "/nonexistent/selftest-canary-13850",
+);
+
 fn steps_config(
     off: &[(&str, &str)],
 ) -> Result<(tempfile::TempDir, Config), Box<dyn std::error::Error>> {
@@ -666,6 +697,10 @@ fn names(run: &FakeRun) -> Vec<String> {
         .borrow()
         .iter()
         .map(|c| {
+            // #13850: the Rust self-test, by its verb.
+            if c.iter().any(|a| a == "runtime-selftest") {
+                return "runtime-selftest".to_owned();
+            }
             let script = c
                 .iter()
                 .find(|a| a.ends_with(".py"))
@@ -692,7 +727,7 @@ fn names(run: &FakeRun) -> Vec<String> {
 
 #[test]
 fn script_steps_follow_the_prototype_cadence() -> TestResult {
-    let (_root, cfg) = steps_config(&[])?;
+    let (_root, cfg) = steps_config(&[CANARY])?;
     let run = FakeRun::default();
     let steps = ScriptSteps::new(&run, &cfg);
     steps.run(1000.0);
@@ -706,7 +741,7 @@ fn script_steps_follow_the_prototype_cadence() -> TestResult {
             "task_progress.py",
             "il_dashboard_sync.py --pm-sweep",
             "track_gh.py",
-            "runtime_selftest.py"
+            "runtime-selftest"
         ]
     );
     run.calls.borrow_mut().clear();
@@ -734,7 +769,7 @@ fn script_steps_follow_the_prototype_cadence() -> TestResult {
             "task_progress.py",
             "il_dashboard_sync.py --pm-sweep",
             "track_gh.py",
-            "runtime_selftest.py"
+            "runtime-selftest"
         ]
     );
     Ok(())
@@ -761,7 +796,7 @@ fn script_steps_honour_off_switches() -> TestResult {
 /// other steps still run.
 #[test]
 fn a_failing_script_is_a_log_line() -> TestResult {
-    let (_root, cfg) = steps_config(&[])?;
+    let (_root, cfg) = steps_config(&[CANARY])?;
     let timeout = io::Error::new(io::ErrorKind::TimedOut, "timed out after 240 seconds");
     let ok = ChildOutput {
         code: Some(0),

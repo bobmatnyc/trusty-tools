@@ -196,6 +196,47 @@ fn missing_worker_gives_worker_missing_record() {
     );
 }
 
+/// Why (#12470): a release install without the converter worker must tell
+/// the caller to read the PDF directly (BASE-AGENT, "Read Long Documents"),
+/// and the `worker` check must say so before any read is tried.
+/// What: with the worker absent, `worker` exits 2 with a `worker_missing`
+/// error and the fallback; a PDF `summarize` record names the fallback too.
+/// Test: This is the test.
+#[test]
+fn absent_worker_names_the_read_directly_fallback() {
+    let f = fixture();
+    std::fs::write(f.docs.join("report.pdf"), b"%PDF-1.4\n").unwrap();
+    let absent = "/nonexistent/trusty-summarizer-convert";
+    let out = bin(&f.config)
+        .env("TRUSTY_SUMMARIZER_CONVERT", absent)
+        .arg("worker")
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let recs = records(&out);
+    assert_eq!(recs.len(), 1, "{recs:?}");
+    assert_eq!(recs[0]["status"], "error");
+    assert_eq!(recs[0]["error"]["kind"], "worker_missing");
+    assert_eq!(recs[0]["fallback"], "read the document directly");
+
+    let out = bin(&f.config)
+        .env("TRUSTY_SUMMARIZER_CONVERT", absent)
+        .args(["summarize", "--no-warm", "--no-cache"])
+        .arg(f.docs.join("report.pdf"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let recs = records(&out);
+    assert_eq!(recs[0]["error"]["kind"], "worker_missing");
+    let message = recs[0]["error"]["message"].as_str().unwrap();
+    assert!(message.contains("read the document directly"), "{message}");
+}
+
 /// An end past the last line is served to the last line, with a note on
 /// stderr; the 21 `invalid_range` errors in the 2026-11-18 pilot log were all
 /// this case.

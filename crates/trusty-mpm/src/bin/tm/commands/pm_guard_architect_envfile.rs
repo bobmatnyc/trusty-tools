@@ -7,7 +7,10 @@
 //! never in argv) and `tm env keys` (names only).
 //! What: [`evaluate_secret_file_read_gated`] is the one secret-read decision
 //! both deny sites call — `pm_guard` on the guarded path and `pm_guard_floor`
-//! under a bypass — so the two cannot drift. Its order: the value-printing
+//! under a bypass — so the two cannot drift. #13183: an operator
+//! `[pm_guard.rules]` key that lifts GP-007 and GP-056 skips only the
+//! script-body secret-file word, unread-body and computed-command refusals;
+//! every other arm below still runs. Its order: the value-printing
 //! rules (a printed credential, the pod/launchd/pm2 env dumps, a launchd
 //! plist, and since #8879 a run script whose body reads a credential) deny
 //! unconditionally; then the #7266 file rule; then the #8625 kuzu-store
@@ -50,7 +53,10 @@ use crate::commands::pm_guard_kuzu_store::{KUZU_STORE_RULE, evaluate_kuzu_store_
 use crate::commands::pm_guard_secret_env_files::evaluate_env_plist_read;
 use crate::commands::pm_guard_secret_nested::evaluate_nested_secret_rules;
 use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_in;
-use crate::commands::pm_guard_secret_script::evaluate_script_body_secret_read;
+use crate::commands::pm_guard_secret_script::{
+    evaluate_script_body_secret_read_labelled, evaluate_script_body_value_read,
+};
+use crate::commands::pm_guard_secret_store_tree::evaluate_credential_store_tree_read;
 use crate::commands::pm_guard_trust_anchor::HookEnv;
 use crate::commands::pm_guard_trust_anchor_paths::{Resolved, resolve};
 
@@ -128,13 +134,17 @@ pub(crate) const SECRET_FILE_READ_RULE: &str = "secret-file-read";
 /// `the_architect_main_thread_may_set_an_env_key`,
 /// `the_value_rules_run_before_the_envfile_exemption`,
 /// `every_identity_failure_denies_the_envfile_exemption`,
-/// `the_gated_decision_labels_a_kuzu_deny_and_binds_the_architect`.
+/// `the_gated_decision_labels_a_kuzu_deny_and_binds_the_architect`,
+/// `secrets_off_lifts_the_cited_false_positives_13183`,
+/// `secrets_off_keeps_the_value_rules_the_read_tool_and_the_other_floors_13183`.
 pub(crate) fn evaluate_secret_file_read_gated(
     tool_name: &str,
     tool_input: Option<&Value>,
     hook_cwd: &Path,
     gate: &ArchitectGate<'_>,
 ) -> Option<FloorDeny> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     let secret = |reason| FloorDeny {
         rule: SECRET_FILE_READ_RULE,
         reason,
@@ -145,17 +155,6 @@ pub(crate) fn evaluate_secret_file_read_gated(
             .and_then(Value::as_str)
             .unwrap_or_default()
     });
-    // 1. The value-printing rules, unconditionally: the Architect included.
-    if let Some(reason) = command
-        .and_then(|c| {
-            evaluate_credential_print_command(c).or_else(|| evaluate_nested_secret_rules(c))
-        })
-        .or_else(|| evaluate_env_plist_read(tool_name, tool_input, hook_cwd))
-        // #8879: a script the command runs is judged by its body.
-        .or_else(|| command.and_then(|c| evaluate_script_body_secret_read(c, hook_cwd)))
-    {
-        return Some(secret(reason));
-    }
     // #8625: the kuzu-store rule. Ruling B10 binds the bypasses and the
     // Architect, so no step below lifts it; a #7266 deny of the same call
     // keeps its own label.
@@ -169,10 +168,37 @@ pub(crate) fn evaluate_secret_file_read_gated(
         };
         Some(FloorDeny { rule, reason })
     };
+    // 1. The value-printing rules, unconditionally: the Architect included.
+    if let Some(reason) = command
+        .and_then(|c| {
+            evaluate_credential_print_command(c).or_else(|| evaluate_nested_secret_rules(c))
+        })
+        .or_else(|| evaluate_env_plist_read(tool_name, tool_input, hook_cwd))
+    {
+        return Some(secret(reason));
+    }
+    // #8879: a script the command runs is judged by its body. #10567: a
+    // computed command word carries its own label (GP-056). #13183: with
+    // `[pm_guard.rules]` lifting GP-007 and GP-056, only the body's value
+    // rules run; an unread body, a computed command word and a secret-file
+    // word in a body pass.
+    let script_body = |c: &str| {
+        if secret_bash_arms_lifted(gate) {
+            evaluate_script_body_value_read(c, hook_cwd).map(|r| (SECRET_FILE_READ_RULE, r))
+        } else {
+            evaluate_script_body_secret_read_labelled(c, hook_cwd)
+        }
+    };
+    if let Some((rule, reason)) = command.and_then(script_body) {
+        return Some(FloorDeny { rule, reason });
+    }
     // 2. The #7266 file rule. Its entry point re-runs the Bash value rules,
     // which step 1 has already cleared, so only the file rule can answer.
     // #8093: the hook cwd lets the copy grant see its destination.
-    let Some(reason) = evaluate_secret_file_read_in(tool_name, tool_input, Some(hook_cwd)) else {
+    // #13599: and a search or glob that reaches a credential store's directory.
+    let named = evaluate_secret_file_read_in(tool_name, tool_input, Some(hook_cwd))
+        .or_else(|| evaluate_credential_store_tree_read(tool_name, tool_input, Some(hook_cwd)));
+    let Some(reason) = named else {
         return kuzu();
     };
     // 3. The exemption: the shape first, then the identity.
@@ -188,6 +214,20 @@ pub(crate) fn evaluate_secret_file_read_gated(
         }),
         Err(why) => Some(secret(with_identity(reason, why))),
     }
+}
+
+/// Whether the operator config switches off GP-007 and GP-056, the policies
+/// the script-body arm of [`evaluate_secret_file_read_gated`] records (#13183).
+///
+/// What: reads the config through `gate`, as the identity check does; a
+/// missing or unparseable file loads as the default, which lifts nothing.
+/// Test: `secrets_off_lifts_the_cited_false_positives_13183`.
+fn secret_bash_arms_lifted(gate: &ArchitectGate<'_>) -> bool {
+    use trusty_mpm::core::guard_policy::{COMPUTED_COMMAND, SECRET_FILE_READ, all_lifted};
+    all_lifted(
+        &gate.config().pm_guard,
+        &[&SECRET_FILE_READ, &COMPUTED_COMMAND],
+    )
 }
 
 /// [`evaluate_secret_file_read_gated`] for `pm_guard`, auditing an exemption.
@@ -363,7 +403,8 @@ fn place_envfile(word: &str, hook_cwd: &Path, may_be_absent: bool) -> Option<Pat
     if !dotenv(&placed) {
         return None;
     }
-    match std::fs::symlink_metadata(&placed) {
+    // #13887: a disk read, off the text clock.
+    match crate::commands::pm_guard_text_clock::outside(|| std::fs::symlink_metadata(&placed)) {
         Ok(meta) if meta.file_type().is_file() => {}
         Err(e) if may_be_absent && e.kind() == std::io::ErrorKind::NotFound => {}
         _ => return None,
@@ -387,6 +428,12 @@ fn place_envfile(word: &str, hook_cwd: &Path, may_be_absent: bool) -> Option<Pat
 /// `a_project_paths_json_entry_grants_no_scope`,
 /// `an_unreadable_config_leaves_only_the_project_dir_in_scope`.
 fn in_scope(path: &Path, env: &HookEnv, config: impl FnOnce() -> MpmConfig) -> bool {
+    // #13887: config and path lookups on the disk, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| in_scope_on_disk(path, env, config))
+}
+
+/// [`in_scope`], reading the disk.
+fn in_scope_on_disk(path: &Path, env: &HookEnv, config: impl FnOnce() -> MpmConfig) -> bool {
     let home = env
         .home
         .as_deref()

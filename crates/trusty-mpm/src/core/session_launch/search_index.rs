@@ -188,10 +188,12 @@ pub(crate) fn registered_project_for(
 /// internally) and asks whether THAT directory is a git worktree. Testing
 /// `project_root` itself would answer `false` for a session launched from a
 /// SUBDIRECTORY of a worktree, whose index is still keyed to the worktree root
-/// — reintroducing the same drift through a narrower door.
+/// — reintroducing the same drift through a narrower door. #12813: the rule is
+/// [`trusty_common::index_skips_vector`], which trusty-code's registration
+/// applies too, so the setting no longer depends on who registers first.
 /// Test: `worktree_skip_vector_true_for_worktree_root`,
 /// `worktree_skip_vector_true_from_worktree_subdirectory`,
 /// `worktree_skip_vector_false_for_plain_clone`.
 pub(super) fn worktree_skip_vector(project_root: &Path) -> bool {
-    crate::core::worktree_index::is_git_worktree(&trusty_common::resolve_project_root(project_root))
+    trusty_common::index_skips_vector(project_root)
 }

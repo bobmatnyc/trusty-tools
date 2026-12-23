@@ -1,0 +1,189 @@
+{
+  "model": "bedrock/us.amazon.ergo-1.0",
+  "messages": [
+    {
+      "role": "system",
+      "content": [
+        {
+          "type": "text",
+          "text": "Synthetic system 0 text 1.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": "Synthetic user 1 text."
+    },
+    {
+      "role": "system",
+      "content": "Synthetic system 2 text."
+    },
+    {
+      "role": "assistant",
+      "content": "Synthetic assistant 3 text.",
+      "tool_calls": [
+        {
+          "id": "call_synthetic_0001",
+          "type": "function",
+          "function": {
+            "name": "todo_write",
+            "arguments": "{\"path\": \"synthetic-1\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "Synthetic tool 4 text.",
+      "tool_call_id": "call_synthetic_0001",
+      "name": "todo_write"
+    },
+    {
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "id": "call_synthetic_0002",
+          "type": "function",
+          "function": {
+            "name": "delegate_to_agent",
+            "arguments": "{\"path\": \"synthetic-1\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "Synthetic tool 6 text.",
+      "tool_call_id": "call_synthetic_0002",
+      "name": "delegate_to_agent"
+    },
+    {
+      "role": "assistant",
+      "content": "Synthetic assistant 7 text.",
+      "tool_calls": [
+        {
+          "id": "call_synthetic_0003",
+          "type": "function",
+          "function": {
+            "name": "todo_write",
+            "arguments": "{\"path\": \"synthetic-1\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": [
+        {
+          "type": "text",
+          "text": "Synthetic tool 8 text 1.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "tool_call_id": "call_synthetic_0003",
+      "name": "todo_write"
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Synthetic user 9 text 1.",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ]
+    }
+  ],
+  "temperature": 0.0,
+  "max_tokens": 8192,
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "finish_task",
+        "description": "Synthetic tool description.",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "clear_goal",
+        "description": "Synthetic tool description.",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "delegate_to_agent",
+        "description": "Synthetic tool description.",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "set_goal",
+        "description": "Synthetic tool description.",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "use_skill",
+        "description": "Synthetic tool description.",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "recall_session",
+        "description": "Synthetic tool description.",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "todo_write",
+        "description": "Synthetic tool description.",
+        "parameters": {
+          "type": "object",
+          "properties": {}
+        },
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto"
+}

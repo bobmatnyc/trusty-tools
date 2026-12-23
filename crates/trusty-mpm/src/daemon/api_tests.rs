@@ -1338,7 +1338,11 @@ async fn pair_reset_clears_pairing() {
 }
 
 #[tokio::test]
+// #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
+#[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn doctor_endpoint_returns_report() {
+    let _env = crate::daemon::doctor::hang_tests::HermeticDoctorEnv::enter();
     // `GET /api/v1/doctor` returns a twenty-two-check report (#1840 added the
     // worktrees check; DOC-28 R4(a) added the output_style check; A2
     // (tm-skills-portfolio epic) added the skill_source check;
@@ -1383,6 +1387,8 @@ async fn doctor_endpoint_returns_report() {
         "skill_unmanaged",
         // #6586: a bundled skill an older binary left at a project's own tier.
         "skill_project_tier",
+        // #10184: git skill sources and their freshness.
+        "skill_sources",
         "legacy_sources",
         "legacy_overrides",
         // #8453: the resolved session profile, or why it fell back to PM.
@@ -1483,6 +1489,8 @@ async fn doctor_endpoint_returns_report() {
         "tmux_priority",
         // #8926: trusty-* TCP listeners against the ADR-0032 allowlist.
         "tcp_listeners",
+        // #12849: the trusty-console launchd job.
+        "console_launchd",
         // #6529: pseudo-terminal headroom — a session leak exhausts it and the
         // next spawn fails with a bare ENXIO.
         "pty_headroom",
@@ -1502,6 +1510,9 @@ async fn doctor_endpoint_returns_report() {
         // #8433: orphaned channel taint files; also added by
         // `run_doctor_for_manager`.
         "channel_taint",
+        // #13883: a record the reaper holds on a lost tmux server; also added
+        // by `run_doctor_for_manager`.
+        "held_lost_sessions",
     ];
     assert_eq!(names, expected);
     // Count derived from the list above, never a standalone literal:
@@ -2051,6 +2062,55 @@ async fn session_start_hook_correlates_claude_id() {
         record.claude_session_id.as_deref(),
         Some(claude_id),
         "SessionStart hook must persist claude_session_id on matched managed session (#1744)"
+    );
+}
+
+/// #9879 AC4: a `tm prompt` run's `SessionStart` registers its session like
+/// any other, links its id to no managed record sharing its cwd, and both
+/// events are ingested; its `SessionEnd` marks its own record Stopped and
+/// leaves the managed record Active.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_headless_run_is_recorded_and_ends_stopped_9879() {
+    let ws = std::path::PathBuf::from("/tmp/test-ws-headless-9879");
+    let (state, managed_id, _) = make_state_with_active_managed(ws.clone()).await;
+    let claude_id = "550e8400-e29b-41d4-a716-446655449879";
+    let session = SessionId(uuid::Uuid::parse_str(claude_id).expect("uuid"));
+    for event in [HookEvent::SessionStart, HookEvent::SessionEnd] {
+        let post = HookPost {
+            session_id: claude_id.to_string(),
+            event,
+            payload: serde_json::json!({
+                "cwd": ws.to_str().expect("utf-8"),
+                crate::core::headless_prompt::HEADLESS_PAYLOAD_KEY: true,
+            }),
+        };
+        let result = ingest_hook(State(Arc::clone(&state)), Json(post)).await;
+        assert!(result.is_ok(), "{event:?}: {result:?}");
+    }
+    let record = state
+        .session(session)
+        .expect("the headless run is recorded");
+    assert_eq!(
+        record.status,
+        crate::core::session::SessionStatus::Stopped,
+        "the ended run reads live"
+    );
+    assert_eq!(
+        state.recent_hook_events().len(),
+        2,
+        "both events are still ingested"
+    );
+    let mgr = state.session_manager().await;
+    let record = mgr.get(&managed_id).await.expect("managed record");
+    assert_eq!(record.claude_session_id, None, "the headless id was linked");
+    assert!(
+        matches!(
+            record.state,
+            crate::session_manager::ManagedSessionState::Active
+        ),
+        "the launch record left Active: {:?}",
+        record.state
     );
 }
 

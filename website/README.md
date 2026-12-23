@@ -257,6 +257,14 @@ Includes are one level deep, and the path is repo-relative. A directive naming
 a file that does not exist, or one escaping the repository, fails
 `BAD-INCLUDE`.
 
+## Tutorials
+
+`/tutorials` lists the articles with `kind: tutorial`, by their `order` field;
+each one renders through `/articles/[slug]` and stays off the home page. The
+format the writing project follows is
+[src/lib/articles/tutorial-format.md](src/lib/articles/tutorial-format.md),
+an internal file that is not published.
+
 ## The documentation reader
 
 `/docs` serves the 27 pages `docs/public-manifest.tsv` publishes. The manifest

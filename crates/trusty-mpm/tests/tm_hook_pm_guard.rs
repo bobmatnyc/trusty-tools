@@ -509,7 +509,7 @@ fn pm_guard_allows_git_status_and_task() {
     assert_eq!(git.trim(), "", "git status must be allowed");
 
     let task = run_pm_guard_outside_a_checkout(
-        r#"{"hook_event_name":"PreToolUse","tool_name":"Task","tool_input":{"subagent_type":"rust-engineer","prompt":"do it"}}"#,
+        r#"{"hook_event_name":"PreToolUse","tool_name":"Task","tool_input":{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ndo it"}}"#,
     );
     assert_eq!(task.trim(), "", "Task must be allowed");
 }
@@ -1412,7 +1412,7 @@ fn pm_guard_denies_agent_dispatch_from_native_subagent() {
     // AHEAD of Guard 4, which would otherwise exempt this exact payload.
     for tool in ["Agent", "Task"] {
         let payload = format!(
-            r#"{{"hook_event_name":"PreToolUse","agent_id":"agent-abc123","agent_type":"rust-engineer","tool_name":"{tool}","tool_input":{{"subagent_type":"qa","prompt":"go"}}}}"#
+            r#"{{"hook_event_name":"PreToolUse","agent_id":"agent-abc123","agent_type":"rust-engineer","tool_name":"{tool}","tool_input":{{"subagent_type":"qa","prompt":"Task: zz-T00\ngo"}}}}"#
         );
         assert_fanout_denied(&run_pm_guard(&payload, &[]));
     }
@@ -1427,7 +1427,7 @@ fn pm_guard_denies_task_dispatch_from_mpm_subagent_env() {
     // process for everything else.
     for tool in ["Agent", "Task"] {
         let payload = format!(
-            r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"subagent_type":"qa","prompt":"go"}}}}"#
+            r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"subagent_type":"qa","prompt":"Task: zz-T00\ngo"}}}}"#
         );
         assert_fanout_denied(&run_pm_guard(&payload, &[("CLAUDE_MPM_SUB_AGENT", "1")]));
     }
@@ -1445,7 +1445,7 @@ fn pm_guard_allows_agent_dispatch_from_pm() {
     // `isolation`, which is a different rule with its own tests.
     for tool in ["Agent", "Task"] {
         let payload = format!(
-            r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"subagent_type":"rust-engineer","prompt":"go"}}}}"#
+            r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ngo"}}}}"#
         );
         assert_eq!(
             run_pm_guard_outside_a_checkout(&payload).trim(),
@@ -1466,8 +1466,8 @@ fn pm_guard_fanout_fails_open_on_indeterminate_caller() {
     // checkout refuses rather than failing open (ADR-0048, #8547). The two
     // rules disagree by design; this one is asserted where only it can fire.
     for payload in [
-        r#"{"hook_event_name":"PreToolUse","agent_id":"","tool_name":"Agent","tool_input":{"model":"opus","prompt":"go"}}"#,
-        r#"{"hook_event_name":"PreToolUse","agent_type":"rust-engineer","tool_name":"Agent","tool_input":{"model":"opus","prompt":"go"}}"#,
+        r#"{"hook_event_name":"PreToolUse","agent_id":"","tool_name":"Agent","tool_input":{"model":"opus","prompt":"Task: zz-T00\ngo"}}"#,
+        r#"{"hook_event_name":"PreToolUse","agent_type":"rust-engineer","tool_name":"Agent","tool_input":{"model":"opus","prompt":"Task: zz-T00\ngo"}}"#,
     ] {
         assert_eq!(
             run_pm_guard_outside_a_checkout(payload).trim(),
@@ -1498,7 +1498,7 @@ fn pm_guard_fanout_yields_to_operator_escape_hatches() {
     // Guards 2/3 are human escape hatches and stay ahead of every rule in the
     // file, this one included — an operator who explicitly lifts enforcement
     // gets exactly that. Pinned so a future reordering is a deliberate choice.
-    let payload = r#"{"hook_event_name":"PreToolUse","agent_id":"agent-abc123","tool_name":"Agent","tool_input":{"prompt":"go"}}"#;
+    let payload = r#"{"hook_event_name":"PreToolUse","agent_id":"agent-abc123","tool_name":"Agent","tool_input":{"prompt":"Task: zz-T00\ngo"}}"#;
     assert_eq!(
         run_pm_guard(payload, &[("TRUSTY_MPM_DISABLE_HOOKS", "1")]).trim(),
         ""
@@ -1973,7 +1973,7 @@ fn pm_guard_denies_a_second_unisolated_engineer_dispatch() {
     // new guard.
     let url = spawn_writers_mock(r#"{"agents":[{"agent":"python-engineer","count":1}],"total":1}"#);
     let cwd = tempfile::tempdir().expect("tempdir");
-    let payload = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_second","tool_name":"Agent","tool_input":{"subagent_type":"rust-engineer","prompt":"go"}}"#;
+    let payload = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_second","tool_name":"Agent","tool_input":{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ngo"}}"#;
 
     let stdout = run_pm_guard_at(payload, &url, cwd.path());
     let parsed: serde_json::Value =
@@ -1998,7 +1998,7 @@ fn pm_guard_allows_an_isolated_engineer_dispatch() {
     // consumed here.
     let url = spawn_writers_mock(r#"{"agents":[{"agent":"python-engineer","count":1}],"total":1}"#);
     let cwd = tempfile::tempdir().expect("tempdir");
-    let payload = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_iso","tool_name":"Agent","tool_input":{"subagent_type":"rust-engineer","isolation":"worktree","prompt":"go"}}"#;
+    let payload = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_iso","tool_name":"Agent","tool_input":{"subagent_type":"rust-engineer","isolation":"worktree","prompt":"Task: zz-T00\ngo"}}"#;
     assert_eq!(run_pm_guard_at(payload, &url, cwd.path()).trim(), "");
 }
 
@@ -2008,7 +2008,7 @@ fn pm_guard_allows_a_read_only_dispatch_beside_a_running_engineer() {
     // workflow; denying it would be a far worse regression than the race.
     let url = spawn_writers_mock(r#"{"agents":[{"agent":"rust-engineer","count":1}],"total":1}"#);
     let cwd = tempfile::tempdir().expect("tempdir");
-    let payload = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_res","tool_name":"Agent","tool_input":{"subagent_type":"research","prompt":"go"}}"#;
+    let payload = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_res","tool_name":"Agent","tool_input":{"subagent_type":"research","prompt":"Task: zz-T00\ngo"}}"#;
     assert_eq!(run_pm_guard_at(payload, &url, cwd.path()).trim(), "");
 }
 
@@ -2017,7 +2017,7 @@ fn pm_guard_allows_an_engineer_dispatch_into_an_empty_tree() {
     // The first dispatch of a session — the overwhelmingly common case.
     let url = spawn_writers_mock(r#"{"agents":[],"total":0}"#);
     let cwd = tempfile::tempdir().expect("tempdir");
-    let payload = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_first","tool_name":"Agent","tool_input":{"subagent_type":"rust-engineer","prompt":"go"}}"#;
+    let payload = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_first","tool_name":"Agent","tool_input":{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ngo"}}"#;
     assert_eq!(run_pm_guard_at(payload, &url, cwd.path()).trim(), "");
 }
 
@@ -2045,7 +2045,7 @@ fn spawn_silent_mock() -> String {
 }
 
 /// The dispatch payload every #5923 case below sends: an unisolated engineer.
-const UNISOLATED_ENGINEER_DISPATCH: &str = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_bad","tool_name":"Agent","tool_input":{"subagent_type":"rust-engineer","prompt":"go"}}"#;
+const UNISOLATED_ENGINEER_DISPATCH: &str = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_bad","tool_name":"Agent","tool_input":{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ngo"}}"#;
 
 /// The same dispatch by an agent that writes files but does NOT build (#6892).
 ///
@@ -2057,7 +2057,7 @@ const UNISOLATED_ENGINEER_DISPATCH: &str = r#"{"hook_event_name":"PreToolUse","s
 /// answering, where the builder cap's answer is the opposite one.
 // #11353: dispatch fixtures name `model: "opus"`, so the Fable cap
 // (unknown parent model) never decides a case written for another rule.
-const UNISOLATED_DOCUMENTATION_DISPATCH: &str = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_docs","tool_name":"Agent","tool_input":{"subagent_type":"documentation","model":"opus","prompt":"go"}}"#;
+const UNISOLATED_DOCUMENTATION_DISPATCH: &str = r#"{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_docs","tool_name":"Agent","tool_input":{"subagent_type":"documentation","model":"opus","prompt":"Task: zz-T00\ngo"}}"#;
 
 #[test]
 fn pm_guard_denies_when_a_running_daemon_does_not_answer() {
@@ -2286,7 +2286,7 @@ async fn pm_guard_denies_the_second_of_two_simultaneous_dispatches() {
         .iter()
         .map(|tool_use_id| {
             let payload = format!(
-                r#"{{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"{tool_use_id}","tool_name":"Agent","tool_input":{{"subagent_type":"rust-engineer","prompt":"go"}}}}"#
+                r#"{{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"{tool_use_id}","tool_name":"Agent","tool_input":{{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ngo"}}}}"#
             );
             spawn_pm_guard(&payload, &url, Some(cwd.path()), &[], &[])
         })
@@ -4358,7 +4358,7 @@ fn pm_guard_grants_a_worktree_to_a_writer_in_a_main_checkout() {
     // model reads a message. The whole original input must survive, because
     // `updatedInput` replaces the arguments rather than merging into them.
     let (_dir, repo) = main_checkout_fixture();
-    let input = r#"{"subagent_type":"rust-engineer","prompt":"do the thing","description":"go"}"#;
+    let input = r#"{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ndo the thing","description":"go"}"#;
     let stdout = run_pm_guard(&tool_payload_at("Agent", input, &repo, ""), &[]);
 
     let value: serde_json::Value =
@@ -4366,7 +4366,7 @@ fn pm_guard_grants_a_worktree_to_a_writer_in_a_main_checkout() {
     let out = &value["hookSpecificOutput"];
     assert_eq!(out["hookEventName"], "PreToolUse");
     assert_eq!(out["updatedInput"]["isolation"], "worktree");
-    assert_eq!(out["updatedInput"]["prompt"], "do the thing");
+    assert_eq!(out["updatedInput"]["prompt"], "Task: zz-T00\ndo the thing");
     assert_eq!(out["updatedInput"]["subagent_type"], "rust-engineer");
     assert!(
         out.get("permissionDecision").is_none(),
@@ -4383,7 +4383,7 @@ fn pm_guard_keeps_an_opted_out_project_in_the_checkout() {
     let (_dir, repo) = main_checkout_fixture();
     std::fs::write(repo.join(".trusty-mpm.toml"), "agent_worktree = false\n")
         .expect("write project config");
-    let input = r#"{"subagent_type":"documentation","model":"opus","prompt":"write the memo"}"#;
+    let input = r#"{"subagent_type":"documentation","model":"opus","prompt":"Task: zz-T00\nwrite the memo"}"#;
     let stdout = run_pm_guard(&tool_payload_at("Agent", input, &repo, ""), &[]);
 
     let value: serde_json::Value =
@@ -4394,7 +4394,10 @@ fn pm_guard_keeps_an_opted_out_project_in_the_checkout() {
         "an opted-out project must not be granted a worktree: {stdout}"
     );
     let prompt = updated["prompt"].as_str().expect("prompt survives");
-    assert!(prompt.starts_with("write the memo"), "{stdout}");
+    assert!(
+        prompt.starts_with("Task: zz-T00\nwrite the memo"),
+        "{stdout}"
+    );
     assert!(prompt.contains("agent_worktree = false"), "{stdout}");
     assert!(prompt.contains("work IN PLACE"), "{stdout}");
 }
@@ -4408,7 +4411,7 @@ fn pm_guard_still_grants_when_the_project_config_is_unreadable() {
     let (_dir, repo) = main_checkout_fixture();
     std::fs::write(repo.join(".trusty-mpm.toml"), "agent_worktre = false\n")
         .expect("write project config");
-    let input = r#"{"subagent_type":"rust-engineer","prompt":"do the thing"}"#;
+    let input = r#"{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ndo the thing"}"#;
     let stdout = run_pm_guard(&tool_payload_at("Agent", input, &repo, ""), &[]);
 
     let value: serde_json::Value =
@@ -4429,7 +4432,7 @@ fn pm_guard_denies_a_granted_dispatch_beside_a_live_writer() {
     // the checkout is free.
     let url = spawn_writers_mock(r#"{"agents":[{"agent":"python-engineer","count":1}],"total":1}"#);
     let (_dir, repo) = main_checkout_fixture();
-    let input = r#"{"subagent_type":"rust-engineer","prompt":"do the thing"}"#;
+    let input = r#"{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ndo the thing"}"#;
     let payload = tool_payload_at(
         "Agent",
         input,
@@ -4464,7 +4467,7 @@ fn pm_guard_denies_a_granted_dispatch_when_the_daemon_does_not_answer() {
     let (_dir, repo) = main_checkout_fixture();
     let payload = tool_payload_at(
         "Agent",
-        r#"{"subagent_type":"rust-engineer","prompt":"do the thing"}"#,
+        r#"{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\ndo the thing"}"#,
         &repo,
         r#""session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_grant","#,
     );
@@ -4493,7 +4496,7 @@ fn pm_guard_records_the_granted_isolation_it_emits() {
     let (_dir, repo) = main_checkout_fixture();
     let payload = tool_payload_at(
         "Agent",
-        r#"{"subagent_type":"rust-engineer","prompt":"x"}"#,
+        r#"{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\nx"}"#,
         &repo,
         r#""session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_grant","#,
     );
@@ -4539,7 +4542,7 @@ fn pm_guard_warns_when_a_granted_worktree_is_not_recorded() {
     let (_dir, repo) = main_checkout_fixture();
     let payload = tool_payload_at(
         "Agent",
-        r#"{"subagent_type":"rust-engineer","prompt":"x"}"#,
+        r#"{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\nx"}"#,
         &repo,
         r#""session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_grant","#,
     );
@@ -4575,15 +4578,15 @@ fn pm_guard_refuses_an_untyped_or_unknown_dispatch_in_a_main_checkout() {
     let (_dir, repo) = main_checkout_fixture();
     for (input, names) in [
         (
-            r#"{"subagent_type":"some-project-custom-agent","model":"opus","prompt":"x"}"#,
+            r#"{"subagent_type":"some-project-custom-agent","model":"opus","prompt":"Task: zz-T00\nx"}"#,
             "`some-project-custom-agent`",
         ),
         (
-            r#"{"model":"opus","prompt":"an untyped dispatch"}"#,
+            r#"{"model":"opus","prompt":"Task: zz-T00\nan untyped dispatch"}"#,
             "no `subagent_type`",
         ),
         (
-            r#"{"subagent_type":7,"model":"opus","prompt":"x"}"#,
+            r#"{"subagent_type":7,"model":"opus","prompt":"Task: zz-T00\nx"}"#,
             "not an agent name",
         ),
     ] {
@@ -4614,7 +4617,8 @@ fn pm_guard_grants_a_worktree_to_a_deployed_agent_it_does_not_bundle() {
         "---\nname: fixture-deployed-ops\nrole: ops\n---\n\n# Ops\n",
     )
     .expect("write agent");
-    let input = r#"{"subagent_type":"fixture-deployed-ops","model":"opus","prompt":"go"}"#;
+    let input =
+        r#"{"subagent_type":"fixture-deployed-ops","model":"opus","prompt":"Task: zz-T00\ngo"}"#;
     let stdout = run_pm_guard(&tool_payload_at("Agent", input, &repo, ""), &[]);
     let value: serde_json::Value =
         serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("{e}: {stdout}"));
@@ -4629,11 +4633,13 @@ fn pm_guard_never_refuses_a_harness_builtin_agent() {
     // #8547 review: Claude Code's built-ins ship in no bundle and no tier. The
     // reader runs in place; the writers are isolated; none is refused.
     let (_dir, repo) = main_checkout_fixture();
-    let reader = r#"{"subagent_type":"claude-code-guide","model":"opus","prompt":"go"}"#;
+    let reader =
+        r#"{"subagent_type":"claude-code-guide","model":"opus","prompt":"Task: zz-T00\ngo"}"#;
     let stdout = run_pm_guard(&tool_payload_at("Agent", reader, &repo, ""), &[]);
     assert_eq!(stdout.trim(), "", "claude-code-guide only reads: {stdout}");
     for agent in ["general-purpose", "claude", "statusline-setup"] {
-        let input = format!(r#"{{"subagent_type":"{agent}","model":"opus","prompt":"go"}}"#);
+        let input =
+            format!(r#"{{"subagent_type":"{agent}","model":"opus","prompt":"Task: zz-T00\ngo"}}"#);
         let stdout = run_pm_guard(&tool_payload_at("Agent", &input, &repo, ""), &[]);
         let value: serde_json::Value =
             serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("{e}: {stdout}"));
@@ -4651,10 +4657,10 @@ fn pm_guard_leaves_read_only_and_isolated_dispatches_alone() {
     // guard silently downgrade `remote` to `worktree`.
     let (_dir, repo) = main_checkout_fixture();
     for input in [
-        r#"{"subagent_type":"research","model":"opus","prompt":"x"}"#,
-        r#"{"subagent_type":"code-critic","model":"opus","prompt":"x"}"#,
-        r#"{"subagent_type":"rust-engineer","isolation":"worktree","model":"opus","prompt":"x"}"#,
-        r#"{"subagent_type":"rust-engineer","isolation":"remote","model":"opus","prompt":"x"}"#,
+        r#"{"subagent_type":"research","model":"opus","prompt":"Task: zz-T00\nx"}"#,
+        r#"{"subagent_type":"code-critic","model":"opus","prompt":"Task: zz-T00\nx"}"#,
+        r#"{"subagent_type":"rust-engineer","isolation":"worktree","model":"opus","prompt":"Task: zz-T00\nx"}"#,
+        r#"{"subagent_type":"rust-engineer","isolation":"remote","model":"opus","prompt":"Task: zz-T00\nx"}"#,
     ] {
         let stdout = run_pm_guard(&tool_payload_at("Agent", input, &repo, ""), &[]);
         assert_eq!(stdout.trim(), "", "{input} must pass through untouched");
@@ -4672,7 +4678,7 @@ fn pm_guard_does_not_grant_a_worktree_outside_a_main_checkout() {
     std::fs::create_dir_all(&worktree).expect("mkdir");
     std::fs::write(worktree.join(".git"), "gitdir: /elsewhere").expect("write .git");
 
-    let input = r#"{"subagent_type":"rust-engineer","prompt":"x"}"#;
+    let input = r#"{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\nx"}"#;
     let stdout = run_pm_guard(&tool_payload_at("Agent", input, &worktree, ""), &[]);
     assert_eq!(stdout.trim(), "", "a worktree dispatch must be untouched");
 }
@@ -4683,7 +4689,7 @@ fn pm_guard_denies_a_task_dispatch_it_cannot_isolate() {
     // failed tool call rather than an isolated agent. This is the one case the
     // grant refuses, and the message has to name the tool that can do it.
     let (_dir, repo) = main_checkout_fixture();
-    let input = r#"{"subagent_type":"rust-engineer","prompt":"x"}"#;
+    let input = r#"{"subagent_type":"rust-engineer","prompt":"Task: zz-T00\nx"}"#;
     let stdout = run_pm_guard(&tool_payload_at("Task", input, &repo, ""), &[]);
     assert_denied(&stdout);
     assert!(stdout.contains("Agent"), "{stdout}");
@@ -5247,7 +5253,7 @@ fn pm_guard_allows_a_non_builder_when_the_daemon_cannot_be_asked() {
     let daemon = RefusingDaemon::new();
     for agent in ["research", "ticketing", "qa"] {
         let payload = format!(
-            r#"{{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_ro","tool_name":"Agent","tool_input":{{"subagent_type":"{agent}","model":"opus","prompt":"go"}}}}"#
+            r#"{{"hook_event_name":"PreToolUse","session_id":"11111111-1111-1111-1111-111111111111","tool_use_id":"toolu_ro","tool_name":"Agent","tool_input":{{"subagent_type":"{agent}","model":"opus","prompt":"Task: zz-T00\ngo"}}}}"#
         );
         assert_eq!(
             run_pm_guard_at(&payload, &daemon.url, cwd.path()).trim(),
@@ -5468,7 +5474,7 @@ fn pm_guard_refuses_a_dispatch_when_no_content_is_installed() {
     let home_s = home.path().display().to_string();
     for agent in ["rust-engineer", "research"] {
         let payload = format!(
-            r#"{{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{{"subagent_type":"{agent}","prompt":"go"}}}}"#
+            r#"{{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{{"subagent_type":"{agent}","prompt":"Task: zz-T00\ngo"}}}}"#
         );
         let stdout = run_pm_guard_at_with_env(
             &payload,
@@ -5497,7 +5503,7 @@ fn pm_guard_appends_project_accounts_to_an_ops_dispatch_only_11390() {
     // #11353: an ops dispatch names a non-Fable model, or the Fable cap refuses it.
     let payload = |tool: &str, agent: &str| {
         format!(
-            r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"subagent_type":"{agent}","prompt":"go","model":"sonnet"}}}}"#
+            r#"{{"hook_event_name":"PreToolUse","tool_name":"{tool}","tool_input":{{"subagent_type":"{agent}","prompt":"Task: zz-T00\ngo","model":"sonnet"}}}}"#
         )
     };
     let stdout = run_pm_guard_at(
@@ -5510,7 +5516,7 @@ fn pm_guard_appends_project_accounts_to_an_ops_dispatch_only_11390() {
     let prompt = input["prompt"]
         .as_str()
         .unwrap_or_else(|| panic!("prompt in {stdout}"));
-    assert!(prompt.starts_with("go"), "{prompt}");
+    assert!(prompt.starts_with("Task: zz-T00\ngo"), "{prompt}");
     assert!(prompt.contains("## Project accounts"), "{prompt}");
     assert!(
         prompt.contains("`gh`: account `octo-user`; verify: `gh auth status`"),
@@ -5544,7 +5550,7 @@ fn pm_guard_reports_a_rejected_account_map_and_keeps_the_worktree_setting_11390(
     // #11353: an ops dispatch names a non-Fable model, or the Fable cap refuses it.
     let payload = |agent: &str| {
         format!(
-            r#"{{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{{"subagent_type":"{agent}","prompt":"go","model":"sonnet"}}}}"#
+            r#"{{"hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{{"subagent_type":"{agent}","prompt":"Task: zz-T00\ngo","model":"sonnet"}}}}"#
         )
     };
     let updated = |agent: &str| -> serde_json::Value {

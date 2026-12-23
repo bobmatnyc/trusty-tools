@@ -51,6 +51,8 @@ pub struct PromptLogConfig {
     pub retention_days: u32,
     /// Replace `trigger_prompt` field bodies with `sha256:<hex>` when true.
     pub hash_prompts: bool,
+    /// #12739: whether retention needs the archive ledger's confirmation.
+    pub prune_policy: super::PrunePolicy,
 }
 
 impl PromptLogConfig {
@@ -63,7 +65,8 @@ impl PromptLogConfig {
     /// resolution without parsing dirs::data_dir twice.
     /// What: defaults `dir = data_root/logs`; overrides via `TRUSTY_MEMORY_*`
     /// envs. `enabled` defaults to `true`; flips to `false` when
-    /// `TRUSTY_MEMORY_PROMPT_LOG` is set to an off-value.
+    /// `TRUSTY_MEMORY_PROMPT_LOG` is set to an off-value. `prune_policy` comes
+    /// from trusty-mpm's `config.yaml` via [`super::prune_policy_from`].
     /// Test: `config_from_env_defaults`, `config_from_env_disabled`,
     /// `config_from_env_overrides_dir`.
     pub fn from_env_with_root(data_root: &Path) -> Self {
@@ -88,12 +91,18 @@ impl PromptLogConfig {
         let hash_prompts = std::env::var(ENV_HASH_PROMPTS)
             .map(|v| is_on(&v))
             .unwrap_or(false);
+        // #12739: an `archive:` section in trusty-mpm's config gates the prune
+        // on the archive ledger; without one, retention stays age-based.
+        let prune_policy = super::prune_policy_from(
+            trusty_common::crate_config::crate_config_path("trusty-mpm").as_deref(),
+        );
         Self {
             enabled,
             dir,
             max_bytes,
             retention_days,
             hash_prompts,
+            prune_policy,
         }
     }
 }

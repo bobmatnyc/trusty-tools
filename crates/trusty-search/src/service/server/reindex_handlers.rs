@@ -297,6 +297,7 @@ pub(crate) async fn reindex_report(
                     include_paths: handle.include_paths.clone(),
                     exclude_globs: handle.exclude_globs.clone(),
                     extensions: handle.extensions.clone(),
+                    extra_extensions: handle.extra_extensions.clone(),
                     domain_terms: handle.domain_terms.clone(),
                     include_docs: handle.include_docs,
                     respect_gitignore: handle.respect_gitignore,

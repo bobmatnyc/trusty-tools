@@ -223,7 +223,12 @@ impl From<SlackCommand> for TrustyCommand {
             },
             SlackCommand::Msend(args) => {
                 let (target, text) = split_target_args(&args);
-                TrustyCommand::ManagedSend { target, text }
+                // #12897: the owner, typing in the chat; never task-checked.
+                TrustyCommand::ManagedSend {
+                    target,
+                    text,
+                    origin: crate::client::SendAs::Owner,
+                }
             }
             SlackCommand::Answer(args) => {
                 let (target, answer) = split_target_args(&args);
@@ -400,6 +405,7 @@ mod tests {
             TrustyCommand::ManagedSend {
                 target: "sess-1".into(),
                 text: "build now".into(),
+                origin: crate::client::SendAs::Owner,
             }
         );
         assert_eq!(

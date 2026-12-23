@@ -37,7 +37,7 @@
 use std::path::Path;
 
 use anyhow::{Context, bail};
-use trusty_mpm::core::project_skill_tier::architect_seed::ArchitectSeed;
+use trusty_mpm::core::project_skill_tier::architect_seed::{ArchitectSeed, ArchitectSeedError};
 
 use self::plan::Disposition;
 use super::Step;
@@ -99,6 +99,43 @@ pub(crate) fn files(seed: &ArchitectSeed) -> Vec<Seeded<'_>> {
         .collect()
 }
 
+/// The `WARNING` steps for the seed files `seed` lacks, one per file.
+///
+/// Why: #12878 — a seed skill or agent missing from the pinned content must
+/// not stop `tm fleet init` or `tm fleet relaunch`, yet must not pass
+/// silently either. What: one `Skipped` step per
+/// [`ArchitectSeed::missing_warnings`] line; none when nothing is missing.
+/// Test: `a_missing_seed_skill_warns_and_init_seeds_the_rest_12878`.
+pub(crate) fn warning_steps(seed: &ArchitectSeed) -> Vec<Step> {
+    seed.missing_warnings()
+        .into_iter()
+        .map(Step::Skipped)
+        .collect()
+}
+
+/// [`warning_steps`] for a seed load, or one `WARNING` step naming why the
+/// seed could not be read (its error names the file and the content).
+///
+/// Why: #12878 — a relaunch reuses the seeded `CLAUDE.md`, so even the
+/// template missing from content is a warning there, never a stop.
+/// Test: `relaunch_warns_on_a_missing_seed_and_still_starts_12878`,
+/// `relaunch_warns_on_a_missing_template_and_still_starts_12878`.
+pub(crate) fn warnings_of(seed: Result<ArchitectSeed, ArchitectSeedError>) -> Vec<Step> {
+    match seed {
+        Ok(seed) => warning_steps(&seed),
+        Err(err) => vec![Step::Skipped(format!("WARNING {err}"))],
+    }
+}
+
+/// [`warnings_of`] the local content for `dir`, never fetching; the
+/// relaunch's production seed check (#12878).
+pub(crate) fn launch_warnings(dir: &Path) -> Vec<Step> {
+    warnings_of(ArchitectSeed::resolve_for(
+        dir,
+        trusty_mpm::core::content_source::Fetch::Never,
+    ))
+}
+
 /// Directories `tm fleet init` guarantees, created when absent.
 // #9997: per-project records live in `local/projects/`; the skills write
 // other users' profiles to `local/users/` and briefs to `local/briefs/`.
@@ -140,6 +177,26 @@ pub(crate) fn deploy_with(
     seed: &ArchitectSeed,
     shipped_before: ShippedBefore<'_>,
 ) -> anyhow::Result<Vec<Step>> {
+    deploy_planned(dir, seed, shipped_before, None)
+}
+
+/// [`deploy_with`] under the launch deploy's plan ([`plan::Guard`]).
+///
+/// Why: #12406 — `tm architect up --replace-edited` replaces an edited
+/// managed script after the launch deploy kept its bytes, and a file that
+/// changed since the plan must not be replaced over a backup of older bytes.
+/// What: as [`deploy_with`]; with `guard`, the flag reaches
+/// [`plan::of_live`] and a present file is replaced only while its sha is
+/// the one the plan kept. Every other caller passes `None`.
+/// Test: `an_edited_script_is_replaced_with_the_flag_and_restored_12406`,
+/// `an_edited_script_is_kept_without_the_flag_12406`,
+/// `a_file_changed_between_plan_and_write_is_left_as_is_12406`.
+pub(crate) fn deploy_planned(
+    dir: &Path,
+    seed: &ArchitectSeed,
+    shipped_before: ShippedBefore<'_>,
+    guard: Option<&plan::Guard<'_>>,
+) -> anyhow::Result<Vec<Step>> {
     let files = files(seed);
     let mut steps = Vec::with_capacity(files.len() + DIRS.len() + 3);
     // #9997: an Architect that still keeps `records/` gets no `local/` rows.
@@ -148,7 +205,7 @@ pub(crate) fn deploy_with(
         if records_era && file.dest.starts_with("local/") {
             continue;
         }
-        steps.extend(deploy_file(dir, file, shipped_before)?);
+        steps.extend(deploy_file(dir, file, shipped_before, guard)?);
     }
     // #10571: name the prototype commit and content this binary's bundle came from.
     if let Some(line) = files
@@ -213,8 +270,11 @@ fn records_era_steps(dir: &Path) -> Vec<Step> {
 /// An instance-owned file ([`refresh::instance_owned`], #10608) that is
 /// present is never replaced, even when it is an earlier shipped copy.
 /// A kept core script lacking this release's wiring adds a `WARNING` step
-/// ([`wiring::kept_copy_warnings`], #11058).
+/// ([`wiring::kept_copy_warnings`], #11058). With `replace_edited` an
+/// edited `scripts/` file is replaced too (#12406); the caller kept it first.
 /// Test: `a_refresh_updates_an_unedited_earlier_copy`,
+/// `an_edited_script_is_replaced_with_the_flag_and_restored_12406`,
+/// `a_file_changed_between_plan_and_write_is_left_as_is_12406`,
 /// `a_refresh_keeps_an_edited_copy_and_writes_the_shipped_sibling_11245`,
 /// `an_edited_seed_or_script_is_never_overwritten`,
 /// `an_edited_poller_without_owner_answer_wiring_is_warned_11058`,
@@ -223,12 +283,17 @@ fn deploy_file(
     dir: &Path,
     file: &Seeded<'_>,
     shipped_before: ShippedBefore<'_>,
+    guard: Option<&plan::Guard<'_>>,
 ) -> anyhow::Result<Vec<Step>> {
     let path = dir.join(&file.dest);
+    let replace_edited = guard.is_some_and(|g| g.replace_edited);
     let shipped = file.contents.as_bytes();
     // #11368: one decision for this write and the launch deploy's backup plan.
-    let live =
-        std::fs::read(&path).map(|b| (plan::of_live(&file.dest, shipped, &b, shipped_before), b));
+    // #12406: `replace_edited` reaches the same decision the backup plan used.
+    let live = std::fs::read(&path).map(|b| {
+        let d = plan::of_live(&file.dest, shipped, &b, shipped_before, replace_edited);
+        (d, b)
+    });
     match live {
         Ok((Disposition::Same, _)) => Ok(vec![Step::Unchanged(file.dest.clone())]),
         // #10608: an upgrade leaves instance-owned files byte-identical.
@@ -242,12 +307,30 @@ fn deploy_file(
                 ""
             }
         ))]),
+        // #12406: replace only the bytes the plan kept; a later change stays.
+        Ok((Disposition::Replace | Disposition::ReplaceEdited, bytes))
+            if guard.is_some_and(|g| g.changed_since(&file.dest, &bytes)) =>
+        {
+            Ok(vec![Step::Skipped(format!(
+                "{}: changed since the plan; left as is",
+                file.dest
+            ))])
+        }
         Ok((Disposition::Replace, _)) => {
             if let Some(steps) = publish(&path, file, shipped_before)? {
                 return Ok(steps);
             }
             Ok(vec![Step::Changed(format!(
                 "updated {} (an unedited earlier shipped copy)",
+                file.dest
+            ))])
+        }
+        // #12406: only `--replace-edited` gets here, after the bytes were kept.
+        Ok((Disposition::ReplaceEdited, _)) => {
+            write_seed(&path, file)?;
+            Ok(vec![Step::Changed(format!(
+                "replaced the edited {} (--replace-edited); its bytes are kept for \
+                 `tm architect restore`",
                 file.dest
             ))])
         }

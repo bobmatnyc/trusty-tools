@@ -249,7 +249,9 @@ fn build_pin_check_ok_when_nothing_is_pinned() {
 /// Mutates `TRUSTY_SEARCH_SOCKET` (#6285), so it is `#[serial]` against the
 /// other env-touching tests in this crate.
 #[tokio::test]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn pinned_but_missing_index_is_fail() {
     let daemon = spawn_status_daemon(Err(crate::uds_mock::RpcError::new(
         crate::daemon::error::CODE_NOT_FOUND,

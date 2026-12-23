@@ -7,7 +7,7 @@
     "items",
     "B",
     "--json",
-    "{\"title\": \"x\", \"task\": \"T01\", \"subs\": [{\"key\": \"a\", \"question\": \"q\", \"rec\": \"yes\"}, {\"key\": \"b\", \"question\": \"r\", \"answer\": \"other\"}]}"
+    "{\"title\": \"x\", \"task\": \"T01\", \"subs\": [{\"key\": \"a\", \"question\": \"q\", \"rec\": \"yes\"}, {\"key\": \"b\", \"question\": \"r\", \"answer\": \"other\"}], \"summary\": \"A sample summary of the item\"}"
   ],
   "stdin": "",
   "env": {
@@ -55,7 +55,7 @@
   "writes": {
     "local/owner-queue/.id-counters.json": "{\"B\": \"02\"}",
     "local/owner-queue/.lock": "",
-    "local/owner-queue/items/B02.json": "{\n  \"created\": \"2026-11-27T13:00:00Z\",\n  \"kind\": \"blocker\",\n  \"status\": \"open\",\n  \"subs\": [\n    {\n      \"key\": \"a\",\n      \"question\": \"q\",\n      \"rec\": \"yes\"\n    },\n    {\n      \"answer\": \"other\",\n      \"key\": \"b\",\n      \"question\": \"r\"\n    }\n  ],\n  \"task\": \"T01\",\n  \"title\": \"x\",\n  \"updated\": \"2026-11-27T13:00:00Z\",\n  \"version\": 1\n}\n"
+    "local/owner-queue/items/B02.json": "{\n  \"created\": \"2026-11-27T13:00:00Z\",\n  \"kind\": \"blocker\",\n  \"status\": \"open\",\n  \"subs\": [\n    {\n      \"key\": \"a\",\n      \"question\": \"q\",\n      \"rec\": \"yes\"\n    },\n    {\n      \"answer\": \"other\",\n      \"key\": \"b\",\n      \"question\": \"r\"\n    }\n  ],\n  \"summary\": \"A sample summary of the item\",\n  \"task\": \"T01\",\n  \"title\": \"x\",\n  \"updated\": \"2026-11-27T13:00:00Z\",\n  \"version\": 1\n}\n"
   },
   "clock": 1795784400
 }

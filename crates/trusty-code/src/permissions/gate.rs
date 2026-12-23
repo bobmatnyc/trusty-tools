@@ -29,6 +29,7 @@ use crate::tools::{
 
 use super::config::RuleDecision;
 use super::matcher::subjects_for_in_root;
+use super::pm_guard::{GuardDecision, PmGuard};
 use super::protocol::PermissionDecision;
 use super::redact::redact_subject;
 use super::session::SessionPermissions;
@@ -171,6 +172,8 @@ pub enum DenySource {
     Timeout,
     /// An `ask` a client answered with `deny`.
     Client,
+    /// tm's pm-guard refused the call, or could not be asked (#12707).
+    PmGuard,
 }
 
 impl DenySource {
@@ -181,6 +184,7 @@ impl DenySource {
             Self::Headless => "headless",
             Self::Timeout => "timeout",
             Self::Client => "client",
+            Self::PmGuard => "pm_guard",
         }
     }
 }
@@ -207,6 +211,8 @@ impl Outcome {
                 DenySource::Headless => format!("denied by policy ({rule}): headless run"),
                 DenySource::Timeout => format!("denied by policy ({rule}): no decision"),
                 DenySource::Client => format!("denied by policy ({rule}): denied by client"),
+                // #12707: tm's reason verbatim, as Claude Code shows it.
+                DenySource::PmGuard => rule.clone(),
             }),
         }
     }
@@ -281,7 +287,8 @@ pub trait PermissionEvents: Send + Sync {
 /// [`subjects_for_in_root`] needs to decide an absolute in-root path against a
 /// relatively-written rule; `None` restricts matching to the spelling the model
 /// wrote. #8288: `delegator` names the delegating top-level agent; see
-/// [`DELEGATOR_DENIED_TOOLS`].
+/// [`DELEGATOR_DENIED_TOOLS`]. #12707: `pm_guard` is set only in a
+/// tm-managed session; see [`super::pm_guard`].
 /// Test: `headless_ask_is_denied`, `ask_emits_requested_then_resolved`,
 /// `absolute_in_root_path_meets_a_relative_deny`.
 #[derive(Clone)]
@@ -293,6 +300,7 @@ pub struct PermissionContext {
     pub events: Option<Arc<dyn PermissionEvents>>,
     pub root: Option<PathBuf>,
     pub delegator: Option<String>,
+    pub pm_guard: Option<Arc<PmGuard>>,
 }
 
 /// The tools a delegating top-level agent may never call itself (#8288).
@@ -311,6 +319,10 @@ pub const DELEGATOR_DENIED_TOOLS: &[&str] = &["write_file", "write_files", "edit
 /// The `Outcome::Denied.rule` a [`DELEGATOR_DENIED_TOOLS`] refusal reports.
 pub const DELEGATOR_DENY_RULE: &str = "delegating agent writes no source (#8288)";
 
+/// #12707: the text a tm `ask` refused for want of a client starts with.
+pub const PM_GUARD_HEADLESS_ASK: &str =
+    "tcode refused the call: tm pm-guard asked for approval and no client can answer: ";
+
 impl PermissionContext {
     /// A context that can never prompt — the `tcode run-task` shape.
     /// Test: `headless_ask_is_denied`.
@@ -323,6 +335,7 @@ impl PermissionContext {
             events: None,
             root: None,
             delegator: None,
+            pm_guard: None,
         }
     }
 
@@ -331,6 +344,13 @@ impl PermissionContext {
     /// Test: `delegator_write_is_denied_before_any_rule`.
     pub fn with_delegator(mut self, agent: impl Into<String>) -> Self {
         self.delegator = Some(agent.into());
+        self
+    }
+
+    /// Check every call this context gates with tm's pm-guard (#12707).
+    /// Test: `managed_bash_deny_never_dispatches`.
+    pub fn with_pm_guard(mut self, guard: Arc<PmGuard>) -> Self {
+        self.pm_guard = Some(guard);
         self
     }
 
@@ -438,9 +458,13 @@ impl PermissionGate {
     /// watching the session (#8100), emits `PermissionRequested`, awaits an
     /// answer for `ctx.timeout`, and emits `PermissionResolved`. Missing
     /// either is `Denied { source: Headless }`, returned at once rather than
-    /// after [`DEFAULT_ASK_TIMEOUT_SECS`].
+    /// after [`DEFAULT_ASK_TIMEOUT_SECS`]. #12707: an `Allow` is then put to
+    /// `ctx.pm_guard` when the run is tm-managed, whose refusal or failure is
+    /// `Denied { source: PmGuard }`. It discards a tm rewrite: a caller that
+    /// dispatches the call uses [`PermissionGate::resolve_call`].
     ///
     /// Test: `headless_ask_is_denied`, `allow_asks_mode_permits_an_ask`,
+    /// `managed_bash_deny_never_dispatches`, `a_missing_tm_refuses_the_call`,
     /// `ask_without_an_attached_prompter_denies_immediately`,
     /// `an_ask_on_an_unwatched_session_is_headless_while_a_sibling_is_watched`,
     /// `an_ask_with_no_event_sink_is_headless`,
@@ -450,6 +474,60 @@ impl PermissionGate {
     /// `allow_for_session_is_remembered_for_a_later_matching_call`,
     /// `remembered_grant_emits_a_resolution_event`.
     pub async fn resolve(&self, tool: &str, args: &Value) -> Outcome {
+        self.resolve_call(tool, &mut args.clone()).await
+    }
+
+    /// [`PermissionGate::resolve`] for a caller that dispatches the call.
+    ///
+    /// Why (#12707): tm's pm-guard may rewrite a `bash` command, and the
+    /// rewrite is what must run, as under Claude Code.
+    /// What: the map decides first; an `Allow` is then put to `ctx.pm_guard`
+    /// when the run is tm-managed. A rewrite replaces `args` in place. A tm
+    /// `ask` goes to [`PermissionGate::ask`] when a client watches the
+    /// session, and is refused (`DenySource::PmGuard`) when none does,
+    /// whatever the permission mode.
+    /// Test: `a_lease_rewrite_runs_the_rewritten_command`,
+    /// `a_tm_rewrite_with_deny_still_denies`, `a_headless_ask_is_refused`,
+    /// `managed_bash_deny_never_dispatches`.
+    pub async fn resolve_call(&self, tool: &str, args: &mut Value) -> Outcome {
+        let outcome = self.resolve_map(tool, args).await;
+        // #12707: tm's pm-guard runs after the map, so it can only narrow it.
+        let allowed = matches!(outcome, Outcome::Allow);
+        let Some(guard) = self.ctx.pm_guard.as_ref().filter(|_| allowed) else {
+            return outcome;
+        };
+        let (name, root) = (&self.agent.agent.name, self.ctx.root.as_deref());
+        let (ask, rewrite) = match guard.check(tool, args, name, &self.agent_id, root).await {
+            GuardDecision::Allow => return Outcome::Allow,
+            GuardDecision::Deny(rule) => {
+                return Outcome::Denied {
+                    rule,
+                    source: DenySource::PmGuard,
+                };
+            }
+            GuardDecision::Ask(reason) => (Some(reason), None),
+            GuardDecision::Rewrite { args, ask } => (ask, Some(args)),
+        };
+        let candidate = rewrite.unwrap_or_else(|| args.clone());
+        if let Some(reason) = ask {
+            let Some(state) = self.ctx.ask.clone().filter(|_| self.prompter_attached()) else {
+                return Outcome::Denied {
+                    rule: format!("{PM_GUARD_HEADLESS_ASK}{reason}"),
+                    source: DenySource::PmGuard,
+                };
+            };
+            let subjects = subjects_for_in_root(tool, &candidate, root);
+            let answer = self.ask(&state, tool, &subjects, reason).await;
+            if answer != Outcome::Allow {
+                return answer;
+            }
+        }
+        *args = candidate;
+        Outcome::Allow
+    }
+
+    /// The permission-map half of [`PermissionGate::resolve`].
+    async fn resolve_map(&self, tool: &str, args: &Value) -> Outcome {
         // #8288: first, so no rule, mode, remembered grant or malformed
         // argument can reach an allow for a delegator's own source write.
         // Case-insensitive: a card without `name:` is named by the requested

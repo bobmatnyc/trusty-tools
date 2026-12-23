@@ -113,6 +113,7 @@ fn with_log(d: &Deps<'_>, mkdir: bool, f: impl FnOnce(&Ctx<'_>) -> Outcome) -> O
             clock: d.clock,
             env: d.env,
             log,
+            tag_session: true,
         }),
         Err(e) => done(String::new(), format!("{PROG}: {e}\n"), 1),
     }

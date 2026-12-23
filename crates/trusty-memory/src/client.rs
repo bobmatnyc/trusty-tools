@@ -82,7 +82,8 @@ pub async fn call_with_timeout(method: &str, params: Value, timeout: Duration) -
 /// talk to or whose protocol check failed.
 ///
 /// Test: `client_refuses_an_unsupported_daemon_before_calling_it`,
-/// `client_calls_a_daemon_that_predates_the_handshake`.
+/// `client_calls_a_daemon_that_predates_the_handshake`,
+/// `palace_reclaim_apply_tests::call_at_keeps_the_unaudited_removal_code_where_reclaim_finds_it`.
 pub async fn call_at(
     socket: &Path,
     method: &str,
@@ -116,7 +117,12 @@ pub async fn call_at(
 
     match (response.result, response.error) {
         (Some(result), _) => Ok(result),
-        (None, Some(e)) => Err(anyhow!("{method} failed: {} ({})", e.message, e.code)),
+        // #13235: the wire error stays in the chain, so a caller can branch
+        // on its code; the top line reads as before.
+        (None, Some(e)) => {
+            let line = format!("{method} failed: {} ({})", e.message, e.code);
+            Err(anyhow::Error::new(e).context(line))
+        }
         // The daemon's own contract is that exactly one of the two is present.
         (None, None) => Err(anyhow!(
             "{method} answered with neither a result nor an error"

@@ -18,6 +18,7 @@ fn env_in(tmp: &Path, cargo: Option<PathBuf>) -> Env {
         config_dir: tmp.join("claude-config"),
         install_cwd,
         tctl: None,
+        cargo_install: CargoInstall::Allowed,
     }
 }
 
@@ -70,6 +71,84 @@ fn fake_cargo_install_then_register() {
         "--root is CARGO_HOME: {log}"
     );
     assert!(log.contains("cwd="), "{log}");
+}
+
+/// #13504: `tm fleet init --no-launch` spawns no `cargo install` even with
+/// cargo present and says so; a launching `tm fleet init` still installs.
+#[test]
+fn fleet_init_runs_cargo_install_only_when_it_launches_13504() {
+    // `--no-launch`: a toolchain is present and the browser is absent.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.cargo_install = CargoInstall::for_fleet_init(false);
+    let out = ensure(&env);
+    let log = tmp.path().join("cargo.log");
+    assert!(
+        !log.exists(),
+        "--no-launch ran cargo: {}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
+    assert!(!env.cargo_bin.join("trusty-browser-mcp").exists());
+    let Install::Missing(why) = &out[0].install else {
+        panic!("want Missing, got {:?}", out[0].install);
+    };
+    assert!(why.contains("--no-launch"), "{why}");
+    // The skip names the flag that does build it.
+    assert!(why.contains(&format!("tm install {OPT_IN_FLAG}")), "{why}");
+    assert_eq!(out[0].register, Register::Skipped);
+    // Fail-Open Check: the report line names the skipped install.
+    let lines = report_lines(&out);
+    assert!(
+        lines[0].contains("skipped") && lines[0].contains("--no-launch"),
+        "{lines:?}"
+    );
+
+    // A launching init: cargo runs and the browser is installed and registered.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.cargo_install = CargoInstall::for_fleet_init(true);
+    let out = ensure(&env);
+    assert_eq!(out[0].install, Install::Installed);
+    assert_eq!(out[0].register, Register::Added);
+    let log = std::fs::read_to_string(tmp.path().join("cargo.log")).unwrap();
+    assert!(log.contains("install trusty-browser --locked"), "{log}");
+}
+
+/// #13504: `tm install` with a scratch HOME (every path a tempdir, cargo a
+/// stub) runs no `cargo install` without [`OPT_IN_FLAG`] and says how to opt
+/// in; with the flag it installs.
+#[test]
+fn tm_install_runs_cargo_install_only_with_the_flag_13504() {
+    // No flag: a toolchain is present and the browser is absent.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.cargo_install = CargoInstall::for_install(false);
+    let out = ensure(&env);
+    let log = tmp.path().join("cargo.log");
+    assert!(
+        !log.exists(),
+        "tm install ran cargo without {OPT_IN_FLAG}: {}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
+    assert!(!env.cargo_bin.join("trusty-browser-mcp").exists());
+    assert_eq!(out[0].register, Register::Skipped);
+    // Fail-Open Check: the line says what was skipped and how to opt in.
+    let lines = report_lines(&out);
+    assert!(
+        lines[0].starts_with("trusty-browser-mcp: skipped: cargo install not run")
+            && lines[0].contains(&format!("tm install {OPT_IN_FLAG}")),
+        "{lines:?}"
+    );
+
+    // With the flag: cargo runs and the browser is installed and registered.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.cargo_install = CargoInstall::for_install(true);
+    let out = ensure(&env);
+    assert_eq!(out[0].install, Install::Installed);
+    assert_eq!(out[0].register, Register::Added);
+    let log = std::fs::read_to_string(tmp.path().join("cargo.log")).unwrap();
+    assert!(log.contains("install trusty-browser --locked"), "{log}");
 }
 
 #[test]
@@ -495,4 +574,130 @@ fn a_failed_browser_sign_fails_the_run() {
             assert!(e.to_string().contains("not signed"), "{e}");
         }
     }
+}
+
+/// #12443: tctl's Architect setup reads the trusty-browser part of `tm install`
+/// and `tm fleet init` from this output, so the text is pinned here.
+/// What: the browser row prefix, its failed-build and failed-registration
+/// words, and the sign error `run_with` returns.
+/// Test: This is the test.
+#[test]
+fn tctl_matches_the_browser_failure_text() {
+    // #12443: tctl matches this text (`fleet_init_step.rs`, `BROWSER_ROW*`).
+    let rows = report_lines(&[Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Missing("no `cargo` on PATH".into()),
+        register: Register::Skipped,
+    }]);
+    assert!(
+        rows[0].starts_with("trusty-browser-mcp: skipped: "),
+        "{rows:?}"
+    );
+    let rows = report_lines(&[Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Present,
+        register: Register::Failed("denied".into()),
+    }]);
+    assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
+    assert!(rows[0].contains("registration FAILED"), "{rows:?}");
+    let rows = report_lines(&browser_installed());
+    assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
+    assert!(!rows[0].contains("skipped: "), "{rows:?}");
+    // #12443: tctl matches this text (`BROWSER_NOT_SIGNED`).
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.tctl = Some(fake_tctl(tmp.path(), 1));
+    let err = run_with(&env, true).expect_err("a failed sign fails the run");
+    assert!(
+        err.to_string()
+            .contains("trusty-browser was installed but not signed"),
+        "{err}"
+    );
+}
+
+/// A real failed browser sign: fake cargo installs it, fake tctl exits 1.
+fn failed_sign_result(tmp: &Path) -> anyhow::Result<()> {
+    let mut env = env_in(tmp, Some(fake_cargo(tmp)));
+    env.tctl = Some(fake_tctl(tmp, 1));
+    run_with(&env, true)
+}
+
+/// Why (#12447): `tctl install` (#12443) reads the sign text as "only the
+/// browser is unsigned"; a hooks failure must never be hidden behind it.
+/// What: hooks wiring fails and the browser sign fails; the verdict is the
+/// hooks error and lacks `installed but not signed`.
+/// Test: This is the test.
+#[test]
+fn a_hooks_failure_is_reported_before_a_browser_sign_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let signing = failed_sign_result(tmp.path());
+    assert!(signing.is_err(), "the sign must fail for this test to bite");
+    let hooks = Err(anyhow::anyhow!("refusing to bake the ephemeral build path"));
+    let err = crate::commands::install::finish_install(hooks, signing)
+        .expect_err("a hooks failure must fail the install");
+    let text = format!("{err:#}");
+    assert!(text.contains("refusing to bake"), "{text}");
+    assert!(text.contains("hooks were not wired"), "{text}");
+    assert!(!text.contains("installed but not signed"), "{text}");
+}
+
+/// Why (#12447): the same guarantee for `tm fleet init`.
+/// What: a FAILED init step and a failed browser sign: the verdict is the
+/// init failure and lacks `installed but not signed`.
+/// Test: This is the test.
+#[test]
+fn a_failed_init_step_is_reported_before_a_browser_sign_failure() {
+    use crate::commands::fleet::{InitReport, Step, init_verdict};
+    let tmp = tempfile::tempdir().unwrap();
+    let signing = failed_sign_result(tmp.path());
+    assert!(signing.is_err(), "the sign must fail for this test to bite");
+    let report = InitReport {
+        steps: vec![Step::Failed("seed the Architect directory".to_owned())],
+        ..InitReport::default()
+    };
+    let err = init_verdict(&report, signing).expect_err("a failed step must fail init");
+    let text = format!("{err:#}");
+    assert!(text.contains("tm fleet init failed"), "{text}");
+    assert!(!text.contains("installed but not signed"), "{text}");
+    // #13045: the cause reaches stderr, not only the stdout report.
+    assert!(text.contains("seed the Architect directory"), "{text}");
+}
+
+/// Why (#13045): an installer shows only the last stderr line, so the init
+/// and relaunch errors must name the cause, not only point at stdout.
+/// What: two FAILED steps; each verdict names the first and not the second;
+/// a report with no FAILED step is `Ok`.
+/// Test: This is the test.
+#[test]
+fn the_verdict_names_the_first_failed_step_13045() {
+    use crate::commands::fleet::{InitReport, Step, failed_verdict, init_verdict};
+    let first = "could not create the Intent Ledger in local/il (boom)";
+    let steps = vec![
+        Step::Changed("seeded".to_owned()),
+        Step::Failed(first.to_owned()),
+        Step::Failed("the second failure".to_owned()),
+    ];
+    let report = InitReport {
+        steps: steps.clone(),
+        ..InitReport::default()
+    };
+    let init = format!(
+        "{:#}",
+        init_verdict(&report, Ok(())).expect_err("must fail")
+    );
+    assert!(
+        init.starts_with(&format!("tm fleet init failed: {first}")),
+        "{init}"
+    );
+    assert!(!init.contains("the second failure"), "{init}");
+    let relaunch = format!(
+        "{:#}",
+        failed_verdict("relaunch", &steps).expect_err("must fail")
+    );
+    assert!(
+        relaunch.starts_with(&format!("tm fleet relaunch failed: {first}")),
+        "{relaunch}"
+    );
+    let skipped = [Step::Skipped("python3 not found".to_owned())];
+    assert!(failed_verdict("init", &skipped).is_ok());
 }

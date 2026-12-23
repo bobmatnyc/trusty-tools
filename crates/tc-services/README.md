@@ -1,5 +1,9 @@
 # tc-services
 
+A library of shared service adapters (Granola, Google Workspace) for the Trusty ecosystem; it runs nothing by itself.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Host-agnostic service adapters for the Granola API and Google Workspace. Each
 adapter emits OpenAI-compatible function schemas and dispatches tool calls, so
 a Rust host can register the tools in its own tool abstraction.

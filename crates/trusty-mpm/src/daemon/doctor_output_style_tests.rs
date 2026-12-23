@@ -77,17 +77,21 @@ fn output_style_fail_when_id_unknown() {
     );
 }
 
+/// #12488: with a launch record, so the unset style is not the first-launch note.
 #[test]
 fn output_style_warn_when_key_absent() {
     let home = tempfile::tempdir().unwrap();
     write_settings(home.path(), r#"{}"#);
+    seed_record_without_style(home.path());
     let check = check_output_style(None, home.path());
     assert_eq!(check.status, CheckStatus::Warn);
 }
 
+/// #12488: with a launch record, so the unset style is not the first-launch note.
 #[test]
 fn output_style_warn_when_settings_missing() {
     let home = tempfile::tempdir().unwrap();
+    seed_record_without_style(home.path());
     let check = check_output_style(None, home.path());
     assert_eq!(check.status, CheckStatus::Warn);
 }
@@ -369,6 +373,8 @@ fn output_style_warn_names_all_checked_layers_when_none_configured() {
     let home = crate::test_support::hermetic_temp_dir();
     let project = crate::test_support::hermetic_temp_dir();
     write_settings(project.path(), r#"{"theme": "dark"}"#);
+    // #12488: a launched project, so the unset style is a warning, not a note.
+    seed_record_without_style(project.path());
     let check = check_output_style(Some(project.path()), home.path());
     assert_eq!(
         check.status,
@@ -708,6 +714,60 @@ fn output_style_fails_on_an_unreadable_launch_settings_record_12077() {
     assert_eq!(check.status, CheckStatus::Fail, "{}", check.message);
     assert!(
         check.message.contains(&record.display().to_string()),
+        "{}",
+        check.message
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #12488 — a project no session has launched in yet.
+// ---------------------------------------------------------------------------
+
+/// A launch-settings record for `project` that carries no `outputStyle` (#12488).
+fn seed_record_without_style(project: &Path) {
+    crate::core::session_launch::set_launch_key(
+        project,
+        "autoMemoryEnabled",
+        serde_json::json!(false),
+    )
+    .unwrap();
+}
+
+/// Why: #12488 — on a fresh HOME after `tctl install`, the row warned "no
+/// outputStyle configured" although no session had launched to set one.
+/// What: no style in any layer and no launch record is `Ok`, carrying the
+/// first-launch note; with no project, the home's record is the one read,
+/// the project the `deployment` row validates.
+/// Test: This is the test.
+#[test]
+fn output_style_is_informational_before_the_first_launch_12488() {
+    let home = crate::test_support::hermetic_temp_dir();
+    let project = crate::test_support::hermetic_temp_dir();
+    let note = crate::core::deploy_validate::OUTPUT_STYLE_AT_FIRST_LAUNCH;
+    for check in [
+        check_output_style(Some(project.path()), home.path()),
+        check_output_style(None, home.path()),
+    ] {
+        assert_eq!(check.status, CheckStatus::Ok, "{}", check.message);
+        assert!(check.message.contains(note), "{}", check.message);
+    }
+}
+
+/// Why: #12488 Fail-Open Check — only the never-launched state is downgraded.
+/// What: a launch record that exists and carries no `outputStyle`, with no
+/// style in any layer, still warns, without the first-launch note.
+/// Test: This is the test.
+#[test]
+fn output_style_warns_when_a_launch_record_carries_no_style_12488() {
+    let home = crate::test_support::hermetic_temp_dir();
+    let project = crate::test_support::hermetic_temp_dir();
+    seed_record_without_style(project.path());
+    let check = check_output_style(Some(project.path()), home.path());
+    assert_eq!(check.status, CheckStatus::Warn, "{}", check.message);
+    assert!(
+        !check
+            .message
+            .contains(crate::core::deploy_validate::OUTPUT_STYLE_AT_FIRST_LAUNCH),
         "{}",
         check.message
     );

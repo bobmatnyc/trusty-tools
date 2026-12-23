@@ -21,6 +21,7 @@ A set or update carrying meta/settings.technical_level or an item's level_overri
 (technical_level.refusal, #11064), whatever the schema mode.
 No network, no secrets.
 Test: tests/test_dashboard_store.py, tests/test_dashboard_jsonl.py, tests/test_dashboard_views_agree.py
+tests/test_dashboard_shared_read.py, tests/test_dashboard_items_list_memo.py (the list reads, #12717)
 """
 import copy
 import fcntl
@@ -37,6 +38,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:     # python3 -I drops the script directory
     sys.path.insert(0, HERE)
 import dashboard_jsonl as dj  # noqa: E402
+import dashboard_list_memo as dlm  # noqa: E402
 import dashboard_schema as dsch  # noqa: E402
 import technical_level as tlevel  # noqa: E402
 
@@ -130,18 +132,21 @@ def normalize_timestamps(value, key=None):
     return value
 
 
-def _stamp_write(data, old, now):
+def _stamp_write(data, old, now, coll=None):
     """Return data with the store's own write times in created/updated (#10678).
     Why: a client clock or a hand-typed value must not decide when a document was written.
     What: a document that carries "updated" gets now; one that carries "created" keeps the stored document's
     created, else gets now. A field the document lacks is not added (several schemas forbid it). Event fields
     (at, done_at, answered_at, ...) are the client's: they record when something happened, not when it was stored.
-    Test: tests/test_dashboard_store_guards.py::test_store_stamps_created_and_updated_and_ignores_client_values"""
+    An items document always gets created: the stored one, else now on its first write; one stored without it stays so.
+    Test: tests/test_dashboard_store_guards.py::test_store_stamps_created_and_updated_and_ignores_client_values,
+    test_new_item_gets_created_once_and_later_writes_keep_it, test_item_stored_without_created_is_not_backfilled"""
     out = dict(data)
     if "updated" in out:
         out["updated"] = now
-    if "created" in out:
-        prior = (old or {}).get("created")
+    prior = (old or {}).get("created")
+    # #13565: items.schema.json requires created and the dashboard shows it as "raised"; writers omit it.
+    if "created" in out or (coll == "items" and (old is None or prior is not None)):
         out["created"] = prior if prior is not None else now
     return out
 
@@ -205,6 +210,7 @@ class Store:
         self.clock = clock
         self.lock_wait = LOCK_WAIT
         self._cache = {}     # jsonl: coll -> ((mtime_ns, size, inode), {id: (version, data)})
+        self._lists = dlm.ListMemo(self)   # #12717: dir-format shared reads (list_docs shared=True)
 
     # ---- paths and reads -------------------------------------------------
     def _path(self, coll, doc_id):
@@ -311,36 +317,28 @@ class Store:
         return [n for n in names if not n.startswith(".") and not n.endswith(".json.d") and os.path.isdir(os.path.join(self.root, n))
                 and any(f.endswith(".json") and not f.startswith(".") for f in os.listdir(os.path.join(self.root, n)))]
 
-    def _dir_docs(self, coll):
-        cdir = os.path.join(self.root, coll)
-        try:
-            names = sorted(n for n in os.listdir(cdir) if n.endswith(".json") and not n.startswith("."))
-        except FileNotFoundError:
-            return []
-        out = []
-        for n in names:
-            found = self._load(os.path.join(cdir, n))
-            if found is not None:
-                out.append({"id": n[:-5], "version": found[0], "data": found[1]})
-        return out
-
-    def list_docs(self, coll, status=None, order_by=None, desc=False, limit=None):
-        """Documents of a collection (empty when it is absent), id order by default."""
+    def list_docs(self, coll, status=None, order_by=None, desc=False, limit=None, shared=False):
+        """Documents of a collection (empty when it is absent), id order by default. shared=True (#12717): the doc dicts are
+        the store's cached objects (dashboard_list_memo.py), so the caller must not mutate them; an unchanged file is not parsed."""
         with self._read_lock():   # #10679: never between the files of one batch
-            return self._list_docs(coll, status, order_by, desc, limit)
+            return self._list_docs(coll, status, order_by, desc, limit, shared)
+
+    def invalidate(self):
+        """#12717: drop the memoised lists after a write this process made outside this Store (dashboard_list_memo.py)."""
+        self._lists.invalidate()
 
     def snapshot(self, colls):
         """{coll: list_docs(coll)} for every coll, read under one shared lock so they come from the same batch (#10679)."""
         with self._read_lock():
             return {c: self._list_docs(c) for c in colls}
 
-    def _list_docs(self, coll, status=None, order_by=None, desc=False, limit=None):
+    def _list_docs(self, coll, status=None, order_by=None, desc=False, limit=None, shared=False):
         self._guard(coll)
         if self.fmt == "jsonl":
             cur = self._jcoll(coll)
-            docs = [{"id": i, "version": cur[i][0], "data": copy.deepcopy(cur[i][1])} for i in dj.sort_ids(cur)]
+            docs = [{"id": i, "version": cur[i][0], "data": cur[i][1] if shared else copy.deepcopy(cur[i][1])} for i in dj.sort_ids(cur)]
         else:
-            docs = self._dir_docs(coll)
+            docs = self._lists.docs(coll) if shared else dlm.plain_docs(self, coll)   # #12717: the dir reads live in dashboard_list_memo.py
         if status is not None:
             docs = [d for d in docs if d["data"].get("status") == status]
         if order_by:
@@ -361,6 +359,7 @@ class Store:
             try:
                 yield
             finally:
+                self._lists.invalidate()   # #12717: this store's own write (or a rolled-back one) drops the memoised lists
                 fcntl.flock(lf, fcntl.LOCK_UN)
 
     def _current(self, coll, doc_id, fresh):
@@ -411,7 +410,7 @@ class Store:
             data = {**cur["data"], **data}
         if coll == "items" and cur["exists"] and (cur["data"] or {}).get("status") == "brief_pending":
             data = _restore_on_brief(data)
-        data = _stamp_write(data, cur["data"] if cur["exists"] else None, now)   # #10678: the store owns write times
+        data = _stamp_write(data, cur["data"] if cur["exists"] else None, now, coll)   # #10678: the store owns write times
         cur.update(exists=True, data=data, dirty=True, version=cur["version"] + 1)
         return {"collection": coll, "id": doc_id, "version": cur["version"]}
 

@@ -52,6 +52,7 @@ fn create_req_with_skip_kg(
         exclude_globs: None,
         profile: None,
         extensions: None,
+        extra_extensions: None,
         domain_terms: None,
         path_filter: None,
         include_docs: None,

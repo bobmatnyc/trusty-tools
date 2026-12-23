@@ -33,6 +33,8 @@ pub(crate) struct RecycleCtx<'a> {
     pub client_slot: &'a RwLock<Arc<dyn EmbedderClient>>,
     pub child_pid_slot: &'a AtomicU32,
     pub shutdown_rx: &'a watch::Receiver<bool>,
+    /// #12387: the footprint (MB) the trigger fired on, for the record.
+    pub footprint_mb: Option<u64>,
 }
 
 /// How a recycle attempt ended.
@@ -42,12 +44,14 @@ pub(crate) enum RecycleOutcome {
     /// The replacement failed to start; the old sidecar keeps serving.
     SpawnFailed(Arc<TrackedClient>),
     /// #9828: the old sidecar exited while the replacement was starting; its
-    /// exit is still in `child_slot` for the crash path to observe.
+    /// exit is still in `child_slot`. A crash goes to the crash path; a clean
+    /// exit stops supervision (kept per #13576; see its follow-up issue).
     OldExited(Arc<TrackedClient>),
     /// #10207: the old sidecar crossed the hard footprint limit while the
     /// replacement was starting; the replacement was abandoned and the
-    /// caller kills the old sidecar through the crash path.
-    HardLimit(Arc<TrackedClient>),
+    /// caller kills the old sidecar through the crash path. Carries the
+    /// footprint (MB) that crossed the limit (#12387).
+    HardLimit(Arc<TrackedClient>, u64),
 }
 
 /// Replace the live sidecar with a fresh one, then drain and stop the old.
@@ -92,14 +96,15 @@ pub(crate) async fn perform_recycle(
                 "EmbedderSupervisor: sidecar crossed its hard footprint limit while its \
                  recycle replacement was starting — abandoning the replacement"
             );
-            return RecycleOutcome::HardLimit(old);
+            return RecycleOutcome::HardLimit(old, mb);
         }
         _ = old_child.wait() => {
             tracing::warn!(
                 trigger = trigger.as_str(),
                 old_pid,
                 "EmbedderSupervisor: sidecar exited while its recycle replacement was \
-                 starting — handing it to the crash path"
+                 starting — a crash restarts it; a clean exit stops supervision \
+                 (kept per #13576; see its follow-up issue)"
             );
             return RecycleOutcome::OldExited(old);
         }
@@ -137,7 +142,9 @@ pub(crate) async fn perform_recycle(
     );
 
     // Counted once the new sidecar serves; the drain below only tidies up.
-    ctx.hooks.stats.record(trigger, old_pid, new_pid);
+    ctx.hooks
+        .stats
+        .record(trigger, old_pid, Some(new_pid), ctx.footprint_mb);
     let stall = Duration::from_secs(ctx.config.recycle.drain_secs)
         .max(crate::embedder_client::stdio::embed_call_timeout() + DRAIN_MARGIN);
     drain(&old, stall, ctx.shutdown_rx).await;

@@ -248,6 +248,15 @@ impl GoalSlots {
     /// never drift between the two mutators.
     /// What: `Ok(slot - 1)` for `1..=GOAL_SLOT_COUNT`; `Err(OutOfRange)`
     /// otherwise (covers both `0` and anything past the last slot).
+    /// Put back a goal read from durable state, keeping its source and
+    /// timestamp (#12518, S2b); same slot validation as `Self::set`.
+    /// Test: `session::durable_s2b_tests::restored_goals_seed_the_next_runs_transcript`.
+    pub fn restore_slot(&mut self, slot: usize, goal: GoalSlot) -> Result<(), GoalSlotError> {
+        let idx = Self::validate(slot)?;
+        self.slots[idx] = Some(goal);
+        Ok(())
+    }
+
     fn validate(slot: usize) -> Result<usize, GoalSlotError> {
         if slot == 0 || slot > GOAL_SLOT_COUNT {
             return Err(GoalSlotError::OutOfRange { slot });

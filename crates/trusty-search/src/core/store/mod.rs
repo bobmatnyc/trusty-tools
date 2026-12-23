@@ -42,6 +42,9 @@ mod relink_warn_11891_tests;
 // #11891: duplicate ties read as reachable; real strands still re-link.
 #[cfg(test)]
 mod relink_dup_11891_tests;
+// #12235: f16 near-duplicate ties read as reachable; real strands still re-link.
+#[cfg(test)]
+mod relink_near_dup_12235_tests;
 #[cfg(test)]
 mod tests_close_8232;
 // #8778: a rewrite that collapses ids leaves no orphan vector.

@@ -51,6 +51,9 @@ pub mod inbound_fake;
 // #9923: the daemon side of the Socket Mode inbound source (P6); no route.
 #[cfg(feature = "channels")]
 pub mod socket_mode;
+// #13417: the channel router's daemon env (a DM to an assistant); no route.
+#[cfg(feature = "channels")]
+pub mod channel_router;
 // #9843: the FRONT gate's answer — launch or deny the withheld runtime.
 mod front_gate_answer;
 pub mod inproject;
@@ -83,6 +86,8 @@ pub mod rebind;
 // #9162: `tm sessions output <managed name>`.
 pub mod output;
 pub mod reconcile;
+// #13708: settle one record whose tmux session is gone.
+pub mod settle;
 // #7087: the `mpm.residency.active` producer route.
 pub(crate) mod residency;
 // #6497: the explicit ownership transfer for a dead owner's worktree.
@@ -500,12 +505,16 @@ pub struct StopResponse {
 /// Request body for POST /api/v1/sessions/managed/{id}/send.
 ///
 /// Why: the calling agentic process or operator injects text into the pane.
-/// What: a single `text` field.
-/// Test: send handler test.
+/// What: `text`, and (#12897) an optional `origin`, `relay` (the default) or
+/// `owner`; `send_core` answers any other value with a 400.
+/// Test: send handler test, `owner_origin_is_exempt_and_unknown_origin_is_400`.
 #[derive(Debug, Deserialize)]
 pub struct SendInputRequest {
     /// Text to inject into the session's tmux pane.
     pub text: String,
+    /// #12897: who is sending; `None` means `relay`.
+    #[serde(default)]
+    pub origin: Option<String>,
 }
 
 /// Response body for POST /api/v1/sessions/managed/{id}/send.
@@ -531,6 +540,11 @@ pub struct SendInputResponse {
     /// #11796: set only when `sent` is false; the message a client surfaces.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// #12897: a relay with no `Task: <id>` delivered in warn mode, or a
+    /// `[pm] task_ref_mode` config fault; absent otherwise, so every other
+    /// body is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 impl SendInputResponse {
@@ -549,6 +563,7 @@ impl SendInputResponse {
                     submit.reason().unwrap_or("the send was refused")
                 )
             }),
+            warning: None,
         }
     }
 }
@@ -846,6 +861,8 @@ pub(crate) fn dirt_policy(force: bool) -> ProvisioningDirt {
 
 #[cfg(test)]
 mod answer_route_tests;
+#[cfg(test)]
+mod harness_root_memo_tests;
 #[cfg(test)]
 mod reconcile_server_tests;
 #[cfg(test)]

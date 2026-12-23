@@ -9,7 +9,7 @@
   },
   "files": {},
   "reads": [],
-  "stdout": "usage: brief-id.py [-h] {next,assign,find,list,check} ...\n\nbrief-id.py: durable brief ids (MB + 4 hex digits, never reused; legacy B ids\nstill read). Library: scripts/brief_ids.py.\n\npositional arguments:\n  {next,assign,find,list,check}\n\noptions:\n  -h, --help            show this help message and exit\n",
+  "stdout": "usage: brief-id.py [-h] {next,assign,find,list,check} ...\n\nbrief-id.py: durable brief ids (brief MB + 4 base-34 digits, request MR + 4\nbase-34, never reused; old MB-hex and legacy B ids still read). Library:\nscripts/brief_ids.py.\n\npositional arguments:\n  {next,assign,find,list,check}\n\noptions:\n  -h, --help            show this help message and exit\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

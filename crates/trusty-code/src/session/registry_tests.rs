@@ -107,6 +107,55 @@ async fn send_publishes_input_event() {
     assert!(matches!(envelope.event, Event::SessionInput { input, .. } if input == "hello"));
 }
 
+/// #12707: a `send` while a task runs queues the text for that run's loop,
+/// and still records `Event::SessionInput`.
+///
+/// Why: before #12707 `send` only recorded the event, so the running agent
+/// never saw the message.
+/// What: begins an execution, sends, and reads the run's inbox and the ring.
+/// Test: this test.
+#[tokio::test]
+async fn send_during_a_running_task_reaches_its_inbox() {
+    let registry = SessionRegistry::new();
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    let _cancel = registry.begin_execution(&session.id).unwrap();
+    let inbox = registry
+        .steer_inbox(&session.id)
+        .expect("a running execution has an inbox");
+
+    registry.send(&session.id, "use the other file").unwrap();
+
+    assert_eq!(inbox.take_all(), vec!["use the other file".to_string()]);
+    let replay = registry.replay(&session.id).unwrap();
+    assert!(
+        replay.iter().any(|e| matches!(
+            &e.event,
+            Event::SessionInput { input, .. } if input == "use the other file"
+        )),
+        "the send must still be recorded as SessionInput"
+    );
+}
+
+/// #12707: a `send` with no task running keeps the pre-#12707 behaviour and
+/// queues nothing a later run could read.
+///
+/// Why: a message sent while idle was answered as input to no run; replaying
+/// it into the next `task.run` would inject stale text.
+/// What: sends while idle, begins a run, and checks its inbox is empty.
+/// Test: this test.
+#[tokio::test]
+async fn send_to_an_idle_session_queues_nothing_for_a_later_run() {
+    let registry = SessionRegistry::new();
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    assert!(registry.steer_inbox(&session.id).is_none());
+
+    registry.send(&session.id, "early").unwrap();
+    let _cancel = registry.begin_execution(&session.id).unwrap();
+
+    let inbox = registry.steer_inbox(&session.id).expect("run inbox");
+    assert!(inbox.is_empty(), "an idle send must not reach a later run");
+}
+
 /// `send` on an unknown session must error, not panic.
 #[tokio::test]
 async fn send_unknown_session_errors() {
@@ -1154,6 +1203,37 @@ async fn begin_execution_resumes_a_finished_session() {
         matches!(envelope.event, Event::SessionStatusChanged { status, .. } if status == "running"),
         "resuming must publish the SAME SessionStatusChanged event other transitions do"
     );
+}
+
+/// #12453 (I1): every envelope recorded during a run carries that run's turn
+/// stamp, envelopes outside a run carry none, and each run mints a new id.
+#[tokio::test]
+async fn envelopes_inside_a_run_carry_its_turn_stamp() {
+    let registry = SessionRegistry::new();
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+
+    registry.begin_execution(&session.id).unwrap();
+    registry.send(&session.id, "during").unwrap();
+    registry.finish_execution(&session.id);
+    registry.send(&session.id, "after").unwrap();
+    registry.begin_execution(&session.id).unwrap();
+    registry.send(&session.id, "second").unwrap();
+
+    let replay = registry.replay(&session.id).unwrap();
+    let turn_of = |wanted: &str| {
+        replay
+            .iter()
+            .find(|e| matches!(&e.event, Event::SessionInput { input, .. } if input == wanted))
+            .expect("input recorded")
+            .turn
+            .clone()
+    };
+    assert_eq!(replay[0].turn, None, "SessionStarted precedes any run");
+    let first = turn_of("during").expect("in-run envelope is stamped");
+    assert_eq!(turn_of("after"), None, "no run, no stamp");
+    let second = turn_of("second").expect("in-run envelope is stamped");
+    assert_ne!(first.turn_id, second.turn_id);
+    assert!(second.started_at >= first.started_at);
 }
 
 /// (#3888) A session whose call landed in `TurnCapExceeded` (this call's
@@ -3001,4 +3081,46 @@ fn set_task_result_on_unknown_session_is_a_no_op() {
         crate::session::TaskResult::new(crate::session::TaskResultStatus::Failed),
     );
     assert!(registry.status("no-such-session").is_err());
+}
+
+/// #12518: `create_with_id` mints under the given id, with the same
+/// `SessionStarted` + `Running` lifecycle as `create`.
+/// Test: this test.
+#[test]
+fn create_with_id_mints_under_the_given_id() {
+    let reg = SessionRegistry::new();
+    let id = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
+    let session = reg
+        .create_with_id(
+            id.to_string(),
+            "t".to_string(),
+            None,
+            ProjectBinding::None,
+            true,
+        )
+        .expect("a vacant id must mint");
+    assert_eq!(session.id, id);
+    assert_eq!(session.status, SessionStatus::Running);
+    assert!(session.no_delegate);
+    assert_eq!(reg.status(id).expect("registered").id, id);
+}
+
+/// #12518: a known id is refused, never overwritten.
+/// Test: this test.
+#[test]
+fn create_with_id_refuses_a_known_id() {
+    let reg = SessionRegistry::new();
+    let first = reg.create("t".to_string(), None, ProjectBinding::None);
+    let err = reg
+        .create_with_id(
+            first.id.clone(),
+            "other".to_string(),
+            None,
+            ProjectBinding::None,
+            true,
+        )
+        .expect_err("a known id must be refused");
+    assert_eq!(err.code, RpcError::already_exists("x").code);
+    assert_eq!(reg.status(&first.id).expect("kept").task, "t");
+    assert_eq!(reg.list().len(), 1);
 }

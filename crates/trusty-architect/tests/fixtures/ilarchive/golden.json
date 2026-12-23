@@ -1,0 +1,1487 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+  "scripts_tree": "0d88d5becd12cf8dccff96a2c2277101c0967fa9",
+  "scripts": {
+   "architect_config.py": "ee30585527db76ec01ba75e869e2bac3dae67a91",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "datg.py": "be14684be9d24901f75e5baa25f83bdfa43ca408",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il-archive.py": "e155a138e71046d0698213bbe47de7bdd8cece67",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "now": "2026-10-17T06:00:00+00:00",
+ "cases": [
+  {
+   "name": "pm-ledger-archives-old-lines",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "archiving pm-ledger proj: 3 items: px-D01, px-T03, px-D06\nnote written palace=pal-proj cli=drawer-7f\nremoved 3 from <W>/proj/.trusty-mpm/datg/archive.jsonl; kept in <W>/proj/.trusty-mpm/datg/archive-202610.jsonl\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "mem.log": "ARGV\nnote\npx-D01 2026-10-01 | item | Pick a colour | answer: blue | outcome: done\npx-T03 2026-10-02 | task | Fix the widget loop | answer: - | outcome: merged\npx-D06 2026-10-03 | item | no kind | answer: café | outcome: -\n--palace\npal-proj\n--tag\narchive\n--tag\npm-ledger\n--tag\npruned\n--tag\n2026-10-17\nEND\n",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n{\"t\":\"2026-10-17T06:00Z\",\"id\":\"px-archive\",\"ev\":\"update\",\"note\":\"memory-archived 3: px-D01, px-T03, px-D06\"}\n",
+      "proj/.trusty-mpm/datg/archive-202610.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    },
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "archiving pm-ledger proj: 0 items: -\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "mem.log": "ARGV\nnote\npx-D01 2026-10-01 | item | Pick a colour | answer: blue | outcome: done\npx-T03 2026-10-02 | task | Fix the widget loop | answer: - | outcome: merged\npx-D06 2026-10-03 | item | no kind | answer: café | outcome: -\n--palace\npal-proj\n--tag\narchive\n--tag\npm-ledger\n--tag\npruned\n--tag\n2026-10-17\nEND\n",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n{\"t\":\"2026-10-17T06:00Z\",\"id\":\"px-archive\",\"ev\":\"update\",\"note\":\"memory-archived 3: px-D01, px-T03, px-D06\"}\n",
+      "proj/.trusty-mpm/datg/archive-202610.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "pm-ledger-dry-run",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj",
+      "--dry-run"
+     ],
+     "stdout": "dry-run: would archive pm-ledger proj: 3 items: px-D01, px-T03, px-D06\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "pm-ledger-days-30-picks-none",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj",
+      "--days",
+      "30"
+     ],
+     "stdout": "archiving pm-ledger proj: 0 items: -\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "pm-ledger-no-palace-keeps-all",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "archiving pm-ledger proj: 3 items: px-D01, px-T03, px-D06\nno palace for project proj in <W>/projects; archive.jsonl kept\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "pm-ledger-palace-none-keeps-all",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "- trusty-memory palace: none\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "archiving pm-ledger proj: 3 items: px-D01, px-T03, px-D06\nno palace for project proj in <W>/projects; archive.jsonl kept\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "- trusty-memory palace: none\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "pm-ledger-memory-fails",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "mem.fail": "",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "archiving pm-ledger proj: 3 items: px-D01, px-T03, px-D06\n",
+     "stderr": "error: memory write failed for palace pal-proj (exit 3): palace refused; archive.jsonl untouched\n",
+     "code": 1,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "mem.fail": "",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "pm-ledger-state-missing",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "",
+     "stderr": "error: state.json missing; run init\n",
+     "code": 2,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "pm-ledger-state-malformed",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": 1}",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "",
+     "stderr": "error: state.json malformed (bad shape); refusing to write\n",
+     "code": 2,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\": 1}",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "pm-ledger-no-archive",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "archiving pm-ledger proj: 0 items: -\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/.lock": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "pm-ledger-state-dir-env",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh",
+    "DATG_STATE_DIR": "<W>/proj/.trusty-mpm/datg/tm-p1"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "proj/.trusty-mpm/datg/tm-p1/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/tm-p1/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "pm-ledger",
+      "prune",
+      "--project",
+      "<W>/proj"
+     ],
+     "stdout": "archiving pm-ledger proj: 3 items: px-D01, px-T03, px-D06\nnote written palace=pal-proj cli=drawer-7f\nremoved 3 from <W>/proj/.trusty-mpm/datg/tm-p1/archive.jsonl; kept in <W>/proj/.trusty-mpm/datg/tm-p1/archive-202610.jsonl\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "mem.log": "ARGV\nnote\npx-D01 2026-10-01 | item | Pick a colour | answer: blue | outcome: done\npx-T03 2026-10-02 | task | Fix the widget loop | answer: - | outcome: merged\npx-D06 2026-10-03 | item | no kind | answer: café | outcome: -\n--palace\npal-proj\n--tag\narchive\n--tag\npm-ledger\n--tag\npruned\n--tag\n2026-10-17\nEND\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "proj/.trusty-mpm/datg/tm-p1/.lock": "",
+      "proj/.trusty-mpm/datg/tm-p1/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/tm-p1/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n",
+      "proj/.trusty-mpm/datg/tm-p1/log.jsonl": "{\"t\":\"2026-10-17T06:00Z\",\"id\":\"px-archive\",\"ev\":\"update\",\"note\":\"memory-archived 3: px-D01, px-T03, px-D06\"}\n",
+      "proj/.trusty-mpm/datg/tm-p1/archive-202610.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-prune",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "prune"
+     ],
+     "stdout": "archiving prune >=7d: 4 items: A01, A02, A06, A07\npalace pal-home (mapping: architect/blank session; default (no palace line for project other)): 3 items in 1 notes\nnote written palace=pal-home items=3 cli=drawer-7f\npalace pal-proj (mapping: local/projects/proj.md): 1 items in 1 notes\nnote written palace=pal-proj items=1 cli=drawer-7f\ndeleted 4: A01, A06, A07, A02\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "mem.log": "ARGV\nnote\nA01 2026-09-20 | tm-architect | Ship the widget | answer: yes | outcome: shipped\nA06 2026-09-24 | tm-other-02 | Not doing it | answer: - | outcome: -\nA07 2026-09-25 | - | Gone dep | answer: - | outcome: -\n--palace\npal-home\n--tag\narchive\n--tag\ndashboard\n--tag\npruned\n--tag\n2026-10-17\nEND\nARGV\nnote\nA02 2026-09-21 | tm-proj-01 | Drop the old flag | answer: - | outcome: -\n--palace\npal-proj\n--tag\narchive\n--tag\ndashboard\n--tag\npruned\n--tag\n2026-10-17\nEND\n",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "owner-queue-archive/pruned.jsonl": "{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"answer\": \"yes\", \"created\": \"2026-09-20T09:00:00Z\", \"done_at\": \"2026-10-01T00:00:00Z\", \"outcome\": \"shipped\", \"session\": \"tm-architect\", \"status\": \"done\", \"title\": \"Ship the widget\"}, \"id\": \"A01\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-09-24T09:00:00Z\", \"session\": \"tm-other-02\", \"status\": \"wont_do\", \"title\": \"Not doing it\", \"wont_do\": {\"at\": \"2026-10-03T00:00:00Z\", \"why\": \"n/a\"}}, \"id\": \"A06\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-09-25T09:00:00Z\", \"depends_on\": \"A99\", \"done_at\": \"2026-10-04T00:00:00Z\", \"status\": \"done\", \"title\": \"Gone dep\"}, \"id\": \"A07\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"cancelled_at\": \"2026-10-02T00:00:00Z\", \"created\": \"2026-09-21T09:00:00Z\", \"session\": \"tm-proj-01\", \"status\": \"cancelled\", \"title\": \"Drop the  old\\nflag\"}, \"id\": \"A02\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n"
+     }
+    },
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "prune"
+     ],
+     "stdout": "archiving prune >=7d: 0 items: -\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "mem.log": "ARGV\nnote\nA01 2026-09-20 | tm-architect | Ship the widget | answer: yes | outcome: shipped\nA06 2026-09-24 | tm-other-02 | Not doing it | answer: - | outcome: -\nA07 2026-09-25 | - | Gone dep | answer: - | outcome: -\n--palace\npal-home\n--tag\narchive\n--tag\ndashboard\n--tag\npruned\n--tag\n2026-10-17\nEND\nARGV\nnote\nA02 2026-09-21 | tm-proj-01 | Drop the old flag | answer: - | outcome: -\n--palace\npal-proj\n--tag\narchive\n--tag\ndashboard\n--tag\npruned\n--tag\n2026-10-17\nEND\n",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "owner-queue-archive/pruned.jsonl": "{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"answer\": \"yes\", \"created\": \"2026-09-20T09:00:00Z\", \"done_at\": \"2026-10-01T00:00:00Z\", \"outcome\": \"shipped\", \"session\": \"tm-architect\", \"status\": \"done\", \"title\": \"Ship the widget\"}, \"id\": \"A01\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-09-24T09:00:00Z\", \"session\": \"tm-other-02\", \"status\": \"wont_do\", \"title\": \"Not doing it\", \"wont_do\": {\"at\": \"2026-10-03T00:00:00Z\", \"why\": \"n/a\"}}, \"id\": \"A06\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-09-25T09:00:00Z\", \"depends_on\": \"A99\", \"done_at\": \"2026-10-04T00:00:00Z\", \"status\": \"done\", \"title\": \"Gone dep\"}, \"id\": \"A07\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"cancelled_at\": \"2026-10-02T00:00:00Z\", \"created\": \"2026-09-21T09:00:00Z\", \"session\": \"tm-proj-01\", \"status\": \"cancelled\", \"title\": \"Drop the  old\\nflag\"}, \"id\": \"A02\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-prune-dry-run",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "prune",
+      "--dry-run"
+     ],
+     "stdout": "dry-run: would archive prune >=7d: 4 items: A01, A02, A06, A07\npalace pal-home (mapping: architect/blank session; default (no palace line for project other)): 3 items in 1 notes\npalace pal-proj (mapping: local/projects/proj.md): 1 items in 1 notes\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-prune-days-20",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "prune",
+      "--days",
+      "20"
+     ],
+     "stdout": "archiving prune >=20d: 0 items: -\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-prune-memory-fails",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "mem.fail": "",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "prune"
+     ],
+     "stdout": "archiving prune >=7d: 4 items: A01, A02, A06, A07\npalace pal-home (mapping: architect/blank session; default (no palace line for project other)): 3 items in 1 notes\n",
+     "stderr": "error: memory write failed for palace pal-home (exit 3): palace refused; nothing deleted for A01, A06, A07\n",
+     "code": 1,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "mem.fail": "",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-prune-env-palace",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh",
+    "ARCHITECT_MEMORY_PALACE": "pal-env",
+    "ARCHITECT_SESSION": "tm-proj-01"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "prune"
+     ],
+     "stdout": "archiving prune >=7d: 4 items: A01, A02, A06, A07\npalace pal-env (mapping: architect/blank session; default (no palace line for project architect); default (no palace line for project other)): 4 items in 1 notes\nnote written palace=pal-env items=4 cli=drawer-7f\ndeleted 4: A01, A02, A06, A07\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "mem.log": "ARGV\nnote\nA01 2026-09-20 | tm-architect | Ship the widget | answer: yes | outcome: shipped\nA02 2026-09-21 | tm-proj-01 | Drop the old flag | answer: - | outcome: -\nA06 2026-09-24 | tm-other-02 | Not doing it | answer: - | outcome: -\nA07 2026-09-25 | - | Gone dep | answer: - | outcome: -\n--palace\npal-env\n--tag\narchive\n--tag\ndashboard\n--tag\npruned\n--tag\n2026-10-17\nEND\n",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "owner-queue-archive/pruned.jsonl": "{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"answer\": \"yes\", \"created\": \"2026-09-20T09:00:00Z\", \"done_at\": \"2026-10-01T00:00:00Z\", \"outcome\": \"shipped\", \"session\": \"tm-architect\", \"status\": \"done\", \"title\": \"Ship the widget\"}, \"id\": \"A01\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"cancelled_at\": \"2026-10-02T00:00:00Z\", \"created\": \"2026-09-21T09:00:00Z\", \"session\": \"tm-proj-01\", \"status\": \"cancelled\", \"title\": \"Drop the  old\\nflag\"}, \"id\": \"A02\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-09-24T09:00:00Z\", \"session\": \"tm-other-02\", \"status\": \"wont_do\", \"title\": \"Not doing it\", \"wont_do\": {\"at\": \"2026-10-03T00:00:00Z\", \"why\": \"n/a\"}}, \"id\": \"A06\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-09-25T09:00:00Z\", \"depends_on\": \"A99\", \"done_at\": \"2026-10-04T00:00:00Z\", \"status\": \"done\", \"title\": \"Gone dep\"}, \"id\": \"A07\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-prune-no-config-file",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "prune"
+     ],
+     "stdout": "",
+     "stderr": "error: <W>/architect.json: named by ARCHITECT_CONFIG, but does not exist\n",
+     "code": 2,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-bad-config",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": 5}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "prune"
+     ],
+     "stdout": "",
+     "stderr": "error: <W>/architect.json: memory_palace: must be a string\n",
+     "code": 2,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": 5}",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-retire",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "retire",
+      "--prefix",
+      "A",
+      "--keep-free",
+      "1156"
+     ],
+     "stdout": "archiving retire A: 6 items: A01, A02, A03, A04, A06, A07\npalace pal-home (mapping: architect/blank session; default (no palace line for project other)): 5 items in 1 notes\nnote written palace=pal-home items=5 cli=drawer-7f\npalace pal-proj (mapping: local/projects/proj.md): 1 items in 1 notes\nnote written palace=pal-proj items=1 cli=drawer-7f\ndeleted 6: A01, A03, A04, A06, A07, A02\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "mem.log": "ARGV\nnote\nA01 2026-09-20 | tm-architect | Ship the widget | answer: yes | outcome: shipped\nA03 2026-09-22 | tm-architect | Waits on A05 | answer: - | outcome: -\nA04 2026-10-15 | - | Too recent | answer: - | outcome: -\nA06 2026-09-24 | tm-other-02 | Not doing it | answer: - | outcome: -\nA07 2026-09-25 | - | Gone dep | answer: - | outcome: -\n--palace\npal-home\n--tag\narchive\n--tag\ndashboard\n--tag\nretired-ids\n--tag\n2026-10-17\nEND\nARGV\nnote\nA02 2026-09-21 | tm-proj-01 | Drop the old flag | answer: - | outcome: -\n--palace\npal-proj\n--tag\narchive\n--tag\ndashboard\n--tag\nretired-ids\n--tag\n2026-10-17\nEND\n",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "owner-queue-archive/pruned.jsonl": "{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"answer\": \"yes\", \"created\": \"2026-09-20T09:00:00Z\", \"done_at\": \"2026-10-01T00:00:00Z\", \"outcome\": \"shipped\", \"session\": \"tm-architect\", \"status\": \"done\", \"title\": \"Ship the widget\"}, \"id\": \"A01\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-09-22T09:00:00Z\", \"depends_on\": [\"A05\"], \"done_at\": \"2026-10-01T00:00:00Z\", \"session\": \"tm-architect\", \"status\": \"done\", \"title\": \"Waits on A05\"}, \"id\": \"A03\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-10-15\", \"done_at\": \"2026-10-16T00:00:00Z\", \"status\": \"done\", \"title\": \"Too recent\"}, \"id\": \"A04\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-09-24T09:00:00Z\", \"session\": \"tm-other-02\", \"status\": \"wont_do\", \"title\": \"Not doing it\", \"wont_do\": {\"at\": \"2026-10-03T00:00:00Z\", \"why\": \"n/a\"}}, \"id\": \"A06\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"created\": \"2026-09-25T09:00:00Z\", \"depends_on\": \"A99\", \"done_at\": \"2026-10-04T00:00:00Z\", \"status\": \"done\", \"title\": \"Gone dep\"}, \"id\": \"A07\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n{\"actor\": \"unknown\", \"collection\": \"items\", \"data\": {\"cancelled_at\": \"2026-10-02T00:00:00Z\", \"created\": \"2026-09-21T09:00:00Z\", \"session\": \"tm-proj-01\", \"status\": \"cancelled\", \"title\": \"Drop the  old\\nflag\"}, \"id\": \"A02\", \"pruned_at\": \"2026-10-17T06:00:00Z\", \"version\": 1}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-retire-none-needed",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "retire",
+      "--prefix",
+      "A"
+     ],
+     "stdout": "archiving retire A: 0 items: -\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-retire-dry-run",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n",
+    "oq/.lock": "",
+    "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+    "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+    "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+    "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+    "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+    "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+    "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "retire",
+      "--prefix",
+      "A",
+      "--keep-free",
+      "1156",
+      "--dry-run"
+     ],
+     "stdout": "dry-run: would archive retire A: 6 items: A01, A02, A03, A04, A06, A07\npalace pal-home (mapping: architect/blank session; default (no palace line for project other)): 5 items in 1 notes\npalace pal-proj (mapping: local/projects/proj.md): 1 items in 1 notes\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n",
+      "oq/.lock": "",
+      "oq/items/A02.json": "{\n  \"cancelled_at\": \"2026-10-02T00:00:00Z\",\n  \"created\": \"2026-09-21T09:00:00Z\",\n  \"session\": \"tm-proj-01\",\n  \"status\": \"cancelled\",\n  \"title\": \"Drop the  old\\nflag\",\n  \"version\": 1\n}\n",
+      "oq/items/A03.json": "{\n  \"created\": \"2026-09-22T09:00:00Z\",\n  \"depends_on\": [\n    \"A05\"\n  ],\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Waits on A05\",\n  \"version\": 1\n}\n",
+      "oq/items/A04.json": "{\n  \"created\": \"2026-10-15\",\n  \"done_at\": \"2026-10-16T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Too recent\",\n  \"version\": 1\n}\n",
+      "oq/items/A05.json": "{\n  \"created\": \"2026-09-23T09:00:00Z\",\n  \"status\": \"open\",\n  \"title\": \"Still open\",\n  \"version\": 1\n}\n",
+      "oq/items/A06.json": "{\n  \"created\": \"2026-09-24T09:00:00Z\",\n  \"session\": \"tm-other-02\",\n  \"status\": \"wont_do\",\n  \"title\": \"Not doing it\",\n  \"version\": 1,\n  \"wont_do\": {\n    \"at\": \"2026-10-03T00:00:00Z\",\n    \"why\": \"n/a\"\n  }\n}\n",
+      "oq/items/A07.json": "{\n  \"created\": \"2026-09-25T09:00:00Z\",\n  \"depends_on\": \"A99\",\n  \"done_at\": \"2026-10-04T00:00:00Z\",\n  \"status\": \"done\",\n  \"title\": \"Gone dep\",\n  \"version\": 1\n}\n",
+      "oq/items/A01.json": "{\n  \"answer\": \"yes\",\n  \"created\": \"2026-09-20T09:00:00Z\",\n  \"done_at\": \"2026-10-01T00:00:00Z\",\n  \"outcome\": \"shipped\",\n  \"session\": \"tm-architect\",\n  \"status\": \"done\",\n  \"title\": \"Ship the widget\",\n  \"version\": 1\n}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "dashboard-empty-store",
+   "env": {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "<W>",
+    "DASHBOARD_ROOT": "<W>/oq",
+    "ARCHITECT_CONFIG": "<W>/architect.json",
+    "IL_ARCHIVE_MEMORY_CMD": "/bin/sh <W>/mem.sh"
+   },
+   "files": {
+    "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+    "architect.json": "{\"memory_palace\": \"pal-home\"}",
+    "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+    "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+    "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+    "projects/none.md": "- trusty-memory palace: none\n"
+   },
+   "runs": [
+    {
+     "args": [
+      "--projects-dir",
+      "<W>/projects",
+      "dashboard",
+      "prune"
+     ],
+     "stdout": "archiving prune >=7d: 0 items: -\n",
+     "stderr": "",
+     "code": 0,
+     "files": {
+      "mem.sh": "if [ -f <W>/mem.fail ]; then echo \"palace refused\" >&2; exit 3; fi\nprintf '%s\\n' \"ARGV\" \"$@\" \"END\" >> <W>/mem.log\necho \"drawer-7f\"\n",
+      "architect.json": "{\"memory_palace\": \"pal-home\"}",
+      "proj/.trusty-mpm/datg/state.json": "{\"code\":\"px\",\"v\":3,\"next\":{\"T\":4},\"goals\":[],\"items\":[],\"tasks\":[],\"session\":{}}\n",
+      "proj/.trusty-mpm/datg/archive.jsonl": "{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D01\",\"title\":\"Pick a colour\",\"answer\":\"blue\",\"outcome\":\"done\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-16T10:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D02\",\"title\":\"Too recent\",\"answer\":\"x\"}}\nnot json at all\n{\"kind\":\"task\",\"closed_at\":\"2026-10-02T08:30Z\",\"cv\":2,\"item\":{\"id\":\"px-T03\",\"title\":\"Fix   the\\n  widget\\tloop\",\"outcome\":\"merged\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":2,\"item\":{\"title\":\"no id here\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01T10:00Z\",\"cv\":9,\"item\":{\"id\":\"px-D09\",\"title\":\"never landed\"}}\n{\"kind\":\"item\",\"closed_at\":\"2026-10-01\",\"cv\":2,\"item\":{\"id\":\"px-D05\",\"title\":\"bad closed_at\"}}\n{\"closed_at\":\"2026-10-03T00:00Z\",\"cv\":2,\"item\":{\"id\":\"px-D06\",\"title\":\"no kind\",\"answer\":\"caf\\u00e9\"}}\n",
+      "proj/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-10-01T09:00Z\",\"id\":\"px-D01\",\"ev\":\"open\"}\n",
+      "projects/proj.md": "# proj\n\n- trusty-memory palace: pal-proj\n",
+      "projects/none.md": "- trusty-memory palace: none\n"
+     }
+    }
+   ]
+  }
+ ],
+ "cli": [
+  {
+   "args": [],
+   "stdout": "",
+   "stderr": "usage: il-archive.py [-h] [--root ROOT] [--projects-dir PROJECTS_DIR]\n                     {dashboard,pm-ledger} ...\nil-archive.py: error: the following arguments are required: target\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "-h"
+   ],
+   "stdout": "usage: il-archive.py [-h] [--root ROOT] [--projects-dir PROJECTS_DIR]\n                     {dashboard,pm-ledger} ...\n\nArchive Intent Ledger items to memory, then remove them.\n\npositional arguments:\n  {dashboard,pm-ledger}\n\noptions:\n  -h, --help            show this help message and exit\n  --root ROOT\n  --projects-dir PROJECTS_DIR\n                        where local/projects/<name>.md palace lines live\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "args": [
+    "dashboard"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py dashboard [-h] {retire,prune} ...\nil-archive.py dashboard: error: the following arguments are required: action\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "dashboard",
+    "-h"
+   ],
+   "stdout": "usage: il-archive.py dashboard [-h] {retire,prune} ...\n\npositional arguments:\n  {retire,prune}\n\noptions:\n  -h, --help      show this help message and exit\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "args": [
+    "dashboard",
+    "retire"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py dashboard retire [-h] --prefix PREFIX\n                                      [--keep-free KEEP_FREE] [--dry-run]\nil-archive.py dashboard retire: error: the following arguments are required: --prefix\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "dashboard",
+    "prune",
+    "--days",
+    "x"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py dashboard prune [-h] [--days DAYS] [--dry-run]\nil-archive.py dashboard prune: error: argument --days: invalid int value: 'x'\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "pm-ledger",
+    "prune"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py pm-ledger prune [-h] --project PROJECT [--days DAYS]\n                                     [--dry-run]\nil-archive.py pm-ledger prune: error: the following arguments are required: --project\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "pm-ledger",
+    "prune",
+    "-h"
+   ],
+   "stdout": "usage: il-archive.py pm-ledger prune [-h] --project PROJECT [--days DAYS]\n                                     [--dry-run]\n\noptions:\n  -h, --help         show this help message and exit\n  --project PROJECT\n  --days DAYS\n  --dry-run\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "args": [
+    "bogus"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py [-h] [--root ROOT] [--projects-dir PROJECTS_DIR]\n                     {dashboard,pm-ledger} ...\nil-archive.py: error: argument target: invalid choice: 'bogus' (choose from 'dashboard', 'pm-ledger')\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "dashboard",
+    "prune",
+    "extra"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py [-h] [--root ROOT] [--projects-dir PROJECTS_DIR]\n                     {dashboard,pm-ledger} ...\nil-archive.py: error: unrecognized arguments: extra\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "pm-ledger",
+    "prune",
+    "--project",
+    "p",
+    "--dry-run",
+    "--zzz"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py [-h] [--root ROOT] [--projects-dir PROJECTS_DIR]\n                     {dashboard,pm-ledger} ...\nil-archive.py: error: unrecognized arguments: --zzz\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "dashboard",
+    "retire",
+    "--prefix",
+    "A",
+    "--keep-free",
+    "1.5"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py dashboard retire [-h] --prefix PREFIX\n                                      [--keep-free KEEP_FREE] [--dry-run]\nil-archive.py dashboard retire: error: argument --keep-free: invalid int value: '1.5'\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "dashboard",
+    "prune",
+    "-h"
+   ],
+   "stdout": "usage: il-archive.py dashboard prune [-h] [--days DAYS] [--dry-run]\n\noptions:\n  -h, --help   show this help message and exit\n  --days DAYS\n  --dry-run\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "args": [
+    "dashboard",
+    "retire",
+    "-h"
+   ],
+   "stdout": "usage: il-archive.py dashboard retire [-h] --prefix PREFIX\n                                      [--keep-free KEEP_FREE] [--dry-run]\n\noptions:\n  -h, --help            show this help message and exit\n  --prefix PREFIX\n  --keep-free KEEP_FREE\n  --dry-run\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "args": [
+    "pm-ledger"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py pm-ledger [-h] {prune} ...\nil-archive.py pm-ledger: error: the following arguments are required: action\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "pm-ledger",
+    "-h"
+   ],
+   "stdout": "usage: il-archive.py pm-ledger [-h] {prune} ...\n\npositional arguments:\n  {prune}\n\noptions:\n  -h, --help  show this help message and exit\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "args": [
+    "--root"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py [-h] [--root ROOT] [--projects-dir PROJECTS_DIR]\n                     {dashboard,pm-ledger} ...\nil-archive.py: error: argument --root: expected one argument\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "dashboard",
+    "bogus"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py dashboard [-h] {retire,prune} ...\nil-archive.py dashboard: error: argument action: invalid choice: 'bogus' (choose from 'retire', 'prune')\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "--zzz",
+    "dashboard",
+    "prune"
+   ],
+   "stdout": "",
+   "stderr": "usage: il-archive.py [-h] [--root ROOT] [--projects-dir PROJECTS_DIR]\n                     {dashboard,pm-ledger} ...\nil-archive.py: error: unrecognized arguments: --zzz\n",
+   "code": 2
+  }
+ ]
+}

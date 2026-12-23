@@ -39,6 +39,9 @@ fn entry(path: &Path) -> AllowlistEntry {
         exclude: vec![],
         extensions: vec![],
         skip_kg: false,
+        allow_sensitive_path: false,
+        sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
     }
 }
 
@@ -72,34 +75,67 @@ fn denylist_blocks_tmp() {
     assert!(super::is_denied(&path).is_some());
 }
 
-/// The temp-root refusal names `--allow-sensitive-path`; refusals the flag
-/// cannot relax do not.
+/// Every refusal `index add` prints names `--allow-sensitive-path`.
 ///
-/// Why: #10364 — a caller refused at `/private/tmp` had no way to learn from
-/// the message that `index add --allow-sensitive-path` opts in.
-/// What: asserts the hint on a `SENSITIVE_PATH_PREFIXES` denial and its
-/// absence on a `~/.ssh` denial, which the flag does not relax.
+/// Why: #10364 — a refused caller must learn the opt-in from the message;
+/// #13137 makes every class overridable, so the credential refusal names it too.
+/// What: asserts the hint on a `SENSITIVE_PATH_PREFIXES` denial and on a
+/// credential-name denial.
 /// Test: this test.
 #[test]
-fn denial_hint_names_flag_only_where_it_can_relax() {
+fn denial_hint_names_flag_for_every_class() {
     let tmp = super::is_denied_hinting_flag(&PathBuf::from("/private/tmp/my-project")).unwrap();
     assert!(tmp.contains("--allow-sensitive-path"), "got: {tmp}");
 
-    let ssh = PathBuf::from(format!("{}/.ssh", dirs::home_dir().unwrap().display()));
-    let ssh = super::is_denied_hinting_flag(&ssh).unwrap();
-    assert!(!ssh.contains("--allow-sensitive-path"), "got: {ssh}");
+    let secrets = super::is_denied_hinting_flag(&PathBuf::from("/srv/app/secrets")).unwrap();
+    assert!(secrets.contains("--allow-sensitive-path"), "got: {secrets}");
 }
 
-/// The plain `index <path>` refusal does not name `--allow-sensitive-path`.
+/// The plain `index <path>` refusal names `--allow-sensitive-path`.
 ///
-/// Why: #10364 — plain `index` has no such flag, so a hint there contradicts
-/// the "daemon will also refuse this root" line printed next to it.
-/// What: asserts the strict `is_denied` text for a temp root omits the flag.
+/// Why: #13137 — the opt-in stored by `index add` now admits the root on
+/// plain `index` too, so the refusal points at it.
+/// What: asserts the gate check text for a temp root names the flag.
 /// Test: this test.
 #[test]
-fn plain_index_refusal_omits_allow_sensitive_path_hint() {
-    let reason = super::is_denied(&PathBuf::from("/private/tmp/my-project")).unwrap();
-    assert!(!reason.contains("--allow-sensitive-path"), "got: {reason}");
+fn plain_index_refusal_names_allow_sensitive_path_hint() {
+    let dir = tmp_dir("plain-hint");
+    let paths = super::AllowlistPaths::default()
+        .with_allowlist(allowlist_file(&dir))
+        .with_project_paths(dir.join("no-projects.json"));
+    let reason =
+        super::denial_for_root(&PathBuf::from("/private/tmp/my-project"), &paths, false).unwrap();
+    assert!(reason.contains("--allow-sensitive-path"), "got: {reason}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A daemon refusal names the command only for the folder classes.
+///
+/// Why: #13137 — an agent reads daemon responses, so the credential and
+/// `.env` refusals point the user at their own terminal instead; the CLI
+/// keeps the full command for every class.
+/// What: compares `daemon_denial_for_root` with `denial_for_root` per class.
+/// Test: this test.
+#[test]
+fn daemon_denial_names_the_command_only_for_folder_classes() {
+    let dir = tmp_dir("daemon-hint");
+    let paths = super::AllowlistPaths::default()
+        .with_allowlist(allowlist_file(&dir))
+        .with_project_paths(dir.join("no-projects.json"));
+    for path in ["/srv/app/secrets", "/srv/app/.env"] {
+        let path = PathBuf::from(path);
+        let daemon = super::daemon_denial_for_root(&path, &paths, false).unwrap();
+        assert!(!daemon.contains("--allow-sensitive-path"), "got: {daemon}");
+        assert!(!daemon.contains("trusty-search index"), "got: {daemon}");
+        assert!(daemon.contains("refused as sensitive"), "got: {daemon}");
+        assert!(daemon.contains("own terminal"), "got: {daemon}");
+        let cli = super::denial_for_root(&path, &paths, false).unwrap();
+        assert!(cli.contains("--allow-sensitive-path"), "got: {cli}");
+    }
+    let tmp = PathBuf::from("/private/tmp/my-project");
+    let daemon = super::daemon_denial_for_root(&tmp, &paths, false).unwrap();
+    assert!(daemon.contains("--allow-sensitive-path"), "got: {daemon}");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// `is_denied_allowing_sensitive_path` permits every OS-temp / app-support
@@ -247,6 +283,9 @@ fn roundtrip_preserves_all_fields() {
             exclude: vec!["target/".into()],
             extensions: vec!["rs".into(), "toml".into()],
             skip_kg: true,
+            allow_sensitive_path: false,
+            sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         }],
     };
     cfg.save_to(&path).unwrap();
@@ -278,6 +317,9 @@ fn upsert_replaces_existing_by_path() {
         exclude: vec![],
         extensions: vec![],
         skip_kg: false,
+        allow_sensitive_path: false,
+        sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
     });
     cfg.upsert(AllowlistEntry {
         path: project.clone(),
@@ -285,6 +327,9 @@ fn upsert_replaces_existing_by_path() {
         exclude: vec!["*.log".into()],
         extensions: vec!["rs".into()],
         skip_kg: true,
+        allow_sensitive_path: false,
+        sensitive_classes: Vec::new(),
+        download_cloud_docs: None,
     });
     assert_eq!(cfg.entries.len(), 1);
     assert_eq!(cfg.entries[0].name, Some("new".into()));

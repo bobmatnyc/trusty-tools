@@ -1,5 +1,9 @@
 # trusty-architect
 
+`trusty-architect` is a prototype: the content and Python helpers for the Architect, the one fleet session per user. It is not a Cargo workspace member; `tm fleet init` writes its skills, agents and templates into the Architect project.
+
+Set up and configure the Architect through the installer and `tm architect`: run the installer, then `tm architect`. The contents below are a reference for how the Architect is built.
+
 Content for the Architect, the one fleet session per user that
 trusty-mpm 2.0 sets up (trusty-tools #8436). The Architect watches the PM
 sessions of the projects a user names, relays between them and the user, and
@@ -33,7 +37,7 @@ when the skill copy shipped in trusty-mpm differs from `skills/`.
 | `scripts/architect-watchdog.py` | Classifies the Architect session as dead, frozen, silent or ok and decides on a debounced relaunch. Pure logic, no I/O. The poller runs it every cycle. A relaunch runs `tm architect up`, the bound launch path, so the new `claude` has a launch record (#11367); with no `tm` on `PATH` (or `TM_BIN`) a dead Architect is reported and not restarted. |
 | `scripts/pm_intake.py` | PM-message intake: `notify` appends one line to `inbox/pm-messages.jsonl`, and the pure classifier marks each message wake or hold (decision, blocker, head and done wake; ack, progress and fyi wait for the digest) and drops a repeat within 30 minutes. Its cursor verbs (`unread`, `ack`, `ack-through`, `push-due`) need `pm_cursor.py`, which lands in P4a; until then they fail with `ModuleNotFoundError`. The shipped `fleet-poll.py` does not load it yet (#10161, P1b). |
 | `scripts/pm-digest.py` | Prints what the PMs sent since the last wake in at most 20 lines, and builds the one-line wake digest. Loads `pm_intake.py` by path, so it ships beside it. |
-| `scripts/pm-notify.sh` | The command a PM runs to queue a message for the Architect: `pm-notify.sh --kind K --session S "text"`. Runs `pm_intake.py notify`. Exit codes (#10723): `0` with `queued-local <id>: ... delivery unconfirmed` means the line was appended and read back but the Architect has not acked it, so do not resend; `2` means nothing was appended (bad arguments or a failed write). `pm_intake.py receipt <id>` exits `0` with `acked <id>: <outcome>` once `inbox/pm-acks.jsonl` holds an ack, `3` while it does not, and `2` for an unknown id. No exit status reports delivery without that ack. |
+| `scripts/pm-notify.sh` | The command a PM runs to queue a message for the Architect: `pm-notify.sh --kind K --session S "text"`. An exec shim to `trusty-architect-inbox pm-notify` (#13477; the binary is found on `PATH`, and with no `ARCHITECT_INBOX_DIR` or `SUPERVISOR_INBOX_DIR` the inbox is this checkout's `inbox/`). Exit codes (#10723): `0` with `queued-local <id>: ... delivery unconfirmed` means the line was appended and read back but the Architect has not acked it, so do not resend; `2` means nothing was appended (bad arguments, a failed write or no binary). `trusty-architect-inbox receipt <id>` exits `0` with `acked <id>: <outcome>` once `inbox/pm-acks.jsonl` holds an ack, `3` while it does not, and `2` for an unknown id. No exit status reports delivery without that ack. |
 | `scripts/notify-supervisor.sh` | Claude Code `Notification` hook receiver: appends one line to `inbox/events.jsonl` and always exits 0. A fallback only: `tm hook` already writes the same events, so `tm fleet init` seeds it and wires no hook. |
 | `scripts/quiet-sessions.py` | Reads the quiet-session list (idle alerts dropped) and matches throwaway test-fixture session names (`exited` alerts dropped). |
 | `scripts/start-fleet-poll.sh` | Starts the poller in its own tmux session unless it is already running. Arguments pass through. |
@@ -160,6 +164,31 @@ shipped version (an unedited copy, listed in trusty-mpm's `seed_history.tsv`
 beside the fleet seed table), so a re-run
 of `tm fleet init` is the refresh path for an existing install. Any other bytes
 are an edit: the file is kept and reported as skipped ("custom copy kept").
+
+Every `tm architect up` and `tm architect restart` runs the same refresh
+before it launches anything (#11368, #12406):
+
+- A missing seeded file is written; a script gets mode 0755.
+- A stale file, whose sha256 differs from this binary's bundle but matches an
+  earlier shipped version, is replaced. Its old bytes are kept first under
+  `.trusty-mpm/architect-bundle/<tm version>/` with a `manifest.tsv`, and
+  `tm architect restore` puts them back. A failed backup writes nothing and
+  launches nothing.
+- An edited file, whose sha256 matches no shipped version, is left as is. The
+  shipped copy is written beside it as `<file>.shipped`, and the report names
+  each edited script and the flag that replaces it.
+- `tm architect up --replace-edited` also replaces an edited `scripts/` file,
+  after keeping its bytes the same way, so `tm architect restore` returns them
+  unchanged. When the release already kept a copy of that file, the edit goes
+  to its own slot under `edits/` instead, listed in `edits.tsv`; no kept copy
+  is overwritten, and the report names where the edit was kept. A file that
+  changes between the plan and the write is left as is and reported. Files
+  under `local/`, docs, templates and skills keep every edit.
+- An up-to-date Architect changes nothing. The refresh never starts a second
+  Architect: `up` acts on the one recorded Architect directory.
+
+`tm architect up --dry-run` prints the planned writes and changes nothing;
+`tm architect drift` lists each file's state without writing.
 `provenance.json`, seeded as `docs/architect/bundle-provenance.json`, records the
 prototype commit, the export manifest's sha256 and each shipped file's sha256;
 `tm fleet init` and `tm fleet status` print it. After changing a shipped file,

@@ -217,6 +217,9 @@ fn the_architect_may_make_routine_writes_that_cannot_name_the_table() {
         "echo x > \"$D/notes.md\"".to_owned(),
         format!("cp a.txt \"$DEST/{home_name}\""),
         "cd d && rm -rf Users".to_owned(),
+        // #13033: the plain-variable verdict for `${D:-x}` and `${D:?}`.
+        "echo x > \"${D:-x}\"".to_owned(),
+        "echo x > \"${D:?}/notes.md\"".to_owned(),
     ];
     let wrong = mismatches(&fx, &architect_env(&fx), &rows, false);
     assert!(wrong.is_empty(), "denied:\n{}", wrong.join("\n"));
@@ -241,7 +244,23 @@ fn the_architect_is_denied_targets_that_could_name_the_table() {
         "echo x > \"$D/questions$EXT\"",
         "echo x > \"$(printf questions.jsonl)\"",
         "echo x > \"`printf questions.jsonl`\"",
-        "echo x > \"${D:-x}\"",
+        // #13033: `${D:-x}` reads as `$D` or `x`; a default naming the table denies.
+        "echo x > \"${D:-$E/questions.jsonl}\"",
+        "echo x > \"${D:?}/questions.jsonl\"",
+        // #13033: a required variable or a script argument alone is any text.
+        "echo x > \"${D:?}\"",
+        "echo x > \"${D:?a/b}\"",
+        "cp a.txt \"${D:?}/\"",
+        "D=/no-such-13033/x; echo x > \"${D:?}\"",
+        "D=${X:?}; echo x > \"$D\"",
+        "X=/no-such-13033/x; D=${X:?}; echo x > \"$D\"",
+        "for f in \"$@\"; do echo x > \"$f\"; done",
+        "for f in $*; do echo x > \"$f\"; done",
+        "for f in \"$1\" \"${2}\"; do cp a.txt \"$f\"; done",
+        // #13033 fix round: forms the guard does not read stay any text.
+        "echo x > \"${D:+x}\"",
+        "echo x > \"${D/x/questions.jsonl}\"",
+        "echo x > \"${!D}\"",
         "echo x > \"$1\"",
         "echo x > \"$D\"/questions.{jsonl,x}",
         "echo x > \"$D\"/questions.jsonl.to?n",
@@ -280,14 +299,15 @@ fn a_linked_table_directory_is_matched_by_its_resolved_name() {
 }
 
 /// 🔴 #9815: the PM and agent rule is unchanged by the Architect's narrow
-/// table rule: every expansion or glob target is still denied by #8878.
+/// table rule. #12419: an expansion or glob target whose directory is unknown
+/// is denied by #8878 when it could spell any anchor name.
 #[test]
 fn the_pm_keeps_the_broad_name_rule() {
     let fx = with_table();
     let home_name = fx.home.file_name().expect("home name").to_string_lossy();
     for command in [
-        "echo x > \"$OUT\"".to_owned(),
-        "sed -i 's/a/b/' src/*.rs".to_owned(),
+        "echo x > \"$OUT/config.toml\"".to_owned(),
+        "cd d && sed -i 's/a/b/' *.toml".to_owned(),
         "cd d && cp a.txt .".to_owned(),
         format!("cp a.txt \"$DEST/{home_name}\""),
     ] {

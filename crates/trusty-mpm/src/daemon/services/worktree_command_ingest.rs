@@ -21,6 +21,8 @@
 //! (persisted in the record, so it survives a daemon restart): no later
 //! success, S2a's included, clears it. There is no retry here; `tm worktrees`'
 //! backfill records a missed tree and, once it ran cleanly, clears the record.
+//! #12664: an unresolvable `git worktree remove` path made no tree, so it is
+//! recorded plain, not sticky, and the next clean record clears it.
 //! Nothing here deletes, moves, locks or unlocks a worktree.
 //! Test: `daemon::services::worktree_command_ingest::tests`.
 
@@ -40,7 +42,10 @@ use crate::core::worktree_ledger::bash_worktree::{
 use crate::core::worktree_ledger::command_ingest::{
     NEW_TREE_WINDOW, observe_added_tree, reconcile_command_removal,
 };
-use crate::core::worktree_ledger::hook_ingest::{ObserveOutcome, record_sticky_ingest_failure};
+use crate::core::worktree_ledger::hook_ingest::{
+    ObserveOutcome, clear_ingest_failure, record_ingest_failure, record_sticky_ingest_failure,
+    sticky_failure_recorded,
+};
 use crate::core::worktree_ledger::reconcile::ReconcileReport;
 use crate::core::worktree_ledger::{LEDGER_FILE, WorktreeLedger};
 use crate::daemon::state::DaemonState;
@@ -87,7 +92,7 @@ pub fn spawn_for_bash(
     let cwd = payload.get("cwd").and_then(Value::as_str).map(Path::new);
     let received = SystemTime::now();
     let parsed = parse_worktree_command(command, cwd);
-    if parsed.ops.is_empty() && parsed.errors.is_empty() {
+    if parsed.ops.is_empty() && parsed.errors.is_empty() && parsed.unresolved_removals.is_empty() {
         return None;
     }
     let tracker = state.worktree_ingest();
@@ -145,6 +150,13 @@ fn ingest(
         let what = format!("a Bash `git worktree` call: {error}");
         report.errors.push(fail(ledger, &what));
     }
+    // #12664: recorded, but not sticky — it made no tree, so a later clean
+    // record clears it rather than only a `tm worktrees` backfill.
+    for error in &parsed.unresolved_removals {
+        let what = format!("a Bash `git worktree` call: {error}");
+        report.errors.push(fail_plain(ledger, &what));
+    }
+    let mut recorded = false;
     for op in &parsed.ops {
         let (what, result) = match op {
             WorktreeOp::Add(candidates) => {
@@ -177,9 +189,23 @@ fn ingest(
             ),
         };
         match result {
-            Ok(()) => tracing::info!("worktree ledger: read {what} (#8994)"),
+            Ok(()) => {
+                recorded = true;
+                tracing::info!("worktree ledger: read {what} (#8994)");
+            }
             Err(e) => report.errors.push(fail(ledger, &format!("{what}: {e}"))),
         }
+    }
+    // #12664: a clean record clears a plain (non-sticky) failure record, as an
+    // S2a success does; a sticky one waits for the backfill, and a tree S2a
+    // still has pending keeps the record.
+    if recorded
+        && report.errors.is_empty()
+        && !tracker.has_pending()
+        && !sticky_failure_recorded(ledger)
+        && let Err(e) = clear_ingest_failure(ledger)
+    {
+        tracing::warn!("worktree ledger: could not clear the ingest-failure sidecar: {e} (#12664)");
     }
     report
 }
@@ -193,6 +219,16 @@ fn fail(ledger: &WorktreeLedger, what: &str) -> String {
     );
     if let Err(e) = record_sticky_ingest_failure(ledger, &message) {
         tracing::warn!("worktree ledger: could not record the ingest failure either: {e} (#8994)");
+    }
+    message
+}
+
+/// Log one failure at `warn` and record it, not sticky, in the sidecar (#12664).
+fn fail_plain(ledger: &WorktreeLedger, what: &str) -> String {
+    let message = format!("hook ingest could not record {what}");
+    tracing::warn!("worktree ledger: {message} — the next reconcile records the removal (#12664)");
+    if let Err(e) = record_ingest_failure(ledger, &message) {
+        tracing::warn!("worktree ledger: could not record the ingest failure either: {e} (#12664)");
     }
     message
 }

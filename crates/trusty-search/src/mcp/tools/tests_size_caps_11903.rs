@@ -29,16 +29,16 @@ use crate::service::server::SearchAppState;
 use crate::service::size_caps::FileSizeCaps;
 
 /// A daemon serving the real write router on a scratch socket.
-struct LiveDaemon {
-    state: Arc<SearchAppState>,
-    server: McpServer,
+pub(super) struct LiveDaemon {
+    pub(super) state: Arc<SearchAppState>,
+    pub(super) server: McpServer,
     _dir: tempfile::TempDir,
     _stop: tokio::sync::oneshot::Sender<()>,
 }
 
 /// A real directory under `$HOME`: `$TMPDIR` is on the hard denylist on macOS,
 /// which would refuse the root before the size-cap check runs.
-fn safe_root(name: &str) -> PathBuf {
+pub(super) fn safe_root(name: &str) -> PathBuf {
     let dir = dirs::home_dir()
         .expect("HOME required")
         .join(".trusty-search-11903-mcp")
@@ -60,6 +60,9 @@ fn allowlist(dir: &Path, root: &Path) -> AllowlistPaths {
             exclude: Vec::new(),
             extensions: Vec::new(),
             skip_kg: false,
+            allow_sensitive_path: false,
+            sensitive_classes: Vec::new(),
+            download_cloud_docs: None,
         }],
     }
     .save_to(&paths.allowlist_file())
@@ -69,7 +72,7 @@ fn allowlist(dir: &Path, root: &Path) -> AllowlistPaths {
 
 /// Serve `search.index.create` over a scratch socket for an empty registry
 /// whose allowlist approves `root`, and hand back an MCP server dialling it.
-async fn live_daemon(isolated: &IsolatedDataDir, root: &Path) -> LiveDaemon {
+pub(super) async fn live_daemon(isolated: &IsolatedDataDir, root: &Path) -> LiveDaemon {
     let state = Arc::new(
         SearchAppState::new(IndexRegistry::new())
             .with_allowlist_paths(allowlist(isolated.path(), root)),
@@ -96,7 +99,7 @@ async fn live_daemon(isolated: &IsolatedDataDir, root: &Path) -> LiveDaemon {
 }
 
 /// Dispatch `create_index` and return the daemon's JSON answer.
-async fn create_ok(server: &McpServer, args: Value) -> Value {
+pub(super) async fn create_ok(server: &McpServer, args: Value) -> Value {
     let resp = server.dispatch(req("create_index", args)).await;
     assert!(resp.error.is_none(), "unexpected error: {:?}", resp.error);
     let result = resp.result.expect("a result");

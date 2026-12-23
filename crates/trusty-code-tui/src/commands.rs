@@ -277,10 +277,9 @@ pub fn compose_selection(request: &PickerRequest, selected: &PickerItem) -> Stri
 /// happened. Leaving `busy` set would strand the input composer's busy
 /// spinner for as long as the picker stays open (nothing else clears it —
 /// `busy` is only ever reset by an `AssistantOutput` event, which never
-/// arrives on this path) and would spuriously gate `apply_up`'s
-/// busy-triggered `pending_cancel` (`crate::app::reduce::apply_up`), firing
-/// an unwanted `engine.cancel_session()` the next time a picker-open Up
-/// arrow is drained. On [`Forward::ToEngine`], forwards verbatim to
+/// arrives on this path) and would hold the composer in its busy state
+/// (#12453 (I2): Up itself no longer cancels, see
+/// `crate::app::reduce::apply_up`). On [`Forward::ToEngine`], forwards verbatim to
 /// `engine.handle_input`, returning its `Result<bool>` unchanged (per
 /// `TuiEngine::handle_input`'s own contract: `Ok(false)` means quit) —
 /// `busy` is left as `submit_line` set it, since the engine call is the

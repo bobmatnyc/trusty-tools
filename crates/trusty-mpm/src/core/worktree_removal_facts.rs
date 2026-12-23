@@ -865,6 +865,13 @@ fn merged_pull_requests_in(
     // never share a reply. #7057: the repository is part of that key —
     // two directories resolving to different repositories do not have the
     // same answer for the same branch name.
+    // #12640: no lookup while a GitHub refusal pause holds in this process, and
+    // a refused lookup arms it. Not answered from the survey's REST listing:
+    // this needs the merged PR's base, head and merge commit, which the
+    // listing does not carry, and it runs in a 5 s hook that holds no listing.
+    if let Some(reason) = crate::session_manager::worktree_pr_rest::github_refusal() {
+        return Err(format!("{reason} (repository searched: {repo})"));
+    }
     let stdout = crate::session_manager::worktree_reclaim_gh_gate::shared()
         .poll(dir, &format!("merged-count:{repo}:{branch}"), || {
             // #5850: a registry pin this process cannot honour is a REFUSAL,
@@ -875,7 +882,10 @@ fn merged_pull_requests_in(
             cmd.args(MERGED_PR_ARGS);
             crate::session_manager::worktree_reclaim_gh::run_with_timeout(cmd, GH_TIMEOUT)
         })
-        .map_err(|f| format!("{f} (repository searched: {repo})"))?;
+        .map_err(|f| {
+            crate::session_manager::worktree_pr_rest::note_github_failure(&f.to_string());
+            format!("{f} (repository searched: {repo})")
+        })?;
     let rows: Vec<serde_json::Value> = serde_json::from_str(&stdout).map_err(|e| {
         format!("`gh pr list --repo {repo} --head {branch}` JSON did not parse: {e}")
     })?;

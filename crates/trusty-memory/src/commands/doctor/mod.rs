@@ -32,6 +32,8 @@ mod audit;
 mod checks;
 // #9283: drawer-count stability check, report and ack.
 mod drawer_counts;
+// #12271: each palace's embedder stamp and vector precision.
+mod embedder_identity;
 // #8751: doctor-side threshold for a palace lock held too long.
 mod lock_stall;
 mod mcp_registration;
@@ -328,6 +330,9 @@ pub async fn handle_doctor() -> Result<()> {
 
     // #9274: a palace the daemon has yet to migrate, or one it refuses.
     results.push(check_palace_formats());
+
+    // #12271: a palace stamped by another embedder, unstamped, or mixed precision.
+    results.push(embedder_identity::check_embedder_identity());
 
     // Check 5 (#4890): Tier S facts overdue for re-affirmation. Report only.
     results.push(check_tier_s_reaffirmation().await);

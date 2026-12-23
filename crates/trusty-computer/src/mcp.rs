@@ -1,4 +1,4 @@
-//! The `trusty-computer-mcp` server: 30 static `computer_*` tools over stdio JSON-RPC.
+//! The `trusty-computer-mcp` server: 34 static `computer_*` tools over stdio JSON-RPC.
 //!
 //! Why: agents speak MCP; the broker speaks newline JSON on `agent.sock`.
 //! This is a thin translator with a fixed tool list, so the exposed surface
@@ -15,8 +15,16 @@
 //! window-bounded coordinate tools. `computer_focus`, `computer_move_window`
 //! and `computer_resize_window` (#11696 Phase B) map to the broker's window tools;
 //! `computer_clipboard_read` and `computer_clipboard_write` (#11696 Phase C) to
-//! its clipboard tools; `computer_quit` (#11696 Phase D) to its `quit_app`.
-//! Test: `tools_list_is_the_plan_table`, `mcp_smoke_against_a_fake_broker`,
+//! its clipboard tools; `computer_quit` (#11696 Phase D) to its `quit_app`;
+//! `computer_displays` (#13161) to its `list_displays`; `computer_permissions`
+//! (#13162) to the driver's `check_permissions`, sent no prompt; `computer_zoom`
+//! (#13164) to the broker's `zoom_window`, answered as an image part.
+//! #13163: `computer_scroll` naming `x` or `y` goes to the broker's
+//! `scroll_at` ([`routed_tool`]).
+//! #13489: `computer_request_access` maps to the broker's `request_access`; on
+//! Allow the server keeps the new grant id, and `computer_connect` without a
+//! code reconnects to it.
+//! Test: `agent_request_through_mcp_drives_the_app`, `tools_list_is_the_plan_table`, `mcp_smoke_against_a_fake_broker`,
 //! `screenshot_result_is_an_image_part`.
 
 use std::io::{self, BufRead, BufReader, Write};
@@ -67,8 +75,25 @@ pub fn driver_tool(name: &str) -> Option<&'static str> {
         "computer_clipboard_read" => crate::clipboard::READ_TOOL,
         "computer_clipboard_write" => crate::clipboard::WRITE_TOOL,
         "computer_quit" => crate::app_quit::QUIT_TOOL,
+        "computer_displays" => crate::host::DISPLAYS_TOOL,
+        "computer_permissions" => crate::permissions::DRIVER_TOOL,
+        "computer_zoom" => crate::zoom::ZOOM_TOOL,
         _ => return None,
     })
+}
+
+/// The tool a `computer_*` call reaches with these arguments.
+///
+/// #13163: a scroll at a coordinate is the bounded broker tool `scroll_at`;
+/// one by element token stays the driver's `scroll`. A call naming both a
+/// token and a coordinate goes to `scroll_at`, which refuses the token.
+/// Test: `scroll_with_a_coordinate_routes_to_scroll_at`.
+pub fn routed_tool(name: &str, args: &Map<String, Value>) -> Option<&'static str> {
+    let at = args.contains_key("x") || args.contains_key("y");
+    if name == "computer_scroll" && at {
+        return Some(crate::pointer::SCROLL_AT_TOOL);
+    }
+    driver_tool(name)
 }
 
 /// The argument names `name`'s schema declares; `None` for an unknown tool.
@@ -86,6 +111,7 @@ pub fn declared_args(name: &str) -> Option<Vec<&'static str>> {
 fn broker_op(name: &str) -> Option<&'static str> {
     Some(match name {
         "computer_connect" => "connect",
+        "computer_request_access" => "request_access",
         "computer_status" => "status",
         "computer_release" => "release",
         "computer_disconnect" => "disconnect",
@@ -137,7 +163,8 @@ impl McpServer {
         if self.conn.is_none() {
             let s = UnixStream::connect(self.state.join("agent.sock"))?;
             // connect may wait up to 20 s for the lease; the driver call up to 30 s.
-            s.set_read_timeout(Some(Duration::from_secs(60)))?;
+            // #13489: request_access waits up to the 60 s dialog timeout, then mints.
+            s.set_read_timeout(Some(Duration::from_secs(90)))?;
             let r = BufReader::new(s.try_clone()?);
             self.conn = Some((s, r));
         }
@@ -175,7 +202,7 @@ impl McpServer {
         if let Some(extra) = args.keys().find(|k| !declared.contains(&k.as_str())) {
             return tool_error("bad_args", &format!("{name} takes no argument {extra}"));
         }
-        let mut req = match (broker_op(name), driver_tool(name)) {
+        let mut req = match (broker_op(name), routed_tool(name, &args)) {
             (Some(op), _) => {
                 let mut req = args.clone();
                 req.insert("op".into(), json!(op));
@@ -191,7 +218,15 @@ impl McpServer {
             (None, None) => return tool_error("unknown_tool", name),
         };
         req.insert("request_id".into(), json!(rid));
-        if name != "computer_connect" && name != "computer_status" && name != "computer_grants" {
+        // #13489: connect without a code reconnects the grant request_access returned.
+        if name == "computer_connect"
+            && !req.contains_key("code")
+            && let Some(g) = &self.grant
+        {
+            req.insert("grant_id".into(), json!(g));
+        }
+        let unbound = ["computer_connect", "computer_status", "computer_grants"];
+        if !unbound.contains(&name) && name != "computer_request_access" {
             match &self.grant {
                 Some(g) => {
                     req.insert("grant_id".into(), json!(g));
@@ -215,11 +250,13 @@ impl McpServer {
         }
         let result = reply.get("result").cloned().unwrap_or(Value::Null);
         match name {
-            "computer_connect" => self.grant = result["grant"].as_str().map(str::to_owned),
+            "computer_connect" | "computer_request_access" => {
+                self.grant = result["grant"].as_str().map(str::to_owned)
+            }
             "computer_disconnect" => self.grant = None,
             _ => {}
         }
-        if name == "computer_screenshot" {
+        if name == "computer_screenshot" || name == "computer_zoom" {
             return image_result(result);
         }
         let mut out = json!({"content": [{"type": "text", "text": result.to_string()}],

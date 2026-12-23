@@ -8,7 +8,8 @@
 //! joined record's window) per kind, keeping every unmatched row as an
 //! [`Unmatched`], and the folded `idle` events per side. [`render`] prints
 //! one line per kind (with its folded counts, when any), the most mismatched
-//! first, and up to `examples` unmatched rows under each.
+//! first, and up to `examples` unmatched rows under each. The ack race
+//! lives in [`super::parity_ack`] (#11826 Dfp ruling).
 //! Test: `by_kind_counts_each_kind_and_lists_examples`,
 //! `parity_by_kind_flag_prints_per_kind_rows_and_examples`.
 
@@ -57,6 +58,24 @@ fn row(e: &Event, poller: bool) -> Unmatched {
         kind,
         fingerprint: e.key.as_ref().map(|k| k.fingerprint.clone()),
     }
+}
+
+// #11826: moved from parity.rs (line cap); one never-raised proof line.
+/// `<kind> <side> <id>@<at> <session>`, `-` for a missing id or session.
+pub(super) fn unraised_row(kind: &str, e: &Event, live_side: bool) -> String {
+    let side = if live_side {
+        "poller-only"
+    } else {
+        "scheduler-only"
+    };
+    let id = e.key.as_ref().map_or("-", |k| k.fingerprint.as_str());
+    let session = match (&e.key, &e.sk) {
+        (Some(k), _) if !k.session.is_empty() => k.session.as_str(),
+        (_, Some((s, _))) if !s.is_empty() => s.as_str(),
+        _ => "-",
+    };
+    let at = iso(e.ts as f64);
+    format!("{kind} {side} {id}@{at} {session}")
 }
 
 /// Counts `j`'s fates per kind; see the module doc.

@@ -169,7 +169,11 @@ impl CommandExecutor {
             TrustyCommand::ManagedList => self.managed_list().await,
             TrustyCommand::ManagedFleet => self.managed_fleet().await,
             TrustyCommand::ManagedGet { target } => self.managed_get(&target).await,
-            TrustyCommand::ManagedSend { target, text } => self.managed_send(&target, &text).await,
+            TrustyCommand::ManagedSend {
+                target,
+                text,
+                origin,
+            } => self.managed_send(&target, &text, origin).await,
             TrustyCommand::ManagedAnswer { target, answer } => {
                 self.managed_answer(&target, &answer).await
             }

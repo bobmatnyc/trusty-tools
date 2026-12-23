@@ -34,6 +34,7 @@ pub mod size_index;
 // tool is the only consumer.
 pub(crate) mod survey;
 pub(crate) mod survey_run;
+pub(crate) mod worktree_list_memo;
 
 /// Render a byte count the way an operator reads a disk figure.
 ///

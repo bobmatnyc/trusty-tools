@@ -1,0 +1,543 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "2b2096bf0670bc335aa5e5aa77835d1800997d88",
+  "scripts_tree": "917f228c7242533b3a339609e4e7935d0bae7896",
+  "scripts": {
+   "usage.py": "ba952a9084753492e2b22e0b04b68ed16995aef6"
+  }
+ },
+ "now": "2026-10-10T00:00:00Z",
+ "cases": [
+  {
+   "name": "fable-96",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    }
+   ],
+   "expect": [
+    [
+     "fable>=95:a@x:2026-10-14T00:00:00Z",
+     "a@x Fable weekly usage 96%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+    ]
+   ]
+  },
+  {
+   "name": "fable-95-exact",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 95
+     },
+     "source": "usage-cmd"
+    }
+   ],
+   "expect": [
+    [
+     "fable>=95:a@x:2026-10-14T00:00:00Z",
+     "a@x Fable weekly usage 95%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+    ]
+   ]
+  },
+  {
+   "name": "fable-under",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 94.9
+     },
+     "source": "usage-cmd"
+    }
+   ],
+   "expect": []
+  },
+  {
+   "name": "fable-float",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 97.5
+     },
+     "source": "usage-cmd"
+    }
+   ],
+   "expect": [
+    [
+     "fable>=95:a@x:2026-10-14T00:00:00Z",
+     "a@x Fable weekly usage 97.5%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+    ]
+   ]
+  },
+  {
+   "name": "cache-row-newer-skipped",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {},
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": [
+    [
+     "fable>=95:a@x:2026-10-14T00:00:00Z",
+     "a@x Fable weekly usage 96%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+    ]
+   ]
+  },
+  {
+   "name": "null-fable-skipped",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": null,
+      "opus": 3
+     },
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": [
+    [
+     "fable>=95:a@x:2026-10-14T00:00:00Z",
+     "a@x Fable weekly usage 96%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+    ]
+   ]
+  },
+  {
+   "name": "other-account-newer",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "b@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 99
+     },
+     "source": "statusline-cache"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {},
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": [
+    [
+     "fable>=95:a@x:2026-10-14T00:00:00Z",
+     "a@x Fable weekly usage 96%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+    ]
+   ]
+  },
+  {
+   "name": "reset-9-min-off",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:09:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {},
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": [
+    [
+     "fable>=95:a@x:2026-10-14T00:00:00Z",
+     "a@x Fable weekly usage 96%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+    ]
+   ]
+  },
+  {
+   "name": "reset-11-min-off",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-13T23:49:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {},
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": []
+  },
+  {
+   "name": "newest-fable-other-window-stops",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 99
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-07T00:00:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {},
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": []
+  },
+  {
+   "name": "fable-row-no-reset",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": null,
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {},
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": []
+  },
+  {
+   "name": "current-weekly-passed",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-09T00:00:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    }
+   ],
+   "expect": []
+  },
+  {
+   "name": "current-no-reset",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": null,
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    }
+   ],
+   "expect": []
+  },
+  {
+   "name": "with-weekly-alerts",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 92,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    }
+   ],
+   "expect": [
+    [
+     "wk>=80:a@x:2026-10-14T00:00:00Z",
+     "a@x weekly usage 92% (resets in 4 d 0 h)."
+    ],
+    [
+     "wk>=90:a@x:2026-10-14T00:00:00Z",
+     "a@x weekly usage 92% (resets in 4 d 0 h)."
+    ],
+    [
+     "fable>=95:a@x:2026-10-14T00:00:00Z",
+     "a@x Fable weekly usage 96%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+    ]
+   ]
+  },
+  {
+   "name": "fable-true",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": true
+     },
+     "source": "usage-cmd"
+    }
+   ],
+   "expect": []
+  },
+  {
+   "name": "fable-string",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": "96"
+     },
+     "source": "usage-cmd"
+    }
+   ],
+   "expect": {
+    "raises": "TypeError"
+   }
+  },
+  {
+   "name": "models-list",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": [
+      1
+     ],
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": {
+    "raises": "AttributeError"
+   }
+  },
+  {
+   "name": "models-empty-list",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": [],
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": [
+    [
+     "fable>=95:a@x:2026-10-14T00:00:00Z",
+     "a@x Fable weekly usage 96%: switch the fleet's sessions from Fable to Opus (owner 2026-12-07; alert only, no session was changed)."
+    ]
+   ]
+  },
+  {
+   "name": "reset-not-iso",
+   "rows": [
+    {
+     "ts": "2026-10-09T22:00:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "soon",
+     "weekly_models": {
+      "fable": 96
+     },
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-09T23:30:00Z",
+     "account": "a@x",
+     "pct5h": 10,
+     "reset5h": "2026-10-10T03:00:00Z",
+     "pctwk": 50,
+     "resetwk": "2026-10-14T00:00:00Z",
+     "weekly_models": {},
+     "source": "statusline-cache"
+    }
+   ],
+   "expect": {
+    "raises": "ValueError"
+   }
+  }
+ ]
+}

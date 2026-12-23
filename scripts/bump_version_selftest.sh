@@ -87,10 +87,10 @@ echo "stub cargo $*"
 EOF
 chmod +x "$TMP_ROOT/bin/cargo"
 
-# new_workspace <name> [--no-assembler] — builds a throwaway workspace holding a
+# new_workspace <name> [with-assembler|no-assembler] [version] — builds a throwaway workspace holding a
 # copy of both scripts and one crate with a single fragment, and prints its root.
 new_workspace() {
-  local name="$1" with_assembler="${2:-with-assembler}"
+  local name="$1" with_assembler="${2:-with-assembler}" version="${3:-0.1.0}"
   local root="$TMP_ROOT/$name"
   mkdir -p "$root/scripts" "$root/crates/demo-crate/changelog.d"
   cp "$SCRIPT_DIR/bump-version.sh" "$root/scripts/bump-version.sh"
@@ -98,10 +98,10 @@ new_workspace() {
     cp "$SCRIPT_DIR/assemble-changelog.sh" "$root/scripts/assemble-changelog.sh"
     chmod +x "$root/scripts/assemble-changelog.sh"
   fi
-  cat >"$root/crates/demo-crate/Cargo.toml" <<'EOF'
+  cat >"$root/crates/demo-crate/Cargo.toml" <<EOF
 [package]
 name = "demo-crate"
-version = "0.1.0"
+version = "${version}"
 edition = "2021"
 EOF
   cat >"$root/crates/demo-crate/CHANGELOG.md" <<'EOF'
@@ -200,6 +200,41 @@ ws="$(new_workspace noassembler2 no-assembler)"
 run_bump "$ws" demo-crate minor --no-changelog
 assert_eq "--no-changelog proceeds without it" "0" "$RC"
 assert_eq "version bumped" "0.2.0" "$(manifest_version "$ws")"
+
+# ---------------------------------------------------------------------------
+# #13646: prerelease (rc) manifests. npm-style semantics: a bump off a
+# prerelease finalizes it when the level's component is already at its
+# prerelease value (2.0.0-rc.1 + major|minor|patch -> 2.0.0), else bumps.
+# ---------------------------------------------------------------------------
+echo "prerelease manifest (#13646):"
+# bump_case <label> <from> <level> <expected-to>
+bump_case() {
+  local label="$1" from="$2" level="$3" want="$4"
+  local ws
+  ws="$(new_workspace "rc-$$-$RANDOM" with-assembler "$from")"
+  run_bump "$ws" demo-crate "$level"
+  assert_eq "$label: exits 0" "0" "$RC"
+  assert_eq "$label: version" "$want" "$(manifest_version "$ws")"
+}
+bump_case "2.0.0-rc.1 major" "2.0.0-rc.1" major "2.0.0"
+bump_case "2.0.0-rc.1 minor" "2.0.0-rc.1" minor "2.0.0"
+bump_case "2.0.0-rc.1 patch" "2.0.0-rc.1" patch "2.0.0"
+bump_case "1.2.3-rc.1 minor" "1.2.3-rc.1" minor "1.3.0"
+bump_case "1.2.3-rc.1 patch" "1.2.3-rc.1" patch "1.2.3"
+bump_case "1.2.3-rc.1 major" "1.2.3-rc.1" major "2.0.0"
+ws="$(new_workspace rc-lock with-assembler 2.0.0-rc.1)"
+run_bump "$ws" demo-crate major
+assert_contains "lock sync targets the finalized version" \
+  "stub cargo update -p demo-crate --precise 2.0.0" "$OUT"
+assert_contains "prints the final tag" "git tag demo-crate-v2.0.0" "$OUT"
+
+echo "malformed prerelease is refused (#13646):"
+for bad in "2.0.0-rc..1" "2.0.0-" "2.0.0-rc_1" "2.0.0-rc.1+" "2.0.0-.rc"; do
+  ws="$(new_workspace "bad-$$-$RANDOM" with-assembler "$bad")"
+  run_bump "$ws" demo-crate patch
+  if [ "$RC" -ne 0 ]; then pass "'$bad' refused (exit $RC)"; else fail "'$bad' accepted"; fi
+  assert_eq "'$bad' manifest untouched" "$bad" "$(manifest_version "$ws")"
+done
 
 echo ""
 if [ "$FAILURES" -eq 0 ]; then

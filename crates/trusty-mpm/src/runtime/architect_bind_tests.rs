@@ -314,6 +314,11 @@ const SITES: &[(&str, Site)] = &[
         "bin/tm/commands/guided_inplace.rs",
         Site::Refuses("guided_supervisor_guard::refusal("),
     ),
+    // #9879: a headless direct child has no tmux session to bind; it refuses.
+    (
+        "bin/tm/commands/prompt.rs",
+        Site::Refuses("!cli.profile.is_architect()"),
+    ),
     ("core/standalone/run.rs", Site::Deferred),
 ];
 

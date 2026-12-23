@@ -22,11 +22,16 @@
 //! `dashboard-db` (#12029 P2g) run the script's own command line;
 //! `dashboard_updates` and `dashboard_attach` (#12029 P2h) are mirrored in
 //! the library; `dashboard_add` (#12029 P2i, the add and remind cases) is
-//! mirrored in the library. The other drivers live in `replay_port/drivers.rs`.
+//! mirrored in the library. The other drivers live in `replay_port/drivers.rs`;
+//! the W3d2 and W3d3 task scripts (#12471 item e) in `replay_port/tasks_w3d.rs`.
+//! `architect_mcp` (#12300 W4c) mirrors its driver in `replay_port/drivers.rs`.
+//! `runtime_selftest` (#12087) and its children `datg` and
+//! `il_dashboard_sync` live in `replay_port/selftest.rs`.
 //! Test: `spec_drift_recordings_replay_clean_against_the_port`,
 //! `level_lint_recordings_replay_clean_against_the_port`,
 //! `technical_level_recordings_replay_clean_against_the_port`,
 //! `architect_config_recordings_replay_clean_against_the_port`,
+//! `architect_config_bundled_recordings_replay_clean_against_the_port` (#12433),
 //! `stale_tasks_recordings_replay_clean_against_the_port`, the three
 //! other `tests/replay_tasks.rs` tests, the `tests/replay_writers.rs` tests and
 //! `il_agent_recordings_replay_clean_against_the_port`,
@@ -46,7 +51,11 @@
 //! `dashboard_db_recordings_replay_clean_against_the_port`,
 //! `dashboard_updates_recordings_replay_clean_against_the_port`,
 //! `dashboard_attach_recordings_replay_clean_against_the_port` and
-//! `dashboard_add_recordings_replay_clean_against_the_port`.
+//! `dashboard_add_recordings_replay_clean_against_the_port`, and the
+//! `tests/replay_tasks_w3d.rs` tests (#12471 item e), the
+//! `tests/replay_feeds.rs` tests (#12299 W4b slice 5), and
+//! `architect_mcp_recordings_replay_clean_against_the_port` (#12300), and
+//! `runtime_selftest_recordings_replay_clean_against_the_port` (#12087).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -67,6 +76,15 @@ use trusty_architect::{Clock, FakeClock, ScriptedTmux, SystemClock};
 
 #[path = "replay_port/drivers.rs"]
 mod drivers;
+// #12087: the runtime_selftest driver mirror and its children.
+#[path = "replay_port/selftest.rs"]
+mod selftest;
+// #12471 item e: the W3d2 and W3d3 task-script mirrors.
+#[path = "replay_port/tasks_w3d.rs"]
+mod tasks_w3d;
+
+#[path = "replay_port/test_support/serve.rs"]
+mod test_support;
 
 use drivers::{
     architect_config, dashboard_schema, ids36_driver, il_timeline, out, technical_level,
@@ -289,17 +307,43 @@ fn main() -> ExitCode {
             }
         }
         "dashboard_add" => drivers::dashboard_add(&rest, frozen),
+        // #12300 W4c: `am_driver.py` puts the checkout at the working directory.
+        "architect_mcp" => drivers::architect_mcp(&rest, clock.as_ref()),
         "technical_level" => technical_level(&rest),
         "architect_config" => architect_config(&rest),
+        // #12433: `architect_config.py poll-interval|owner-name` (bundled copy).
+        "architect_config_cli" => {
+            let env = |k: &str| std::env::var(k).ok();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            trusty_architect::architect_config::cli::run("architect_config.py", &rest, &cwd, &env)
+        }
+        // #12471 item e: the W3d2 and W3d3 task scripts, run as their
+        // `trusty-architect-tasks` verbs on the sandbox root.
+        "task_pulse" | "task_tag" | "task_steer" | "task_reconcile" | "factory_tasks"
+        | "work_driver" | "goal_reconcile"
+        // #12299: W4b slice 5, the dashboard feeds, as the same binary's verbs.
+        | "dashboard_feed" | "board_feed" => tasks_w3d::run(&script, &rest, frozen)
+            .unwrap_or_else(|| out(String::new(), String::new(), 2)),
+        // #12087: the runtime_selftest driver, and the two children it names
+        // (`dashboard-db`, the third, is the arm above).
+        "runtime_selftest" => selftest::run(
+            &rest,
+            frozen.map_or_else(|| SystemClock.now_unix(), |t| t as f64),
+        ),
+        "datg" => selftest::datg(&rest, clock.as_ref()),
+        "il_dashboard_sync" => selftest::sync(&rest, clock.as_ref()),
         other => {
             eprintln!(
                 "replay_port: no port named {other:?}; known: spec_drift_check, level_lint, \
-                 technical_level, architect_config, stale-tasks, stalled_tasks, task_wait_check, \
+                 technical_level, architect_config, architect_config_cli, stale-tasks, \
+                 stalled_tasks, task_wait_check, \
                  il_timeline, state-archive, aliases, brief-id, il_agent, verify_claim, \
                  gh-session-track, ruling_pack, ids36, dashboard_schema, dashboard_jsonl, \
                  dashboard_derive, dashboard_store, dashboard_ids, dashboard_qual, \
                  owner_answers, pending-answers, questions_rc, dashboard-db, \
-                 dashboard_updates, dashboard_attach, dashboard_add"
+                 dashboard_updates, dashboard_attach, dashboard_add, task_pulse, task_tag, \
+                 task_steer, task_reconcile, factory_tasks, work_driver, goal_reconcile, \
+                 architect_mcp, runtime_selftest, datg, il_dashboard_sync"
             );
             return ExitCode::from(2);
         }

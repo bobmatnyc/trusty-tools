@@ -1,0 +1,29 @@
+{
+  "source": "sysctl net.inet.tcp.pcblist64, macOS 26.6.2 arm64, read as uid 502; loopback records kept whole, every other record dropped (#13963)",
+  "kernel_records": 362,
+  "kept_records": 13,
+  "xt_len": 472,
+  "pairs": [
+    {
+      "note": "the Tailscale network extension (pid 77628, ps uid 0) and the Tailscale app (pid 77469, ps uid 502)",
+      "server": "127.0.0.1:65082",
+      "client": "127.0.0.1:58571",
+      "server_uid": 0,
+      "client_uid": 502
+    },
+    {
+      "note": "the capture script's own IPv4 pair",
+      "server": "127.0.0.1:52529",
+      "client": "127.0.0.1:52530",
+      "server_uid": 502,
+      "client_uid": 502
+    },
+    {
+      "note": "the capture script's own IPv6 pair",
+      "server": "[::1]:52531",
+      "client": "[::1]:52532",
+      "server_uid": 502,
+      "client_uid": 502
+    }
+  ]
+}

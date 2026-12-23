@@ -1244,6 +1244,18 @@ mod inference_retry;
 // #7948 permission-gate wiring guards (a denied call never reaches the tool).
 mod permission_gate;
 
+// #12518 deterministic request tool-order guards (prompt-cache prefix).
+mod tool_order;
+
+// #12738 a reply cut off at max_tokens is retried once, then an error.
+mod output_cap;
+
+// #12707 `session.send` text reaches a running loop's next request.
+mod steering;
+
+// #12707 tm's pm-guard refuses a managed session's tool call before it runs.
+mod pm_guard;
+
 /// Live OpenRouter test: trivial task through the real client + a real tool.
 ///
 /// Why: End-to-end confidence that the loop drives a real model to a final
@@ -1440,7 +1452,7 @@ async fn daily_driver_anthropic_model_marks_cache_breakpoints() {
 /// rolling-history follow-up).
 ///
 /// Why: `BedrockProvider::supports_prompt_caching` now returns `true`, so
-/// `AgentLoop::prompt_cache_enabled` must treat a Bedrock route the same as
+/// `AgentLoop::cache_placement` must treat a Bedrock route the same as
 /// an `anthropic/*` OpenRouter slug — this is the `agent_loop`-level half of
 /// #2260 (the Converse-transport half, translating this marker into a
 /// native `cachePoint` block, is covered by

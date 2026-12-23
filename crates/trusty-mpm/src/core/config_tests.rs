@@ -83,6 +83,29 @@ fn config_session_refs_can_be_disabled() {
     );
 }
 
+/// #13624: `[manager] digest_prompt_budget_tokens` is absent → 32,000 and a
+/// non-default value is honoured.
+#[test]
+fn config_manager_digest_budget_defaults_and_parses() {
+    let dir = tempfile::TempDir::new().unwrap();
+    assert_eq!(
+        MpmConfig::load(dir.path())
+            .manager
+            .digest_prompt_budget_tokens,
+        DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS
+    );
+    assert_eq!(DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS, 32_000);
+    assert_eq!(
+        load_from_str(
+            dir.path(),
+            "[manager]\ndigest_prompt_budget_tokens = 8000\n"
+        )
+        .manager
+        .digest_prompt_budget_tokens,
+        8000
+    );
+}
+
 /// #9018: a host that never mentions `[pm_guard]` keeps the guard — an absent
 /// file, an empty section, and an unrelated section all mean enabled.
 #[test]
@@ -235,7 +258,7 @@ rust-engineer = "opus"
 
 [models.tiers]
 haiku = "claude-haiku-4-5"
-sonnet = "claude-sonnet-4-5"
+sonnet = "claude-sonnet-5-5"
 opus = "claude-opus-4-5"
 
 [skills]
@@ -383,7 +406,7 @@ opus = "claude-opus-4-7"
     // Full model ids pass through unchanged.
     assert_eq!(cfg.expand_model_alias("claude-opus-4-7"), "claude-opus-4-7");
     // "auto" maps to sonnet.
-    assert_eq!(cfg.expand_model_alias("auto"), "claude-sonnet-4-5");
+    assert_eq!(cfg.expand_model_alias("auto"), "claude-sonnet-5-5");
 }
 
 #[test]
@@ -391,7 +414,7 @@ fn tier_alias_defaults_when_not_configured() {
     // Without explicit tier config, built-in defaults must apply.
     let cfg = MpmConfig::default();
     assert_eq!(cfg.expand_model_alias("haiku"), "claude-haiku-4-5");
-    assert_eq!(cfg.expand_model_alias("sonnet"), "claude-sonnet-4-5");
+    assert_eq!(cfg.expand_model_alias("sonnet"), "claude-sonnet-5-5");
     assert_eq!(cfg.expand_model_alias("opus"), "claude-opus-5-5");
     assert_eq!(OPUS_DEFAULT_MODEL_ID, "claude-opus-5-5");
 }
@@ -554,12 +577,12 @@ engineer = "haiku"
     // 4. Config default is the final fallback for unknown agents.
     let m = resolve_agent_model(&cfg, "unknown-agent", None, None);
     // "sonnet" tier default expands.
-    assert_eq!(m, "claude-sonnet-4-5");
+    assert_eq!(m, "claude-sonnet-5-5");
 
     // 5. Built-in fallback when neither config default nor anything else matches.
     let cfg_empty = MpmConfig::default();
     let m = resolve_agent_model(&cfg_empty, "nobody", None, None);
-    assert_eq!(m, "claude-sonnet-4-5");
+    assert_eq!(m, "claude-sonnet-5-5");
 }
 
 // ── default-model layering (#5207) ───────────────────────────────────────────
@@ -662,6 +685,63 @@ fn default_model_layers_are_a_no_op_when_unset() {
     assert_eq!(base, layered, "absent layers must change nothing");
 }
 
+/// #13144: an empty or whitespace-only `default_model` layer counts as unset.
+///
+/// Why: `default_model: ''` in config.yaml, or `default_model = ""` in a
+/// project `.trusty-mpm.toml`, set `[models] default` to `""`, so launch
+/// passed `--model ""` instead of falling back.
+/// Test: itself.
+#[test]
+fn blank_default_model_layers_fall_through_like_unset_13144() {
+    let base = MpmConfig {
+        models: ModelsConfig {
+            default: Some("haiku".into()),
+            ..ModelsConfig::default()
+        },
+        ..MpmConfig::default()
+    };
+    for blank in ["", " ", "\t \n"] {
+        // A blank layer on either side, with the other absent, changes nothing.
+        assert_eq!(
+            base.clone().with_default_model_layers(Some(blank), None),
+            base,
+            "blank project layer {blank:?} must be unset"
+        );
+        assert_eq!(
+            base.clone().with_default_model_layers(None, Some(blank)),
+            base,
+            "blank host layer {blank:?} must be unset"
+        );
+        assert_eq!(
+            base.clone()
+                .with_default_model_layers(Some(blank), Some(blank)),
+            base,
+            "blank layers {blank:?} on both sides must be unset"
+        );
+        // A blank project layer must not shadow a set host layer.
+        let cfg = base
+            .clone()
+            .with_default_model_layers(Some(blank), Some("opus"));
+        assert_eq!(
+            resolve_agent_model(&cfg, "nobody", None, None),
+            OPUS_DEFAULT_MODEL_ID,
+            "blank project layer {blank:?} must fall through to the host layer"
+        );
+        // With no lower default either, resolution reaches the built-in.
+        let bare = MpmConfig::default().with_default_model_layers(Some(blank), Some(blank));
+        assert_eq!(
+            resolve_agent_model(&bare, "pm", None, None),
+            SONNET_DEFAULT_MODEL_ID,
+            "blank layers {blank:?} must resolve exactly as null"
+        );
+        assert_eq!(
+            bare,
+            MpmConfig::default(),
+            "blank layers {blank:?} must leave an unset default unset"
+        );
+    }
+}
+
 /// A default — from any layer — still loses to the MORE SPECIFIC settings.
 ///
 /// Why: `default_model` is a default, not an override. Wiring it must not let a
@@ -680,7 +760,7 @@ fn project_default_model_still_loses_to_more_specific_settings() {
 
     assert_eq!(
         resolve_agent_model(&cfg, "engineer", None, Some("sonnet")),
-        "claude-sonnet-4-5",
+        "claude-sonnet-5-5",
         "an explicit --model must beat the project default"
     );
     assert_eq!(
@@ -756,4 +836,21 @@ fn fable_gate_caps_other_roles_to_opus() {
         resolve_agent_model_for_role(&empty, "code-critic", Some("qa"), Some("fable"), None),
         OPUS_DEFAULT_MODEL_ID
     );
+}
+
+/// Why: #12425 — the retired `claude-sonnet-4-5` default made `tm launch`
+/// fail on a default config, because current Claude Code refuses it.
+/// What: pins the `sonnet` tier, the `auto` arm and the final resolution
+/// fallback to the current Sonnet id.
+/// Test: itself.
+#[test]
+fn default_sonnet_id_is_current_not_retired() {
+    let cfg = MpmConfig::default();
+    assert_eq!(cfg.expand_model_alias("sonnet"), "claude-sonnet-5-5");
+    assert_eq!(cfg.expand_model_alias("auto"), "claude-sonnet-5-5");
+    assert_eq!(
+        resolve_agent_model(&cfg, "nobody", None, None),
+        "claude-sonnet-5-5"
+    );
+    assert_eq!(SONNET_DEFAULT_MODEL_ID, "claude-sonnet-5-5");
 }

@@ -76,6 +76,10 @@ pub struct AgentInfo {
     /// `"bedrock/us.anthropic.claude-sonnet-4-6"`).
     #[serde(default)]
     pub model: Option<String>,
+    /// (#12518) Backend for `model` (`bedrock`, `openrouter`, ...). `None`
+    /// keeps routing by the slug prefix; an unknown name fails to load.
+    #[serde(default)]
+    pub provider: Option<crate::provider::RouteProvider>,
     /// Human-readable description of what this agent does.
     #[serde(default)]
     pub description: Option<String>,

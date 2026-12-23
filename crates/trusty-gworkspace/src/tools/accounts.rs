@@ -78,8 +78,8 @@ pub(super) fn append(tools: &mut Vec<Value>) {
             // #10746: ok-T20 read-only scope preset; #10873: requires profile.
             "scopes": {
                 "type": "string",
-                "enum": ["readonly"],
-                "description": "Optional scope preset. \"readonly\" requests only openid, userinfo.email, gmail.readonly, drive.readonly and documents.readonly; write tools then fail on this profile with an error naming the missing scope. Requires a \"profile\" other than the default \"gworkspace-mcp\", which keeps its full-scope token. Omit for the full default scope set. Any other value is refused.",
+                "enum": ["readonly", "readonly-calendar"],
+                "description": "Optional scope preset. \"readonly\" requests only openid, userinfo.email, gmail.readonly, drive.readonly and documents.readonly; \"readonly-calendar\" requests those five plus calendar.readonly (Calendar list and free/busy reads). On either preset write tools fail with an error naming the missing scope. Requires a \"profile\" other than the default \"gworkspace-mcp\", which keeps its full-scope token. Omit for the full default scope set. Any other value is refused.",
             },
         }),
         &[],

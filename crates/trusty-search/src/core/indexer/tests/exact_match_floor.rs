@@ -387,6 +387,30 @@ async fn hybrid_top_one_agrees_with_lexical_for_every_planted_identifier() {
     );
 }
 
+/// #13035: a Delphi source filename earns the floor whatever its extension's
+/// case; every other extension stays case-sensitive, and `.dfm` stays out.
+/// Fails with the Pascal extensions in the case-sensitive list.
+#[test]
+#[serial_test::parallel]
+fn a_pascal_filename_earns_the_floor_in_any_case() {
+    for name in [
+        "Unit1.pas",
+        "PROJECT.DPR",
+        "Pkg.Dpk",
+        "DEFS.INC",
+        "src/Unit1.PAS",
+    ] {
+        assert_eq!(
+            extract_exact_literal(name).map(|l| l.shape),
+            Some(LiteralShape::Filename),
+            "{name}"
+        );
+    }
+    for name in ["MAIN.RS", "README.MD", "Main.dfm"] {
+        assert!(extract_exact_literal(name).is_none(), "{name}");
+    }
+}
+
 #[test]
 #[serial_test::parallel]
 fn extract_exact_literal_reads_the_query_shapes() {

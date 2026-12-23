@@ -43,6 +43,8 @@ fn params(agents: &TempDir, project: &TempDir, session_id: &str) -> TaskRunParam
     TaskRunParams {
         permission_broker: None,
         permission_mode: crate::permissions::PermissionMode::Default,
+        managed_session_id: None,
+        pm_guard_path: None,
         session_id: session_id.to_string(),
         task: "do something".to_string(),
         agent_name: "pm".to_string(),
@@ -50,6 +52,7 @@ fn params(agents: &TempDir, project: &TempDir, session_id: &str) -> TaskRunParam
             .expect("tempdir must bind"),
         agents_dir: agents.path().to_path_buf(),
         model_override: None,
+        engineer_provider: None,
         mode: crate::mode::HarnessMode::default(),
         deadline_secs: None,
         no_delegate: false,
@@ -135,6 +138,8 @@ fn resolve_engineer_model_falls_back_to_embedded_when_disk_config_missing() {
     let p = TaskRunParams {
         permission_broker: None,
         permission_mode: crate::permissions::PermissionMode::Default,
+        managed_session_id: None,
+        pm_guard_path: None,
         session_id: "s".to_string(),
         task: "do something".to_string(),
         agent_name: "pm".to_string(),
@@ -142,6 +147,7 @@ fn resolve_engineer_model_falls_back_to_embedded_when_disk_config_missing() {
             .expect("tempdir must bind"),
         agents_dir: empty_agents.path().to_path_buf(),
         model_override: None,
+        engineer_provider: None,
         mode: crate::mode::HarnessMode::default(),
         deadline_secs: None,
         no_delegate: false,
@@ -282,6 +288,30 @@ fn daily_driver_skills_catalog_some_when_skills_exist() {
     assert_eq!(resolver.resolve("demo").as_deref(), Some("full body"));
 }
 
+/// #12707 (T6): the daemon path's factory takes `bash`'s default timeout from
+/// a run deadline above 120 s, read off the registered tool's schema.
+/// Test: this test.
+#[tokio::test]
+async fn project_tool_factory_bash_default_follows_a_long_deadline() {
+    let agents = tempfile::tempdir().expect("agents tempdir");
+    let project = tempfile::tempdir().expect("project tempdir");
+    let p = TaskRunParams {
+        deadline_secs: Some(1800),
+        ..params(&agents, &project, "bash-deadline")
+    };
+    let registry = project_tool_factory(&p, project.path(), None)
+        .build(
+            &crate::agents::AgentConfig::default(),
+            &RunContext::default(),
+        )
+        .await;
+    let schema = registry.schema_for("bash").expect("bash registered");
+    assert!(
+        schema.to_string().contains("default of 1740 s"),
+        "registered bash must default to 1740 s: {schema}"
+    );
+}
+
 /// `ProjectToolFactory::build` threads the run's resolved `HarnessMode` onto
 /// the engineer's `EditTool` (#2073) — under `HarnessMode::Parity`, the
 /// dispatched `edit` call must prefer a supplied unified-diff payload even
@@ -300,6 +330,7 @@ async fn project_tool_factory_threads_parity_mode_into_edit_tool() {
         mode: crate::mode::HarnessMode::Parity,
         skill_resolver: None,
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
     let agent = crate::agents::AgentConfig::default();
     let ctx = crate::tools::RunContext {
@@ -342,17 +373,25 @@ async fn engineer_registry_reads_embedded_agent_skill_pointers() {
         mode: crate::mode::HarnessMode::DailyDriver,
         skill_resolver: None,
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
     let registry = factory.build(&agent, &RunContext::default()).await;
+    // #12707: other roster agents point at more skills; check the ones
+    // rust-engineer's chain carries (the 5 BASE pointers).
+    let mut checked = 0;
     for (relative, content) in crate::agents::skill_refs::tests::test_refs().iter() {
         let pointer = user_skill_refs_dir().join(relative).display().to_string();
-        assert!(agent.system_prompt.content.contains(&pointer), "{pointer}");
+        if !agent.system_prompt.content.contains(&pointer) {
+            continue;
+        }
+        checked += 1;
         let out = registry
             .dispatch("read_file", serde_json::json!({ "path": pointer }))
             .await;
         assert!(!out.is_error(), "{pointer}: {}", out.content());
         assert_eq!(out.content(), content);
     }
+    assert!(checked >= 5, "rust-engineer carries the BASE pointers");
 }
 
 /// #2152: `ProjectToolFactory::build` registers `use_skill` when a skill
@@ -395,6 +434,7 @@ async fn engineer_registry_includes_use_skill_when_catalog_present() {
         mode: crate::mode::HarnessMode::DailyDriver,
         skill_resolver: Some(resolver),
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
     let registry = with_resolver
         .build(
@@ -412,6 +452,7 @@ async fn engineer_registry_includes_use_skill_when_catalog_present() {
         mode: crate::mode::HarnessMode::DailyDriver,
         skill_resolver: None,
         mcp: tokio::sync::OnceCell::new(),
+        bash_timeout: std::time::Duration::from_secs(120),
     };
     let registry = without_resolver
         .build(
@@ -889,6 +930,60 @@ async fn spawn_task_run_records_a_task_result_on_the_session() {
     assert!(
         result.summary.is_some(),
         "a result must carry a user-facing summary"
+    );
+}
+
+/// A model that rejects every request the way Bedrock rejected `cachePoint`
+/// for a non-caching model (#12453).
+struct RejectingLlm;
+
+#[async_trait]
+impl InferenceAdapter for RejectingLlm {
+    crate::llm::mock_adapter_identity!("mock-rejecting");
+
+    async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        Err(InferenceError::Bedrock(
+            trusty_common::inference::BedrockError::Api {
+                status: 400,
+                code: Some("ValidationException".into()),
+                message: "ConverseStream call failed (model=bedrock/us.amazon.ergo-1.0, \
+                          region=us-east-1): service error: ValidationException: This model \
+                          doesn't support the cachePoint field. Remove cachePoint and try again."
+                    .into(),
+            },
+        ))
+    }
+}
+
+/// Why (#12453): a run the provider rejected before turn 1 reported
+/// `failed: no changes` and nothing else; the error went only to the
+/// session log of the ephemeral daemon, which `run-task` never reads.
+/// What: drives the daemon path with a model that always answers a 400 and
+/// asserts the session's `TaskResult` carries the provider message.
+/// Test: this test.
+#[tokio::test]
+async fn a_failed_run_carries_the_provider_error_in_its_result() {
+    let registry = Arc::new(SessionRegistry::new());
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    let agents = agents_dir();
+    let project = tempfile::tempdir().expect("project tempdir");
+
+    let llm: Arc<dyn InferenceAdapter> = Arc::new(RejectingLlm);
+    spawn_task_run(
+        Arc::clone(&registry),
+        llm,
+        params(&agents, &project, &session.id),
+    )
+    .expect("run must start");
+    wait_for_terminal(&registry, &session.id).await;
+
+    let snapshot = registry.status(&session.id).expect("session must exist");
+    assert_eq!(snapshot.status, SessionStatus::Failed);
+    let result = snapshot.result.expect("a failed run carries a TaskResult");
+    let error = result.error.expect("the TaskResult names the error");
+    assert!(
+        error.contains("doesn't support the cachePoint field"),
+        "the provider message must reach the result: {error}"
     );
 }
 
@@ -1935,4 +2030,177 @@ async fn delegating_pm_cannot_write_source_through_itself() {
         !project.path().join("self.py").exists(),
         "a delegating PM must not write source by delegating to its own card"
     );
+}
+
+/// A model that calls `session.send` on its own session while its first
+/// call is in flight, and records every request's messages (#12707).
+struct SendingLlm {
+    registry: Arc<SessionRegistry>,
+    session_id: String,
+    text: &'static str,
+    cursor: AtomicUsize,
+    requests: Mutex<Vec<Vec<crate::llm::ChatMessage>>>,
+}
+
+#[async_trait]
+impl InferenceAdapter for SendingLlm {
+    crate::llm::mock_adapter_identity!("mock-sending");
+
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        self.requests
+            .lock()
+            .expect("requests lock")
+            .push(req.messages.clone());
+        let idx = self.cursor.fetch_add(1, Ordering::SeqCst);
+        let fixture = if idx == 0 {
+            self.registry
+                .send(&self.session_id, self.text)
+                .expect("send to the running session");
+            set_goal_tool_call_response("call_0")
+        } else {
+            stop_response("done")
+        };
+        Ok(serde_json::from_value(fixture).expect("valid ChatResponse fixture"))
+    }
+}
+
+/// #12707: `session.send` during a daemon-path run reaches the PM loop's
+/// next LLM request.
+///
+/// Why: the registry and loop halves are tested alone; this proves the
+/// executor hands the run's inbox to the loop it builds.
+/// What: the model sends on its own session during call 0 (a `set_goal`
+/// turn), then stops. Asserts request 0 lacks the text, request 1 carries it
+/// as a `user` turn, and the run finishes.
+/// Test: this test.
+#[tokio::test]
+async fn session_send_during_a_run_reaches_the_pm_loops_next_request() {
+    const STEER: &str = "switch to the b.rs fix";
+    let registry = Arc::new(SessionRegistry::new());
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    let agents = agents_dir();
+    let project = tempfile::tempdir().expect("project tempdir");
+    let llm = Arc::new(SendingLlm {
+        registry: Arc::clone(&registry),
+        session_id: session.id.clone(),
+        text: STEER,
+        cursor: AtomicUsize::new(0),
+        requests: Mutex::new(Vec::new()),
+    });
+
+    spawn_task_run(
+        Arc::clone(&registry),
+        Arc::clone(&llm) as Arc<dyn InferenceAdapter>,
+        params(&agents, &project, &session.id),
+    )
+    .expect("run must start");
+    wait_for_terminal(&registry, &session.id).await;
+
+    let requests = llm.requests.lock().expect("requests lock").clone();
+    let carries = |messages: &[crate::llm::ChatMessage]| {
+        messages
+            .iter()
+            .any(|m| m.role == "user" && m.content.as_deref() == Some(STEER))
+    };
+    assert_eq!(requests.len(), 2, "one tool turn, then the stop");
+    assert!(!carries(&requests[0]));
+    assert!(
+        carries(&requests[1]),
+        "the PM's next request must carry the sent text: {:?}",
+        requests[1]
+    );
+    assert_eq!(
+        registry.status(&session.id).unwrap().status,
+        SessionStatus::Finished
+    );
+}
+
+/// A tm-managed session id, as `TM_MANAGED_SESSION_ID` carries it (#12707).
+const MANAGED: &str = "0b8f6a52-1c3d-4e5f-8a9b-0c1d2e3f4a5b";
+
+/// A stub `tm` in `dir` that records the payload it was sent and denies.
+fn denying_tm(dir: &std::path::Path) {
+    let d = dir.display();
+    let deny = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"tm pm-guard: refused (#12707 test)"}}"#;
+    trusty_common::exec_stub::write_executable(
+        &dir.join("tm"),
+        format!("#!/bin/sh\n/bin/cat > '{d}/payload.json'\nprintf '%s' '{deny}'\n"),
+    )
+    .unwrap_or_else(|e| panic!("stub tm in {dir:?}: {e}"));
+}
+
+/// (#12707, H1) A session minted or adopted under a managed id, then run by
+/// its strict `session_id` (no `managed_session_id`, as `task.run`'s reuse
+/// arm sends), is still checked by tm's pm-guard: tm's deny stops the PM's
+/// delegation, so the engineer's file is never written.
+/// Test: this test.
+#[tokio::test]
+async fn a_managed_session_reused_by_session_id_is_guarded() {
+    for adopted in [false, true] {
+        let registry = Arc::new(SessionRegistry::new());
+        let id = if adopted {
+            // A plain session a later call adopted under a managed id.
+            let id = registry
+                .create("t".to_string(), None, crate::binding::ProjectBinding::None)
+                .id;
+            registry.mark_managed(&id);
+            id
+        } else {
+            registry
+                .create_with_id(
+                    MANAGED.to_string(),
+                    "t".to_string(),
+                    None,
+                    crate::binding::ProjectBinding::None,
+                    false,
+                )
+                .expect("mint under the managed id")
+                .id
+        };
+        let agents = agents_dir();
+        let project = tempfile::tempdir().expect("project tempdir");
+        let tm_dir = tempfile::tempdir().expect("tm tempdir");
+        denying_tm(tm_dir.path());
+
+        let llm: Arc<dyn InferenceAdapter> = Arc::new(ScriptedLlm::from_json(&[
+            delegate_response("create delegated.py"),
+            write_file_response("delegated.py", "print('dispatched')"),
+            stop_response("engineer: done"),
+            stop_response("pm: task complete"),
+        ]));
+        let mut p = params(&agents, &project, &id);
+        assert!(p.managed_session_id.is_none(), "the strict reuse shape");
+        p.pm_guard_path = Some(tm_dir.path().as_os_str().to_owned());
+        spawn_task_run(Arc::clone(&registry), llm, p).expect("run must start");
+        wait_for_terminal(&registry, &id).await;
+
+        assert!(
+            !project.path().join("delegated.py").exists(),
+            "adopted={adopted}: tm's deny must stop the delegation"
+        );
+        let payload: Value = serde_json::from_str(
+            &std::fs::read_to_string(tm_dir.path().join("payload.json"))
+                .unwrap_or_else(|e| panic!("adopted={adopted}: tm was never asked: {e}")),
+        )
+        .expect("the payload is JSON");
+        assert_eq!(payload["session_id"], id.as_str(), "adopted={adopted}");
+        assert_eq!(payload["tool_name"], "delegate_to_agent");
+    }
+}
+
+/// (#12707) NEGATIVE CONTROL: a session never named by a managed id gets no
+/// guard; a carried `managed_session_id` alone still gets one.
+/// Test: this test.
+#[test]
+fn an_unmanaged_session_runs_without_a_guard() {
+    let registry = SessionRegistry::new();
+    let id = registry
+        .create("t".to_string(), None, crate::binding::ProjectBinding::None)
+        .id;
+    let agents = agents_dir();
+    let project = tempfile::tempdir().expect("project tempdir");
+    let mut p = params(&agents, &project, &id);
+    assert!(run_pm_guard(&registry, &p, &id).is_none());
+    p.managed_session_id = Some(MANAGED.to_string());
+    assert!(run_pm_guard(&registry, &p, &id).is_some());
 }

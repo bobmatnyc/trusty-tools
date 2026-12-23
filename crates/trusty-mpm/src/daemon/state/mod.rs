@@ -18,6 +18,10 @@ mod channel_policy;
 // #8433 P2: the channel question table the daemon holds.
 mod core;
 mod inject_recorder;
+// #11090: a launch session follows a tmux rename by its pane.
+mod legacy_follow;
+mod legacy_identity;
+mod legacy_rename;
 mod managed_reap;
 mod overseer;
 pub(crate) mod pending_stops;
@@ -31,6 +35,8 @@ pub(crate) mod session_claude_liveness;
 pub(crate) mod session_claude_resume;
 // #8531: the kernel-bound `claude` of each session id.
 pub(crate) mod session_claudes;
+// #13910: a claude's newer id supersedes its earlier records.
+mod session_supersede;
 mod sm;
 // #8535, #8161: which records write in a given tree.
 mod tree_membership;

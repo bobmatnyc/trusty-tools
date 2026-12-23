@@ -17,9 +17,9 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
 
 | # | Change class | Risk | PR gate, in short |
 |---|---|---|---|
-| 1 | Docs, comments, changelog fragments only | Low | Doc gates only (`check_sld.sh`, `check_test_pointers.sh`, plus doc-numbers / line-cap if touched). No Cargo test by default. |
-| 2 | Test-only stabilization — flake fix, fixture, test harness | Low | `fmt --check` + `test -p <crate> --no-fail-fast`, with the flake re-run ~10× |
-| 3 | Localized behavior inside one crate | Normal | `fmt --check` + `check` + `clippy` + `test --no-fail-fast`, all `-p <crate>`, plus one regression test that provably failed before, plus doc gates if a doc comment changed (`check_line_cap.sh`, `check_changelog_fragment.sh`, `check_test_pointers.sh`) |
+| 1 | Docs, comments, changelog fragments only | Low | Doc gates only (`check_sld.sh`, `check_test_pointers.sh`, plus doc-numbers / line-cap if touched), plus `scripts/member-gate-lints.sh --rung 1` (the static CI-only scans). No Cargo test by default. |
+| 2 | Test-only stabilization — flake fix, fixture, test harness | Low | `fmt --check` + `test -p <crate> --no-fail-fast`, with the flake re-run ~10×, plus `scripts/member-gate-lints.sh --rung 2` |
+| 3 | Localized behavior inside one crate | Normal | `fmt --check` + `check` + `clippy` + `test --no-fail-fast`, all `-p <crate>`, plus one regression test that provably failed before, plus doc gates if a doc comment changed (`check_line_cap.sh`, `check_changelog_fragment.sh`, `check_test_pointers.sh`), plus `scripts/member-gate-lints.sh --rung 3` (adds the rustdoc broken-link ratchet and the trusty-okf boundary; rungs 4–6 pass their own number) |
 | 4 | **Cross-crate change** — public API or shared library (`trusty-common`, `trusty-embedderd`, …) | Normal → High | Rung 3 on the library, then `check --workspace` + `test -p <consumer> --no-fail-fast` for **each direct dependent** |
 | 5 | Cross-crate contract, persistence, security, process lifecycle, **release tooling** | High | Rung 4, plus `--include-ignored` integration coverage, failure-path/concurrency tests, and a `code-critic` round |
 | 6 | **UI / API surface** — Svelte UIs, MCP tool schemas, HTTP routes | High | Rung 3 or 4 for the Rust side, plus the UI package's own test/build and one binary smoke run — with direct UI/API evidence, not just crate tests |
@@ -49,6 +49,21 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
   (`git grep -n 'intent(demo):' -- <promoted paths>`). Rule:
   `content/skills/tm-workflow/references/completion-standard.md`, "Demo and POC
   Work".
+
+### The CI-only script checks run in the member gate (#12452, #12542)
+
+Thirteen script checks run in CI and nowhere else, so a rollup member, which
+has no PR, reached the rollup without them (#12448, #12538, #12540).
+`scripts/member-gate-lints.sh --rung <N>` runs them locally. Run it before a
+member head is offered to a rollup, and before any PR push. Every failure fails
+the gate; none is a warning. The check list, the CI step each mirrors, and its
+scope: [ci-gates.md](ci-gates.md#running-cis-script-checks-locally-12542).
+
+The static scans run at every rung, as CI runs them on every change set. The
+two checks that build start at rung 3: the rustdoc ratchet (`cargo doc
+--workspace` once per feature lane; it has no per-crate mode, see
+[ci-scripts.md](ci-scripts.md)) and the trusty-okf boundary (`cargo check -p
+trusty-okf`). Self-test: `scripts/member-gate-lints_selftest.sh`.
 
 ## Per-Rung Gate Commands
 
@@ -363,6 +378,8 @@ disputed results. Agent-to-PM reporting keeps raw output in all cases
 | `safe_session_cwd_replaces_home_and_missing` | `crates/trusty-mpm/src/` (test-only) | Same `$HOME`-mutation race as `stale_assets_for_many_reads_shared_agent_dir_once_for_the_whole_fleet`, same evidence run (5 runs: 3 failed, 2 passed), same remedy (`-- --test-threads=1`) |
 | `meta_run_demo_writes_and_verifies_artifact` | `crates/trusty-mpm/tests/meta_demo_e2e.rs` (`--include-ignored` only) | **ENVIRONMENT-REQUIRED, and it now says so instead of timing out (#7998).** It launches a real Claude Code session, so it needs a logged-in `claude` CLI, tmux, and the installed framework; without them it used to burn 187–220 s and fail `launch_outcome: "timed-out"` on every `--include-ignored` run. It is gated on `TRUSTY_MPM_META_DEMO_E2E=1`: unset, it prints why it skipped and returns in milliseconds; set, the live run is unchanged. `#[ignore]` still keeps it out of a default run. Run it with `TRUSTY_MPM_META_DEMO_E2E=1 cargo test -p trusty-mpm --test integration meta_demo_e2e:: -- --include-ignored` |
 | `bench_stale_assets_for_many` | `crates/trusty-mpm/src/` (`--include-ignored` only) | Load-sensitive benchmark: fails under a loaded run, passes in isolation and on a clean `--lib --include-ignored` run (4579 passed, 0 failed) |
+| `download::summarizer_release_tests::summarizer_archive_installs_into_a_clean_home` | `crates/trusty-installer/src/download/summarizer_release_tests.rs:354` (`--include-ignored` only) | **ENVIRONMENT-REQUIRED.** Its `#[ignore]` reason reads "needs a built trusty-summarizer and converter". Under `--include-ignored` it panics at its precondition, `build trusty-summarizer first: <path>`, when the target directory holds no built `trusty-summarizer` and converter binary. Seen red on [PR 13722](https://github.com/bobmatnyc/trusty-tools/pull/13722) (head `a02c64b5af`, gate-runner row `tt13722-ii`, 2026-12-18). The reading is from the code; it was not run on bare `main`. Run it with `scripts/check_summarizer_clean_install.sh`, which builds both binaries through the worker workspace (`workers/summarizer-convert`, its own toolchain) and then runs this test |
+| `update::tests::run_with_mode_capture_never_leaks_to_parent_stdio_inner` | `crates/trusty-common/src/update/tests.rs:388` (`--include-ignored` only) | **Red by design under `--include-ignored`.** It is the re-entry helper for the wrapper test `run_with_mode_capture_never_leaks_to_parent_stdio` and redirects the process's real stdout fd. In a parallel `--include-ignored` binary other tests write to that fd, and it panics `Capture mode leaked to the parent's real stdout fd`. Seen red on [PR 13722](https://github.com/bobmatnyc/trusty-tools/pull/13722) (same row). The reading is from the code; it was not run on bare `main`. The wrapper runs it alone in a child process (`run_isolated_inner_test`: `--exact --ignored --test-threads=1`) and runs without `--include-ignored`. The module compiles only with the `update-check` feature, so run `cargo test -p trusty-common --features update-check run_with_mode_capture_never_leaks_to_parent_stdio` |
 | `ensure_managed_config_dir_emits_the_frozen_skill_warning` | `crates/trusty-mpm/src/` (test-only) | Same `#[serial]`-guard family as `stale_assets_for_many_reads_shared_agent_dir_once_for_the_whole_fleet` above — `#[serial]` only serializes against other `#[serial]` tests, so a parallel non-serial test's globally-installed tracing subscriber can still beat this one's capturing subscriber. Tracked at #4931 |
 | `compose_session_instructions_display_matches_live_prompt` | `crates/trusty-mpm/src/` (test-only) | Asserts by diffing two enumerations of the live `~/.claude/agents` directory instead of a fixture; concurrent agent deployment between the two calls changes the diff (observed: 5 user-tier agents — `copyeditor`, `pangram-editor`, `proofreader`, `writer`, `writing-critic`). Passes in isolation. Same race as `compose_session_instructions_display_matches_live_prompt_with_override` below. Tracked at #4937 |
 | `compose_session_instructions_display_matches_live_prompt_with_override` | `crates/trusty-mpm/src/` (test-only) | Same live-`~/.claude/agents` race as `compose_session_instructions_display_matches_live_prompt` above. Passes in isolation. Tracked at #4937 |

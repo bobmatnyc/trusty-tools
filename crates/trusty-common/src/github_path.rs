@@ -277,26 +277,47 @@ pub fn derive_github_path(dir: &Path) -> Option<GithubPath> {
 /// Test: `derive_github_path_reads_origin`, `derive_remote_repo_reads_origin`,
 /// `origin_read_ignores_an_inherited_git_dir_11217`.
 fn origin_remote_url(dir: &Path) -> Option<String> {
-    origin_remote_url_from(Command::new("git"), dir)
+    // #13137: bounded at PROBE_TIMEOUT; a stalled git is "no origin", with a warn.
+    origin_remote_url_from(Command::new("git"), dir, crate::git::PROBE_TIMEOUT)
+        .inspect_err(|e| {
+            tracing::warn!(
+                root = %dir.display(),
+                timeout = ?crate::git::PROBE_TIMEOUT,
+                "origin remote probe failed: {e}"
+            );
+        })
+        .ok()
+        .flatten()
 }
 
-/// [`origin_remote_url`] on a caller-built `git` command; the test seam that
-/// injects a redirect into the child env without touching the process env.
-fn origin_remote_url_from(mut cmd: Command, dir: &Path) -> Option<String> {
+/// [`origin_remote_url`] on a caller-built `git` command and an explicit bound.
+///
+/// Why: the test seam that injects a redirect into the child env without
+/// touching the process env (#11217), or a stalling stub as the program
+/// (#13137); [`crate::repo_identity`] also needs to tell a stall apart from
+/// "no origin".
+/// What: `Ok(Some(url))` when git printed one, `Ok(None)` when git ran and
+/// exited non-zero, `Err` when git could not start or outran `timeout`.
+/// Test: `origin_read_ignores_an_inherited_git_dir_11217`,
+/// `derive_returns_no_identity_when_git_stalls_13137`.
+pub(crate) fn origin_remote_url_from(
+    mut cmd: Command,
+    dir: &Path,
+    timeout: std::time::Duration,
+) -> Result<Option<String>, crate::git::ProbeError> {
     // #11217: the shared scrub, so `-C dir` alone picks the repository.
     crate::git::remove_redirects(&mut cmd);
-    let output = cmd
-        .arg("-C")
+    cmd.arg("-C")
         .arg(dir)
         .arg("config")
         .arg("--get")
-        .arg("remote.origin.url")
-        .output()
-        .ok()?;
+        .arg("remote.origin.url");
+    // #13137: bounded; `.output()` hung index create on a cloud-storage root.
+    let output = crate::git::output_bounded(cmd, timeout)?;
     if !output.status.success() {
-        return None;
+        return Ok(None);
     }
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
 /// A git remote URL split into its host and its `owner/repo` pair, VERBATIM.
@@ -629,7 +650,8 @@ mod tests {
         for var in ["GIT_DIR", "GIT_COMMON_DIR"] {
             let mut cmd = Command::new("git");
             cmd.env(var, &x_git);
-            let url = origin_remote_url_from(cmd, &repo_a);
+            let url = origin_remote_url_from(cmd, &repo_a, crate::git::PROBE_TIMEOUT)
+                .expect("git ran within the bound");
             assert_eq!(
                 url.as_deref().map(str::trim),
                 Some("https://github.com/acme/a"),

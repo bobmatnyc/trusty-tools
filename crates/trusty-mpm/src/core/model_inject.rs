@@ -1403,7 +1403,7 @@ mod tests {
         let cfg = MpmConfig::default();
         // Without explicit model, falls back to compiled-in default.
         let m = resolve_pm_model(&cfg, None);
-        assert_eq!(m, "claude-sonnet-4-5");
+        assert_eq!(m, "claude-sonnet-5-5");
 
         // Explicit wins.
         let m = resolve_pm_model(&cfg, Some("haiku"));

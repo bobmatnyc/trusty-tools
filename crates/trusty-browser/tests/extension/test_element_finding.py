@@ -24,6 +24,9 @@ from pathlib import Path
 
 import pytest
 
+# #12446: every launch carries the keychain flags.
+from chromium_args import with_keychain
+
 sync_api = pytest.importorskip("playwright.sync_api")
 
 HERE = Path(__file__).resolve().parent
@@ -181,7 +184,7 @@ def table():
 @pytest.fixture(scope="module")
 def browser():
     with sync_api.sync_playwright() as driver:
-        launched = driver.chromium.launch()
+        launched = driver.chromium.launch(args=with_keychain())
         try:
             yield launched
         finally:

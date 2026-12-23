@@ -1,0 +1,2 @@
+Fixed
+- The chat prototype's read-only document routes refuse a request whose `Host` is not this server (loopback with the bound port, or an `--allow-origin` host) or whose `Origin` fails the same-origin rule, so a DNS-rebinding page cannot read files; a visible symlink to a hidden name is refused; and files are opened by an fd walk from the root with `O_NOFOLLOW` on every segment, so a folder swapped for a symlink after the check is refused.

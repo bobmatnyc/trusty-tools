@@ -43,12 +43,20 @@ pub mod bus;
 pub mod channels;
 // #11632: the `ta` argv dispatch left after the harness cut.
 pub mod cli;
+// #12453: `ta stop`, `ta agenda` and `ta handoff --resolve`.
+mod cli_lifecycle;
+// #13064: `ta status`, the build each running daemon reports.
+mod cli_status;
 // #11742: per-verb help and `ta list`.
 mod cli_verbs;
+// #12453: `ta okg ingest`, a model-free doc-store ingest.
 pub mod env_compat;
 pub mod events;
 pub mod identity;
 pub mod intent;
+// #12453: the user-confirmed stop and the goals/commitments agenda.
+pub mod lifecycle;
+mod okg_ingest_cli;
 // #10746 S11: the agent-side KB glue over trusty-okf, moved from the deleted
 // trusty-kb crate (SPEC-OKF-01 §2.7.2).
 pub mod kb;
@@ -72,17 +80,29 @@ pub mod memory;
 // routes; they are kept unchanged rather than rewritten in this cut.
 #[allow(dead_code)]
 pub mod operations;
+// #12835: `ta plan`, scheduled plans and their store.
+pub mod plan;
 pub mod plugins;
 pub mod rbac;
+// #12951: the Assistant Runner, one process for every instance.
+pub mod runner;
 // #11632: the project registry the knowledge pipeline reads its sources from.
 pub mod registry;
 pub mod rpc;
+// #14063: `ta settings`, the configuration routes the console serves.
+pub mod settings;
+// #13437: native task lists, their store, `ta tasks` and the `task_lists` ask tool.
+pub mod tasks;
+// #13436: native work and personal contact tables, their tiers and `ta contacts`.
+pub mod contacts;
 // #11632: only the skill catalog the memory-tool grant check reads.
 pub mod skills;
 pub mod state_writer;
 pub mod stores;
 pub mod tls;
 pub mod tools;
+// #12453 I6: `ta tui`, an HTTP client of the chat server.
+pub mod tui;
 pub mod untrusted;
 pub mod usage;
 

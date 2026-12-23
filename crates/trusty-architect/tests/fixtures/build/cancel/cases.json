@@ -1,0 +1,14 @@
+{"items": [{"kind": "ci", "repo": "org-a/alpha", "id": 11, "status": "running"},
+           {"kind": "ci", "repo": "org-a/alpha", "id": "12", "status": "completed"},
+           {"kind": "evo", "repo": "org-a/alpha", "id": 13, "status": "running"},
+           {"kind": "ci", "repo": "org-a/alpha", "id": 14}],
+ "cases": [
+  {"name": "bad-repo", "body": {"repo": "-x/y", "id": "11"}, "gh_ok": true, "gh_detail": ""},
+  {"name": "bad-id", "body": {"repo": "org-a/alpha", "id": "1a"}, "gh_ok": true, "gh_detail": ""},
+  {"name": "cancelled", "body": {"repo": "org-a/alpha", "id": 11}, "gh_ok": true, "gh_detail": "Request to cancel workflow submitted."},
+  {"name": "unknown", "body": {"repo": "org-a/alpha", "id": "99"}, "gh_ok": true, "gh_detail": ""},
+  {"name": "finished", "body": {"repo": "org-a/alpha", "id": "12"}, "gh_ok": true, "gh_detail": ""},
+  {"name": "not-ci", "body": {"repo": "org-a/alpha", "id": "13"}, "gh_ok": true, "gh_detail": ""},
+  {"name": "no-status", "body": {"repo": "org-a/alpha", "id": "14"}, "gh_ok": true, "gh_detail": ""},
+  {"name": "gh-fails", "body": {"repo": "org-a/alpha", "id": "11"}, "gh_ok": false, "gh_detail": "gh exit 1"}
+ ]}

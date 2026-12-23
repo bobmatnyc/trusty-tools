@@ -42,7 +42,16 @@ pub(crate) async fn up(args: UpArgs) -> i32 {
         }
     };
     let inside = fleet::inside_claude_code();
-    let mut report = fleet_up::up(&dir, &home, &names, inside, args.dry_run, fleet_up::LIVE);
+    // #12406: `--replace-edited` reaches only the bundle deploy's mode.
+    let mut report = fleet_up::up(
+        &dir,
+        &home,
+        &names,
+        inside,
+        args.dry_run,
+        args.replace_edited,
+        fleet_up::LIVE,
+    );
     if let Some(reg) = report.registration.take() {
         let step = fleet::register_architect(&reg).await;
         report.steps.push(step.render_line().trim().to_owned());

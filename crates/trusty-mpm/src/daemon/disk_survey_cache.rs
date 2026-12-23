@@ -242,6 +242,29 @@ impl DiskSurveyCache {
         (answer, refresh)
     }
 
+    /// Take the refresh slot for the daemon-start warm pass over `key` (#13194).
+    ///
+    /// Why: the cache lives in memory, so after a daemon start a budgeted
+    /// caller that drops partial replies (the Architect dashboard, budget 1 s)
+    /// gets no bytes until a pass of its own overruns and lands.
+    /// What: when no background pass runs, takes the slot for `key`, marks
+    /// `key` as exceeding the budget so [`Self::plan`] serves the warm pass
+    /// once it lands, and returns true; the caller must then run the pass and
+    /// hand it to [`Self::after_background`]. With the slot held it changes
+    /// nothing and returns false, so the warm pass never races another pass.
+    /// A complete live pass that lands first clears the mark, as for any key.
+    /// Test: `warm_takes_the_free_slot_and_the_landed_pass_is_served`,
+    /// `warm_never_takes_a_held_slot`.
+    pub(crate) fn warm(&self, key: &SurveyKey) -> bool {
+        let mut inner = self.inner.lock();
+        if inner.refreshing.is_some() {
+            return false;
+        }
+        inner.refreshing = Some(key.clone());
+        inner.entry(key).exceeds_budget = true;
+        true
+    }
+
     /// Record the end of the background pass for `key`, started at `started`.
     ///
     /// What: frees the refresh slot whatever happened. A complete pass is

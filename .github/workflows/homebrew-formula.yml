@@ -32,7 +32,7 @@ on:
   pull_request:
     # Explicit activity types, matching line-cap.yml and ci.yml:
     # `edited` catches a base-branch retarget, which the default set does not.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, edited]
     branches: [main]
     paths:
       - "scripts/generate-homebrew-formula.sh"

@@ -50,7 +50,7 @@ gate set only, not what a release must prove.
 | **SMALL**: a patch bump of ONE crate, where every change since its last tag is test ladder rung 1-4, and no other published crate changes version | Rung 4 on the crate: `fmt --check`, `check`, `clippy --all-targets -D warnings`, `test -p <crate> --no-fail-fast`, and `test --no-fail-fast` for each direct dependent. Green PR CI. The cargo-publish preflight (semver, dry run, parity). Post-publish `cargo install --locked`, then one live check against the installed binary. |
 | **LARGE**: a minor or major bump; a multi-crate wave; any rung-5/6 change since the last tag (security, process lifecycle, persistence, release tooling, MCP/HTTP/UI surface); or the trusty-mpm/tm binary itself | Everything in SMALL, plus: `--include-ignored` integration coverage for the crate, a bare `cargo test --workspace --no-fail-fast` publish gate, a code-critic round on the release diff, a pre-publish CI run on the exact tag SHA, and live checks for every rung-5/6 issue in the release before the tag is announced. |
 
-Owner ruling: item 47, 2026-09-30.
+The SMALL/LARGE classification above is the current release gate.
 
 ## Release Steps
 
@@ -101,6 +101,13 @@ Owner ruling: item 47, 2026-09-30.
 >
 > The `--suggest` auto-bump-from-commit-types enhancement noted in #1322/#1345
 > is intentionally deferred and not yet implemented.
+>
+> **Stack release (the stable set as one release, such as 2.0.0):** in the same
+> bump, edit `STACK_VERSION` in
+> [`crates/trusty-installer/src/commands/stable_set.rs`](../../crates/trusty-installer/src/commands/stable_set.rs)
+> by hand to the new stack version. `tctl version` reports it as
+> `stack_version`. No manifest exists to carry the value, so no script bumps
+> it (#12477).
 3. Run `cargo test -p <name>` and `cargo clippy --workspace -- -D warnings`.
 4. Commit the version bump.
 4b. Run `scripts/preflight-publish.sh --check-only <crate-name>` — MANDATORY,
@@ -170,6 +177,32 @@ Owner ruling: item 47, 2026-09-30.
 > points at `https://trustytools.dev`, and the `release` job in
 > `.github/workflows/release.yml` prepends `Site: https://trustytools.dev` to
 > the GitHub Release notes it generates from `cliff.toml`.
+
+### iOS app: internal TestFlight (#13125)
+
+Every numbered build of the iOS app in `assistants-app-native/` goes to internal
+TestFlight. It runs on a Mac with a team in Local.xcconfig; CI has none.
+
+1. Bump `CURRENT_PROJECT_VERSION` in `assistants-app-native/project.yml` in a
+   PR, then run `xcodegen generate` on the release Mac after it merges.
+2. Build the Trusty scheme. Its postAction runs
+   `iPhone/Tools/publish-testflight.py <version> <build> --enqueue`, which
+   archives, checks the archive's bundle ID, version and build, and uploads with
+   `testFlightInternalTestingOnly`. To retry by hand, run
+   `python3 iPhone/Tools/publish-testflight.py <version> <build>` from
+   `assistants-app-native/`.
+3. The credential is the Apple developer account signed in to Xcode on the
+   release Mac (login Keychain, managed by Xcode). No App Store Connect API key
+   is used.
+4. A receipt, `build/ios/TestFlight/<version>-<build>.uploaded` (gitignored),
+   makes a repeat build of the same number upload nothing. A checkout with no
+   `DEVELOPMENT_TEAM` in `Config/Local.xcconfig` uploads nothing and exits 0.
+   Codex built and uploaded build 23 by hand from its own checkout; no build
+   has yet been uploaded by the automated step from this tree. Build 22 was
+   uploaded from another checkout.
+5. Confirm App Store Connect shows the build processed before telling testers.
+
+Details: [`assistants-app-native/iPhone/README.md`](../../assistants-app-native/iPhone/README.md#testflight-releases).
 
 ## Publish-Only-From-Merged-Main Guard (issue #2227)
 
@@ -327,6 +360,52 @@ both version numbers are permanently spent. The release shipped as
 **The cheap prevention** is ordering: tag as late as possible, immediately
 before `cargo publish`, once every other gate is already green. A tag that
 exists for thirty seconds has nothing to strand.
+
+## Publishing a Pre-release (#13797)
+
+A published GitHub release is immutable here: its files cannot be added or
+changed, and deleting it burns the tag name. A version with a `-` (for example
+`2.0.0-rc.2`) is published by `scripts/publish-prerelease.sh`, which drafts the
+release, uploads the files, compares them with the build matrix and publishes
+last.
+
+🔴 **Every platform in the build matrix is required for a pre-release**, legs
+marked `best_effort` included. When a file was not built, the job uploads the
+others to the draft, fails, and names each missing file. A rerun of the failed
+job continues from that draft. A rerun of the `release` job alone builds
+nothing, so check that the failed build leg runs again too. If it does not, use
+"Re-run all jobs"; files that changed are replaced in the draft.
+
+| The `release` job | What exists | What to do |
+|---|---|---|
+| Green | The pre-release with all its files, not marked latest | Nothing |
+| Red, "Missing file(s), not built" | One draft with the built files | Fix the build leg, then rerun as described above |
+| Red, "stays unpublished" | One draft | Fix the cause, then use "Re-run failed jobs". The job continues from the draft |
+| Red, "Nothing was created" | No new release | Same |
+| Red, "already published" | An immutable release | Compare its files with the build matrix. If one is missing, cut a new version |
+| Red, "drafts exist" | Two or more drafts | Delete the wrong drafts by hand, then rerun |
+| Red, "unexpected file" | One draft with a file the build did not make | Delete that file or the draft by hand, then rerun |
+
+Only one run publishes a given tag at a time, whatever ref started it; runs for
+other tags do not wait. A later run waits for the running `release` job. Then,
+for a pre-release, it finds the published release and stops; for a stable tag,
+the release action fails instead, because a published release takes no files. A
+manual run never cancels a running publish and is never cancelled while its
+publish runs, but a third run for one tag may replace a waiting one, which has
+written nothing and can be rerun.
+
+🔴 **Cancel the old run before a tag is pushed again.** A second push cancels the
+older tag run, but not a manual run for that tag. After the publish call nothing
+can repair the release. Before it, a cancelled pre-release leaves a draft, and
+the next run replaces the files whose size or sha256 differ.
+
+Do not publish the draft by hand: that skips the comparison. A tag runs the
+workflow and the script from its own commit, so a fix here reaches only tags cut
+after it. A stable version still goes through `softprops/action-gh-release`,
+which drafts first as well. Before that, `publish-prerelease.sh check-stable`
+reads the release of the tag. A 404 means "no release yet" and the job goes on;
+any other failed or unreadable answer stops the job before anything is written,
+and a rerun repeats the check.
 
 ## Version-Parity Guard (issue #3366)
 
@@ -634,7 +713,7 @@ context rather than always-on, to preserve BOTH pre-PR behaviors exactly:
 | `trusty-agents` (`tagent`) | N/A — not a `tctl install` member (#4277) | **on** |
 | `trusty-memory` + `trusty-memory-mcp-bridge` | **off** (same ONNX exposure as trusty-search) | **on** |
 | `trusty-analyze` | **off** (same ONNX exposure as trusty-search) | **on** |
-| `trusty-architect` (22 `trusty-architect-*` binaries, #12265) | **off** (untested under Hardened Runtime) | **on** |
+| `trusty-architect` (37 `trusty-architect-*` binaries, #12265) | **off** (untested under Hardened Runtime) | **on** |
 
 trusty-search/embedderd load an ONNX runtime dylib, and Hardened Runtime's
 library-validation restriction has not yet been empirically verified safe for
@@ -700,7 +779,9 @@ The script:
      - `--options runtime` (Hardened Runtime — required for notarization)
      - `--timestamp` (secure timestamp from Apple's servers)
    - Verifies signatures with `codesign --verify --deep --strict`.
-3. Prints one-time FDA grant instructions and daemon restart commands.
+3. Prints daemon restart commands. It prints no FDA step: Full Disk Access is
+   needed only for index roots on external or network volumes (#12587); see
+   [One-Time FDA Grant](#one-time-fda-grant-after-first-signed-install).
 
 Already have binaries on PATH and just want to (re-)sign them? Skip the cargo
 install step entirely:
@@ -800,6 +881,47 @@ Already have `ta` installed and just want to (re-)sign it? Re-run the script
 with the same source. Do not point a bare `tctl sign trusty-assistants` (or
 `trusty-agents`) at `~/.cargo/bin`: it signs every set binary it finds there,
 including the bot's `tagent`.
+
+#### slack-mcp for the cto-assistant (#12453)
+
+The same script installs `slack-mcp` into its own root with
+`--slack-mcp-root`:
+
+```bash
+scripts/install-trusty-assistants-signed.sh \
+  --slack-mcp-root ~/.trusty-tools/roots/cto-slack-mcp --git-rev <merged sha>
+# Print the cargo and codesign commands without running any:
+scripts/install-trusty-assistants-signed.sh \
+  --slack-mcp-root <dir> --git-rev <sha> --dry-run
+```
+
+It runs `cargo install --git <repo> --rev <sha> trusty-channels --features
+unrouted-slack-mcp --bin slack-mcp --locked --root <dir>`, then signs
+`<dir>/bin/slack-mcp` with identifier `com.trusty.slack-mcp`. `tctl sign` has
+no set for this binary, so the script runs `codesign` with the flags `tctl
+sign` uses for `ta` (`--force --options runtime --timestamp`), then `--verify
+--deep --strict` against a code requirement and a Developer ID readback. The
+identity is `TRUSTY_SIGN_IDENTITY`, else the first Developer ID Application
+identity `security find-identity` lists; it must name a Team ID. The
+requirement is `identifier "com.trusty.slack-mcp" and anchor apple generic and
+certificate leaf[subject.OU] = "<TEAMID>"`, with the identity's Team ID.
+
+- A re-run is a no-op when `<dir>/.crates.toml` records `slack-mcp` at that
+  rev and the binary satisfies the requirement. It builds and signs nothing
+  and prints `UNCHANGED <path> <sha>`. Recorded at the rev but failing the
+  requirement: exit 1 and nothing is signed; remove `<dir>/bin/slack-mcp` and
+  re-run to reinstall. There is no sign-only path.
+- `TRUSTY_INSTALL_GIT_URL` overrides the source repo in both modes. Only a
+  `file://` URL is accepted (any other exits 2), and the run prints
+  `source: <url>` before it builds.
+- Only `--git-rev` is accepted, and the root may not be the cargo home:
+  `slack-mcp` has no route check (#8454), so it stays off `PATH`.
+- No identity, or a failed sign or readback, exits 1. There is no
+  `NOT SIGNED` soft-pass in this mode.
+- It writes nothing outside the root; the cto-assistant config that names
+  the binary is not touched.
+- Check the result with `<dir>/bin/slack-mcp --version` (needs a rev that
+  contains #12453's `--version`) and `codesign --verify --strict`.
 
 ### Signed Install: trusty-memory
 
@@ -1000,7 +1122,23 @@ TRUSTY_INSTALL_VERSION=0.24.10 scripts/install-trusty-search-signed.sh
 TRUSTY_INSTALL_PATH=/path/to/trusty-tools scripts/install-trusty-search-signed.sh
 ```
 
+### Install from a Git Rev
+
+Prefix `cargo install --git https://github.com/bobmatnyc/trusty-tools --rev <sha> <crate> --locked` with `CARGO_NET_GIT_FETCH_WITH_CLI=true`, set per command and not in global cargo config. A global git `insteadOf` rule that rewrites GitHub HTTPS URLs to SSH also applies to cargo. Cargo's built-in libgit2 fetch then fails with "failed to authenticate when downloading repository" when the ssh-agent holds no key; the git CLI succeeds.
+
+`tm build-lease` refuses a `cargo install` run from `$HOME`, because there is no git origin to key a slot. Run the lease from a repo checkout and `cd "$HOME"` inside the leased command, so no workspace `[patch]` applies.
+
 ### One-Time FDA Grant (after first signed install)
+
+trusty-search needs Full Disk Access only for index roots on external or
+network volumes (#12587). A local-disk index never needs it, and trusty-search
+refuses the TCC-protected home folders (`~/Desktop`, `~/Documents`,
+`~/Downloads`, `~/Library` and the like) as index roots. Skip this section
+unless an index root is on such a volume.
+
+If an index on an external or network volume fails with a permission error
+after an update, remove `trusty-search` from the Full Disk Access list, then
+follow the steps below.
 
 After the first signed install, grant Full Disk Access once:
 
@@ -1154,7 +1292,7 @@ same verification steps apply regardless of which daemon you restarted.
 ### launchd domain and restart sequence (verified 2026-10-05, AQ-9c release)
 
 **Domain.** Use the user's GUI domain, `gui/$(id -u)`, as the user who owns the
-LaunchAgents. On this machine that is `gui/502` (masa is uid 502), not
+LaunchAgents. On this machine that is `gui/502` (the owner's account is uid 502), not
 `gui/501`. Against the wrong domain, `launchctl bootout` can return 0 and do
 nothing, and `launchctl bootstrap` fails with `5: Input/output error` or
 `125: Domain does not support specified action`.
@@ -1210,6 +1348,38 @@ gh workflow run e2e-docker.yml
 `trusty-audit`, its live acceptance script and its engagement-pin refresh moved
 to [bobmatnyc/trusty-git-analytics](https://github.com/bobmatnyc/trusty-git-analytics)
 with the crate (owner ruling 2026-09-28).
+
+## Mutation Testing Before Release
+
+Mutation testing runs on demand only. It has no schedule, no CI gate and no new stored state.
+
+**Scope.** `trusty-secrets` and the guard crates: `trusty-mpm` (the `pm_guard` and `egress_guard` code) and `trusty-delegation-guard`.
+
+**When.** Once per crate per release, before the release is cut. The session preparing the release runs it.
+
+**Command.** Run on the shared Linux build host, through the `evo` wrapper that the Linux build-host skill describes. `cargo-mutants` must be installed on that host; the skill does not list it, so install it first.
+
+```bash
+git diff <last-tag> HEAD -- crates/<crate>/src > <scratch>/crate.diff
+cargo mutants --in-diff <scratch>/crate.diff --package <crate> --list    # count first
+cargo mutants --in-diff <scratch>/crate.diff --package <crate> -j <N> -o <scratch>/mutants
+```
+
+`<last-tag>` is the crate's latest `<crate>-v<version>` tag.
+
+**Cap.**
+- Run at most about 200 mutants. If `--list` shows more, add `--shard 0/k` and report the run as a sample.
+- Time-box the run to 90 minutes of wall time. At the box, stop your own run with SIGINT and report the results as partial.
+- Keep scratch and target directories outside the checkout, and remove them afterwards.
+- Calibration: the 2026-12 pilot took about 27 s per mutant at `-j 1`, about 108 CPU-minutes and about 395k agent tokens for 111 mutants, confirmation included.
+
+**Gap to issue.**
+1. A finder agent reads the tests nearest each MISSED mutant and proposes at most 5 candidates.
+2. A second agent reruns each candidate alone (`-f`/`-F`, one mutant) and agrees or rejects it. Exclude equivalent mutants and code a unit test cannot reach, such as real-Keychain paths.
+3. Confirmed gaps become one issue per crate per release. Search for an open one first. Each acceptance criterion names one mutant: "a test fails with mutant N applied". The fix is a tests-only PR.
+4. Anything below the fix bar goes in a comment, not an issue.
+
+Example: issue #12725 and PR #12727.
 
 ## Bundled Crates — Intentionally Skipped by `release.yml`
 

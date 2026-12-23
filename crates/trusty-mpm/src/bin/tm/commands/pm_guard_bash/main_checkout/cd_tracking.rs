@@ -63,7 +63,7 @@ struct Frame {
 }
 
 /// The candidate working directories across a walk of [`Step`]s (#9146).
-pub(super) struct CwdTracker<'a> {
+pub(in crate::commands::pm_guard_bash) struct CwdTracker<'a> {
     env: &'a PathEnv,
     cwds: Vec<PathBuf>,
     /// Where a later command may stand if the `&&` chain after an uncertain
@@ -81,7 +81,7 @@ pub(super) struct CwdTracker<'a> {
 
 impl<'a> CwdTracker<'a> {
     /// A tracker standing in `cwd`.
-    pub(super) fn new(cwd: &Path, env: &'a PathEnv) -> Self {
+    pub(in crate::commands::pm_guard_bash) fn new(cwd: &Path, env: &'a PathEnv) -> Self {
         Self {
             env,
             cwds: vec![cwd.to_path_buf()],
@@ -95,13 +95,13 @@ impl<'a> CwdTracker<'a> {
     }
 
     /// Every directory the next command may run in; never empty.
-    pub(super) fn cwds(&self) -> &[PathBuf] {
+    pub(in crate::commands::pm_guard_bash) fn cwds(&self) -> &[PathBuf] {
         &self.cwds
     }
 
     /// Read one step. A command other than `cd` comes back for the caller to
     /// judge against [`Self::cwds`]; everything else is absorbed.
-    pub(super) fn step(&mut self, step: Step) -> Option<String> {
+    pub(in crate::commands::pm_guard_bash) fn step(&mut self, step: Step) -> Option<String> {
         match step {
             Step::Enter => {
                 self.settle(None);
@@ -142,6 +142,9 @@ impl<'a> CwdTracker<'a> {
                 self.groups.pop();
                 None
             }
+            // #12231: read by the variable tracker; the `cd` residual on
+            // `then`/`do` in the module doc is unchanged.
+            Step::Branch(_) => None,
             Step::Command(text) => {
                 self.settle(None);
                 let trimmed = text.trim();
@@ -178,7 +181,8 @@ impl<'a> CwdTracker<'a> {
         }));
         let unconditional = !self.may_not_run() && !matches!(self.prev, Some(Sep::And | Sep::Or));
         let sure =
-            unconditional && !negated && after.iter().all(|dir| !is_overflow(dir) && dir.is_dir());
+            // #13887: a disk read, off the text clock.
+            unconditional && !negated && after.iter().all(|dir| !is_overflow(dir) && is_dir(dir));
         self.pending = Some(PendingCd {
             before: self.cwds.clone(),
             after,
@@ -237,6 +241,11 @@ pub(in crate::commands::pm_guard_bash) fn cd_destination(segment: &str) -> Optio
         return Some(arg);
     }
     None
+}
+
+/// Whether `dir` is a directory; #13887: a disk read, off the text clock.
+fn is_dir(dir: &Path) -> bool {
+    crate::commands::pm_guard_text_clock::outside(|| dir.is_dir())
 }
 
 /// `paths` in order, each once, and no more than [`MAX_CANDIDATES`].

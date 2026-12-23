@@ -577,6 +577,45 @@ fn a_budget_exhausted_partial_is_never_cached_as_the_root_total() {
     assert_eq!(index.stats().cache_hits, 0);
 }
 
+/// The budget stops a walk that is inside ONE huge directory (#12218).
+///
+/// Why: the clock was read only between directories, so a single directory
+/// with 584,263 entries held `tm doctor`'s 2-second size walk for over 70
+/// seconds. Here one directory of 20,000 one-byte files is measured under a
+/// 1 ms budget: listing it takes far longer than that, and the only clock read
+/// before the fix happens before the listing starts, so the old walk returned
+/// the full, untruncated total.
+#[test]
+fn the_budget_binds_inside_one_large_directory() {
+    const FILES: u64 = 20_000;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    for i in 0..FILES {
+        fs::write(tmp.path().join(format!("f{i}")), b"x").expect("write file");
+    }
+
+    // A real node cadence, so a partial listing WOULD be reused if it were
+    // stored as complete.
+    let mut index = DirSizeIndex::with_policy(test_policy(DEFAULT_MAX_AGE, DEFAULT_NODE_MAX_AGE));
+    let partial = index
+        .measure_within(tmp.path(), Some(Duration::from_millis(1)))
+        .expect("budgeted measure");
+    assert!(
+        partial.truncated,
+        "the budget must stop the listing of one large directory: {partial:?}"
+    );
+    assert!(
+        partial.bytes < FILES,
+        "a cut listing reports a lower bound, not the whole: {partial:?}"
+    );
+
+    let full = index.measure(tmp.path()).expect("unbudgeted measure");
+    assert_eq!(
+        full.bytes, FILES,
+        "the cut listing must not be reused as the directory's whole: {full:?}"
+    );
+    assert!(!full.truncated && !full.from_cache, "{full:?}");
+}
+
 /// `measure` is `measure_within(_, None)`, and an unbudgeted call is unchanged.
 #[test]
 fn no_caller_budget_leaves_the_policy_ceiling_standing() {

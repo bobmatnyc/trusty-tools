@@ -254,7 +254,7 @@ impl TelegramFormatter {
             CommandResult::ManagedSessions(sessions) => format_managed_sessions(sessions),
             CommandResult::ManagedFleet(fleet) => format_fleet_by_project(fleet),
             CommandResult::ManagedSession(view) => format_managed_session(view),
-            CommandResult::ManagedSent { id, tmux_name } => {
+            CommandResult::ManagedSent { id, tmux_name, .. } => {
                 format!(
                     "📨 Sent to managed <code>{}</code> ({})",
                     html_escape(tmux_name),

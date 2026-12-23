@@ -2,7 +2,7 @@
 //!
 //! Why: `ctx-cycle.py` queues its failures in `inbox/ctx-cycle-alerts.jsonl`,
 //! and `runtime_selftest.py` writes `inbox/selftest-state.json`; the
-//! prototype poller turns both into alerts (ar-T5q).
+//! prototype poller turns both into alerts.
 //! What: [`ctx_cycle_alerts`] reads the new lines of the queue from the byte
 //! offset in `state["ctx_cycle_offset"]` (not advanced in a dry run), one
 //! `ctxcycle` alert per JSON object line; [`selftest_alerts`] raises one

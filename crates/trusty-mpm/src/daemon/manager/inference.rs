@@ -49,6 +49,24 @@ pub const MANAGER_MODEL_ENV: &str = "TRUSTY_MANAGER_MODEL";
 /// Test: `manager_model_env_precedence`.
 pub const FALLBACK_MODEL_ENV: &str = "TRUSTY_LLM_MODEL";
 
+/// Environment key overriding the model slug for the digest pass only.
+///
+/// Why: the digest can run on a local OpenAI-compatible endpoint while chat and
+/// route_task stay on [`MANAGER_MODEL_ENV`]. See Bob ruling D2n (2026-12-13).
+/// What: read once at [`ManagerInference::provision`]; when non-empty,
+/// [`ManagerInference::resolve_for_digest`] uses it instead of the manager model.
+/// Unset or blank keeps the digest on the manager model.
+/// Test: `digest_model_overrides_digest_only`, `digest_model_unset_matches_manager_model`.
+pub const DIGEST_MODEL_ENV: &str = "TRUSTY_MANAGER_DIGEST_MODEL";
+
+/// Read [`DIGEST_MODEL_ENV`]; `None` when unset or blank.
+/// Test: `digest_model_overrides_digest_only`.
+pub fn resolve_digest_model() -> Option<String> {
+    std::env::var(DIGEST_MODEL_ENV)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+}
+
 /// The default manager model slug when neither env key is set.
 ///
 /// Why: a sensible, low-cost OpenRouter default keeps the manager operable out of
@@ -144,6 +162,8 @@ enum Source {
 struct Inner {
     /// The configured model slug (env-resolved, or a test override).
     model: String,
+    /// Digest-only model override from [`DIGEST_MODEL_ENV`]; `None` = use `model`.
+    digest_model: Option<String>,
     /// The adapter-resolution strategy.
     source: Source,
 }
@@ -200,6 +220,7 @@ impl ManagerInference {
         Self {
             inner: Mutex::new(Inner {
                 model: resolve_manager_model(),
+                digest_model: resolve_digest_model(),
                 source: Source::Credentialed {
                     configurator,
                     // #9121: the latched store, never `default_store()` directly.
@@ -221,6 +242,7 @@ impl ManagerInference {
         Self {
             inner: Mutex::new(Inner {
                 model: model.into(),
+                digest_model: None,
                 source: Source::Fixed(adapter),
             }),
         }
@@ -284,6 +306,31 @@ impl ManagerInference {
     pub fn resolve(&self) -> Result<(String, Arc<dyn InferenceAdapter>), InferenceUnavailable> {
         let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let model = guard.model.clone();
+        Self::resolve_model(&guard, model)
+    }
+
+    /// Resolve the adapter for the digest pass, honouring [`DIGEST_MODEL_ENV`].
+    ///
+    /// Why: only the digest reads the override; chat and route_task call
+    /// [`Self::resolve`]. See Bob ruling D2n (2026-12-13).
+    /// What: same as [`Self::resolve`] but with the digest model when one is set.
+    /// Test: `digest_model_overrides_digest_only`, `digest_model_unset_matches_manager_model`.
+    pub fn resolve_for_digest(
+        &self,
+    ) -> Result<(String, Arc<dyn InferenceAdapter>), InferenceUnavailable> {
+        let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let model = guard
+            .digest_model
+            .clone()
+            .unwrap_or_else(|| guard.model.clone());
+        Self::resolve_model(&guard, model)
+    }
+
+    /// Shared body of [`Self::resolve`] and [`Self::resolve_for_digest`].
+    fn resolve_model(
+        guard: &Inner,
+        model: String,
+    ) -> Result<(String, Arc<dyn InferenceAdapter>), InferenceUnavailable> {
         match &guard.source {
             Source::Unconfigured => Err(InferenceUnavailable::NoProvider),
             Source::Fixed(adapter) => Ok((model, Arc::clone(adapter))),

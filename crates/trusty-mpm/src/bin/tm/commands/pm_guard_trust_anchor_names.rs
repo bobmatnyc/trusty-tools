@@ -8,8 +8,10 @@
 //! the question table, it denied routine writes (`sed -i … *.rs`, `> "$OUT"`,
 //! `cp a .` after a `cd`). Architect ruling (b), 02:11Z 2026-10-13: for the
 //! question table, compare only the table's own names.
-//! What: [`Anchors::could_be`] runs the #8878 rule, unchanged, unless
-//! `table_names` is set; then [`could_name_table`] decides. The narrow rule
+//! What: [`Anchors::could_be`] runs the #8878 rule unless `table_names` is
+//! set; then [`could_name_table`] decides. #12419: a glob or expansion is no
+//! longer a candidate by itself; [`Anchors::could_be_unplaced`] matches it,
+//! segment by segment, against the anchor names. The narrow rule
 //! reads the target's final component as a pattern: a glob, or an expansion
 //! that is not one plain variable, matches any text there. It denies when that
 //! pattern could spell one of the table's names, and for `.`, `..`, an empty
@@ -29,16 +31,16 @@ use trusty_mpm::core::architect_launch::ARCHITECT_EXT;
 use trusty_mpm::core::architect_session::SESSION_EXT;
 
 use crate::commands::env_file_grant::GRANT_EXT;
-use crate::commands::pm_guard_trust_anchor_paths::{eq_fold, fold_case};
+use crate::commands::pm_guard_trust_anchor_paths::{braced_param, eq_fold, fold_case};
 
-use super::{Anchors, has_shell_pattern, is_json};
+use super::{Anchors, is_json};
 
 /// How many directories above a table file the narrow rule matches by name.
 const TABLE_DIR_DEPTH: usize = 3;
 
 impl Anchors {
     /// Whether a target whose directory is unknown could still name an
-    /// anchor: its file name is an expansion or glob, empty, `.`/`..`, an
+    /// anchor: its file name is empty, `.`/`..`, `~user`, an
     /// anchor path component (`envfile-grants` included), a `*.architect`
     /// launch record, its `*.architect-session` name sidecar, the
     /// `*.architect-conversation` record or a `*.grant` `tm env` grant (any
@@ -51,31 +53,106 @@ impl Anchors {
     pub(super) fn could_be(&self, spelling: &str) -> bool {
         // #9815 (ruling (b)): the question table matches its own names only.
         if let Some(names) = &self.table_names {
-            return could_name_table(names, spelling);
+            // #13033: a required variable alone is any text to this rule.
+            return ends_in_required(spelling) || could_name_table(names, spelling);
         }
         let name = spelling.trim_end_matches('/');
         let name = name.rsplit('/').next().unwrap_or(name);
         // #10107: names fold as APFS compares them (`ſ`, `ﬁ`), not ASCII only.
         let folded = fold_case(name);
+        // #12419: a glob or expansion no longer counts by itself; a pattern
+        // word reaches here only through `could_be_unplaced`, segment by segment.
         name.is_empty()
             || name == "."
             || name == ".."
             || name.starts_with('~')
-            || has_shell_pattern(name)
             || self.names.iter().any(|anchor| eq_fold(anchor, name))
-            // #8878 ruling A: a planted launch record would be an identity,
-            // and (R1 critic HIGH) a planted name sidecar would rename it.
-            // #8939: a planted `tm env` grant would be a main-thread proof.
-            // #8981: a planted conversation record would pick what it resumes.
-            || Path::new(&folded)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| {
-                    [ARCHITECT_EXT, SESSION_EXT, GRANT_EXT, CONVERSATION_EXT]
-                        .iter()
-                        .any(|want| eq_fold(want, ext))
-                })
+            || self.protected_ext(&folded)
+    }
+
+    /// Whether the folded file name `folded` carries an extension only a
+    /// protected record carries, or is a `*.json` while records could be live.
+    fn protected_ext(&self, folded: &str) -> bool {
+        // #8878 ruling A: a planted launch record would be an identity,
+        // and (R1 critic HIGH) a planted name sidecar would rename it.
+        // #8939: a planted `tm env` grant would be a main-thread proof.
+        // #8981: a planted conversation record would pick what it resumes.
+        Path::new(folded)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                [ARCHITECT_EXT, SESSION_EXT, GRANT_EXT, CONVERSATION_EXT]
+                    .iter()
+                    .any(|want| eq_fold(want, ext))
+            })
             || (self.records_live && is_json(folded.as_ref()))
+    }
+
+    /// Whether a target with a glob or expansion, whose directory the guard
+    /// cannot place, could still name an anchor (#12419).
+    ///
+    /// Why: the #8878 rule refused every such target, though `$T` or
+    /// `$S/lib/*.sh` spells no anchor name.
+    /// What: under the table rule, [`Self::could_be`]. Otherwise each `/`
+    /// segment is judged: a literal one by [`Self::could_be`] (a leading `~`,
+    /// which is the home, and a `.` before the last segment name nothing); one
+    /// plain variable names nothing; any other pattern is matched against every
+    /// anchor component name, folded as APFS compares names, and its literal
+    /// tail is checked for a protected extension. #13033: `${NAME:?}` and
+    /// `${NAME:-word}` are one plain variable; the default word is judged as a
+    /// write reading of its own (`assigned_dest.rs`).
+    /// Residual: a variable holding an anchor path passes.
+    /// Test: `a_pattern_target_in_an_anchor_directory_is_still_denied_12419`,
+    /// `a_variable_or_glob_target_outside_every_anchor_is_allowed_12419`,
+    /// `a_required_variable_target_gets_the_plain_variable_verdict_13033`.
+    pub(super) fn could_be_unplaced(&self, spelling: &str) -> bool {
+        if self.table_names.is_some() {
+            return self.could_be(spelling);
+        }
+        // #13033: the presence and taint rules read only a plain variable.
+        let toks = read_tokens(spelling.trim_end_matches('/'), self.plain_only);
+        let segments: Vec<&[Tok]> = toks
+            .split(|t| *t == Tok::Slash)
+            .filter(|seg| !seg.is_empty())
+            .collect();
+        segments.iter().enumerate().any(|(i, seg)| {
+            let literal: Option<String> = seg
+                .iter()
+                .map(|t| match t {
+                    Tok::Lit(c) => Some(*c),
+                    _ => None,
+                })
+                .collect();
+            match literal.as_deref() {
+                Some("~") if i == 0 => false,
+                Some(".") if i + 1 < segments.len() => false,
+                Some(name) => self.could_be(name),
+                None if *seg == [Tok::Var] => false,
+                None => self.pattern_could_be(seg),
+            }
+        })
+    }
+
+    /// Whether one pattern segment could spell an anchor component name, or
+    /// end in a protected extension (#12419).
+    fn pattern_could_be(&self, seg: &[Tok]) -> bool {
+        crate::commands::pm_guard_work_budget::spend(seg.len() * (self.names.len() + 1));
+        let folded = fold_tokens(seg);
+        let tail: String = seg
+            .iter()
+            .rev()
+            .map_while(|t| match t {
+                Tok::Lit(c) => Some(*c),
+                _ => None,
+            })
+            .collect::<Vec<char>>()
+            .into_iter()
+            .rev()
+            .collect();
+        self.names.iter().any(|name| {
+            let name: Vec<char> = fold_case(name).chars().collect();
+            matches(&folded, &name)
+        }) || self.protected_ext(&fold_case(&format!("x{tail}")))
     }
 
     /// [`Self::could_be`] for a copy destination the guard cannot place.
@@ -129,16 +206,7 @@ pub(super) fn table_names(paths: &[PathBuf]) -> Vec<String> {
 /// `the_architect_may_make_routine_writes_that_cannot_name_the_table`.
 pub(super) fn could_name_table(names: &[String], spelling: &str) -> bool {
     // #10107: each literal folds as APFS compares names, `ﬁ` to `fi`.
-    let mut tokens: Vec<Tok> = tokens(spelling)
-        .into_iter()
-        .flat_map(|tok| match tok {
-            Tok::Lit(c) => fold_case(c.encode_utf8(&mut [0; 4]))
-                .chars()
-                .map(Tok::Lit)
-                .collect(),
-            other => vec![other],
-        })
-        .collect();
+    let mut tokens = fold_tokens(&tokens(spelling));
     while tokens.last() == Some(&Tok::Slash) {
         tokens.pop();
     }
@@ -158,9 +226,36 @@ pub(super) fn could_name_table(names: &[String], spelling: &str) -> bool {
     }
 }
 
+/// Whether `spelling`'s final component is one `${NAME:?}` or `${NAME?}`
+/// (#13033), its message included.
+/// Test: `the_architect_is_denied_targets_that_could_name_the_table`.
+fn ends_in_required(spelling: &str) -> bool {
+    let spelling = spelling.trim_end_matches('/');
+    spelling.match_indices("${").any(|(at, open)| {
+        let text = &spelling[at + open.len()..];
+        (at == 0 || spelling[..at].ends_with('/'))
+            && braced_param(text).is_some_and(|p| {
+                p.default.is_none() && p.len == text.len() && p.len > p.name.len() + 1
+            })
+    })
+}
+
+/// `toks` with each literal folded as APFS compares names (#10107).
+fn fold_tokens(toks: &[Tok]) -> Vec<Tok> {
+    toks.iter()
+        .flat_map(|tok| match *tok {
+            Tok::Lit(c) => fold_case(c.encode_utf8(&mut [0; 4]))
+                .chars()
+                .map(Tok::Lit)
+                .collect(),
+            other => vec![other],
+        })
+        .collect()
+}
+
 /// One element of a shell word, as the narrow rule reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tok {
+pub(super) enum Tok {
     /// A literal character.
     Lit(char),
     /// A `/` outside an expansion.
@@ -169,20 +264,33 @@ enum Tok {
     Many,
     /// `?` or a `[...]` class: any one character.
     One,
-    /// `$NAME` or `${NAME}`: any text, or no name at all when alone.
+    /// `$NAME`, `${NAME}`, `${NAME:?}` or `${NAME:-word}` (#13033): any
+    /// text, or no name at all when alone.
     Var,
+}
+
+/// [`read_tokens`] with every [`braced_param`] form read as its variable.
+pub(super) fn tokens(word: &str) -> Vec<Tok> {
+    read_tokens(word, false)
 }
 
 /// Split `word` into [`Tok`]s. A `/` inside `${...}`, `$(...)`, backticks or
 /// a `{...}` brace is part of that expansion. An unterminated one runs to the
-/// end of the word.
-fn tokens(word: &str) -> Vec<Tok> {
+/// end of the word. #13033: with `plain_only`, only `$NAME` and `${NAME}` are
+/// a variable; every other `${…}` is any text.
+/// Test: `an_unread_destination_needs_a_grant_13033`.
+fn read_tokens(word: &str, plain_only: bool) -> Vec<Tok> {
     let chars: Vec<char> = word.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
+    crate::commands::pm_guard_work_budget::spend(word.len());
     while i < chars.len() {
         let c = chars[i];
         i += 1;
+        // Each of these may read the rest of the word.
+        if matches!(c, '[' | '`' | '{' | '$') {
+            crate::commands::pm_guard_work_budget::spend(chars.len() - i);
+        }
         let tok = match c {
             '/' => Tok::Slash,
             '*' => Tok::Many,
@@ -208,8 +316,11 @@ fn tokens(word: &str) -> Vec<Tok> {
             '$' => match chars.get(i) {
                 Some('{') => {
                     let end = close(&chars, i + 1, '{', '}');
-                    // A closing `}` sits after the `{` at `i`, so the slice holds.
-                    let plain = chars[end - 1] == '}' && is_ident(&chars[i + 1..end - 1]);
+                    // #13033: `${NAME:?}` and `${NAME:-word}` read as `NAME`;
+                    // the default word is a reading of its own (`assigned_dest.rs`).
+                    let rest: String = chars[i + 1..].iter().collect();
+                    let plain = braced_param(&rest)
+                        .is_some_and(|p| !plain_only || p.len == p.name.len() + 1);
                     i = end;
                     if plain { Tok::Var } else { Tok::Many }
                 }
@@ -241,7 +352,7 @@ fn tokens(word: &str) -> Vec<Tok> {
 
 /// The index just past the `shut` that closes an `open` at `i - 1`, nesting
 /// counted; the word's length when it is never closed.
-fn close(chars: &[char], mut i: usize, open: char, shut: char) -> usize {
+pub(super) fn close(chars: &[char], mut i: usize, open: char, shut: char) -> usize {
     let mut depth = 1;
     while let Some(&c) = chars.get(i) {
         i += 1;
@@ -255,14 +366,6 @@ fn close(chars: &[char], mut i: usize, open: char, shut: char) -> usize {
         }
     }
     i
-}
-
-/// Whether `chars` is a shell variable name.
-fn is_ident(chars: &[char]) -> bool {
-    chars
-        .first()
-        .is_some_and(|&c| c == '_' || c.is_ascii_alphabetic())
-        && chars.iter().all(|&c| c == '_' || c.is_ascii_alphanumeric())
 }
 
 /// Whether `pattern` matches all of `name`, letters compared ASCII

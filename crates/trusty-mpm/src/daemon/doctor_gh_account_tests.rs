@@ -3,6 +3,9 @@
 //! `gh` is needed.
 //! Test: this module IS the test suite for `super`.
 
+#[cfg(unix)]
+use std::time::{Duration, Instant};
+
 use super::*;
 
 /// An answered probe carrying `active` and `logged_in` — the shape
@@ -78,4 +81,43 @@ fn gh_account_check_is_advisory_only() {
             "gh_account must never Fail"
         );
     }
+}
+
+/// #12943: a `gh auth status` that hangs is killed at the probe's bound, and
+/// the row reads UNKNOWN — never Ok — with no `gh` child left running.
+#[cfg(unix)]
+#[test]
+fn a_hung_gh_auth_status_is_killed_at_the_row_bound() {
+    // #12964: the stub, its pid wait and its kill guard are the shared copy.
+    let mut stub = crate::core::gh_stub_tests::StubGh::hanging();
+    // The stub dir leads the child's `PATH`; this process's env is untouched.
+    let cmd = crate::core::gh_shim_path::bind_gh_path(
+        trusty_common::gh::GhCommand::new(["auth", "status"]),
+        &[(
+            crate::core::gh_session_shim::GH_SHIM_ENV.to_string(),
+            stub.dir().to_string_lossy().into_owned(),
+        )],
+        &[],
+    );
+
+    // Long enough for a fresh stub's first exec on macOS to write its pid.
+    let bound = Duration::from_secs(2);
+    let started = Instant::now();
+    let probe = crate::core::gh_login_probe::probe_gh_auth_command(&cmd, bound);
+    let elapsed = started.elapsed();
+    let check = build_gh_account_check(probe);
+
+    assert_eq!(check.name, "gh_account");
+    assert_ne!(check.status, CheckStatus::Ok, "{}", check.message);
+    assert!(check.message.contains("UNKNOWN"), "{}", check.message);
+    assert!(
+        check.message.contains("did not answer"),
+        "{}",
+        check.message
+    );
+    assert!(
+        elapsed < bound + Duration::from_secs(2),
+        "the probe ran {elapsed:?} against a {bound:?} bound"
+    );
+    stub.assert_reaped("the probe");
 }

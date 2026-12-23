@@ -55,20 +55,25 @@ pub(crate) async fn check_session_names(mgr: &SessionManager) -> DoctorCheck {
     // #9025: the name each managed `claude` shows peers. A pane whose
     // `pane_claude` answer is neither Present nor Absent is collected, not
     // skipped, so the row can say it was not checked.
+    // #12689: no bounded `ps` outlives the row; past its budget none spawns.
+    let deadline = std::time::Instant::now() + crate::core::doctor_bounded::ROW_BUDGET;
     let (remote, unchecked) = tokio::task::spawn_blocking(move || {
-        let mut unchecked = Vec::new();
-        // #10101: each record on its own socket, so two records sharing a
-        // name on different servers are each probed on their own server.
-        let mut running = Vec::new();
-        for (name, socket) in &sessions {
-            match claude_pid_on_own_server(tmux.as_ref(), name, socket.as_deref(), PROBE_BUDGET) {
-                Ok(Some(pid)) => running.push((name.clone(), pid)),
-                Ok(None) => {}
-                Err(entry) => unchecked.push(entry),
+        crate::core::bounded_proc::with_deadline(deadline, || {
+            let mut unchecked = Vec::new();
+            // #10101: each record on its own socket, so two records sharing a
+            // name on different servers are each probed on their own server.
+            let mut running = Vec::new();
+            for (name, socket) in &sessions {
+                match claude_pid_on_own_server(tmux.as_ref(), name, socket.as_deref(), PROBE_BUDGET)
+                {
+                    Ok(Some(pid)) => running.push((name.clone(), pid)),
+                    Ok(None) => {}
+                    Err(entry) => unchecked.push(entry),
+                }
             }
-        }
-        let remote = remote_name::remote_name_drifts_of(running, remote_name::read_registry);
-        (remote, unchecked)
+            let remote = remote_name::remote_name_drifts_of(running, remote_name::read_registry);
+            (remote, unchecked)
+        })
     })
     .await
     .unwrap_or_else(|e| {

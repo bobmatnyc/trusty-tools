@@ -18,6 +18,25 @@
 
 use std::path::PathBuf;
 
+use serde::Serialize;
+
+/// Who a [`TrustyCommand::ManagedSend`] speaks for (#12897).
+///
+/// Why: the daemon checks a relay for a `Task: <id>` reference and exempts the
+/// owner's own sends; the client says which it is, by origin, never by text.
+/// What: the `origin` field of the send request body. `tm session send` sends
+/// `Relay`; Telegram `/msend`, Slack, the TUI focused send and the proxy send
+/// `Owner`. No variant is a default, so every constructor chooses.
+/// Test: `managed_send_and_answer_round_trip`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SendAs {
+    /// Another session or an agent relaying a message.
+    Relay,
+    /// The owner, typing from a client.
+    Owner,
+}
+
 /// A UI-agnostic operator command.
 ///
 /// Why: a typed command is the shared contract between every UI and the
@@ -204,6 +223,8 @@ pub enum TrustyCommand {
         target: String,
         /// Text to inject into the session's tmux pane.
         text: String,
+        /// #12897: relay or owner.
+        origin: SendAs,
     },
     /// Answer a managed session's pending decision (`sessions.send` decision).
     ///

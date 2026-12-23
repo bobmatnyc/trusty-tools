@@ -1,7 +1,7 @@
 //! The `session` op: merge, caps, vague expectations, refs and the size limit.
 //!
 //! Why: the session record is what a PM reads first on resume, so its caps are
-//! enforced at write time (rows, field lengths, 2048 bytes) and a refused op writes
+//! enforced at write time (rows, field lengths, 8192 bytes) and a refused op writes
 //! nothing. The messages are those of `datg.py`, checked against it on the same inputs.
 //! What: one test per rule group, through the CLI flags and through `batch`.
 //! Test: `session_set_merges_and_validates`, `session_caps_and_vague_owed`,
@@ -83,7 +83,8 @@ fn session_set_merges_and_validates() {
     let empty = r.datg(&["session", "set", "--task", "  "], "");
     assert_eq!(
         empty.stderr,
-        "datg: task must be one line, <= 160 chars, non-empty\n"
+        // #12294: freeze `_lim` appends ` (got {len(v)})`, the stripped length.
+        "datg: task must be one line, <= 160 chars, non-empty (got 0)\n"
     );
 }
 
@@ -135,7 +136,8 @@ fn session_caps_and_vague_owed() {
     );
     assert_eq!(
         long.stderr,
-        "datg: agents.id must be one line, <= 40 chars, non-empty\n"
+        // #12294: freeze `_lim` appends ` (got {len(v)})`.
+        "datg: agents.id must be one line, <= 40 chars, non-empty (got 41)\n"
     );
 }
 
@@ -179,11 +181,14 @@ fn refs_merge_replace_and_remove() {
     );
 }
 
+/// #13005: the cap is the freeze's 8192 B (D9v, Architect 8e6e5a7cac). With the rows of
+/// `test_session_record_of_about_4kb_accepted_and_over_8kb_refused` added, the freeze
+/// `datg.py batch` refuses this op on `base_datg`: `session record would be 8367 B (> 8192 B limit)`.
 #[test]
 fn session_record_size_limit() {
     let r = rig();
     let batch = format!(
-        "[{{\"op\":\"session\",\"task\":\"{}\",\"next\":\"{}\",\"agents\":[{}],\"crons\":[{}]}}]",
+        "[{{\"op\":\"session\",\"task\":\"{}\",\"next\":\"{}\",\"agents\":[{}],\"crons\":[{}],\"waiting_on\":[{}],\"owed\":[{}],\"refs\":[{}]}}]",
         "t".repeat(160),
         "n".repeat(200),
         (0..6)
@@ -202,6 +207,21 @@ fn session_record_size_limit() {
                 "p".repeat(200)
             ))
             .collect::<Vec<_>>()
+            .join(","),
+        vec![format!("{{\"who\":\"ci\",\"what\":\"{}\"}}", "w".repeat(120)); 5].join(","),
+        vec![
+            format!(
+                "{{\"check\":\"{}\",\"expect\":\"{}\",\"ref\":\"{}\"}}",
+                "c".repeat(80),
+                "e".repeat(80),
+                "r".repeat(80)
+            );
+            8
+        ]
+        .join(","),
+        (0..11)
+            .map(|i| format!("{{\"key\":\"k{i}\",\"value\":\"{}\"}}", "v".repeat(200)))
+            .collect::<Vec<_>>()
             .join(",")
     );
     let before = read(&datg_dir(std::path::Path::new(&r.project)), "state.json");
@@ -209,7 +229,7 @@ fn session_record_size_limit() {
     assert_eq!(out.code, 2);
     assert!(
         out.stderr.starts_with("datg: session record would be ")
-            && out.stderr.ends_with(" B (> 2048 B limit)\n"),
+            && out.stderr.ends_with(" B (> 8192 B limit)\n"),
         "{}",
         out.stderr
     );

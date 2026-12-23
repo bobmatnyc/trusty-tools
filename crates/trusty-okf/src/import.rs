@@ -32,6 +32,8 @@ mod apply;
 mod connector;
 pub mod id;
 mod plan;
+// #12453: the doc-store exclude list compiles its globs the same way.
+pub(crate) use plan::glob_set;
 pub mod record;
 mod report;
 mod runlog;

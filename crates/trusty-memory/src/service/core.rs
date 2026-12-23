@@ -12,9 +12,10 @@
 
 use crate::attribution::CreatorInfo;
 use crate::engine::PalaceRegistry;
+use crate::engine::maintenance_log::{DeletionCaller, UnauditedRemoval};
 use crate::engine::palace::{Palace, PalaceId, RoomType};
 use crate::engine::palace_not_found::PalaceNotFound;
-use crate::engine::retrieval::RememberOptions;
+use crate::engine::retrieval::{ForgetOutcome, RememberOptions};
 use crate::engine::store::{PalaceStore, PalaceStoreError};
 use crate::{ActivitySource, AppState, DaemonEvent};
 use anyhow::{Context, Result, anyhow};
@@ -738,8 +739,11 @@ impl MemoryService {
     /// `memory_forget` remove the same drawer, and the backfill indexes it
     /// whichever way it was written, so a lexical copy left here is the same
     /// stale document. #8729: a real removal is logged through
-    /// `log_user_forget` before the lexical delete runs.
+    /// `log_user_forget` before the lexical delete runs. #13235: a removal
+    /// whose audit record was lost runs the log, the lexical delete and the
+    /// event too, then returns `ServiceError::UnauditedRemoval`.
     /// Test: `delete_drawer_404s_for_an_unknown_drawer_id`,
+    /// `palace_reclaim_apply_tests::reclaim_keeps_the_export_when_the_removal_audit_record_is_lost`,
     /// `a_user_forget_logs_palace_drawer_and_source_once_deleted`,
     /// `a_user_forget_is_logged_even_when_the_lexical_delete_fails`;
     /// `tests/bm25_forget_delete.rs` covers the deletion contract itself.
@@ -752,18 +756,38 @@ impl MemoryService {
         let handle = self.open_handle(id)?;
         let uuid = Uuid::parse_str(drawer_id)
             .map_err(|_| ServiceError::bad_request("drawer_id must be a UUID"))?;
-        let outcome = handle
-            .forget(uuid)
-            .await
-            .map_err(|e| ServiceError::internal(format!("forget: {e:#}")))?;
+        // #13235: the removal record names the requesting surface.
+        let caller = match source {
+            ActivitySource::Http => DeletionCaller::Http,
+            ActivitySource::Mcp => DeletionCaller::Mcp,
+            ActivitySource::Hook => DeletionCaller::Hook,
+        };
+        // #13235: removed with its record lost is `UnauditedRemoval`; the
+        // cleanup below still runs before it is returned.
+        let (outcome, audit_lost) = match handle.forget_by(uuid, caller).await {
+            Ok(outcome) => (outcome, None),
+            Err(e) if UnauditedRemoval::in_engine(&e).is_some() => (
+                ForgetOutcome::Deleted,
+                Some(ServiceError::UnauditedRemoval(format!("forget: {e:#}"))),
+            ),
+            Err(e) => return Err(ServiceError::internal(format!("forget: {e:#}"))),
+        };
         // #8729: log before the lexical delete can fail; the drawer is gone.
         if outcome.is_deleted() {
             crate::tools::memory_ops::log_user_forget(handle.id.as_str(), id, uuid, source);
         }
         // #5053: a drawer the user deleted must stop matching lexical queries.
-        crate::tools::bm25::bm25_delete_document(&self.state, handle.id.as_str(), uuid)
-            .await
-            .map_err(|e| ServiceError::internal(format!("{e:#}")))?;
+        let lexical =
+            crate::tools::bm25::bm25_delete_document(&self.state, handle.id.as_str(), uuid).await;
+        match (&audit_lost, lexical) {
+            (None, Err(e)) => return Err(ServiceError::internal(format!("{e:#}"))),
+            // #13235: the lost audit record is the error this call returns.
+            (Some(_), Err(e)) => tracing::warn!(
+                palace = %id, drawer = %uuid,
+                "#13235: lexical delete failed after a removal whose audit record was lost: {e:#}"
+            ),
+            (_, Ok(())) => {}
+        }
         if !outcome.is_deleted() {
             return Err(ServiceError::not_found(format!(
                 "drawer '{drawer_id}' not found in palace '{id}'"
@@ -777,6 +801,6 @@ impl MemoryService {
         });
         // Issue #228: skip the per-write `StatusChanged` emit — the
         // periodic ticker handles aggregate roll-ups.
-        Ok(())
+        audit_lost.map_or(Ok(()), Err)
     }
 }

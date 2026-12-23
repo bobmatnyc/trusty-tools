@@ -1,0 +1,1509 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a0c198320b5f20b01194ef8771a703a51ccd77e0",
+  "scripts_tree": "f59e06f1488ea296dfebb52bb934dae6f60a4e70",
+  "scripts": {
+   "auto_sleep.py": "8bf77f2173da0e2461031335449f6963dc57927a",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "9eb23d192a4f1244fc739edad8d406907883145d"
+  }
+ },
+ "cases": [
+  {
+   "name": "before-start",
+   "now": 1796680799.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "at-start",
+   "now": 1796680800.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T22:00:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T22:00:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "376bc7b981301f366eb2d639628f7b5c8ca23daf87e39063d6cf5cd0a142674b",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "after-start",
+   "now": 1796686200.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T23:30:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T23:30:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "4251dfb89d4808e837b6bbda4bdb1194bb192000c72b291a1585043bccf2e18b",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "already-sleeping",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "sleeping",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "marked",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "marked",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "d2e6bdcf9d30aa1122604e058379153c273d1a7516c0098521374c02edf3d6bc",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "already-sleeping-marked-today",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "sleeping",
+    "technical_level": "engineer",
+    "sleep_auto_on": "2026-12-07"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "auto-on-today",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer",
+    "sleep_auto_on": "2026-12-07"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "auto-on-yesterday",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer",
+    "sleep_auto_on": "2026-12-06"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-06\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T23:00:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-06\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T23:00:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "3996ae38943bd7143dcece3b4b5dfda6ee101daccc4c0d58b80aa36997f3b405",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "fires-over-away",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "away",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"away\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T23:00:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"away\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T23:00:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "3996ae38943bd7143dcece3b4b5dfda6ee101daccc4c0d58b80aa36997f3b405",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "no-user-state",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T23:00:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T23:00:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "3996ae38943bd7143dcece3b4b5dfda6ee101daccc4c0d58b80aa36997f3b405",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "bad-start-out-of-range",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "25:99",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"25:99\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"25:99\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"25:99\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"25:99\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-start-text",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "abc",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"abc\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"abc\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"abc\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"abc\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-start-no-colon",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "9",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"9\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"9\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"9\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"9\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-start-seconds",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-start-missing",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-start-number",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": 2200,
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": 2200,\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": 2200,\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":2200,\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":2200,\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "lenient-start-sign-space",
+   "now": 1796634300.0,
+   "settings": {
+    "sleep_start": " +9:5",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \" +9:5\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \" +9:5\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T09:05:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\" +9:5\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\" +9:5\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T09:05:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "b94614f93787c6b36365081e01c96f5ee243b6e0628095fb013977a83add02e8",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "lenient-start-unicode-digits",
+   "now": 1796680800.0,
+   "settings": {
+    "sleep_start": "٢٢:٠٠",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"٢٢:٠٠\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"٢٢:٠٠\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T22:00:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"٢٢:٠٠\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"٢٢:٠٠\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T22:00:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "a18566c435c37372a616cabb77d116e6f8d74a261ec75a12a07312e8efecd991",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "bad-tz-unknown",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "Mars/Olympus_Mons",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"Mars/Olympus_Mons\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"Mars/Olympus_Mons\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"Mars/Olympus_Mons\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"Mars/Olympus_Mons\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-tz-empty",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-tz-missing",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-tz-not-normalized",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "America/../UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/../UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/../UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"America/../UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"America/../UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-tz-absolute",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "/UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"/UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"/UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"/UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"/UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "bad-tz-number",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": 5,
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": 5,\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": 5,\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":5,\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":5,\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "missing-settings",
+   "now": 1796684400.0,
+   "settings": null,
+   "runs": {
+    "dir": {
+     "before": {},
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {},
+     "changes": []
+    },
+    "jsonl": {
+     "before": {},
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {},
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "settings-unreadable",
+   "now": 1796684400.0,
+   "settings": {
+    "raw": "{oops"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{oops"
+     },
+     "race": null,
+     "result": null,
+     "error": "StoreError",
+     "error_text": "unreadable document <R>/meta/settings.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+     "after": {
+      "meta/settings.json": "{oops"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{oops\n"
+     },
+     "race": null,
+     "result": null,
+     "error": "StoreError",
+     "error_text": "<R>/meta.jsonl:1: invalid JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+     "after": {
+      "meta.jsonl": "{oops\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "dst-spring-forward",
+   "now": 1772953200.0,
+   "settings": {
+    "sleep_start": "02:30",
+    "sleep_end": "07:00",
+    "tz": "America/New_York",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"02:30\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/New_York\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-03-08\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"02:30\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/New_York\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-03-08T07:00:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"02:30\",\"technical_level\":\"engineer\",\"tz\":\"America/New_York\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-03-08\",\"sleep_end\":\"07:00\",\"sleep_start\":\"02:30\",\"technical_level\":\"engineer\",\"tz\":\"America/New_York\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-03-08T07:00:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "7b04f54e497e001cac3eb29aeae1c08823f048bac022fe9d2d91aba161e32388",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "dst-spring-forward-before",
+   "now": 1772953140.0,
+   "settings": {
+    "sleep_start": "02:30",
+    "sleep_end": "07:00",
+    "tz": "America/New_York",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"02:30\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/New_York\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"02:30\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/New_York\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"02:30\",\"technical_level\":\"engineer\",\"tz\":\"America/New_York\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"02:30\",\"technical_level\":\"engineer\",\"tz\":\"America/New_York\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "dst-fall-back-repeated-hour",
+   "now": 1793515200.0,
+   "settings": {
+    "sleep_start": "01:30",
+    "sleep_end": "07:00",
+    "tz": "America/New_York",
+    "user_state": "active",
+    "technical_level": "engineer",
+    "sleep_auto_on": "2026-10-31"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-10-31\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"01:30\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/New_York\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-11-01\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"01:30\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/New_York\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-11-01T06:40:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-10-31\",\"sleep_end\":\"07:00\",\"sleep_start\":\"01:30\",\"technical_level\":\"engineer\",\"tz\":\"America/New_York\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-11-01\",\"sleep_end\":\"07:00\",\"sleep_start\":\"01:30\",\"technical_level\":\"engineer\",\"tz\":\"America/New_York\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-11-01T06:40:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "e4b542477ab52ea6a5cd2a621ec60fac6f517d843bdf32e3e8d4b21cc706b444",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "local-date-ahead-of-utc",
+   "now": 1796657400.0,
+   "settings": {
+    "sleep_start": "00:15",
+    "sleep_end": "07:00",
+    "tz": "Asia/Tokyo",
+    "user_state": "active",
+    "technical_level": "engineer",
+    "sleep_auto_on": "2026-12-07"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"00:15\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"Asia/Tokyo\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-08\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"00:15\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"Asia/Tokyo\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T15:30:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"00:15\",\"technical_level\":\"engineer\",\"tz\":\"Asia/Tokyo\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-08\",\"sleep_end\":\"07:00\",\"sleep_start\":\"00:15\",\"technical_level\":\"engineer\",\"tz\":\"Asia/Tokyo\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T15:30:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "d695c669194b0a83f43bffb859c1f5902434789062ec06732cf63d09b8650c3c",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "local-date-behind-utc-marked",
+   "now": 1796711400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "America/Los_Angeles",
+    "user_state": "active",
+    "technical_level": "engineer",
+    "sleep_auto_on": "2026-12-07"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/Los_Angeles\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"America/Los_Angeles\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"America/Los_Angeles\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"America/Los_Angeles\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "changes": []
+    }
+   }
+  },
+  {
+   "name": "sub-microsecond-rounds-to-start",
+   "now": 1796680799.9999995,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T22:00:00.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T22:00:00.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "376bc7b981301f366eb2d639628f7b5c8ca23daf87e39063d6cf5cd0a142674b",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "stamp-drops-fraction",
+   "now": 1796681130.75,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_auto_on\": \"2026-12-07\",\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"sleeping\",\n  \"user_state_at\": \"2026-12-07T22:05:30.000Z\",\n  \"user_state_by\": \"Architect (auto-sleep)\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": null,
+     "result": "fired",
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_auto_on\":\"2026-12-07\",\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"sleeping\",\"user_state_at\":\"2026-12-07T22:05:30.000Z\",\"user_state_by\":\"Architect (auto-sleep)\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": [
+      {
+       "actor": "poller",
+       "coll": "meta",
+       "id": "settings",
+       "keys": [
+        "sleep_auto_on",
+        "user_state",
+        "user_state_at",
+        "user_state_by"
+       ],
+       "op": "update",
+       "seq": 1,
+       "sha256": "1b8b3e7840ff46e21219cb0d24e9077ada10f9f7d53e4cac8221d868685b97b7",
+       "ts": "<TS>",
+       "version": 2
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "version-conflict",
+   "now": 1796684400.0,
+   "settings": {
+    "sleep_start": "22:00",
+    "sleep_end": "07:00",
+    "tz": "UTC",
+    "user_state": "active",
+    "technical_level": "engineer"
+   },
+   "runs": {
+    "dir": {
+     "before": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 1\n}\n"
+     },
+     "race": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 2\n}\n"
+     },
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta/settings.json": "{\n  \"sleep_end\": \"07:00\",\n  \"sleep_start\": \"22:00\",\n  \"technical_level\": \"engineer\",\n  \"tz\": \"UTC\",\n  \"user_state\": \"active\",\n  \"version\": 2\n}\n"
+     },
+     "changes": []
+    },
+    "jsonl": {
+     "before": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":1}\n"
+     },
+     "race": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "result": null,
+     "error": null,
+     "error_text": null,
+     "after": {
+      "meta.jsonl": "{\"data\":{\"sleep_end\":\"07:00\",\"sleep_start\":\"22:00\",\"technical_level\":\"engineer\",\"tz\":\"UTC\",\"user_state\":\"active\"},\"id\":\"settings\",\"sv\":1,\"version\":2}\n"
+     },
+     "changes": []
+    }
+   }
+  }
+ ]
+}

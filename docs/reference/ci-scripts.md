@@ -56,6 +56,16 @@ what it stops; the header says why it exists.
 | `check_token_drift.mjs` | `node scripts/check_token_drift.mjs` (no arguments) | `token-drift.yml` | Compares each Tailwind app's hand-transcribed `--color-*` RGB triples against the canonical Foundry `tokens.css`. `ci.yml` deliberately does NOT duplicate it (`ci.yml`, `ui-checks` job): `token-drift.yml` already runs it across all seven crates directly rather than through each `package.json`. |
 | `check_context_budget.sh` | `bash scripts/check_context_budget.sh [--update]` | `ci.yml` (`changes`) | Sums the bytes of `CLAUDE.md`, the framework instruction sections and the active output style against `scripts/context-budget-baseline.tsv`, and fails when the TOTAL grew more than 5% or any one file more than 10%. Every managed session pays for those three on its first assistant turn; #4513's audits measured 98k–107k tokens against a 50k target, and the creep between them was many small additions rather than one reviewable commit, so no single PR ever looked like the problem (#7424). A deliberate growth is recorded in the same PR with `--update`. It is a STEP of the existing `changes` job, not a job of its own: a new required context wedges every open PR that predates it (#5962). Reading and the trim levers: [startup-context-budget.md](startup-context-budget.md). |
 
+**Running the CI-only script checks locally (#12452, #12542).**
+`scripts/member-gate-lints.sh --rung <N>` runs every CI-only script check, each
+with its CI step's command, and fails on any failure. The list, the CI step
+each mirrors, and its scope:
+[ci-gates.md](ci-gates.md#running-cis-script-checks-locally-12542). A rollup
+member has no PR and gets no CI run, so its owner runs this before offering
+the head. Rungs: [test-ladder-baseline.md](test-ladder-baseline.md). Its
+self-test, `scripts/member-gate-lints_selftest.sh`, runs in `ci.yml`'s
+`changes` job.
+
 ## Self-tests
 
 Eleven of the thirteen have a companion test that proves the gate can still fail — a
@@ -67,6 +77,7 @@ gate that cannot fail makes its own green meaningless:
 | `check_rustdoc_links.sh` | `scripts/check_rustdoc_links_selftest.sh`, run as a step of `ci.yml`'s `changes` job since #8716 |
 | `rustdoc-links-scope.sh` | `scripts/rustdoc-links-scope-selftest.sh`, in the same `changes` step. It also asserts the `--require-published` wiring in `ci.yml` and `pre-publish.yml` |
 | `generate-homebrew-formula.sh` | `scripts/generate-homebrew-formula-selftest.sh` |
+| `publish-prerelease.sh` | `scripts/publish-prerelease-selftest.sh`, run as a step of `ci.yml`'s `changes` job (#13797). It runs the `release` job's steps from `release.yml` against a stub `gh`; `--workflow <path>` points it at another copy of that file |
 | `classify-ci-results.sh` | `scripts/check-ci-helpers-selftest.sh` |
 | `detect-embedder-cuda-relevant.sh` | `scripts/check-ci-helpers-selftest.sh` |
 | `ci-affected-test-plan.sh` | `scripts/ci-affected-test-plan-selftest.sh`, run by `ci.yml`'s `affected-plan` job after `select-test-crates_selftest.sh` and before the plan step. It uses a stub selector, so its cases do not depend on this repo's graph; three live cases use the real one |

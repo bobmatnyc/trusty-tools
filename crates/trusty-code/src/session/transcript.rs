@@ -141,6 +141,15 @@ pub struct TranscriptRecord {
     pub turns: Vec<TurnRecord>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
+    /// (#13775) Some call of a micro run reported no token counts, so the
+    /// counts in `usage` are only a part. Left out of the JSON when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tokens_unknown: bool,
+    /// (#13793) Failed calls of the session's micro runs that may have been
+    /// charged. They are not in `turns`, and one leaves every total unknown.
+    /// Left out of the JSON when 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub uncertain_calls: u32,
     pub mode: Option<HarnessMode>,
     pub compaction_events: u32,
     #[serde(default)]
@@ -148,6 +157,11 @@ pub struct TranscriptRecord {
     /// (#2425) Durable-memory degradation status for this session.
     #[serde(default)]
     pub memory_durability: MemoryDurabilityStatus,
+}
+
+/// For `skip_serializing_if`, which passes a reference.
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 #[cfg(test)]
@@ -165,6 +179,8 @@ mod tests {
             turns: vec![],
             usage: TokenUsage::default(),
             cost_usd: None,
+            tokens_unknown: false,
+            uncertain_calls: 0,
             mode: None,
             compaction_events: 7,
             goals: vec![],

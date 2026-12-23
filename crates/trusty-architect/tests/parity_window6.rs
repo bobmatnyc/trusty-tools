@@ -99,7 +99,9 @@ fn window6_shadow_restart_reseeds_the_token_state() -> TestResult {
 // --- Fix 2: kinds a dry-run poll never raises ---------------------------------
 
 /// Window 6, classes B and H: `meta_due` rows from `meta_due.py` and one
-/// `factory_send_maxed` from a live auto-send were poller-only.
+/// `factory_send_maxed` from a live auto-send were poller-only. #11826 (e):
+/// so is a live `account_change`. Red on 823a38d143: the `account_change`
+/// row was counted (poller-only 1) and no row carried a proof line.
 #[test]
 fn window6_excludes_kinds_a_dry_run_poll_never_raises() -> TestResult {
     let (dir, l) = root()?;
@@ -120,15 +122,23 @@ fn window6_excludes_kinds_a_dry_run_poll_never_raises() -> TestResult {
     }
     let maxed = key("tm-proj-11", "factory_send_maxed", "tm-proj-11@20782.0");
     rows += &alert_row("2026-11-25T00:47:44Z", &maxed);
+    // #11826 (e): fleet-poll.py:2908 raises account_change only outside a
+    // dry run, so a live one is never matched by the shadow.
+    let account = key("", "account_change", "01a4ae7a6fe4");
+    rows += &alert_row("2026-11-25T00:30:01Z", &account);
     fs::write(l.alerts(), rows)?;
     fs::write(dir.path().join("inbox/triage.jsonl"), "")?;
     let rep = parity::load(&l, t("2026-11-24T23:56:00Z")?)?;
     assert_eq!(rep.alerts.poller_only, 0, "{rep:?}");
     let text = parity::render(&rep);
     assert!(
-        text.contains("never raised by a dry-run poll, excluded: 6 (meta_due 5, meta_miss 0, factory_send_maxed 1:"),
+        text.contains("never raised by a dry-run poll, excluded: 7 (meta_due 5, meta_miss 0, factory_send_maxed 1, account_change 1:"),
         "{text}"
     );
+    // Each row left out keeps a proof line.
+    let row = "  never raised: account_change poller-only 01a4ae7a6fe4@2026-11-25T00:30:01Z -\n";
+    assert!(text.contains(row), "{text}");
+    assert_eq!(text.matches("  never raised: ").count(), 7, "{text}");
     Ok(())
 }
 

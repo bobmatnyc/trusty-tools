@@ -1,7 +1,10 @@
 # df-T7i P1b: prototype tests added to scripts/test_fleet_poll_{band,ctx,d22,idle,zone,rc}.py
 # and tests/test_fleet_poll.py since 988152c, for the drift P1b ports. Hand-written.
 test_tiny_swap_deltas_do_not_stop_band
-test_large_swap_delta_stops_band
+test_swap_burst_with_ample_free_memory_does_not_stop
+test_swap_burst_with_low_free_memory_stops
+test_swap_burst_with_unknown_free_memory_stops
+test_low_memory_alone_stops
 test_ctx_alert_at_the_new_bar
 test_completion_fires_once_per_completion
 test_completion_never_with_draft_agent_or_open_il

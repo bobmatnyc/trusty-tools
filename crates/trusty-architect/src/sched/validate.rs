@@ -7,7 +7,8 @@
 //! each (job id first), so `validate` prints the lot. Rules beyond the
 //! schema: `schedule.tz` other than UTC, an `overlap` other than `skip` and
 //! an `output_file` that is absolute or climbs out of the root are refused.
-//! Test: `validate_reports_each_broken_rule`, `shipped_shape_registry_loads`.
+//! Test: `validate_reports_each_broken_rule`, `shipped_shape_registry_loads`,
+//! `ids_headroom_artifact_is_a_known_type`.
 
 use super::config::{Job, Registry};
 use super::cron::Cron;
@@ -107,9 +108,10 @@ fn job_problems(job: &Job, out: &mut Vec<String>) {
     }
     kind_problems(job, &mut bad);
     if let Some(a) = job.check.as_ref().map(|c| &c.artifact) {
-        let known = ["glob", "jsonl_event", "json_field", "stamp"];
+        // #12294: `OUTPUT_TYPES` at the freeze `2b2096bf06` adds `ids_headroom`.
+        let known = ["glob", "jsonl_event", "json_field", "stamp", "ids_headroom"];
         if !known.contains(&a.kind.as_str()) {
-            bad("check.artifact.type is not glob, jsonl_event, json_field or stamp");
+            bad("check.artifact.type is not glob, jsonl_event, json_field, stamp or ids_headroom");
         }
         if a.max_age_h <= 0.0 || !a.max_age_h.is_finite() {
             bad("check.artifact.max_age_h must be above 0");

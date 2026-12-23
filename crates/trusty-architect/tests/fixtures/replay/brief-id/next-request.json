@@ -1,0 +1,22 @@
+{
+  "version": 3,
+  "argv": [
+    "next",
+    "--request"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/briefs/registry.jsonl": "{\"id\": \"MR000z\", \"path\": \"local/briefs/r1.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MR0005\", \"path\": \"local/briefs/r2.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n{\"id\": \"MB000g\", \"path\": \"local/briefs/b.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n"
+  },
+  "reads": [
+    "local/briefs/registry.jsonl"
+  ],
+  "stdout": "MR0010\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

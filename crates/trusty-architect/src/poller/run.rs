@@ -12,7 +12,8 @@
 //! sensor, the append, a phase hook) commits nothing, so the same alerts
 //! come out again next cycle; dedup keys repeat identically. The one
 //! exception is the usage state: a `/usage` probe that started stays
-//! recorded in memory, so a failing cycle never repeats it (#9801). A `list-panes`
+//! recorded in memory, so a failing cycle never repeats it (#9801); a live
+//! single run also saves that record before the probe starts (#12301). A `list-panes`
 //! failure logs `panes=? ERROR ...; cycle skipped`. [`Runner::run_loop`]
 //! checks the interval before any tmux call, takes `poll.lock`, loads the
 //! state ([`PollSession::load`]) and sleeps the interval exactly once after
@@ -25,8 +26,11 @@
 //! A dry run also prints the shadow keys marker, a `would alert key:` JSON line
 //! after each `would alert:` and a `would wake key:` line per woken alert,
 //! so the shadow record never rebuilds keys from display text (MB1595).
+//! #12301: when `rc-restore.sh` typed into the Architect's box, the wake and
+//! the self-refresh wait a cycle ([`ARCH_RAN_WAKE`]).
 //! Test: `tests/cycle_loop.rs`, `tests/state_session.rs`, `tests/verbs_poll.rs`,
-//! `dry_run_prints_structured_alert_and_wake_keys`.
+//! `dry_run_prints_structured_alert_and_wake_keys`,
+//! `live_cycle_runs_architect_rc_and_raises_rc_restored`.
 
 use std::fs;
 use std::io;
@@ -37,8 +41,10 @@ use super::cycle::{Sensors, Stopped, collect};
 use super::digest::WakeItem;
 use super::dry_keys::{alert_key_line, wake_key_lines};
 use super::host::HostProbe;
+use super::laps::write_or_warn;
 use super::lock::PollLock;
 use super::messages::MessageSink;
+use super::probe_record::RecordedProbe;
 use super::pyfmt::py_int;
 use super::self_refresh::self_refresh_step;
 use super::session::PollSession;
@@ -50,13 +56,17 @@ use super::steps::notify_macos::{Notifier, notifies, notify_watchdog_alerts};
 use super::steps::scripts::ScriptSteps;
 use super::steps::usage::ProbeLauncher;
 use super::triage::Triage;
-use super::wake::{WakeContext, Waker};
+use super::wake::{WakeContext, Waker, dispatch_wake_with};
 use super::watchdog::Relauncher;
 use crate::classify::Alert;
 use crate::classify::alerts::iso;
 use crate::clock::Clock;
 use crate::error::{ConfigError, RunError};
 use crate::tmux::Tmux;
+
+/// The wake phrase of a cycle in which `rc-restore.sh` typed into the
+/// Architect's box (#12301).
+pub const ARCH_RAN_WAKE: &str = "deferred: architect rc-restore typed this cycle";
 
 /// A point in [`Runner::run_once_with`] where a test can stop the run, as a
 /// kill would.
@@ -214,11 +224,22 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
         log: &mut Vec<String>,
         hook: &mut dyn FnMut(Phase) -> io::Result<()>,
     ) -> Result<CycleSummary, RunError> {
+        // #12301: a live single run saves the probe's record before it starts.
+        let state_file = (!session.save_blocked()).then(|| self.config.state());
+        let recorded = session.record_probes.then_some(RecordedProbe {
+            inner: self.usage_probe,
+            base: &session.state,
+            file: state_file,
+        });
+        let usage_probe: &dyn ProbeLauncher = match &recorded {
+            Some(probe) => probe,
+            None => self.usage_probe,
+        };
         let sensors = Sensors {
             tmux: self.tmux,
             probe: self.probe,
             config: self.config,
-            usage_probe: self.usage_probe,
+            usage_probe,
             dry_run: self.hands_off(),
             relauncher: self.relauncher,
             steps: self.steps,
@@ -242,6 +263,7 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             }
         };
         log.extend(found.log);
+        let mut laps = found.laps;
         let phase = |p: Phase| {
             move |source| RunError::Io {
                 what: format!("phase {p:?}"),
@@ -282,6 +304,7 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
         let (woken, logged) = self
             .triage
             .triage(&found.new, now, &mut next, self.hands_off());
+        laps.lap("triage");
         if self.dry_run {
             // See MB1595: the shadow's parity leaves these wakes out.
             let haiku = self.triage.haiku_woken();
@@ -305,17 +328,34 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             suppress: Some(&self.config.wake_suppress),
             wake_alert: Some(&self.config.wake_alert),
         };
-        let wake = waker.dispatch_as(
-            &self.config.supervisor,
-            &mut next,
-            &found.panes,
-            woken.len() as u64,
-            Some(logged),
-            &ctx,
-        );
+        let wake = if found.arch_ran {
+            // #12301: rc-restore.sh typed into the box this cycle; the wake is
+            // owed and waits for the next one (fleet-poll.py's arch_ran).
+            let n = woken.len() as u64;
+            let hands_off = self.hands_off();
+            dispatch_wake_with(
+                &mut next,
+                n,
+                Some(logged),
+                hands_off,
+                self.clock,
+                &ctx,
+                |_, _, _| Ok(ARCH_RAN_WAKE.to_owned()),
+            )
+        } else {
+            waker.dispatch_as(
+                &self.config.supervisor,
+                &mut next,
+                &found.panes,
+                woken.len() as u64,
+                Some(logged),
+                &ctx,
+            )
+        };
         // df-T7i P1b (D22): never type into the box twice in a cycle.
         let mut watch_phrase = found.watch_phrase;
-        if let Some(steps) = self.steps.filter(|_| !wake.starts_with("sent")) {
+        let typed = wake.starts_with("sent") || found.arch_ran;
+        if let Some(steps) = self.steps.filter(|_| !typed) {
             let phrase = self_refresh_step(
                 &mut next.other,
                 self.config,
@@ -328,12 +368,15 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             );
             watch_phrase = format!("{watch_phrase} {phrase}").trim_end().to_owned();
         }
+        laps.lap("wake");
         let line = format!(
-            "panes={} new={} woken={} logged={logged} suppressed={} wake={wake} {}",
+            // #12294 C4a: `wake_level=` before `wake=`, as the freeze's cycle line.
+            "panes={} new={} woken={} logged={logged} suppressed={} wake_level={} wake={wake} {}",
             found.watched,
             found.new.len(),
             woken.len(),
             found.suppressed,
+            super::wake::wake_level(&wake),
             watch_phrase
         );
         log.push(line.trim_end().to_owned());
@@ -352,6 +395,8 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             save_state(&path, &session.state)?;
             hook(Phase::StateSaved).map_err(phase(Phase::StateSaved))?;
         }
+        // #13397: diagnostics only; a failed write never fails the cycle.
+        write_or_warn(self.config, &laps, &mut session.phase_log_warned, log);
         Ok(CycleSummary {
             new: found.new,
             suppressed: found.suppressed,
@@ -427,6 +472,14 @@ impl<T: Tmux + ?Sized, C: Clock + ?Sized> Runner<'_, T, C> {
             return Err(RunError::BadConfig(list.join("; ")));
         }
         let (_lock, mut session) = self.start(every)?;
+        // #12301: each `--once` is a new process, so the scripts' clocks are a
+        // file, used only while `_lock` is held; a dry or shadow run has none.
+        if let Some(steps) = self.steps.filter(|_| !self.hands_off()) {
+            let now = self.clock.now_unix();
+            let line = steps.share_clocks(self.config.script_clocks(), now);
+            self.write_log(line.as_slice());
+        }
+        session.record_probes = !self.hands_off(); // #12301
         let summary = self.run_once(&mut session)?;
         if let Some(why) = &summary.skipped {
             return Err(RunError::Incomplete(format!(

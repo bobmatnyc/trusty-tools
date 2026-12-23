@@ -24,7 +24,7 @@ use crate::entropy::token_urlsafe;
 use crate::grants::{Grant, gone, with};
 use crate::leases::clear;
 use crate::pages::{self, Stop};
-use crate::pages_ops::{Session, run};
+use crate::pages_ops::{Ran, Session, run};
 use crate::pages_url::floor_host;
 use crate::pairing::{self, Fault};
 use crate::pyjson::Json;
@@ -111,6 +111,8 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
         let mut inner = core.lock();
         inner.sessions.retain(|s| s.id != session.id);
         core.close_session(&mut inner, &session.grant, session.id);
+        // #12716: the tabs it opened stay open; later sessions see them as orphaned.
+        crate::pages_orphans::record(&mut inner, &session.opened);
         let held: Vec<_> = inner
             .claims
             .iter()
@@ -253,7 +255,13 @@ pub(crate) async fn dispatch(
         Ok(op) => run(core, session, &grant, op, request).await,
         Err(r) => Err(r.into()),
     };
-    let after = current(core, &grant.ident)?;
+    // #13580 C2: a capture file is kept only beside a recorded success.
+    let discard = |ran: &Result<Ran, Stop>| {
+        if let Ok((reply, _, _)) = ran {
+            crate::pages_netcap::discard(name, reply);
+        }
+    };
+    let after = current(core, &grant.ident).inspect_err(|_| discard(&ran))?;
     let (reply, tab, origin) = match ran {
         Ok(ran) => ran,
         Err(Stop::Close) => return Err(Stop::Close),
@@ -272,8 +280,10 @@ pub(crate) async fn dispatch(
                 ("tab", seen),
                 // #11808: the child a refused frame action had resolved.
                 ("frames", crate::pages_frames::refusal_hosts(&exc.details)),
-                // #12246: the refused secret field's site; never the text.
-                ("site", not_typable_site(&exc)),
+                // #12438: the debugger holder a refused click named, so an incident reads from the log.
+                ("holder", debugger_holder(&exc)),
+                // #12438: the click step it reached, so a stall reads from the log.
+                ("stage", click_stage(&exc)),
             ];
             core.audit.best_effort("operation", &line(&after, extra));
             if !after.active && exc.code != "OutcomeUnknown" {
@@ -283,6 +293,7 @@ pub(crate) async fn dispatch(
         }
     };
     if !after.active {
+        crate::pages_netcap::discard(name, &reply);
         let extra = vec![
             ("op", Some(name.into())),
             ("outcome", Some("grant_ended".into())),
@@ -303,9 +314,16 @@ pub(crate) async fn dispatch(
         ("origin", origin.map(Json::from)),
         // #11301: the child origins a cross-origin frame read returned.
         ("frames", crate::pages_frames::child_hosts(&reply)),
+        // #12446: which click ran, and on a script click the refused attach's holder.
+        ("path", click_path(&reply)),
+        (
+            "holder",
+            click_path(&reply).and(reply.get("holder").cloned()),
+        ),
     ];
     if core.audit.write("operation", &line(&after, extra)).is_err() {
         // The op ran but is unrecorded: end the grant and release no result.
+        crate::pages_netcap::discard(name, &reply);
         core.retire(&mut core.lock(), &grant.ident, "audit");
         let ended = current(core, &grant.ident).unwrap_or(after);
         return unknown(session, name, request).ok_or_else(|| gone(&ended).into());
@@ -356,14 +374,59 @@ fn unknown(session: &mut Session, name: &str, request: &Json) -> Option<Json> {
     Some(reply)
 }
 
-/// #12246: the origin a `NotTypable` refusal names, for the audit line's `site`.
-fn not_typable_site(exc: &Refusal) -> Option<Json> {
-    if exc.code != "NotTypable" {
+/// #12446: the `path` a click reply names (`trusted` or `script`), for the
+/// audit line; `pages::clicked` already checked it and its `holder`.
+///
+/// Test: `a_script_click_is_audited_with_its_path_and_holder` in `tests/parity_pages.rs`.
+fn click_path(reply: &Json) -> Option<Json> {
+    reply
+        .get("path")
+        .and_then(Json::as_str)
+        .filter(|p| ["trusted", "script"].contains(p))
+        .map(Json::from)
+}
+
+/// #12438: the `holder` a `DebuggerBusy` refusal names, for the audit line;
+/// only the worker's three tokens, never free text.
+///
+/// Test: `a_debugger_busy_click_names_the_holder_and_keeps_the_lease` in `tests/parity_pages.rs`.
+fn debugger_holder(exc: &Refusal) -> Option<Json> {
+    if exc.code != "DebuggerBusy" {
         return None;
     }
     exc.details
         .iter()
-        .find(|(k, _)| k == "origin")
+        .find(|(k, _)| k == "holder")
         .and_then(|(_, v)| v.as_str())
+        .filter(|h| ["trusty-browser", "extension-frame", "unknown"].contains(h))
+        .map(Json::from)
+}
+
+/// #12438: the click steps the extension names (`stage`), in order; `dispatch`
+/// and later mean input was sent.
+const STAGES: &[&str] = &[
+    "attach",
+    "page_enable",
+    "target",
+    "frame_locate",
+    "frame_watch",
+    "input_check",
+    "dispatch",
+    "settle",
+    "witness",
+    // #12446: the script-click fallback, sent after a refused attach.
+    "script",
+];
+
+/// #12438: the `stage` a refused or unknown click named, for the audit line;
+/// only a [`STAGES`] token.
+///
+/// Test: `a_stalled_click_is_audited_with_its_stage` in `tests/parity_pages.rs`.
+fn click_stage(exc: &Refusal) -> Option<Json> {
+    exc.details
+        .iter()
+        .find(|(k, _)| k == "stage")
+        .and_then(|(_, v)| v.as_str())
+        .filter(|s| STAGES.contains(s))
         .map(Json::from)
 }

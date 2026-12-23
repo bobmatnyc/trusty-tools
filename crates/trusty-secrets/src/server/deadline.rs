@@ -8,6 +8,7 @@
 //! always shorter than the client's wait for the same method.
 //! What: [`request_deadline`] — [`WRITE_DEADLINE`] for `set`, `delete`,
 //! `copy`, `grant` and `resolve`, which reach vendor CLIs, and
+//! [`MIGRATE_DEADLINE`] for `migrate` (#12479), and
 //! [`READ_DEADLINE`] for every other method. [`client_wait`] is that deadline plus [`CLIENT_MARGIN`], which
 //! covers the connect, the index publish and the audit record that follow
 //! the last CLI call. The router sets the deadline on the thread a body runs
@@ -31,6 +32,11 @@ pub(crate) const READ_DEADLINE: Duration = Duration::from_secs(15);
 /// The deadline for `secrets.gate` (#11464): the router answers by this
 /// plus [`BODY_GRACE`], inside the gate's 10 s.
 pub(crate) const REMOTE_DEADLINE: Duration = Duration::from_secs(7);
+
+/// The deadline for `secrets.migrate` (#12479): a person may answer a
+/// Keychain prompt for the blob, the backup and each re-pin delete, and
+/// the step must not be cut off between them.
+pub(crate) const MIGRATE_DEADLINE: Duration = Duration::from_secs(300);
 
 /// How much longer a client waits than the server's deadline.
 pub(crate) const CLIENT_MARGIN: Duration = Duration::from_secs(15);
@@ -62,6 +68,8 @@ pub(crate) fn request_deadline(name: &str) -> Duration {
         | method::SET_AGENTS_MAY_USE => WRITE_DEADLINE,
         // #11464: inside the gate's 10 s, plus `BODY_GRACE`.
         method::GATE => REMOTE_DEADLINE,
+        // #12479: an open Keychain prompt outlasted `READ_DEADLINE`.
+        method::MIGRATE => MIGRATE_DEADLINE,
         _ => READ_DEADLINE,
     }
 }

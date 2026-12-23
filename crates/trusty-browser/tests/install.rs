@@ -26,8 +26,41 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #11359: pages_read.js lists clickables and reports hidden and covered state;
 /// #12244: pages.js and emulation.js name the debugger holder on a refused attach;
 /// #12255: pages_frames.js settles the child before a click, and each OutcomeUnknown names its site;
-/// #12246: page_type_at checks that the focus holds the click point, last before the text).
-const EMBEDDED_SIGNATURE: &str = "3190f510d569e3f544c4ede35626cf50ce418ee424f5876daa63c2b4f9544ca3";
+/// #12246: page_type_at checks that the focus holds the click point, last before the text;
+/// #12436: setup.js names the cause and remedy of a host_parent_not_chrome refusal;
+/// #12437: the popup, codes.js, worker.js and pages.js lose the per-site typing grant;
+/// #12438: emulation.js bounds the debugger attach and frees the tab's turn when it hangs, and
+/// pages.js names the click stage on a refusal or OutcomeUnknown;
+/// #12440: pages.js forces one frame on a hidden tab before page_read reads it;
+/// #12446: pages.js falls back to a script click after a refused attach, and emulation.js marks a hung one;
+/// #12437: codes.js and worker.js revoke per-site host permissions and clear `pending` at every start;
+/// #12619: the manifest declares loopback http, and setup.js and codes.js request and drop it with https;
+/// pages.js navigates to http://localhost as to http://127.0.0.1;
+/// #12436: setup.js tells the owner to relaunch Chrome on a host_chrome_update_pending refusal;
+/// #12639: the manifest version is 0.2.1, and pages.js and pages_frames.js name the reload-and-Connect
+/// remedy on PermissionNeeded;
+/// #12776: pages_read.js page_find returns a shown container, such as an open dialog, by role or name,
+/// focusable or clickable ones included);
+/// #12838: the popup (setup.html, setup.css, setup.js) drops the mascot and Forget link, and its header badge
+/// is the one connection indicator;
+/// #12982: the popup shows the loaded version_name and whether it is the build the service expects, which
+/// worker.js returns in `status` and clears whenever a link ends, a refusal's stamp kept until the next hello;
+/// #12983: the manifest (0.2.2) adds tabGroups, and indicator.js groups the tabs page_open_tab opens, shows
+/// indicator_content.js's border and working banner in each tab pages.js acts on, hidden for
+/// page_screenshot (best effort; a failed conceal never refuses the capture), and pages.js has it draw a
+/// pointer at each click and type point; tab grouping is bounded and retried once;
+/// #13300: the manifest adds sidePanel, the popup opens the Architect side panel (architect_panel.*), and
+/// worker.js carries its requests and replies over the native port through panel_link.js;
+/// #13486: timing.js holds the page_timing observer, which pages.js wires in and worker.js cancels when the
+/// link drops;
+/// #13580: netcapture.js holds the page_capture_network capture, which pages.js wires in and worker.js
+/// cancels when the link drops, and (review round) its redaction mirrors the broker's; (fix3) an unnamed
+/// read-op exception names `worker_exception` and a capture always ends its debugger turn;
+/// #14034: an idle capture skips filtered and over-cap requests, and a `worker_exception` names its class;
+/// #13420: the Architect panel shows a sent message's wait, scrolls to a new reply, keeps its selected thread
+/// and labels an unread one, which panel_link.js stores;
+/// #14053: pages_text.js holds page_replace_text, which pages.js wires in.
+const EMBEDDED_SIGNATURE: &str = "68b6420240c635dfac47896f4c53dbbc1a801540f3bcb5b8d3dc5dcad16ec45e";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
@@ -129,6 +162,77 @@ fn extension_id_derives_from_the_manifest_key() {
         trusty_browser::peer_darwin::ORIGIN,
         format!("chrome-extension://{EXTENSION_ID}/")
     );
+}
+
+/// The manifest's `version` and one `<key>\t<value>` line per permission, sorted.
+fn permission_lines(manifest: &trusty_browser::pyjson::Json) -> (String, Vec<String>) {
+    use trusty_browser::pyjson::Json;
+    let version = manifest.get("version").and_then(Json::as_str);
+    let mut lines = Vec::new();
+    for key in [
+        "permissions",
+        "host_permissions",
+        "optional_host_permissions",
+    ] {
+        if let Some(Json::Array(values)) = manifest.get(key) {
+            let values = values
+                .iter()
+                .map(|v| v.as_str().expect("permission string"));
+            lines.extend(values.map(|v| format!("{key}\t{v}")));
+        }
+    }
+    lines.sort();
+    (version.expect("version").to_owned(), lines)
+}
+
+/// `Err` names what to do when the manifest's permissions or version left `baseline`.
+fn manifest_drift(manifest: &trusty_browser::pyjson::Json, baseline: &str) -> Result<(), String> {
+    let (version, lines) = permission_lines(manifest);
+    let mut recorded: Vec<&str> = baseline
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    let at = recorded.iter().position(|l| l.starts_with("version\t"));
+    let was = at.map(|i| recorded.remove(i)["version\t".len()..].to_owned());
+    recorded.sort_unstable();
+    let same = recorded == lines.iter().map(String::as_str).collect::<Vec<_>>();
+    match (same, was.as_deref() == Some(version.as_str())) {
+        (true, true) => Ok(()),
+        (false, true) => Err(format!(
+            "the manifest's permissions changed but its version {version} did not; \
+             bump `version` in extension/manifest.json so installed copies get them"
+        )),
+        _ => Err(format!(
+            "record version {version} and its permissions in the manifest baseline"
+        )),
+    }
+}
+
+// #12639: #12621 added the loopback hosts at 0.2.0, so no installed 0.2.0 was offered them.
+#[test]
+fn extension_permissions_change_only_with_a_version_bump() {
+    use trusty_browser::pyjson::Json;
+    let baseline =
+        String::from_utf8(common::read("extension_manifest_baseline.tsv")).expect("utf8");
+    let manifest = Json::parse(&assets::embedded()[Path::new("manifest.json")]).expect("manifest");
+    assert_eq!(manifest_drift(&manifest, &baseline), Ok(()));
+
+    let parse = |s: &str| Json::parse(s.as_bytes()).expect("json");
+    let before = "version\t0.2.0\noptional_host_permissions\thttps://*/*\npermissions\tstorage\n";
+    let bumped = parse(
+        r#"{"version":"0.2.1","permissions":["storage"],"optional_host_permissions":["https://*/*","http://localhost/*"]}"#,
+    );
+    let hosts_only = r#"{"version":"0.2.0","permissions":["storage"],"optional_host_permissions":["https://*/*","http://localhost/*"]}"#;
+    let required = r#"{"version":"0.2.0","permissions":["storage","tabs"],"optional_host_permissions":["https://*/*"]}"#;
+    let granted = r#"{"version":"0.2.0","permissions":["storage"],"host_permissions":["https://a.test/*"],"optional_host_permissions":["https://*/*"]}"#;
+    for unbumped in [hosts_only, required, granted] {
+        let err = manifest_drift(&parse(unbumped), before).expect_err(unbumped);
+        assert!(err.contains("bump `version`"), "{err}");
+    }
+    let stale = manifest_drift(&bumped, before).expect_err("baseline not recorded");
+    assert!(stale.contains("record version 0.2.1"), "{stale}");
+    let unchanged = r#"{"version":"0.2.0","permissions":["storage"],"optional_host_permissions":["https://*/*"]}"#;
+    assert_eq!(manifest_drift(&parse(unchanged), before), Ok(()));
 }
 
 #[test]

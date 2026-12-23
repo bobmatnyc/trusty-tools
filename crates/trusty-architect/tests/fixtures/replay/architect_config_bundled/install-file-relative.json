@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "argv": [
+    "{ROOT}/r"
+  ],
+  "stdin": "",
+  "env": {
+    "CLAUDE_CONFIG_DIR": "/c"
+  },
+  "files": {
+    ".trusty-tools/install.toml": "projects_root = 'rel/work'\n",
+    "r/local/architect.json": "{\"schema_version\": 1, \"owner_name\": \"Sample Owner\"}\n"
+  },
+  "reads": [
+    ".trusty-tools/install.toml",
+    "r/local/architect.json"
+  ],
+  "stdout": "default_path: {ROOT}/r/local/architect.json\ndefault_claude_config_dir: /c\n",
+  "stderr": "ConfigError: {ROOT}/.trusty-tools/install.toml: projects_root: must be a non-empty absolute path\n",
+  "exit": 1,
+  "writes": {}
+}

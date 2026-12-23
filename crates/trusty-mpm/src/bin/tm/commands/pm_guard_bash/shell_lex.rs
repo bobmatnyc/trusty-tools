@@ -150,6 +150,7 @@ pub(super) fn wrapped_command(segment: &str) -> WrappedCommand {
 /// Test: `grouped_steps_scopes_a_child_shell_but_not_eval`,
 /// `a_cd_inside_eval_persists_9127`.
 pub(super) fn wrapped_command_scoped(segment: &str) -> (WrappedCommand, Scope) {
+    crate::commands::pm_guard_work_budget::spend(segment.len());
     let Some(argv) = shlex::split(segment) else {
         return (WrappedCommand::None, Scope::Child);
     };
@@ -215,7 +216,7 @@ fn carrier(program: &str) -> &str {
 /// The command string word `program` runs from its arguments `rest`, if it
 /// is a carrier: a shell's `-c`, `env`/`genv` `-S`, `flock -c`, `xargs`' argv
 /// or `eval`'s operands.
-fn carried_string(program: &str, rest: &[String]) -> Option<String> {
+pub(crate) fn carried_string(program: &str, rest: &[String]) -> Option<String> {
     let base = carrier(program);
     match base {
         _ if DASH_C_SHELLS.contains(&base) => dash_c_argument(rest),
@@ -271,7 +272,7 @@ const SHELL_LONG_OPTS_WITH_ARG: &[&str] = &["--rcfile", "--init-file"];
 /// no operand follows.
 /// Test: `wrappers_do_not_hide_the_inner_command_from_the_git_verb_rules`,
 /// `refuses_a_dump_through_every_dash_c_spelling`.
-fn dash_c_argument(rest: &[String]) -> Option<String> {
+pub(crate) fn dash_c_argument(rest: &[String]) -> Option<String> {
     let mut saw_c = false;
     let mut i = 0;
     while let Some(tok) = rest.get(i) {
@@ -425,6 +426,11 @@ pub(super) fn xargs_utility_index(rest: &[String]) -> usize {
     i.min(rest.len())
 }
 
+// #13057: a quote map with a fresh context per `$( … )` and backtick.
+#[path = "quote_nest.rs"]
+mod quote_nest;
+pub(super) use quote_nest::Nest;
+
 /// Quote context of a single byte of a shell command.
 ///
 /// Why: the guard's operator/redirection/substitution scanners must treat a
@@ -474,9 +480,19 @@ impl QuoteScan {
     /// Test: `quote_scan_marks_single_and_double`, `quote_scan_backslash_escape`,
     /// `quote_scan_reports_unbalanced`.
     pub(super) fn new(command: &str) -> Self {
+        Self::starting_in(command, Quote::None)
+    }
+
+    /// [`QuoteScan::new`] for text that starts inside quote state `start`.
+    ///
+    /// Why (#12429): a here-document scan that reads one line at a time must
+    /// carry a multi-line `"…"` from the line that opens it to the lines after.
+    /// Test: `heredoc_bodies_carry_a_multi_line_quote_12429`.
+    pub(super) fn starting_in(command: &str, start: Quote) -> Self {
+        crate::commands::pm_guard_work_budget::spend(command.len());
         let bytes = command.as_bytes();
         let mut states = Vec::with_capacity(bytes.len());
-        let mut cur = Quote::None;
+        let mut cur = start;
         let mut i = 0;
         while i < bytes.len() {
             let c = bytes[i];

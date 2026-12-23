@@ -22,8 +22,9 @@
 //! `operator_lines_read_as_data_only_for_a_literal_reader_9180`,
 //! `shadowing_a_data_reader_is_refused_9180`.
 
-use super::heredoc::{HEREDOC_DELIMITER_REASON, HeredocBodies};
-use super::shell_lex::DASH_C_SHELLS;
+use super::heredoc::{DataBody, HEREDOC_DELIMITER_REASON, HeredocBodies};
+use super::shell_lex::{DASH_C_SHELLS, QuoteScan};
+use super::substitutions::blank_shell_comments;
 
 /// The bytes that end a word on an operator line, besides blanks.
 const BREAKS: &[u8] = b";&|()<>`";
@@ -87,8 +88,12 @@ struct Word {
 /// `env - bash` and `foo && bash <<EOF` on the conservative side; a false
 /// positive only restores the pre-#6946 splitting.
 /// Test: `heredoc_frames_are_empty_for_a_shell_operator_line`,
-/// `operator_lines_name_a_glued_or_grouped_shell_9180`.
+/// `operator_lines_name_a_glued_or_grouped_shell_9180`,
+/// `sudo_shell_options_run_a_shell_12410`.
 /// #9344: a git word that injects config (`git -c alias.x='!sh' x`) runs one too.
+/// #12410: so does `sudo -s`/`-i` ([`sudo_runs_a_shell`]).
+/// Known limit: a shell function wrapper (`run(){ bash; }`) or `xargs … env`
+/// feeding a shell is not recognised, by owner ruling (accidents only). See #12410.
 pub(super) fn line_runs_a_shell(line: &str) -> bool {
     let words = operator_words(line);
     words.iter().enumerate().any(|(at, word)| {
@@ -96,7 +101,81 @@ pub(super) fn line_runs_a_shell(line: &str) -> bool {
             || (word.program && (is_parameter(&word.text) || OTHER_SHELLS.contains(&&*word.text)))
             // #9344: a `!`-alias or a config-made program runs through `sh`.
             || (word.program && git_injects_config(&words, at))
+            // #12410: `sudo -s`/`-i` runs the body in the target user's shell.
+            || (word.text == "sudo" && sudo_runs_a_shell(&words, at))
     })
+}
+
+/// sudo short options whose value is the rest of the cluster or the next word.
+const SUDO_VALUE_SHORTS: &[char] = &['a', 'C', 'c', 'D', 'g', 'p', 'R', 'r', 'T', 't', 'U', 'u'];
+
+/// sudo long options whose value is the next word unless given with `=`.
+const SUDO_VALUE_LONGS: &[&str] = &[
+    "close-from",
+    "chdir",
+    "group",
+    "prompt",
+    "chroot",
+    "role",
+    "command-timeout",
+    "type",
+    "other-user",
+    "user",
+    "login-class",
+];
+
+/// Whether sudo word `words[at]` runs a shell on its stdin (#12410).
+///
+/// Why: `sudo -s <<'E'` and `sudo -i <<'E'` run the body as shell source, but
+/// no word on the line names a shell, so the body was read as data and a
+/// force-push in it passed the D4 floor.
+/// What: walks sudo's options up to its command word: a short cluster holding
+/// `s` or `i` (`-s`, `-si`, `-Es`), or a long option that is a prefix of
+/// `--shell` or `--login`, is `true`. A short value option (`-u root`,
+/// `-uroot`) and a long one without `=` consume their value; `-h` takes one
+/// only glued. `--` or the first non-option word ends the walk. A shell
+/// named as the command is [`is_shell`]'s to find.
+/// Test: `sudo_shell_options_run_a_shell_12410`,
+/// `sudo_data_and_command_lines_do_not_run_a_shell_12410`.
+fn sudo_runs_a_shell(words: &[Word], at: usize) -> bool {
+    let mut args = arguments(words, at);
+    while let Some(word) = args.next() {
+        let raw = word.raw.as_str();
+        if let Some(long) = raw.strip_prefix("--") {
+            let (name, value) = long
+                .split_once('=')
+                .map_or((long, None), |(n, v)| (n, Some(v)));
+            if name.is_empty() {
+                return false;
+            }
+            if ["shell", "login"].iter().any(|full| full.starts_with(name)) && name.len() > 1 {
+                return true;
+            }
+            if value.is_none() && SUDO_VALUE_LONGS.iter().any(|full| full.starts_with(name)) {
+                args.next();
+            }
+            continue;
+        }
+        let Some(cluster) = raw.strip_prefix('-').filter(|c| !c.is_empty()) else {
+            return false;
+        };
+        for (i, flag) in cluster.char_indices() {
+            if matches!(flag, 's' | 'i') {
+                return true;
+            }
+            let glued = i + flag.len_utf8() < cluster.len();
+            if flag == 'h' && glued {
+                break;
+            }
+            if SUDO_VALUE_SHORTS.contains(&flag) {
+                if !glued {
+                    args.next();
+                }
+                break;
+            }
+        }
+    }
+    false
 }
 
 /// Whether a here-document body opened on `line` is stdin data and no shell
@@ -164,6 +243,35 @@ fn expansion_holds_a_paren(line: &[u8]) -> bool {
         at += start + 2;
     }
     false
+}
+
+/// Text whose comment reading [`blank_shell_comments`] may get wrong: a
+/// substitution, arithmetic, a `${…}` expansion, an ANSI-C string or an
+/// escape (#10687).
+const COMMENT_UNSURE: &[&str] = &["`", "(", ")", "\\", "${", "$'"];
+
+/// Whether a here-document answer whose blanked command balances only once
+/// its shell comments are blanked is still kept (#10687).
+///
+/// Why: [`QuoteScan`] reads no comments, so an apostrophe in a trailing
+/// `./x.sh # don't` unbalanced the command, the scan claimed nothing, and a
+/// quoted data body's backticks read as a nested run.
+/// What: `true` only when every body's operator line reads as data
+/// ([`line_reads_as_data`]), `blanked` holds no [`COMMENT_UNSURE`] text, and
+/// `blanked` with its comments blanked balances. `command` is the original
+/// text, `blanked` it with the claimed bodies blanked.
+/// Test: `retry_arm_keeps_a_data_body_before_a_comment_apostrophe_10687`,
+/// `retry_arm_claims_nothing_for_a_non_reader_operator_with_comment_apostrophe_10687`,
+/// `retry_arm_claims_nothing_when_heredoc_is_inside_a_substitution_10687`.
+pub(super) fn comment_imbalance_is_data(command: &str, blanked: &str, bodies: &[DataBody]) -> bool {
+    !bodies.is_empty()
+        && bodies.iter().all(|body| {
+            command
+                .get(body.operator_line.0..body.operator_line.1)
+                .is_some_and(line_reads_as_data)
+        })
+        && !COMMENT_UNSURE.iter().any(|mark| blanked.contains(mark))
+        && QuoteScan::new(&blank_shell_comments(blanked)).balanced
 }
 
 /// git global options whose value is the next word (#9344).

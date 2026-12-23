@@ -25,8 +25,11 @@
 //!
 //! Test: the sibling `auth_backoff_tests.rs`.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
+
+use super::read_budget::ReadBudget;
 
 /// How many consecutive auth failures suspend the sweep's `gh` calls.
 ///
@@ -91,6 +94,8 @@ struct State {
     reason: Option<String>,
     /// Whether the CURRENT window has already been logged.
     reported: bool,
+    /// #12409: each repo with no identity, and the reason last logged for it.
+    unbound: HashMap<String, String>,
 }
 
 /// The sweep's auth-failure gate.
@@ -104,6 +109,8 @@ struct State {
 #[derive(Default)]
 pub struct AuthBackoff {
     state: Mutex<State>,
+    /// #12409: the sweep's GitHub read budget, which must outlive a tick too.
+    budget: ReadBudget,
 }
 
 impl AuthBackoff {
@@ -111,6 +118,20 @@ impl AuthBackoff {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A gate over an explicit read budget (#12409) — tests size it small.
+    #[must_use]
+    pub fn with_budget(budget: ReadBudget) -> Self {
+        Self {
+            state: Mutex::default(),
+            budget,
+        }
+    }
+
+    /// The sweep's read budget (#12409).
+    pub fn budget(&self) -> &ReadBudget {
+        &self.budget
     }
 
     /// May the sweep spawn a `gh` call right now?
@@ -176,6 +197,30 @@ impl AuthBackoff {
         st.suspended_until = None;
         st.reason = None;
         st.reported = false;
+    }
+
+    /// Record that no identity binds `repo`; returns whether to LOG it.
+    ///
+    /// Why (#12409): a repo with no identity is a configuration state, not a
+    /// failure, and it holds for every tick until the operator pins one. One
+    /// line per daemon start says so; one per tick was the defect.
+    /// What: `true` the first time `repo` is unbound on this gate, or when its
+    /// reason changed since the last line; `false` otherwise.
+    /// Test: `an_unbound_repo_is_reported_once_per_reason`.
+    pub fn report_unbound(&self, repo: &str, reason: &str) -> bool {
+        let mut st = self.lock();
+        if st.unbound.get(repo).is_some_and(|r| r == reason) {
+            return false;
+        }
+        st.unbound.insert(repo.to_string(), reason.to_string());
+        true
+    }
+
+    /// Record that an identity binds `repo` again, so a later loss is logged.
+    ///
+    /// Test: `an_unbound_repo_is_reported_once_per_reason`.
+    pub fn clear_unbound(&self, repo: &str) {
+        self.lock().unbound.remove(repo);
     }
 
     /// The sentence `/health` publishes while the sweep is suspended.

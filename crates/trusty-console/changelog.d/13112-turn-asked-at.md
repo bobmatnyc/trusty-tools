@@ -1,0 +1,2 @@
+Added
+- `GET /api/console/assistants/{id}/turns` returns a turn's `asked_at`, the time `ta` received the ask, when the turn log carries one, and omits it otherwise. The Trusty Assistants page shows a turn's time and groups it under a day by `asked_at`, falling back to `at` for an older turn; the tooltip labels the answer time "answered". Install this console first or together with the matching `ta`: an older console reads a line with `asked_at` as malformed and counts it as skipped ([#13112](https://github.com/bobmatnyc/trusty-tools/issues/13112)).

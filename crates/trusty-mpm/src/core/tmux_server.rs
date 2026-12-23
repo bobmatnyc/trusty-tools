@@ -207,13 +207,35 @@ pub fn bounded_call<T: Send + 'static>(
     call: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
+    let _probe = std::thread::Builder::new()
         .name("tmux-probe".to_owned())
         .spawn(move || {
             let _ = tx.send(call());
         })
         .ok()?;
+    #[cfg(test)]
+    if PROBE_ENDS_FIRST.get() {
+        let _ = _probe.join();
+    }
     rx.recv_timeout(budget).ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// #13880: set by [`with_probe_ending_first`] on the calling thread only.
+    static PROBE_ENDS_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with each [`bounded_call`] this thread makes started on its wait
+/// only once the call has ended, so the answer always beats the caller's timer
+/// (#13880). `f` must bound its own calls.
+/// Test: used by `a_server_that_hangs_mid_probe_reads_unknown_13880`.
+#[cfg(test)]
+pub(crate) fn with_probe_ending_first<T>(f: impl FnOnce() -> T) -> T {
+    PROBE_ENDS_FIRST.set(true);
+    let out = f();
+    PROBE_ENDS_FIRST.set(false);
+    out
 }
 
 /// Whether the Unix socket at `path` accepts a connection within `budget`:

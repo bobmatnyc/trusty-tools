@@ -23,8 +23,10 @@
 //! `send_input_gate_tests.rs`; `session_send_reports_an_unsubmitted_paste` in
 //! `daemon::mcp_session`.
 
-use super::manager::{ManagedError, SessionManager};
+use super::box_residual::{BoxResidual, box_residual};
+use super::manager::{ManagedError, ManagedTmuxDriver, SessionManager};
 use super::record::ManagedSessionId;
+use super::relay_gate::{RelayVerdict, SendOrigin, relay_verdict};
 use crate::core::sm::control::Submit;
 
 /// Number of trailing pane lines the submit probe inspects.
@@ -56,6 +58,15 @@ const ECHO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 /// Rows the echo check reads; the input box sits at the bottom of the pane.
 const ECHO_PROBE_LINES: usize = 40;
 
+/// Interval between box reads while clearing an unechoed send (#12236).
+pub(super) const CLEAR_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Longest wait for the box to read empty after an unechoed send (#12236).
+///
+/// Why: a paste that renders late lands after the first `C-u`; one second
+/// covers a busy pane's render and bounds the send when the box never clears.
+pub(super) const CLEAR_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Interval between post-Enter reads while a paste still shows (#11798).
 const SUBMIT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
@@ -69,7 +80,7 @@ const SUBMIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
 /// Pane copy meaning the receiver is mid-turn, so it may still commit a
 /// queued paste (#11798). Mirrors `trusty_architect`'s `is_active` and
 /// `has_waiting` status matchers.
-const BUSY_MARKERS: &[&str] = &["esc to interrupt", "background agent"];
+pub(super) const BUSY_MARKERS: &[&str] = &["esc to interrupt", "background agent"];
 
 /// What a post-send pane read could establish about the message's submission.
 ///
@@ -91,11 +102,18 @@ pub enum SubmitState {
     /// established, so the sender must not resend.
     Unverified,
     /// #10747: the input box never showed the typed text (or a paste
-    /// placeholder for it), so Enter was NOT pressed and the box was cleared.
+    /// placeholder for it), so Enter was NOT pressed; #12236: a read after
+    /// the clear showed the box empty.
     NotEchoed,
+    /// #12236: as [`Self::NotEchoed`], but no read after the clear showed
+    /// the box empty, so the text may still sit in it.
+    NotEchoedUncleared,
     /// #10747: the input box already held text (a user draft or a stale
     /// paste placeholder) or could not be read, so nothing was typed.
     InputNotEmpty,
+    /// #12897: a relay into a PM session named no `Task: <id>` under
+    /// `[pm] task_ref_mode = "refuse"`; nothing was typed.
+    TaskIdMissing,
 }
 
 impl SubmitState {
@@ -106,7 +124,9 @@ impl SubmitState {
             Self::UnsubmittedPaste => "unsubmitted_paste",
             Self::Unverified => "unverified",
             Self::NotEchoed => "not_echoed",
+            Self::NotEchoedUncleared => "not_echoed_uncleared",
             Self::InputNotEmpty => "input_not_empty",
+            Self::TaskIdMissing => "task_id_missing",
         }
     }
 
@@ -119,10 +139,17 @@ impl SubmitState {
                 "the input box did not show the full text before Enter; nothing was \
                  submitted and the box was cleared",
             ),
+            // #12236: never claim a clear no read confirmed.
+            Self::NotEchoedUncleared => Some(
+                "not_echoed_uncleared: the input box did not show the full text before \
+                 Enter, so nothing was submitted, but no read after clearing showed the \
+                 box empty; it may still hold the text - read the pane before sending again",
+            ),
             Self::InputNotEmpty => Some(
                 "input_not_empty: the input box was not provably empty before typing; \
                  nothing was typed",
             ),
+            Self::TaskIdMissing => Some(crate::core::task_ref::RELAY_REFUSED_REASON),
             // #11798: the sender must not resend; a resend delivers twice.
             Self::Unverified => Some(
                 "unverified: submission could not be confirmed and the receiver may \
@@ -144,8 +171,39 @@ impl SubmitState {
     pub fn delivered(self) -> bool {
         !matches!(
             self,
-            Self::UnsubmittedPaste | Self::NotEchoed | Self::InputNotEmpty
+            Self::UnsubmittedPaste
+                | Self::NotEchoed
+                | Self::NotEchoedUncleared
+                | Self::InputNotEmpty
+                | Self::TaskIdMissing
         )
+    }
+}
+
+/// A send's [`SubmitState`] plus, for a failed clear, what the box still held.
+///
+/// Why: #12236: `not_echoed_uncleared` alone left the caller to read the pane
+/// to learn what was stranded in the box.
+/// What: `residual` is `Some` only for [`SubmitState::NotEchoedUncleared`].
+/// Test: `send_input_observed_reports_a_truncated_prefix_left_in_the_box`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmitOutcome {
+    /// The verdict, as [`SessionManager::send_input_observed`] returns it.
+    pub state: SubmitState,
+    /// What the last read after the failed clear saw in the box.
+    pub residual: Option<BoxResidual>,
+    /// #12897: set when a relay with no `Task: <id>` was let through in warn
+    /// mode; the HTTP and MCP answers carry it as `warning`.
+    pub warning: Option<&'static str>,
+}
+
+impl From<SubmitState> for SubmitOutcome {
+    fn from(state: SubmitState) -> Self {
+        Self {
+            state,
+            residual: None,
+            warning: None,
+        }
     }
 }
 
@@ -192,9 +250,10 @@ impl SessionManager {
     /// [`trusty_architect::input_state_for_send`] accepts input. It then polls
     /// the input box every [`ECHO_POLL`] for up to [`ECHO_DEADLINE`] until
     /// [`trusty_architect::box_holds_text`] holds; only then is Enter pressed.
-    /// No echo by the deadline: `C-u` clears the box and the answer is
-    /// [`SubmitState::NotEchoed`]. After Enter it re-captures the tail of the
-    /// pane that gate proved (#9101: never a fresh, ungated lookup) and runs
+    /// No echo by the deadline: [`clear_unechoed_box`] clears the box and the
+    /// answer is [`SubmitState::NotEchoed`], or (#12236)
+    /// [`SubmitState::NotEchoedUncleared`] when no read shows it empty. After
+    /// Enter it re-captures the tail of the pane that gate proved (#9101: never a fresh, ungated lookup) and runs
     /// [`classify_submit`] over it, re-reading while a paste lingers (#11798,
     /// [`Self::probe_after_enter`]). A send that was REFUSED never reaches the
     /// probe — the `Err` already says nothing was typed. A capture error
@@ -209,14 +268,67 @@ impl SessionManager {
         &self,
         id: &ManagedSessionId,
         text: &str,
+        origin: SendOrigin,
     ) -> Result<SubmitState, ManagedError> {
+        Ok(self
+            .send_input_observed_outcome(id, text, origin)
+            .await?
+            .state)
+    }
+
+    /// [`Self::send_input_observed`], with the box text a failed clear left.
+    ///
+    /// Why: #12236: the `session_send` answer reports the stranded text so
+    /// the caller need not read the pane to learn it.
+    /// What: the same send; a [`SubmitState::NotEchoedUncleared`] verdict
+    /// carries the [`BoxResidual`] of the last read after the clear.
+    /// Test: `send_input_observed_reports_a_paste_that_lands_after_the_clear_deadline`,
+    /// `send_input_observed_reports_a_truncated_prefix_left_in_the_box`,
+    /// `send_input_observed_reports_unknown_text_when_the_box_read_fails`,
+    /// `send_input_observed_never_presses_enter_on_a_busy_unechoed_pane`.
+    /// #12897: `origin` is mandatory; a [`SendOrigin::Relay`] into a Claude
+    /// Code record with no ledger `Task: <id>` is refused before any pane read
+    /// ([`SubmitState::TaskIdMissing`]) or let through with `warning` set, per
+    /// its mode ([`super::relay_gate::relay_verdict`]). Test:
+    /// `relay_refuse_mode_types_nothing`, `relay_warn_mode_delivers_with_a_warning`.
+    pub async fn send_input_observed_outcome(
+        &self,
+        id: &ManagedSessionId,
+        text: &str,
+        origin: SendOrigin,
+    ) -> Result<SubmitOutcome, ManagedError> {
+        // #12897: the gate runs before any pane read or keystroke. A failed
+        // lookup is left to the send below, which answers it as before.
+        let verdict = match self.get(id).await {
+            Ok(record) => relay_verdict(origin, record.runtime, text),
+            Err(_) => RelayVerdict::Pass,
+        };
+        if verdict == RelayVerdict::Refuse {
+            tracing::warn!(session = %id, "session send: relay refused, no Task: <id> reference (#12897)");
+            return Ok(SubmitState::TaskIdMissing.into());
+        }
+        let mut outcome = self.send_observed_unchecked(id, text).await?;
+        if verdict == RelayVerdict::Warn {
+            tracing::warn!(session = %id, "session send: relay delivered with no Task: <id> reference (#12897)");
+            outcome.warning = Some(crate::core::task_ref::RELAY_WARNING);
+        }
+        Ok(outcome)
+    }
+
+    /// The observed send with no task-id gate; only
+    /// [`Self::send_input_observed_outcome`] calls it.
+    async fn send_observed_unchecked(
+        &self,
+        id: &ManagedSessionId,
+        text: &str,
+    ) -> Result<SubmitOutcome, ManagedError> {
         self.check_send_input_ready(id).await?;
         let record = self.get(id).await?;
         // #10747: the echo check reads Claude Code's `❯` box; other runtimes
         // have none, so they keep the type-plus-Enter send.
         if record.runtime != crate::runtime::RuntimeKind::ClaudeCode {
             let (name, pane) = self.inject_into_owned(id, text, Submit::Enter).await?;
-            return Ok(self.probe_after_enter(&name, &pane).await);
+            return Ok(self.probe_after_enter(&name, &pane).await.into());
         }
         let (record, pane) = self.live_owned_pane(id, record).await?;
         let tmux = super::tmux_route::route(self.tmux.as_ref(), &record)?;
@@ -227,7 +339,7 @@ impl SessionManager {
             .unwrap_or_default();
         if !trusty_architect::input_state_for_send(&before).accepts_input() {
             tracing::warn!(session = %id, "session_send: input box not empty; not typed (#10747)");
-            return Ok(SubmitState::InputNotEmpty);
+            return Ok(SubmitState::InputNotEmpty.into());
         }
         // #10747: type without Enter; Enter waits for the echo check below.
         let (name, pane) = self.inject_into_owned(id, text, Submit::NoSubmit).await?;
@@ -242,14 +354,25 @@ impl SessionManager {
                 break;
             }
             if tokio::time::Instant::now() >= deadline {
+                // #12646: name what the last read saw, once per miss.
+                let cause = echo_miss_cause(&cap);
                 // #10747: an unverified box is never submitted; clear it.
-                key("C-u")?;
-                tracing::warn!(session = %id, "session_send: text did not echo; not submitted (#10747)");
-                return Ok(SubmitState::NotEchoed);
+                // #12236: and report the clear only once a read confirms it.
+                let Some(residual) = clear_unechoed_box(&*tmux, &name, &pane).await? else {
+                    tracing::warn!(session = %id, %cause, "session_send: text did not echo; not submitted (#10747)");
+                    return Ok(SubmitState::NotEchoed.into());
+                };
+                tracing::warn!(session = %id, %cause, "session_send: text did not echo and the box did not clear (#12236)");
+                // #12236: report what the last read saw in the box.
+                return Ok(SubmitOutcome {
+                    state: SubmitState::NotEchoedUncleared,
+                    residual: Some(residual),
+                    warning: None,
+                });
             }
         }
         key("Enter")?;
-        Ok(self.probe_after_enter(&name, &pane).await)
+        Ok(self.probe_after_enter(&name, &pane).await.into())
     }
 
     /// The #5699 read after Enter, re-read while a paste lingers (#11798).
@@ -284,6 +407,59 @@ impl SessionManager {
     }
 }
 
+/// Clears the box after a send that did not echo; `None` once a read shows
+/// it empty, else what the last read saw (#12236).
+///
+/// Why: one unchecked `C-u` left the text in the box while the answer said
+/// it was cleared, and a later Enter in that session would submit it
+/// (#12236). A paste that renders after the key survives a single clear.
+/// What: presses `C-u`, waits [`CLEAR_POLL`], and reads the box with
+/// escapes; [`trusty_architect::input_state_for_send`] accepting input
+/// answers `None`. Otherwise it clears and reads again until
+/// [`CLEAR_DEADLINE`], then reads once more without a key and answers that
+/// read's [`box_residual`] (`None` if it shows the box empty). A failed read
+/// is never an empty box: it answers [`BoxResidual::Unknown`].
+/// A failed key press is `Err`.
+/// Test: `send_input_observed_reports_a_box_the_clear_did_not_empty`,
+/// `send_input_observed_reports_an_unreadable_box_after_the_clear`,
+/// `send_input_observed_clears_again_when_the_first_clear_misses`,
+/// `send_input_observed_reports_a_paste_that_lands_after_the_clear_deadline`,
+/// `send_input_observed_reports_a_truncated_prefix_left_in_the_box`,
+/// `send_input_observed_reports_unknown_text_when_the_box_read_fails` in
+/// `send_input_gate_tests.rs`.
+async fn clear_unechoed_box(
+    tmux: &dyn ManagedTmuxDriver,
+    name: &str,
+    pane: &str,
+) -> Result<Option<BoxResidual>, ManagedError> {
+    let deadline = tokio::time::Instant::now() + CLEAR_DEADLINE;
+    // #12236: a failed read never counts as an empty box.
+    let read = async || {
+        tokio::time::sleep(CLEAR_POLL).await;
+        let cap = tmux.capture_pane_escaped(name, pane, ECHO_PROBE_LINES);
+        let empty = cap
+            .as_ref()
+            .is_ok_and(|c| trusty_architect::input_state_for_send(c).accepts_input());
+        (empty, cap)
+    };
+    loop {
+        tmux.send_key_to_pane(name, pane, "C-u")?;
+        if read().await.0 {
+            return Ok(None);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+    }
+    // #12236: one read after the deadline, no key, so a paste that lands
+    // after the last clear is reported; unknown when that read failed.
+    let (empty, cap) = read().await;
+    if empty {
+        return Ok(None);
+    }
+    Ok(Some(cap.map_or(BoxResidual::Unknown, |c| box_residual(&c))))
+}
+
 /// The verdict for a paste still showing when [`SUBMIT_DEADLINE`] passes (#11798).
 ///
 /// Why: a receiver mid-turn may still commit the paste after the window, so
@@ -299,9 +475,47 @@ fn settle_paste(tail: &str) -> SubmitState {
     }
 }
 
+/// What the last echo read saw when the text did not echo (#12646).
+///
+/// Why: the not-echoed log line named no cause, so three lost sends on
+/// 2026-12-04 could not be told apart from the daemon log.
+/// What: an empty capture is a failed read; no `❯` row is no input box; an
+/// empty box is text that never landed; otherwise the box's `❯` row, cut to
+/// [`ECHO_CAUSE_CHARS`] characters, so a dropped head or a new wrap shape
+/// shows in the log.
+/// Test: `echo_miss_cause_names_each_shape` in this module's `tests`.
+fn echo_miss_cause(cap: &str) -> String {
+    use trusty_architect::InputState;
+    if cap.trim().is_empty() {
+        return "pane read failed or empty".to_owned();
+    }
+    match trusty_architect::classify_input(cap) {
+        (InputState::NoPrompt, _) => "no input box on screen".to_owned(),
+        (InputState::Empty | InputState::Suggestion, _) => "input box stayed empty".to_owned(),
+        (_, row) => {
+            let head: String = row.chars().take(ECHO_CAUSE_CHARS).collect();
+            format!("input box row does not start with the text: {head:?}")
+        }
+    }
+}
+
+/// Characters of the box row the #12646 cause line quotes.
+const ECHO_CAUSE_CHARS: usize = 60;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #12646: each not-echoed shape gets its own cause.
+    /// Test: itself.
+    #[test]
+    fn echo_miss_cause_names_each_shape() {
+        assert_eq!(echo_miss_cause("  \n"), "pane read failed or empty");
+        assert_eq!(echo_miss_cause("● Working…\n"), "no input box on screen");
+        assert_eq!(echo_miss_cause("out\n❯ \n"), "input box stayed empty");
+        let cause = echo_miss_cause("out\n❯ to avoid chasing the guard\n");
+        assert!(cause.contains("\"to avoid chasing the guard\""), "{cause}");
+    }
 
     /// The exact prompt line issue #5699 recorded on the live session.
     /// Test: itself.

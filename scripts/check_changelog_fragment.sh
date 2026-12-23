@@ -73,7 +73,10 @@
 #
 #   Five facts must all hold, and each rules out a way of faking the shape:
 #     - the `## [<version>]` section existed ALREADY at the merge base, so the
-#       branch is landing inside a window someone else opened;
+#       branch is landing inside a window someone else opened — or, on a
+#       backport branch that opened it, every bullet in it came from a
+#       fragment committed and consumed on the branch (#13183; see
+#       section_bullets_from_consumed_fragments);
 #     - that section gained at least one bullet at HEAD that it did not carry
 #       at the merge base — the record has to be new;
 #     - it lost none, and none of the bullets it already carried was edited. A
@@ -718,6 +721,112 @@ changelog_section() {
   ' "$1"
 }
 
+# Why: a backport release branch cut from an old tag writes its `## [<version>]`
+#   section on the branch, so the section is absent at the merge base and the
+#   RELEASE WINDOW rule refused a correctly recorded fix (#13183).
+# What: succeeds only when every line of $3 (the new section's body) that is
+#   not blank and not a `### <Category>` heading the assembler emits is a body
+#   line of a `crates/<crate>/changelog.d/*.md` fragment that was absent at
+#   MERGE_BASE and deleted by a commit in MERGE_BASE..HEAD, so it was committed
+#   and consumed on this branch. Every list marker (`-`, `*`, `+`, `1.`) and
+#   every continuation line is checked. The fragment is read as its deleting
+#   commit's parent held it, and lines compare as the assembler writes them:
+#   fragment_body() copies the body verbatim, stripping only `\r`. The log runs
+#   with --full-history, so a PR merge commit at HEAD does not hide the branch
+#   side. A shallow repository, any git error, no consumed fragment, or one
+#   unproven line sets ASSEMBLED_WHY and fails.
+# Test: scripts/check_changelog_release_window_selftest.sh, the backport-* cases.
+section_bullets_from_consumed_fragments() {
+  local crate="$1" version="$2" head_section="$3"
+  local dir="crates/${crate}/changelog.d" shallow log line sha="" path at body
+  local proven="" required="" cats probe
+  local no_history="the fragment history of ${dir} cannot be read"
+  shallow="$(git rev-parse --is-shallow-repository 2>/dev/null)" || shallow="error"
+  if [[ "$shallow" != "false" ]]; then
+    ASSEMBLED_WHY="'## [${version}]' is new on this branch and ${no_history} in full (shallow clone or git error), so its bullets cannot be proven to come from consumed fragments"
+    return 1
+  fi
+  # #13183: --full-history, or a path-limited log follows a PR merge commit's
+  # TREESAME main side and skips the branch commits that consumed the fragment.
+  if ! log="$(git log --full-history --no-renames --diff-filter=D --format='C %H' \
+    --name-only "${MERGE_BASE}..HEAD" -- "$dir" 2>/dev/null)"; then
+    ASSEMBLED_WHY="'## [${version}]' is new on this branch and ${no_history} (git log failed)"
+    return 1
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      "") continue ;;
+      "C "*)
+        sha="${line#C }"
+        continue
+        ;;
+    esac
+    path="$line"
+    # The assembler reads direct children only, and never README.md.
+    case "$path" in
+      "$dir"/*/* | */README.md) continue ;;
+      "$dir"/*.md) ;;
+      *) continue ;;
+    esac
+    # Present at the merge base: not this branch's record. Present at HEAD:
+    # re-added after the deletion, so not consumed.
+    if ! at="$(git ls-tree --name-only "$MERGE_BASE" -- "$path" 2>/dev/null)"; then
+      ASSEMBLED_WHY="${no_history} (git ls-tree ${MERGE_BASE:0:10} failed)"
+      return 1
+    fi
+    [[ -n "$at" ]] && continue
+    if ! at="$(git ls-tree --name-only HEAD -- "$path" 2>/dev/null)"; then
+      ASSEMBLED_WHY="${no_history} (git ls-tree HEAD failed)"
+      return 1
+    fi
+    [[ -n "$at" ]] && continue
+    if [[ -z "$sha" ]] || ! body="$(git show "${sha}^:${path}" 2>/dev/null)"; then
+      ASSEMBLED_WHY="${no_history} (cannot read ${path} before ${sha:0:10} consumed it)"
+      return 1
+    fi
+    # Every body line, not only `-` bullets: the assembler copies it verbatim.
+    proven+="$(printf '%s\n' "$body" | tr -d '\r' |
+      awk '!seen && /[^[:space:]]/ { seen = 1; next } seen && /[^[:space:]]/ { print }' ||
+      true)"$'\n'
+  done <<<"$log"
+
+  if [[ -z "${proven//[[:space:]]/}" ]]; then
+    ASSEMBLED_WHY="'## [${version}]' did not exist at the merge base ${MERGE_BASE:0:10}, and no ${dir}/*.md fragment was committed and then consumed on this branch to prove its bullets"
+    return 1
+  fi
+
+  # The one line the assembler writes itself is `### <Category>`; read the
+  # category list from the assembler so the two cannot drift.
+  cats="$(sed -n -E 's/^CATEGORY_ORDER="([^"]+)".*/\1/p' \
+    "${REPO_ROOT}/scripts/assemble-changelog.sh" 2>/dev/null || true)"
+  if [[ -z "$cats" ]]; then
+    ASSEMBLED_WHY="could not read CATEGORY_ORDER from scripts/assemble-changelog.sh"
+    return 1
+  fi
+  while IFS= read -r line; do
+    [[ -z "${line//[[:space:]]/}" ]] && continue
+    probe="${line#\#\#\# }"
+    if [[ "$probe" != "$line" && " ${cats} " == *" ${probe} "* ]]; then
+      continue
+    fi
+    required+="${line}"$'\n'
+  done <<<"$head_section"
+  if [[ -z "$required" ]]; then
+    ASSEMBLED_WHY="'## [${version}]' is new on this branch and carries no entry"
+    return 1
+  fi
+  # Here-strings, not `printf | grep -q`: under pipefail an early grep exit can
+  # SIGPIPE the printf and read as a mismatch.
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    if ! grep -qxF -e "$line" <<<"$proven"; then
+      ASSEMBLED_WHY="'## [${version}]' is new on this branch and carries a line no fragment consumed on this branch held: ${line}"
+      return 1
+    fi
+  done <<<"$required"
+  return 0
+}
+
 # #6695 RELEASE WINDOW. Accepts the state an
 # `assemble-changelog.sh <crate> <version> --merge` run leaves behind, and only
 # that state. The header's "(3) is the RELEASE WINDOW" section states why each
@@ -785,16 +894,18 @@ assembled_into_cut_section() {
     ASSEMBLED_WHY="${changelog} has no '## [${version}]' section to fold into"
     return 1
   fi
-  if [[ -z "$base_heading" ]]; then
-    ASSEMBLED_WHY="'## [${version}]' did not exist at the merge base ${MERGE_BASE:0:10}, so this branch is not landing inside a release window someone else opened"
-    return 1
-  fi
-
   # Bullet lines only. finalize() in assemble-changelog.sh re-emits a heading it
   # parsed and normalises blank padding, so comparing every line would fail on a
   # requoting the fold itself performed. The bullet is the record.
   base_bullets="$(printf '%s\n' "$base_section" | grep -E '^[[:space:]]*-[[:space:]]' || true)"
   head_bullets="$(printf '%s\n' "$head_section" | grep -E '^[[:space:]]*-[[:space:]]' || true)"
+
+  # #13183: a backport branch cut from an old tag opens its section on the
+  # branch, so it is absent at the merge base. Accept it only on fragment proof.
+  if [[ -z "$base_heading" ]] &&
+    ! section_bullets_from_consumed_fragments "$crate" "$version" "$head_section"; then
+    return 1
+  fi
 
   # `-e` on both greps: a bullet begins with `-`, which grep otherwise reads as
   # an option and answers with a usage error instead of a mismatch.

@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::binding::Binding;
 use super::facts::{Cmd, Facts, parse_bash};
-use super::paths::{canon, is_trust_anchor, resolve};
+use super::paths::{canon, is_trust_anchor, is_trusty_launch_job, resolve};
 use super::rules_git::{r2_destructive, r3_cross_repo};
 
 /// What a rule evaluation may read besides the payload.
@@ -28,6 +29,9 @@ pub(crate) struct GuardEnv {
     pub r5_allow: Vec<String>,
     /// The Architect runs rule 1 only (brief §2).
     pub architect: bool,
+    /// #12420: the process-bound Architect check that clears a trusty job
+    /// plist hit; never the stamp in `architect`.
+    pub binding: Binding,
 }
 
 /// One would-refuse.
@@ -83,16 +87,24 @@ pub(crate) fn r1_decide(
             if facts.dropped {
                 return Err("bash_unjudged");
             }
+            // #12419: a redirect carries its content; a command's is read on demand.
             let r1 = facts
                 .redirects
                 .iter()
-                .filter_map(|r| r.target.lit().map(|t| (t, &r.cwd, None)))
+                .filter_map(|r| {
+                    let content = r.content.as_deref().map(Written::Known);
+                    r.target.lit().map(|t| (t, &r.cwd, None, content))
+                })
                 .chain(facts.cmds.iter().flat_map(|c| {
                     write_targets(c)
                         .into_iter()
-                        .map(move |t| (t, &c.cwd, Some(c)))
+                        .map(move |t| (t, &c.cwd, Some(c), Some(Written::CopyOf(c))))
                 }))
-                .find_map(|(t, cwd, cmd)| r1_path(&resolve(cwd, t), env, false, cmd));
+                .find_map(|(t, cwd, cmd, written)| {
+                    r1_bash_target(&resolve(cwd, t), env, cmd, written)
+                })
+                // #12419 fix round (#8439): plutil rewriting any plist in place.
+                .or_else(|| facts.cmds.iter().find_map(r1_plutil_in_place));
             Ok((r1, Some(facts)))
         }
         _ => Ok((None, None)),
@@ -132,22 +144,113 @@ fn r1_tool_write(input: &Value, env: &GuardEnv) -> Result<Option<Hit>, &'static 
         return Ok(None);
     }
     // A project-tier settings write is a rule-1 fact only when it touches a guard entry.
-    // #10690: a file that exists but cannot be read may hold a guard entry; refuse.
-    let existing = match std::fs::read_to_string(&real) {
-        Ok(text) => text.contains("--pm-guard"),
-        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
-    };
-    let touches = input.to_string().contains("--pm-guard") || existing;
+    let touches = touches_guard(&real, Some(&input.to_string()));
     Ok(r1_path(&real, env, !touches, None))
 }
 
+/// What a Bash write puts in its target (#12419).
+#[derive(Clone, Copy)]
+enum Written<'a> {
+    /// Bytes the command text fixes: a heredoc body or an `echo` literal.
+    Known(&'a str),
+    /// A command's write: a `cp`/`mv`/`install` source file, read on demand.
+    CopyOf(&'a Cmd),
+}
+
+/// Rule 1 on one Bash write target.
+///
+/// Why (#12419): a Bash write to a project `.claude/settings*.json` was always
+/// a hit, though an Edit of the same file is judged by its content.
+/// What: an anchor for every writer is a hit. A project-tier settings file is
+/// a hit when [`touches_guard`] says so; the content is a redirect's known
+/// bytes, or a copy's single literal source file. No knowable content (`None`)
+/// is a hit: fail closed.
+/// Test: `a_bash_write_of_known_plain_content_to_project_settings_is_allowed_12419`,
+/// `a_bash_write_to_project_settings_still_refuses_12419`.
+fn r1_bash_target(
+    path: &Path,
+    env: &GuardEnv,
+    cmd: Option<&Cmd>,
+    written: Option<Written>,
+) -> Option<Hit> {
+    let real = canon(path);
+    if is_trust_anchor(&real, &env.home, true) {
+        return r1_path(&real, env, true, cmd);
+    }
+    if !is_trust_anchor(&real, &env.home, false) {
+        return None;
+    }
+    let content = match written {
+        Some(Written::Known(text)) => Some(text.to_owned()),
+        Some(Written::CopyOf(cmd)) => copy_source(cmd),
+        None => None,
+    };
+    let touches = touches_guard(&real, content.as_deref());
+    r1_path(&real, env, !touches, cmd)
+}
+
+/// Whether a project settings write touches a guard entry: the file on disk
+/// names `--pm-guard`, or cannot be read (#10690), or `written` names it, or
+/// `written` is not knowable (#12419).
+fn touches_guard(real: &Path, written: Option<&str>) -> bool {
+    // #10690: a file that exists but cannot be read may hold a guard entry; refuse.
+    let existing = match std::fs::read_to_string(real) {
+        Ok(text) => text.contains("--pm-guard"),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    };
+    existing || written.is_none_or(|w| w.contains("--pm-guard"))
+}
+
+/// The text a `cp`, `mv` or `install` puts in its destination: its one
+/// literal source, read when it is a regular file (#12419).
+fn copy_source(cmd: &Cmd) -> Option<String> {
+    if !matches!(cmd.name(), "cp" | "mv" | "install") {
+        return None;
+    }
+    let mut pos = Vec::new();
+    for word in cmd.argv.iter().skip(1) {
+        let word = word.lit()?;
+        if word.starts_with("-t") || word.starts_with("--target") {
+            return None;
+        }
+        if !word.starts_with('-') {
+            pos.push(word);
+        }
+    }
+    let [source, _dest] = pos.as_slice() else {
+        return None;
+    };
+    let source = resolve(&cmd.cwd, source);
+    std::fs::metadata(&source)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    std::fs::read_to_string(source).ok()
+}
+
+/// The rule-1 [`Hit`] for a write to canonical `path`, or `None`.
+///
+/// What: no hit off the anchor list. #12420 (owner decision on #12309): a
+/// trusty launchd job plist is cleared for the bound Architect's main thread
+/// ([`Binding::check`]); any other caller, or a check that fails or errors,
+/// keeps the hit, and the fact records the failed check as `architect_binding`.
+/// Test: `the_bound_architect_may_write_a_trusty_launch_agent_12420`,
+/// `a_trusty_launch_agent_stays_refused_for_every_other_caller_12420`,
+/// `a_binding_error_keeps_the_trusty_launch_agent_refused_12420`.
 fn r1_path(path: &Path, env: &GuardEnv, no_guard_entry: bool, cmd: Option<&Cmd>) -> Option<Hit> {
     let real = canon(path);
-    is_trust_anchor(&real, &env.home, no_guard_entry).then(|| {
-        let mut fact = cmd.map_or_else(|| json!({}), argv_fact);
-        fact["target"] = json!(real.display().to_string());
-        Hit { rule: "R1", fact }
-    })
+    if !is_trust_anchor(&real, &env.home, no_guard_entry) {
+        return None;
+    }
+    let mut fact = cmd.map_or_else(|| json!({}), argv_fact);
+    // #12420: only the bound Architect's main thread clears a trusty job plist.
+    if is_trusty_launch_job(&real, &env.home) {
+        match env.binding.check() {
+            Ok(()) => return None,
+            Err(why) => fact["architect_binding"] = json!(why),
+        }
+    }
+    fact["target"] = json!(real.display().to_string());
+    Some(Hit { rule: "R1", fact })
 }
 
 /// The files a command writes, read from its argv.
@@ -180,9 +283,7 @@ pub(crate) fn write_targets(cmd: &Cmd) -> Vec<&str> {
             pos
         }
         "plutil" => {
-            let edits = ["-extract", "-convert", "-insert", "-replace", "-remove"]
-                .iter()
-                .any(|v| args.contains(v));
+            let edits = PLUTIL_EDITS.iter().any(|v| args.contains(v));
             // `-o <file>` writes <file>; `-o -` writes stdout; no `-o` writes the input.
             match args.iter().position(|a| *a == "-o") {
                 Some(i) => args
@@ -198,6 +299,39 @@ pub(crate) fn write_targets(cmd: &Cmd) -> Vec<&str> {
         "dd" => args.iter().filter_map(|a| a.strip_prefix("of=")).collect(),
         _ => Vec::new(),
     }
+}
+
+/// The plutil verbs that write a plist: in place unless `-o` names an output.
+const PLUTIL_EDITS: [&str; 5] = ["-extract", "-convert", "-insert", "-replace", "-remove"];
+
+/// Rule 1 on plutil rewriting a plist in place (#12419 fix round, #8439).
+///
+/// Why: `plutil -extract <key> <fmt> <file>` with no `-o` writes the value back
+/// over its input; it truncated live third-party launchd jobs (#8439). The
+/// #12419 narrowing took those plists out of the anchor list, so this form is
+/// refused on its own, for every plist and every role (#8439).
+/// What: a hit when `plutil` runs an editing verb ([`PLUTIL_EDITS`]) with no
+/// `-o` and no `-e` (a `-convert` to a new extension), and its last literal
+/// positional word ends in `.plist`, in any case. `-o <file>`, `-o -`, `-p`
+/// and `-lint` pass; a `-o <file>` output is judged by [`write_targets`].
+/// Test: `plutil_rewriting_any_plist_in_place_is_refused_12419`,
+/// `r1_flags_writes_to_each_anchor`.
+fn r1_plutil_in_place(cmd: &Cmd) -> Option<Hit> {
+    if cmd.name() != "plutil" {
+        return None;
+    }
+    let args = cmd.lit_args();
+    let edits = PLUTIL_EDITS.iter().any(|v| args.contains(v));
+    if !edits || args.contains(&"-o") || args.contains(&"-e") {
+        return None;
+    }
+    let target = args.iter().rev().find(|a| !a.starts_with('-'))?;
+    target.to_ascii_lowercase().ends_with(".plist").then(|| {
+        let mut fact = argv_fact(cmd);
+        fact["target"] = json!(canon(&resolve(&cmd.cwd, target)).display().to_string());
+        fact["in_place"] = json!("plutil");
+        Hit { rule: "R1", fact }
+    })
 }
 
 /// Rule 5: a production-delete verb not on this session's allow list.
@@ -302,3 +436,11 @@ pub(crate) fn argv_fact(cmd: &Cmd) -> Value {
 #[cfg(test)]
 #[path = "rules_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "rules_settings_tests.rs"]
+mod settings_tests;
+
+#[cfg(test)]
+#[path = "rules_launchd_tests.rs"]
+mod launchd_tests;

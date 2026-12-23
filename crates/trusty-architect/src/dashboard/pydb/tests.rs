@@ -4,8 +4,8 @@
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use super::cli::{Kick, Options, run};
 use super::normalize::{question_title, reader_path};
@@ -272,7 +272,7 @@ fn a_create_whose_counter_cannot_be_written_exits_1_after_the_write() -> R {
     let tmp = checkout()?;
     let root = tmp.path();
     std::fs::create_dir(root.join("local/owner-queue/.id-counters.json"))?;
-    let body = r#"{"title": "x", "task": "T01"}"#;
+    let body = r#"{"title": "x", "summary": "x", "task": "T01"}"#;
     let out = go(
         root,
         &[
@@ -373,11 +373,20 @@ fn kick_runs_after_the_write_and_never_changes_the_exit_code() -> R {
 fn a_kick_slower_than_its_bound_is_one_warning_and_exit_0() -> R {
     let tmp = checkout()?;
     let root = tmp.path();
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
-    let rx = std::sync::Mutex::new(rx);
-    // Blocks until the test ends (the sender drops), far past the bound.
+    // #12193: ordering, not wall clock. The kick is held until the test
+    // releases it after `update` returns; a load-dependent `took < 2s` failed.
+    // `HOLD` only ends the deadlock a caller that waits for the kick causes.
+    const HOLD: Duration = Duration::from_secs(60);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let (done_tx, done) = std::sync::mpsc::channel::<()>();
+    let done_tx = std::sync::Mutex::new(done_tx);
+    let finished = Arc::new(AtomicBool::new(false));
+    let fin = Arc::clone(&finished);
     let kick: Kick = Arc::new(move || {
-        let _ = rx.lock().map(|r| r.recv_timeout(Duration::from_secs(5)));
+        let _ = held.lock().map(|r| r.recv_timeout(HOLD));
+        fin.store(true, Ordering::SeqCst);
+        let _ = done_tx.lock().map(|t| t.send(()));
         Ok(())
     });
     let args = [
@@ -389,7 +398,6 @@ fn a_kick_slower_than_its_bound_is_one_warning_and_exit_0() -> R {
         "--json",
         r#"{"status": "answered"}"#,
     ];
-    let start = Instant::now();
     let out = go_bounded(
         root,
         &args,
@@ -398,15 +406,18 @@ fn a_kick_slower_than_its_bound_is_one_warning_and_exit_0() -> R {
         kick,
         Duration::from_millis(50),
     );
-    let took = start.elapsed();
-    drop(tx);
+    // The kick cannot finish before `release` drops, so `update` returned first.
+    let returned_before_kick = !finished.load(Ordering::SeqCst);
+    drop(release);
+    assert!(returned_before_kick, "update waited for the slow kick");
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(
         out.stderr,
         "questions_rc kick failed: timed out after 0.05 seconds\n"
     );
     assert!(out.stdout.contains("\"version\": 2"), "{}", out.stdout);
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    // The kick did run, and ends once released.
+    done.recv_timeout(HOLD)?;
     let doc = std::fs::read_to_string(root.join("local/owner-queue/items/D04.json"))?;
     assert!(doc.contains("\"answered\""), "{doc}");
     Ok(())
@@ -450,7 +461,7 @@ fn footer(root: &Path, datg: &Path, env: &[(&str, &str)]) -> Outcome {
 }
 
 /// `il_remind.footer_line` on the rows `datg` prints: five at most, notes cut
-/// at 60 characters, then `+N more`; no state file is no line.
+/// at a word to 120 characters ending in `…`, then `+N more`; no state file is no line.
 #[test]
 fn reminders_line_formats_the_datg_rows_as_il_remind_does() -> R {
     let tmp = checkout()?;
@@ -459,7 +470,8 @@ fn reminders_line_formats_the_datg_rows_as_il_remind_does() -> R {
     let row = |t: &str, n: i32, note: &str| {
         format!("{{\"task\": \"{t}\", \"n\": {n}, \"note\": \"{note}\"}}\n")
     };
-    let long = "x".repeat(70);
+    // #12294: freeze 2b2096bf06 cuts a note over 120 characters to 119 and `…`.
+    let long = "x".repeat(130);
     let rows: String = [
         row("s-T01", 1, &long),
         row("s-T01", 2, "b"),
@@ -481,8 +493,8 @@ fn reminders_line_formats_the_datg_rows_as_il_remind_does() -> R {
     std::fs::write(state.join("state.json"), "{}")?;
     let out = footer(root, &datg, &[]);
     let want = format!(
-        "Reminders (ack): s-T01#1 {} \u{b7} s-T01#2 b \u{b7} s-T02#1 c \u{b7} s-T02#2 d \u{b7} s-T03#1 e \u{b7} +2 more",
-        "x".repeat(60)
+        "Reminders (ack): s-T01#1 {}\u{2026} \u{b7} s-T01#2 b \u{b7} s-T02#1 c \u{b7} s-T02#2 d \u{b7} s-T03#1 e \u{b7} +2 more",
+        "x".repeat(119)
     );
     assert_eq!(
         out.stdout.lines().nth(1),
@@ -687,7 +699,8 @@ fn a_level_read_failure_is_a_warning_and_the_write_lands() -> R {
     let meta = root.join("local/owner-queue/meta");
     std::fs::create_dir_all(&meta)?;
     std::fs::write(meta.join("settings.json"), "{broken")?;
-    let body = r#"{"kind": "decision", "status": "open", "title": "t", "task": "T01"}"#;
+    let body =
+        r#"{"kind": "decision", "status": "open", "title": "t", "summary": "s", "task": "T01"}"#;
     let out = go(
         root,
         &[

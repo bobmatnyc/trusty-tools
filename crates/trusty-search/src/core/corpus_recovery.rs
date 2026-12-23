@@ -147,7 +147,15 @@ pub(crate) fn open_corpus_db_or_recreate(
     path: &Path,
     cache_bytes: usize,
 ) -> Result<(Database, bool)> {
-    match Database::builder().set_cache_size(cache_bytes).create(path) {
+    // #12819: a repair of an existing file reports itself to the open gate,
+    // which then waits for it instead of timing the open out. A new file has
+    // nothing to repair and stays unwatched.
+    let mut builder = Database::builder();
+    builder.set_cache_size(cache_bytes);
+    if path.is_file() {
+        builder.set_repair_callback(crate::core::corpus::repair_watch::repair_callback(path));
+    }
+    match builder.create(path) {
         Ok(db) => Ok((db, false)),
         Err(e) if is_incompatible_corpus_format(&e) => {
             // #5063: the classification is trusty-common's; this recovery policy

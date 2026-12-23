@@ -74,6 +74,9 @@ struct Gate {
     /// Test seam: make the next file-set load fail.
     #[cfg(test)]
     fail_load: AtomicBool,
+    /// #13170: the root's download budget and when it was read, so a write
+    /// burst reads the allowlist at most once per [`RELOAD_AFTER`].
+    root_budget: std::sync::Mutex<Option<(Instant, Option<u64>)>>,
 }
 
 /// The process-wide gates, one per index (the `reindex::hash` pattern).
@@ -125,7 +128,12 @@ pub(crate) async fn admit(
     key: &str,
 ) -> bool {
     let gate = gate_for(index_id);
-    let budget = gate.budget();
+    // #13170: the primary root's own download budget raises its byte ceiling.
+    let primary = table
+        .iter()
+        .find(|r| r.slot().is_none())
+        .map(|r| r.canonical());
+    let budget = gate.budget(primary);
     if budget.max_files.is_none() && budget.max_total_bytes.is_none() {
         return true;
     }
@@ -177,7 +185,7 @@ pub(crate) async fn admit(
 }
 
 impl Gate {
-    fn budget(&self) -> IndexBudget {
+    fn budget(&self, root: Option<&Path>) -> IndexBudget {
         #[cfg(test)]
         if let Some(b) = *self
             .budget_override
@@ -186,7 +194,22 @@ impl Gate {
         {
             return b;
         }
-        IndexBudget::from_env()
+        let Some(root) = root else {
+            return IndexBudget::from_env();
+        };
+        let mut cached = self
+            .root_budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let download = match *cached {
+            Some((at, bytes)) if at.elapsed() < RELOAD_AFTER => bytes,
+            _ => {
+                let bytes = crate::allowlist::download_budget_for_root(root);
+                *cached = Some((Instant::now(), bytes));
+                bytes
+            }
+        };
+        IndexBudget::from_env().with_download_budget(download)
     }
 
     /// The index's file set and its on-disk byte total.

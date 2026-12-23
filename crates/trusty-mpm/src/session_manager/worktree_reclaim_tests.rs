@@ -15,10 +15,11 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::session_manager::worktree_pr_rest::pr_state_for_branch;
 // #6867: the runner's own vocabulary — the failure type, and the keychain
 // predicate whose answer decides whether a poll can hang in `securityd`.
 use crate::session_manager::worktree_reclaim_gh::{
-    GhFailure, consults_the_keychain, gh_command, keychain_warning,
+    GhFailure, consults_the_keychain, gh_command, keychain_warning, run_with_timeout,
 };
 
 use crate::session_manager::worktree_git_fixture::{GitWorktreeFixture, deny_all};
@@ -123,12 +124,28 @@ fn agent_store_worktree(fx: &GitWorktreeFixture, name: &str) -> PathBuf {
     path
 }
 
-/// A synthetic path that satisfies the OWNERSHIP gate, so tests aimed at the
-/// gates BELOW it are not short-circuited there.
+/// A path that satisfies the OWNERSHIP gate, so tests aimed at the gates
+/// BELOW it are not short-circuited there.
 ///
 /// `is_session_worktree` is a pure path predicate — the `.worktrees/<name>`
-/// shape is what it matches, and nothing needs to exist on disk.
+/// shape is what it matches. #13959: gate 5 now reads HEAD and fails closed
+/// when git cannot, so this is a real BRANCH tree, shared read-only by every
+/// test; one unpushed commit keeps #7771 (f)'s published route from granting,
+/// as it never could on the old nonexistent path.
 fn wt() -> PathBuf {
+    static TREE: std::sync::OnceLock<(GitWorktreeFixture, PathBuf)> = std::sync::OnceLock::new();
+    let (_, path) = TREE.get_or_init(|| {
+        let fx = GitWorktreeFixture::new();
+        let path = fx.add_worktree("worktree-2919");
+        GitWorktreeFixture::commit_unpushed(&path);
+        (fx, path)
+    });
+    path.clone()
+}
+
+/// [`wt`]'s pre-#13959 nonexistent path, for gate-1 tests: git cannot read it,
+/// so the harness-lock probe cannot judge its lock and refuses.
+fn gone_wt() -> PathBuf {
     PathBuf::from("/tmp/.worktrees/worktree-2919")
 }
 
@@ -220,7 +237,7 @@ fn classify_blocks_non_admitted_worktree() {
         Admission::OutsideProject,
         Admission::OutsideReposRoot,
     ] {
-        let v = classify_no_agent(&wt(), admission, &claim(false), &merged(1), &clean);
+        let v = classify_no_agent(&gone_wt(), admission, &claim(false), &merged(1), &clean);
         assert!(
             !v.is_reclaimable(),
             "{admission:?} must never be reclaimable, even with a merged PR"
@@ -1506,6 +1523,8 @@ fn worktree_7771_a_published_tree_with_no_pr_is_reclaimed() {
     assert!(v.is_reclaimable(), "{v:?}");
     let detached = agent_store_worktree(&fx, "published-7771-detached");
     detach(&detached);
+    // #13959: a detached tree must sit idle past the window first.
+    GitWorktreeFixture::age_git_dir(&detached, std::time::Duration::from_secs(48 * 3600));
     let v = classify_no_agent(
         &detached,
         Admission::Admitted,
@@ -1593,6 +1612,8 @@ fn worktree_7771_a_detached_unknown_state_does_not_blame_gh() {
     let path = agent_store_worktree(&fx, "detached-unpublished-7771");
     detach(&path);
     GitWorktreeFixture::commit_unpushed(&path);
+    // #13959: idle past the window, so the residue refusal is what is tested.
+    GitWorktreeFixture::age_git_dir(&path, std::time::Duration::from_secs(48 * 3600));
     let v = classify_no_agent(
         &path,
         Admission::Admitted,
@@ -1761,7 +1782,7 @@ fn classify_blocks_an_agent_tree_git_cannot_be_asked_about() {
 #[test]
 fn classify_discloses_a_harness_locked_agent_tree_as_agent_owned() {
     let v = classify_no_agent(
-        &wt(),
+        &gone_wt(),
         Admission::HarnessAgentLock,
         &claim(false),
         &merged(760),
@@ -2237,7 +2258,8 @@ fn pr_index_from_gh_reads_this_repository() {
 /// this test fail with `Reclaimable`.
 #[test]
 fn classify_blocks_a_keep_listed_worktree() {
-    let keeps = KeepList::from_patterns(&["/tmp/.worktrees".to_string()]);
+    let parent = wt().parent().expect("parent").display().to_string();
+    let keeps = KeepList::from_patterns(std::slice::from_ref(&parent));
     let v = classify(
         &wt(),
         Admission::Admitted,
@@ -2260,7 +2282,7 @@ fn classify_blocks_a_keep_listed_worktree() {
     );
     let reason = reason(&v);
     assert!(
-        reason.contains("/tmp/.worktrees"),
+        reason.contains(&parent),
         "the refusal must name the operator's own entry: {reason}"
     );
 }

@@ -286,6 +286,32 @@ fn deploy_unchanged_no_write() {
     assert_eq!(before, after, "unchanged file must not be rewritten");
 }
 
+/// #12443 (AC3): a second deploy with no source change leaves the agent
+/// manifest's bytes, inode and mtime exactly as the first deploy wrote them.
+#[test]
+fn deploy_twice_leaves_the_manifest_untouched() {
+    let src = TempDir::new().unwrap();
+    let tgt = TempDir::new().unwrap();
+    write_sources(src.path());
+    let path = tgt.path().join(crate::agents::manifest::MANIFEST_FILE);
+
+    deploy_agents(src.path(), tgt.path(), &skills_root()).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let before = fs::metadata(&path).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    let result = deploy_agents(src.path(), tgt.path(), &skills_root()).unwrap();
+    assert!(result.deployed.is_empty(), "{result:?}");
+    let after = fs::metadata(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes, "manifest bytes changed");
+    assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(after.ino(), before.ino(), "the manifest was republished");
+    }
+}
+
 #[test]
 fn deploy_user_owned_skipped() {
     // A file in the target that trusty-mpm never deployed (absent from the

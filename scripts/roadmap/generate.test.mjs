@@ -274,6 +274,24 @@ test("release-order: the line is not published; unkeyed input keeps due/number o
 
 // --- one page for every crate (owner instruction 2026-10-02) ---------------
 
+test("start: a dated start line is never published and leaves no blank paragraph; undated prose stays", () => {
+  const body = (text) => parseMilestoneRoadmap(`${text}\n\nRoadmap: trusty-mpm · next`).body;
+  const cases = [
+    ["first", "start: 2026-10-02\n\nOne.\n\nTwo.", "One.\n\nTwo."],
+    ["own paragraph", "One.\n\nstart: 2026-10-02\n\nTwo.", "One.\n\nTwo."],
+    ["inside a paragraph", "One.\n  Start:  2026-10-02 \nTwo.", "One.\nTwo."],
+    ["last", "One.\n\nTwo.\n\nstart: 2026-10-02", "One.\n\nTwo."],
+    ["CRLF", "One.\r\n\r\nstart: 2026-10-02\r\n\r\nTwo.", "One.\r\n\r\nTwo."],
+    ["beside Release-order", "One.\n\nstart: 2026-10-02\nRelease-order: 4\n\nTwo.", "One.\n\nTwo."],
+    ["only line", "start: 2026-10-02", ""],
+    ["prose, no date", "start: with the installer.\n\nTwo.", "start: with the installer.\n\nTwo."],
+    ["prose after a date", "start: 2026-10-02 is the target.", "start: 2026-10-02 is the target."],
+  ];
+  for (const [name, input, expected] of cases) {
+    assert.equal(body(input), expected, name);
+  }
+});
+
 /** An untagged milestone: no `Roadmap:` line, optional Release-order key. */
 function untagged(number, title, extra = {}) {
   return milestoneFixture({

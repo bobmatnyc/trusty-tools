@@ -3,9 +3,10 @@
 //! Why: Most agent workflows touch Docs through create-then-write, which
 //! requires the `batchUpdate` insertText request shape.
 //! What: Thin wrappers around `/documents` + `/documents/{id}:batchUpdate`.
-//! Test: Live only.
+//! Test: Live only, except `append_to_document`'s refusal path
+//! (`tests::a_refused_metadata_read_fails_and_sends_no_write`).
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
 use crate::api::client::BaseClient;
@@ -77,8 +78,13 @@ pub async fn get_document_structure(client: &BaseClient, args: Value) -> Result<
 }
 
 /// Why: Appending text to the end of a doc is the most common authoring operation.
-/// What: Computes the end index then POSTs an `insertText` batchUpdate request.
-/// Test: Live API.
+/// What: Reads the document to find its end index, then POSTs one `insertText`
+/// batchUpdate request there.
+///
+/// Errors: a refused metadata read (the client's `{"error", "status"}` answer
+/// for HTTP 403/404) or a document with no end index is an `Err`, and no
+/// write request is sent: the text is never inserted at a guessed index.
+/// Test: `tests::a_refused_metadata_read_fails_and_sends_no_write`.
 pub async fn append_to_document(client: &BaseClient, args: Value) -> Result<Value> {
     let account = account_of(&args);
     let id = require_str(&args, "document_id")?;
@@ -87,6 +93,13 @@ pub async fn append_to_document(client: &BaseClient, args: Value) -> Result<Valu
     // Fetch document to find the end index
     let meta_url = format!("{DOCS_API_BASE}/documents/{id}");
     let doc = client.get(&meta_url, account).await?;
+    // #12453: a refused read is an error, never a write at index 1.
+    if doc.get("error").is_some() {
+        let status = doc.get("status").and_then(Value::as_u64).unwrap_or(0);
+        return Err(anyhow!(
+            "the document metadata read was refused (HTTP {status}); nothing was appended"
+        ));
+    }
     let end_index = doc
         .get("body")
         .and_then(|b| b.get("content"))
@@ -94,7 +107,7 @@ pub async fn append_to_document(client: &BaseClient, args: Value) -> Result<Valu
         .and_then(|arr| arr.last())
         .and_then(|el| el.get("endIndex"))
         .and_then(|v| v.as_i64())
-        .unwrap_or(1)
+        .ok_or_else(|| anyhow!("the document has no end index; nothing was appended"))?
         .saturating_sub(1)
         .max(1);
 
@@ -178,3 +191,7 @@ pub async fn replace_text_in_document(client: &BaseClient, args: Value) -> Resul
     let url = format!("{DOCS_API_BASE}/documents/{id}:batchUpdate");
     client.post(&url, body, account).await
 }
+
+#[cfg(test)]
+#[path = "core_tests.rs"]
+mod tests;

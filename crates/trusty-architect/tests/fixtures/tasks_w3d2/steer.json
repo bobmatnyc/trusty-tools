@@ -1,0 +1,417 @@
+{
+ "now": "2026-11-20T12:00:00Z",
+ "items": [
+  {
+   "id": "T01",
+   "version": 3,
+   "data": {
+    "kind": "task",
+    "status": "open",
+    "il": "zyx-T0b",
+    "steer_requests": [
+     {
+      "text": "older",
+      "at": "2026-11-19T00:00:00Z"
+     },
+     {
+      "text": "go left",
+      "at": "2026-11-20T00:00:00Z"
+     },
+     "junk",
+     {
+      "text": "no time"
+     }
+    ]
+   }
+  },
+  {
+   "id": "T02",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "running",
+    "task": "zyx-T1c"
+   }
+  },
+  {
+   "id": "T03",
+   "version": 1,
+   "data": {
+    "kind": "task",
+    "status": "done",
+    "il": "zyx-T2d"
+   }
+  },
+  {
+   "id": "T04",
+   "version": 1,
+   "data": {
+    "kind": "decision",
+    "status": "answered",
+    "task": "zyx-T0b",
+    "answer": "  ship it "
+   }
+  },
+  {
+   "id": "T05",
+   "version": 2,
+   "data": {
+    "kind": "question",
+    "status": "answered",
+    "task": "T02",
+    "answered_at": "2026-11-20T11:00:00Z"
+   }
+  },
+  {
+   "id": "T06",
+   "version": 1,
+   "data": {
+    "kind": "action",
+    "task": "zyx-T2d",
+    "answer": "x"
+   }
+  },
+  {
+   "id": "T07",
+   "version": 1,
+   "data": {
+    "kind": "blocker",
+    "task": "zyx-T0b",
+    "answer": "y",
+    "steer_logged_at": "2026-11-19T00:00:00Z"
+   }
+  },
+  {
+   "id": "T08",
+   "version": 1,
+   "data": {
+    "kind": "decision",
+    "task": "zyx-T0b"
+   }
+  },
+  {
+   "id": "T09",
+   "version": 1,
+   "data": {
+    "kind": "decision",
+    "answer": "no task"
+   }
+  },
+  {
+   "id": "T10",
+   "version": 4,
+   "data": {
+    "kind": "decision",
+    "task": "zyx-T0b",
+    "answer": "ship it"
+   }
+  }
+ ],
+ "find": {
+  "zyx-T0b": "T01",
+  "T02": "T02",
+  "zyx-T1c": "T02",
+  "zyx-T2d": null,
+  "T04": null,
+  "zz": null
+ },
+ "appends": [
+  {
+   "args": [
+    "zyx-T0b",
+    "go   left",
+    "tm-architect"
+   ],
+   "expected": null
+  },
+  {
+   "args": [
+    "zyx-T0b",
+    "go\tright\n now",
+    "relay"
+   ],
+   "expected": {
+    "id": "T01",
+    "version": 3,
+    "patch": {
+     "steer_requests": [
+      {
+       "text": "older",
+       "at": "2026-11-19T00:00:00Z"
+      },
+      {
+       "text": "go left",
+       "at": "2026-11-20T00:00:00Z"
+      },
+      {
+       "text": "no time"
+      },
+      {
+       "text": "go right now",
+       "at": "2026-11-20T12:00:00Z",
+       "by": "relay",
+       "relayed_at": "2026-11-20T12:00:00Z",
+       "auto": true
+      }
+     ],
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   }
+  },
+  {
+   "args": [
+    "T01",
+    "   ",
+    "x"
+   ],
+   "expected": null
+  },
+  {
+   "args": [
+    "zyx-T1c",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tm-architect"
+   ],
+   "expected": {
+    "id": "T02",
+    "version": 1,
+    "patch": {
+     "steer_requests": [
+      {
+       "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "at": "2026-11-20T12:00:00Z",
+       "by": "tm-architect",
+       "relayed_at": "2026-11-20T12:00:00Z",
+       "auto": true
+      }
+     ],
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   }
+  },
+  {
+   "args": [
+    "zyx-T1c",
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "tm-architect"
+   ],
+   "expected": {
+    "id": "T02",
+    "version": 1,
+    "patch": {
+     "steer_requests": [
+      {
+       "text": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "at": "2026-11-20T12:00:00Z",
+       "by": "tm-architect",
+       "relayed_at": "2026-11-20T12:00:00Z",
+       "auto": true
+      }
+     ],
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   }
+  },
+  {
+   "args": [
+    "T02",
+    "first",
+    "relay"
+   ],
+   "expected": {
+    "id": "T02",
+    "version": 1,
+    "patch": {
+     "steer_requests": [
+      {
+       "text": "first",
+       "at": "2026-11-20T12:00:00Z",
+       "by": "relay",
+       "relayed_at": "2026-11-20T12:00:00Z",
+       "auto": true
+      }
+     ],
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   }
+  },
+  {
+   "args": [
+    "zyx-T2d",
+    "closed",
+    "x"
+   ],
+   "expected": null
+  },
+  {
+   "args": [
+    "T99",
+    "none",
+    "x"
+   ],
+   "expected": null
+  },
+  {
+   "args": [
+    "zyx-T1c",
+    "caf\u00e9 \u2003 wide",
+    "x"
+   ],
+   "expected": {
+    "id": "T02",
+    "version": 1,
+    "patch": {
+     "steer_requests": [
+      {
+       "text": "caf\u00e9 wide",
+       "at": "2026-11-20T12:00:00Z",
+       "by": "x",
+       "relayed_at": "2026-11-20T12:00:00Z",
+       "auto": true
+      }
+     ],
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   }
+  }
+ ],
+ "answers": [
+  [
+   "T04",
+   1,
+   "zyx-T0b",
+   "Owner answered T04: ship it"
+  ],
+  [
+   "T05",
+   2,
+   "T02",
+   "Owner answered T05: (no text)"
+  ],
+  [
+   "T06",
+   1,
+   "zyx-T2d",
+   "Owner answered T06: x"
+  ],
+  [
+   "T10",
+   4,
+   "zyx-T0b",
+   "Owner answered T10: ship it"
+  ]
+ ],
+ "sweep": {
+  "n": 3,
+  "writes": [
+   {
+    "id": "T01",
+    "if_version": 3,
+    "patch": {
+     "steer_requests": [
+      {
+       "text": "older",
+       "at": "2026-11-19T00:00:00Z"
+      },
+      {
+       "text": "go left",
+       "at": "2026-11-20T00:00:00Z"
+      },
+      {
+       "text": "no time"
+      },
+      {
+       "text": "Owner answered T04: ship it",
+       "at": "2026-11-20T12:00:00Z",
+       "by": "Owner",
+       "relayed_at": "2026-11-20T12:00:00Z",
+       "auto": true
+      }
+     ],
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   },
+   {
+    "id": "T04",
+    "if_version": 1,
+    "patch": {
+     "steer_logged_at": "2026-11-20T12:00:00Z"
+    }
+   },
+   {
+    "id": "T02",
+    "if_version": 1,
+    "patch": {
+     "steer_requests": [
+      {
+       "text": "Owner answered T05: (no text)",
+       "at": "2026-11-20T12:00:00Z",
+       "by": "Owner",
+       "relayed_at": "2026-11-20T12:00:00Z",
+       "auto": true
+      }
+     ],
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   },
+   {
+    "id": "T05",
+    "if_version": 2,
+    "patch": {
+     "steer_logged_at": "2026-11-20T12:00:00Z"
+    }
+   },
+   {
+    "id": "T01",
+    "if_version": 4,
+    "patch": {
+     "steer_requests": [
+      {
+       "text": "older",
+       "at": "2026-11-19T00:00:00Z"
+      },
+      {
+       "text": "go left",
+       "at": "2026-11-20T00:00:00Z"
+      },
+      {
+       "text": "no time"
+      },
+      {
+       "text": "Owner answered T04: ship it",
+       "at": "2026-11-20T12:00:00Z",
+       "by": "Owner",
+       "relayed_at": "2026-11-20T12:00:00Z",
+       "auto": true
+      },
+      {
+       "text": "Owner answered T10: ship it",
+       "at": "2026-11-20T12:00:00Z",
+       "by": "Owner",
+       "relayed_at": "2026-11-20T12:00:00Z",
+       "auto": true
+      }
+     ],
+     "updated": "2026-11-20T12:00:00Z"
+    }
+   },
+   {
+    "id": "T10",
+    "if_version": 4,
+    "patch": {
+     "steer_logged_at": "2026-11-20T12:00:00Z"
+    }
+   }
+  ],
+  "printed": []
+ },
+ "dry": {
+  "n": 3,
+  "writes": [],
+  "printed": [
+   "would log steering on zyx-T0b: Owner answered T04: ship it",
+   "would log steering on T02: Owner answered T05: (no text)",
+   "would log steering on zyx-T0b: Owner answered T10: ship it"
+  ]
+ }
+}

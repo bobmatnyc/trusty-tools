@@ -1,0 +1,67 @@
+<script>
+/* #12717 prefix shim: the console serves this page under a mount prefix, but the page asks for "/api/...", "/config.json", "/static/..." and the like. Every request a script makes (fetch, XHR, EventSource, window.open) and every href/src it sets is rewritten to the mount; a URL on another origin is never touched. */
+(function () {
+  "use strict";
+  var UI = "__UI__", API = "__API__", EXACT = __EXACT__, PRE = __PRE__;
+  function isPage(p) {
+    var h = p.split(/[?#]/)[0];
+    if (EXACT.indexOf(h) >= 0) return true;
+    for (var i = 0; i < PRE.length; i++) if (h.indexOf(PRE[i]) === 0) return true;
+    return false;
+  }
+  function path(p) {
+    if (p.indexOf(API + "/") === 0 || p === UI || p.indexOf(UI + "/") === 0) return p;
+    if (p.indexOf("/api/") === 0) return API + p.slice(4);
+    return isPage(p) ? UI + p : p;
+  }
+  function fix(u) {
+    if (typeof u !== "string") return u;
+    if (u.charAt(0) === "/" && u.charAt(1) !== "/") return path(u);
+    var o = location.origin + "/";
+    if (u.indexOf(o) === 0) return location.origin + path(u.slice(o.length - 1));
+    return u;
+  }
+  if (typeof window.fetch === "function") {
+    var nativeFetch = window.fetch;
+    window.fetch = function (input, init) {
+      if (typeof Request === "function" && input instanceof Request) input = new Request(fix(input.url), input);
+      else input = fix(typeof URL === "function" && input instanceof URL ? input.href : input);
+      return nativeFetch.call(this, input, init);
+    };
+  }
+  var nativeOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    var args = Array.prototype.slice.call(arguments);
+    args[1] = fix(String(url));
+    return nativeOpen.apply(this, args);
+  };
+  if (typeof window.EventSource === "function") {
+    var NativeSource = window.EventSource;
+    var Source = function (url, conf) { return new NativeSource(fix(String(url)), conf); };
+    Source.prototype = NativeSource.prototype;
+    Source.CONNECTING = 0; Source.OPEN = 1; Source.CLOSED = 2;
+    window.EventSource = Source;
+  }
+  var nativeWindowOpen = window.open;
+  window.open = function (url) {
+    var args = Array.prototype.slice.call(arguments);
+    if (typeof url === "string") args[0] = fix(url);
+    return nativeWindowOpen.apply(window, args);
+  };
+  var nativeSet = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    if (typeof value === "string" && /^(?:href|src|action|poster)$/i.test(name)) value = fix(value);
+    return nativeSet.call(this, name, value);
+  };
+  [["HTMLAnchorElement", "href"], ["HTMLImageElement", "src"], ["HTMLIFrameElement", "src"], ["HTMLScriptElement", "src"],
+   ["HTMLLinkElement", "href"], ["HTMLSourceElement", "src"], ["HTMLMediaElement", "src"], ["HTMLFormElement", "action"]].forEach(function (pair) {
+    var ctor = window[pair[0]];
+    var desc = ctor && Object.getOwnPropertyDescriptor(ctor.prototype, pair[1]);
+    if (!desc || !desc.set) return;
+    Object.defineProperty(ctor.prototype, pair[1], {
+      configurable: true, enumerable: desc.enumerable, get: desc.get,
+      set: function (value) { desc.set.call(this, typeof value === "string" ? fix(value) : value); }
+    });
+  });
+})();
+</script>

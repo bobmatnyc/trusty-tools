@@ -6,12 +6,13 @@
 //! `start`-spawned daemon is just a detached child process whose only public
 //! handle is its name on the process table and its address file at
 //! `~/.trusty-memory/http_addr`.
-//! What: walks the process table via `sysinfo`, collects every daemon-mode
-//! `trusty-memory serve` process (not the per-session stdio bridges, not CLI
-//! calls, not `cargo run`), sends SIGTERM, polls up to five seconds for them
-//! to exit, and SIGKILLs stragglers. Mirrors the `trusty-search stop` flow so
-//! the two daemons share a stop UX. On macOS, a daemon launchd supervises is
-//! stopped through its label first (`launchd::stop_with_unit`, #8750).
+//! What: resolves this env's daemon socket and asks the kernel which pid
+//! listens on it (#12227); that pid, when the process table shows it as a
+//! daemon-mode `trusty-memory serve` (not a stdio bridge, not `cargo run`), is
+//! the only one signalled: SIGTERM, up to five seconds to exit, then SIGKILL.
+//! Nothing bound is an error naming the socket. On macOS, when the
+//! `com.trusty.memory` unit runs that same pid it is stopped through its label
+//! (`launchd::stop_with_unit`, #8750).
 //! Test: `daemon_pids_in_returns_only_daemon_mode_serve_processes`,
 //! `find_daemon_pids_finds_a_live_serve_foreground_process`,
 //! `stop_terminates_the_daemon_and_spares_a_stdio_bridge`.
@@ -23,19 +24,20 @@ use std::time::{Duration, Instant};
 /// How long `stop` waits after SIGTERM before sending SIGKILL.
 const TERM_GRACE: Duration = Duration::from_secs(5);
 
-/// Stop every live `trusty-memory` daemon owned by this user.
+/// Stop the `trusty-memory` daemon bound to this env's socket.
 ///
-/// Why: the process table is the source of truth for which daemon runs.
-/// Exits non-zero ("No daemon running") when nothing matches so
-/// shell-scripted callers can distinguish "I stopped it" from "nothing to
-/// stop", and non-zero when a daemon is still alive after SIGKILL.
-/// What: on macOS, `launchd::stop_with_unit` over [`list_processes`] and the
-/// real `com.trusty.memory` unit, whose daemon gets the shared termination
-/// grace (#8750); elsewhere, [`stop_daemons_in`] over the table alone. On a
-/// clean stop, removes the stale address file. Under
-/// `TRUSTY_DATA_DIR_OVERRIDE` none of that runs: only the daemon proven to
-/// serve the override's socket is stopped (`sandbox::stop_target`, #9140).
-/// Test: `stop_terminates_a_launchd_daemon_the_process_table_misses`,
+/// Why: #12227 — the daemon serving this env's socket is the one this env
+/// owns; a process-name scan also stopped daemons of other data dirs. Exits
+/// non-zero, naming the socket, when nothing is bound there, and non-zero when
+/// the daemon is still alive after SIGKILL.
+/// What: `sandbox::StopTarget::resolve` reads the socket's peer pid (the live
+/// socket, or the `TRUSTY_DATA_DIR_OVERRIDE` one, #9140). Live: on macOS,
+/// `launchd::stop_with_unit` for that pid and the real `com.trusty.memory`
+/// unit (#8750); elsewhere, [`stop_owner_in`]. Override: [`stop_owner_in`]
+/// only. On a clean stop, removes the stale address file.
+/// Test: `live_stop_signals_only_the_daemon_bound_to_the_env_socket`,
+/// `live_stop_with_nothing_bound_names_the_socket_and_signals_nothing`,
+/// `stop_terminates_a_launchd_daemon_the_process_table_misses`,
 /// `stop_terminates_the_daemon_and_spares_a_stdio_bridge`,
 /// `stop_reports_no_daemon_when_only_bridges_run`,
 /// `stop_fails_when_a_daemon_is_still_alive_after_sigkill`,
@@ -45,20 +47,23 @@ pub async fn handle_stop() -> Result<()> {
     let target = sandbox::StopTarget::resolve().await?;
     let procs = list_processes();
     let me = std::process::id();
-    sandbox::stop_target(&target, &procs, me, TERM_GRACE, || stop_live(&procs, me))?;
+    sandbox::stop_target(&target, &procs, me, TERM_GRACE, |socket, owner| {
+        stop_live(&procs, me, socket, owner)
+    })?;
     cleanup_addr_file();
     Ok(())
 }
 
-/// Stop the live install: the launchd unit first on macOS (#8750), then the
-/// process table.
-fn stop_live(procs: &[ProcInfo], me: u32) -> Result<()> {
-    // #8750: launchd first, by label, so a supervised daemon is never missed.
+/// Stop the live install's socket owner `owner`: through the launchd unit
+/// when it runs that pid (macOS, #8750), else by pid (#12227).
+fn stop_live(procs: &[ProcInfo], me: u32, socket: &std::path::Path, owner: u32) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         launchd::stop_with_unit(
             procs,
             me,
+            socket,
+            owner,
             TERM_GRACE,
             &launchd::UserLaunchAgent,
             trusty_common::shutdown::termination_grace(),
@@ -66,8 +71,42 @@ fn stop_live(procs: &[ProcInfo], me: u32) -> Result<()> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        stop_daemons_in(procs, me, TERM_GRACE)
+        stop_owner_in(socket, owner, procs, me, TERM_GRACE)
     }
+}
+
+/// Stop `owner`, the pid serving `socket`, and no other process.
+///
+/// Why: #12227 — the socket owner is the one daemon this env may stop. The
+/// table check (#9140) refuses a listener that is not a daemon-mode
+/// `trusty-memory`, so a bridge or a foreign process is never signalled.
+/// What: refuses unless `owner` is in [`daemon_pids_in`]`(procs, me)`, then
+/// runs [`stop_daemons_in`] over that one row.
+///
+/// # Errors
+///
+/// An owner that is `me` or not a `trusty-memory` daemon in `procs`, naming
+/// `socket`; every [`stop_daemons_in`] error.
+///
+/// Test: `live_stop_signals_only_the_daemon_bound_to_the_env_socket`,
+/// `sandbox_stop_signals_only_the_socket_owner`,
+/// `sandbox_stop_without_proof_of_ownership_fails_and_signals_nothing`.
+pub(crate) fn stop_owner_in(
+    socket: &std::path::Path,
+    owner: u32,
+    procs: &[ProcInfo],
+    me: u32,
+    grace: Duration,
+) -> Result<()> {
+    if !daemon_pids_in(procs, me).contains(&owner) {
+        bail!(
+            "pid {owner} serves {} but is not a trusty-memory daemon in the process table; \
+             refusing to signal it (#9140)",
+            socket.display()
+        );
+    }
+    let owned: Vec<ProcInfo> = procs.iter().filter(|p| p.pid == owner).cloned().collect();
+    stop_daemons_in(&owned, me, grace)
 }
 
 /// Signal the daemons in `procs` (excluding `me`) until they exit.

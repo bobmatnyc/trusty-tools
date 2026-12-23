@@ -15,7 +15,8 @@ use crate::cli::Command;
 /// What: `--egress-guard` first — it is a fail-closed deny layer, so it wins
 /// any flag combination (#8454) — then `--pm-guard`, `--pm-guard-shadow` (#11431),
 /// `--divert-check`, `--prompt-feedback`, `--standing-rules` (#10960),
-/// `--turn-task` (#11398), else the daemon relay. `hook` is always a
+/// `--turn-task` (#11398), `--completion-evidence` (#10575),
+/// `--capture-prompt` (#9389), else the daemon relay. `hook` is always a
 /// [`Command::Hook`]; any other variant is a caller bug and returns an error.
 /// Test: `egress_denies_each_family_tool_name` reaches the egress branch through
 /// the binary; `cli_parses_hook_egress_guard` the flag.
@@ -34,6 +35,7 @@ pub(crate) async fn run(
         turn_task,
         pm_guard_shadow,
         completion_evidence,
+        capture_prompt,
     } = hook
     else {
         anyhow::bail!("hook_mode::run was handed a command that is not `tm hook`");
@@ -65,6 +67,9 @@ pub(crate) async fn run(
     } else if completion_evidence {
         crate::commands::completion_evidence_hook::completion_evidence_hook();
         Ok(())
+    // #9389: fail-open prompt capture; writes to trusty-memory, not the daemon.
+    } else if capture_prompt {
+        crate::commands::prompt_capture_hook::capture_prompt_hook().await
     } else {
         crate::commands::misc::hook(client, url).await
     }

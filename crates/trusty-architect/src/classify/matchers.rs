@@ -240,7 +240,7 @@ pub(crate) fn is_rc_failed(line: &str) -> bool {
 }
 
 /// `RC_ACTIVE`: `(?:^|[\s|·])/rc\s*$`, the status line while Remote Control
-/// is connected (df-T7i P1b; the prototype's ar-T75 field).
+/// is connected (df-T7i P1b; a prototype status field).
 pub(crate) fn is_rc_active(line: &str) -> bool {
     let Some(before) = line.trim_end_matches(is_space).strip_suffix("/rc") else {
         return false;
@@ -330,11 +330,40 @@ fn hit_your_limit(s: &[char]) -> bool {
     word > 0 && tail.get(word) == Some(&' ') && usage_limit(&tail[word + 1..])
 }
 
-/// `ERROR.search(line)`: `Traceback|API Error|Error: Exit code`.
+/// `ERROR.search(line)`: `Traceback|API Error`.
+// #13398, #12294 C4a: `Error: Exit code N` is a session's own command result, no longer scraped.
 pub(crate) fn is_error(line: &str) -> bool {
-    ["Traceback", "API Error", "Error: Exit code"]
-        .iter()
-        .any(|m| line.contains(m))
+    ["Traceback", "API Error"].iter().any(|m| line.contains(m))
+}
+
+/// `input_state.rule_label(row)`: the label inside a rule row
+/// (`──── tm-architect ─`), `""` for a plain rule (#12294 C4a).
+///
+/// `^\s*[─━]{3,}\s+(\S.*?)\s+[─━]+\s*$` on the row with SGR codes removed:
+/// the shortest label after the leading rule run that leaves whitespace, a
+/// rule run and trailing whitespace.
+pub(crate) fn rule_label(row: &str) -> String {
+    let c: Vec<char> = strip_sgr(row).chars().collect();
+    let mut i = c.iter().take_while(|x| is_space(**x)).count();
+    let run = c[i..].iter().take_while(|x| is_rule_char(**x)).count();
+    if run < 3 {
+        return String::new();
+    }
+    i += run;
+    let gap = c[i..].iter().take_while(|x| is_space(**x)).count();
+    if gap == 0 || i + gap >= c.len() {
+        return String::new();
+    }
+    let start = i + gap;
+    let tail_ok = |e: usize| {
+        let ws = c[e..].iter().take_while(|x| is_space(**x)).count();
+        let rule = c[e + ws..].iter().take_while(|x| is_rule_char(**x)).count();
+        ws > 0 && rule > 0 && c[e + ws + rule..].iter().all(|x| is_space(*x))
+    };
+    (start + 1..=c.len())
+        .find(|&e| tail_ok(e))
+        .map(|e| c[start..e].iter().collect())
+        .unwrap_or_default()
 }
 
 fn digits_at(s: &[char], i: usize) -> usize {

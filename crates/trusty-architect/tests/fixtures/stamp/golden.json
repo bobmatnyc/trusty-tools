@@ -1,0 +1,2323 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "78fc1e288861491591234216a2dc5647ba689f47",
+  "scripts_tree": "a5a4b94a00c4254d3fd58bc758954b72c20202f2",
+  "scripts": {
+   "datg.py": "1b2fb4ea5a013c9d0ba865a7b0ec8b6599b8236e",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "owner_item_check.py": "303802f46440b3b24b25eb808f4ea8de7dfd8dce",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "recorded_with": {
+  "python": "3.14.8"
+ },
+ "now": 1796256000,
+ "to_epoch": [
+  {
+   "text": "1796256000",
+   "result": {
+    "ok": 1796256000.0
+   }
+  },
+  {
+   "text": "0",
+   "result": {
+    "ok": 0.0
+   }
+  },
+  {
+   "text": "",
+   "result": {
+    "error": "datg.DatgError: bad time ''; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
+   }
+  },
+  {
+   "text": "007",
+   "result": {
+    "ok": 7.0
+   }
+  },
+  {
+   "text": "１２３",
+   "result": {
+    "ok": 123.0
+   }
+  },
+  {
+   "text": "٣",
+   "result": {
+    "ok": 3.0
+   }
+  },
+  {
+   "text": "2026-12-03T00:00Z",
+   "result": {
+    "ok": 1796256000.0
+   }
+  },
+  {
+   "text": "2026-12-03T00:00:59Z",
+   "result": {
+    "ok": 1796256059.0
+   }
+  },
+  {
+   "text": "2026-12-03t00:00z",
+   "result": {
+    "ok": 1796256000.0
+   }
+  },
+  {
+   "text": "2026-1-3T0:0Z",
+   "result": {
+    "ok": 1767398400.0
+   }
+  },
+  {
+   "text": "2026-02-30T00:00Z",
+   "result": {
+    "error": "datg.DatgError: bad time '2026-02-30T00:00Z'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
+   }
+  },
+  {
+   "text": "2026-12-03T00:00:60Z",
+   "result": {
+    "error": "datg.DatgError: bad time '2026-12-03T00:00:60Z'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
+   }
+  },
+  {
+   "text": "2026-12-03 00:00",
+   "result": {
+    "error": "datg.DatgError: bad time '2026-12-03 00:00'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
+   }
+  },
+  {
+   "text": "2026-12-03T00:00Z ",
+   "result": {
+    "error": "datg.DatgError: bad time '2026-12-03T00:00Z '; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
+   }
+  },
+  {
+   "text": "-5",
+   "result": {
+    "error": "datg.DatgError: bad time '-5'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
+   }
+  },
+  {
+   "text": "1.5",
+   "result": {
+    "error": "datg.DatgError: bad time '1.5'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
+   }
+  },
+  {
+   "text": "later",
+   "result": {
+    "error": "datg.DatgError: bad time 'later'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
+   }
+  },
+  {
+   "text": "12a",
+   "result": {
+    "error": "datg.DatgError: bad time '12a'; use ISO YYYY-MM-DDTHH:MMZ or epoch seconds"
+   }
+  }
+ ],
+ "read_json": [
+  {
+   "name": "missing",
+   "files": {},
+   "result": {
+    "ok": "{}"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "object",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 2, \"stale_turns\": 1}"
+   },
+   "result": {
+    "ok": "{\"v\":2,\"stale_turns\":1}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": 2, \"stale_turns\": 1}"
+   }
+  },
+  {
+   "name": "list",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": "[1, 2]"
+   },
+   "result": {
+    "ok": "{}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "[1, 2]"
+   }
+  },
+  {
+   "name": "string",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": "\"x\""
+   },
+   "result": {
+    "ok": "{}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "\"x\""
+   }
+  },
+  {
+   "name": "malformed",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": "
+   },
+   "result": {
+    "ok": "{}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": "
+   }
+  },
+  {
+   "name": "empty",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": ""
+   },
+   "result": {
+    "ok": "{}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": ""
+   }
+  },
+  {
+   "name": "bad-utf8",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": {
+     "hex": "7b2276223a2231ff227d"
+    }
+   },
+   "result": {
+    "ok": "{}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\":\"1�\"}"
+   }
+  },
+  {
+   "name": "bom",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": {
+     "hex": "efbbbf7b7d"
+    }
+   },
+   "result": {
+    "ok": "{}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "﻿{}"
+   }
+  },
+  {
+   "name": "nan",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": NaN, \"x\": 1}"
+   },
+   "result": {
+    "ok": "{\"v\":NaN,\"x\":1}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": NaN, \"x\": 1}"
+   }
+  },
+  {
+   "name": "repeated-key",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 1, \"w\": 2, \"v\": 3}"
+   },
+   "result": {
+    "ok": "{\"v\":3,\"w\":2}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": 1, \"w\": 2, \"v\": 3}"
+   }
+  },
+  {
+   "name": "directory",
+   "files": {
+    "proj/.trusty-mpm/datg/stamp.json": {
+     "dir": true
+    }
+   },
+   "result": {
+    "ok": "{}"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": {
+     "dir": []
+    }
+   }
+  }
+ ],
+ "stamp_path": [
+  {
+   "name": "legacy",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   },
+   "session": null,
+   "result": {
+    "ok": "{tmp}/proj/.trusty-mpm/datg/stamp.json"
+   },
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "per-pm-session",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/pm-a/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   },
+   "session": "pm-a",
+   "result": {
+    "ok": "{tmp}/proj/.trusty-mpm/datg/pm-a/stamp.json"
+   },
+   "stderr": "",
+   "after": {
+    "pm-a": {
+     "dir": [
+      "state.json"
+     ]
+    },
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  }
+ ],
+ "turn_tools": [
+  {
+   "name": "missing",
+   "files": {},
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "null"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "directory",
+   "files": {
+    "t.jsonl": {
+     "dir": true
+    }
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "null"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "empty",
+   "files": {
+    "t.jsonl": ""
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "last-turn-only",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"first\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_x\", \"content\": \"ok\"}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"second\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"hi\"}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_x\", \"content\": \"ok\"}]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Write\", \"input\": {\"file_path\": \"b\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Read\", \"input\": {\"file_path\": \"c\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Write\",\"input\":{\"file_path\":\"b\"}},{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Read\",\"input\":{\"file_path\":\"c\"}},{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "text-block-ends-turn",
+   "files": {
+    "t.jsonl": "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git push\"}}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"x\"}]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "tool-result-continues",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git push\"}}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_x\", \"content\": \"ok\"}]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}},{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"git push\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "non-dict-user-blocks-continue",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git push\"}}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [\"text\", 3]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}},{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"git push\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "empty-user-string-ends-turn",
+   "files": {
+    "t.jsonl": "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git push\"}}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "user-no-message-continues",
+   "files": {
+    "t.jsonl": "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git push\"}}]}}\n{\"type\": \"user\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}},{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"git push\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "falsy-message",
+   "files": {
+    "t.jsonl": "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git push\"}}]}}\n{\"type\": \"user\", \"message\": null}\n{\"type\": \"assistant\", \"message\": []}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}},{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"git push\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "assistant-string-content",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "non-dict-and-non-tool-blocks",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [\"x\", {\"type\": \"tool_use\"}, 4, {\"name\": \"Edit\"}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\"}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "garbage-and-blank-lines",
+   "files": {
+    "t.jsonl": "not json\n\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{bad\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "crlf",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\r\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\r\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "line-separator-splits",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"echo   git push\"}}]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "bad-utf8",
+   "files": {
+    "t.jsonl": {
+     "hex": "7b2274797065223a202275736572222c20226d657373616765223a207b22726f6c65223a202275736572222c2022636f6e74656e74223a2022676f227d7d0aff0a7b2274797065223a2022617373697374616e74222c20226d657373616765223a207b22726f6c65223a2022617373697374616e74222c2022636f6e74656e74223a205b7b2274797065223a2022746f6f6c5f757365222c20226964223a2022746f6f6c755f78222c20226e616d65223a202242617368222c2022696e707574223a207b22636f6d6d616e64223a20226c73227d7d5d7d7d0a"
+    }
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "bad-utf8-in-string",
+   "files": {
+    "t.jsonl": {
+     "hex": "7b2274797065223a202275736572222c20226d657373616765223a207b22726f6c65223a202275736572222c2022636f6e74656e74223a2022676f227d7d0a7b2274797065223a2022617373697374616e74222c20226d657373616765223a207b22726f6c65223a2022617373697374616e74222c2022636f6e74656e74223a205b7b2274797065223a2022746f6f6c5f757365222c20226964223a2022746f6f6c755f78222c20226e616d65223a202242617368222c2022696e707574223a207b22636f6d6d616e64223a20226c7320e282227d7d5d7d7d0a"
+    }
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls �\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "tail-drops-partial-line",
+   "files": {
+    "t.jsonl": "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git push\"}}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 120,
+   "result": {
+    "ok": "[]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "tail-without-newline",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 10,
+   "result": {
+    "ok": "[]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "tail-equal-size",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls\"}}]}}\n"
+   },
+   "tail_bytes": 215,
+   "result": {
+    "ok": "[{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"Bash\",\"input\":{\"command\":\"ls\"}}]"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "list-line-raises",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n[1]\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "int-line-raises",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n5\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "error": "AttributeError: 'int' object has no attribute 'get'"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "null-line-raises",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\nnull\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "error": "AttributeError: 'NoneType' object has no attribute 'get'"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "string-message-raises",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": \"hi\"}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "stderr": "",
+   "after": {}
+  },
+  {
+   "name": "list-message-raises",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": [1]}\n"
+   },
+   "tail_bytes": 2000000,
+   "result": {
+    "error": "AttributeError: 'list' object has no attribute 'get'"
+   },
+   "stderr": "",
+   "after": {}
+  }
+ ],
+ "log_hook_warning": [
+  {
+   "name": "first-line",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   },
+   "session": null,
+   "msg": "DATG: dispatch names no goal id.",
+   "result": {
+    "ok": null
+   },
+   "stderr": "",
+   "after": {
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"hook_warning\",\"text\":\"DATG: dispatch names no goal id.\"}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "appends",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-12-02T00:00Z\", \"id\": \"zq-T01\", \"ev\": \"open\"}\n"
+   },
+   "session": "pm-a",
+   "msg": "DATG: two\nlines é",
+   "result": {
+    "ok": null
+   },
+   "stderr": "",
+   "after": {
+    "log.jsonl": "{\"t\": \"2026-12-02T00:00Z\", \"id\": \"zq-T01\", \"ev\": \"open\"}\n{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"pm-a\",\"kind\":\"hook_warning\",\"text\":\"DATG: two\\nlines é\"}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "log-is-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/log.jsonl": {
+     "dir": true
+    }
+   },
+   "session": null,
+   "msg": "x",
+   "result": {
+    "ok": null
+   },
+   "stderr": "",
+   "after": {
+    "log.jsonl": {
+     "dir": []
+    },
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "no-ledger-directory",
+   "files": {
+    "proj/keep": ""
+   },
+   "session": null,
+   "msg": "x",
+   "result": {
+    "ok": null
+   },
+   "stderr": "",
+   "after": {}
+  }
+ ],
+ "stamp_turn": [
+  {
+   "name": "no-transcript",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   },
+   "payload": {},
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "transcript-empty-path",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   },
+   "payload": {
+    "transcript_path": ""
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "transcript-missing",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "transcript-path-list",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}"
+   },
+   "payload": {
+    "transcript_path": [
+     1
+    ]
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: expected str, bytes or os.PathLike object, not list"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "transcript-path-dict",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}"
+   },
+   "payload": {
+    "transcript_path": {
+     "a": 1
+    }
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: expected str, bytes or os.PathLike object, not dict"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "transcript-path-float",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}"
+   },
+   "payload": {
+    "transcript_path": 1.5
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: expected str, bytes or os.PathLike object, not float"
+   },
+   "stderr": "",
+   "after": {
+    "stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "read-only-turn",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls -la\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "edit-first-stale",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "edit-with-session",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": "pm-a",
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"pm-a\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "edit-float-now",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000.9,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "edit-again-keeps-position",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"changed_epoch\": 100, \"v\": 3, \"stale_turns\": 2}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":3,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":3,\"text\":\"turn changed state without an IL write (3 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":3,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "unchanged-keeps-changed-epoch",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls -la\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": \"x\"}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":2,\"changed_epoch\":\"x\"}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":2,\"changed_epoch\":\"x\"}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "changed-epoch-zero-dropped",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls -la\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 1, \"changed_epoch\": 0}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "newer-state-resets",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":4,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":4,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "same-state-not-reset",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls -la\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2, \"changed_epoch\": 100}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":2,\"changed_epoch\":100}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":2,\"changed_epoch\":100}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stamp-v-string",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": \"3\", \"stale_turns\": 1}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":4,\"stale_turns\":2,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":2,\"text\":\"turn changed state without an IL write (2 in a row)\"}\n",
+    "stamp.json": "{\"v\":4,\"stale_turns\":2,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stamp-v-bool",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": true, \"stale_turns\": 1}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":4,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":4,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stamp-v-float",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3.0, \"stale_turns\": 1}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":4,\"stale_turns\":2,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":2,\"text\":\"turn changed state without an IL write (2 in a row)\"}\n",
+    "stamp.json": "{\"v\":4,\"stale_turns\":2,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 4, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "datg-write-resets",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"python3 scripts/datg.py write --json x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "datg-and-git-is-ours",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git commit -m x; python3 datg.py stamp\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 5, \"changed_epoch\": 9}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-string",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": \" 1_0 \"}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":11,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":11,\"text\":\"turn changed state without an IL write (11 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":11,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-float",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": 2.9}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":3,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":3,\"text\":\"turn changed state without an IL write (3 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":3,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-negative-float",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": -2.9}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":-1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":-1,\"text\":\"turn changed state without an IL write (-1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":-1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-true",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": true}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":2,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":2,\"text\":\"turn changed state without an IL write (2 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":2,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-unicode-digits",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": \"١٢\"}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":13,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":13,\"text\":\"turn changed state without an IL write (13 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":13,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-signed",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls -la\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": \"-7\"}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":-7}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":-7}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-bad-string",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": \"x\"}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "ValueError: invalid literal for int() with base 10: 'x'"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\": 3, \"stale_turns\": \"x\"}",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-double-underscore",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls -la\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": \"1__0\"}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "ValueError: invalid literal for int() with base 10: '1__0'"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\": 3, \"stale_turns\": \"1__0\"}",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-list",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": [1]}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: int() argument must be a string, a bytes-like object or a real number, not 'list'"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\": 3, \"stale_turns\": [1]}",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-object",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": {\"a\": 1}}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: int() argument must be a string, a bytes-like object or a real number, not 'dict'"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\": 3, \"stale_turns\": {\"a\": 1}}",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-nan",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": NaN}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "ValueError: cannot convert float NaN to integer"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\": 3, \"stale_turns\": NaN}",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-infinity",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": -Infinity}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "OverflowError: cannot convert float infinity to integer"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\": 3, \"stale_turns\": -Infinity}",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stale-turns-falsy",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3, \"stale_turns\": \"\"}"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stamp-malformed",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "{\"v\": 3,"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stamp-list",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": "[3]"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "state-missing",
+   "files": {
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "datg.DatgError: state.json missing; run init"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": ""
+   }
+  },
+  {
+   "name": "state-bad-shape",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 1}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "datg.DatgError: state.json malformed (bad shape); refusing to write"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "state.json": "{\"code\": \"zq\", \"v\": 1}"
+   }
+  },
+  {
+   "name": "log-is-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": {
+     "dir": true
+    }
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "datg: log write failed ([Errno 21] Is a directory: '{tmp}/proj/.trusty-mpm/datg/log.jsonl')\n",
+   "after": {
+    ".lock": "",
+    "log.jsonl": {
+     "dir": []
+    },
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "stamp-is-directory",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/stamp.json": {
+     "dir": true
+    }
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "IsADirectoryError: [Errno 21] Is a directory: '{tmp}/proj/.trusty-mpm/datg/stamp.json.tmp.13022' -> '{tmp}/proj/.trusty-mpm/datg/stamp.json'"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": {
+     "dir": []
+    },
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "log-appended-after-old-lines",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {\"file_path\": \"a\"}}]}}\n",
+    "proj/.trusty-mpm/datg/log.jsonl": "{\"t\": \"2026-12-02T00:00Z\", \"id\": \"zq-T01\", \"ev\": \"open\"}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"t\": \"2026-12-02T00:00Z\", \"id\": \"zq-T01\", \"ev\": \"open\"}\n{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "mutating-tools",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Read\", \"input\": {}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Grep\", \"input\": {}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"MultiEdit\", \"input\": {}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "each-mutating-tool",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"NotebookEdit\", \"input\": {}}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_x\", \"content\": \"ok\"}]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"CronDelete\", \"input\": {}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "agent-tool",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Agent\", \"input\": {\"prompt\": \"x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "send-message-tool",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"SendMessage\", \"input\": {}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "list-name-raises",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"name\": [\"Edit\"]}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: cannot use 'list' as a set element (unhashable type: 'list')"
+   },
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "dict-name-raises",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"name\": {}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "TypeError: cannot use 'dict' as a set element (unhashable type: 'dict')"
+   },
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "list-name-after-edit",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Edit\", \"input\": {}}, {\"type\": \"tool_use\", \"name\": [\"Edit\"]}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "bash-input-string-raises",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"name\": \"Bash\", \"input\": \"git push\"}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "error": "AttributeError: 'str' object has no attribute 'get'"
+   },
+   "stderr": "",
+   "after": {
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "other-input-string-ok",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"name\": \"Read\", \"input\": \"x\"}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "bash-input-falsy",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"name\": \"Bash\", \"input\": []}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "bash-command-list",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": [\"git commit\"]}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "bash-command-null",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": null}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "bash-command-number",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": 5}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "bash-no-command",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"description\": \"x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "git-commit",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git commit -m 'x'\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "git-each-verb",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git cherry-pick a\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git am < p\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "git-am-prefix-only",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git amend\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git commitx\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"agit push\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git-commit x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "git-status-read-only",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git status && git log --oneline\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git diff\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "git-unit-separator",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git\\u001fcommit\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "git-ideographic-space",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git　push\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "git-before-unicode-letter",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"git pushé\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "gh-pr-create",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"gh pr create --fill\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "gh-read-only",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"gh pr view 1\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"gh issue list\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"gh run watch\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "gh-run-rerun",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"gh  run\\trerun 5\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "cargo-publish",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"cargo publish -p x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "cargo-publishing",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"cargo publishing\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "tmux-send-keys",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"tmux send-keys -t x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "rm-at-start",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"rm -rf x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "rm-after-semicolon",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls;  mv a b\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "rm-after-pipe-tab",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"echo|rm\\tx\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "rm-after-and",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"make && rm x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "log.jsonl": "{\"ts\":\"2026-12-03T00:00Z\",\"session\":\"\",\"kind\":\"stale_il\",\"n\":1,\"text\":\"turn changed state without an IL write (1 in a row)\"}\n",
+    "stamp.json": "{\"v\":3,\"stale_turns\":1,\"changed_epoch\":1796256000}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "rm-leading-space",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"  rm x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "rm-no-trailing-space",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls; rm\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "rmdir-not-rm",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"rmdir x\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"xrm y\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"ls ; rmx\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  },
+  {
+   "name": "rm-in-word",
+   "files": {
+    "proj/.trusty-mpm/datg/state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"go\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"toolu_x\", \"name\": \"Bash\", \"input\": {\"command\": \"echo farm x\"}}]}}\n"
+   },
+   "payload": {
+    "transcript_path": "{tmp}/t.jsonl"
+   },
+   "now": 1796256000,
+   "session": null,
+   "result": {
+    "ok": "{\"v\":3,\"stale_turns\":0}"
+   },
+   "stderr": "",
+   "after": {
+    ".lock": "",
+    "stamp.json": "{\"v\":3,\"stale_turns\":0}\n",
+    "state.json": "{\"code\": \"zq\", \"v\": 3, \"next\": {}, \"goals\": [], \"items\": [], \"tasks\": []}"
+   }
+  }
+ ]
+}

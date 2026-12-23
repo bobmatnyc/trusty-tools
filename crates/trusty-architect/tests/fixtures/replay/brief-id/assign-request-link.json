@@ -1,0 +1,30 @@
+{
+  "version": 3,
+  "argv": [
+    "assign",
+    "local/briefs/ask.md",
+    "--request",
+    "--link",
+    "MB000g"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/briefs/ask.md": "# Ask for the port\n\nbody\n",
+    "local/briefs/registry.jsonl": "{\"id\": \"MB000g\", \"path\": \"local/briefs/b.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\"}\n"
+  },
+  "reads": [
+    "local/briefs/ask.md",
+    "local/briefs/registry.jsonl"
+  ],
+  "stdout": "MR0000\tassigned\tlocal/briefs/ask.md\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {
+    "local/briefs/ask.md": "<!-- brief-id: MR0000 -->\n# MR0000: Ask for the port\n\nbody\n",
+    "local/briefs/registry.jsonl": "{\"id\": \"MB000g\", \"path\": \"local/briefs/b.md\", \"title\": \"T\", \"created\": \"2026-11-01T00:00:00Z\", \"project\": \"architect\", \"request\": \"MR0000\"}\n{\"id\": \"MR0000\", \"path\": \"local/briefs/ask.md\", \"title\": \"Ask for the port\", \"created\": \"2026-11-27T13:00:00Z\", \"project\": \"architect\", \"brief\": \"MB000g\"}\n"
+  },
+  "clock": 1795784400
+}

@@ -1,0 +1,1455 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "13d320864616d09fdef923f4016adfd5647ba0f8",
+  "scripts_tree": "b1f1cbfe319c33e4c94f71f5b6aba604386fa46e",
+  "scripts": {
+   "board_feed.py": "f8158e38fe0ee418acd2d95719c6933b48f5a985",
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_feed.py": "aa3f39f6133e455b47f54cd16fbcc3ab194459ee",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "token_watch.py#blob": "a4b4b909eddfa490d0ede52011b7c1a5085ef04f",
+   "user_state.py": "3f6a4a9a45faee0f5b02a78ed34a99712555f111"
+  }
+ },
+ "view": "board",
+ "cases": [
+  {
+   "name": "first-sight",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [\"S01\", \"S02\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"owner-a/45\": {\"Todo\": 2, \"Done\": 1, \"In Progress\": 1, \"No Status\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [],\\n   \\\"snapshot\\\": {\\n    \\\"PVTI_a1\\\": {\\n     \\\"n\\\": \\\"#11\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a2\\\": {\\n     \\\"n\\\": \\\"#12\\\",\\n     \\\"s\\\": \\\"Done\\\"\\n    },\\n    \\\"PVTI_a3\\\": {\\n     \\\"n\\\": \\\"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\\\",\\n     \\\"s\\\": \\\"No Status\\\"\\n    },\\n    \\\"PVTI_a4\\\": {\\n     \\\"n\\\": \\\"zero number\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a5\\\": {\\n     \\\"n\\\": \\\"#13\\\",\\n     \\\"s\\\": \\\"In Progress\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 3, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\", \"-f\", \"after=c1\"]], \"last_cost\": 3}"
+  },
+  {
+   "name": "moves-v2",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {\n  \"owner-a/45\": {\n   \"v\": 2,\n   \"snapshot\": {\n    \"PVTI_a1\": {\n     \"s\": \"In Progress\",\n     \"n\": \"#11\"\n    },\n    \"PVTI_a2\": {\n     \"s\": \"Done\",\n     \"n\": \"#12\"\n    },\n    \"PVTI_gone\": {\n     \"s\": \"Todo\",\n     \"n\": \"#9\"\n    }\n   },\n   \"recent\": [\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    },\n    {\n     \"ts\": \"t0\",\n     \"item\": \"#1\",\n     \"from\": \"a\",\n     \"to\": \"b\"\n    }\n   ],\n   \"last_run\": 1.0\n  }\n }\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [\"S01\", \"S02\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"owner-a/45\": {\"Todo\": 2, \"Done\": 1, \"In Progress\": 1, \"No Status\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [\\n    {\\n     \\\"from\\\": \\\"In Progress\\\",\\n     \\\"item\\\": \\\"#11\\\",\\n     \\\"to\\\": \\\"Todo\\\",\\n     \\\"ts\\\": \\\"2025-12-02T18:26:40Z\\\"\\n    },\\n    {\\n     \\\"from\\\": \\\"(none)\\\",\\n     \\\"item\\\": \\\"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\\\",\\n     \\\"to\\\": \\\"No Status\\\",\\n     \\\"ts\\\": \\\"2025-12-02T18:26:40Z\\\"\\n    },\\n    {\\n     \\\"from\\\": \\\"(none)\\\",\\n     \\\"item\\\": \\\"zero number\\\",\\n     \\\"to\\\": \\\"Todo\\\",\\n     \\\"ts\\\": \\\"2025-12-02T18:26:40Z\\\"\\n    },\\n    {\\n     \\\"from\\\": \\\"(none)\\\",\\n     \\\"item\\\": \\\"#13\\\",\\n     \\\"to\\\": \\\"In Progress\\\",\\n     \\\"ts\\\": \\\"2025-12-02T18:26:40Z\\\"\\n    },\\n    {\\n     \\\"from\\\": \\\"Todo\\\",\\n     \\\"item\\\": \\\"#9\\\",\\n     \\\"to\\\": \\\"(removed)\\\",\\n     \\\"ts\\\": \\\"2025-12-02T18:26:40Z\\\"\\n    },\\n    {\\n     \\\"from\\\": \\\"a\\\",\\n     \\\"item\\\": \\\"#1\\\",\\n     \\\"to\\\": \\\"b\\\",\\n     \\\"ts\\\": \\\"t0\\\"\\n    },\\n    {\\n     \\\"from\\\": \\\"a\\\",\\n     \\\"item\\\": \\\"#1\\\",\\n     \\\"to\\\": \\\"b\\\",\\n     \\\"ts\\\": \\\"t0\\\"\\n    },\\n    {\\n     \\\"from\\\": \\\"a\\\",\\n     \\\"item\\\": \\\"#1\\\",\\n     \\\"to\\\": \\\"b\\\",\\n     \\\"ts\\\": \\\"t0\\\"\\n    },\\n    {\\n     \\\"from\\\": \\\"a\\\",\\n     \\\"item\\\": \\\"#1\\\",\\n     \\\"to\\\": \\\"b\\\",\\n     \\\"ts\\\": \\\"t0\\\"\\n    },\\n    {\\n     \\\"from\\\": \\\"a\\\",\\n     \\\"item\\\": \\\"#1\\\",\\n     \\\"to\\\": \\\"b\\\",\\n     \\\"ts\\\": \\\"t0\\\"\\n    }\\n   ],\\n   \\\"snapshot\\\": {\\n    \\\"PVTI_a1\\\": {\\n     \\\"n\\\": \\\"#11\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a2\\\": {\\n     \\\"n\\\": \\\"#12\\\",\\n     \\\"s\\\": \\\"Done\\\"\\n    },\\n    \\\"PVTI_a3\\\": {\\n     \\\"n\\\": \\\"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\\\",\\n     \\\"s\\\": \\\"No Status\\\"\\n    },\\n    \\\"PVTI_a4\\\": {\\n     \\\"n\\\": \\\"zero number\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a5\\\": {\\n     \\\"n\\\": \\\"#13\\\",\\n     \\\"s\\\": \\\"In Progress\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 3, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [{\"from\": \"In Progress\", \"item\": \"#11\", \"to\": \"Todo\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"(none)\", \"item\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"to\": \"No Status\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"(none)\", \"item\": \"zero number\", \"to\": \"Todo\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"(none)\", \"item\": \"#13\", \"to\": \"In Progress\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"Todo\", \"item\": \"#9\", \"to\": \"(removed)\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [{\"from\": \"In Progress\", \"item\": \"#11\", \"to\": \"Todo\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"(none)\", \"item\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\", \"to\": \"No Status\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"(none)\", \"item\": \"zero number\", \"to\": \"Todo\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"(none)\", \"item\": \"#13\", \"to\": \"In Progress\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"Todo\", \"item\": \"#9\", \"to\": \"(removed)\", \"ts\": \"2025-12-02T18:26:40Z\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}, {\"from\": \"a\", \"item\": \"#1\", \"to\": \"b\", \"ts\": \"t0\"}], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\", \"-f\", \"after=c1\"]], \"last_cost\": 3}"
+  },
+  {
+   "name": "moves-legacy-snapshot",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {\n  \"owner-a/45\": {\n   \"snapshot\": {\n    \"PVTI_a1\": {\n     \"s\": \"In Progress\",\n     \"n\": \"#11\"\n    },\n    \"PVTI_a2\": {\n     \"s\": \"Done\",\n     \"n\": \"#12\"\n    },\n    \"PVTI_gone\": {\n     \"s\": \"Todo\",\n     \"n\": \"#9\"\n    }\n   },\n   \"last_run\": 1.0\n  }\n }\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [\"S01\", \"S02\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"owner-a/45\": {\"Todo\": 2, \"Done\": 1, \"In Progress\": 1, \"No Status\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [\\n    {\\n     \\\"from\\\": \\\"In Progress\\\",\\n     \\\"item\\\": \\\"#11\\\",\\n     \\\"to\\\": \\\"Todo\\\",\\n     \\\"ts\\\": \\\"2025-12-02T18:26:40Z\\\"\\n    }\\n   ],\\n   \\\"snapshot\\\": {\\n    \\\"PVTI_a1\\\": {\\n     \\\"n\\\": \\\"#11\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a2\\\": {\\n     \\\"n\\\": \\\"#12\\\",\\n     \\\"s\\\": \\\"Done\\\"\\n    },\\n    \\\"PVTI_a3\\\": {\\n     \\\"n\\\": \\\"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\\\",\\n     \\\"s\\\": \\\"No Status\\\"\\n    },\\n    \\\"PVTI_a4\\\": {\\n     \\\"n\\\": \\\"zero number\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a5\\\": {\\n     \\\"n\\\": \\\"#13\\\",\\n     \\\"s\\\": \\\"In Progress\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 3, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [{\"from\": \"In Progress\", \"item\": \"#11\", \"to\": \"Todo\", \"ts\": \"2025-12-02T18:26:40Z\"}], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [{\"from\": \"In Progress\", \"item\": \"#11\", \"to\": \"Todo\", \"ts\": \"2025-12-02T18:26:40Z\"}], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\", \"-f\", \"after=c1\"]], \"last_cost\": 3}"
+  },
+  {
+   "name": "dry-run",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {\n  \"owner-a/45\": {\n   \"v\": 2,\n   \"snapshot\": {\n    \"PVTI_a1\": {\n     \"s\": \"In Progress\",\n     \"n\": \"#11\"\n    },\n    \"PVTI_a2\": {\n     \"s\": \"Done\",\n     \"n\": \"#12\"\n    },\n    \"PVTI_gone\": {\n     \"s\": \"Todo\",\n     \"n\": \"#9\"\n    }\n   }\n  }\n }\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "dry_run": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {\"owner-a/45\": {\"Todo\": 2, \"Done\": 1, \"In Progress\": 1, \"No Status\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"v\\\": 2,\\n   \\\"snapshot\\\": {\\n    \\\"PVTI_a1\\\": {\\n     \\\"s\\\": \\\"In Progress\\\",\\n     \\\"n\\\": \\\"#11\\\"\\n    },\\n    \\\"PVTI_a2\\\": {\\n     \\\"s\\\": \\\"Done\\\",\\n     \\\"n\\\": \\\"#12\\\"\\n    },\\n    \\\"PVTI_gone\\\": {\\n     \\\"s\\\": \\\"Todo\\\",\\n     \\\"n\\\": \\\"#9\\\"\\n    }\\n   }\\n  }\\n }\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\", \"-f\", \"after=c1\"]], \"last_cost\": 3}"
+  },
+  {
+   "name": "not-due-active",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {\n  \"owner-a/45\": {\n   \"last_run\": 1764699400.25\n  }\n }\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "user_state": "active"
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": false, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764699400.25\\n  }\\n }\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [], \"last_cost\": 0}"
+  },
+  {
+   "name": "due-active-org",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {\n  \"org-b/2\": {\n   \"last_run\": 1764699099.25\n  }\n }\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "org-b/2",
+      "owner": "org-b",
+      "number": 2,
+      "gh_config": "gh-b",
+      "url": "https://host.example.com/orgs/org-b/projects/2",
+      "sessions": [
+       "tm-gamma"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 3000}}}"
+     },
+     {
+      "match": [
+       "login=org-b"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 1, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"I1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}]}}}}}"
+     }
+    ],
+    "user_state": "active"
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [\"S03\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"org-b/2\": {\"Todo\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"org-b/2\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [],\\n   \\\"snapshot\\\": {\\n    \\\"I1\\\": {\\n     \\\"n\\\": \\\"#1\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 6, \"data\": {\"board\": {\"counts\": {\"Todo\": 1}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"org-b/2\", \"recent\": [], \"url\": \"https://host.example.com/orgs/org-b/projects/2\"}, \"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=org-b\", \"-F\", \"number=2\"]], \"last_cost\": 1}"
+  },
+  {
+   "name": "sleeping",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "user_state": "sleeping"
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": false, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": []}, \"state\": null, \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [], \"last_cost\": 0}"
+  },
+  {
+   "name": "settings-remote-legacy-last-run",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "oq/meta/settings.json": "{\n \"user_state\": \"remote\",\n \"version\": 1\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {},\n \"last_run\": 1764696000.25\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ]
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [\"S01\", \"S02\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"owner-a/45\": {\"Todo\": 2, \"Done\": 1, \"In Progress\": 1, \"No Status\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [],\\n   \\\"snapshot\\\": {\\n    \\\"PVTI_a1\\\": {\\n     \\\"n\\\": \\\"#11\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a2\\\": {\\n     \\\"n\\\": \\\"#12\\\",\\n     \\\"s\\\": \\\"Done\\\"\\n    },\\n    \\\"PVTI_a3\\\": {\\n     \\\"n\\\": \\\"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\\\",\\n     \\\"s\\\": \\\"No Status\\\"\\n    },\\n    \\\"PVTI_a4\\\": {\\n     \\\"n\\\": \\\"zero number\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a5\\\": {\\n     \\\"n\\\": \\\"#13\\\",\\n     \\\"s\\\": \\\"In Progress\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 3, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\", \"-f\", \"after=c1\"]], \"last_cost\": 3}"
+  },
+  {
+   "name": "settings-remote-legacy-not-due",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "oq/meta/settings.json": "{\n \"user_state\": \"remote\",\n \"version\": 1\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {},\n \"last_run\": 1764699900.25\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ]
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": false, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764699900.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [], \"last_cost\": 0}"
+  },
+  {
+   "name": "settings-unknown-state",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "oq/meta/settings.json": "{\n \"user_state\": \"dancing\",\n \"version\": 1\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {},\n \"last_run\": 1764699000.25\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ]
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": false, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764699000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [], \"last_cost\": 0}"
+  },
+  {
+   "name": "last-run-text",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {\n  \"owner-a/45\": {\n   \"last_run\": \"1764695000.25\"\n  }\n }\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "user_state": "away"
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [\"S01\", \"S02\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"owner-a/45\": {\"Todo\": 2, \"Done\": 1, \"In Progress\": 1, \"No Status\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [],\\n   \\\"snapshot\\\": {\\n    \\\"PVTI_a1\\\": {\\n     \\\"n\\\": \\\"#11\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a2\\\": {\\n     \\\"n\\\": \\\"#12\\\",\\n     \\\"s\\\": \\\"Done\\\"\\n    },\\n    \\\"PVTI_a3\\\": {\\n     \\\"n\\\": \\\"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\\\",\\n     \\\"s\\\": \\\"No Status\\\"\\n    },\\n    \\\"PVTI_a4\\\": {\\n     \\\"n\\\": \\\"zero number\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a5\\\": {\\n     \\\"n\\\": \\\"#13\\\",\\n     \\\"s\\\": \\\"In Progress\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 3, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\", \"-f\", \"after=c1\"]], \"last_cost\": 3}"
+  },
+  {
+   "name": "last-run-bad-text",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {\n  \"owner-a/45\": {\n   \"last_run\": \"soon\"\n  }\n }\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "user_state": "away"
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"raised\": \"ValueError: could not convert string to float: 'soon'\"}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": \\\"soon\\\"\\n  }\\n }\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [], \"last_cost\": 0}"
+  },
+  {
+   "name": "boards-not-object",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": [\n  1\n ]\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "user_state": "away"
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"raised\": \"AttributeError: 'list' object has no attribute 'get'\"}, \"state\": \"{\\n \\\"boards\\\": [\\n  1\\n ]\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [], \"last_cost\": 0}"
+  },
+  {
+   "name": "boards-is-null",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": null\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"raised\": \"AttributeError: 'NoneType' object has no attribute 'get'\"}, \"state\": \"{\\n \\\"boards\\\": null\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "state-unparsable",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{x"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [\"S01\", \"S02\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"owner-a/45\": {\"Todo\": 2, \"Done\": 1, \"In Progress\": 1, \"No Status\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [],\\n   \\\"snapshot\\\": {\\n    \\\"PVTI_a1\\\": {\\n     \\\"n\\\": \\\"#11\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a2\\\": {\\n     \\\"n\\\": \\\"#12\\\",\\n     \\\"s\\\": \\\"Done\\\"\\n    },\\n    \\\"PVTI_a3\\\": {\\n     \\\"n\\\": \\\"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\\\",\\n     \\\"s\\\": \\\"No Status\\\"\\n    },\\n    \\\"PVTI_a4\\\": {\\n     \\\"n\\\": \\\"zero number\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a5\\\": {\\n     \\\"n\\\": \\\"#13\\\",\\n     \\\"s\\\": \\\"In Progress\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 3, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\", \"-f\", \"after=c1\"]], \"last_cost\": 3}"
+  },
+  {
+   "name": "budget-under-floor",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 999}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: owner-a/45 skipped: GraphQL remaining 999 < 1000; keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": [\"owner-a/45\"]}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "budget-shared-account",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "org-b/2",
+      "owner": "org-b",
+      "number": 2,
+      "gh_config": "gh-b",
+      "url": "https://host.example.com/orgs/org-b/projects/2",
+      "sessions": [
+       "tm-gamma"
+      ]
+     },
+     {
+      "key": "org-b/3",
+      "owner": "org-b",
+      "number": 3,
+      "gh_config": "gh-b",
+      "url": "https://host.example.com/orgs/org-b/projects/2",
+      "sessions": [
+       "tm-alpha"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": \"2500\"}}}"
+     },
+     {
+      "match": [
+       "number=2"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 3, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 1, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"I1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}]}}}}}"
+     },
+     {
+      "match": [
+       "number=3"
+      ],
+      "stdout": "",
+      "code": 1,
+      "stderr": "\n  HTTP 502: bad gateway\nmore\n"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: org-b/3 not read (HTTP 502: bad gateway); keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [\"S03\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"org-b/2\": {\"Todo\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"org-b/2\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [],\\n   \\\"snapshot\\\": {\\n    \\\"I1\\\": {\\n     \\\"n\\\": \\\"#1\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 6, \"data\": {\"board\": {\"counts\": {\"Todo\": 1}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"org-b/2\", \"recent\": [], \"url\": \"https://host.example.com/orgs/org-b/projects/2\"}, \"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=org-b\", \"-F\", \"number=2\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=org-b\", \"-F\", \"number=3\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "budget-unreadable",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: gh-a budget not read (no graphql remaining in rate_limit output)\\nboard_feed: owner-a/45 skipped: GraphQL remaining None < 1000; keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": [\"owner-a/45\"]}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "budget-gh-missing",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "raise": true
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: gh-a budget not read (FileNotFoundError: [Errno 2] No such file or directory: 'gh')\\nboard_feed: owner-a/45 skipped: GraphQL remaining None < 1000; keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": [\"owner-a/45\"]}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "budget-gh-fails-silently",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "code": 4,
+      "stdout": ""
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: gh-a budget not read (gh exit 4)\\nboard_feed: owner-a/45 skipped: GraphQL remaining None < 1000; keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": [\"owner-a/45\"]}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "budget-infinite",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": Infinity}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"raised\": \"OverflowError: cannot convert float infinity to integer\"}, \"state\": null, \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "graphql-errors",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "graphql"
+      ],
+      "stdout": "{\"errors\": [{\"message\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}]}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: owner-a/45 not read (GraphQL: [{'message': 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx); keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "graphql-not-object",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "graphql"
+      ],
+      "stdout": "[1]"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: owner-a/45 not read (bad JSON: not an object); keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "graphql-bad-json",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "graphql"
+      ],
+      "stdout": "{oops"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: owner-a/45 not read (bad JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "graphql-no-items",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "graphql"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: owner-a/45 not read (no project items in GraphQL output); keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"]], \"last_cost\": 0}"
+  },
+  {
+   "name": "graphql-nodes-null",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "graphql"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1}, \"owner\": {\"projectV2\": {\"items\": {\"nodes\": null, \"pageInfo\": {}}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"raised\": \"TypeError: 'NoneType' object is not iterable\"}, \"state\": null, \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"]], \"last_cost\": 1}"
+  },
+  {
+   "name": "graphql-budget-mid-board",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "graphql"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 10}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 2, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c9\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}]}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"board_feed: owner-a/45 not read (GraphQL remaining 10 < 1000 mid-board); keeping old data\\n\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [], \"boards\": {}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {},\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 2, \"data\": {\"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 1, \"data\": {\"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"]], \"last_cost\": 1}"
+  },
+  {
+   "name": "graphql-cost-text",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "graphql"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": \"3\", \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 0, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": []}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [\"S01\", \"S02\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"owner-a/45\": {}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [],\\n   \\\"snapshot\\\": {},\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 3, \"data\": {\"board\": {\"counts\": {}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"board\": {\"counts\": {}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"]], \"last_cost\": 3}"
+  },
+  {
+   "name": "store-conflict-free-map",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "local/cache/shadow/board-feed-state.json": "{\n \"boards\": {}\n}",
+    "oq/sessions/S04.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [\"S01\", \"S02\", \"S04\"], \"conflicts\": [], \"errors\": [], \"boards\": {\"owner-a/45\": {\"Todo\": 2, \"Done\": 1, \"In Progress\": 1, \"No Status\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [],\\n   \\\"snapshot\\\": {\\n    \\\"PVTI_a1\\\": {\\n     \\\"n\\\": \\\"#11\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a2\\\": {\\n     \\\"n\\\": \\\"#12\\\",\\n     \\\"s\\\": \\\"Done\\\"\\n    },\\n    \\\"PVTI_a3\\\": {\\n     \\\"n\\\": \\\"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\\\",\\n     \\\"s\\\": \\\"No Status\\\"\\n    },\\n    \\\"PVTI_a4\\\": {\\n     \\\"n\\\": \\\"zero number\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a5\\\": {\\n     \\\"n\\\": \\\"#13\\\",\\n     \\\"s\\\": \\\"In Progress\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": [{\"id\": \"S01\", \"version\": 3, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-alpha\"}}, {\"id\": \"S02\", \"version\": 2, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-beta\"}}, {\"id\": \"S03\", \"version\": 5, \"data\": {\"name\": \"tm-gamma\"}}, {\"id\": \"S04\", \"version\": 2, \"data\": {\"board\": {\"counts\": {\"Done\": 1, \"In Progress\": 1, \"No Status\": 1, \"Todo\": 2}, \"polled_at\": \"2025-12-02T18:26:40Z\", \"project\": \"owner-a/45\", \"recent\": [], \"url\": \"https://host.example.com/users/owner-a/projects/45\"}, \"name\": \"tm-beta\"}}], \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\", \"-f\", \"after=c1\"]], \"last_cost\": 3}"
+  },
+  {
+   "name": "store-other-format",
+   "files": {
+    "oq/sessions/S01.json": "{\n \"name\": \"tm-alpha\",\n \"version\": 2\n}",
+    "oq/sessions/S02.json": "{\n \"name\": \"tm-beta\",\n \"version\": 1\n}",
+    "oq/sessions/S03.json": "{\n \"name\": \"tm-gamma\",\n \"version\": 5\n}",
+    "oq/sessions.jsonl": ""
+   },
+   "call": {
+    "kind": "store",
+    "root": "$ROOT",
+    "state": "$ROOT/local/cache/shadow/board-feed-state.json",
+    "boards": [
+     {
+      "key": "owner-a/45",
+      "owner": "owner-a",
+      "kind": "user",
+      "number": 45,
+      "gh_config": "gh-a",
+      "min_interval_s": 3600,
+      "url": "https://host.example.com/users/owner-a/projects/45",
+      "sessions": [
+       "tm-alpha",
+       "tm-beta"
+      ]
+     }
+    ],
+    "gh": [
+     {
+      "match": [
+       "rate_limit"
+      ],
+      "stdout": "{\"resources\": {\"graphql\": {\"remaining\": 4000}}}"
+     },
+     {
+      "match": [
+       "login=owner-a",
+       "after=c1"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 2, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 4, \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}, \"nodes\": [{\"id\": \"PVTI_a4\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 0, \"title\": \"zero number\"}}, \"junk\", {\"id\": \"\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 1}}, {\"id\": \"PVTI_a5\", \"status\": {\"name\": \"In Progress\"}, \"content\": {\"number\": 13}}]}}}}}"
+     },
+     {
+      "match": [
+       "login=owner-a"
+      ],
+      "stdout": "{\"data\": {\"rateLimit\": {\"cost\": 1, \"remaining\": 4999}, \"owner\": {\"projectV2\": {\"items\": {\"totalCount\": 3, \"pageInfo\": {\"hasNextPage\": true, \"endCursor\": \"c1\"}, \"nodes\": [{\"id\": \"PVTI_a1\", \"status\": {\"name\": \"Todo\"}, \"content\": {\"number\": 11}}, {\"id\": \"PVTI_a2\", \"status\": {\"name\": \"Done\"}, \"content\": {\"number\": 12}}, {\"id\": \"PVTI_a3\", \"status\": null, \"content\": {\"title\": \"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\"}}]}}}}}"
+     }
+    ],
+    "force": true
+   },
+   "expect": "{\"log\": \"\", \"result\": {\"ran\": true, \"wrote\": [], \"conflicts\": [], \"errors\": [\"$ROOT/oq holds sessions.jsonl: set DASHBOARD_FORMAT=jsonl\"], \"boards\": {\"owner-a/45\": {\"Todo\": 2, \"Done\": 1, \"In Progress\": 1, \"No Status\": 1}}, \"skipped\": []}, \"state\": \"{\\n \\\"boards\\\": {\\n  \\\"owner-a/45\\\": {\\n   \\\"last_run\\\": 1764700000.25,\\n   \\\"recent\\\": [],\\n   \\\"snapshot\\\": {\\n    \\\"PVTI_a1\\\": {\\n     \\\"n\\\": \\\"#11\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a2\\\": {\\n     \\\"n\\\": \\\"#12\\\",\\n     \\\"s\\\": \\\"Done\\\"\\n    },\\n    \\\"PVTI_a3\\\": {\\n     \\\"n\\\": \\\"draft wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\\\",\\n     \\\"s\\\": \\\"No Status\\\"\\n    },\\n    \\\"PVTI_a4\\\": {\\n     \\\"n\\\": \\\"zero number\\\",\\n     \\\"s\\\": \\\"Todo\\\"\\n    },\\n    \\\"PVTI_a5\\\": {\\n     \\\"n\\\": \\\"#13\\\",\\n     \\\"s\\\": \\\"In Progress\\\"\\n    }\\n   },\\n   \\\"v\\\": 2\\n  }\\n },\\n \\\"last_run\\\": 1764700000.25\\n}\", \"docs\": {\"raised\": \"StoreError: $ROOT/oq holds sessions.jsonl: set DASHBOARD_FORMAT=jsonl\"}, \"calls\": [[\"gh\", \"api\", \"rate_limit\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\"], [\"gh\", \"api\", \"graphql\", \"-f\", \"query=query($login: String!, $number: Int!, $after: String) \", \"-f\", \"login=owner-a\", \"-F\", \"number=45\", \"-f\", \"after=c1\"]], \"last_cost\": 3}"
+  }
+ ]
+}

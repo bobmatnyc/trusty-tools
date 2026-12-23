@@ -1,0 +1,1 @@
+{"tm-alpha": {"state": "working", "idle_min": 0}, "tm-beta": {"state": "idle", "idle_min": 40}, "tm-gamma": {"state": "idle", "idle_min": 3}, "tm-delta": {"state": "exited"}, "tm-architect-poll": {"state": "idle", "idle_min": 1}}

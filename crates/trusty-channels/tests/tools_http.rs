@@ -19,8 +19,8 @@ use trusty_channels::slack::server::ToolCallError;
 use wiremock::matchers::{body_partial_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-/// Slack read methods the client sends as GET + query (#7391, #9919); every
-/// other method is POST + JSON. Mirrors the client's private allowlist.
+/// Slack read methods the client sends as GET + query (#7391, #9919, #12798);
+/// every other method is POST + JSON. Mirrors the client's private allowlist.
 const GET_METHODS: &[&str] = &[
     "conversations.list",
     "users.list",
@@ -32,6 +32,7 @@ const GET_METHODS: &[&str] = &[
     "users.info",
     "reactions.get",
     "emoji.list",
+    "search.messages",
 ];
 
 /// A client wired to the mock server with a fixed bot token (no user token).
@@ -534,19 +535,18 @@ async fn search_messages_clamps_count_to_slack_maximum_before_request() {
     // Anything in 101..=1000 therefore passed local validation and was rejected
     // live with `{"ok": false, "error": "invalid_arguments"}`.
     //
-    // This asserts on the OUTGOING request body, not merely on a success
-    // response: the pre-existing happy-path mock answers `ok:true` regardless
-    // of `count`, which is exactly why the defect shipped unnoticed. The route
-    // below only matches when the clamped `count` is 100, so a regressed
-    // ceiling yields no matching route (wiremock 404 → handler error) and the
-    // `expect` fails.
+    // This asserts on the OUTGOING request query (#12798: GET, not a JSON
+    // body), not merely on a success response: the pre-existing happy-path
+    // mock answers `ok:true` regardless of `count`, which is exactly why the
+    // defect shipped unnoticed. The route below only matches when the clamped
+    // `count` is 100, so a regressed ceiling yields no matching route
+    // (wiremock 404 → handler error) and the `expect` fails.
     for requested in [101, 500, 1000, 9_999_999] {
         let server = MockServer::start().await;
-        Mock::given(method("POST"))
+        Mock::given(method("GET"))
             .and(path("/search.messages"))
-            .and(body_partial_json(
-                json!({ "query": "deploy", "count": 100 }),
-            ))
+            .and(query_param("query", "deploy"))
+            .and(query_param("count", "100"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "ok": true,
                 "messages": { "total": 0, "matches": [] }
@@ -574,9 +574,9 @@ async fn search_messages_forwards_in_range_count_unchanged() {
     // The clamp must not cap values Slack actually accepts: 100 is the
     // documented maximum and must reach Slack verbatim, not be reduced.
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
+    Mock::given(method("GET"))
         .and(path("/search.messages"))
-        .and(body_partial_json(json!({ "count": 100 })))
+        .and(query_param("count", "100"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "ok": true,
             "messages": { "total": 0, "matches": [] }
@@ -601,7 +601,7 @@ async fn search_messages_without_user_token_errors() {
     // must be caught before any network call, and must NOT fall back to the bot
     // token that `client_for` provides.
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
+    Mock::given(method("GET"))
         .and(path("/search.messages"))
         .respond_with(ResponseTemplate::new(500))
         .expect(0)
@@ -1390,6 +1390,204 @@ async fn canvas_create_without_channel_uses_standalone_endpoint() {
     .expect("standalone canvas_create should succeed");
 
     assert_eq!(out["canvas_id"], "F789");
+}
+
+/// Mount `canvases.access.set` expecting one `write` grant for `user_ids` on
+/// `canvas_id`, answering with `reply`.
+async fn mount_access_set(
+    server: &MockServer,
+    canvas_id: &str,
+    user_ids: serde_json::Value,
+    reply: serde_json::Value,
+) {
+    Mock::given(method("POST"))
+        .and(path("/canvases.access.set"))
+        .and(body_partial_json(json!({
+            "canvas_id": canvas_id,
+            "access_level": "write",
+            "user_ids": user_ids,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+// #12627: `editor_user_ids` on a standalone canvas grants those users write
+// access right after the create, and the result carries Slack's reply.
+#[tokio::test]
+async fn canvas_create_grants_editor_user_ids_write_access() {
+    let server = MockServer::start().await;
+    mount_ok(
+        &server,
+        "canvases.create",
+        json!({ "ok": true, "canvas_id": "F789" }),
+    )
+    .await;
+    mount_access_set(&server, "F789", json!(["U1"]), json!({ "ok": true })).await;
+
+    let client = client_for(&server);
+    let out = dispatch(
+        &client,
+        "slack_canvas_create",
+        json!({ "markdown": "# Runbook", "editor_user_ids": ["U1"] }),
+    )
+    .await
+    .expect("canvas_create with editors should succeed");
+
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["canvas_id"], "F789");
+    assert_eq!(out["access"], json!({ "ok": true }));
+}
+
+// #12627: the grant also runs after a channel canvas create.
+#[tokio::test]
+async fn canvas_create_with_channel_grants_editor_user_ids() {
+    let server = MockServer::start().await;
+    mount_ok(
+        &server,
+        "conversations.canvases.create",
+        json!({ "ok": true, "canvas_id": "F456" }),
+    )
+    .await;
+    mount_access_set(
+        &server,
+        "F456",
+        json!(["U1", "U2"]),
+        json!({ "ok": true, "warning": "w" }),
+    )
+    .await;
+
+    let client = client_for(&server);
+    let out = dispatch(
+        &client,
+        "slack_canvas_create",
+        json!({ "markdown": "# Runbook", "channel_id": "C1", "editor_user_ids": ["U1", "U2"] }),
+    )
+    .await
+    .expect("channel canvas_create with editors should succeed");
+
+    assert_eq!(out["canvas_id"], "F456");
+    assert_eq!(out["access"], json!({ "ok": true, "warning": "w" }));
+}
+
+// #12627: a failed grant must not discard the canvas that was created. The
+// canvas id comes back with the access error beside it, not a tool error.
+#[tokio::test]
+async fn canvas_create_keeps_canvas_id_when_access_set_fails() {
+    let server = MockServer::start().await;
+    mount_ok(
+        &server,
+        "canvases.create",
+        json!({ "ok": true, "canvas_id": "F789" }),
+    )
+    .await;
+    mount_access_set(
+        &server,
+        "F789",
+        json!(["U1"]),
+        json!({ "ok": false, "error": "not_allowed" }),
+    )
+    .await;
+
+    let client = client_for(&server);
+    let out = dispatch(
+        &client,
+        "slack_canvas_create",
+        json!({ "markdown": "# Runbook", "editor_user_ids": ["U1"] }),
+    )
+    .await
+    .expect("a failed grant must not fail the create");
+
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["canvas_id"], "F789");
+    assert_eq!(
+        out["access"],
+        json!({ "ok": false, "error": "not_allowed" })
+    );
+}
+
+// #12627: an empty `editor_user_ids` sends no `canvases.access.set` call and
+// returns the plain create result.
+#[tokio::test]
+async fn canvas_create_with_empty_editor_user_ids_skips_access_set() {
+    let server = MockServer::start().await;
+    mount_ok(
+        &server,
+        "canvases.create",
+        json!({ "ok": true, "canvas_id": "F789" }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/canvases.access.set"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let client = client_for(&server);
+    let out = dispatch(
+        &client,
+        "slack_canvas_create",
+        json!({ "markdown": "# Runbook", "editor_user_ids": [] }),
+    )
+    .await
+    .expect("canvas_create with no editors should succeed");
+
+    assert_eq!(out, json!({ "ok": true, "canvas_id": "F789" }));
+}
+
+// #12627: more editors than one `canvases.access.set` call takes is refused
+// before the canvas is created, so no orphan canvas is left behind.
+#[tokio::test]
+async fn canvas_create_refuses_too_many_editors_before_network() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/canvases.create"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let editors: Vec<String> = (0..21).map(|i| format!("U{i}")).collect();
+    let client = client_for(&server);
+    let err = dispatch(
+        &client,
+        "slack_canvas_create",
+        json!({ "markdown": "# Runbook", "editor_user_ids": editors }),
+    )
+    .await
+    .expect_err("21 editors should be refused");
+    assert!(matches!(err, ToolCallError::InvalidArgs(_)));
+}
+
+// #12627: a present but malformed `editor_user_ids` (not an array, or an
+// array holding a non-string) is refused before the create, never silently
+// treated as absent or partly dropped.
+#[tokio::test]
+async fn canvas_create_refuses_malformed_editor_user_ids_before_network() {
+    for editors in [json!("U1"), json!(["U1", 7])] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/canvases.create"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let client = client_for(&server);
+        let err = dispatch(
+            &client,
+            "slack_canvas_create",
+            json!({ "markdown": "# Runbook", "editor_user_ids": editors }),
+        )
+        .await
+        .expect_err("malformed editor_user_ids should be refused");
+        assert!(
+            matches!(err, ToolCallError::InvalidArgs(_)),
+            "editor_user_ids {editors} gave {err:?}"
+        );
+    }
 }
 
 // #5155: the MCP caller must not be able to tell which endpoint ran. Both

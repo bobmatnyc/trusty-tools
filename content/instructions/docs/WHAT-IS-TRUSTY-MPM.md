@@ -67,6 +67,22 @@ for the control-plane wire protocol and session lifecycle contract. This doc
 deliberately summarizes rather than duplicates those two references — treat
 them as the deeper architectural and protocol sources of truth.
 
+## Who sets up what: the installer and the Architect
+
+The installer does all deterministic installation: every setup step that has
+one right outcome, such as binaries, instructional content, agents, skills,
+default configuration and the Architect's own files. It never launches a
+session. You start the Architect with `tm architect`.
+
+The Architect does the configuration and optimization that need judgment: which
+projects to watch, per-project skills and agents, preferences and tuning. It
+chooses them from what it learns about the user, the machine and the projects,
+and it changes settings on request.
+
+A deterministic step the installer does not do is an installer gap, not a manual
+step for the user. The installer runs `tm install` and
+`tm fleet init --no-launch` after it places the binaries.
+
 ## How to answer an identity question (for a running session)
 
 Per the

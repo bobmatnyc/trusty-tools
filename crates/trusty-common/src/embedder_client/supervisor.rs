@@ -92,13 +92,18 @@ pub use supervisor_recycle::{
     RecycleTrigger, process_recycle_stats,
 };
 use supervisor_recycle::{
-    RecycleCtx, RecycleOutcome, RecycleWatch, TrackedClient, perform_recycle,
+    REQUEUE_MARGIN, RecycleCtx, RecycleOutcome, RecycleWatch, TrackedClient, perform_recycle,
 };
 
 // #10207: the crash path's kill and the load-aware startup-probe timeout.
 #[path = "supervisor_hard_limit.rs"]
 mod supervisor_hard_limit;
 use supervisor_hard_limit::{SpawnKind, kill_sidecar, startup_probe_timeout};
+
+// See #12387: restart triggers and the pure give-up / counter-reset decisions.
+#[path = "supervisor_restart.rs"]
+mod supervisor_restart;
+use supervisor_restart::{RestartTrigger, should_give_up, wedge_counter_should_reset};
 
 // ── Supervisor ───────────────────────────────────────────────────────────────
 
@@ -237,12 +242,14 @@ impl EmbedderSupervisor {
     /// backend. This method gives callers the actual, unambiguous signal
     /// instead: `true` if and only if the supervision loop itself decided to
     /// give up (exhausted `max_restarts` or a wedge-restart storm) — never
-    /// true for a clean exit, an intentional `shutdown()`, or an ordinary
-    /// respawn.
+    /// true for an intentional `shutdown()` or an ordinary respawn. An
+    /// unrequested clean (status 0) exit counts as a crash cycle (#13576), so
+    /// repeated clean exits set it exactly as repeated crashes do.
     /// What: clones and returns the `Arc<AtomicBool>` `supervision_loop` sets
     /// to `true` at the exact instant it decides `should_give_up` and returns
     /// without respawning.
     /// Test: `supervisor_terminated_signal_fires_after_exhausting_max_restarts`,
+    /// `supervisor_clean_exits_exhaust_max_restarts_and_set_terminated_13576`,
     /// `supervisor_terminated_signal_stays_false_on_intentional_shutdown`.
     pub fn terminated_signal(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.terminated)
@@ -259,15 +266,17 @@ impl EmbedderSupervisor {
     ///
     /// What: consumes `self` and spawns a Tokio task that races `child.wait()`
     /// against the live client's `unhealthy_signal` (#1448/#1450) and a
-    /// shutdown flag (#2979) in a loop. On non-zero exit, or on an unhealthy
-    /// signal (which force-kills the still-running child first): exponential
-    /// back-off, respawn, swap in new client. On `max_restarts` consecutive
-    /// failures: log ERROR and stop. On the returned handle's `shutdown()`:
+    /// shutdown flag (#2979) in a loop. On any unrequested exit — status 0
+    /// included (#13576) — or on an unhealthy signal (which force-kills the
+    /// still-running child first): exponential back-off, respawn, swap in new
+    /// client. On `max_restarts` consecutive failures: log ERROR, set the
+    /// give-up and terminated signals, and stop. On the returned handle's `shutdown()`:
     /// kill and reap the child, then stop — never respawn. `child_pid_slot` is
     /// updated to the new PID on each respawn and cleared to 0 when the
     /// sidecar exits for the last time.
     ///
     /// Test: `supervisor_restarts_on_crash`,
+    /// `supervisor_respawns_after_one_clean_exit_13576`,
     /// `supervisor_shutdown_handle_is_reachable_and_stops_child`,
     /// `supervisor_intentional_shutdown_does_not_respawn`.
     pub fn start_supervisor_task(self) -> SupervisorHandle {
@@ -362,7 +371,7 @@ impl SupervisorHandle {
     ///
     /// What: flips the shared shutdown flag to `true` (a send on a channel
     /// with no live receiver — which only happens if the loop already exited
-    /// on its own, e.g. a clean-exit or a crash-storm give-up — is harmless
+    /// on its own, e.g. a crash-storm give-up — is harmless
     /// and ignored), then awaits the loop's `JoinHandle`. The loop observes
     /// the flag (see `supervision_loop`'s shutdown branches), kills the
     /// child, waits for it to exit, clears the PID slot, and returns without
@@ -421,6 +430,18 @@ pub(super) async fn spawn_child(
     config: &SupervisorConfig,
     kind: SpawnKind,
 ) -> Result<(Child, StdioEmbedderClient)> {
+    let call_timeout = super::stdio::embed_call_timeout();
+    spawn_child_with_call_timeout(binary_path, config, kind, call_timeout).await
+}
+
+/// [`spawn_child`] with an explicit per-call timeout for the client (#12582).
+/// Test: `cold_probe_slower_than_the_call_timeout_still_succeeds`.
+async fn spawn_child_with_call_timeout(
+    binary_path: &Path,
+    config: &SupervisorConfig,
+    kind: SpawnKind,
+    call_timeout: Duration,
+) -> Result<(Child, StdioEmbedderClient)> {
     // Forward resolved ONNX batch size (issue #747 Fix C).
     if let Some(bs) = config.sidecar_batch_size {
         tracing::debug!(
@@ -450,7 +471,11 @@ pub(super) async fn spawn_child(
         .take()
         .context("child stdout handle missing (expected Stdio::piped)")?;
 
-    let client = StdioEmbedderClient::new(stdin, stdout);
+    // #12582: the probe below is the client's first request; it gets the
+    // probe budget, not the shorter per-call timeout.
+    let probe_timeout = startup_probe_timeout(config, kind);
+    let client =
+        StdioEmbedderClient::with_call_timeouts(stdin, stdout, call_timeout, Some(probe_timeout));
 
     // Startup probe: send an empty embed request and wait up to
     // `startup_timeout_secs` for a response. An empty batch short-circuits
@@ -462,7 +487,6 @@ pub(super) async fn spawn_child(
     // model call: the daemon's `BatchQueue` will embed it once and discard the
     // result. The cost is ~1 ONNX call on startup, which is negligible
     // compared to model-load time.
-    let probe_timeout = startup_probe_timeout(config, kind);
     let probe_result = tokio::time::timeout(
         probe_timeout,
         client.embed_batch(vec!["trusty-embedderd startup probe".to_string()]),
@@ -492,124 +516,23 @@ pub(super) async fn spawn_child(
     Ok((child, client))
 }
 
-/// Why a process-exit wait and an unhealthy-signal wait produce different
-/// restart handling: a clean exit (code 0) stops supervision entirely, but an
-/// unhealthy signal never carries an exit code (the process may still be
-/// running) and always means "force a restart".
-enum RestartTrigger {
-    /// `child.wait()` resolved — the process actually exited.
-    ProcessExit(std::process::ExitStatus),
-    /// `unhealthy_signal` fired (#1448/#1450) — reader died or the sidecar
-    /// was judged wedged. The child may still be alive and must be killed.
-    Unhealthy,
-    /// No live child was found in `child_slot` (CI follow-up, PR #3560): the
-    /// PREVIOUS iteration's respawn attempt itself failed after an
-    /// `Unhealthy`-triggered kill had already taken the old (dead) child out
-    /// of the slot — see that branch's `guard.take()`. Unlike a plain
-    /// process-exit crash, whose already-dead `Child` is left in the slot
-    /// and gets re-observed by `child.wait()` on the very next iteration
-    /// (that re-observation is what turns "the respawn itself failed" into
-    /// another counted failure), a wedge-kill leaves nothing behind to
-    /// re-observe. Before this fix, hitting an empty slot here was
-    /// unconditionally treated as "an explicit shutdown must have cleared
-    /// it" and the loop returned immediately — silently abandoning the
-    /// crash-restart path (and, critically, `should_give_up`/`gave_up_tx`)
-    /// without ever giving up. That reasoning no longer holds: neither the
-    /// cooperative shutdown path (`shutdown_rx`, handled inside the
-    /// `Some(child)` arm above) nor the self-consuming `EmbedderSupervisor::
-    /// shutdown()` (mutually exclusive with this loop even running) ever
-    /// clears `child_slot` to `None` while this loop is live — only the
-    /// `Unhealthy` branch's kill does. So an empty slot here can only mean
-    /// "the last respawn failed"; treat it as one more crash-cycle instead.
-    RespawnFailed,
-    /// #9828: a recycle trigger crossed. Never a failure: handled before the
-    /// crash counters and back-off are touched.
-    Recycle(RecycleTrigger),
-    /// #10207: the footprint crossed the hard limit. A crash: counted toward
-    /// `max_restarts` (never as a wedge), respawned with no back-off delay.
-    HardFootprint,
-}
-
-// ── Wedge-restart-storm prevention (#1450 HIGH follow-up) ──────────────────
-//
-// A workload-deterministic wedge (the sidecar reliably wedges again shortly
-// after every respawn because the WORKLOAD — not the process — triggers the
-// stall) previously never escalated: `consecutive_failures` reset to 0 on
-// every successful respawn (the respawn *probe* itself succeeds), so the
-// detect(90s)→kill→backoff→reset→re-wedge cycle repeated forever without ever
-// tripping `max_restarts`. `consecutive_wedge_restarts` is a second counter,
-// tracked alongside `consecutive_failures` in `supervision_loop`, that is
-// reset ONLY after sustained real-world health — never by an ordinary
-// respawn-probe success. The pure function below implements its reset
-// decision so that logic is unit-testable without driving the full async
-// supervision loop.
-//
-// Issue #3635: `consecutive_failures` itself had exactly the same hole the
-// paragraph above describes for `consecutive_wedge_restarts` — it was reset
-// unconditionally on ANY successful respawn probe, so a process that
-// reliably answers its startup probe and then immediately crashes again (a
-// crash-loop-after-successful-probe pattern) could never escalate it past
-// `max_restarts`: every crash was wiped by the next "successful" respawn
-// before it could count. `supervision_loop` now applies the SAME
-// `wedge_counter_should_reset` gate to `consecutive_failures`, keyed off a
-// second `last_failure_at` timestamp updated on every crash cycle regardless
-// of trigger type — mere respawn-probe success no longer resets it; only
-// `config.wedge_reset_secs` of sustained health since the last crash does.
-
-/// Decide whether a restart-escalation counter should reset.
-///
-/// Why: extracted as a pure function (no I/O, no locking, no `Instant::now()`
-/// call) so the reset decision is directly unit-testable. Shared by BOTH
-/// escalation counters in `supervision_loop` — `consecutive_wedge_restarts`
-/// (its original use, #1450 HIGH follow-up) and, since issue #3635,
-/// `consecutive_failures` — the sustained-health gate is identical for both:
-/// mere respawn-probe success is never sufficient on its own.
-/// What: `true` iff a prior restart happened (`elapsed_since_last` is `Some`)
-/// and at least `reset_secs` have elapsed since then. `None` (no prior
-/// restart of that kind this supervision run) never resets — there is
-/// nothing to reset.
-/// Test: `wedge_counter_should_reset_*` in `supervisor_tests.rs`.
-fn wedge_counter_should_reset(elapsed_since_last: Option<Duration>, reset_secs: u64) -> bool {
-    match elapsed_since_last {
-        Some(elapsed) => elapsed >= Duration::from_secs(reset_secs),
-        None => false,
-    }
-}
-
-/// Decide whether the supervisor should give up (stop respawning).
-///
-/// Why: extracted as a pure function so the "storm" ceiling check — which now
-/// considers TWO independent counters instead of one — is directly
-/// unit-testable. Either counter alone exceeding `max_restarts` is
-/// sufficient: an ordinary crash storm (`consecutive_failures`) or a wedge
-/// storm that keeps recurring despite each individual respawn's startup
-/// probe succeeding (`consecutive_wedge_restarts`).
-/// What: `consecutive_failures > max_restarts || consecutive_wedge_restarts >
-/// max_restarts`.
-/// Test: `should_give_up_*` in `supervisor_tests.rs`.
-fn should_give_up(
-    consecutive_failures: u32,
-    consecutive_wedge_restarts: u32,
-    max_restarts: u32,
-) -> bool {
-    consecutive_failures > max_restarts || consecutive_wedge_restarts > max_restarts
-}
-
 /// Background supervision loop.
 ///
 /// Why: runs as a detached Tokio task so the parent daemon never blocks on it.
 /// What: races `child.wait()` against `unhealthy_signal.changed()`
 /// (#1448/#1450) and `shutdown_rx.changed()` (#2979) each iteration. A
-/// process exit is handled as before (success → stop supervising; failure →
-/// back-off + respawn). An unhealthy signal force-kills the still-running
+/// process exit, status 0 included (#13576), is a crash cycle: back-off +
+/// respawn. Only a clean exit seen after a shutdown request, or right after
+/// the old sidecar exited mid-recycle, stops supervising, as before #13576.
+/// An unhealthy signal force-kills the still-running
 /// child first, then falls into the same back-off + respawn path as a crash.
 /// A shutdown signal kills and reaps the child itself and returns
 /// immediately — it never enters the crash-restart path, so it can never be
 /// misclassified as a failure and respawned. The respawn back-off sleep also
 /// races the shutdown signal so a shutdown requested mid-backoff stops
 /// promptly instead of waiting out the delay and respawning first. Exits when
-/// the process exits cleanly (code 0), shutdown is requested, or when either
-/// restart ceiling (`should_give_up`) is exceeded.
+/// shutdown is requested, or when either restart ceiling (`should_give_up`)
+/// is exceeded.
 /// `child_pid_slot` is updated to the new PID after each successful respawn
 /// and cleared to 0 when supervision terminates so RSS samplers stop sampling
 /// a dead PID.
@@ -639,6 +562,9 @@ fn should_give_up(
 /// replacement spawn, is a crash: killed, counted toward `max_restarts`, and
 /// respawned with no back-off delay.
 /// Test: `supervisor_restarts_on_crash`,
+/// `supervisor_respawns_after_one_clean_exit_13576`,
+/// `supervisor_shutdown_after_clean_exit_neither_respawns_nor_terminates_13576`,
+/// `recycle_old_sidecar_clean_exit_mid_replacement_stops_as_before_13576`,
 /// `hard_limit_kills_a_sidecar_whose_replacement_cannot_start`,
 /// `repeated_hard_limit_breaches_give_up`,
 /// `supervisor_intentional_shutdown_does_not_respawn`,
@@ -694,6 +620,9 @@ async fn supervision_loop(
     // shutdown branches below are permanently excluded from the `select!` —
     // supervision continues via `child.wait()` / `unhealthy_signal` only.
     let mut shutdown_closed = false;
+    // #13576: set when the old sidecar exited during a recycle replacement
+    // spawn; its clean exit stops supervision as it did before #13576.
+    let mut old_exited_in_recycle = false;
     // #9828: recycle check cadence; off when every trigger is 0. Floored so a
     // hand-built zero interval cannot panic `interval_at`.
     let recycle_on = config.recycle.enabled();
@@ -810,7 +739,9 @@ async fn supervision_loop(
                         _ = recycle_tick.tick(), if recycle_on => {
                             let pid = child_pid_slot.load(AtomicOrdering::Acquire);
                             match watch.due(&config.recycle, &hooks, pid, &tracked) {
-                                Some(RecycleTrigger::HardFootprint) => RestartTrigger::HardFootprint,
+                                Some(RecycleTrigger::HardFootprint) => {
+                                    RestartTrigger::HardFootprint(watch.trigger_footprint_mb())
+                                }
                                 Some(reason) => RestartTrigger::Recycle(reason),
                                 None => continue,
                             }
@@ -833,6 +764,8 @@ async fn supervision_loop(
             }
         };
 
+        // #13576: the flag covers only the trigger right after the recycle.
+        let recycle_exit = std::mem::take(&mut old_exited_in_recycle);
         // #9828: a recycle swaps in a fresh sidecar first, then drains and
         // stops the old one. It never touches the crash counters or back-off.
         let trigger = if let RestartTrigger::Recycle(reason) = trigger {
@@ -844,10 +777,12 @@ async fn supervision_loop(
                 client_slot: &client_slot,
                 child_pid_slot: &child_pid_slot,
                 shutdown_rx: &shutdown_rx,
+                footprint_mb: watch.trigger_footprint_mb(),
             };
             // #9828: premature recycles and failed spawns back off; an old
-            // sidecar that exited mid-spawn is left for the crash path.
-            let mut over_hard_limit = false;
+            // sidecar that crashed mid-spawn is left for the crash path, and
+            // one that exited cleanly stops supervision (kept per #13576).
+            let mut over_hard_limit = None;
             tracked = match perform_recycle(ctx, reason, tracked).await {
                 RecycleOutcome::Swapped(fresh) => {
                     unhealthy_signal = fresh.unhealthy_signal();
@@ -858,17 +793,20 @@ async fn supervision_loop(
                     watch.after_spawn_failure(&config.recycle, &hooks);
                     kept
                 }
-                RecycleOutcome::OldExited(kept) => kept,
+                RecycleOutcome::OldExited(kept) => {
+                    old_exited_in_recycle = true;
+                    kept
+                }
                 // #10207: the old sidecar crossed the hard limit mid-spawn.
-                RecycleOutcome::HardLimit(kept) => {
-                    over_hard_limit = true;
+                RecycleOutcome::HardLimit(kept, mb) => {
+                    over_hard_limit = Some(mb);
                     kept
                 }
             };
-            if !over_hard_limit {
+            let Some(mb) = over_hard_limit else {
                 continue;
-            }
-            RestartTrigger::HardFootprint
+            };
+            RestartTrigger::HardFootprint(Some(mb))
         } else {
             trigger
         };
@@ -916,12 +854,14 @@ async fn supervision_loop(
         }
 
         let is_wedge_restart = matches!(trigger, RestartTrigger::Unhealthy);
-        let is_hard_kill = matches!(trigger, RestartTrigger::HardFootprint);
+        let is_hard_kill = matches!(trigger, RestartTrigger::HardFootprint(_));
 
         match trigger {
             RestartTrigger::ProcessExit(exit_status) => {
                 child_pid_slot.store(0, AtomicOrdering::Release);
-                if exit_status.success() {
+                // #13576: an unrequested status-0 exit is a crash cycle; a
+                // clean exit racing a shutdown or a recycle stops, as before.
+                if exit_status.success() && (*shutdown_rx.borrow() || recycle_exit) {
                     tracing::info!(
                         "EmbedderSupervisor: sidecar exited cleanly — stopping supervision"
                     );
@@ -951,14 +891,19 @@ async fn supervision_loop(
                 kill_sidecar(&child_slot, &child_pid_slot, "wedged").await;
             }
             // #10207: a crash for `max_restarts`, never a wedge restart.
-            RestartTrigger::HardFootprint => {
-                hooks.stats.record_hard_kill();
+            RestartTrigger::HardFootprint(mb) => {
+                // #12387: record before `kill_sidecar` clears the pid slot.
+                let old_pid = child_pid_slot.load(AtomicOrdering::Acquire);
+                hooks.stats.record_hard_kill(old_pid, mb);
                 tracing::warn!(
                     "EmbedderSupervisor: killed the sidecar over its hard footprint limit \
                      (failure #{}/{})",
                     consecutive_failures + 1,
                     config.max_restarts,
                 );
+                // #12349: a batch the kill cuts off waits for the respawn.
+                let wait = startup_probe_timeout(&config, SpawnKind::Respawn) + REQUEUE_MARGIN;
+                tracked.mark_killed(wait);
                 kill_sidecar(&child_slot, &child_pid_slot, "over-limit").await;
             }
             // Handled (and `continue`d) above.
@@ -1003,9 +948,11 @@ async fn supervision_loop(
             // the REAL give-up ceiling instead of an independently-counted
             // proxy. `send` on a channel with no live receiver is harmless.
             let _ = gave_up_tx.send(true);
+            // #12349: a batch waiting on a killed sidecar fails now, with why.
+            tracked.abandon("the supervisor gave up respawning the sidecar");
             // The definitive "gave up permanently" signal (epic #3524 slice 6
-            // PR-4 follow-up) — set ONLY on this exact path, never on a clean
-            // exit or an intentional shutdown. See `terminated_signal`'s doc
+            // PR-4 follow-up) — set ONLY on this exact path, never on an
+            // intentional shutdown (#13576: unrequested clean exits count). See `terminated_signal`'s doc
             // for why callers need this instead of inferring death from
             // `child_pid_slot == 0` alone.
             terminated.store(true, AtomicOrdering::Release);
@@ -1086,6 +1033,8 @@ async fn supervision_loop(
                     let mut client_guard = client_slot.write().await;
                     *client_guard = Arc::clone(&fresh) as Arc<dyn EmbedderClient>;
                 }
+                // #12349: a batch the last kill cut off is re-sent to `fresh`.
+                tracked.hand_off(Arc::clone(&fresh) as Arc<dyn EmbedderClient>);
                 // #9828: a crash respawn also starts a new recycle generation.
                 tracked = fresh;
                 watch.reset(&hooks);
@@ -1096,6 +1045,8 @@ async fn supervision_loop(
                     *child_guard = Some(new_child);
                 }
 
+                // #12387: name it on a hard-kill record before publishing.
+                hooks.stats.record_respawn(new_pid);
                 // Publish the PID after the child handle is in place.
                 child_pid_slot.store(new_pid, AtomicOrdering::Release);
 

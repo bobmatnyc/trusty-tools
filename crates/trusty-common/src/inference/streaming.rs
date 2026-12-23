@@ -28,7 +28,7 @@ use futures_util::stream::{self, Stream, StreamExt};
 use serde::Deserialize;
 
 use crate::inference::error::InferenceError;
-use crate::inference::types::{ChatResponse, StopReason, Usage, UsageBlock};
+use crate::inference::types::{ChatResponse, ReasoningBlock, StopReason, Usage, UsageBlock};
 
 /// The boxed, `Send` stream of streaming events an adapter yields.
 ///
@@ -95,7 +95,8 @@ pub struct ToolCallDelta {
 /// downstream cost/telemetry code is identical whether or not streaming was used.
 /// What: `finish_reason` is the typed stop condition (`None` when the provider
 /// never sent one); `usage` is the normalized token/cost accounting (zeroed when
-/// the provider did not include a usage chunk).
+/// the provider did not include a usage chunk); `reasoning` (#12453) holds the
+/// turn's whole reasoning blocks, empty for a provider that sends none.
 /// Test: `decode_carries_usage_in_terminal`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamCompletion {
@@ -103,6 +104,8 @@ pub struct StreamCompletion {
     pub finish_reason: Option<StopReason>,
     /// Normalized token + cost accounting for the streamed call.
     pub usage: Usage,
+    /// #12453: whole reasoning blocks the turn carried, in block order.
+    pub reasoning: Vec<ReasoningBlock>,
 }
 
 // ── Wire chunk shapes ─────────────────────────────────────────────────────────
@@ -413,6 +416,7 @@ impl SseDecoder {
         ChatStreamEvent::Done(StreamCompletion {
             finish_reason: self.finish_reason.clone(),
             usage: self.usage,
+            reasoning: Vec::new(),
         })
     }
 
@@ -539,6 +543,12 @@ pub fn buffered_stream(response: ChatResponse) -> ChatStream {
     events.push(Ok(ChatStreamEvent::Done(StreamCompletion {
         finish_reason: response.stop_reason(),
         usage: response.usage(),
+        // #12453: a buffered reply's reasoning must survive the stream form.
+        reasoning: response
+            .choices
+            .first()
+            .map(|c| c.message.reasoning.clone())
+            .unwrap_or_default(),
     })));
     Box::pin(stream::iter(events))
 }

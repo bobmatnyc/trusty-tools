@@ -14,6 +14,9 @@ import pytest
 from trusty_browser import service
 from trusty_browser.protocol import HEADER, MAX_FRAME
 
+# #12451: these tests seal through the real vault; keep its wrapping key off the login Keychain.
+pytestmark = pytest.mark.usefixtures("memory_keychain")
+
 
 def seed(state, profile, email, workflow, url, account):
     installation = str(uuid.uuid4())

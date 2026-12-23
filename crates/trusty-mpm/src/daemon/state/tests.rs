@@ -1095,6 +1095,15 @@ async fn reap_dead_managed_sessions_marks_stopped() {
     )
     .await
     .expect("set Active");
+    // #13883: only a dead server process proves the server lost.
+    let mut seeded = mgr.get(&id).await.expect("record");
+    seeded.tmux_server = Some(crate::test_support::dead_tmux_server());
+    mgr.store
+        .write()
+        .await
+        .upsert(seeded)
+        .await
+        .expect("seed server");
 
     // Wire into a DaemonState via with_session_manager.
     let state = DaemonState::with_session_manager(std::sync::Arc::clone(&mgr));
@@ -1253,6 +1262,17 @@ async fn reap_leaves_a_whole_server_loss_auto_resumable() {
     let mgr = std::sync::Arc::new(mgr);
     let first = active_session_in_state(&mgr, "fleet-a", "/tmp/test-reap-fleet-a").await;
     let second = active_session_in_state(&mgr, "fleet-b", "/tmp/test-reap-fleet-b").await;
+    // #13883: the server process is dead, so the empty listing is a real loss.
+    for id in [&first, &second] {
+        let mut record = mgr.get(id).await.expect("record");
+        record.tmux_server = Some(crate::test_support::dead_tmux_server());
+        mgr.store
+            .write()
+            .await
+            .upsert(record)
+            .await
+            .expect("seed server");
+    }
     let state = DaemonState::with_session_manager(std::sync::Arc::clone(&mgr));
 
     // No tmux session of any kind on the host — the server itself is gone.
@@ -1408,8 +1428,19 @@ fn manager_state_is_provisioned() {
 /// for `reconcile_on_boot` to adopt — each adopted record carrying a real
 /// project directory. The no-op driver installed instead reports tmux
 /// UNOBSERVABLE, which is what keeps reconciliation from touching any record.
+///
+/// Serial, with the sandbox flag and the host-state opt-in cleared (#12426):
+/// the verdict reads both from the process environment, and a sandbox with its
+/// own tmux server is allowed tmux by design (#9557). The serial sibling
+/// `reap_loop_reaps_a_dead_starting_row_in_a_sandbox_12209` sets that sandbox
+/// environment, so this test, run beside it unserialized, got a real driver.
 #[tokio::test]
+#[serial_test::serial]
 async fn session_manager_refuses_tmux_on_a_scratch_framework_root() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    // #12426: pin the two variables that can lift the refusal; restored on drop.
+    let _sandbox = EnvVarGuard::unset(trusty_common::credentials::SANDBOX_ENV_VAR);
+    let _opt_in = EnvVarGuard::unset(crate::core::host_state_gate::ALLOW_HOST_STATE_ENV);
     let tmp = tempfile::tempdir().unwrap();
     let state = DaemonState::with_root(tmp.path().to_path_buf());
     let mgr = state.session_manager().await;

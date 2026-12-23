@@ -14,6 +14,8 @@
 //! Test: `run_task::tests` drive the whole PM→engineer path offline.
 
 pub(crate) mod diff;
+// #12518: the per-run engineer model/provider pins, shared with `task::executor`.
+mod pinning;
 mod recorder;
 mod redelegation;
 mod report;
@@ -47,12 +49,35 @@ use crate::tools::{
     ToolRegistry, TrustySearchTool, UseSkillTool, WriteFileTool, WriteFilesTool,
 };
 
+pub(crate) use pinning::pin_delegates;
 pub use recorder::{RecordingLlmClient, SharedTranscript, TurnRecord, recording_per_agent};
 pub use redelegation::{MAX_REDELEGATIONS, RedelegationCapSignal};
 pub use report::{ExitCode, RunReport, aggregate_usage_per_role};
 
 /// Default bash timeout for the engineer's tools, in seconds.
 const ENGINEER_BASH_TIMEOUT_SECS: u64 = 120;
+
+/// The default timeout of a delegate's `bash` call under a run deadline.
+///
+/// Why: #12707: a fixed 120 s default killed a delegate's long gate (a cargo
+/// test run) although the run's own deadline allowed it to finish.
+/// What: `max(ENGINEER_BASH_TIMEOUT_SECS, deadline_secs - BASH_DEADLINE_MARGIN_SECS)`.
+/// A call's explicit `timeout_secs` argument still overrides it inside
+/// `BashTool`.
+/// Test: `run_task::tests::delegate_bash_timeout_follows_a_long_deadline`.
+pub(crate) fn delegate_bash_timeout(deadline_secs: u64) -> Duration {
+    let under_deadline = deadline_secs.saturating_sub(BASH_DEADLINE_MARGIN_SECS);
+    Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS.max(under_deadline))
+}
+
+/// How far a delegate's default `bash` timeout stays below the run deadline.
+///
+/// Why: #12707: the tool's own timeout must be able to fire before the agent
+/// loop's deadline drops the call, so its "timed out" result reaches the model.
+/// 60 s leaves room for that result plus one inference turn to report or
+/// recover. A call started later than 60 s into the delegation is still cut by
+/// the loop deadline; `BashTool`'s drop guard then kills its process group.
+const BASH_DEADLINE_MARGIN_SECS: u64 = 60;
 
 /// The delegated engineer's agent name (matches
 /// `task::executor::ENGINEER_AGENT_NAME`, the daemon path's own copy of this
@@ -205,6 +230,10 @@ pub struct RunTaskParams {
     /// Optional per-run engineer model override (#1035). `None` routes the
     /// engineer via its own config model.
     pub engineer_model: Option<String>,
+    /// (#12518) Backend for the delegated agents. With `engineer_model`, the
+    /// pair is pinned on every delegation; alone, each delegate keeps its own
+    /// model on this backend (`pinning::pin_delegates`).
+    pub engineer_provider: Option<crate::provider::RouteProvider>,
     /// (#8030) Optional per-run override for the TOP-LEVEL agent's own model.
     ///
     /// Why: `--engineer-model` only rewired the delegated runner, so the
@@ -286,6 +315,19 @@ pub struct RunTaskParams {
 /// `no_delegate_run_registers_the_agents_own_tools`,
 /// `default_run_registers_delegate_tool`.
 pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapter>) -> RunReport {
+    // #12707: load once here so every report path carries the warnings.
+    let loaded = load_project_context(&params.project);
+    let mut report = execute_run_task_with_context(params, llm, loaded.render()).await;
+    report.context_warnings = loaded.warnings;
+    report
+}
+
+/// [`execute_run_task`] with the project context already loaded (#12707).
+async fn execute_run_task_with_context(
+    params: RunTaskParams,
+    llm: Arc<dyn InferenceAdapter>,
+    project_context: Option<String>,
+) -> RunReport {
     // Trusty-search-first discovery (PR B): at task START, best-effort/detached,
     // ensure the working project is indexed so `search`/`grep` are useful while
     // the loop below proceeds. Fail-open, git-optional — see the helper's docs.
@@ -316,9 +358,6 @@ pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapt
         Ok(cfg) => cfg,
         Err(e) => return config_error_report(&params, &transcript, &format!("{e}")),
     };
-
-    // Load project context (#1033) — absent file is fine.
-    let project_context = load_project_context(&params.project);
 
     // #8030: the PM's own model, with the `--pm-model`/`TCODE_PM_MODEL`
     // override ahead of the agent's front matter.
@@ -472,7 +511,8 @@ pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapt
     let stop_signal = redelegation_signal.clone();
     let mut pm_loop_config = AgentLoopConfig {
         model: pm_model.clone(),
-        max_tokens: resolve_max_tokens(&pm_config),
+        // #12738: per-route default; Bedrock turns get an agent-turn limit.
+        max_tokens: resolve_max_tokens(&pm_config, &pm_model),
         timeout_secs: deadline_secs,
         // #2308: model-aware compaction threshold — see
         // `CompactionConfig::for_context_window`'s doc for why the
@@ -567,7 +607,7 @@ pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapt
 /// Why: The engineer must write/read/run inside the project and see the same
 /// project context as the PM. This wires a `RegistryFactory` that constructs fs +
 /// bash tools scoped to the project dir plus the project context, then routes the
-/// result through the per-run model-override seam (`apply_engineer_model_override`).
+/// result through the per-run model-override seam (`pinning::pin_delegates`).
 /// `deadline_secs` (#2207) is the SAME resolved wall-clock budget applied to the
 /// delegating PM's own loop, so a raised deadline covers the whole run, not just
 /// the PM's half of it. (#2265) The outermost layer is
@@ -630,7 +670,13 @@ fn build_engineer_runner(
     if let Some((catalog, _)) = skills_catalog {
         runner = runner.with_skills_catalog(catalog);
     }
-    let pinned = apply_engineer_model_override(Arc::new(runner), params);
+    // #12518: the model pin, or the provider alone routing each delegate.
+    let pinned = pin_delegates(
+        Arc::new(runner),
+        &params.agents_dir,
+        params.engineer_model.as_deref(),
+        params.engineer_provider,
+    );
     Arc::new(redelegation::RedelegatingRunner::new(
         pinned,
         redelegation_signal,
@@ -658,6 +704,8 @@ fn project_tool_factory(
             .as_ref()
             .map(|(_, resolver)| Arc::clone(resolver)),
         mcp: tokio::sync::OnceCell::new(),
+        // #12707: a long run deadline lifts the delegate's bash default.
+        bash_timeout: delegate_bash_timeout(resolve_deadline_secs(params.deadline_secs)),
     }
 }
 
@@ -692,6 +740,8 @@ struct ProjectToolFactory {
     /// a sync helper; the first `build` pays for it, before the agent loop, and
     /// no turn ever does.
     mcp: tokio::sync::OnceCell<crate::mcp::McpToolSet>,
+    /// #12707: `bash`'s default timeout, from [`delegate_bash_timeout`].
+    bash_timeout: Duration,
 }
 
 #[async_trait]
@@ -734,7 +784,7 @@ impl RegistryFactory for ProjectToolFactory {
         crate::mcp::register_configured_tools(&mut reg, mcp).log();
         reg.register(Arc::new(BashTool::new(
             Some(self.project.clone()),
-            Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS),
+            self.bash_timeout,
         )));
         reg.register(Arc::new(FinishTaskTool::new()));
         // Experimental (refs #2892): mirrors the PM's own conditional
@@ -744,31 +794,6 @@ impl RegistryFactory for ProjectToolFactory {
             reg.register(Arc::new(UseSkillTool::new(Arc::clone(resolver))));
         }
         Arc::new(reg)
-    }
-}
-
-/// Apply the per-run engineer-model override to the runner, if any (#1035).
-///
-/// Why: The engineer routes to its own configured model by default. A per-run
-/// `--engineer-model` (or `TCODE_ENGINEER_MODEL`) must reroute *only* the engineer
-/// for that single run — the model-comparison harness varies the engineer model
-/// while the PM model stays fixed. Keeping the override here lets
-/// `build_engineer_runner` stay agnostic to whether a model is pinned.
-/// What: When `params.engineer_model` is `Some`, wraps the runner in a
-/// `ModelPinningRunner` that injects `RunContext.model` on every delegation;
-/// otherwise returns the runner unchanged.
-/// Test: `run_task::tests::engineer_model_swap_routes_engineer`,
-/// `two_runs_route_engineer_to_distinct_slugs`.
-fn apply_engineer_model_override(
-    runner: Arc<dyn AgentRunner>,
-    params: &RunTaskParams,
-) -> Arc<dyn AgentRunner> {
-    match &params.engineer_model {
-        Some(model) => Arc::new(ModelPinningRunner {
-            inner: runner,
-            model: model.clone(),
-        }),
-        None => runner,
     }
 }
 
@@ -813,43 +838,6 @@ pub fn resolve_agent_model_slug(
     }
 }
 
-/// An `AgentRunner` decorator that pins a fixed model for every delegation (#1035).
-///
-/// Why: `DelegateToAgentTool::execute` calls `runner.run` with a default
-/// `RunContext`, so the per-run `--engineer-model` override cannot be threaded
-/// through the tool itself. This decorator injects `RunContext.model` and forwards
-/// to `run_with_context`, so the engineer's loop routes to the pinned slug while
-/// the PM model stays fixed.
-/// What: Holds the inner runner and the pinned model; both `run` and
-/// `run_with_context` set `ctx.model` before delegating.
-/// Test: `run_task::tests::engineer_model_swap_routes_engineer`.
-struct ModelPinningRunner {
-    inner: Arc<dyn AgentRunner>,
-    model: String,
-}
-
-#[async_trait]
-impl AgentRunner for ModelPinningRunner {
-    async fn run(&self, agent_name: &str, task: &str) -> Result<AgentOutput> {
-        let ctx = RunContext {
-            model: Some(self.model.clone()),
-            ..Default::default()
-        };
-        self.inner.run_with_context(agent_name, task, &ctx).await
-    }
-
-    async fn run_with_context(
-        &self,
-        agent_name: &str,
-        task: &str,
-        ctx: &RunContext,
-    ) -> Result<AgentOutput> {
-        let mut ctx = ctx.clone();
-        ctx.model = Some(self.model.clone());
-        self.inner.run_with_context(agent_name, task, &ctx).await
-    }
-}
-
 /// Drain the shared transcript into an owned `Vec`.
 ///
 /// Why: The report owns its transcript; this lifts it out of the shared mutex.
@@ -881,6 +869,7 @@ fn config_error_report(
         usage: crate::perf::TokenUsage::default(),
         cost_usd: None,
         exit: ExitCode::ConfigError,
+        context_warnings: Vec::new(),
     }
 }
 
@@ -979,6 +968,7 @@ fn assemble_report(
             usage,
             cost_usd: Some(cost),
             exit,
+            context_warnings: Vec::new(),
         };
     }
 
@@ -1000,6 +990,7 @@ fn assemble_report(
                 usage,
                 cost_usd: Some(cost),
                 exit: ExitCode::DeadlineExceeded,
+                context_warnings: Vec::new(),
             };
         }
 
@@ -1053,6 +1044,7 @@ fn assemble_report(
                 usage,
                 cost_usd: Some(cost),
                 exit: ExitCode::Partial,
+                context_warnings: Vec::new(),
             };
         }
 
@@ -1087,6 +1079,7 @@ fn assemble_report(
             usage,
             cost_usd: Some(cost),
             exit: ExitCode::RunFailure,
+            context_warnings: Vec::new(),
         };
     }
 
@@ -1112,5 +1105,6 @@ fn assemble_report(
         usage: total_usage,
         cost_usd: Some(cost),
         exit,
+        context_warnings: Vec::new(),
     }
 }

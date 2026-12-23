@@ -93,6 +93,34 @@ pub const READONLY_SCOPES: &[&str] = &[
     "https://www.googleapis.com/auth/documents.readonly",
 ];
 
+// #13118: read-only calendar preset (rung 5 of #12453)
+/// The Calendar read-only scope, the one scope `readonly-calendar` adds.
+///
+/// Why: The assistant reads one calendar and must not write to it; this scope
+/// allows `events.list` and `freebusy.query` and nothing else.
+/// What: The full scope URL.
+/// Test: `readonly_calendar_preset_scope_string_is_exact`.
+pub const CALENDAR_READONLY_SCOPE: &str = "https://www.googleapis.com/auth/calendar.readonly";
+
+// #13118: read-only calendar preset (rung 5 of #12453)
+/// The `readonly-calendar` consent preset: [`READONLY_SCOPES`] plus
+/// [`CALENDAR_READONLY_SCOPE`].
+///
+/// Why: Same promise as `readonly` (no write scope), with Calendar reads for
+/// an assistant that checks availability. `readonly` itself stays at five
+/// scopes so profiles minted with it are unchanged.
+/// What: The five `readonly` scopes in the same order, then
+/// `calendar.readonly`. Selected by `ScopePreset::ReadOnlyCalendar`.
+/// Test: `readonly_calendar_preset_scope_string_is_exact`.
+pub const READONLY_CALENDAR_SCOPES: &[&str] = &[
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/documents.readonly",
+    CALENDAR_READONLY_SCOPE,
+];
+
 /// Default profile name for token storage — matches Python implementation.
 /// Why: Single canonical profile name shared with the Python CLI.
 /// What: String constant `"gworkspace-mcp"`.

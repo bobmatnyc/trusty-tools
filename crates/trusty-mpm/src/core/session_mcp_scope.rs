@@ -319,11 +319,14 @@ pub fn user_scope_servers(config_dir: &Path) -> Result<Vec<String>, String> {
 /// and nothing else.
 /// Test: `resolve_scope_is_the_builtins_plus_the_reported_user_scope`,
 /// `resolve_scope_never_filters_the_user_scope`,
-/// `resolve_scope_degrades_but_still_composes_the_builtins`.
+/// `resolve_scope_degrades_but_still_composes_the_builtins`,
+/// `default_session_mcp_set_is_exactly_memory_search_mpm_11795`,
+/// `review_opt_in_declares_the_canonical_entry_and_survives_seeding_11795`.
 pub fn resolve_scope(config_dir: &Path) -> McpScope {
     let mut servers: Map<String, Value> = Map::new();
     // #7892: the builtins are the WHOLE composed set — additive on top of the
     // user scope Claude Code loads for itself, never a replacement for it.
+    // #11795: memory, mpm and search only; review loads from the user scope on opt-in.
     for name in BUILTIN_MANAGED_MCP_SERVERS {
         if let Some(entry) = builtin_server_entry(name) {
             servers.insert((*name).to_string(), entry);

@@ -5,8 +5,9 @@
 //! 622k tokens for 120 files; this command group is the zero-inference path.
 //! What: [`MemoryAction`] — `import`, plus `import-auto-memory` (#7685), the
 //! one-way migration of Claude Code's own auto-memory store into the palace,
-//! plus `recall` / `remember` / `note` (#8352), the native palace verbs, and
-//! `forget` (#9340), which deletes one drawer by id.
+//! plus `recall` / `remember` / `note` (#8352), the native palace verbs,
+//! `forget` (#9340), which deletes one drawer by id, and `get` (#13438), which
+//! reads one back.
 //! Test: `cli_parses_memory_import*` in `memory_import_cli_tests.rs`;
 //! `cli_parses_memory_recall*`, `cli_parses_memory_forget` in `tests.rs`.
 
@@ -152,6 +153,26 @@ pub(crate) enum MemoryAction {
         #[arg(long)]
         fact_key: Option<String>,
         /// Palace to delete from. Defaults to the session's own.
+        #[arg(long)]
+        palace: Option<String>,
+        /// Print the machine-readable envelope instead of the human summary.
+        #[arg(long)]
+        json: bool,
+        /// trusty-memory socket path. Defaults to the derived one.
+        #[arg(long)]
+        memory_socket: Option<PathBuf>,
+    },
+
+    /// Read one drawer by id — trusty-memory's `memory.drawer_get` (#13438).
+    ///
+    /// Prints the drawer's content and fields. Exits 4 when the palace opened
+    /// and holds no drawer with that id, for example after a `forget`. An
+    /// unparsable id, a palace that cannot be opened, or a daemon that does
+    /// not answer exits 1, never 4.
+    Get {
+        /// UUID of the drawer to read, as `remember`/`note`/`recall` print it.
+        drawer_id: String,
+        /// Palace to read from. Defaults to the session's own.
         #[arg(long)]
         palace: Option<String>,
         /// Print the machine-readable envelope instead of the human summary.

@@ -1,0 +1,189 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "4e6f93772d07b6288082d1ffd3409e63c0efcb06",
+  "inputs_sha1": "3df315be5d116f08711f06b903057afdd3adbfc5"
+ },
+ "now": 1795176000.0,
+ "files": {
+  "inbox/alerts.jsonl": {
+   "repeat": "{\"ts\": \"2026-11-20T11:00:00Z\", \"kind\": \"pm_message\", \"detail\": \"sender=tm-a GATE gate green on #120.\"}\n{\"ts\": \"2026-11-20T11:10:00Z\", \"kind\": \"pm_message\", \"detail\": \"sender=tm-b GATE gate RED; fail\"}\nnot json\n",
+   "count": 1,
+   "mtime": 1795000001
+  },
+  "inbox/mcp-messages.jsonl": {
+   "repeat": "{\"ts\": \"2026-11-20T10:30:00Z\", \"text\": \"PR org-a/alpha#10 merged\"}\n",
+   "count": 1,
+   "mtime": 1795000002
+  },
+  "jobs.log": {
+   "repeat": "start=2026-11-20T09:00:00Z end=2026-11-20T09:30:00Z host=gate-1 key=k1 rc=0 path=$ROOT/wt/plain args=cargo test\nstart=2026-11-20T09:40:00Z end=2026-11-20T09:50:00Z host=gate-1 key=k2 rc=1 path=$ROOT/wt/linked args=clippy\nstart=2026-11-20T10:00:00Z host=gate-2 key=k3 path=$ROOT/wt/detached args=check\nstart=2026-11-20T10:10:00Z end=2026-11-20T10:11:00Z key=k4 rc=0 path=$ROOT/wt/odd args=fmt\nstart=2026-11-20T10:20:00Z end=2026-11-20T10:21:00Z key=k5 rc=0 path=$ROOT/wt/gone args=doc\n",
+   "count": 1,
+   "mtime": 1795000003
+  },
+  "il/.trusty-mpm/datg/log.jsonl": {
+   "repeat": "{\"t\": \"2026-11-20T10:40Z\", \"kind\": \"act\", \"ts\": \"2026-11-20T10:40Z\", \"who\": \"arch\", \"what\": \"released org-a/alpha v1.2\"}\n{\"t\": \"2026-11-01T10:40Z\", \"kind\": \"act\", \"ts\": \"2026-11-01T10:40Z\", \"who\": \"arch\", \"what\": \"older than the window\"}\n",
+   "count": 1,
+   "mtime": 1795000004
+  },
+  "wt/plain/.git/HEAD": {
+   "repeat": "ref: refs/heads/feat/issue-42-x\n",
+   "count": 1,
+   "mtime": 1795000005
+  },
+  "wt/linked/.git": {
+   "repeat": "gitdir: $ROOT/gitdirs/linked\n",
+   "count": 1,
+   "mtime": 1795000006
+  },
+  "gitdirs/linked/HEAD": {
+   "repeat": "ref: refs/heads/fix_123\n",
+   "count": 1,
+   "mtime": 1795000007
+  },
+  "wt/detached/.git/HEAD": {
+   "repeat": "0123456789abcdef0123456789abcdef01234567\n",
+   "count": 1,
+   "mtime": 1795000008
+  },
+  "wt/odd/.git": {
+   "repeat": "not a gitdir line\n",
+   "count": 1,
+   "mtime": 1795000009
+  },
+  "arch/local/briefs/2026-11-01-plan.md": {
+   "repeat": "# MB0a01: Plan one\n\nThe plan has five words.\n",
+   "count": 1,
+   "mtime": 1795000010
+  },
+  "arch/local/briefs/notes.md": {
+   "repeat": "<!-- for-owner -->\n# Owner notes\n\nRead this first.\n",
+   "count": 1,
+   "mtime": 1795000020
+  },
+  "arch/local/briefs/sub/deep.md": {
+   "repeat": "---\ntitle: x\n---\n# Deep brief\n<!-- replaces: MB0a01 -->\nbody\n",
+   "count": 1,
+   "mtime": 1795000030
+  },
+  "arch/local/briefs/.hidden/skip.md": {
+   "repeat": "# Hidden\n",
+   "count": 1,
+   "mtime": 1795000040
+  },
+  "arch/local/briefs/leaked-secrets.md": {
+   "repeat": "# Prose about secrets\n",
+   "count": 1,
+   "mtime": 1795000050
+  },
+  "arch/local/briefs/app.env.md": {
+   "repeat": "# Denied\n",
+   "count": 1,
+   "mtime": 1795000060
+  },
+  "arch/local/briefs/no-heading.md": {
+   "repeat": "just text\n",
+   "count": 1,
+   "mtime": 1795000070
+  },
+  "arch/docs/flow.mmd": {
+   "repeat": "graph TD; A-->B\n",
+   "count": 1,
+   "mtime": 1795000080
+  },
+  "arch/local/briefs/2026-10-10-old.md": {
+   "repeat": "# MB0a02: Old brief\n",
+   "count": 1,
+   "mtime": 1795000090
+  },
+  "arch/local/briefs/readme.txt": {
+   "repeat": "not a brief\n",
+   "count": 1,
+   "mtime": 1795000100
+  },
+  "alpha/docs/pic.png": {
+   "repeat": "PNG",
+   "count": 1,
+   "mtime": 1795000110
+  },
+  "alpha/docs/data.json": {
+   "repeat": "{}\n",
+   "count": 1,
+   "mtime": 1795000120
+  },
+  "alpha/deliver/report.md": {
+   "repeat": "# Report body heading\n\nsome words here\n",
+   "count": 1,
+   "mtime": 1795000130
+  },
+  "archive/alpha/local/briefs/moved.md": {
+   "repeat": "# MB0a04: Moved brief\n",
+   "count": 1,
+   "mtime": 1795000140
+  },
+  "tree/local/briefs/registry.jsonl": {
+   "repeat": "{\"id\": \"MB0a03\", \"project\": \"alpha\", \"path\": \"deliver/report.md\", \"title\": \"Report\", \"created\": \"2026-10-05T08:00:00Z\", \"replaces\": [\"MB0a02\"]}\n{\"id\": \"MB0a05\", \"project\": \"alpha\", \"path\": \"../outside.md\"}\n{\"id\": \"MB0a06\", \"project\": \"nowhere\", \"path\": \"x.md\"}\n{\"id\": \"MB0a01\", \"for_owner\": true}\n",
+   "count": 1,
+   "mtime": 1795000150
+  }
+ },
+ "store": {
+  "items": [
+   {
+    "id": "D01",
+    "version": 1,
+    "data": {
+     "kind": "decision",
+     "status": "open",
+     "title": "Read briefs/sub/deep.md",
+     "created": "2026-11-20T09:00:00Z"
+    }
+   },
+   {
+    "id": "T02",
+    "version": 1,
+    "data": {
+     "kind": "task",
+     "status": "done",
+     "title": "see MB0a02"
+    }
+   }
+  ]
+ },
+ "projects": {
+  "architect": "$ROOT/arch",
+  "alpha": "$ROOT/alpha"
+ },
+ "env": {
+  "ILIO_PROJECT": "$ROOT/il"
+ },
+ "cases": [
+  {
+   "name": "build",
+   "days": 1,
+   "expected": "{\"generated_at\": 1795176000.0, \"since\": 1795089600.0, \"days\": 1, \"lanes\": [\"evo\", \"gate-1\", \"gate-2\", \"tm-a\", \"tm-b\", \"GitHub CI\"], \"items\": [{\"lane\": \"gate-1\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795165200-k1\", \"status\": \"pass\", \"start\": 1795165200.0, \"end\": 1795167000.0, \"duration_s\": 1800, \"title\": \"GATE plain: cargo test\", \"url\": null, \"branch\": \"feat/issue-42-x\", \"pr\": null, \"issues\": []}, {\"lane\": \"gate-1\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795167600-k2\", \"status\": \"fail\", \"start\": 1795167600.0, \"end\": 1795168200.0, \"duration_s\": 600, \"title\": \"GATE linked: clippy\", \"url\": null, \"branch\": \"fix_123\", \"pr\": null, \"issues\": []}, {\"lane\": \"gate-2\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795168800-k3\", \"status\": \"running\", \"start\": 1795168800.0, \"end\": null, \"duration_s\": null, \"title\": \"GATE detached: check\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795169400-k4\", \"status\": \"pass\", \"start\": 1795169400.0, \"end\": 1795169460.0, \"duration_s\": 60, \"title\": \"GATE odd: fmt\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795170000-k5\", \"status\": \"pass\", \"start\": 1795170000.0, \"end\": 1795170060.0, \"duration_s\": 60, \"title\": \"GATE gone: doc\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"tm-a\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795172400\", \"status\": \"pass\", \"start\": 1795172400.0, \"end\": 1795172400.0, \"duration_s\": null, \"title\": \"GATE gate green on #120\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": [{\"number\": 120, \"url\": null}]}, {\"lane\": \"tm-b\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795173000\", \"status\": \"fail\", \"start\": 1795173000.0, \"end\": 1795173000.0, \"duration_s\": null, \"title\": \"GATE gate RED\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}], \"summary\": {\"running\": 1, \"queued\": 0, \"passed\": 4, \"failed\": 2, \"prs_waiting\": 0, \"issues\": 0}, \"pipeline\": {\"prs\": [], \"stale\": [], \"holdups\": [], \"waits\": {\"counts\": {\"owner\": 0, \"ci\": 0, \"review\": 0, \"pin\": 0, \"fix\": 0, \"merge\": 0, \"other\": 0}, \"total\": 0, \"unavailable\": [\"IL ledger tm-architect: [Errno 2] No such file or directory: '$ROOT/arch-il/.trusty-mpm/datg/state.json'\", \"live check: no source records one\", \"install on a host: no source records one\"]}, \"binaries\": []}, \"meta\": {\"refreshing\": false, \"done\": 0, \"total\": 0, \"stale\": false, \"age_s\": null, \"errors\": {}}}"
+  },
+  {
+   "name": "build_days_clamped",
+   "days": 30,
+   "expected": "{\"generated_at\": 1795176000.0, \"since\": 1794571200.0, \"days\": 7, \"lanes\": [\"evo\", \"gate-1\", \"gate-2\", \"tm-a\", \"tm-b\", \"GitHub CI\"], \"items\": [{\"lane\": \"gate-1\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795165200-k1\", \"status\": \"pass\", \"start\": 1795165200.0, \"end\": 1795167000.0, \"duration_s\": 1800, \"title\": \"GATE plain: cargo test\", \"url\": null, \"branch\": \"feat/issue-42-x\", \"pr\": null, \"issues\": []}, {\"lane\": \"gate-1\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795167600-k2\", \"status\": \"fail\", \"start\": 1795167600.0, \"end\": 1795168200.0, \"duration_s\": 600, \"title\": \"GATE linked: clippy\", \"url\": null, \"branch\": \"fix_123\", \"pr\": null, \"issues\": []}, {\"lane\": \"gate-2\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795168800-k3\", \"status\": \"running\", \"start\": 1795168800.0, \"end\": null, \"duration_s\": null, \"title\": \"GATE detached: check\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795169400-k4\", \"status\": \"pass\", \"start\": 1795169400.0, \"end\": 1795169460.0, \"duration_s\": 60, \"title\": \"GATE odd: fmt\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795170000-k5\", \"status\": \"pass\", \"start\": 1795170000.0, \"end\": 1795170060.0, \"duration_s\": 60, \"title\": \"GATE gone: doc\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"tm-a\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795172400\", \"status\": \"pass\", \"start\": 1795172400.0, \"end\": 1795172400.0, \"duration_s\": null, \"title\": \"GATE gate green on #120\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": [{\"number\": 120, \"url\": null}]}, {\"lane\": \"tm-b\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795173000\", \"status\": \"fail\", \"start\": 1795173000.0, \"end\": 1795173000.0, \"duration_s\": null, \"title\": \"GATE gate RED\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}], \"summary\": {\"running\": 1, \"queued\": 0, \"passed\": 4, \"failed\": 2, \"prs_waiting\": 0, \"issues\": 0}, \"pipeline\": {\"prs\": [], \"stale\": [], \"holdups\": [], \"waits\": {\"counts\": {\"owner\": 0, \"ci\": 0, \"review\": 0, \"pin\": 0, \"fix\": 0, \"merge\": 0, \"other\": 0}, \"total\": 0, \"unavailable\": [\"IL ledger tm-architect: [Errno 2] No such file or directory: '$ROOT/arch-il/.trusty-mpm/datg/state.json'\", \"live check: no source records one\", \"install on a host: no source records one\"]}, \"binaries\": []}, \"meta\": {\"refreshing\": false, \"done\": 0, \"total\": 0, \"stale\": false, \"age_s\": null, \"errors\": {}}}"
+  },
+  {
+   "name": "build_items",
+   "expected": "[{\"lane\": \"gate-1\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795165200-k1\", \"status\": \"pass\", \"start\": 1795165200.0, \"end\": 1795167000.0, \"duration_s\": 1800, \"title\": \"GATE plain: cargo test\", \"url\": null, \"branch\": \"feat/issue-42-x\", \"pr\": null, \"issues\": []}, {\"lane\": \"gate-1\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795167600-k2\", \"status\": \"fail\", \"start\": 1795167600.0, \"end\": 1795168200.0, \"duration_s\": 600, \"title\": \"GATE linked: clippy\", \"url\": null, \"branch\": \"fix_123\", \"pr\": null, \"issues\": []}, {\"lane\": \"gate-2\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795168800-k3\", \"status\": \"running\", \"start\": 1795168800.0, \"end\": null, \"duration_s\": null, \"title\": \"GATE detached: check\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795169400-k4\", \"status\": \"pass\", \"start\": 1795169400.0, \"end\": 1795169460.0, \"duration_s\": 60, \"title\": \"GATE odd: fmt\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"evo\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evojob-1795170000-k5\", \"status\": \"pass\", \"start\": 1795170000.0, \"end\": 1795170060.0, \"duration_s\": 60, \"title\": \"GATE gone: doc\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}, {\"lane\": \"tm-a\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795172400\", \"status\": \"pass\", \"start\": 1795172400.0, \"end\": 1795172400.0, \"duration_s\": null, \"title\": \"GATE gate green on #120\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": [{\"number\": 120, \"url\": null}]}, {\"lane\": \"tm-b\", \"kind\": \"evo\", \"repo\": null, \"id\": \"evo-1795173000\", \"status\": \"fail\", \"start\": 1795173000.0, \"end\": 1795173000.0, \"duration_s\": null, \"title\": \"GATE gate RED\", \"url\": null, \"branch\": null, \"pr\": null, \"issues\": []}]"
+  },
+  {
+   "name": "brief_rows",
+   "expected": "[{\"project\": \"alpha\", \"path\": \"local/briefs/moved.md\", \"title\": \"Moved brief\", \"brief_id\": \"MB0a04\", \"date\": \"2026-11-18\", \"size\": 22, \"words\": 4, \"mtime\": 1795000140, \"moved\": true, \"for_owner\": false, \"replaces\": [], \"id\": \"MB0a04\", \"media_id\": \"B0003\", \"pinned\": false, \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"alpha\", \"path\": \"deliver/report.md\", \"title\": \"Report\", \"brief_id\": \"MB0a03\", \"date\": \"2026-10-05\", \"size\": 39, \"words\": 7, \"mtime\": 1795000130, \"for_owner\": false, \"replaces\": [\"MB0a02\"], \"id\": \"MB0a03\", \"media_id\": \"B0000\", \"pinned\": false, \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"local/briefs/2026-10-10-old.md\", \"title\": \"Old brief\", \"brief_id\": \"MB0a02\", \"date\": \"2026-10-10\", \"size\": 20, \"words\": 4, \"mtime\": 1795000090, \"for_owner\": false, \"replaces\": [], \"replaced_by\": {\"id\": \"MB0a03\", \"project\": \"alpha\", \"path\": \"deliver/report.md\", \"title\": \"Report\"}, \"id\": \"MB0a02\", \"media_id\": \"B0005\", \"pinned\": false, \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"local/briefs/no-heading.md\", \"title\": \"no-heading.md\", \"brief_id\": null, \"date\": \"2026-11-18\", \"size\": 10, \"words\": 2, \"mtime\": 1795000070, \"for_owner\": false, \"replaces\": [], \"id\": \"B0008\", \"media_id\": \"B0008\", \"pinned\": false, \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"local/briefs/leaked-secrets.md\", \"title\": \"Prose about secrets\", \"brief_id\": null, \"date\": \"2026-11-18\", \"size\": 22, \"words\": 4, \"mtime\": 1795000050, \"for_owner\": false, \"replaces\": [], \"id\": \"B0007\", \"media_id\": \"B0007\", \"pinned\": false, \"for_you\": false, \"for_you_why\": \"\"}, {\"project\": \"architect\", \"path\": \"local/briefs/sub/deep.md\", \"title\": \"Deep brief\", \"brief_id\": null, \"date\": \"2026-11-18\", \"size\": 61, \"words\": 8, \"mtime\": 1795000030, \"for_owner\": false, \"replaces\": [\"MB0a01\"], \"id\": \"B000a\", \"media_id\": \"B000a\", \"pinned\": false, \"for_you\": true, \"for_you_why\": \"item\"}, {\"project\": \"architect\", \"path\": \"local/briefs/notes.md\", \"title\": \"Owner notes\", \"brief_id\": null, \"date\": \"2026-11-18\", \"size\": 51, \"words\": 9, \"mtime\": 1795000020, \"for_owner\": true, \"replaces\": [], \"id\": \"B0009\", \"media_id\": \"B0009\", \"pinned\": false, \"for_you\": true, \"for_you_why\": \"owner\"}, {\"project\": \"architect\", \"path\": \"local/briefs/2026-11-01-plan.md\", \"title\": \"Plan one\", \"brief_id\": \"MB0a01\", \"date\": \"2026-11-01\", \"size\": 45, \"words\": 9, \"mtime\": 1795000010, \"for_owner\": true, \"replaces\": [], \"id\": \"MB0a01\", \"media_id\": \"B0006\", \"pinned\": false, \"for_you\": true, \"for_you_why\": \"owner\"}]"
+  },
+  {
+   "name": "media_rows",
+   "want": [
+    "diagram",
+    "file",
+    "image"
+   ],
+   "expected": "[{\"type\": \"image\", \"project\": \"alpha\", \"path\": \"docs/pic.png\", \"title\": \"pic.png\", \"date\": \"2026-11-18\", \"size\": 3, \"id\": \"B0002\"}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"docs/flow.mmd\", \"title\": \"flow.mmd\", \"date\": \"2026-11-18\", \"size\": 16, \"id\": \"B0004\"}, {\"type\": \"file\", \"project\": \"alpha\", \"path\": \"docs/data.json\", \"title\": \"data.json\", \"date\": \"2026-11-18\", \"size\": 3, \"id\": \"B0001\"}]"
+  }
+ ]
+}

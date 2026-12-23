@@ -10,8 +10,8 @@
 //! installs it. [`require`] turns a miss into [`ArchitectBinError::Missing`],
 //! which names the binary and [`INSTALL_COMMAND`]. [`probe_version`] reads
 //! `--version` under a bound; [`sched_command`] builds the scheduler command.
-//! The doctor row uses [`resolve`]. No start or cutover path calls [`require`]
-//! or [`sched_command`] yet (#9171). The poller and the IL run in-process
+//! The doctor row uses [`resolve`]; `tm architect sched` runs the scheduler
+//! through [`require`] and [`sched_command`] (#9171). The poller and the IL run in-process
 //! through the `trusty_architect` library, so the scheduler is the only binary
 //! `tm` execs.
 //! Test: `core::architect_bin::tests` (`architect_bin_tests.rs`).

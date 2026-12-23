@@ -91,6 +91,8 @@ pub fn register(router: RpcRouter, state: &Arc<DaemonState>) -> RpcRouter {
             }
         },
     );
+    // #13490: the digest mutates nothing, so a client hang-up drops its LLM call.
+    let r = r.mark_read_only("mpm.manager.digest");
 
     let held = Arc::clone(state);
     let r = r.typed::<ChatRequestBody, ChatReplyBody, _, _>("mpm.manager.chat", move |p| {

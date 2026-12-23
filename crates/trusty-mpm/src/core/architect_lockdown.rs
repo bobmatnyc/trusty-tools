@@ -169,6 +169,18 @@ pub enum LockdownError {
         /// What was wrong with it.
         reason: String,
     },
+    /// The merged `--settings` payload would reach a unix socket the opted-in
+    /// sandbox does not (#12077 AC5).
+    #[error(
+        "sandbox (#12077): with the owner settings file ({carrier}) merged in, the --settings \
+         payload would {why}; refusing the launch"
+    )]
+    SandboxSockets {
+        /// The carrier file, or `none`.
+        carrier: String,
+        /// What the merged payload gets wrong.
+        why: String,
+    },
     /// The merged payload could not be serialised.
     #[error("Architect lockdown (#10127): cannot serialise the --settings payload: {0}")]
     Serialise(#[from] serde_json::Error),
@@ -285,8 +297,12 @@ impl<'a> Lockdown<'a> {
     /// [`Self::deny_rules`] entry appended to `permissions.deny`; it never
     /// sets `disableClaudeAiConnectors` (#10735). #12077: with a
     /// [`Self::with_sandbox`] payload, every profile gets the inline pair with
-    /// the sandbox keys merged in.
+    /// the sandbox keys merged in, and a sandboxing payload whose merged
+    /// unix-socket reach differs from its own refuses
+    /// ([`LockdownError::SandboxSockets`]).
     /// Test: `architect_launch_carries_every_glob_and_its_capitalised_variant`,
+    /// `a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077`,
+    /// `a_sandbox_payload_without_enabled_refuses_the_launch_12077`,
     /// `architect_lockdown_merges_into_the_owner_carrier_file`,
     /// `a_carrier_file_that_cannot_be_read_refuses_the_architect_launch`,
     /// `an_empty_deny_list_leaves_the_architect_argv_unchanged`.
@@ -332,6 +348,22 @@ impl<'a> Lockdown<'a> {
         // #12077: the sandbox joins the same payload; its lists union with the carrier's.
         if let Some(sandbox) = self.sandbox {
             crate::core::claude_sandbox::merge_settings_payload(&mut body, sandbox);
+            // #12077 AC5: the carrier's lists union in, so the merged body must
+            // still reach exactly the sockets of tm's verified payload.
+            // #12077: a payload with no explicit `sandbox.enabled` refuses too.
+            let refusal = match crate::core::claude_sandbox::sandboxed_unix_sockets(sandbox) {
+                Err(why) => Some(why),
+                Ok(Some(expected)) => {
+                    crate::core::claude_sandbox::unix_socket_refusal(&body, &expected)
+                }
+                Ok(None) => None,
+            };
+            if let Some(why) = refusal {
+                return Err(LockdownError::SandboxSockets {
+                    carrier: carrier.map_or_else(|| "none".to_owned(), |p| p.display().to_string()),
+                    why,
+                });
+            }
         }
         // #10735: no `disableClaudeAiConnectors`; the connectors load (#10725).
         Ok(Some(serde_json::to_string(&body)?))

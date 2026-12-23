@@ -289,6 +289,10 @@ pub enum CommandResult {
         id: String,
         /// tmux session name the text was sent to.
         tmux_name: String,
+        /// #12897: the daemon's `warning` (a relay with no `Task: <id>` in
+        /// warn mode, or a task-ref config fault); `tm session send` prints
+        /// it on stderr.
+        warning: Option<String>,
     },
     /// `managed-answer` — a pending decision was answered.
     ///

@@ -1,0 +1,761 @@
+[
+ {
+  "name": "get-good",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "get",
+   "alpha"
+  ],
+  "result": "{\"artifact_id\": \"alpha\", \"master_commit\": null, \"master_path\": \"<TMP>/root/masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-alpha\"}]}",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-beta",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "get",
+   "beta"
+  ],
+  "result": "{\"artifact_id\": \"beta\", \"master_commit\": null, \"master_path\": \"root/masters/b.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-beta\"}]}",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-absent",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "get",
+   "gamma"
+  ],
+  "result": null,
+  "error": "no link record for 'gamma'",
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-no-file",
+  "before": {},
+  "op": [
+   "get",
+   "alpha"
+  ],
+  "result": null,
+  "error": "no link record for 'alpha'",
+  "store_after": null,
+  "files": []
+ },
+ {
+  "name": "load-links",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "load_links"
+  ],
+  "result": [
+   "{\"artifact_id\": \"alpha\", \"master_commit\": null, \"master_path\": \"<TMP>/root/masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-alpha\"}]}",
+   "{\"artifact_id\": \"beta\", \"master_commit\": null, \"master_path\": \"root/masters/b.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-beta\"}]}",
+   "{\"artifact_id\": \"alpha\", \"master_commit\": null, \"master_path\": \"root/dup.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-alpha\"}]}"
+  ],
+  "error": null,
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "upsert-replace",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "upsert",
+   {
+    "artifact_id": "alpha",
+    "master_path": "root/new.md",
+    "master_commit": "c0ffee1",
+    "mode": "linked",
+    "owner_session": "tm-architect",
+    "targets": [
+     {
+      "kind": "notion_page",
+      "target_id": "page-alpha",
+      "permalink": "",
+      "access": [],
+      "base_hash": null,
+      "master_hash": null,
+      "last_pushed_hash": null,
+      "last_pushed_at": null,
+      "last_target_edit": null,
+      "last_polled_at": null,
+      "state": "unverified",
+      "last_error": null,
+      "seen_comment_ids": [],
+      "baseline_at": null,
+      "push_pending": null
+     }
+    ]
+   }
+  ],
+  "result": "{\"artifact_id\": \"alpha\", \"master_commit\": \"c0ffee1\", \"master_path\": \"root/new.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-alpha\"}]}",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_commit\": \"c0ffee1\", \"master_path\": \"root/new.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-alpha\"}]}\n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl",
+   "data/share-links.lock"
+  ]
+ },
+ {
+  "name": "upsert-append",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "upsert",
+   {
+    "artifact_id": "delta",
+    "master_path": "root/masters/a.md",
+    "master_commit": null,
+    "mode": "linked",
+    "owner_session": "séss",
+    "targets": [
+     {
+      "kind": "notion_page",
+      "target_id": "page-delta",
+      "permalink": "",
+      "access": [],
+      "base_hash": null,
+      "master_hash": null,
+      "last_pushed_hash": null,
+      "last_pushed_at": null,
+      "last_target_edit": null,
+      "last_polled_at": null,
+      "state": "unverified",
+      "last_error": null,
+      "seen_comment_ids": [],
+      "baseline_at": null,
+      "push_pending": null
+     }
+    ]
+   }
+  ],
+  "result": "{\"artifact_id\": \"delta\", \"master_commit\": null, \"master_path\": \"root/masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"s\\u00e9ss\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-delta\"}]}",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"delta\", \"master_commit\": null, \"master_path\": \"root/masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"s\\u00e9ss\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-delta\"}]}\n",
+  "files": [
+   "data/share-links.jsonl",
+   "data/share-links.lock"
+  ]
+ },
+ {
+  "name": "upsert-fresh",
+  "before": {},
+  "op": [
+   "upsert",
+   {
+    "artifact_id": "first",
+    "master_path": "root/masters/a.md",
+    "master_commit": null,
+    "mode": "linked",
+    "owner_session": "tm-architect",
+    "targets": [
+     {
+      "kind": "notion_page",
+      "target_id": "page-first",
+      "permalink": "",
+      "access": [],
+      "base_hash": null,
+      "master_hash": null,
+      "last_pushed_hash": null,
+      "last_pushed_at": null,
+      "last_target_edit": null,
+      "last_polled_at": null,
+      "state": "unverified",
+      "last_error": null,
+      "seen_comment_ids": [],
+      "baseline_at": null,
+      "push_pending": null
+     }
+    ]
+   }
+  ],
+  "result": "{\"artifact_id\": \"first\", \"master_commit\": null, \"master_path\": \"root/masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-first\"}]}",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"first\", \"master_commit\": null, \"master_path\": \"root/masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-first\"}]}\n",
+  "files": [
+   "data/share-links.jsonl",
+   "data/share-links.lock"
+  ]
+ },
+ {
+  "name": "upsert-invalid",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "upsert",
+   {
+    "artifact_id": "bad",
+    "master_path": "root/masters/a.md",
+    "master_commit": null,
+    "mode": "x",
+    "owner_session": "tm-architect",
+    "targets": [
+     {
+      "kind": "notion_page",
+      "target_id": "page-bad",
+      "permalink": "",
+      "access": [],
+      "base_hash": null,
+      "master_hash": null,
+      "last_pushed_hash": null,
+      "last_pushed_at": null,
+      "last_target_edit": null,
+      "last_polled_at": null,
+      "state": "unverified",
+      "last_error": null,
+      "seen_comment_ids": [],
+      "baseline_at": null,
+      "push_pending": null
+     }
+    ]
+   }
+  ],
+  "result": null,
+  "error": "link bad: mode 'x' is not one of ('linked', 'oneoff')",
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "update-target",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "update_target",
+   "beta",
+   "notion_page",
+   "page-beta",
+   {
+    "state": "ok",
+    "base_hash": "h1",
+    "extra": [
+     1,
+     2.0
+    ]
+   }
+  ],
+  "result": "{\"artifact_id\": \"beta\", \"master_commit\": null, \"master_path\": \"root/masters/b.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": \"h1\", \"baseline_at\": null, \"extra\": [1, 2.0], \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"ok\", \"target_id\": \"page-beta\"}]}",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{oops\n{\"artifact_id\": \"beta\", \"master_commit\": null, \"master_path\": \"root/masters/b.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": \"h1\", \"baseline_at\": null, \"extra\": [1, 2.0], \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"ok\", \"target_id\": \"page-beta\"}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl",
+   "data/share-links.lock"
+  ]
+ },
+ {
+  "name": "update-target-dup",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "update_target",
+   "alpha",
+   "notion_page",
+   "page-alpha",
+   {
+    "last_error": "eé"
+   }
+  ],
+  "result": "{\"artifact_id\": \"alpha\", \"master_commit\": null, \"master_path\": \"root/dup.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": \"e\\u00e9\", \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-alpha\"}]}",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_commit\": null, \"master_path\": \"<TMP>/root/masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": \"e\\u00e9\", \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-alpha\"}]}\n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_commit\": null, \"master_path\": \"root/dup.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": \"e\\u00e9\", \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-alpha\"}]}\n",
+  "files": [
+   "data/share-links.jsonl",
+   "data/share-links.lock"
+  ]
+ },
+ {
+  "name": "update-target-absent",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "update_target",
+   "beta",
+   "gdoc",
+   "page-beta",
+   {
+    "state": "ok"
+   }
+  ],
+  "result": null,
+  "error": "no gdoc target 'page-beta' on 'beta'",
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl",
+   "data/share-links.lock"
+  ]
+ },
+ {
+  "name": "update-target-malformed",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "update_target",
+   "b2",
+   "notion_page",
+   "page-b2",
+   {
+    "state": "ok"
+   }
+  ],
+  "result": null,
+  "error": "link record for 'b2' is malformed: link b2: mode 'shared' is not one of ('linked', 'oneoff')",
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl",
+   "data/share-links.lock"
+  ]
+ },
+ {
+  "name": "update-target-invalid",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "update_target",
+   "beta",
+   "notion_page",
+   "page-beta",
+   {
+    "state": "weird"
+   }
+  ],
+  "result": null,
+  "error": "link beta: bad target kind or state",
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl",
+   "data/share-links.lock"
+  ]
+ },
+ {
+  "name": "set-master-commit",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "set_master_commit",
+   "beta",
+   "1234567"
+  ],
+  "result": "{\"artifact_id\": \"beta\", \"master_commit\": \"1234567\", \"master_path\": \"root/masters/b.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-beta\"}]}",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{oops\n{\"artifact_id\": \"beta\", \"master_commit\": \"1234567\", \"master_path\": \"root/masters/b.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": null, \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"page-beta\"}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl",
+   "data/share-links.lock"
+  ]
+ },
+ {
+  "name": "legacy-records",
+  "before": {
+   "data/notion-shares.json": "{\"n-one\": {\"master\": \"masters/a.md\", \"page_id\": \"pg-1\", \"url\": \"https://example.invalid/pg-1\", \"skip_patterns\": [\"^private\"], \"last_sync\": \"2026-10-02T00:00:00Z\", \"last_edited_time\": \"2026-10-03T00:00:00Z\", \"master_commit\": \"abc1234\"}, \"n-two\": {\"master\": \"<TMP>/root/masters/c.md\", \"page_id\": \"pg-2\", \"published_at\": \"2026-10-04T00:00:00Z\"}, \"n-skip\": {\"master\": \"masters/x.md\"}, \"a-nondict\": \"ignored\"}",
+   "data/registry.json": "{\"r-one\": {\"master\": \"masters/a.md\", \"gdoc_id\": \"doc-1\", \"account\": \"acct-a\", \"last_publish\": {\"at\": \"2026-10-05T00:00:00Z\", \"base_snapshot\": \"snaps/doc-1.txt\", \"master_sha256\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}}, \"r-two\": {\"master\": \"masters/d.md\", \"gdoc_id\": \"doc-2\", \"last_publish\": {\"at\": \"2026-10-06T00:00:00Z\", \"base_snapshot\": \"<TMP>/root/snaps/missing.txt\"}}, \"r-never\": {\"master\": \"masters/e.md\", \"gdoc_id\": \"doc-3\", \"last_publish\": null}, \"r-empty\": {}}",
+   "root/snaps/doc-1.txt": "# Doc one\n\nBody “quoted” text.\n",
+   "root/masters/a.md": "# A\n",
+   "root/masters/c.md": "# C\n"
+  },
+  "op": [
+   "legacy_records"
+  ],
+  "result": [
+   "{\"artifact_id\": \"n-one\", \"master_path\": \"masters/a.md\", \"master_commit\": \"abc1234\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"pg-1\", \"permalink\": \"https://example.invalid/pg-1\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": \"2026-10-03T00:00:00Z\", \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": \"2026-10-02T00:00:00Z\", \"push_pending\": null, \"skip_patterns\": [\"^private\"]}, {\"kind\": \"gdoc\", \"target_id\": \"doc-1\", \"permalink\": \"https://docs.google.com/document/d/doc-1/edit\", \"access\": [], \"base_hash\": \"9ac5e6641701bfd8f19e8247c209469f9cebfe252cae30e22add8259143fc3d7\", \"master_hash\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"last_pushed_hash\": \"9ac5e6641701bfd8f19e8247c209469f9cebfe252cae30e22add8259143fc3d7\", \"last_pushed_at\": \"2026-10-05T00:00:00Z\", \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": \"2026-10-05T00:00:00Z\", \"push_pending\": null, \"account\": \"acct-a\", \"registry_id\": \"r-one\", \"base_snapshot\": \"<TMP>/root/snaps/doc-1.txt\"}]}",
+   "{\"artifact_id\": \"n-two\", \"master_path\": \"<TMP>/root/masters/c.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"pg-2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": \"2026-10-04T00:00:00Z\", \"push_pending\": null, \"skip_patterns\": []}]}",
+   "{\"artifact_id\": \"r-two\", \"master_path\": \"masters/d.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"gdoc\", \"target_id\": \"doc-2\", \"permalink\": \"https://docs.google.com/document/d/doc-2/edit\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": \"2026-10-06T00:00:00Z\", \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": \"2026-10-06T00:00:00Z\", \"push_pending\": null, \"account\": null, \"registry_id\": \"r-two\", \"base_snapshot\": \"<TMP>/root/snaps/missing.txt\"}]}"
+  ],
+  "error": null,
+  "store_after": null,
+  "files": [
+   "data/notion-shares.json",
+   "data/registry.json",
+   "root/masters/a.md",
+   "root/masters/c.md",
+   "root/snaps/doc-1.txt"
+  ]
+ },
+ {
+  "name": "import-legacy",
+  "before": {
+   "data/notion-shares.json": "{\"n-one\": {\"master\": \"masters/a.md\", \"page_id\": \"pg-1\", \"url\": \"https://example.invalid/pg-1\", \"skip_patterns\": [\"^private\"], \"last_sync\": \"2026-10-02T00:00:00Z\", \"last_edited_time\": \"2026-10-03T00:00:00Z\", \"master_commit\": \"abc1234\"}, \"n-two\": {\"master\": \"<TMP>/root/masters/c.md\", \"page_id\": \"pg-2\", \"published_at\": \"2026-10-04T00:00:00Z\"}, \"n-skip\": {\"master\": \"masters/x.md\"}, \"a-nondict\": \"ignored\"}",
+   "data/registry.json": "{\"r-one\": {\"master\": \"masters/a.md\", \"gdoc_id\": \"doc-1\", \"account\": \"acct-a\", \"last_publish\": {\"at\": \"2026-10-05T00:00:00Z\", \"base_snapshot\": \"snaps/doc-1.txt\", \"master_sha256\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}}, \"r-two\": {\"master\": \"masters/d.md\", \"gdoc_id\": \"doc-2\", \"last_publish\": {\"at\": \"2026-10-06T00:00:00Z\", \"base_snapshot\": \"<TMP>/root/snaps/missing.txt\"}}, \"r-never\": {\"master\": \"masters/e.md\", \"gdoc_id\": \"doc-3\", \"last_publish\": null}, \"r-empty\": {}}",
+   "root/snaps/doc-1.txt": "# Doc one\n\nBody “quoted” text.\n",
+   "root/masters/a.md": "# A\n",
+   "root/masters/c.md": "# C\n",
+   "data/share-links.jsonl": "{\"artifact_id\": \"r-two\", \"master_path\": \"root/masters/d.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-r-two\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "import_legacy"
+  ],
+  "result": [
+   "n-one",
+   "n-two"
+  ],
+  "error": null,
+  "store_after": "{\"artifact_id\": \"r-two\", \"master_path\": \"root/masters/d.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-r-two\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"n-one\", \"master_commit\": \"abc1234\", \"master_path\": \"masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": \"2026-10-02T00:00:00Z\", \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": \"2026-10-03T00:00:00Z\", \"master_hash\": null, \"permalink\": \"https://example.invalid/pg-1\", \"push_pending\": null, \"seen_comment_ids\": [], \"skip_patterns\": [\"^private\"], \"state\": \"unverified\", \"target_id\": \"pg-1\"}, {\"access\": [], \"account\": \"acct-a\", \"base_hash\": \"9ac5e6641701bfd8f19e8247c209469f9cebfe252cae30e22add8259143fc3d7\", \"base_snapshot\": \"<TMP>/root/snaps/doc-1.txt\", \"baseline_at\": \"2026-10-05T00:00:00Z\", \"kind\": \"gdoc\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": \"2026-10-05T00:00:00Z\", \"last_pushed_hash\": \"9ac5e6641701bfd8f19e8247c209469f9cebfe252cae30e22add8259143fc3d7\", \"last_target_edit\": null, \"master_hash\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"permalink\": \"https://docs.google.com/document/d/doc-1/edit\", \"push_pending\": null, \"registry_id\": \"r-one\", \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"doc-1\"}]}\n{\"artifact_id\": \"n-two\", \"master_commit\": null, \"master_path\": \"<TMP>/root/masters/c.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": \"2026-10-04T00:00:00Z\", \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": null, \"master_hash\": null, \"permalink\": \"\", \"push_pending\": null, \"seen_comment_ids\": [], \"skip_patterns\": [], \"state\": \"unverified\", \"target_id\": \"pg-2\"}]}\n",
+  "files": [
+   "data/notion-shares.json",
+   "data/registry.json",
+   "data/share-links.jsonl",
+   "data/share-links.lock",
+   "root/masters/a.md",
+   "root/masters/c.md",
+   "root/snaps/doc-1.txt"
+  ]
+ },
+ {
+  "name": "ensure-legacy",
+  "before": {
+   "data/notion-shares.json": "{\"n-one\": {\"master\": \"masters/a.md\", \"page_id\": \"pg-1\", \"url\": \"https://example.invalid/pg-1\", \"skip_patterns\": [\"^private\"], \"last_sync\": \"2026-10-02T00:00:00Z\", \"last_edited_time\": \"2026-10-03T00:00:00Z\", \"master_commit\": \"abc1234\"}, \"n-two\": {\"master\": \"<TMP>/root/masters/c.md\", \"page_id\": \"pg-2\", \"published_at\": \"2026-10-04T00:00:00Z\"}, \"n-skip\": {\"master\": \"masters/x.md\"}, \"a-nondict\": \"ignored\"}",
+   "data/registry.json": "{\"r-one\": {\"master\": \"masters/a.md\", \"gdoc_id\": \"doc-1\", \"account\": \"acct-a\", \"last_publish\": {\"at\": \"2026-10-05T00:00:00Z\", \"base_snapshot\": \"snaps/doc-1.txt\", \"master_sha256\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}}, \"r-two\": {\"master\": \"masters/d.md\", \"gdoc_id\": \"doc-2\", \"last_publish\": {\"at\": \"2026-10-06T00:00:00Z\", \"base_snapshot\": \"<TMP>/root/snaps/missing.txt\"}}, \"r-never\": {\"master\": \"masters/e.md\", \"gdoc_id\": \"doc-3\", \"last_publish\": null}, \"r-empty\": {}}",
+   "root/snaps/doc-1.txt": "# Doc one\n\nBody “quoted” text.\n",
+   "root/masters/a.md": "# A\n",
+   "root/masters/c.md": "# C\n"
+  },
+  "op": [
+   "ensure",
+   "n-one"
+  ],
+  "result": "{\"artifact_id\": \"n-one\", \"master_commit\": \"abc1234\", \"master_path\": \"masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": \"2026-10-02T00:00:00Z\", \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": \"2026-10-03T00:00:00Z\", \"master_hash\": null, \"permalink\": \"https://example.invalid/pg-1\", \"push_pending\": null, \"seen_comment_ids\": [], \"skip_patterns\": [\"^private\"], \"state\": \"unverified\", \"target_id\": \"pg-1\"}, {\"access\": [], \"account\": \"acct-a\", \"base_hash\": \"9ac5e6641701bfd8f19e8247c209469f9cebfe252cae30e22add8259143fc3d7\", \"base_snapshot\": \"<TMP>/root/snaps/doc-1.txt\", \"baseline_at\": \"2026-10-05T00:00:00Z\", \"kind\": \"gdoc\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": \"2026-10-05T00:00:00Z\", \"last_pushed_hash\": \"9ac5e6641701bfd8f19e8247c209469f9cebfe252cae30e22add8259143fc3d7\", \"last_target_edit\": null, \"master_hash\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"permalink\": \"https://docs.google.com/document/d/doc-1/edit\", \"push_pending\": null, \"registry_id\": \"r-one\", \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"doc-1\"}]}",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"n-one\", \"master_commit\": \"abc1234\", \"master_path\": \"masters/a.md\", \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"access\": [], \"base_hash\": null, \"baseline_at\": \"2026-10-02T00:00:00Z\", \"kind\": \"notion_page\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": null, \"last_pushed_hash\": null, \"last_target_edit\": \"2026-10-03T00:00:00Z\", \"master_hash\": null, \"permalink\": \"https://example.invalid/pg-1\", \"push_pending\": null, \"seen_comment_ids\": [], \"skip_patterns\": [\"^private\"], \"state\": \"unverified\", \"target_id\": \"pg-1\"}, {\"access\": [], \"account\": \"acct-a\", \"base_hash\": \"9ac5e6641701bfd8f19e8247c209469f9cebfe252cae30e22add8259143fc3d7\", \"base_snapshot\": \"<TMP>/root/snaps/doc-1.txt\", \"baseline_at\": \"2026-10-05T00:00:00Z\", \"kind\": \"gdoc\", \"last_error\": null, \"last_polled_at\": null, \"last_pushed_at\": \"2026-10-05T00:00:00Z\", \"last_pushed_hash\": \"9ac5e6641701bfd8f19e8247c209469f9cebfe252cae30e22add8259143fc3d7\", \"last_target_edit\": null, \"master_hash\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\", \"permalink\": \"https://docs.google.com/document/d/doc-1/edit\", \"push_pending\": null, \"registry_id\": \"r-one\", \"seen_comment_ids\": [], \"state\": \"unverified\", \"target_id\": \"doc-1\"}]}\n",
+  "files": [
+   "data/notion-shares.json",
+   "data/registry.json",
+   "data/share-links.jsonl",
+   "data/share-links.lock",
+   "root/masters/a.md",
+   "root/masters/c.md",
+   "root/snaps/doc-1.txt"
+  ]
+ },
+ {
+  "name": "ensure-absent",
+  "before": {
+   "data/notion-shares.json": "{\"n-one\": {\"master\": \"masters/a.md\", \"page_id\": \"pg-1\", \"url\": \"https://example.invalid/pg-1\", \"skip_patterns\": [\"^private\"], \"last_sync\": \"2026-10-02T00:00:00Z\", \"last_edited_time\": \"2026-10-03T00:00:00Z\", \"master_commit\": \"abc1234\"}, \"n-two\": {\"master\": \"<TMP>/root/masters/c.md\", \"page_id\": \"pg-2\", \"published_at\": \"2026-10-04T00:00:00Z\"}, \"n-skip\": {\"master\": \"masters/x.md\"}, \"a-nondict\": \"ignored\"}",
+   "data/registry.json": "{\"r-one\": {\"master\": \"masters/a.md\", \"gdoc_id\": \"doc-1\", \"account\": \"acct-a\", \"last_publish\": {\"at\": \"2026-10-05T00:00:00Z\", \"base_snapshot\": \"snaps/doc-1.txt\", \"master_sha256\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}}, \"r-two\": {\"master\": \"masters/d.md\", \"gdoc_id\": \"doc-2\", \"last_publish\": {\"at\": \"2026-10-06T00:00:00Z\", \"base_snapshot\": \"<TMP>/root/snaps/missing.txt\"}}, \"r-never\": {\"master\": \"masters/e.md\", \"gdoc_id\": \"doc-3\", \"last_publish\": null}, \"r-empty\": {}}",
+   "root/snaps/doc-1.txt": "# Doc one\n\nBody “quoted” text.\n",
+   "root/masters/a.md": "# A\n",
+   "root/masters/c.md": "# C\n"
+  },
+  "op": [
+   "ensure",
+   "nope"
+  ],
+  "result": null,
+  "error": "no link record or legacy share for 'nope'",
+  "store_after": null,
+  "files": [
+   "data/notion-shares.json",
+   "data/registry.json",
+   "root/masters/a.md",
+   "root/masters/c.md",
+   "root/snaps/doc-1.txt"
+  ]
+ },
+ {
+  "name": "ensure-malformed",
+  "before": {
+   "data/notion-shares.json": "{\"n-one\": {\"master\": \"masters/a.md\", \"page_id\": \"pg-1\", \"url\": \"https://example.invalid/pg-1\", \"skip_patterns\": [\"^private\"], \"last_sync\": \"2026-10-02T00:00:00Z\", \"last_edited_time\": \"2026-10-03T00:00:00Z\", \"master_commit\": \"abc1234\"}, \"n-two\": {\"master\": \"<TMP>/root/masters/c.md\", \"page_id\": \"pg-2\", \"published_at\": \"2026-10-04T00:00:00Z\"}, \"n-skip\": {\"master\": \"masters/x.md\"}, \"a-nondict\": \"ignored\"}",
+   "data/registry.json": "{\"r-one\": {\"master\": \"masters/a.md\", \"gdoc_id\": \"doc-1\", \"account\": \"acct-a\", \"last_publish\": {\"at\": \"2026-10-05T00:00:00Z\", \"base_snapshot\": \"snaps/doc-1.txt\", \"master_sha256\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}}, \"r-two\": {\"master\": \"masters/d.md\", \"gdoc_id\": \"doc-2\", \"last_publish\": {\"at\": \"2026-10-06T00:00:00Z\", \"base_snapshot\": \"<TMP>/root/snaps/missing.txt\"}}, \"r-never\": {\"master\": \"masters/e.md\", \"gdoc_id\": \"doc-3\", \"last_publish\": null}, \"r-empty\": {}}",
+   "root/snaps/doc-1.txt": "# Doc one\n\nBody “quoted” text.\n",
+   "root/masters/a.md": "# A\n",
+   "root/masters/c.md": "# C\n",
+   "data/share-links.jsonl": "{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "ensure",
+   "b2"
+  ],
+  "result": null,
+  "error": "link record for 'b2' is malformed: link b2: mode 'shared' is not one of ('linked', 'oneoff')",
+  "store_after": "{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/notion-shares.json",
+   "data/registry.json",
+   "data/share-links.jsonl",
+   "root/masters/a.md",
+   "root/masters/c.md",
+   "root/snaps/doc-1.txt"
+  ]
+ },
+ {
+  "name": "find-link",
+  "before": {
+   "data/notion-shares.json": "{\"n-one\": {\"master\": \"masters/a.md\", \"page_id\": \"pg-1\", \"url\": \"https://example.invalid/pg-1\", \"skip_patterns\": [\"^private\"], \"last_sync\": \"2026-10-02T00:00:00Z\", \"last_edited_time\": \"2026-10-03T00:00:00Z\", \"master_commit\": \"abc1234\"}, \"n-two\": {\"master\": \"<TMP>/root/masters/c.md\", \"page_id\": \"pg-2\", \"published_at\": \"2026-10-04T00:00:00Z\"}, \"n-skip\": {\"master\": \"masters/x.md\"}, \"a-nondict\": \"ignored\"}",
+   "data/registry.json": "{\"r-one\": {\"master\": \"masters/a.md\", \"gdoc_id\": \"doc-1\", \"account\": \"acct-a\", \"last_publish\": {\"at\": \"2026-10-05T00:00:00Z\", \"base_snapshot\": \"snaps/doc-1.txt\", \"master_sha256\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}}, \"r-two\": {\"master\": \"masters/d.md\", \"gdoc_id\": \"doc-2\", \"last_publish\": {\"at\": \"2026-10-06T00:00:00Z\", \"base_snapshot\": \"<TMP>/root/snaps/missing.txt\"}}, \"r-never\": {\"master\": \"masters/e.md\", \"gdoc_id\": \"doc-3\", \"last_publish\": null}, \"r-empty\": {}}",
+   "root/snaps/doc-1.txt": "# Doc one\n\nBody “quoted” text.\n",
+   "root/masters/a.md": "# A\n",
+   "root/masters/c.md": "# C\n",
+   "data/share-links.jsonl": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "find",
+   "root/masters/a.md"
+  ],
+  "result": "alpha",
+  "error": null,
+  "store_after": "{\"artifact_id\": \"alpha\", \"master_path\": \"<TMP>/root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n\n   \n{oops\n{\"artifact_id\": \"beta\", \"master_path\": \"root/masters/b.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-beta\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n{\"artifact_id\": \"alpha\", \"master_path\": \"root/dup.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-alpha\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/notion-shares.json",
+   "data/registry.json",
+   "data/share-links.jsonl",
+   "root/masters/a.md",
+   "root/masters/c.md",
+   "root/snaps/doc-1.txt"
+  ]
+ },
+ {
+  "name": "find-legacy",
+  "before": {
+   "data/notion-shares.json": "{\"n-one\": {\"master\": \"masters/a.md\", \"page_id\": \"pg-1\", \"url\": \"https://example.invalid/pg-1\", \"skip_patterns\": [\"^private\"], \"last_sync\": \"2026-10-02T00:00:00Z\", \"last_edited_time\": \"2026-10-03T00:00:00Z\", \"master_commit\": \"abc1234\"}, \"n-two\": {\"master\": \"<TMP>/root/masters/c.md\", \"page_id\": \"pg-2\", \"published_at\": \"2026-10-04T00:00:00Z\"}, \"n-skip\": {\"master\": \"masters/x.md\"}, \"a-nondict\": \"ignored\"}",
+   "data/registry.json": "{\"r-one\": {\"master\": \"masters/a.md\", \"gdoc_id\": \"doc-1\", \"account\": \"acct-a\", \"last_publish\": {\"at\": \"2026-10-05T00:00:00Z\", \"base_snapshot\": \"snaps/doc-1.txt\", \"master_sha256\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}}, \"r-two\": {\"master\": \"masters/d.md\", \"gdoc_id\": \"doc-2\", \"last_publish\": {\"at\": \"2026-10-06T00:00:00Z\", \"base_snapshot\": \"<TMP>/root/snaps/missing.txt\"}}, \"r-never\": {\"master\": \"masters/e.md\", \"gdoc_id\": \"doc-3\", \"last_publish\": null}, \"r-empty\": {}}",
+   "root/snaps/doc-1.txt": "# Doc one\n\nBody “quoted” text.\n",
+   "root/masters/a.md": "# A\n",
+   "root/masters/c.md": "# C\n"
+  },
+  "op": [
+   "find",
+   "root/masters/c.md"
+  ],
+  "result": "n-two",
+  "error": null,
+  "store_after": null,
+  "files": [
+   "data/notion-shares.json",
+   "data/registry.json",
+   "root/masters/a.md",
+   "root/masters/c.md",
+   "root/snaps/doc-1.txt"
+  ]
+ },
+ {
+  "name": "find-none",
+  "before": {
+   "data/notion-shares.json": "{\"n-one\": {\"master\": \"masters/a.md\", \"page_id\": \"pg-1\", \"url\": \"https://example.invalid/pg-1\", \"skip_patterns\": [\"^private\"], \"last_sync\": \"2026-10-02T00:00:00Z\", \"last_edited_time\": \"2026-10-03T00:00:00Z\", \"master_commit\": \"abc1234\"}, \"n-two\": {\"master\": \"<TMP>/root/masters/c.md\", \"page_id\": \"pg-2\", \"published_at\": \"2026-10-04T00:00:00Z\"}, \"n-skip\": {\"master\": \"masters/x.md\"}, \"a-nondict\": \"ignored\"}",
+   "data/registry.json": "{\"r-one\": {\"master\": \"masters/a.md\", \"gdoc_id\": \"doc-1\", \"account\": \"acct-a\", \"last_publish\": {\"at\": \"2026-10-05T00:00:00Z\", \"base_snapshot\": \"snaps/doc-1.txt\", \"master_sha256\": \"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"}}, \"r-two\": {\"master\": \"masters/d.md\", \"gdoc_id\": \"doc-2\", \"last_publish\": {\"at\": \"2026-10-06T00:00:00Z\", \"base_snapshot\": \"<TMP>/root/snaps/missing.txt\"}}, \"r-never\": {\"master\": \"masters/e.md\", \"gdoc_id\": \"doc-3\", \"last_publish\": null}, \"r-empty\": {}}",
+   "root/snaps/doc-1.txt": "# Doc one\n\nBody “quoted” text.\n",
+   "root/masters/a.md": "# A\n",
+   "root/masters/c.md": "# C\n"
+  },
+  "op": [
+   "find",
+   "root/masters/zzz.md"
+  ],
+  "result": null,
+  "error": null,
+  "store_after": null,
+  "files": [
+   "data/notion-shares.json",
+   "data/registry.json",
+   "root/masters/a.md",
+   "root/masters/c.md",
+   "root/snaps/doc-1.txt"
+  ]
+ },
+ {
+  "name": "get-malformed-not-json",
+  "before": {
+   "data/share-links.jsonl": "{oops\n"
+  },
+  "op": [
+   "get",
+   "x"
+  ],
+  "result": null,
+  "error": "no link record for 'x'",
+  "store_after": "{oops\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-not-object",
+  "before": {
+   "data/share-links.jsonl": "[1, 2]\n"
+  },
+  "op": [
+   "get",
+   "x"
+  ],
+  "result": null,
+  "error": "no link record for 'x'",
+  "store_after": "[1, 2]\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-lacks",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"b1\", \"mode\": \"linked\"}\n"
+  },
+  "op": [
+   "get",
+   "b1"
+  ],
+  "result": null,
+  "error": "link record for 'b1' is malformed: link record lacks master_path, owner_session, targets",
+  "store_after": "{\"artifact_id\": \"b1\", \"mode\": \"linked\"}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-empty-id",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "get",
+   ""
+  ],
+  "result": null,
+  "error": "link record for '' is malformed: link record has an empty artifact_id",
+  "store_after": "{\"artifact_id\": \"\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-int-id",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": 7, \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-x\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "get",
+   "x"
+  ],
+  "result": null,
+  "error": "no link record for 'x'",
+  "store_after": "{\"artifact_id\": 7, \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-x\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-bad-mode",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "get",
+   "b2"
+  ],
+  "result": null,
+  "error": "link record for 'b2' is malformed: link b2: mode 'shared' is not one of ('linked', 'oneoff')",
+  "store_after": "{\"artifact_id\": \"b2\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"shared\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-bad-mode-int",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"b2i\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": 3, \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2i\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "get",
+   "b2i"
+  ],
+  "result": null,
+  "error": "link record for 'b2i' is malformed: link b2i: mode 3 is not one of ('linked', 'oneoff')",
+  "store_after": "{\"artifact_id\": \"b2i\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": 3, \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"notion_page\", \"target_id\": \"page-b2i\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-no-targets",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"b3\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": []}\n"
+  },
+  "op": [
+   "get",
+   "b3"
+  ],
+  "result": null,
+  "error": "link record for 'b3' is malformed: link b3: targets must be a non-empty list",
+  "store_after": "{\"artifact_id\": \"b3\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": []}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-target-lacks",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"b4\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"gdoc\"}]}\n"
+  },
+  "op": [
+   "get",
+   "b4"
+  ],
+  "result": null,
+  "error": "link record for 'b4' is malformed: link b4: a target lacks kind, target_id or state",
+  "store_after": "{\"artifact_id\": \"b4\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"gdoc\"}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-bad-kind",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"b5\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"email\", \"target_id\": \"p\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "get",
+   "b5"
+  ],
+  "result": null,
+  "error": "link record for 'b5' is malformed: link b5: bad target kind or state",
+  "store_after": "{\"artifact_id\": \"b5\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"email\", \"target_id\": \"p\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": [], \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ },
+ {
+  "name": "get-malformed-bad-seen",
+  "before": {
+   "data/share-links.jsonl": "{\"artifact_id\": \"b6\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"gdoc\", \"target_id\": \"g\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": \"c1\", \"baseline_at\": null, \"push_pending\": null}]}\n"
+  },
+  "op": [
+   "get",
+   "b6"
+  ],
+  "result": null,
+  "error": "link record for 'b6' is malformed: link b6: seen_comment_ids must be a list",
+  "store_after": "{\"artifact_id\": \"b6\", \"master_path\": \"root/masters/a.md\", \"master_commit\": null, \"mode\": \"linked\", \"owner_session\": \"tm-architect\", \"targets\": [{\"kind\": \"gdoc\", \"target_id\": \"g\", \"permalink\": \"\", \"access\": [], \"base_hash\": null, \"master_hash\": null, \"last_pushed_hash\": null, \"last_pushed_at\": null, \"last_target_edit\": null, \"last_polled_at\": null, \"state\": \"unverified\", \"last_error\": null, \"seen_comment_ids\": \"c1\", \"baseline_at\": null, \"push_pending\": null}]}\n",
+  "files": [
+   "data/share-links.jsonl"
+  ]
+ }
+]

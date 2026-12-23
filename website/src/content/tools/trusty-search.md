@@ -1,3 +1,28 @@
+## Get started
+
+Setup takes two steps. You do not configure anything by hand.
+
+1. **Run the installer.** It installs the binaries and content and sets up the
+   harness. It does not start a session.
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+   ```
+
+2. **Start the Architect.** The installer prints this as its next step:
+
+   ```
+   Next step:
+     tm architect
+   The Architect configures the rest.
+   ```
+
+The Architect configures the rest. The installer does every setup step that
+has one right answer; the Architect handles the configuration that needs a
+decision.
+
+**Manual route.** Run `cargo install trusty-search`, then `trusty-search start`.
+
 ## Three lanes, one ranking
 
 A grep knows the token you typed. An embedding knows what you meant. A symbol

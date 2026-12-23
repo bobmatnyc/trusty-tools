@@ -345,3 +345,28 @@ fn strict_fails_closed_when_the_seed_cannot_resolve() {
     let msg = strict_check_in(tmp.path(), None, None).expect_err("no seed fails closed");
     assert!(msg.starts_with("tm architect up --strict: "), "{msg}");
 }
+
+/// #12878: a seed skill the content lacks reads `unshipped` (never `extra`)
+/// for its deployed copy, `drift` exits 2, and `up --strict` refuses, as it
+/// did when a missing seed failed the whole load.
+#[test]
+fn a_missing_seed_reads_unshipped_and_fails_strict_12878() {
+    let tmp = seeded_dir();
+    let dir = tmp.path();
+    let checkout = super::super::tests::checkout_without("architect/skills/trusty-tools.md");
+    let root = checkout.path().to_path_buf();
+    let lacking = ArchitectSeed::resolve_in(&root, None, None, Fetch::Never).expect("loads");
+    let report = classify(dir, &lacking).unwrap();
+    let skill = ".claude/skills/trusty-tools/SKILL.md";
+    let entry = report.files.iter().find(|e| e.path == skill);
+    assert_eq!(
+        entry.map(|e| e.state.name()),
+        Some("unshipped"),
+        "{}",
+        render(&report)
+    );
+    assert!(render(&report).contains(skill), "{}", render(&report));
+    assert_eq!(report.exit(), 2);
+    let msg = strict_check_in(dir, Some(&root), None).expect_err("a missing seed refuses");
+    assert!(msg.contains(skill), "{msg}");
+}

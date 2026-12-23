@@ -10,7 +10,7 @@
 //! interval_s, stale_after_s?}`; names and paths never live in code) and
 //! raises `routine_stale` when a stamp file is missing or older than
 //! `stale_after_s` (default twice the interval). A `goals_dir` routine
-//! (goal_reconcile, owner ruling 2026-11-20) instead reads each goal doc in
+//! (goal_reconcile) instead reads each goal doc in
 //! that folder and flags every `lifecycle: "active"` goal whose
 //! `reconciled_at` is missing, unreadable or stale; an unreadable folder or
 //! doc is flagged too. A missing list turns the check off; a bad one is an

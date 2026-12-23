@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,9 +36,22 @@ fn run_loop(
     cycle_extra: impl FnMut(u64) + Send,
     act: impl FnOnce(&Sender<Event>, &Seen),
 ) -> (ServeStats, Vec<(Trigger, Option<String>, Instant)>) {
+    let (tx, rx) = channel();
+    run_loop_on(rx, opts, files, fault, cycle_extra, |seen| act(&tx, seen))
+}
+
+/// [`run_loop`] over a caller-made event receiver, so a test can hold the
+/// sender of a rendezvous channel ([`loop_is_waiting`]).
+fn run_loop_on(
+    rx: Receiver<Event>,
+    opts: ServeOptions,
+    files: Option<FileWatch>,
+    fault: &str,
+    cycle_extra: impl FnMut(u64) + Send,
+    act: impl FnOnce(&Seen),
+) -> (ServeStats, Vec<(Trigger, Option<String>, Instant)>) {
     let stop = AtomicBool::new(false);
     let seen: Seen = Arc::default();
-    let (tx, rx) = channel();
     let stats = std::thread::scope(|s| {
         let seen2 = Arc::clone(&seen);
         let stop = &stop;
@@ -64,7 +77,7 @@ fn run_loop(
                 Ok(())
             })
         });
-        act(&tx, &seen);
+        act(&seen);
         stop.store(true, Ordering::SeqCst);
         h.join()
     });
@@ -81,6 +94,21 @@ fn wait_for(seen: &Seen, pred: impl Fn(&[(Trigger, Option<String>, Instant)]) ->
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// #12338: true once the loop takes a no-op `Clear` from the zero-capacity
+/// channel `tx`, so it waits in its main loop, past the post-start baseline
+/// scan; false after 3 s or when the loop is gone.
+fn loop_is_waiting(tx: &SyncSender<Event>) -> bool {
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        match tx.try_send(Event::Clear("barrier".to_owned())) {
+            Ok(()) => return true,
+            Err(TrySendError::Full(_)) => std::thread::sleep(Duration::from_millis(1)),
+            Err(TrySendError::Disconnected(_)) => return false,
+        }
+    }
+    false
 }
 
 fn inbox_watch(dir: &Path) -> FileWatch {
@@ -124,25 +152,69 @@ fn inbox_write_triggers_one_cycle_within_debounce() -> TestResult {
 }
 
 /// Ten writes inside one debounce window are one cycle.
+///
+/// #12338: the window opens at the first scan that sees a write, and later
+/// writes only join it (`Pacer::event`), so the ten writes share one window
+/// only if the writer finishes them within one debounce. Under load the
+/// writer's sleeps stretched past it and a late write started a second
+/// cycle. The burst now starts behind a rendezvous barrier, so the
+/// post-start baseline scan cannot absorb it; a trial whose measured burst
+/// is not shorter than half the debounce (500 ms of 1000 ms; the burst
+/// measured 240-310 ms on an idle Mac) did not set up the case and is
+/// re-run; the cycle is awaited by condition. The other half is margin: the
+/// loop reads the clock before its scan (`ServeLoop::run`), so a stall there
+/// opens the window before the first write.
 #[test]
 fn burst_of_inbox_writes_is_one_cycle() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let (_, seen) = run_loop(
-        opts(500, 30_000),
-        Some(inbox_watch(dir.path())),
-        "",
-        |_| {},
-        |_, seen| {
-            wait_for(seen, |v| !v.is_empty());
-            for i in 0..10 {
-                let _ = fs::write(dir.path().join(format!("m{i}.json")), "{}");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            std::thread::sleep(Duration::from_millis(1200));
-        },
-    );
-    assert_eq!(events(&seen), 1, "{seen:?}");
-    Ok(())
+    const DEBOUNCE_MS: u64 = 1000;
+    const TRIALS: usize = 5;
+    let debounce = Duration::from_millis(DEBOUNCE_MS);
+    for trial in 1..=TRIALS {
+        let dir = tempfile::tempdir()?;
+        let (tx, rx) = sync_channel(0);
+        let mut burst = None;
+        let (_, seen) = run_loop_on(
+            rx,
+            opts(DEBOUNCE_MS, 30_000),
+            Some(inbox_watch(dir.path())),
+            "",
+            |_| {},
+            |seen| {
+                if !loop_is_waiting(&tx) {
+                    return;
+                }
+                let first = Instant::now();
+                for i in 0..10 {
+                    if i > 0 {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    let _ = fs::write(dir.path().join(format!("m{i}.json")), "{}");
+                }
+                burst = Some((first, Instant::now()));
+                wait_for(seen, |v| events(v) >= 1);
+                // A split's second cycle starts one debounce and one scan later.
+                std::thread::sleep(debounce + Duration::from_millis(200));
+            },
+        );
+        let Some((first, last)) = burst else {
+            return Err("the serve loop never reached its event wait".into());
+        };
+        if last.duration_since(first) >= debounce / 2 {
+            eprintln!("trial {trial}: burst took {:?}; re-run", last - first);
+            continue;
+        }
+        assert_eq!(events(&seen), 1, "{seen:?}");
+        let at = seen.iter().find(|c| c.0 == Trigger::Events).map(|c| c.2);
+        assert!(
+            at.is_some_and(|at| at >= last),
+            "cycle before the last write: {seen:?}"
+        );
+        return Ok(());
+    }
+    Err(
+        format!("no trial of {TRIALS} wrote the burst within half the {debounce:?} debounce")
+            .into(),
+    )
 }
 
 /// A cycle's own inbox writes are the new baseline, not an event.

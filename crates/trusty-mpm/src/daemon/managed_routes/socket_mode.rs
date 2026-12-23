@@ -1,14 +1,18 @@
 //! The daemon side of the Socket Mode inbound source (#9923, #8433 P6).
 //!
 //! Why: the loop in `channels::socket_mode` is the only production caller
-//! of [`inbound_op`] (plan item 8); this file gives it the daemon's policy
-//! snapshot, claim log and `inbound_op`. No HTTP route is added.
+//! of [`inbound_op`](super::inbound::inbound_op) (plan item 8); this file
+//! gives it the daemon's policy snapshot, claim log and `inbound_op`. No
+//! HTTP route is added.
 //! What: [`spawn`] starts `channels::socket_mode::run` over
 //! [`DaemonSocketEnv`] and the transport `transport_for` picks (the
 //! loopback fake only behind the sandbox latch, Q6). The env's `ready` is
 //! the snapshot serving, the host naming a Slack `app_ref`, and the claim
 //! log opening (its open prunes, Q5); claims and settles run on the
 //! blocking pool; the effect is `inbound_op`, settled with its code.
+//! #13417: the effect goes through `channels::router::dispatch` over
+//! `DaemonRouterEnv`; with `channel_router` absent or off it is `inbound_op`
+//! exactly as before.
 //! Test: `daemon_socket_env_is_not_ready_without_policy`,
 //! `daemon_socket_env_refuses_while_the_policy_does_not_serve`,
 //! `daemon_socket_env_refuses_a_corrupt_or_unsealed_claim_log`,
@@ -19,10 +23,12 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use super::inbound::{InboundReply, inbound_op};
+use super::channel_router::DaemonRouterEnv;
+use super::inbound::InboundReply;
 use crate::channels::deliver::Delivery;
 use crate::channels::inbound::{Dropped, InboundEvent, snapshot_code};
 use crate::channels::question_table::claims::Claim;
+use crate::channels::router;
 use crate::channels::socket_mode::transport::transport_for;
 use crate::channels::socket_mode::{SocketEnv, Timing, run, token};
 use crate::daemon::state::DaemonState;
@@ -30,12 +36,15 @@ use crate::daemon::state::DaemonState;
 /// The daemon's [`SocketEnv`].
 pub struct DaemonSocketEnv {
     state: Arc<DaemonState>,
+    // #13417: the effect's router, over the same state.
+    router: DaemonRouterEnv,
 }
 
 impl DaemonSocketEnv {
     /// The env over `state`.
     pub fn new(state: Arc<DaemonState>) -> Self {
-        Self { state }
+        let router = DaemonRouterEnv::new(Arc::clone(&state));
+        Self { state, router }
     }
 }
 
@@ -79,12 +88,13 @@ impl SocketEnv for DaemonSocketEnv {
     }
 
     async fn act(&self, ev: InboundEvent) -> String {
-        outcome_code(&inbound_op(&self.state, ev).await).to_owned()
+        // #13417: an owner's answer still ends in `inbound_op`.
+        router::dispatch(&self.router, ev).await
     }
 }
 
 /// The claim log's outcome code for one inbound reply.
-fn outcome_code(reply: &InboundReply) -> &'static str {
+pub(super) fn outcome_code(reply: &InboundReply) -> &'static str {
     match reply {
         InboundReply::Delivered { .. } => "delivered",
         InboundReply::Dropped(Dropped { code, .. }) => code,

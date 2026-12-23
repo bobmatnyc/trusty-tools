@@ -62,6 +62,7 @@ impl<'de> Deserialize<'de> for ChatMessage {
             tool_call_id: wire.tool_call_id,
             name: wire.name,
             cache_control: None,
+            reasoning: Vec::new(),
         })
     }
 }

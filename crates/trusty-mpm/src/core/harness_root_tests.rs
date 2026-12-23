@@ -452,3 +452,103 @@ fn protected_state_in_treats_an_unreadable_entry_as_present() {
          report false here and the caller would rename live work"
     );
 }
+
+/// #12689 error arm (Fail-Open Check): inside a doctor row, a `git` that
+/// blocks (here on a FIFO `HEAD` with no writer) is killed at its budget and
+/// the row reads `Unknown`, never the `Ok` its probe would have built from a
+/// fallback root. Outside a doctor row the probe has the longer
+/// `GIT_READ_BUDGET` (#12689).
+#[test]
+fn a_hung_git_probe_is_unobserved_within_its_budget_12689() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    use crate::core::doctor::{CheckStatus, DoctorCheck};
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let dir = tmp.path().join("repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    init_repo(&dir);
+    let head = dir.join(".git").join("HEAD");
+    std::fs::remove_file(&head).unwrap();
+    nix::unistd::mkfifo(&head, nix::sys::stat::Mode::S_IRWXU).expect("mkfifo");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let probe = dir.clone();
+    std::thread::spawn(move || {
+        let row = crate::core::doctor_bounded::unknown_on_timeout("output_style", || {
+            let root = harness_root_for(&probe);
+            DoctorCheck::new("output_style", CheckStatus::Ok, format!("{root:?}"))
+        });
+        let _ = tx.send(row);
+    });
+    let outcome = rx.recv_timeout(std::time::Duration::from_secs(15));
+    // Release a git still blocked on the FIFO, so none outlives the test.
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(nix::libc::O_NONBLOCK)
+        .open(&head);
+
+    let row = outcome.expect("the doctor row waited on a hung git past 15 s");
+    assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+    assert!(row.message.contains("timed out"), "{}", row.message);
+}
+
+/// #13115 error arm: a git failure is memoized as the failure, so every
+/// record of the workspace reads the `dir` fallback, as when each probed alone.
+#[test]
+fn a_failed_probe_is_memoized_as_the_unmemoized_fallback_13115() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let repo = tmp.path().join("proj");
+    init_repo(&repo);
+
+    probe_seam::reset(true);
+    let unmemoized = harness_dir(&repo);
+    assert_eq!(
+        unmemoized,
+        repo.join(HARNESS_DIR),
+        "a failed probe falls back to dir"
+    );
+
+    probe_seam::reset(true);
+    let mut memo = HarnessRootMemo::default();
+    let first = memo.framework_dir(&repo);
+    let second = memo.framework_dir(&repo);
+    assert_eq!(first, unmemoized.join(FRAMEWORK_DIR));
+    assert_eq!(second, first, "every record reads the same failure");
+    assert_eq!(
+        probe_seam::count(),
+        1,
+        "the failed probe ran once, not per call"
+    );
+
+    // A fresh memo (the next pass) probes again, and now git answers.
+    probe_seam::reset(false);
+    let mut next = HarnessRootMemo::default();
+    assert_eq!(canon(&next.harness_root(&repo)), canon(&repo));
+}
+
+/// #13115 success arm: the memo answers what the unmemoized path answers, per
+/// distinct dir, and probes git once for each.
+#[test]
+fn memoized_harness_dir_matches_harness_dir_in_a_repo_13115() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let repo = tmp.path().join("proj");
+    init_repo(&repo);
+    let sub = repo.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+
+    probe_seam::reset(false);
+    let expected = [harness_root(&repo), harness_root(&sub)];
+    let one_each = probe_seam::count();
+
+    probe_seam::reset(false);
+    let mut memo = HarnessRootMemo::default();
+    for dir in [&repo, &sub, &repo, &sub] {
+        let want = &expected[usize::from(dir == &sub)];
+        assert_eq!(&memo.harness_root(dir), want, "{dir:?}");
+    }
+    assert_eq!(
+        probe_seam::count(),
+        one_each,
+        "one probe set per distinct dir"
+    );
+}

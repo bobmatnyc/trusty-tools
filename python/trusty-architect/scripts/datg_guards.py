@@ -34,7 +34,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
-from datg_store import ID_RE, now_iso, parse_ts, paths, read_log
+from datg_store import ID_DIGITS, ID_RE, now_iso, parse_ts, paths, read_log
 from datg_task import DELIVERY
 
 IDLE_MIN = 15
@@ -50,7 +50,7 @@ PAIR = re.compile(r"(?<![\w:./-])(\d{1,3}|" + "|".join(NUM_WORDS) + r")(?![\w:./
 NOT_RESOURCE = {"and", "the", "for", "with", "from", "that", "this", "are", "was", "were", "not", "but", "per",
                 "each", "more", "less", "than", "into", "out", "other", "extra", "additional", "further"}
 IMPORT = re.compile(r"(?:^|(?<=\s))@((?:~/|\.{1,2}/|/)?[\w.-][\w./-]*)")
-CARD = r"Task:\s*({code}-T[0-9a-f]{{2}})\b"   # #11101: `Task:` replaces `Card:`; `@MMDD` may follow
+CARD = r"Task:\s*({code}-T[0-9a-km-np-z]{{2}})\b"   # #11101: `Task:` replaces `Card:`; #11135: base 34
 EVIDENCE = re.compile(
     r"https?://\S+"                                     # a URL (PR, run, comment)
     r"|(?<![\w#])#\d{1,7}\b"                            # an issue or PR number
@@ -300,7 +300,7 @@ def dispatch_card(project, st, prompt):
     else 'block' under config.guard_mode enforce, or 'warn' in shadow with a guards.jsonl record.
     Test: tests/test_datg_guards.py CardCase
     """
-    goal = re.search(rf"Goal:\s*({re.escape(st['code'])}-G[0-9a-f]{{2}})\b", prompt or "")
+    goal = re.search(rf"Goal:\s*({re.escape(st['code'])}-G{ID_DIGITS})\b", prompt or "")   # #11135: base 34
     msg = card_check(st, prompt, goal.group(1)) if goal else ""
     if not msg:
         return "allow", ""

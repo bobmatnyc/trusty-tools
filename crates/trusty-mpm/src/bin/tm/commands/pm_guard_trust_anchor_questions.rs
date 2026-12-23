@@ -27,7 +27,8 @@ use trusty_mpm::channels::question_table::claims::{claims_path, prune_path};
 use trusty_mpm::channels::question_table::{lock_path, questions_path, torn_path};
 
 use super::{
-    AnchorWrite, Anchors, FileId, Resolved, UnplaceableWrite, file_id, judge_writes, names, resolve,
+    AnchorWrite, Anchors, FileId, Resolved, UnplaceableWrite, WorkDirs, file_id, judge_writes,
+    names, resolve,
 };
 
 /// The question table's files under one home, resolved.
@@ -116,7 +117,8 @@ pub(super) fn questions_verdict(
     anchors.ids = table.ids;
     // #9815 (ruling (b)): only the table's own names, not every component.
     anchors.table_names = Some(names::table_names(&table.paths));
-    judge_writes(&anchors, writes, cwd, home).map(|_| questions_reason("this write"))
+    judge_writes(&anchors, writes, &WorkDirs::of(writes, cwd, home), home)
+        .map(|_| questions_reason("this write"))
 }
 
 /// The deny text for a write that could reach the question table.

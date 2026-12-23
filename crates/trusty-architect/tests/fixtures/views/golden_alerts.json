@@ -1,0 +1,162 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a2e093f551036500d7933966097d25c001eccd39",
+  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "scripts": {
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "datg.py": "39f3a8344880f1f54cfb65ced7e915358f15de00",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "view": "alerts",
+ "cases": [
+  {
+   "name": "main",
+   "files": {
+    "arch/.trusty-mpm/datg/state.json": "{\n \"v\": 3,\n \"code\": \"qa\",\n \"next\": {},\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qa-Tgk\",\n   \"title\": \"a\",\n   \"reminders\": [\n    {\n     \"n\": 1,\n     \"at\": \"2025-11-30T10:00Z\",\n     \"note\": \"fired one\",\n     \"state\": \"fired\",\n     \"fired_at\": \"2025-11-30T10:01Z\"\n    },\n    {\n     \"n\": 2,\n     \"at\": \"2025-12-01T09:00Z\",\n     \"note\": \"past due\",\n     \"state\": \"pending\"\n    },\n    {\n     \"n\": 3,\n     \"at\": \"2026-01-05T12:00Z\",\n     \"note\": \"later\",\n     \"state\": \"pending\",\n     \"every\": \"7d\"\n    },\n    {\n     \"n\": 4,\n     \"at\": \"2025-11-01T12:00Z\",\n     \"note\": \"done\",\n     \"state\": \"done\"\n    }\n   ]\n  },\n  {\n   \"id\": \"qa-Tgm\",\n   \"title\": \"b\",\n   \"reminders\": [\n    {\n     \"n\": 1,\n     \"at\": \"2025-10-01T08:00Z\",\n     \"note\": \"old 1\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 2,\n     \"at\": \"2025-10-02T08:00Z\",\n     \"note\": \"old 2\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 3,\n     \"at\": \"2025-10-03T08:00Z\",\n     \"note\": \"old 3\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 4,\n     \"at\": \"2025-10-04T08:00Z\",\n     \"note\": \"old 4\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 5,\n     \"at\": \"2025-10-05T08:00Z\",\n     \"note\": \"old 5\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 6,\n     \"at\": \"2025-10-06T08:00Z\",\n     \"note\": \"old 6\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 7,\n     \"at\": \"2025-10-07T08:00Z\",\n     \"note\": \"old 7\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 8,\n     \"at\": \"2025-10-08T08:00Z\",\n     \"note\": \"old 8\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 9,\n     \"at\": \"2025-10-09T08:00Z\",\n     \"note\": \"old 9\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 10,\n     \"at\": \"2025-10-10T08:00Z\",\n     \"note\": \"old 10\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 11,\n     \"at\": \"2025-10-11T08:00Z\",\n     \"note\": \"old 11\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 12,\n     \"at\": \"2025-10-12T08:00Z\",\n     \"note\": \"old 12\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 13,\n     \"at\": \"2025-10-13T08:00Z\",\n     \"note\": \"old 13\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 14,\n     \"at\": \"2025-10-14T08:00Z\",\n     \"note\": \"old 14\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 15,\n     \"at\": \"2025-10-15T08:00Z\",\n     \"note\": \"old 15\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 16,\n     \"at\": \"2025-10-16T08:00Z\",\n     \"note\": \"old 16\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 17,\n     \"at\": \"2025-10-17T08:00Z\",\n     \"note\": \"old 17\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 18,\n     \"at\": \"2025-10-18T08:00Z\",\n     \"note\": \"old 18\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 19,\n     \"at\": \"2025-10-19T08:00Z\",\n     \"note\": \"old 19\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 20,\n     \"at\": \"2025-10-20T08:00Z\",\n     \"note\": \"old 20\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 21,\n     \"at\": \"2025-10-21T08:00Z\",\n     \"note\": \"old 21\",\n     \"state\": \"done\"\n    },\n    {\n     \"n\": 22,\n     \"at\": \"2025-10-22T08:00Z\",\n     \"note\": \"old 22\",\n     \"state\": \"done\"\n    }\n   ]\n  },\n  {\n   \"id\": \"qa-Tgn\",\n   \"title\": \"none\"\n  }\n ]\n}",
+    "inbox/mcp-messages.jsonl": "{\"ts\": \"2025-12-02T10:00:00Z\", \"sender\": \"tm-beta\", \"kind\": \"note\", \"text\": \"  hello  \"}\n{\"ts\": \"2025-11-30T10:00:00Z\", \"session\": \"tm-gamma\", \"text\": \"older, read\"}\n{\"ts\": \"\", \"text\": \"no ts\"}\n{\"ts\": \"2025-12-02T11:00:00Z\", \"text\": \"   \"}\nnot json at all\n\n{\"ts\": \"2025-12-02T12:00:00Z\", \"sender\": \"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\", \"kind\": \"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\", \"text\": \"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}\n{\"ts\": 5, \"text\": 6}\n"
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "2025-12-01T00:00:00Z",
+    "now": 1764700000.25
+   },
+   "expect": "{\"reminders\": [{\"task\": \"qa-Tgk\", \"n\": 3, \"at\": \"2026-01-05T12:00Z\", \"note\": \"later\", \"state\": \"upcoming\", \"fired_at\": null}, {\"task\": \"qa-Tgk\", \"n\": 2, \"at\": \"2025-12-01T09:00Z\", \"note\": \"past due\", \"state\": \"open\", \"fired_at\": null}, {\"task\": \"qa-Tgk\", \"n\": 1, \"at\": \"2025-11-30T10:00Z\", \"note\": \"fired one\", \"state\": \"open\", \"fired_at\": \"2025-11-30T10:01Z\"}, {\"task\": \"qa-Tgk\", \"n\": 4, \"at\": \"2025-11-01T12:00Z\", \"note\": \"done\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 22, \"at\": \"2025-10-22T08:00Z\", \"note\": \"old 22\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 21, \"at\": \"2025-10-21T08:00Z\", \"note\": \"old 21\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 20, \"at\": \"2025-10-20T08:00Z\", \"note\": \"old 20\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 19, \"at\": \"2025-10-19T08:00Z\", \"note\": \"old 19\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 18, \"at\": \"2025-10-18T08:00Z\", \"note\": \"old 18\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 17, \"at\": \"2025-10-17T08:00Z\", \"note\": \"old 17\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 16, \"at\": \"2025-10-16T08:00Z\", \"note\": \"old 16\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 15, \"at\": \"2025-10-15T08:00Z\", \"note\": \"old 15\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 14, \"at\": \"2025-10-14T08:00Z\", \"note\": \"old 14\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 13, \"at\": \"2025-10-13T08:00Z\", \"note\": \"old 13\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 12, \"at\": \"2025-10-12T08:00Z\", \"note\": \"old 12\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 11, \"at\": \"2025-10-11T08:00Z\", \"note\": \"old 11\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 10, \"at\": \"2025-10-10T08:00Z\", \"note\": \"old 10\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 9, \"at\": \"2025-10-09T08:00Z\", \"note\": \"old 9\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 8, \"at\": \"2025-10-08T08:00Z\", \"note\": \"old 8\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 7, \"at\": \"2025-10-07T08:00Z\", \"note\": \"old 7\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 6, \"at\": \"2025-10-06T08:00Z\", \"note\": \"old 6\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 5, \"at\": \"2025-10-05T08:00Z\", \"note\": \"old 5\", \"state\": \"acked\", \"fired_at\": null}, {\"task\": \"qa-Tgm\", \"n\": 4, \"at\": \"2025-10-04T08:00Z\", \"note\": \"old 4\", \"state\": \"acked\", \"fired_at\": null}], \"messages\": [{\"ts\": \"5\", \"sender\": \"\", \"kind\": \"\", \"text\": \"6\", \"state\": \"unread\"}, {\"ts\": \"2025-12-02T12:00:00Z\", \"sender\": \"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\", \"kind\": \"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkk\", \"text\": \"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\", \"state\": \"unread\"}, {\"ts\": \"2025-12-02T10:00:00Z\", \"sender\": \"tm-beta\", \"kind\": \"note\", \"text\": \"hello\", \"state\": \"unread\"}, {\"ts\": \"2025-11-30T10:00:00Z\", \"sender\": \"tm-gamma\", \"kind\": \"\", \"text\": \"older, read\", \"state\": \"read\"}], \"counts\": {\"reminders_open\": 2, \"messages_unread\": 3, \"total\": 5}, \"errors\": []}"
+  },
+  {
+   "name": "empty-inbox",
+   "files": {
+    "arch/README": "x"
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "",
+    "now": 1764700000.25
+   },
+   "expect": "{\"reminders\": [], \"messages\": [], \"counts\": {\"reminders_open\": 0, \"messages_unread\": 0, \"total\": 0}, \"errors\": []}"
+  },
+  {
+   "name": "corrupt-ledger",
+   "files": {
+    "arch/.trusty-mpm/datg/state.json": "",
+    "inbox/mcp-messages.jsonl": ""
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "2025-12-01T00:00:00Z",
+    "now": 1764700000.25
+   },
+   "expect": "{\"reminders\": [], \"messages\": [], \"counts\": {\"reminders_open\": 0, \"messages_unread\": 0, \"total\": 0}, \"errors\": [\"reminders: DatgError: state.json malformed (Expecting value: line 1 column 1 (char 0)); refusing to write\"]}"
+  },
+  {
+   "name": "bad-shape",
+   "files": {
+    "arch/.trusty-mpm/datg/state.json": "{\n \"v\": 1,\n \"code\": \"Bad\",\n \"next\": {},\n \"goals\": [],\n \"items\": [],\n \"tasks\": []\n}"
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "2025-12-01T00:00:00Z",
+    "now": 1764700000.25
+   },
+   "expect": "{\"reminders\": [], \"messages\": [], \"counts\": {\"reminders_open\": 0, \"messages_unread\": 0, \"total\": 0}, \"errors\": [\"reminders: DatgError: state.json malformed (bad shape); refusing to write\"]}"
+  },
+  {
+   "name": "missing-key",
+   "files": {
+    "arch/.trusty-mpm/datg/state.json": "{\n \"v\": 3,\n \"code\": \"qa\",\n \"next\": {},\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qa-Tgk\",\n   \"reminders\": [\n    {\n     \"n\": 1,\n     \"at\": \"x\",\n     \"state\": \"pending\"\n    }\n   ]\n  }\n ]\n}"
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "2025-12-01T00:00:00Z",
+    "now": 1764700000.25
+   },
+   "expect": "{\"reminders\": [], \"messages\": [], \"counts\": {\"reminders_open\": 0, \"messages_unread\": 0, \"total\": 0}, \"errors\": [\"reminders: KeyError: 'note'\"]}"
+  },
+  {
+   "name": "bad-at",
+   "files": {
+    "arch/.trusty-mpm/datg/state.json": "{\n \"v\": 3,\n \"code\": \"qa\",\n \"next\": {},\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qa-Tgk\",\n   \"reminders\": [\n    {\n     \"n\": 1,\n     \"at\": \"soon\",\n     \"note\": \"n\",\n     \"state\": \"pending\"\n    }\n   ]\n  }\n ]\n}"
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "2025-12-01T00:00:00Z",
+    "now": 1764700000.25
+   },
+   "expect": "{\"reminders\": [], \"messages\": [], \"counts\": {\"reminders_open\": 0, \"messages_unread\": 0, \"total\": 0}, \"errors\": [\"reminders: ValueError: time data 'soon' does not match format '%Y-%m-%dT%H:%MZ'\"]}"
+  },
+  {
+   "name": "trailing-at",
+   "files": {
+    "arch/.trusty-mpm/datg/state.json": "{\n \"v\": 3,\n \"code\": \"qa\",\n \"next\": {},\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"qa-Tgk\",\n   \"reminders\": [\n    {\n     \"n\": 1,\n     \"at\": \"2025-12-01T10:00Zx\",\n     \"note\": \"n\",\n     \"state\": \"pending\"\n    }\n   ]\n  }\n ]\n}"
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "2025-12-01T00:00:00Z",
+    "now": 1764700000.25
+   },
+   "expect": "{\"reminders\": [], \"messages\": [], \"counts\": {\"reminders_open\": 0, \"messages_unread\": 0, \"total\": 0}, \"errors\": [\"reminders: ValueError: unconverted data remains: x\"]}"
+  },
+  {
+   "name": "message-not-object",
+   "files": {
+    "inbox/mcp-messages.jsonl": "[1, 2]\n"
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "2025-12-01T00:00:00Z",
+    "now": 1764700000.25
+   },
+   "expect": {
+    "raised": "AttributeError: 'list' object has no attribute 'get'"
+   }
+  },
+  {
+   "name": "messages-unreadable",
+   "files": {
+    "inbox/mcp-messages.jsonl": {
+     "repeat": "{}\n",
+     "count": 2,
+     "mode": 0
+    }
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "2025-12-01T00:00:00Z",
+    "now": 1764700000.25
+   },
+   "expect": "{\"reminders\": [], \"messages\": [], \"counts\": {\"reminders_open\": 0, \"messages_unread\": 0, \"total\": 0}, \"errors\": [\"messages: PermissionError: [Errno 13] Permission denied: '$ROOT/inbox/mc\"]}"
+  },
+  {
+   "name": "messages-tail",
+   "files": {
+    "inbox/mcp-messages.jsonl": {
+     "seq": "{\"ts\": \"2025-12-01T10:00:00Z\", \"text\": \"m{i} pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\"}\n",
+     "count": 1400
+    }
+   },
+   "call": {
+    "il_project": "$ROOT/arch",
+    "inbox": "$ROOT/inbox",
+    "since": "2025-12-01T00:00:00Z",
+    "now": 1764700000.25
+   },
+   "expect": "{\"reminders\": [], \"messages\": [{\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00261 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00262 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00263 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00264 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00265 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00266 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00267 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00268 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00269 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00270 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00271 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00272 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00273 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00274 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00275 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00276 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00277 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00278 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00279 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00280 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00281 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00282 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00283 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00284 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00285 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00286 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00287 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00288 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00289 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00290 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00291 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00292 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00293 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00294 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00295 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00296 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00297 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00298 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00299 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00300 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00301 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00302 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00303 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00304 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00305 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00306 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00307 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00308 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00309 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}, {\"ts\": \"2025-12-01T10:00:00Z\", \"sender\": \"\", \"kind\": \"\", \"text\": \"m00310 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\", \"state\": \"unread\"}], \"counts\": {\"reminders_open\": 0, \"messages_unread\": 50, \"total\": 50}, \"errors\": []}"
+  }
+ ]
+}

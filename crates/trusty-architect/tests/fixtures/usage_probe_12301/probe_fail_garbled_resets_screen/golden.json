@@ -1,0 +1,109 @@
+{
+ "case": "probe_fail_garbled_resets_screen",
+ "kind": "probe",
+ "python_source": "usage-probe.sh:29-33 (Resets line, no figures, exit 1)",
+ "source": {
+  "repo": "architect",
+  "commit": "3422ecff70b657b4796d5970f8b4a751b064106e",
+  "scripts_tree": "f476a23cad24bbadbfdbb9d68c2c86f78e776af6",
+  "scripts": {
+   "input-state.py": "f8ea9b0f671ed85a183c0d8f8dbc0f3a137d5d9d",
+   "rc-lib.sh": "cb79cd78ce58cc447ff7c47dcf848bd72023f239",
+   "usage-probe.sh": "f0ffacb9ecc708b4c82b0e6e9638b8abf2b4a173",
+   "usage.py": "ba952a9084753492e2b22e0b04b68ed16995aef6"
+  }
+ },
+ "input": {
+  "mode": "garbled",
+  "input": "",
+  "argv": [
+   "tm-x",
+   "%1",
+   "a@example.com"
+  ],
+  "env": {
+   "RC_ECHO_TRIES": "2",
+   "RC_ECHO_SLEEP": "0",
+   "USAGE_WAIT_TRIES": "2",
+   "USAGE_WAIT_SLEEP": "0"
+  },
+  "ledger": null,
+  "now": "2026-10-07T16:20:00Z",
+  "fake_tmux": "#!/bin/sh\nD='__DIR__'\nfor a in \"$@\"; do printf '%s\\037' \"$a\"; done >> \"$D/log\"\nprintf '\\n' >> \"$D/log\"\n[ \"$1\" = \"-u\" ] && shift\n[ \"$1\" = \"-S\" ] && shift 2\nverb=$1\nshift\nmode=$(cat \"$D/mode\")\nR='────────────────────────────────────────'\n[ \"$mode\" = dashes ] && R='--------------------'\ncase \"$verb\" in\ncapture-pane)\n  [ \"$mode\" = missing ] && { echo \"can't find pane: $2\" >&2; exit 1; }\n  [ \"$mode\" = hang ] && { echo \"$$ $PPID\" > \"$D/pids\"; exec sleep 30; }\n  [ \"$mode\" = hang_shown ] && [ -e \"$D/shown\" ] && { echo \"$$ $PPID\" > \"$D/pids\"; exec sleep 30; }\n  blk() {\n    case \"$mode\" in\n    full) printf '%s\\n' '  Current session' '  100% used' '  Resets 4:50pm (America/New_York)' \\\n      '  Current week (all models)' '  100% used' '  Resets Oct 9 at 3am (America/New_York)' ;;\n    garbled) printf '%s\\n' '  Current session' '  ?? used' '  Resets soonish' ;;\n    *) printf '%s\\n' '  Current session' '  9% used' '  Resets 4:50pm (America/New_York)' \\\n      '  Current week (all models)' '  84% used' '  Resets Oct 9 at 3am (America/New_York)' ;;\n    esac\n  }\n  case \"$mode\" in stale|stale_fresh) blk ;; esac\n  if [ -e \"$D/shown\" ] && [ \"$mode\" != noresets ] && [ \"$mode\" != stale ]; then blk; fi\n  [ \"$mode\" = busy_above ] && printf '  esc to interrupt\\n'\n  printf '%s\\n' \"$R\"\n  if [ -e \"$D/suggestion\" ]; then\n    case \" $* \" in\n    *\" -e \"*) printf '\\342\\235\\257 \\033[2mtry this\\033[0m\\n' ;;\n    *) printf '\\342\\235\\257 try this\\n' ;;\n    esac\n  else\n    printf '\\342\\235\\257 %s\\n' \"$(cat \"$D/input\")\"\n  fi\n  printf '%s\\n' \"$R\"\n  [ \"$mode\" = busy ] && printf 'esc to interrupt\\n'\n  ;;\nsend-keys)\n  shift 2\n  if [ \"$1\" = \"-l\" ]; then\n    shift\n    [ \"$1\" = \"--\" ] && shift\n    rm -f \"$D/suggestion\"\n    case \"$mode\" in\n    deaf) ;;\n    stutter) printf '%s%s' \"$1\" \"$1\" >> \"$D/input\" ;;\n    *) printf '%s' \"$1\" >> \"$D/input\" ;;\n    esac\n  else\n    case \"$1\" in\n    Enter) [ \"$(cat \"$D/input\")\" = \"/usage\" ] && { : > \"$D/input\"; : > \"$D/shown\"; } ;;\n    Escape) : > \"$D/esc\" ;;\n    C-u) : > \"$D/input\" ;;\n    esac\n  fi\n  ;;\nesac\nexit 0\n"
+ },
+ "python": {
+  "code": 1,
+  "stdout": "2026-10-07T16:20:00Z usage-probe tm-x %1: fail: no /usage figures in the capture\n",
+  "stderr": "ingest: no account or no /usage figures found\n",
+  "calls": [
+   [
+    "capture-pane",
+    "-t",
+    "%1",
+    "-p",
+    "-e"
+   ],
+   [
+    "capture-pane",
+    "-t",
+    "%1",
+    "-p",
+    "-J",
+    "-S",
+    "-200"
+   ],
+   [
+    "capture-pane",
+    "-t",
+    "%1",
+    "-p",
+    "-e"
+   ],
+   [
+    "capture-pane",
+    "-t",
+    "%1",
+    "-p",
+    "-J",
+    "-S",
+    "-200"
+   ],
+   [
+    "send-keys",
+    "-t",
+    "%1",
+    "-l",
+    "/usage"
+   ],
+   [
+    "capture-pane",
+    "-t",
+    "%1",
+    "-p",
+    "-e"
+   ],
+   [
+    "send-keys",
+    "-t",
+    "%1",
+    "Enter"
+   ],
+   [
+    "capture-pane",
+    "-t",
+    "%1",
+    "-p",
+    "-J",
+    "-S",
+    "-200"
+   ],
+   [
+    "send-keys",
+    "-t",
+    "%1",
+    "Escape"
+   ]
+  ],
+  "ledger": null
+ }
+}

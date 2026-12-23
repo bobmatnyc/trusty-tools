@@ -649,3 +649,46 @@ async fn a_ruling_that_does_not_answer_the_query_is_not_lifted() {
         "an off-topic ruling took a reserved slot: {hits:#?}"
     );
 }
+
+/// Why (#12757): the rulings search ran on a blocking thread that `block_on`ed
+/// futures which queue more blocking work. With the daemon's blocking pool
+/// capped, a full pool of such searches waits on work that can never start.
+/// What: a runtime whose blocking pool holds one thread, so the search's own
+/// thread is the whole pool. The recall must return the ruling with no
+/// degraded entry, the search must have finished (not parked in the pool),
+/// and the runtime must shut down inside its bound.
+#[test]
+fn the_rulings_leg_completes_on_a_one_thread_blocking_pool() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let outcome = rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let state = state_with(&tmp, &["project-a", "rulings-a"], &["rulings-a"])
+                .await
+                .with_rulings_timeout(Duration::from_secs(5));
+            let (ruling, _) = seed(&state).await;
+            let envelope = recall_envelope(&state, plain(5)).await;
+            let parked = state.rulings.in_flight("rulings-a");
+            (tmp, ruling, envelope, parked)
+        })
+        .await
+    });
+    let started = Instant::now();
+    rt.shutdown_timeout(Duration::from_secs(5));
+    let shutdown = started.elapsed();
+    let (_tmp, ruling, envelope, parked) =
+        outcome.expect("the recall must finish on a one-thread blocking pool");
+    assert!(envelope.get("rulings_degraded").is_none(), "{envelope:#}");
+    let results = envelope["results"].as_array().expect("results");
+    assert!(rank_of(results, ruling).is_some(), "{envelope:#}");
+    assert!(!parked, "the rulings search is still holding a pool thread");
+    assert!(
+        shutdown < Duration::from_secs(5),
+        "shutdown took {shutdown:?}"
+    );
+}

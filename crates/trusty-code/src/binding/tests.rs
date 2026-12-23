@@ -162,9 +162,10 @@ fn agents_dir_uses_project_root_when_bound() {
     assert_eq!(binding.agents_dir(), agents);
 }
 
-/// A projectless daemon still needs agent configs; it falls back to the
-/// USER-level `~/.claude/agents` rather than the process CWD, which would
-/// silently bind to a directory the operator never chose.
+/// A projectless daemon still needs a disk agents dir; it is tcode's
+/// read-only USER-level `~/.trusty-code/agents` (never `~/.claude/agents`,
+/// #12779) rather than the process CWD, which would silently bind to a
+/// directory the operator never chose.
 #[test]
 fn projectless_agents_dir_is_user_level() {
     let Some(home) = dirs::home_dir() else {
@@ -185,6 +186,34 @@ fn projectless_agents_dir_is_user_level() {
     assert!(
         !dir.starts_with(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/nonexistent"))),
         "projectless must NOT implicitly bind agents to the process CWD"
+    );
+    assert_eq!(dir, projectless_agents_dir_at(&home));
+    assert!(!dir.starts_with(home.join(".claude")), "{}", dir.display());
+}
+
+/// #12779 (D3g): projectless, an agent present only in `<home>/.claude/agents`
+/// is not listed, even though the `.claude` compatibility fallback would pick
+/// that directory for a project root.
+#[test]
+fn projectless_lists_no_home_claude_agent() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path();
+    let claude_agents = home.join(".claude/agents");
+    std::fs::create_dir_all(&claude_agents).expect("mkdir");
+    std::fs::write(
+        claude_agents.join("d3g-probe.md"),
+        "---\nname: d3g-probe\ndescription: CLAUDE\n---\n\nBody.\n",
+    )
+    .expect("write");
+
+    let dir = projectless_agents_dir_at(home);
+    assert!(!dir.starts_with(home.join(".claude")), "{}", dir.display());
+    let state = crate::agents::protocol::AgentsCatalogState::new(dir, false);
+    let listed = crate::agents::protocol::list_agents(&state, &[]);
+    let agents = listed["agents"].as_array().expect("agents");
+    assert!(
+        !agents.iter().any(|a| a["name"] == "d3g-probe"),
+        "{agents:?}"
     );
 }
 

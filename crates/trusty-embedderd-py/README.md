@@ -1,7 +1,11 @@
 # trusty-embedderd-py
 
+A library used by trusty-search for its opt-in Python/MPS embedding sidecar launcher: it bootstraps a pinned venv with uv and runs the `trusty_embed_sidecar` stdio JSON-RPC server.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Opt-in **Python/MPS embedding sidecar launcher** for
-[trusty-search](../trusty-search) (epic #3524, slices 2-4). **DEFAULT-OFF** —
+[trusty-search](../trusty-search). **DEFAULT-OFF** —
 only active when `TRUSTY_EMBEDDER=python`.
 
 On Apple Silicon a torch/MPS `sentence-transformers` sidecar embeds ~2.4x
@@ -38,7 +42,7 @@ TRUSTY_EMBEDDER=python trusty-search start
 Requires `uv` on `PATH` (or `TRUSTY_UV_BIN`) and ~3 GB free disk for the
 one-time torch + sentence-transformers download.
 
-This crate is a library (0.2.0+, #9468). The `trusty-embedderd-py` launcher
+This crate is a library (0.2.0+). The `trusty-embedderd-py` launcher
 binary ships with trusty-search: `cargo install trusty-search` installs it
 next to `trusty-search` (a sibling of `current_exe()`), which is where the
 daemon looks first, before `PATH`. Do not install this crate on its own.

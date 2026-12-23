@@ -3,7 +3,7 @@ name: tm-tool-usage-guide
 description: Detailed tool usage patterns and examples for the trusty-mpm PM agent
 user-invocable: false
 metadata:
-  version: "1.0.4"
+  version: "1.0.5"
 category: pm-reference
 tags: [tools, mcp, delegation, pm-required]
 effort: medium
@@ -132,6 +132,10 @@ The other memory verbs are native too:
 | `memory_protect` | Guard a memory entry from eviction/consolidation |
 
 ## mcp__trusty-review__* — Code Review Gate
+
+A default tm session starts `trusty-memory`, `trusty-search` and `trusty-mpm`
+only. `trusty-review` loads after an opt-in: `tm mcp add trusty-review --
+trusty-review serve --stdio` (#11795).
 
 | Tool | Use |
 |---|---|

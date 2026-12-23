@@ -349,6 +349,10 @@ pub async fn run_daemon_on(
     let served = join_serve_task(serve, &requested).await;
 
     sessions.shutdown_executions(super::SHUTDOWN_GRACE).await;
+    // #12518: one time-boxed write of pending durable slots, after executions.
+    sessions
+        .shutdown_durable(super::DURABLE_SHUTDOWN_FLUSH)
+        .await;
     served?;
     info!("tcode serve: stopped");
     Ok(())

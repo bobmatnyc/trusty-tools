@@ -24,7 +24,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{QuestionsError, TmuxCli, env_or, run_command};
+use super::{QuestionsError, TmuxCli, env_or, run_command, tmux_session_name};
 use crate::clock::Clock;
 use crate::install_paths;
 use crate::spec_drift::Outcome;
@@ -137,7 +137,8 @@ impl Vars {
         let root = o.root.to_string_lossy();
         let or = |name: &str, default: String| env_or(o.env, name).unwrap_or(default);
         Self {
-            session: or("ARCH_Q_SESSION", super::rc::DEFAULT_SESSION.into()),
+            // #13643: the created name, for tmux, input-state.py and relay.sh.
+            session: tmux_session_name(&or("ARCH_Q_SESSION", super::rc::DEFAULT_SESSION.into())),
             queue: or(
                 "ARCH_Q_QUEUE",
                 format!("{root}/inbox/interactive-queue.txt"),

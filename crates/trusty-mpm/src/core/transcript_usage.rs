@@ -132,16 +132,20 @@ struct TranscriptMessage {
     usage: Option<MessageUsage>,
 }
 
+/// One assistant message's `usage` block.
+///
+/// #12897: crate-visible so the per-turn ledger parses the same four fields
+/// rather than a second spelling of them.
 #[derive(Debug, Default, Deserialize)]
-struct MessageUsage {
+pub(crate) struct MessageUsage {
     #[serde(default)]
-    input_tokens: u64,
+    pub(crate) input_tokens: u64,
     #[serde(default)]
-    cache_creation_input_tokens: u64,
+    pub(crate) cache_creation_input_tokens: u64,
     #[serde(default)]
-    cache_read_input_tokens: u64,
+    pub(crate) cache_read_input_tokens: u64,
     #[serde(default)]
-    output_tokens: u64,
+    pub(crate) output_tokens: u64,
 }
 
 impl MessageUsage {

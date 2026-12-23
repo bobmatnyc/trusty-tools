@@ -1,0 +1,1502 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a2e093f551036500d7933966097d25c001eccd39",
+  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "scripts": {
+   "brief_ids.py": "7c6c44b92136f1aa12be7e84fb17c5d00aa11422",
+   "brief_views.py": "a54263b8ef926228f2997598ce015c6705fb1284",
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_harness.py": "8849d857e3e8a46258b746a3bf893bc3badf1758",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_mask.py": "30df0800e2b57662c2f1b03b3a87f7475644df6b",
+   "dashboard_media.py": "66b917fa0b8bf605eed3ffbffe7f949e7cf4d566",
+   "dashboard_pane.py": "29ad9fa818974f80e5115b66bf322dfb8974a468",
+   "dashboard_pane_tail.py": "041c7a6597e77b6b6084878f4c8286acea7c20f9",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "dashboard_tasks.py": "8b93cd1eeb0ce922bc489d2c6ee433ff417d007d",
+   "dashboard_viz.py": "3216d143d8f036a90b046a5388b1d05d6ab5665a",
+   "datg.py": "39f3a8344880f1f54cfb65ced7e915358f15de00",
+   "factory_tasks.py": "74c77b9af8ca80ecac2bd67eacf49a721a4ad2f5",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "il_timeline.py": "541007f3c44b12c998cf5f7ee9393196cd6dd67d",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "view": "media",
+ "cases": [
+  {
+   "name": "resolve-gate",
+   "files": {
+    "arch/docs/a.png": "png",
+    "arch/docs/d.MMD": "graph",
+    "arch/docs/n.md": "# n\n",
+    "arch/docs/big.png": {
+     "repeat": "x",
+     "count": 10485761
+    },
+    "arch/docs/huge.md": {
+     "repeat": "x",
+     "count": 1048577
+    },
+    "arch/docs/.hid/x.png": "x",
+    "arch/docs/x-secret-y.png": "x",
+    "arch/docs/dir.png/inner": "x",
+    "arch/local/briefs/b.svg": "<svg/>",
+    "arch/src/c.png": "x",
+    "arch/docs/link.png": {
+     "symlink": "$ROOT/arch/src/c.png"
+    },
+    "arch/docs/esc.png": {
+     "symlink": "$ROOT/beta/docs/e.png"
+    },
+    "arch/docs/alias.png": {
+     "symlink": "$ROOT/arch/docs/alias-SECRET.png"
+    },
+    "arch/docs/alias-SECRET.png": "x",
+    "arch/docs/ext.png": {
+     "symlink": "$ROOT/arch/docs/real.jpg"
+    },
+    "arch/docs/real.jpg": "x",
+    "arch/docs/to-docs.png": {
+     "symlink": "$ROOT/arch/docs/a.png"
+    },
+    "beta/docs/e.png": "x",
+    "beta/local/briefs/l.png": "x",
+    "archive/beta/local/briefs/moved.png": "x",
+    "archive/architect/docs/no.png": "x"
+   },
+   "call": {
+    "kind": "resolve",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ],
+     [
+      "empty",
+      ""
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "queries": [
+     [
+      "architect",
+      [
+       "docs",
+       "a.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "d.MMD"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "n.md"
+      ],
+      true
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "n.md"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "a.png"
+      ],
+      true
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "big.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "huge.md"
+      ],
+      true
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       ".hid",
+       "x.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "x-secret-y.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "dir.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "local",
+       "briefs",
+       "b.svg"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "src",
+       "c.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "link.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "esc.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "alias.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "ext.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "to-docs.png"
+      ],
+      false
+     ],
+     [
+      "beta",
+      [
+       "local",
+       "briefs",
+       "moved.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "no.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       ".."
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       ""
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "a/b.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "a\\b.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       "x\u0000.png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [
+       "docs",
+       ".png"
+      ],
+      false
+     ],
+     [
+      "architect",
+      [],
+      false
+     ],
+     [
+      "nope",
+      [
+       "docs",
+       "a.png"
+      ],
+      false
+     ],
+     [
+      "beta",
+      [
+       "docs",
+       "e.png"
+      ],
+      false
+     ],
+     [
+      "beta",
+      [
+       "local",
+       "briefs",
+       "l.png"
+      ],
+      false
+     ],
+     [
+      "empty",
+      [
+       "docs",
+       "a.png"
+      ],
+      false
+     ]
+    ]
+   },
+   "expect": "[\"$ROOT/arch/docs/a.png\", \"$ROOT/arch/docs/d.MMD\", \"$ROOT/arch/docs/n.md\", null, null, null, null, null, null, null, \"$ROOT/arch/local/briefs/b.svg\", null, null, null, null, null, \"$ROOT/arch/docs/a.png\", null, null, null, null, null, null, null, null, null, null, \"$ROOT/beta/docs/e.png\", null, null]"
+  },
+  {
+   "name": "list-all",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/b.svg": {
+     "repeat": "<svg/>",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/c.mmd": {
+     "repeat": "graph TD",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/d.mermaid": {
+     "repeat": "graph LR",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/e.json": {
+     "repeat": "{}",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/f.md": {
+     "repeat": "---\ntitle: front\n---\n# MB0001: Flow chart  \n\n```  mermaid\ngraph\n```\n",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/g.md": {
+     "repeat": "# No diagram\n```mermaidx\n```\n",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/h.md": {
+     "repeat": "text\n```\nmermaid\n```\n",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/2025-11-01-dated.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/node_modules/x.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/target/y.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/.git/z.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/old.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/sub/archive/kept.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/sub/deeper/p.JPG": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1700000000
+    },
+    "arch/docs/x-secret.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/notes.txt": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/linkdir": {
+     "symlink": "$ROOT/arch/src"
+    },
+    "arch/src/s.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/m.mmd": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/2025-12-01-brief.md": {
+     "repeat": "# B\n",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/docs/b1.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764600000
+    },
+    "beta/local/briefs/no.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    }
+   },
+   "call": {
+    "kind": "list",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image",
+     "file"
+    ],
+    "briefs": []
+   },
+   "expect": "[{\"type\": \"image\", \"project\": \"beta\", \"path\": \"docs/b1.png\", \"title\": \"b1.png\", \"date\": \"2025-12-01\", \"size\": 1}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"local/briefs/m.mmd\", \"title\": \"m.mmd\", \"date\": \"2025-11-24\", \"size\": 1}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/sub/archive/kept.png\", \"title\": \"kept.png\", \"date\": \"2025-11-24\", \"size\": 1}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"docs/h.md\", \"title\": \"h.md\", \"date\": \"2025-11-24\", \"size\": 21}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"docs/f.md\", \"title\": \"MB0001: Flow chart\", \"date\": \"2025-11-24\", \"size\": 68}, {\"type\": \"file\", \"project\": \"architect\", \"path\": \"docs/e.json\", \"title\": \"e.json\", \"date\": \"2025-11-24\", \"size\": 2}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"docs/d.mermaid\", \"title\": \"d.mermaid\", \"date\": \"2025-11-24\", \"size\": 8}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"docs/c.mmd\", \"title\": \"c.mmd\", \"date\": \"2025-11-24\", \"size\": 8}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"b.svg\", \"date\": \"2025-11-24\", \"size\": 6}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"b.svg\", \"date\": \"2025-11-24\", \"size\": 6}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/a.png\", \"title\": \"a.png\", \"date\": \"2025-11-24\", \"size\": 3}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/2025-11-01-dated.png\", \"title\": \"2025-11-01-dated.png\", \"date\": \"2025-11-01\", \"size\": 1}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/sub/deeper/p.JPG\", \"title\": \"p.JPG\", \"date\": \"2023-11-14\", \"size\": 1}]"
+  },
+  {
+   "name": "list-images-only",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/b.svg": {
+     "repeat": "<svg/>",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/c.mmd": {
+     "repeat": "graph TD",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/d.mermaid": {
+     "repeat": "graph LR",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/e.json": {
+     "repeat": "{}",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/f.md": {
+     "repeat": "---\ntitle: front\n---\n# MB0001: Flow chart  \n\n```  mermaid\ngraph\n```\n",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/g.md": {
+     "repeat": "# No diagram\n```mermaidx\n```\n",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/h.md": {
+     "repeat": "text\n```\nmermaid\n```\n",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/2025-11-01-dated.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/node_modules/x.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/target/y.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/.git/z.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/old.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/sub/archive/kept.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/sub/deeper/p.JPG": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1700000000
+    },
+    "arch/docs/x-secret.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/notes.txt": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/linkdir": {
+     "symlink": "$ROOT/arch/src"
+    },
+    "arch/src/s.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/m.mmd": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/2025-12-01-brief.md": {
+     "repeat": "# B\n",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/docs/b1.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764600000
+    },
+    "beta/local/briefs/no.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    }
+   },
+   "call": {
+    "kind": "list",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "image"
+    ],
+    "briefs": []
+   },
+   "expect": "[{\"type\": \"image\", \"project\": \"beta\", \"path\": \"docs/b1.png\", \"title\": \"b1.png\", \"date\": \"2025-12-01\", \"size\": 1}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/sub/archive/kept.png\", \"title\": \"kept.png\", \"date\": \"2025-11-24\", \"size\": 1}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"b.svg\", \"date\": \"2025-11-24\", \"size\": 6}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/a.png\", \"title\": \"a.png\", \"date\": \"2025-11-24\", \"size\": 3}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/2025-11-01-dated.png\", \"title\": \"2025-11-01-dated.png\", \"date\": \"2025-11-01\", \"size\": 1}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/sub/deeper/p.JPG\", \"title\": \"p.JPG\", \"date\": \"2023-11-14\", \"size\": 1}]"
+  },
+  {
+   "name": "list-empty",
+   "files": {
+    "arch/x": "x"
+   },
+   "call": {
+    "kind": "list",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image",
+     "file"
+    ],
+    "briefs": []
+   },
+   "expect": "[]"
+  },
+  {
+   "name": "list-md-unreadable",
+   "files": {
+    "arch/docs/u.md": {
+     "repeat": "x",
+     "count": 1,
+     "mode": 0
+    }
+   },
+   "call": {
+    "kind": "list",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image",
+     "file"
+    ],
+    "briefs": []
+   },
+   "expect": {
+    "raised": "PermissionError: [Errno 13] Permission denied: '$ROOT/arch/docs/u.md'"
+   }
+  },
+  {
+   "name": "store-rows-fresh",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/b.svg": {
+     "repeat": "<svg/>",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/c.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/n.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/m.mmd": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "briefs/registry.jsonl": "{\"id\": \"MB0030\", \"path\": \"local/briefs/x.md\"}\n"
+   },
+   "call": {
+    "kind": "store",
+    "op": "rows",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image"
+    ],
+    "briefs": [
+     {
+      "project": "architect",
+      "path": "local/briefs/2025-12-01-x.md",
+      "title": "X",
+      "brief_id": "MB0030"
+     },
+     {
+      "project": "architect",
+      "path": "docs/b.svg",
+      "title": "Svg brief",
+      "brief_id": null
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/new.md",
+      "title": "New",
+      "brief_id": ""
+     }
+    ]
+   },
+   "expect": "{\"result\": [{\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"local/briefs/m.mmd\", \"title\": \"m.mmd\", \"date\": \"2025-11-24\", \"size\": 1, \"id\": \"B0036\"}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/n.png\", \"title\": \"n.png\", \"date\": \"2025-11-24\", \"size\": 1, \"id\": \"B0034\"}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/c.png\", \"title\": \"c.png\", \"date\": \"2025-11-24\", \"size\": 1, \"id\": \"B0033\"}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"b.svg\", \"date\": \"2025-11-24\", \"size\": 6, \"id\": \"B0032\"}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"b.svg\", \"date\": \"2025-11-24\", \"size\": 6, \"id\": \"B0032\"}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/a.png\", \"title\": \"a.png\", \"date\": \"2025-11-24\", \"size\": 3, \"id\": \"B0031\"}], \"docs\": [{\"id\": \"B0031\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/a.png\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0032\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/b.svg\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0033\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/c.png\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0034\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/n.png\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0035\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"local/briefs/2025-12-01-x.md\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0036\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"local/briefs/m.mmd\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0037\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"local/briefs/new.md\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/b.svg\", \"arch/docs/c.png\", \"arch/docs/n.png\", \"arch/local/briefs/m.mmd\", \"briefs/registry.jsonl\", \"oq/media/B0031.json\", \"oq/media/B0032.json\", \"oq/media/B0033.json\", \"oq/media/B0034.json\", \"oq/media/B0035.json\", \"oq/media/B0036.json\", \"oq/media/B0037.json\"]}"
+  },
+  {
+   "name": "store-rows-existing",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/b.svg": {
+     "repeat": "<svg/>",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/c.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/n.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/m.mmd": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "briefs/registry.jsonl": "{\"id\": \"MB0030\", \"path\": \"local/briefs/x.md\"}\n",
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"accessed\": \"2025-12-01T10:00:00Z\",\n \"created\": \"2025-11-01T00:00:00Z\",\n \"updated\": \"2025-11-01T00:00:00Z\",\n \"version\": 3\n}",
+    "oq/media/B0002.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0005.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/b.svg\",\n \"status\": \"done\",\n \"done_at\": \"2025-11-02T00:00:00Z\",\n \"pinned\": true,\n \"version\": 2\n}",
+    "oq/media/B1f.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/c.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B20.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/old.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0020.json": "{\n \"project\": \"beta\",\n \"path\": \"docs/x.png\",\n \"status\": \"done\",\n \"version\": 4\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "rows",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image"
+    ],
+    "briefs": [
+     {
+      "project": "architect",
+      "path": "local/briefs/2025-12-01-x.md",
+      "title": "X",
+      "brief_id": "MB0030"
+     },
+     {
+      "project": "architect",
+      "path": "docs/b.svg",
+      "title": "Svg brief",
+      "brief_id": null
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/new.md",
+      "title": "New",
+      "brief_id": ""
+     }
+    ]
+   },
+   "expect": "{\"result\": [{\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"local/briefs/m.mmd\", \"title\": \"m.mmd\", \"date\": \"2025-11-24\", \"size\": 1, \"id\": \"B0034\"}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/n.png\", \"title\": \"n.png\", \"date\": \"2025-11-24\", \"size\": 1, \"id\": \"B0032\"}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/c.png\", \"title\": \"c.png\", \"date\": \"2025-11-24\", \"size\": 1, \"id\": \"B001f\"}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"b.svg\", \"date\": \"2025-11-24\", \"size\": 6, \"id\": \"B0005\"}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"b.svg\", \"date\": \"2025-11-24\", \"size\": 6, \"id\": \"B0005\"}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/a.png\", \"title\": \"a.png\", \"date\": \"2025-11-24\", \"size\": 3, \"id\": \"B0001\", \"accessed\": \"2025-12-01T10:00:00Z\"}], \"docs\": [{\"id\": \"B0001\", \"version\": 3, \"data\": {\"project\": \"architect\", \"path\": \"docs/a.png\", \"status\": \"open\", \"accessed\": \"2025-12-01T10:00:00Z\", \"created\": \"2025-11-01T00:00:00Z\", \"updated\": \"2025-11-01T00:00:00Z\"}}, {\"id\": \"B0002\", \"version\": 2, \"data\": {\"done_at\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/gone.png\", \"project\": \"architect\", \"status\": \"done\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0005\", \"version\": 3, \"data\": {\"path\": \"docs/b.svg\", \"pinned\": true, \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B001f\", \"version\": 1, \"data\": {\"path\": \"docs/c.png\", \"project\": \"architect\", \"status\": \"open\"}}, {\"id\": \"B0020\", \"version\": 4, \"data\": {\"project\": \"beta\", \"path\": \"docs/x.png\", \"status\": \"done\"}}, {\"id\": \"B0031\", \"version\": 2, \"data\": {\"done_at\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/old.png\", \"project\": \"architect\", \"status\": \"done\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0032\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/n.png\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0033\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"local/briefs/2025-12-01-x.md\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0034\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"local/briefs/m.mmd\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0035\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"local/briefs/new.md\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/b.svg\", \"arch/docs/c.png\", \"arch/docs/n.png\", \"arch/local/briefs/m.mmd\", \"briefs/registry.jsonl\", \"oq/media/B0001.json\", \"oq/media/B0002.json\", \"oq/media/B0005.json\", \"oq/media/B001f.json\", \"oq/media/B0020.json\", \"oq/media/B0031.json\", \"oq/media/B0032.json\", \"oq/media/B0033.json\", \"oq/media/B0034.json\", \"oq/media/B0035.json\", \"owner-queue-archive/pruned.jsonl\"]}"
+  },
+  {
+   "name": "store-rows-no-store",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/b.svg": {
+     "repeat": "<svg/>",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/c.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/n.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/m.mmd": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "briefs/registry.jsonl": "{\"id\": \"MB0030\", \"path\": \"local/briefs/x.md\"}\n",
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"accessed\": \"2025-12-01T10:00:00Z\",\n \"created\": \"2025-11-01T00:00:00Z\",\n \"updated\": \"2025-11-01T00:00:00Z\",\n \"version\": 3\n}",
+    "oq/media/B0002.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0005.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/b.svg\",\n \"status\": \"done\",\n \"done_at\": \"2025-11-02T00:00:00Z\",\n \"pinned\": true,\n \"version\": 2\n}",
+    "oq/media/B1f.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/c.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B20.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/old.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0020.json": "{\n \"project\": \"beta\",\n \"path\": \"docs/x.png\",\n \"status\": \"done\",\n \"version\": 4\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "rows",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image"
+    ],
+    "briefs": [
+     {
+      "project": "architect",
+      "path": "local/briefs/2025-12-01-x.md",
+      "title": "X",
+      "brief_id": "MB0030"
+     },
+     {
+      "project": "architect",
+      "path": "docs/b.svg",
+      "title": "Svg brief",
+      "brief_id": null
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/new.md",
+      "title": "New",
+      "brief_id": ""
+     }
+    ],
+    "no_store": true
+   },
+   "expect": "{\"result\": [{\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"local/briefs/m.mmd\", \"title\": \"m.mmd\", \"date\": \"2025-11-24\", \"size\": 1}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/n.png\", \"title\": \"n.png\", \"date\": \"2025-11-24\", \"size\": 1}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/c.png\", \"title\": \"c.png\", \"date\": \"2025-11-24\", \"size\": 1}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"b.svg\", \"date\": \"2025-11-24\", \"size\": 6}, {\"type\": \"diagram\", \"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"b.svg\", \"date\": \"2025-11-24\", \"size\": 6}, {\"type\": \"image\", \"project\": \"architect\", \"path\": \"docs/a.png\", \"title\": \"a.png\", \"date\": \"2025-11-24\", \"size\": 3}], \"docs\": [], \"tree\": [\"arch/docs/a.png\", \"arch/docs/b.svg\", \"arch/docs/c.png\", \"arch/docs/n.png\", \"arch/local/briefs/m.mmd\", \"briefs/registry.jsonl\", \"oq/media/B0001.json\", \"oq/media/B0002.json\", \"oq/media/B0005.json\", \"oq/media/B0020.json\", \"oq/media/B1f.json\", \"oq/media/B20.json\"]}"
+  },
+  {
+   "name": "store-brief-rows",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/b.svg": {
+     "repeat": "<svg/>",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/c.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/n.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/m.mmd": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "briefs/registry.jsonl": "{\"id\": \"MB0030\", \"path\": \"local/briefs/x.md\"}\n",
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"accessed\": \"2025-12-01T10:00:00Z\",\n \"created\": \"2025-11-01T00:00:00Z\",\n \"updated\": \"2025-11-01T00:00:00Z\",\n \"version\": 3\n}",
+    "oq/media/B0002.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0005.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/b.svg\",\n \"status\": \"done\",\n \"done_at\": \"2025-11-02T00:00:00Z\",\n \"pinned\": true,\n \"version\": 2\n}",
+    "oq/media/B1f.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/c.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B20.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/old.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0020.json": "{\n \"project\": \"beta\",\n \"path\": \"docs/x.png\",\n \"status\": \"done\",\n \"version\": 4\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "brief_rows",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image"
+    ],
+    "briefs": [
+     {
+      "project": "architect",
+      "path": "local/briefs/2025-12-01-x.md",
+      "title": "X",
+      "brief_id": "MB0030"
+     },
+     {
+      "project": "architect",
+      "path": "docs/b.svg",
+      "title": "Svg brief",
+      "brief_id": null
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/new.md",
+      "title": "New",
+      "brief_id": ""
+     }
+    ]
+   },
+   "expect": "{\"result\": [{\"project\": \"architect\", \"path\": \"local/briefs/2025-12-01-x.md\", \"title\": \"X\", \"brief_id\": \"MB0030\", \"id\": \"MB0030\", \"media_id\": \"B0033\", \"pinned\": false}, {\"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"Svg brief\", \"brief_id\": null, \"id\": \"B0005\", \"media_id\": \"B0005\", \"pinned\": true}, {\"project\": \"architect\", \"path\": \"local/briefs/new.md\", \"title\": \"New\", \"brief_id\": \"\", \"id\": \"B0035\", \"media_id\": \"B0035\", \"pinned\": false}], \"docs\": [{\"id\": \"B0001\", \"version\": 3, \"data\": {\"project\": \"architect\", \"path\": \"docs/a.png\", \"status\": \"open\", \"accessed\": \"2025-12-01T10:00:00Z\", \"created\": \"2025-11-01T00:00:00Z\", \"updated\": \"2025-11-01T00:00:00Z\"}}, {\"id\": \"B0002\", \"version\": 2, \"data\": {\"done_at\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/gone.png\", \"project\": \"architect\", \"status\": \"done\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0005\", \"version\": 3, \"data\": {\"path\": \"docs/b.svg\", \"pinned\": true, \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B001f\", \"version\": 1, \"data\": {\"path\": \"docs/c.png\", \"project\": \"architect\", \"status\": \"open\"}}, {\"id\": \"B0020\", \"version\": 4, \"data\": {\"project\": \"beta\", \"path\": \"docs/x.png\", \"status\": \"done\"}}, {\"id\": \"B0031\", \"version\": 2, \"data\": {\"done_at\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/old.png\", \"project\": \"architect\", \"status\": \"done\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0032\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"docs/n.png\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0033\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"local/briefs/2025-12-01-x.md\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0034\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"local/briefs/m.mmd\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}, {\"id\": \"B0035\", \"version\": 1, \"data\": {\"created\": \"2025-12-02T18:26:40Z\", \"path\": \"local/briefs/new.md\", \"project\": \"architect\", \"status\": \"open\", \"updated\": \"2025-12-02T18:26:40Z\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/b.svg\", \"arch/docs/c.png\", \"arch/docs/n.png\", \"arch/local/briefs/m.mmd\", \"briefs/registry.jsonl\", \"oq/media/B0001.json\", \"oq/media/B0002.json\", \"oq/media/B0005.json\", \"oq/media/B001f.json\", \"oq/media/B0020.json\", \"oq/media/B0031.json\", \"oq/media/B0032.json\", \"oq/media/B0033.json\", \"oq/media/B0034.json\", \"oq/media/B0035.json\", \"owner-queue-archive/pruned.jsonl\"]}"
+  },
+  {
+   "name": "store-brief-rows-no-store",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/b.svg": {
+     "repeat": "<svg/>",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/c.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/n.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/m.mmd": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "briefs/registry.jsonl": "{\"id\": \"MB0030\", \"path\": \"local/briefs/x.md\"}\n",
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"accessed\": \"2025-12-01T10:00:00Z\",\n \"created\": \"2025-11-01T00:00:00Z\",\n \"updated\": \"2025-11-01T00:00:00Z\",\n \"version\": 3\n}",
+    "oq/media/B0002.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0005.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/b.svg\",\n \"status\": \"done\",\n \"done_at\": \"2025-11-02T00:00:00Z\",\n \"pinned\": true,\n \"version\": 2\n}",
+    "oq/media/B1f.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/c.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B20.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/old.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0020.json": "{\n \"project\": \"beta\",\n \"path\": \"docs/x.png\",\n \"status\": \"done\",\n \"version\": 4\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "brief_rows",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image"
+    ],
+    "briefs": [
+     {
+      "project": "architect",
+      "path": "local/briefs/2025-12-01-x.md",
+      "title": "X",
+      "brief_id": "MB0030"
+     },
+     {
+      "project": "architect",
+      "path": "docs/b.svg",
+      "title": "Svg brief",
+      "brief_id": null
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/new.md",
+      "title": "New",
+      "brief_id": ""
+     }
+    ],
+    "no_store": true
+   },
+   "expect": "{\"result\": [{\"project\": \"architect\", \"path\": \"local/briefs/2025-12-01-x.md\", \"title\": \"X\", \"brief_id\": \"MB0030\"}, {\"project\": \"architect\", \"path\": \"docs/b.svg\", \"title\": \"Svg brief\", \"brief_id\": null}, {\"project\": \"architect\", \"path\": \"local/briefs/new.md\", \"title\": \"New\", \"brief_id\": \"\"}], \"docs\": [], \"tree\": [\"arch/docs/a.png\", \"arch/docs/b.svg\", \"arch/docs/c.png\", \"arch/docs/n.png\", \"arch/local/briefs/m.mmd\", \"briefs/registry.jsonl\", \"oq/media/B0001.json\", \"oq/media/B0002.json\", \"oq/media/B0005.json\", \"oq/media/B0020.json\", \"oq/media/B1f.json\", \"oq/media/B20.json\"]}"
+  },
+  {
+   "name": "store-brief-row-no-path",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/b.svg": {
+     "repeat": "<svg/>",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/c.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/n.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/m.mmd": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "briefs/registry.jsonl": "{\"id\": \"MB0030\", \"path\": \"local/briefs/x.md\"}\n",
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"accessed\": \"2025-12-01T10:00:00Z\",\n \"created\": \"2025-11-01T00:00:00Z\",\n \"updated\": \"2025-11-01T00:00:00Z\",\n \"version\": 3\n}",
+    "oq/media/B0002.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0005.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/b.svg\",\n \"status\": \"done\",\n \"done_at\": \"2025-11-02T00:00:00Z\",\n \"pinned\": true,\n \"version\": 2\n}",
+    "oq/media/B1f.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/c.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B20.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/old.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0020.json": "{\n \"project\": \"beta\",\n \"path\": \"docs/x.png\",\n \"status\": \"done\",\n \"version\": 4\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "brief_rows",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image"
+    ],
+    "briefs": [
+     {
+      "project": "architect"
+     }
+    ]
+   },
+   "expect": "{\"result\": {\"raised\": \"KeyError: 'path'\"}, \"docs\": [{\"id\": \"B0001\", \"version\": 3, \"data\": {\"project\": \"architect\", \"path\": \"docs/a.png\", \"status\": \"open\", \"accessed\": \"2025-12-01T10:00:00Z\", \"created\": \"2025-11-01T00:00:00Z\", \"updated\": \"2025-11-01T00:00:00Z\"}}, {\"id\": \"B0002\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/gone.png\", \"status\": \"open\"}}, {\"id\": \"B0005\", \"version\": 2, \"data\": {\"project\": \"architect\", \"path\": \"docs/b.svg\", \"status\": \"done\", \"done_at\": \"2025-11-02T00:00:00Z\", \"pinned\": true}}, {\"id\": \"B0020\", \"version\": 4, \"data\": {\"project\": \"beta\", \"path\": \"docs/x.png\", \"status\": \"done\"}}, {\"id\": \"B1f\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/c.png\", \"status\": \"open\"}}, {\"id\": \"B20\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/old.png\", \"status\": \"open\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/b.svg\", \"arch/docs/c.png\", \"arch/docs/n.png\", \"arch/local/briefs/m.mmd\", \"briefs/registry.jsonl\", \"oq/media/B0001.json\", \"oq/media/B0002.json\", \"oq/media/B0005.json\", \"oq/media/B0020.json\", \"oq/media/B1f.json\", \"oq/media/B20.json\"]}"
+  },
+  {
+   "name": "store-registry-row-no-id",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/b.svg": {
+     "repeat": "<svg/>",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/c.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/n.png": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/local/briefs/m.mmd": {
+     "repeat": "x",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "briefs/registry.jsonl": "{\"path\": \"x\"}\n",
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"accessed\": \"2025-12-01T10:00:00Z\",\n \"created\": \"2025-11-01T00:00:00Z\",\n \"updated\": \"2025-11-01T00:00:00Z\",\n \"version\": 3\n}",
+    "oq/media/B0002.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0005.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/b.svg\",\n \"status\": \"done\",\n \"done_at\": \"2025-11-02T00:00:00Z\",\n \"pinned\": true,\n \"version\": 2\n}",
+    "oq/media/B1f.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/c.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B20.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/old.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0020.json": "{\n \"project\": \"beta\",\n \"path\": \"docs/x.png\",\n \"status\": \"done\",\n \"version\": 4\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "rows",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "types": [
+     "diagram",
+     "image"
+    ],
+    "briefs": [
+     {
+      "project": "architect",
+      "path": "local/briefs/2025-12-01-x.md",
+      "title": "X",
+      "brief_id": "MB0030"
+     },
+     {
+      "project": "architect",
+      "path": "docs/b.svg",
+      "title": "Svg brief",
+      "brief_id": null
+     },
+     {
+      "project": "architect",
+      "path": "local/briefs/new.md",
+      "title": "New",
+      "brief_id": ""
+     }
+    ]
+   },
+   "expect": "{\"result\": {\"raised\": \"KeyError: 'id'\"}, \"docs\": [{\"id\": \"B0001\", \"version\": 3, \"data\": {\"project\": \"architect\", \"path\": \"docs/a.png\", \"status\": \"open\", \"accessed\": \"2025-12-01T10:00:00Z\", \"created\": \"2025-11-01T00:00:00Z\", \"updated\": \"2025-11-01T00:00:00Z\"}}, {\"id\": \"B0002\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/gone.png\", \"status\": \"open\"}}, {\"id\": \"B0005\", \"version\": 2, \"data\": {\"project\": \"architect\", \"path\": \"docs/b.svg\", \"status\": \"done\", \"done_at\": \"2025-11-02T00:00:00Z\", \"pinned\": true}}, {\"id\": \"B0020\", \"version\": 4, \"data\": {\"project\": \"beta\", \"path\": \"docs/x.png\", \"status\": \"done\"}}, {\"id\": \"B1f\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/c.png\", \"status\": \"open\"}}, {\"id\": \"B20\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/old.png\", \"status\": \"open\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/b.svg\", \"arch/docs/c.png\", \"arch/docs/n.png\", \"arch/local/briefs/m.mmd\", \"briefs/registry.jsonl\", \"oq/media/B0001.json\", \"oq/media/B0002.json\", \"oq/media/B0005.json\", \"oq/media/B0020.json\", \"oq/media/B1f.json\", \"oq/media/B20.json\"]}"
+  },
+  {
+   "name": "archive-clash",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a.png": {
+     "repeat": "old",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a-20251202T182640Z.png": {
+     "repeat": "older",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/docs/y.png": {
+     "repeat": "y",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/local/briefs/x.png": {
+     "symlink": "$ROOT/beta/docs/y.png"
+    },
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"version\": 2\n}",
+    "oq/media/B0003.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0004.json": "{\n \"project\": \"beta\",\n \"path\": \"local/briefs/x.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0006.json": "{\n \"project\": 5,\n \"path\": \"docs/a.png\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "archive",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "id": "B0001"
+   },
+   "expect": "{\"result\": {\"id\": \"B0001\", \"project\": \"architect\", \"path\": \"docs/a.png\", \"archived_to\": \"docs/archive/a-20251202T182640Z-2.png\"}, \"docs\": [{\"id\": \"B0003\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/gone.png\", \"status\": \"open\"}}, {\"id\": \"B0004\", \"version\": 1, \"data\": {\"project\": \"beta\", \"path\": \"local/briefs/x.png\", \"status\": \"open\"}}, {\"id\": \"B0006\", \"version\": 1, \"data\": {\"project\": 5, \"path\": \"docs/a.png\"}}], \"tree\": [\"arch/docs/archive/a-20251202T182640Z-2.png\", \"arch/docs/archive/a-20251202T182640Z.png\", \"arch/docs/archive/a.png\", \"beta/docs/y.png\", \"beta/local/briefs/x.png\", \"oq/media/B0003.json\", \"oq/media/B0004.json\", \"oq/media/B0006.json\", \"owner-queue-archive/pruned.jsonl\"]}"
+  },
+  {
+   "name": "archive-plain",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/docs/y.png": {
+     "repeat": "y",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/local/briefs/x.png": {
+     "symlink": "$ROOT/beta/docs/y.png"
+    },
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"version\": 2\n}",
+    "oq/media/B0003.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0004.json": "{\n \"project\": \"beta\",\n \"path\": \"local/briefs/x.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0006.json": "{\n \"project\": 5,\n \"path\": \"docs/a.png\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "archive",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "id": "B0001"
+   },
+   "expect": "{\"result\": {\"id\": \"B0001\", \"project\": \"architect\", \"path\": \"docs/a.png\", \"archived_to\": \"docs/archive/a.png\"}, \"docs\": [{\"id\": \"B0003\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/gone.png\", \"status\": \"open\"}}, {\"id\": \"B0004\", \"version\": 1, \"data\": {\"project\": \"beta\", \"path\": \"local/briefs/x.png\", \"status\": \"open\"}}, {\"id\": \"B0006\", \"version\": 1, \"data\": {\"project\": 5, \"path\": \"docs/a.png\"}}], \"tree\": [\"arch/docs/archive/a.png\", \"beta/docs/y.png\", \"beta/local/briefs/x.png\", \"oq/media/B0003.json\", \"oq/media/B0004.json\", \"oq/media/B0006.json\", \"owner-queue-archive/pruned.jsonl\"]}"
+  },
+  {
+   "name": "archive-unknown-id",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a.png": {
+     "repeat": "old",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a-20251202T182640Z.png": {
+     "repeat": "older",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/docs/y.png": {
+     "repeat": "y",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/local/briefs/x.png": {
+     "symlink": "$ROOT/beta/docs/y.png"
+    },
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"version\": 2\n}",
+    "oq/media/B0003.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0004.json": "{\n \"project\": \"beta\",\n \"path\": \"local/briefs/x.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0006.json": "{\n \"project\": 5,\n \"path\": \"docs/a.png\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "archive",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "id": "B0999"
+   },
+   "expect": "{\"result\": {\"raised\": \"NotFound: media/B0999 not found\"}, \"docs\": [{\"id\": \"B0001\", \"version\": 2, \"data\": {\"project\": \"architect\", \"path\": \"docs/a.png\", \"status\": \"open\"}}, {\"id\": \"B0003\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/gone.png\", \"status\": \"open\"}}, {\"id\": \"B0004\", \"version\": 1, \"data\": {\"project\": \"beta\", \"path\": \"local/briefs/x.png\", \"status\": \"open\"}}, {\"id\": \"B0006\", \"version\": 1, \"data\": {\"project\": 5, \"path\": \"docs/a.png\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/archive/a-20251202T182640Z.png\", \"arch/docs/archive/a.png\", \"beta/docs/y.png\", \"beta/local/briefs/x.png\", \"oq/media/B0001.json\", \"oq/media/B0003.json\", \"oq/media/B0004.json\", \"oq/media/B0006.json\"]}"
+  },
+  {
+   "name": "archive-file-gone",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a.png": {
+     "repeat": "old",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a-20251202T182640Z.png": {
+     "repeat": "older",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/docs/y.png": {
+     "repeat": "y",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/local/briefs/x.png": {
+     "symlink": "$ROOT/beta/docs/y.png"
+    },
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"version\": 2\n}",
+    "oq/media/B0003.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0004.json": "{\n \"project\": \"beta\",\n \"path\": \"local/briefs/x.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0006.json": "{\n \"project\": 5,\n \"path\": \"docs/a.png\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "archive",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "id": "B0003"
+   },
+   "expect": "{\"result\": {\"raised\": \"NotFound: media file for B0003 not found\"}, \"docs\": [{\"id\": \"B0001\", \"version\": 2, \"data\": {\"project\": \"architect\", \"path\": \"docs/a.png\", \"status\": \"open\"}}, {\"id\": \"B0003\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/gone.png\", \"status\": \"open\"}}, {\"id\": \"B0004\", \"version\": 1, \"data\": {\"project\": \"beta\", \"path\": \"local/briefs/x.png\", \"status\": \"open\"}}, {\"id\": \"B0006\", \"version\": 1, \"data\": {\"project\": 5, \"path\": \"docs/a.png\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/archive/a-20251202T182640Z.png\", \"arch/docs/archive/a.png\", \"beta/docs/y.png\", \"beta/local/briefs/x.png\", \"oq/media/B0001.json\", \"oq/media/B0003.json\", \"oq/media/B0004.json\", \"oq/media/B0006.json\"]}"
+  },
+  {
+   "name": "archive-outside-media-roots",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a.png": {
+     "repeat": "old",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a-20251202T182640Z.png": {
+     "repeat": "older",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/docs/y.png": {
+     "repeat": "y",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/local/briefs/x.png": {
+     "symlink": "$ROOT/beta/docs/y.png"
+    },
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"version\": 2\n}",
+    "oq/media/B0003.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0004.json": "{\n \"project\": \"beta\",\n \"path\": \"local/briefs/x.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0006.json": "{\n \"project\": 5,\n \"path\": \"docs/a.png\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "archive",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "id": "B0004"
+   },
+   "expect": "{\"result\": {\"raised\": \"StopIteration: \"}, \"docs\": [{\"id\": \"B0001\", \"version\": 2, \"data\": {\"project\": \"architect\", \"path\": \"docs/a.png\", \"status\": \"open\"}}, {\"id\": \"B0003\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/gone.png\", \"status\": \"open\"}}, {\"id\": \"B0004\", \"version\": 1, \"data\": {\"project\": \"beta\", \"path\": \"local/briefs/x.png\", \"status\": \"open\"}}, {\"id\": \"B0006\", \"version\": 1, \"data\": {\"project\": 5, \"path\": \"docs/a.png\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/archive/a-20251202T182640Z.png\", \"arch/docs/archive/a.png\", \"beta/docs/y.png\", \"beta/local/briefs/x.png\", \"oq/media/B0001.json\", \"oq/media/B0003.json\", \"oq/media/B0004.json\", \"oq/media/B0006.json\"]}"
+  },
+  {
+   "name": "archive-project-not-text",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a.png": {
+     "repeat": "old",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a-20251202T182640Z.png": {
+     "repeat": "older",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/docs/y.png": {
+     "repeat": "y",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/local/briefs/x.png": {
+     "symlink": "$ROOT/beta/docs/y.png"
+    },
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"version\": 2\n}",
+    "oq/media/B0003.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0004.json": "{\n \"project\": \"beta\",\n \"path\": \"local/briefs/x.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0006.json": "{\n \"project\": 5,\n \"path\": \"docs/a.png\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "archive",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "id": "B0006"
+   },
+   "expect": "{\"result\": {\"raised\": \"NotFound: media file for B0006 not found\"}, \"docs\": [{\"id\": \"B0001\", \"version\": 2, \"data\": {\"project\": \"architect\", \"path\": \"docs/a.png\", \"status\": \"open\"}}, {\"id\": \"B0003\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/gone.png\", \"status\": \"open\"}}, {\"id\": \"B0004\", \"version\": 1, \"data\": {\"project\": \"beta\", \"path\": \"local/briefs/x.png\", \"status\": \"open\"}}, {\"id\": \"B0006\", \"version\": 1, \"data\": {\"project\": 5, \"path\": \"docs/a.png\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/archive/a-20251202T182640Z.png\", \"arch/docs/archive/a.png\", \"beta/docs/y.png\", \"beta/local/briefs/x.png\", \"oq/media/B0001.json\", \"oq/media/B0003.json\", \"oq/media/B0004.json\", \"oq/media/B0006.json\"]}"
+  },
+  {
+   "name": "archive-bad-id",
+   "files": {
+    "arch/docs/a.png": {
+     "repeat": "png",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a.png": {
+     "repeat": "old",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "arch/docs/archive/a-20251202T182640Z.png": {
+     "repeat": "older",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/docs/y.png": {
+     "repeat": "y",
+     "count": 1,
+     "mtime": 1764000000
+    },
+    "beta/local/briefs/x.png": {
+     "symlink": "$ROOT/beta/docs/y.png"
+    },
+    "oq/media/B0001.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/a.png\",\n \"status\": \"open\",\n \"version\": 2\n}",
+    "oq/media/B0003.json": "{\n \"project\": \"architect\",\n \"path\": \"docs/gone.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0004.json": "{\n \"project\": \"beta\",\n \"path\": \"local/briefs/x.png\",\n \"status\": \"open\",\n \"version\": 1\n}",
+    "oq/media/B0006.json": "{\n \"project\": 5,\n \"path\": \"docs/a.png\",\n \"version\": 1\n}"
+   },
+   "call": {
+    "kind": "store",
+    "op": "archive",
+    "projects": [
+     [
+      "architect",
+      "$ROOT/arch"
+     ],
+     [
+      "beta",
+      "$ROOT/beta"
+     ]
+    ],
+    "archive": "$ROOT/archive",
+    "id": "../x"
+   },
+   "expect": "{\"result\": {\"raised\": \"StoreError: invalid doc id '../x': use letters, digits, '_', '-', '.', max 80, no leading '.'\"}, \"docs\": [{\"id\": \"B0001\", \"version\": 2, \"data\": {\"project\": \"architect\", \"path\": \"docs/a.png\", \"status\": \"open\"}}, {\"id\": \"B0003\", \"version\": 1, \"data\": {\"project\": \"architect\", \"path\": \"docs/gone.png\", \"status\": \"open\"}}, {\"id\": \"B0004\", \"version\": 1, \"data\": {\"project\": \"beta\", \"path\": \"local/briefs/x.png\", \"status\": \"open\"}}, {\"id\": \"B0006\", \"version\": 1, \"data\": {\"project\": 5, \"path\": \"docs/a.png\"}}], \"tree\": [\"arch/docs/a.png\", \"arch/docs/archive/a-20251202T182640Z.png\", \"arch/docs/archive/a.png\", \"beta/docs/y.png\", \"beta/local/briefs/x.png\", \"oq/media/B0001.json\", \"oq/media/B0003.json\", \"oq/media/B0004.json\", \"oq/media/B0006.json\"]}"
+  }
+ ]
+}

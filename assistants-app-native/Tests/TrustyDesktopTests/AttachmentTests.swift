@@ -1,0 +1,143 @@
+import os
+import CryptoKit
+import Foundation
+import XCTest
+@testable import TrustyDesktop
+
+private final class AttachmentTransport: URLProtocol, @unchecked Sendable {
+    // Per-test turn endpoint receives both upload attempts in send order.
+    static let calls = OSAllocatedUnfairLock(initialState: [URLRequest]())
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let path = request.url!.path
+        var recorded = request
+        if let input = request.httpBodyStream {
+            input.open()
+            defer { input.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = input.read(&buffer, maxLength: buffer.count)
+                if n <= 0 { break }
+                data.append(contentsOf: buffer.prefix(n))
+            }
+            recorded.httpBody = data
+        }
+        let count = Self.calls.withLock { [recorded] calls in
+            calls.append(recorded)
+            return calls.filter { $0.url?.path == path }.count
+        }
+        var code = 200
+        var type = "application/json"
+        let text: String
+        switch path {
+        case let p where p.hasSuffix("/YQ"):
+            text = #"{"id":"att_a","name":"a","size":1}"#
+        case let p where p.hasSuffix("/Yg"):
+            if count == 1 {
+                code = 500
+                text = #"{"error":"upload unavailable"}"#
+            } else {
+                text = #"{"id":"att_b","name":"b","size":1}"#
+            }
+        case let p where p.hasSuffix("/threads"):
+            text = #"{"id":"t","assistant":"izzie","name":"Test","project":"Inbox"}"#
+        case let p where p.hasSuffix("/chat/turn"):
+            text = #"{"turn_id":"turn_t","thread":{"id":"t","assistant":"izzie","name":"Test","project":"Inbox"}}"#
+        case let p where p.hasSuffix("/stream/turn_t"):
+            type = "text/event-stream"
+            text = "event: chunk\ndata: {\"text\":\"Hello\"}\n\nevent: chunk\ndata: {\"text\":\" Marin\"}\n\nevent: done\ndata: {}\n\n"
+        default:
+            code = 404
+            text = "{}"
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": type])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(text.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@MainActor final class AttachmentTests: XCTestCase {
+    func testRetryKeepsDraftAndReusesOnlyItsSuccessfulUploads() async throws {
+        AttachmentTransport.calls.withLock { $0.removeAll() }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AttachmentTransport.self]
+        let session = NativeSession(port: 1, signer: .init(), challenge: "test", process: Process(),
+                                    input: Pipe().fileHandleForWriting, configuration: configuration)
+        defer { session.close() }
+        let store = ChatStore(api: .init(session: session))
+        let key = ThreadKey(assistant: "izzie", thread: "t")
+        let other = ThreadKey(assistant: "izzie", thread: "s")
+        let files = [DraftAttachment(name: "a", data: Data([0x61])), DraftAttachment(name: "b", data: Data([0x62]))]
+        store.messages[key] = []
+        store.drafts[key] = "Look here"
+        store.addAttachments(files, to: key)
+        store.addAttachments([.init(name: "other", data: Data([0x63]))], to: other)
+
+        await store.send(key)
+        XCTAssertNil(store.latestCompletedTurn[key])
+        XCTAssertEqual(store.errors[key], "upload unavailable")
+        XCTAssertEqual(store.attachments[key]?.map(\.id), files.map(\.id))
+        XCTAssertEqual(store.drafts[key], "Look here")
+        await store.send(key)
+        XCTAssertEqual(store.latestCompletedTurn[key], "turn_t")
+        XCTAssertEqual(store.messages[key]?.last?.text, "Hello Marin")
+        XCTAssertNil(store.errors[key])
+        XCTAssertEqual(store.attachments[key]?.count, 0)
+        XCTAssertEqual(store.drafts[key], "")
+        XCTAssertEqual(store.attachments[other]?.map(\.name), ["other"])
+        XCTAssertEqual(store.messages[key]?.first?.attachmentNames, ["a", "b"])
+        let calls = AttachmentTransport.calls.withLock { $0 }
+        XCTAssertEqual(calls.map { $0.url!.lastPathComponent }, ["YQ", "Yg", "Yg", "turn", "turn_t", "t"])
+        XCTAssertTrue(calls.allSatisfy { $0.value(forHTTPHeaderField: "X-TA-Signature") != nil })
+        XCTAssertEqual(calls[0].httpBody, files[0].data)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(calls[3].httpBody)) as? [String: Any])
+        XCTAssertEqual(json["attachments"] as? [String], ["att_a", "att_b"])
+        XCTAssertEqual(json["text"] as? String, "Look here")
+        XCTAssertEqual(json["thread_id"] as? String, "t")
+    }
+
+    func testNewRootCanSendBeforeItsFirstHistoryRefresh() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AttachmentTransport.self]
+        let session = NativeSession(port: 1, signer: .init(), challenge: "new-chat", process: Process(),
+                                    input: Pipe().fileHandleForWriting, configuration: configuration)
+        defer { session.close() }
+        let store = ChatStore(api: .init(session: session))
+        await store.create("izzie")
+        let key = try XCTUnwrap(store.selection)
+        store.drafts[key] = "First message"
+        await store.send(key)
+        XCTAssertEqual(store.messages[key]?.last?.text, "Hello Marin")
+
+        let branch = ChatStore(api: .init(session: session))
+        await branch.create("izzie", branch: ("parent", "turn"))
+        XCTAssertNil(branch.messages[try XCTUnwrap(branch.selection)])
+    }
+
+    func testVoiceTurnAppearsOnceAndPreservesTypedDraft() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AttachmentTransport.self]
+        let session = NativeSession(port: 1, signer: .init(), challenge: "voice-test", process: Process(),
+                                    input: Pipe().fileHandleForWriting, configuration: configuration)
+        defer { session.close() }
+        let store = ChatStore(api: .init(session: session))
+        let key = ThreadKey(assistant: "izzie", thread: "t")
+        store.messages[key] = []
+        store.drafts[key] = "My typed draft"
+        await store.send(key, voiceText: "My complete spoken turn")
+        XCTAssertEqual(store.messages[key]?.filter(\.fromUser).map(\.text), ["My complete spoken turn"])
+        XCTAssertEqual(store.drafts[key], "My typed draft")
+    }
+
+    func testSavedNamesAndOlderThreadHistory() throws {
+        let json = #"[{"turn_id":"1","text":"Read this","reply":"","attachments":[{"id":"a","name":"file.pdf","size":5}]},{"turn_id":"2","text":"Hi","reply":"Hello"}]"#
+        let turns = try JSONDecoder().decode([SavedTurn].self, from: Data(json.utf8))
+        XCTAssertEqual(turns.map { $0.messages[0].attachmentNames }, [["file.pdf"], []])
+    }
+}

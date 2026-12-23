@@ -21,6 +21,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::model::SessionStatus;
+use crate::agent_loop::RunMeter;
 use crate::run_task::ExitCode;
 
 /// Pass/fail classification of a run, wider than a boolean.
@@ -163,6 +164,14 @@ pub struct TaskResult {
     /// One-line user-facing description of what happened.
     #[serde(default)]
     pub summary: Option<String>,
+    /// #12453: why a failed run failed — the provider or loop error text,
+    /// with credentials and AWS account ids masked. Absent on success.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// #13775: how full the context was and how long the run took. Set for a
+    /// run in micro mode only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter: Option<RunMeter>,
 }
 
 impl TaskResult {
@@ -181,6 +190,8 @@ impl TaskResult {
             branch: None,
             pr_ref: None,
             summary: None,
+            error: None,
+            meter: None,
         }
     }
 
@@ -231,6 +242,20 @@ impl TaskResult {
     /// Test: `tests::builders_set_each_field`.
     pub fn with_summary(mut self, summary: Option<String>) -> Self {
         self.summary = summary;
+        self
+    }
+
+    /// Set `error`. `None` leaves it absent.
+    /// Test: `task::result_capture::tests::a_failed_run_reports_the_provider_error`.
+    pub fn with_error(mut self, error: Option<String>) -> Self {
+        self.error = error;
+        self
+    }
+
+    /// Set `meter`. `None` leaves it absent.
+    /// Test: `task::micro_tests::context::the_result_has_context_and_time`.
+    pub fn with_meter(mut self, meter: Option<RunMeter>) -> Self {
+        self.meter = meter;
         self
     }
 }

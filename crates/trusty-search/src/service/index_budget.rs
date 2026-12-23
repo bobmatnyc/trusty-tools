@@ -130,6 +130,30 @@ impl IndexBudget {
         }
     }
 
+    /// The budget for one index root (#13170).
+    ///
+    /// Why: a folder the user opted in with `index add
+    /// --download-cloud-docs=BYTES` holds documents worth up to BYTES; the
+    /// machine-wide byte default would refuse it.
+    /// What: [`IndexBudget::from_env`], with the byte ceiling replaced by the
+    /// root's exact-match download budget when it has one. Other roots keep
+    /// the defaults.
+    /// Test: `download_budget_raises_only_the_byte_ceiling`.
+    pub fn for_root(root: &std::path::Path) -> Self {
+        Self::from_env().with_download_budget(crate::allowlist::download_budget_for_root(root))
+    }
+
+    /// `self` with its byte ceiling set to `budget` when it is `Some`.
+    pub fn with_download_budget(self, budget: Option<u64>) -> Self {
+        match budget {
+            Some(bytes) => Self {
+                max_total_bytes: Some(bytes),
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// Refuse `files` when either ceiling is crossed.
     ///
     /// Why: this runs before any staging corpus is opened or any chunk is
@@ -366,6 +390,31 @@ mod tests {
             }
             other => panic!("expected TotalBytes, got {other:?}"),
         }
+    }
+
+    /// #13170: a root over the 2 GiB default is accepted under its own
+    /// download budget; the file cap and other roots are unchanged.
+    #[test]
+    fn download_budget_raises_only_the_byte_ceiling() {
+        let three_gib = 3 * (1u64 << 30);
+        let default = IndexBudget::default();
+        assert!(default.check_totals(10, three_gib).is_err());
+        let opted = default.with_download_budget(Some(4 * (1u64 << 30)));
+        assert_eq!(opted.check_totals(10, three_gib), Ok(()));
+        assert_eq!(opted.max_files, default.max_files);
+        assert_eq!(default.with_download_budget(None), default);
+        // A root with no allowlist entry keeps the defaults.
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(
+            IndexBudget::for_root(dir.path()).max_total_bytes,
+            IndexBudget::from_env().max_total_bytes
+        );
+        let root = std::fs::canonicalize(dir.path()).expect("canon");
+        crate::allowlist::test_fixtures::approve_with_download(&root, 4 * (1u64 << 30));
+        assert_eq!(
+            IndexBudget::for_root(&root).max_total_bytes,
+            Some(4 * (1u64 << 30))
+        );
     }
 
     /// The cap is inclusive: exactly-at-the-limit indexes, one over refuses.

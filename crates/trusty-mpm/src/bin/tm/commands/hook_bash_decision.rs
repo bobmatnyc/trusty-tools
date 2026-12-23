@@ -27,28 +27,48 @@ use super::pm_guard_bash::build_lease_rewrite::LeaseRewrite;
 /// The marker every compressing rewrite carries (brace, isolated and lease shapes).
 const COMPRESS_MARKER: &str = "tm compress --tool";
 
+/// Opt-in for the automatic Bash compression rewrite. Unset means off.
+pub(crate) const BASH_REWRITE_ENV: &str = "TRUSTY_MPM_BASH_REWRITE";
+
+/// Whether this hook process may rewrite a Bash call to compress its output.
+///
+/// Why: `tm compress` sees text only, never the command's status, so it cannot
+/// show that a result was captured; the rewrite is off by default
+/// (`docs/reference/environment-variables.md`, `TRUSTY_MPM_BASH_REWRITE`).
+/// What: `true` iff [`BASH_REWRITE_ENV`] holds a truthy token
+/// (`pm_guard_deny_by_default::is_truthy`). The build lease stays on either way.
+/// Test: `hook_rewrites_no_bash_command_without_the_opt_in`.
+pub(crate) fn bash_rewrite_enabled() -> bool {
+    super::pm_guard_deny_by_default::is_truthy(std::env::var(BASH_REWRITE_ENV).ok().as_deref())
+}
+
 /// The `PreToolUse` response for `cmd`, or the reason no rewrite applies.
 ///
 /// Why (#10973): one decision serves both the rewrite and the observer's
 /// `skip_reason`, so the two cannot disagree.
 /// What: a heavy build gets the build-lease response, a lease refusal is
 /// `HeavyBuild`; otherwise `hook_rewrite_isolated::cwd_rewrite_decision`
-/// decides the compression rewrite and its permission. `Ok` exactly when
+/// decides the compression rewrite and its permission. With `rewrite_on`
+/// false ([`bash_rewrite_enabled`]) nothing is compressed: a heavy build is
+/// still leased, and every other command is `RewriteOff`. `Ok` exactly when
 /// `misc::pretooluse_bash_rewrite` prints a response.
 /// Test: `hook_emits_the_guards_lease_rewrite_for_a_heavy_build`,
 /// `hook_compresses_a_filter_covered_command_inside_an_isolation_worktree`,
-/// `the_skip_reason_replays_the_rewrite_decision`.
+/// `the_skip_reason_replays_the_rewrite_decision`,
+/// `hook_rewrites_no_bash_command_without_the_opt_in`.
 pub(crate) fn pretooluse_bash_decision(
     cmd: &str,
     tool_input: Option<&Value>,
     cwd: Option<&Path>,
+    rewrite_on: bool,
 ) -> Result<String, SkipReason> {
     let cwd = cwd.unwrap_or(Path::new(""));
-    match super::pm_guard_build_lease::decide_rewrite(cmd, tool_input, cwd) {
+    match super::pm_guard_build_lease::decide_rewrite(cmd, tool_input, cwd, rewrite_on) {
         (LeaseRewrite::Rewrite(new), permission) => Ok(
             super::pm_guard_build_lease::rewrite_response(tool_input, &new, permission),
         ),
         (LeaseRewrite::Refuse(_), _) => Err(SkipReason::HeavyBuild),
+        (LeaseRewrite::None, _) if !rewrite_on => Err(SkipReason::RewriteOff),
         // #10973: inside an isolation worktree the rewrite takes the one-command
         // shape its classifier accepts (#7477 refused the brace group there).
         (LeaseRewrite::None, _) => {
@@ -71,16 +91,21 @@ pub(crate) fn pretooluse_bash_decision(
 /// bare `tm build-lease`. Otherwise [`pretooluse_bash_decision`] is replayed:
 /// a response that compresses is `Compressed`, one that only leases is
 /// `HeavyBuild`, and a refusal is the refusing guard.
+/// `rewrite_on` is the hook's [`bash_rewrite_enabled`].
 /// Test: `a_rewritten_command_reads_as_compressed_or_leased`,
 /// `the_skip_reason_replays_the_rewrite_decision`.
-pub(crate) fn bash_skip_reason(tool_input: Option<&Value>, cwd: Option<&Path>) -> SkipReason {
+pub(crate) fn bash_skip_reason(
+    tool_input: Option<&Value>,
+    cwd: Option<&Path>,
+    rewrite_on: bool,
+) -> SkipReason {
     let Some(command) = tool_input.and_then(|t| t["command"].as_str()) else {
         return SkipReason::Unknown;
     };
     if let Some(reason) = already_rewritten(command) {
         return reason;
     }
-    match pretooluse_bash_decision(command, tool_input, cwd) {
+    match pretooluse_bash_decision(command, tool_input, cwd, rewrite_on) {
         Ok(response) if response.contains(COMPRESS_MARKER) => SkipReason::Compressed,
         Ok(_) => SkipReason::HeavyBuild,
         Err(reason) => reason,
@@ -94,12 +119,16 @@ pub(crate) fn bash_skip_reason(tool_input: Option<&Value>, cwd: Option<&Path>) -
 /// What: read from the command when it already is a rewrite; otherwise from
 /// the command [`pretooluse_bash_decision`] would rewrite it to.
 /// Test: `the_compress_tool_arg_comes_from_the_rewrite`.
-pub(crate) fn compress_tool_arg(tool_input: Option<&Value>, cwd: Option<&Path>) -> Option<String> {
+pub(crate) fn compress_tool_arg(
+    tool_input: Option<&Value>,
+    cwd: Option<&Path>,
+    rewrite_on: bool,
+) -> Option<String> {
     let command = tool_input.and_then(|t| t["command"].as_str())?;
     if command.contains(COMPRESS_MARKER) {
         return tool_arg_in(command);
     }
-    let response = pretooluse_bash_decision(command, tool_input, cwd).ok()?;
+    let response = pretooluse_bash_decision(command, tool_input, cwd, rewrite_on).ok()?;
     let value: Value = serde_json::from_str(&response).ok()?;
     let rewritten = value["hookSpecificOutput"]["updatedInput"]["command"].as_str()?;
     tool_arg_in(rewritten)
@@ -132,7 +161,11 @@ mod tests {
     use serde_json::json;
 
     fn reason(command: &str, cwd: &str) -> SkipReason {
-        bash_skip_reason(Some(&json!({"command": command})), Some(Path::new(cwd)))
+        bash_skip_reason(
+            Some(&json!({"command": command})),
+            Some(Path::new(cwd)),
+            true,
+        )
     }
 
     #[test]
@@ -157,7 +190,11 @@ mod tests {
     #[test]
     fn the_compress_tool_arg_comes_from_the_rewrite() {
         let arg = |command: &str, cwd: &str| {
-            compress_tool_arg(Some(&json!({"command": command})), Some(Path::new(cwd)))
+            compress_tool_arg(
+                Some(&json!({"command": command})),
+                Some(Path::new(cwd)),
+                true,
+            )
         };
         assert_eq!(
             arg(
@@ -199,8 +236,17 @@ mod tests {
         }
         assert_eq!(reason("git diff", ""), SkipReason::NoCwd);
         assert_eq!(
-            bash_skip_reason(Some(&json!({})), None),
+            bash_skip_reason(Some(&json!({})), None, true),
             SkipReason::Unknown
+        );
+        // Default off: no compression rewrite, so the row names that.
+        assert_eq!(
+            bash_skip_reason(
+                Some(&json!({"command": "git diff"})),
+                Some(Path::new(cwd)),
+                false
+            ),
+            SkipReason::RewriteOff
         );
     }
 }

@@ -10,7 +10,7 @@
   },
   "files": {},
   "reads": [],
-  "stdout": "usage: brief-id.py assign [-h] [--project PROJECT] path\n\npositional arguments:\n  path\n\noptions:\n  -h, --help         show this help message and exit\n  --project PROJECT\n",
+  "stdout": "usage: brief-id.py assign [-h] [--project PROJECT] [--request] [--link LINK]\n                          path\n\npositional arguments:\n  path\n\noptions:\n  -h, --help         show this help message and exit\n  --project PROJECT\n  --request          issue an MR request id instead of an MB brief id\n  --link LINK        id of the other side (brief for a request, request for a\n                     brief)\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

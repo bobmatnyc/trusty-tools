@@ -320,7 +320,7 @@ so module-level readers pick them up (`src/core/memory_policy.rs`). Precedence:
 | Tiny | < 8 GB | 50 000 | 500 | 64 | 20 000 | 30 000 |
 | Small | 8–15 GB | 100 000 | 1 000 | 128 | 50 000 | 75 000 |
 | Medium | 16–31 GB | 200 000 | 5 000 | 256 | 100 000 | 150 000 |
-| Large | 32–63 GB | 400 000 | 10 000 | 512 | 200 000 | 300 000 |
+| Large | 32–63 GB | 400 000 | 10 000 | 512 | 400 000 | 300 000 |
 | XLarge | ≥ 64 GB | 800 000 | 20 000 | 512 | 400 000 | 500 000 |
 
 `MEMORY_LIMIT_MB` is `clamp(RAM × 25%, 1 GB, 64 GB)`. `MAX_BATCH_SIZE` is

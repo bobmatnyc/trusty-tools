@@ -44,7 +44,7 @@
     "local/owner-queue/questions/Q0a.json",
     "local/owner-queue/questions/Q0b.json"
   ],
-  "stdout": "Dashboard: [local](http://127.0.0.1:7890/) — 3 decisions, 1 blockers · questions: 1\nReminders (ack): sam-T01#1 check the sample notes · sam-T02#1 two-a · sam-T02#2 two-b · sam-T02#3 two-c · sam-T01#2 a long sample note that runs well past the sixty character f\n",
+  "stdout": "Dashboard: [local](http://127.0.0.1:7890/) — 3 decisions, 1 blockers · questions: 1\nReminders (ack): sam-T01#1 check the sample notes · sam-T02#1 two-a · sam-T02#2 two-b · sam-T02#3 two-c · sam-T01#2 a long sample note that runs well past the sixty character footer cut-off point\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

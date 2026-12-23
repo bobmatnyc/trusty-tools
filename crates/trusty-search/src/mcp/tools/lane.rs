@@ -13,6 +13,7 @@
 use serde_json::Value;
 
 use super::types::{optional_bool, DispatchError};
+use crate::core::vector_off::vector_off_remedy;
 
 /// Why a lane query was refused before any `search.query` was sent.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,10 +68,23 @@ fn invalid(e: DispatchError) -> LaneError {
     }
 }
 
+/// The remedy when `status` says configuration keeps the vector lane off.
+///
+/// `None` when a field is missing or unreadable: the wait advice then stands.
+/// Test: `search_semantic_names_configuration_when_vectors_are_off`.
+fn vector_remedy_in_status(status: Option<&Value>) -> Option<&'static str> {
+    let status = status?;
+    let flag = |key: &str| status.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let semantic = serde_json::from_value(status.pointer("/stages/semantic/status")?.clone());
+    vector_off_remedy(flag("lexical_only"), flag("skip_vector"), semantic.ok()?)
+}
+
 /// Refuse `lane` unless `status` advertises its prerequisite capability.
 ///
 /// Fails closed: a lane with a prerequisite refuses when `status` is `None`
-/// or carries no `search_capabilities` array.
+/// or carries no `search_capabilities` array. The message advises a wait,
+/// except for a semantic lane that configuration keeps off (#13424): that one
+/// carries the daemon's own remedy.
 fn check_ready(lane: SearchLane, index_id: &str, status: Option<&Value>) -> Result<(), LaneError> {
     let Some(required) = lane.required_capability() else {
         return Ok(());
@@ -92,10 +106,25 @@ fn check_ready(lane: SearchLane, index_id: &str, status: Option<&Value>) -> Resu
         .cloned()
         .unwrap_or(Value::Object(Default::default()));
     let suggested = lane.suggested_fallback_tools(&caps);
+    // #13424: the daemon's 503 is never reached here, so say "never" as it does.
+    let off = match lane {
+        SearchLane::Semantic => vector_remedy_in_status(status),
+        _ => None,
+    };
+    let (state, way_out) = match off {
+        Some(remedy) => (
+            "off by configuration",
+            format!(". To change that: {remedy}"),
+        ),
+        None => (
+            "not yet ready",
+            ", or wait for the reindex to complete".to_string(),
+        ),
+    };
     let message = format!(
-        "{tool} requires Stage {stage_num} ({stage_name}), which is not yet \
-         ready on index '{index_id}'. Current stages: {stages_summary}. \
-         Suggested: use {suggested_list}, or wait for the reindex to complete.",
+        "{tool} requires Stage {stage_num} ({stage_name}), which is {state} \
+         on index '{index_id}'. Current stages: {stages_summary}. \
+         Suggested: use {suggested_list}{way_out}.",
         tool = lane.tool_name(),
         stage_num = lane.stage_number(),
         stage_name = lane.stage_label(),

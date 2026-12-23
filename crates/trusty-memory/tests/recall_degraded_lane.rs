@@ -396,7 +396,8 @@ async fn recall_returns_the_live_slot_past_twenty_expired_ones_while_warming() {
 /// escaped the `min_score` floor, the opposite of the ready path.
 /// What: a cold, `Warming` state with the in-process BM25 lane and one drawer
 /// that is both in L1 and a BM25 hit. On both single-palace recall tools the
-/// drawer appears once, at the lexical lane's layer (4), not layer 1.
+/// drawer appears once, at the lexical lane's layer (4), not layer 1, and
+/// (#13536) names its palace in `palace_id`.
 #[tokio::test]
 async fn a_warming_lane_hit_replaces_its_l1_copy() {
     use trusty_memory::bm25_lane::Bm25Lane;
@@ -446,5 +447,70 @@ async fn a_warming_lane_hit_replaces_its_l1_copy() {
             json!(4),
             "{tool}: the lane hit must replace its L1 copy: {result:#}"
         );
+        // #13536: the warming path labels its hits too.
+        assert_eq!(
+            rows[0]["palace_id"],
+            json!(palace),
+            "{tool}: a warming hit names its palace: {result:#}"
+        );
+    }
+}
+
+/// #9389: the warming lane (L1 + BM25) never serves a drawer in the write-only
+/// `prompts` room, unscoped or with an explicit `room: "prompts"`.
+/// What: a cold, `Warming` state with the in-process BM25 lane and one prompts
+/// drawer that is both in L1 and a BM25 hit, on both single-palace recall
+/// tools. The room is registered the way a production write registers it.
+#[tokio::test]
+async fn warming_recall_never_serves_a_prompts_drawer() {
+    use trusty_memory::bm25_lane::Bm25Lane;
+    use trusty_memory::engine::palace::{Drawer, PalaceId, RoomType};
+    use trusty_memory::engine::store::rooms::resolve_or_create_room_sync;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let lane = Bm25Lane::new(tmp.path().join("bm25"));
+    let state = cold_warming_state(&tmp).with_bm25_lane(lane.clone());
+    let palace = "warmtest-prompts";
+    let cwd = tmp.path().to_string_lossy().to_string();
+    dispatch_tool(
+        &state,
+        "palace_create",
+        json!({"name": palace, "force": true, "cwd": cwd}),
+    )
+    .await
+    .expect("palace_create");
+    let handle = state
+        .registry
+        .open_palace(&state.data_root, &PalaceId::new(palace))
+        .expect("open palace");
+    let room = resolve_or_create_room_sync(&handle.kg.store(), &RoomType::Custom("prompts".into()))
+        .expect("register prompts room");
+    let text = "the ingest retry budget is three";
+    let mut d = Drawer::new(room, text);
+    d.importance = 0.9;
+    let id = d.id.to_string();
+    handle.add_drawer(d);
+    handle.refresh_l1();
+    lane.index(palace, &id, text).await.expect("index");
+
+    for tool in ["memory_recall", "memory_recall_deep"] {
+        for room in [None, Some("prompts")] {
+            let mut args = json!({"palace": palace, "query": "ingest retry budget", "top_k": 5});
+            if let Some(r) = room {
+                args["room"] = json!(r);
+            }
+            let result = dispatch_tool(&state, tool, args)
+                .await
+                .expect("recall while warming");
+            let served = result["results"]
+                .as_array()
+                .expect("results")
+                .iter()
+                .any(|r| r["drawer_id"].as_str() == Some(id.as_str()));
+            assert!(
+                !served,
+                "{tool} room={room:?} served a prompts drawer: {result:#}"
+            );
+        }
     }
 }

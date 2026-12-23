@@ -329,7 +329,8 @@ fn rpc_reports_the_dispatcher_surface_size() {
 /// cheapest arm that proves a real call landed — it returns an empty array
 /// rather than an error.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_dispatcher_method_answers_through_the_fallback() {
     let daemon = Daemon::start(test_state()).await;
     let result = daemon.ok("palace_list", json!({})).await;
@@ -347,7 +348,7 @@ async fn rpc_dispatcher_method_answers_through_the_fallback() {
 /// code rather than the router's, because the fallback is consulted first and
 /// its refusal is what crosses the wire.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_reports_method_not_found_for_an_unknown_method() {
     let daemon = Daemon::start(test_state()).await;
     let response = daemon.call("definitely_not_a_method", json!({})).await;
@@ -370,7 +371,7 @@ async fn rpc_reports_method_not_found_for_an_unknown_method() {
 /// `null`, which is why `NoParams` exists; without it every console poll would
 /// answer `invalid_params`.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_status_answers_with_no_params() {
     let daemon = Daemon::start(test_state()).await;
     let bare = send_framed_request_capped::<_, RpcResponse>(
@@ -392,7 +393,7 @@ async fn rpc_status_answers_with_no_params() {
 /// round-trip — the cheap path is what a 1-second poll uses (#1101) — and it
 /// must report the socket rather than the TCP address it used to (#6286).
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_health_answers_over_a_real_socket() {
     let daemon = Daemon::start(test_state()).await;
     let result = daemon.ok(METHOD_HEALTH, json!({})).await;
@@ -414,7 +415,7 @@ async fn rpc_health_answers_over_a_real_socket() {
 /// Why: `memory.config` is what the settings panel pre-fills from, and the one
 /// thing it must never do is echo the OpenRouter key.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_config_reports_whether_a_key_is_set_without_echoing_it() {
     let daemon = Daemon::start(test_state()).await;
     let result = daemon.ok("memory.config", json!({})).await;
@@ -432,7 +433,7 @@ async fn rpc_config_reports_whether_a_key_is_set_without_echoing_it() {
 /// exactly the point it matters. This also covers the params reshape: the
 /// palace id used to be a path segment and is now a field.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_drawer_create_list_and_delete_round_trip() {
     let state = test_state();
     let palace = seed_palace(&state, "alpha");
@@ -475,7 +476,7 @@ async fn rpc_drawer_create_list_and_delete_round_trip() {
 /// `params`, every write from the console would be attributed to the daemon's
 /// own environment — the exact thing DOC-53 §4.3 forbids.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_drawer_create_attributes_the_caller_it_was_given() {
     let state = test_state();
     let palace = seed_palace(&state, "attributed");
@@ -507,7 +508,7 @@ async fn rpc_drawer_create_attributes_the_caller_it_was_given() {
 /// Why: #5231 — deleting a drawer id nobody has must be a refusal a caller can
 /// act on, not a silent success. `-32004` is that refusal on this wire.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_drawer_delete_reports_not_found_for_an_unknown_id() {
     let state = test_state();
     let palace = seed_palace(&state, "missing-drawer");
@@ -523,11 +524,128 @@ async fn rpc_drawer_delete_reports_not_found_for_an_unknown_id() {
     daemon.shutdown().await;
 }
 
+/// Why (#13438 criteria 1, 2): `memory.drawer_get` reads a stored drawer back
+/// over the socket, and after `memory_forget` answers `found: false` — a
+/// success, not an error.
+/// Test: itself. Fails while the route is unbound (`-32601`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rpc_drawer_get_reads_a_drawer_then_misses_it_after_a_forget() {
+    let state = test_state();
+    let palace = seed_palace(&state, "getme");
+    let daemon = Daemon::start(state).await;
+    let content = "a folded drawer read back by its id";
+    let created = daemon
+        .ok(
+            "memory.drawer_create",
+            json!({"palace_id": palace, "content": content}),
+        )
+        .await;
+    let drawer_id = created["id"].as_str().expect("an id").to_string();
+
+    let got = daemon
+        .ok(
+            "memory.drawer_get",
+            json!({"palace_id": palace, "drawer_id": drawer_id}),
+        )
+        .await;
+    assert_eq!(got["found"], true, "{got}");
+    assert_eq!(got["drawer"]["drawer_id"], json!(drawer_id), "{got}");
+    assert_eq!(got["drawer"]["content"], json!(content), "{got}");
+
+    let forgotten = daemon
+        .ok(
+            "memory_forget",
+            json!({"palace": palace, "drawer_id": drawer_id}),
+        )
+        .await;
+    assert_eq!(forgotten["status"], "deleted", "{forgotten}");
+
+    let missed = daemon
+        .ok(
+            "memory.drawer_get",
+            json!({"palace_id": palace, "drawer_id": drawer_id}),
+        )
+        .await;
+    assert_eq!(missed["found"], false, "{missed}");
+    assert!(missed["drawer"].is_null(), "{missed}");
+    daemon.shutdown().await;
+}
+
+/// Why (#13438 criterion 5): only an id absent from an opened palace is a
+/// miss. An unparsable id and an absent palace answer errors, never
+/// `found: false`.
+/// Test: itself. Fails while the route is unbound (`-32601` on both).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rpc_drawer_get_reports_a_bad_id_and_an_absent_palace_as_errors() {
+    let state = test_state();
+    let palace = seed_palace(&state, "getbad");
+    let daemon = Daemon::start(state).await;
+
+    let bad_id = daemon
+        .call(
+            "memory.drawer_get",
+            json!({"palace_id": palace, "drawer_id": "not-a-uuid"}),
+        )
+        .await;
+    assert!(bad_id.result.is_none(), "{:?}", bad_id.result);
+    let error = bad_id.error.expect("an unparsable id must be an error");
+    assert_eq!(
+        error.code,
+        trusty_common::uds::server::CODE_INVALID_PARAMS,
+        "{}",
+        error.message
+    );
+
+    let absent = daemon
+        .call(
+            "memory.drawer_get",
+            json!({"palace_id": "no-such-palace", "drawer_id": uuid::Uuid::new_v4().to_string()}),
+        )
+        .await;
+    assert!(absent.result.is_none(), "{:?}", absent.result);
+    let error = absent.error.expect("an absent palace must be an error");
+    assert_eq!(
+        error.code,
+        crate::transport::CODE_NOT_FOUND,
+        "{}",
+        error.message
+    );
+    daemon.shutdown().await;
+}
+
+/// Why (#13438): the read-by-id is a socket method for first-party clients,
+/// not a tool. It must be in the folded table and absent from what
+/// `tools/list` shows a model.
+/// Test: itself. Fails until `FOLDED_METHODS` lists `memory.drawer_get`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rpc_drawer_get_is_folded_and_not_a_model_tool() {
+    assert!(
+        FOLDED_METHODS.contains(&"memory.drawer_get"),
+        "FOLDED_METHODS must list memory.drawer_get"
+    );
+    let daemon = Daemon::start(test_state()).await;
+    let listed = daemon.ok("tools/list", json!({})).await;
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .expect("a tools array")
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(!names.is_empty(), "{listed}");
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.contains("drawer_get") || *n == "memory_get"),
+        "the read-by-id must not be listed to models: {names:?}"
+    );
+    daemon.shutdown().await;
+}
+
 /// Why: `memory.palace_get` names a palace by id, and #5549 (ADR-0045) turns on
 /// telling a genuine absence apart from an open that failed. An id nobody has
 /// is the absence half.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_palace_get_reports_not_found_for_an_unknown_id() {
     let daemon = Daemon::start(test_state()).await;
     let response = daemon
@@ -541,7 +659,7 @@ async fn rpc_palace_get_reports_not_found_for_an_unknown_id() {
 /// Why (#10989): tm's decommission reaches the unload only over the socket,
 /// so the route itself is pinned: the handle is released, the data stays.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_palace_unload_releases_the_handle_over_the_socket() {
     let state = test_state();
     let root = state.data_root.clone();
@@ -583,7 +701,7 @@ async fn rpc_palace_unload_releases_the_handle_over_the_socket() {
 /// a count, and no path — for the palace lookup (`memory.palace_get`). The
 /// per-prompt read `memory.drawers_list` answers the bare message.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_missing_palace_is_named_with_existing_palaces_and_no_path() {
     let state = test_state();
     let root = state.data_root.clone();
@@ -623,7 +741,7 @@ async fn rpc_missing_palace_is_named_with_existing_palaces_and_no_path() {
 /// What: seeds two palaces, writes a drawer into one through the folded create,
 /// and asserts both appear with the write reflected in the counts.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_palaces_list_reports_counts_per_palace() {
     let state = test_state();
     let written = seed_palace(&state, "roster-one");
@@ -674,7 +792,7 @@ async fn rpc_palaces_list_reports_counts_per_palace() {
 /// it with a regular file, and asserts the palace still appears — with `palace`
 /// absent and `error` set.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_palaces_list_reports_an_unreadable_palace_rather_than_dropping_it() {
     let state = test_state();
     let good = seed_palace(&state, "roster-good");
@@ -739,7 +857,7 @@ async fn rpc_palaces_list_reports_an_unreadable_palace_rather_than_dropping_it()
 /// must report none, because an open that never happens cannot fail. The
 /// registry is empty afterwards, which is the same claim from the other side.
 /// Test: itself. It fails on a `counts: false` that still opens.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_palaces_list_without_counts_does_not_open_a_cold_palace() {
     let state = test_state();
     let cold = seed_palace_off_registry(&state, "roster-cold");
@@ -801,7 +919,7 @@ async fn rpc_palaces_list_without_counts_does_not_open_a_cold_palace() {
 /// What: `{}` and `null` — the two shapes the pre-#6155 `NoParams` accepted —
 /// must both still open the palace and report its real drawer count.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_palaces_list_defaults_to_counting() {
     let state = test_state();
     let id = seed_palace(&state, "roster-default");
@@ -836,7 +954,7 @@ async fn rpc_palaces_list_defaults_to_counting() {
 /// clamp that did not survive the move would be invisible until a palace was
 /// large enough to matter.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_kg_all_clamps_an_absurd_limit() {
     let state = test_state();
     let palace = seed_palace(&state, "kg-clamp");
@@ -859,7 +977,7 @@ async fn rpc_kg_all_clamps_an_absurd_limit() {
 /// outside it used to be a 400. Silently defaulting to `both` would answer a
 /// question the caller did not ask.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_kg_graph_neighbors_refuses_a_bad_direction() {
     let state = test_state();
     let palace = seed_palace(&state, "kg-direction");
@@ -883,7 +1001,7 @@ async fn rpc_kg_graph_neighbors_refuses_a_bad_direction() {
 /// Why: #466 — content the background worker would drop must be refused
 /// synchronously, or the caller is told the memory was stored when it was not.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_remember_async_rejects_short_content() {
     let daemon = Daemon::start(test_state()).await;
     let response = daemon
@@ -904,7 +1022,7 @@ async fn rpc_remember_async_rejects_short_content() {
 /// the drawer afterwards. A method that validated its input and then dropped it
 /// would pass every other assertion in this file.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_remember_async_queues_and_persists() {
     let state = test_state();
     let palace = seed_palace(&state, "queued");
@@ -944,7 +1062,7 @@ async fn rpc_remember_async_queues_and_persists() {
 /// Why: the tail is what an operator reads instead of SSHing to the box, and
 /// the clamp is what stops a request asking for more lines than the ring holds.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_logs_tail_answers_a_bounded_page() {
     let daemon = Daemon::start(test_state()).await;
     let result = daemon.ok("memory.logs_tail", json!({"n": 5})).await;
@@ -961,7 +1079,7 @@ async fn rpc_logs_tail_answers_a_bounded_page() {
 /// because a dropped filter returns a correct-looking page filtered by
 /// something other than what was asked for.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_activity_refuses_an_unparseable_since() {
     let daemon = Daemon::start(test_state()).await;
     let ok = daemon.ok("memory.activity", json!({})).await;
@@ -978,7 +1096,7 @@ async fn rpc_activity_refuses_an_unparseable_since() {
 /// Why: the dream trio was three separate routes and is now three methods; the
 /// aggregate read is the one the console dashboard polls.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_dream_status_answers_an_aggregate() {
     let daemon = Daemon::start(test_state()).await;
     let result = daemon.ok("memory.dream_status", json!({})).await;
@@ -994,7 +1112,7 @@ async fn rpc_dream_status_answers_an_aggregate() {
 /// up — a probe that errored when Ollama was absent would read as a broken
 /// daemon.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_chat_providers_answers_both_upstreams() {
     let daemon = Daemon::start(test_state()).await;
     let result = daemon.ok("memory.chat_providers", json!({})).await;
@@ -1013,7 +1131,7 @@ async fn rpc_chat_providers_answers_both_upstreams() {
 /// sessions double-delivering. A send that did not become a listable message
 /// would break the hook silently.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_messages_send_list_and_mark_read_round_trip() {
     let state = test_state();
     let inbox = seed_palace(&state, "inbox");
@@ -1083,7 +1201,7 @@ async fn rpc_messages_send_list_and_mark_read_round_trip() {
 /// two writes, differing only in a marker word, would be similar enough for the
 /// SECOND to be skipped — which would make this pass for the wrong reason.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_writes_carry_distinct_ws_tags_per_caller_over_rpc() {
     let state = test_state();
     let palace = seed_palace(&state, "cred-multi-caller");
@@ -1165,7 +1283,7 @@ async fn mcp_writes_carry_distinct_ws_tags_per_caller_over_rpc() {
 /// rather than left waiting for a shape it cannot parse. This is the half of
 /// the streaming contract that is testable without an LLM.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_chat_refuses_a_unary_call_naming_the_stream_requirement() {
     let daemon = Daemon::start(test_state()).await;
     let response = daemon
@@ -1194,7 +1312,7 @@ async fn rpc_chat_refuses_a_unary_call_naming_the_stream_requirement() {
 /// zero items, then the error. The mid-stream half is
 /// `rpc_chat_reports_a_midstream_provider_failure_as_the_terminal_error_frame`.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_chat_reports_a_provider_failure_as_the_terminal_error_frame() {
     let daemon = Daemon::start(test_state()).await;
     let mut stream = send_framed_stream_request_capped::<_, Value>(
@@ -1271,7 +1389,7 @@ impl ChatProvider for FailingChatProvider {
 /// delta arrives as an item, the failure as the terminal error frame, and
 /// nothing after it.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_chat_reports_a_midstream_provider_failure_as_the_terminal_error_frame() {
     let provider = Arc::new(FailingChatProvider {
         deltas: vec!["partial ".to_string()],
@@ -1333,7 +1451,7 @@ async fn rpc_chat_reports_a_midstream_provider_failure_as_the_terminal_error_fra
 /// asserts the frame arrives on the already-open stream with the same
 /// `type`-tagged body the SSE `data:` lines carried.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_activity_stream_delivers_an_event_without_polling() {
     let state = test_state();
     let palace = seed_palace(&state, "stream-palace");
@@ -1388,7 +1506,7 @@ async fn rpc_activity_stream_delivers_an_event_without_polling() {
 /// What: emits an event BEFORE opening the stream, then opens it and asserts
 /// nothing arrives — while a later event does.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_activity_stream_does_not_replay_history() {
     let state = test_state();
     let palace = seed_palace(&state, "replay-palace");
@@ -1458,7 +1576,7 @@ async fn rpc_activity_stream_does_not_replay_history() {
 /// exactly the load it was handling, because a saturated accept queue answers
 /// ECONNREFUSED on macOS.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_serves_concurrent_connections() {
     const CLIENTS: usize = 24;
     let daemon = Daemon::start(test_state()).await;
@@ -1497,7 +1615,7 @@ async fn rpc_serves_concurrent_connections() {
 /// happily and the server refuses is the failure mode the two matching figures
 /// exist to prevent.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_accepts_a_request_larger_than_the_shared_default() {
     let daemon = Daemon::start(test_state()).await;
     // 12 MiB of padding: past `trusty_common::uds::MAX_FRAME_BYTES` (8 MiB),
@@ -1521,7 +1639,7 @@ async fn rpc_accepts_a_request_larger_than_the_shared_default() {
 /// down with it — a peer that floods the socket would otherwise be a way to
 /// stop the daemon answering anyone.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_refuses_a_request_past_its_own_budget() {
     let daemon = Daemon::start(test_state()).await;
 
@@ -1560,7 +1678,7 @@ async fn rpc_refuses_a_request_past_its_own_budget() {
 /// file itself would pass whether or not the unlink existed — which is why this
 /// drives the real shutdown path.
 /// Test: itself.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rpc_unlinks_its_socket_on_shutdown() {
     let daemon = Daemon::start(test_state()).await;
     let socket = daemon.socket().to_path_buf();

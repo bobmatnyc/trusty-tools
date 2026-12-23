@@ -1,0 +1,1 @@
+{"sessions": {"tm-alpha": {"ctx_k": 120.5, "out_tokens_1h": 15000, "agents_active": 1, "live_state": "working"}, "tm-gamma": {"ctx_k": 40, "out_tokens_1h": 30000, "idle_min": 99}}}

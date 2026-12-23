@@ -62,7 +62,8 @@ fn lock_path_for(path: &Path) -> PathBuf {
 /// `atomic_write_tightens_an_existing_world_readable_file`,
 /// `atomic_append_line_creates_an_owner_only_file`,
 /// `atomic_write_fails_when_a_stale_tmp_cannot_be_removed`.
-fn private_mode(opts: &mut OpenOptions) -> &mut OpenOptions {
+// #12453: also used by `crate::handoff::ledger` for its locked jsonl files.
+pub(crate) fn private_mode(opts: &mut OpenOptions) -> &mut OpenOptions {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

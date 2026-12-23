@@ -67,10 +67,12 @@ const DISK_SIZE_INTERVAL: Duration = Duration::from_secs(60);
 /// staleness to [`DISK_SIZE_INTERVAL`] — fine for an at-a-glance footprint.
 /// What: spawns a detached tokio task holding a `Weak<SearchAppState>` so the
 /// ticker stops automatically when the daemon drops its last `Arc`. Each tick
-/// runs the (blocking) directory walk on `spawn_blocking` so it never stalls
-/// the async runtime, then stores the byte total atomically.
-/// Test: covered indirectly — `health_includes_resource_fields` asserts the
-/// `disk_bytes` field is present and non-negative.
+/// reads `indexes.toml` and sums the registered index stores on
+/// `spawn_blocking` (#12652: never the data-dir root), then stores the total.
+/// A tick that cannot read the registry keeps the previous figure.
+/// Test: `disk_size_ticker_skips_unregistered_data_dir_content`,
+/// `disk_size_ticker_counts_a_colocated_registered_store`,
+/// `health_includes_resource_fields`.
 pub(super) fn spawn_disk_size_ticker(state: Arc<SearchAppState>) {
     let weak = Arc::downgrade(&state);
     tokio::spawn(async move {
@@ -86,19 +88,25 @@ pub(super) fn spawn_disk_size_ticker(state: Arc<SearchAppState>) {
             };
             // The directory walk is blocking filesystem I/O — run it on the
             // blocking pool so it never parks an async worker thread.
-            let bytes =
-                tokio::task::spawn_blocking(|| match crate::service::persistence::data_dir() {
-                    Ok(dir) => trusty_common::sys_metrics::dir_size_bytes(&dir),
-                    Err(e) => {
-                        tracing::debug!("disk_size_ticker: could not resolve data dir: {e}");
-                        0
-                    }
-                })
-                .await
-                .unwrap_or(0);
-            state
-                .disk_bytes
-                .store(bytes, std::sync::atomic::Ordering::Relaxed);
+            // #12652: walk the registered index stores, not the data-dir root,
+            // which also holds unregistered bulk (leaked stores, the py venv).
+            let pass = tokio::task::spawn_blocking(|| {
+                crate::service::persistence::load_index_registry()
+                    .map(|entries| super::status::registered_indexes_disk_bytes(&entries))
+            })
+            .await;
+            match pass {
+                Ok(Ok(bytes)) => state
+                    .disk_bytes
+                    .store(bytes, std::sync::atomic::Ordering::Relaxed),
+                Ok(Err(e)) => tracing::warn!(
+                    "disk_size_ticker: could not read the index registry: {e:#}; \
+                     keeping the previous disk_bytes"
+                ),
+                Err(e) => tracing::warn!(
+                    "disk_size_ticker: size pass failed: {e}; keeping the previous disk_bytes"
+                ),
+            }
         }
     });
 }

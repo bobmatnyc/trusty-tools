@@ -1,0 +1,2 @@
+Added
+- `ta plan add|list|pause|resume|delete` schedules an instruction for an assistant: `--once`, `--every <N>m|h`, `--hourly`, `--daily`, `--weekly` or `--monthly` (day clamped to the month's end) in an IANA zone from `--tz` or the user profile; plans live in `<home>/stores/plans.jsonl`, every verb prints one JSON object with `--json`, and a refused request exits 2. Firing comes with #12836 (#12835).

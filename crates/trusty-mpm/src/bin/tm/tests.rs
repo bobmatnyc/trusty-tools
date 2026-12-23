@@ -1882,7 +1882,8 @@ fn cli_exact_match_wins_over_prefix_ambiguity() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 

@@ -1,3 +1,28 @@
+## Get started
+
+Setup takes two steps. You do not configure anything by hand.
+
+1. **Run the installer.** It installs the binaries and content and sets up the
+   harness. It does not start a session.
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+   ```
+
+2. **Start the Architect.** The installer prints this as its next step:
+
+   ```
+   Next step:
+     tm architect
+   The Architect configures the rest.
+   ```
+
+The Architect configures the rest. The installer does every setup step that
+has one right answer; the Architect handles the configuration that needs a
+decision.
+
+**Manual route.** The installer runs `tm install`, then `tm fleet init --no-launch`. To set the Architect up yourself, run `tm fleet init`, which also starts its session.
+
 ## One binary, one daemon, many sessions
 
 Running one coding session is easy. Running five across three repositories,
@@ -69,7 +94,9 @@ argument, and no verb prints a value. `list`, `remove`, `import`, `copy` and
 slot. `--verify <cmd>` stores the command that re-reads the slot's fact.
 
 `tm fleet init` resumes the Architect's earlier Claude conversation when it
-relaunches the Architect. `tm pr open` tags a phase pull request with the
+relaunches the Architect. `tm fleet init --no-launch` sets the Architect up
+without starting its session, which is the form the installer runs.
+`tm architect` starts it. `tm pr open` tags a phase pull request with the
 `[EPIC_N PHASE_M]` title of its phase issue.
 
 ## Coming from claude-mpm

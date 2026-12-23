@@ -7,14 +7,18 @@
 //! wake alert, push-due); [`escalate`] its escalation and hook block;
 //! [`hook`] is `notify-supervisor.sh`; [`install`] is
 //! `install-notify-hook.sh`; [`cli`] is the command line, which also carries
-//! `pm-notify.sh` (`pm_intake.py notify`) and `pm_intake.py`'s cursor verbs.
+//! `pm-notify.sh` (`pm_intake.py notify`) and `pm_intake.py`'s cursor verbs;
+//! [`receipt`] is the notify read-back and the `receipt` verb (#12320);
+//! [`digest`] is `pm-digest.py` (#12301).
 //! Test: `tests/inbox_parity.rs`.
 
 pub mod cli;
 pub mod cursor;
+pub mod digest; // #12301 wire-2: pm-digest.py
 pub mod escalate;
 pub mod hook;
 pub mod install;
+pub mod receipt;
 
 use serde_json::Value;
 

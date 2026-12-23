@@ -82,6 +82,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use super::ensure::report::StageOutcome;
 use super::probe::{health_str, probe_member_health};
 use super::probe_http::ProbeOutcome;
 use super::stable_set::{ManageStrategy, StableMember};
@@ -162,6 +163,11 @@ pub struct VerifyRow {
     /// diagnosis, independent of `service_bootstrap`'s install-time
     /// postcondition).
     pub verify_bootstrapped: bool,
+    /// #12875: why this row's verdict does not count on this host — a
+    /// launchd-only start path off macOS, or a probe skipped while a member it
+    /// needs to start is down. `None` for every row whose verdict counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_applicable: Option<String>,
 }
 
 /// The aggregate verify-tail report (#2560).
@@ -176,8 +182,12 @@ pub struct VerifyRow {
 pub struct VerifyTailReport {
     /// Fixed command tag for JSON consumers.
     pub command: &'static str,
-    /// Whether the `.mcp.json` patch + project-setup stages all succeeded.
+    /// Whether the `.mcp.json` patch + project-setup stages all succeeded or
+    /// were skipped; `ensure_skipped` names the skipped ones.
     pub ensure_ok: bool,
+    /// #13727: the ensure stages that did not run, each with its reason.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ensure_skipped: Vec<StageOutcome>,
     /// Per-daemon-member verify rows.
     pub members: Vec<VerifyRow>,
     /// Overall verdict: `ensure_ok` AND every GATING member
@@ -187,7 +197,57 @@ pub struct VerifyTailReport {
     /// member never fails the run then (graceful-degrade, demo-critical fix) —
     /// and EVERY row when there are none (#5806, see [`VerifyTailReport::build`]).
     pub verified: bool,
+    /// #12485: `Some` when `--no-service` opted out, so no daemon was probed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub services_skipped: Option<ServicesSkipped>,
 }
+
+/// What the install tail's ensure pass reports back (#13727).
+///
+/// What: `ok` is the ensure report's `all_ok`; `skipped` the stages that did
+/// not run. A bare `bool` converts to a pass with no skipped stage.
+/// Test: `install::no_project_tests::no_project_folder_installs_with_exit_0_and_names_the_skip_13727`.
+#[derive(Debug)]
+pub(super) struct EnsureTail {
+    ok: bool,
+    skipped: Vec<StageOutcome>,
+}
+
+impl From<bool> for EnsureTail {
+    fn from(ok: bool) -> Self {
+        Self {
+            ok,
+            skipped: Vec::new(),
+        }
+    }
+}
+
+/// The daemon checks `--no-service` skipped, and how to run them (#12485).
+///
+/// Why: the opt-out is a choice, not a failure; the report says what it did
+/// not check instead of reading the never-started daemons as `down`.
+/// What: the selected daemon members and the command that starts them.
+/// Test: `tests::no_service_verify_probes_no_daemon_12485`.
+#[derive(Clone, Debug, Serialize)]
+pub struct ServicesSkipped {
+    /// Why the checks were skipped.
+    pub reason: &'static str,
+    /// Crate names of the selected daemon members that were not checked.
+    pub daemons: Vec<String>,
+    /// The command that starts and checks them.
+    pub run: &'static str,
+    /// The follow-up that patches `.mcp.json` and registers the project.
+    pub then: &'static str,
+}
+
+/// The command [`ServicesSkipped::run`] names (#12485).
+pub const START_THEN_CHECK: &str = "tctl start && tctl status";
+
+/// The follow-up step `--no-service` also skipped (#12485).
+///
+/// `tctl ensure` patches `.mcp.json` and registers the index and palace
+/// (`commands/ensure/mod.rs`); `tctl start` and `tctl status` do neither.
+pub const THEN_ENSURE: &str = "then `tctl ensure` to patch .mcp.json and register the project";
 
 impl VerifyTailReport {
     /// Build a report and derive the overall `verified` verdict.
@@ -223,25 +283,65 @@ impl VerifyTailReport {
     /// genuinely no health to gate on. A non-daemon's install verdict is
     /// `InstallReport::all_ok`'s job, and that one does treat empty as failure.
     ///
+    /// #12875: a row carrying `not_applicable` passes; only `verify_one_with`
+    /// sets it, and only for the cases `super::not_applicable` names.
+    ///
     /// Test: `tests::verified_requires_ensure_and_health`,
+    /// `tests::verify_one_off_macos_excuses_a_refused_launchd_daemon_12875`,
     /// `tests::verified_tolerates_stale_and_unknown`,
     /// `tests::verified_ignores_optional_down_member`,
     /// `tests::required_mpm_reporting_down_fails_verification`,
     /// `tests::all_optional_daemon_selection_does_not_fail_open`,
     /// `tests::no_daemon_rows_still_defers_to_ensure_ok`.
-    fn build(ensure_ok: bool, members: Vec<VerifyRow>) -> Self {
+    fn build(ensure: impl Into<EnsureTail>, members: Vec<VerifyRow>) -> Self {
+        let ensure = ensure.into();
         // #10042: a producer's soft bus never gates verification.
         let health_ok = crate::commands::stable_set::required_gate(
             &members,
             |m| m.required,
             |m| m.soft,
-            |m| m.health != health_str::DOWN && m.health != health_str::NOT_INSTALLED,
+            // #12875: a row this host cannot check does not count.
+            |m| {
+                m.not_applicable.is_some()
+                    || (m.health != health_str::DOWN && m.health != health_str::NOT_INSTALLED)
+            },
         );
         Self {
             command: "install.verify",
-            ensure_ok,
-            verified: ensure_ok && health_ok,
+            ensure_ok: ensure.ok,
+            verified: ensure.ok && health_ok,
+            ensure_skipped: ensure.skipped,
             members,
+            services_skipped: None,
+        }
+    }
+
+    /// The `--no-service` report: no daemon row, verified (#12485).
+    ///
+    /// Why: binaries and versions are checked by the install's own health
+    /// gate and the deployment audit, which still fail the run; the daemons
+    /// were never started, so there is no health to gate on.
+    /// What: `ensure_ok` and `verified` true, no rows, and a
+    /// [`ServicesSkipped`] naming every daemon member of `selected`.
+    /// Test: `tests::no_service_verify_probes_no_daemon_12485`,
+    /// `install_tests::no_service_verify_keeps_a_failed_install_non_zero_12485`.
+    pub(crate) fn services_skipped(selected: &[StableMember]) -> Self {
+        Self {
+            command: "install.verify",
+            ensure_ok: true,
+            ensure_skipped: Vec::new(),
+            members: Vec::new(),
+            verified: true,
+            services_skipped: Some(ServicesSkipped {
+                reason: "--no-service / TCTL_NO_SERVICE_BOOTSTRAP",
+                daemons: selected
+                    .iter()
+                    .filter(|m| m.daemon)
+                    .map(|m| m.crate_name.clone())
+                    .collect(),
+                run: START_THEN_CHECK,
+                then: THEN_ENSURE,
+            }),
         }
     }
 }
@@ -651,20 +751,49 @@ fn apply_not_loaded_fallback_real(
 /// have caught this bug. [`verify_one`] is the real-wiring shell; this mirrors
 /// the `apply_not_loaded_fallback` / `apply_not_loaded_fallback_real` split
 /// immediately above.
+/// #12875: `launchd` says whether this host runs launchd. Before any of the
+/// above, a member whose probe would start it is skipped while a member it needs
+/// to start is down, and off macOS a refused member started only by launchd is
+/// returned at once with no kickstart or poll, its health `skipped` (#14016);
+/// both rows carry `not_applicable`, see `super::not_applicable`.
 /// Test: `tests::verify_one_does_not_kickstart_a_healthy_launchd_daemon`,
-/// `tests::verify_one_kickstarts_a_genuinely_down_launchd_daemon`; the remaining
-/// decision halves are `needs_kickstart`, `poll_until_not_down`,
+/// `tests::verify_one_kickstarts_a_genuinely_down_launchd_daemon`,
+/// `tests::verify_one_off_macos_excuses_a_refused_launchd_daemon_12875`,
+/// `tests::verify_one_off_macos_still_fails_a_daemon_that_answers_badly_12875`;
+/// the remaining decision halves are `needs_kickstart`, `poll_until_not_down`,
 /// `bounded_attempts`, `classify_down_state_from_entry`,
 /// `apply_not_loaded_fallback`.
 fn verify_one_with(
     m: &StableMember,
     remaining_budget: Duration,
     kickstarter: &dyn Kickstarter,
+    launchd: bool,
 ) -> VerifyRow {
+    use super::not_applicable::{dependency_down, launchd_only, probe_dependency};
     let start = Instant::now();
+    let row = |health: &str, why: String| VerifyRow {
+        member: m.crate_name.clone(),
+        health: health.to_owned(),
+        kickstarted: false,
+        required: m.required,
+        soft: m.soft,
+        budget_exhausted: false,
+        down_state: None,
+        verify_bootstrapped: false,
+        not_applicable: Some(why),
+    };
+    // #12875: probing trusty-analyze starts it; with trusty-search down it fails.
+    if let Some(why) = dependency_down(&m.binary, &probe_dependency) {
+        return row(health_str::UNKNOWN, why);
+    }
     // #4246: keep the TYPED outcome — `health` is for display, `outcome` is what
     // may authorise a restart. Collapsing them is the bug.
     let outcome = probe_member_health(&m.binary, m.manage);
+    // #12875: off macOS nothing started this member, so its refusal is expected.
+    if let Some(why) = launchd_only(m.manage, &outcome, launchd) {
+        // #14016: a check that cannot run here is skipped, never `down`.
+        return row(health_str::SKIPPED, why.to_owned());
+    }
     let mut health = outcome.health_string().to_owned();
     let mut kickstarted = false;
     let mut budget_exhausted = false;
@@ -718,6 +847,7 @@ fn verify_one_with(
         budget_exhausted,
         down_state,
         verify_bootstrapped,
+        not_applicable: None,
     }
 }
 
@@ -731,7 +861,9 @@ fn verify_one_with(
 /// Test: side-effecting (real `launchctl` + sleep); the decision it wraps is
 /// `verify_one_with`'s own test suite.
 fn verify_one(m: &StableMember, remaining_budget: Duration) -> VerifyRow {
-    verify_one_with(m, remaining_budget, &RealKickstarter)
+    // #12875: the host's own launchd answer, never a guess.
+    let launchd = super::not_applicable::host_has_launchd();
+    verify_one_with(m, remaining_budget, &RealKickstarter, launchd)
 }
 
 /// Run the install tail's project stages unless `euid` is root (#10320).
@@ -741,24 +873,49 @@ fn verify_one(m: &StableMember, remaining_budget: Duration) -> VerifyRow {
 /// Install must still work as root, so the stages are skipped, not refused.
 /// What: when [`super::ensure::root_guard::check`] refuses `euid`, prints
 /// [`super::ensure::root_guard::INSTALL_ROOT_SKIP`] to stderr and returns
-/// `true`, so the skip leaves the install exit code unchanged. Otherwise
+/// a pass, so the skip leaves the install exit code unchanged. Otherwise
 /// patches `<root>/.mcp.json`, runs the index/palace stages, and returns the
-/// ensure report's `all_ok`.
-/// Test: `root_install_tail_writes_no_mcp_json`.
-fn project_stages(euid: Option<u32>, root: &std::path::Path) -> bool {
+/// ensure report's `all_ok` with the stages that were skipped (#13727); `home`
+/// is never a project folder for them. Outside a project folder the
+/// `.mcp.json` patch is skipped too (#13454).
+/// Test: `root_install_tail_writes_no_mcp_json`,
+/// `no_project_folder_installs_with_exit_0_and_names_the_skip_13727`,
+/// `a_read_only_non_project_cwd_installs_with_exit_0_13454`,
+/// `a_failed_mcp_patch_inside_a_project_still_exits_2_13454`.
+pub(super) fn project_stages(
+    euid: Option<u32>,
+    root: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> EnsureTail {
     use super::ensure::{mcp_patch, project_setup, report::EnsureReport, root_guard};
     use super::runtime::block_on;
 
     if root_guard::check(euid).is_err() {
         eprintln!("{}", root_guard::INSTALL_ROOT_SKIP);
-        return true;
+        return true.into();
     }
-    let mcp_members = mcp_patch::patch_all_in(root);
-    let stages = block_on(project_setup::run_stages(root));
+    let folder = super::ensure::project_folder::find(root, home);
+    // #13454: `.mcp.json` is per project. Outside one, `/` in a clean container
+    // is not writable, and the failed patch alone made the install exit 2.
+    let no_project = matches!(folder, Ok(None));
+    let mcp_members = if no_project {
+        Vec::new()
+    } else {
+        mcp_patch::patch_all_in(root)
+    };
+    let mut stages = block_on(project_setup::run_stages_for(root, folder));
+    if no_project {
+        stages.insert(0, project_setup::skip_no_project(project_setup::STAGE_MCP));
+    }
     // `wait`/`ready` are not evaluated here — `install`'s verify tail uses its
     // own targeted daemon health + kickstart retry instead of `ensure --wait`'s
     // generic readiness poll.
-    EnsureReport::build(mcp_members, stages, false, false).all_ok
+    let mut report = EnsureReport::build(mcp_members, stages, false, false);
+    report.stages.retain(|s| s.skipped.is_some());
+    EnsureTail {
+        ok: report.all_ok,
+        skipped: report.stages,
+    }
 }
 
 /// Run the post-install verify tail over the selected members (#2560).
@@ -769,12 +926,56 @@ fn project_stages(euid: Option<u32>, root: &std::path::Path) -> bool {
 /// `ensure`'s own logic, not its CLI render, so no duplicate JSON/stdout is
 /// emitted), then verifies every DAEMON member in `selected` (with the #2498
 /// kickstart retry), and builds the report.
+/// #12485: `service_enabled == false` (`--no-service`) runs neither the
+/// project stages nor any daemon probe; see [`run_verify_tail_with`].
 /// Test: side-effecting (filesystem + network + subprocess); the pure pieces
-/// it composes (`needs_kickstart`, `VerifyTailReport::build`) are unit tested.
-pub fn run_verify_tail(selected: &[StableMember]) -> VerifyTailReport {
-    let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    // #10320: as root, skip the project stages; install itself still runs.
-    let ensure_ok = project_stages(super::ensure::root_guard::effective_uid(), &root);
+/// it composes (`needs_kickstart`, `VerifyTailReport::build`) are unit tested,
+/// and the opt-out branch by `tests::no_service_verify_probes_no_daemon_12485`.
+pub fn run_verify_tail(selected: &[StableMember], service_enabled: bool) -> VerifyTailReport {
+    run_verify_tail_with(
+        selected,
+        service_enabled,
+        || {
+            let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            // #10320: as root, skip the project stages; install itself still runs.
+            let home = dirs::home_dir();
+            project_stages(
+                super::ensure::root_guard::effective_uid(),
+                &root,
+                home.as_deref(),
+            )
+        },
+        verify_one,
+    )
+}
+
+/// [`run_verify_tail`] with its daemon-touching steps behind closures (#12485).
+///
+/// Why: `--no-service` must not dial, wait on, or start a daemon. A probe of
+/// trusty-analyze starts it (#6350) and a down launchd member costs a ~60s
+/// poll, so the opt-out has to stop before either runs; the closures let a
+/// test count that nothing ran.
+/// What: when `!service_enabled`, returns [`VerifyTailReport::services_skipped`]
+/// without calling `stages` or `verify`. Otherwise runs `stages` (the ensure
+/// verdict), then `verify` per daemon member under the aggregate budget.
+/// Test: `tests::no_service_verify_probes_no_daemon_12485`,
+/// `tests::service_verify_still_probes_every_daemon_12485`.
+pub(super) fn run_verify_tail_with<S, E, V>(
+    selected: &[StableMember],
+    service_enabled: bool,
+    stages: S,
+    mut verify: V,
+) -> VerifyTailReport
+where
+    S: FnOnce() -> E,
+    E: Into<EnsureTail>,
+    V: FnMut(&StableMember, Duration) -> VerifyRow,
+{
+    // #12485: the opt-out skips every step that can reach a daemon.
+    if !service_enabled {
+        return VerifyTailReport::services_skipped(selected);
+    }
+    let ensure = stages();
 
     // #3836 MEDIUM fix: `verify_one` folds sequentially over every daemon
     // member, and each one's poll wait can run up to ~55s — an AGGREGATE
@@ -788,11 +989,11 @@ pub fn run_verify_tail(selected: &[StableMember]) -> VerifyTailReport {
         .filter(|m| m.daemon)
         .map(|m| {
             let remaining = AGGREGATE_POLL_BUDGET.saturating_sub(budget_clock.elapsed());
-            verify_one(m, remaining)
+            verify(m, remaining)
         })
         .collect();
 
-    VerifyTailReport::build(ensure_ok, members)
+    VerifyTailReport::build(ensure, members)
 }
 
 /// Whether stdout is a terminal (controls ANSI colour in [`print_human`]).
@@ -846,6 +1047,10 @@ fn colour(label: &str, ansi: &str) -> String {
 /// `tests::optional_annotation_reports_down_state`,
 /// `tests::optional_annotation_reports_verify_bootstrapped`.
 fn optional_annotation(m: &VerifyRow) -> String {
+    // #12875: the reason a row does not count is the whole annotation.
+    if let Some(why) = &m.not_applicable {
+        return format!(" ({why})");
+    }
     if let Some(reason) = &m.down_state {
         let phrase = reason.phrase();
         let phrase = if m.verify_bootstrapped {
@@ -883,6 +1088,43 @@ fn any_budget_exhausted(members: &[VerifyRow]) -> bool {
     members.iter().any(|m| m.budget_exhausted)
 }
 
+/// The ensure part of the summary: one verdict row, one row per skipped stage.
+///
+/// Test: `install::no_project_tests::no_project_folder_installs_with_exit_0_and_names_the_skip_13727`.
+pub(super) fn ensure_lines(report: &VerifyTailReport) -> Vec<String> {
+    let mark = if report.ensure_ok { "ok" } else { "FAILED" };
+    let mut lines = vec![format!("{:<20} {mark}", "ensure")];
+    lines.extend(report.ensure_skipped.iter().map(|s| s.human_line(20)));
+    lines
+}
+
+/// The final verdict text and its ANSI colour.
+///
+/// Why (#13727): a run that skipped a stage passed, but did not verify that
+/// stage, so its last line must not read VERIFIED.
+/// What: NOT VERIFIED for any failure, then the names of the skipped stages,
+/// then VERIFIED.
+/// Test: `install::no_project_tests::no_project_folder_installs_with_exit_0_and_names_the_skip_13727`,
+/// `install::no_project_tests::a_health_failure_outside_a_project_still_exits_2_13727`.
+pub(super) fn verdict(report: &VerifyTailReport) -> (String, &'static str) {
+    if !report.verified {
+        return ("NOT VERIFIED".to_owned(), "31");
+    }
+    let Some(first) = report.ensure_skipped.first() else {
+        return ("VERIFIED".to_owned(), "32");
+    };
+    let stages: Vec<&str> = report
+        .ensure_skipped
+        .iter()
+        .map(|s| s.stage.as_str())
+        .collect();
+    let why = first.skipped.unwrap_or_default();
+    (
+        format!("PASSED, except skipped ({why}): {}", stages.join(", ")),
+        "33",
+    )
+}
+
 /// Print the final human-readable verify-tail summary — green/red pass/fail.
 ///
 /// Why: the last thing the `curl | sh` one-liner (via `install.sh` ->
@@ -892,16 +1134,29 @@ fn any_budget_exhausted(members: &[VerifyRow]) -> bool {
 /// tolerated bad health via [`optional_annotation`]); when
 /// [`any_budget_exhausted`] (#3836), one summary note (not repeated per row)
 /// pointing the operator at re-running `tctl install`; and a final
-/// colour-coded `VERIFIED`/`NOT VERIFIED` line.
+/// colour-coded [`verdict`] line.
 /// Test: side-effect-only (stdout); the annotation text is unit-tested via
 /// `optional_annotation`/`any_budget_exhausted` and the data they read via
 /// `VerifyTailReport::build`.
 pub fn print_human(report: &VerifyTailReport) {
     println!("tctl install — verify");
-    println!(
-        "  ensure               {}",
-        if report.ensure_ok { "ok" } else { "FAILED" }
-    );
+    // #12485: state the skipped checks and the command, not a down verdict.
+    if let Some(skipped) = &report.services_skipped {
+        println!("  daemons not started or checked ({})", skipped.reason);
+        if !skipped.daemons.is_empty() {
+            println!("  skipped: {}", skipped.daemons.join(", "));
+        }
+        println!("  to start and check them: {}", skipped.run);
+        println!("  {}", skipped.then);
+        println!(
+            "verify: {} (binaries and versions)",
+            colour("VERIFIED", "32")
+        );
+        return;
+    }
+    for line in ensure_lines(report) {
+        println!("  {line}");
+    }
     for m in &report.members {
         println!("  {:<20} {}{}", m.member, m.health, optional_annotation(m));
     }
@@ -911,12 +1166,8 @@ pub fn print_human(report: &VerifyTailReport) {
              re-run `tctl install` to check them again"
         );
     }
-    let verdict = if report.verified {
-        colour("VERIFIED", "32")
-    } else {
-        colour("NOT VERIFIED", "31")
-    };
-    println!("verify: {verdict}");
+    let (text, ansi) = verdict(report);
+    println!("verify: {}", colour(&text, ansi));
 }
 
 #[cfg(test)]

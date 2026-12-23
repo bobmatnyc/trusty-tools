@@ -22,7 +22,7 @@ use super::member::{ensure_member, EnsureOutcome, MemberHealth, Runner};
 use super::policy::{OrchestratorDecision, ResolvedBootPolicy, TriFlag, UpFlags};
 use super::report::{StageReport, StageStatus, UpReport};
 use super::stages::{run_sequence, ConsoleLocator, OrchestratorDeps};
-use super::system_runner::classify_status;
+use super::system_runner::{classify_status, starts_through_launchd};
 
 // ── §2 manifest ───────────────────────────────────────────────────────────────
 
@@ -926,4 +926,17 @@ fn tools_dir_from_fails_closed_on_broken_install_file() {
     let err = super::config::tools_dir_from(resolve_in(home.path(), &[]))
         .expect_err("a broken install.toml must not resolve");
     assert!(format!("{err:#}").contains("install.toml"), "{err:#}");
+}
+
+/// REGRESSION (#12849): on macOS `tctl up` starts the console through launchd
+/// (enable, then bootstrap), never `trusty-console start`, which exists on
+/// Linux only. Every other member, and every member off macOS, keeps its own
+/// `start` verb.
+/// Test: This is the test.
+#[test]
+fn console_starts_through_launchd_on_macos_only_12849() {
+    assert!(starts_through_launchd("trusty-console", true));
+    assert!(!starts_through_launchd("trusty-console", false));
+    assert!(!starts_through_launchd("trusty-search", true));
+    assert!(!starts_through_launchd("trusty-memory", true));
 }

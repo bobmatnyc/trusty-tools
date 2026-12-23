@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use super::FINISH_TASK_NOTE;
 use crate::agents::AgentConfig;
 use crate::mode::HarnessMode;
 use crate::prompt::{
@@ -800,9 +801,59 @@ fn assemble_system_prompt_for_mode_identical_when_no_skills() {
     );
     assert_eq!(
         daily,
-        format!("{mode_independent}\n\n---\n\n{DISCOVERY_GUIDANCE}"),
-        "DailyDriver with no skills = Parity + the code-discovery section"
+        // #13698: the engineer registry carries `finish_task`, so its note follows.
+        format!("{mode_independent}\n\n---\n\n{DISCOVERY_GUIDANCE}\n\n---\n\n{FINISH_TASK_NOTE}"),
+        "DailyDriver with no skills = Parity + the code-discovery section + the finish_task note"
     );
+}
+
+/// The prompt states that the harness adds `finish_task` exactly when the run
+/// registers it (#13698).
+///
+/// Why: the harness adds `finish_task` to every configured tool set, so a run
+/// configured for one tool is sent two; the prompt must say so, and must not
+/// name the tool for a run that lacks it.
+/// What: DailyDriver with a registry holding `finish_task` carries the note;
+/// DailyDriver with a registry without it, or with no registry, does not; and
+/// Parity never does (its prompt stays byte-identical, parity-spec D2).
+/// Test: this test.
+#[test]
+fn finish_task_note_present_exactly_when_registered() {
+    fn assemble(mode: HarnessMode, tools: Option<&ToolRegistry>) -> String {
+        let cfg = config_with_prompt("You have one tool: `bash`.");
+        assemble_system_prompt_for_mode(mode, &cfg, None, None, None, tools)
+    }
+
+    let with_finish = pm_like_registry();
+    let mut without_finish = ToolRegistry::new();
+    without_finish.register(Arc::new(ReadFileTool::new(std::path::Path::new("."))));
+
+    let daily = assemble(HarnessMode::DailyDriver, Some(&with_finish));
+    assert!(
+        daily.contains(FINISH_TASK_NOTE),
+        "registered: the note is due"
+    );
+    assert!(daily.contains("`finish_task`"));
+
+    for (label, out) in [
+        (
+            "DailyDriver, no finish_task",
+            assemble(HarnessMode::DailyDriver, Some(&without_finish)),
+        ),
+        (
+            "DailyDriver, no registry",
+            assemble(HarnessMode::DailyDriver, None),
+        ),
+        (
+            "Parity, finish_task registered",
+            assemble(HarnessMode::Parity, Some(&with_finish)),
+        ),
+    ] {
+        assert!(
+            !out.contains(FINISH_TASK_NOTE) && !out.contains("`finish_task`"),
+            "{label}: the prompt must not state the finish_task note"
+        );
+    }
 }
 
 /// A prompt never names a gated tool the run's registry does not carry — the

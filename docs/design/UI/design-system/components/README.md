@@ -8,6 +8,7 @@ the source of truth; edit here first.
 | `codeView.js` | Pure helpers: `escapeHtml`, the extension → highlight.js language map, `renderCode(hljs, source, path)`, `diffLineKind`, `gutterNumbers` |
 | `CodeView.svelte` | Highlighted source block (`pre.file-code`), with an optional line-number gutter (`startLine`) |
 | `DiffView.svelte` | Unified diff, one tinted line per `div` |
+| `md-editor/` | Shared CodeMirror 6 Markdown editor (#13102): `createMdEditor`, a Svelte 5 wrapper, and a prebuilt bundle. It is a pnpm package of its own; see [md-editor/README.md](md-editor/README.md) |
 
 The components came out of the agents GUI file viewer
 (`crates/trusty-agents/ui/src/components/FileViewer.svelte`). `codeView.js`
@@ -45,7 +46,9 @@ A Tailwind app whose tokens are `--color-*` RGB triples sets the
   checked by `src/lib/foundry/vendored.test.ts`, which fails on any drift.
   After editing a file here, copy it there in the same change.
 
-The search bundle row in `scripts/ui-bundle-manifest.tsv` lists this directory
-in column 4 (`shared_dirs`), so an edit here makes the search bundle stale in
-`scripts/check-ui-bundle-freshness.sh`. Rebuild it with
-`make -C crates/trusty-console search-ui`.
+The search bundle row in `scripts/ui-bundle-manifest.tsv` lists `CodeView.svelte`,
+`DiffView.svelte` and `codeView.js` in column 4 (`shared_dirs`), so an edit to one
+of them makes the search bundle stale in `scripts/check-ui-bundle-freshness.sh`.
+Rebuild it with `make -C crates/trusty-console search-ui`. A new shared file the
+search UI imports needs its own entry in that row. `md-editor/` is not in the
+row; its bundle has its own check (`pnpm check:bundle`).

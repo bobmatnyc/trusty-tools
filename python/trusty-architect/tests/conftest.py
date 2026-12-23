@@ -9,6 +9,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 
 @pytest.fixture(autouse=True)
+def _inbox_bin_stand_in(tmp_path_factory, monkeypatch):
+    """#13477: pm-notify.sh execs trusty-architect-inbox from PATH; with no Rust build here the
+    stand-in (tests/fake_inbox_bin.py) is first on PATH under that name."""
+    bindir = tmp_path_factory.mktemp("inbox-bin")
+    os.symlink(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_inbox_bin.py"),
+               bindir / "trusty-architect-inbox")
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+@pytest.fixture(autouse=True)
 def _scratch_dashboard_root(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("DASHBOARD_ROOT", str(tmp_path_factory.mktemp("dashroot")))
 
@@ -43,9 +53,15 @@ def _no_caller_architect_session(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_caller_task_mode(monkeypatch):
-    """#11101: the caller's TASK_TAG_MODE never turns a test's Task check or WIP cap into refuse mode."""
+def _no_caller_task_mode(monkeypatch, tmp_path_factory):
+    """#11101, #12897: neither the caller's TASK_TAG_MODE nor the operator's tm config.toml (`[pm] task_ref_mode`)
+    turns a test's Task check or WIP cap into refuse mode; a test that wants a mode writes its own file."""
     monkeypatch.delenv("TASK_TAG_MODE", raising=False)
+    import task_tag
+    cfg = str(tmp_path_factory.mktemp("tm-config") / "config.toml")
+    monkeypatch.setattr(task_tag, "config_file", lambda: cfg)
+    # #12289: mode() reads <ROOT>/local/task-mode; a checkout's own file never sets a test's mode.
+    monkeypatch.setattr(task_tag, "ROOT", str(tmp_path_factory.mktemp("task-mode-root")))
 
 
 @pytest.fixture(autouse=True)

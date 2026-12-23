@@ -390,3 +390,38 @@ fn find_plugin_agent_config_rejects_symlinked_file() {
         }
     }
 }
+
+/// Why (#12518): a plugin agent's `provider:` must route it, and an unknown
+/// name must fail the load instead of routing by slug prefix.
+/// What: through `resolve_agent(dir, "myplugin:coder")`, `provider: bedrock`
+/// resolves Kimi K3 to the Bedrock slug; `provider: azure` errors.
+/// Test: this test.
+#[test]
+fn plugin_agent_provider_routes_and_unknown_fails() {
+    for (provider, ok) in [("bedrock", true), ("azure", false)] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let agents_dir = tmp.path().join(".claude").join("agents");
+        write_plugin_agent(
+            &tmp.path().join(".claude").join("plugins"),
+            "myplugin",
+            "coder",
+            &format!(
+                "---\nname: coder\nmodel: us.moonshotai.kimi-k3\nprovider: {provider}\n---\n\nCode.\n"
+            ),
+        );
+        let resolved = crate::agents::resolve_agent(&agents_dir, "myplugin:coder");
+        if ok {
+            let cfg = resolved.expect("known provider loads");
+            assert_eq!(
+                crate::provider::resolve_model(&cfg, None),
+                "bedrock/us.moonshotai.kimi-k3"
+            );
+        } else {
+            let err = resolved.expect_err("unknown provider fails the load");
+            assert!(
+                format!("{err:#}").contains("unknown provider `azure`"),
+                "{err:#}"
+            );
+        }
+    }
+}

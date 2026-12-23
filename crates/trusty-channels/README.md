@@ -1,5 +1,9 @@
 # trusty-channels
 
+`trusty-channels` provides chat channels for the trusty-* tools: a deny-by-default route policy, a route-checked Google Chat MCP server, and Slack and Telegram API clients.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Chat channels for the trusty-* tools. Version 0.1.x is an early release: the
 route policy and the Google Chat server are complete; the Slack and Telegram
 servers do not yet use the policy.
@@ -8,16 +12,16 @@ servers do not yet use the policy.
 
 | Part | State |
 |------|-------|
-| `policy` module | Deny by default. A send needs a route that names the recipient; an inbound message may only answer an open question; a rate limiter bounds floods. Reads the host ceiling (the `channels:` section of `~/.trusty-tools/trusty-mpm/config.yaml`) and each project's `.trusty-channels/routes.toml`, and accepts a route file only when its bytes match the committed default branch. The host's `slack_read_allowlist` (#10387) names the projects whose sessions `tm hook --egress-guard` lets call `slack_read_channel` and `slack_read_thread`; see [docs/slack-mcp.md](docs/slack-mcp.md#read-only-allowlist-under-the-egress-guard). |
+| `policy` module | Deny by default. A send needs a route that names the recipient; an inbound message may only answer an open question; a rate limiter bounds floods. Reads the host ceiling (the `channels:` section of `~/.trusty-tools/trusty-mpm/config.yaml`) and each project's `.trusty-channels/routes.toml`, and accepts a route file only when its bytes match the committed default branch. The host's `slack_read_allowlist` names the projects whose sessions `tm hook --egress-guard` lets call `slack_read_channel` and `slack_read_thread`; see [docs/slack-mcp.md](docs/slack-mcp.md#read-only-allowlist-under-the-egress-guard). |
 | `gchat-mcp` binary | Google Chat MCP server over Pub/Sub. Sends only along the project's committed routes. Installed by default. |
 | `slack::api`, `telegram::api` | HTTP clients. They make no recipient decision: the caller owns the route check. |
-| `slack-mcp` binary | Slack MCP server with 22 tools. It has **no route check**, so it is not built by default (see below). |
-| `telegram-mcp` binary | Scaffold. The handshake answers; every tool call returns `not-yet-implemented` (#2641). It cannot send. |
+| `slack-mcp` binary | Slack MCP server with 23 tools. It has **no route check**, so it is not built by default (see below). |
+| `telegram-mcp` binary | Scaffold. The handshake answers; every tool call returns `not-yet-implemented`. It cannot send. |
 
 Not yet wired:
 
-- No Slack or Telegram path enforces the `policy` module yet. That is a later
-  slice of #8454.
+- No Slack or Telegram path enforces the `policy` module yet. That is not
+  implemented.
 - The host `connection` block names credentials by registry key (`bot_ref`,
   `app_ref`). A `secret://` reference is refused.
 - The semver check has no crates.io baseline for 0.1.0, so the first release

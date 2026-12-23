@@ -1,5 +1,9 @@
 # trusty-summarizer
 
+`trusty-summarizer` is a fast, low-inference file summarizer and classifier with line-range outlines.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Fast, low-inference summaries, classes and outlines for files, so you can
 sort and review many files before spending expensive inference on them.
 Plan: `docs/summarizer/2026-11-14-trusty-summarizer-plan.md`.
@@ -30,11 +34,12 @@ Owner ruling Dnb (2026-11-15), carried out in this build:
   the commented `[backends.atlas]` table. DeepSeek V4.1 Flash
   (`deepseek-ai/deepseek-v4.1-flash`, `thinking = { type = "disabled" }`)
   is the option for documents beyond GLM's context.
-- First-call threshold: 15,000 document tokens. Below it, read the document
-  directly. From it up, call the tool first and use the outline, `find` and
-  `read`. The tool has no setting for this; the reader applies it, from
-  the record's `tokens_est`, or from `trusty-summarizer size FILE` before
-  any summarize (see "Output fields" for the estimate and its error).
+- One read call, one limit (#13630): `trusty-summarizer open FILE`. At or
+  under `[read] full_max_tokens` (8,000 document tokens, `tokens_est`, for
+  every format) it returns the full text; over it, the summary and the
+  outline, then `find` and `read` for the parts needed. The read hook, the
+  agent prompts and Search's `document_read` tool all use this command and
+  this setting.
 
 Limit: these defaults rest on one test of 63 held-out questions on 21
 documents (the same documents as the earlier set), single runs, one
@@ -47,6 +52,20 @@ noise. The measurement report stayed with the original repository.
 ## Commands
 
 ```sh
+# Read one document: the full text at or under [read] full_max_tokens,
+# else the cached summary plus the outline. One JSON object (#13630).
+trusty-summarizer open docs/report.pdf
+# {"form":"summary","path":"/abs/docs/report.pdf","title":"..","hash":"sha256:..","tokens_est":41210,"full_max_tokens":8000,"lines":2210,"format":"pdf","summary":"..","outline":[{"title":"..","lines":[1,40]},..],"elapsed_ms":38}
+# form: full (with "text"), summary, outline (a summary build failed, for
+# example the backend is down; "reason" says why), not_ready (no summary yet
+# and none built in this call; "reason.kind" says why: with --cached-only,
+# queued, already_queued, queue_failed or build_backoff; on any read,
+# no_api_key, which makes no model call and queues nothing). Callers that cannot reach the CLI report
+# reader_unavailable. A small document starts no model and no warm server.
+# --root DIR (repeatable) refuses a real path outside DIR, symlinks
+# resolved: exit 2 with {"path","error":{"kind":"outside_root",..}}.
+trusty-summarizer open --root ~/repo --cached-only ~/repo/docs/report.pdf
+
 # One JSON line per file; directories are walked recursively.
 trusty-summarizer summarize docs/ README.md
 
@@ -102,6 +121,14 @@ converted locally once (seconds, no model) and cached. Exit 2 when a file
 failed (`{"path","error"}`).
 
 ```sh
+# Can PDF and Office files be converted? Starts and stops the worker; reads
+# no document. Exit 0, or 2 with the failure and the fallback.
+trusty-summarizer worker
+# {"converter":"xberg-1.3.10+w1","formats":["pdf",...],"status":"ok","worker":"/usr/local/bin/trusty-summarizer-convert"}
+# {"error":{"kind":"worker_missing","message":"..."},"fallback":"read the document directly","status":"error"}
+```
+
+```sh
 trusty-summarizer server status   # JSON; "running": false when none runs
 trusty-summarizer server stop     # stop it and wait for it to exit
 ```
@@ -118,7 +145,7 @@ least one error record, 1 on a fatal error.
 | `hash` | `sha256:<hex>` of the file's bytes |
 | `bytes`, `lines` | File size; line count of its text |
 | `text_chars` | Characters (Unicode scalar values) of the converted text: for PDF and Office files the text, not the file |
-| `tokens_est` | Estimated model tokens of that text: `ceil(text_chars / 4)`. Against one model's own count on the measurement set the median error was 4.6 %, from -20 % to +33 % per document; no tokenizer is linked. The same through the warm server and `--no-warm`, fresh or from cache |
+| `tokens_est` | Estimated model tokens of that text (#13630): a run of letters 1, plus 0.2 per letter past the sixth; digits 1 per three; other non-space characters 1 each; a whitespace run holding a newline 0.25; other whitespace 0. On the 19 documents of the 2026-12-16 benchmark every document is within 21% of the provider's count (characters / 4 read laid-out PDFs 1.9 to 2.6 times high and DOCX 38% low); no tokenizer is linked. `examples/estimate_check.rs` re-runs the check. The same through the warm server and `--no-warm`, fresh or from cache |
 | `format` | `markdown`, `text`, `code`, or a document format such as `pdf` |
 | `class` | `{"status":"classified","label":..,"score":..,"runner_up":{"label":..,"score":..}}` or `{"status":"no_classifier_configured"}` |
 | `summary` | The summary text |
@@ -132,7 +159,7 @@ least one error record, 1 on a fatal error.
 ## Trial
 
 For one week, agents on this Mac call the tool first on non-Markdown
-documents over 15,000 tokens (`tokens_est`) and report each question it
+documents over 8,000 tokens (`tokens_est`) and report each question it
 failed on. Two commands, from any working directory:
 
 ```sh
@@ -206,15 +233,19 @@ needs `python3`. It reads the hook input on stdin (`tool_name`,
 
 | File | Decision |
 |---|---|
-| `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` | deny: the reason lists the `size`, `summarize`, `find` and `read` commands for that file |
-| `.txt`, `.text`, `.md`, `.markdown` at 15,000 tokens or more (characters / 4, rounded up) | deny, same reason |
-| `.xlsx`, source code, smaller text, anything else | allow |
+| `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml`, `.txt`, `.text`, `.md`, `.markdown` that `trusty-summarizer size` reports `"fits": false` (over `[read] full_max_tokens`) | deny: the reason names `open`, then `read --lines`, `find` and `size` for that file |
+| The same extensions when `size` fails, times out or prints no `fits` | deny, same reason |
+| The same extensions at or under the limit | allow |
+| `.xlsx`, source code, anything else | allow |
+| `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` when `trusty-summarizer worker` reports `worker_missing`, `worker_protocol` or `worker_spawn_failed` (no worker, one of another build, or one that cannot start) | allow, with a note on stderr: the agent reads the file directly. Any other outcome (a CLI without `worker`, a timeout, unparseable output) keeps the deny |
 | `trusty-summarizer` not on `PATH`, file missing, bad input, any error | allow, with a note on stderr |
 
 Allow is exit 0 with no output, so the session's own permission rules
 apply. Deny is exit 0 with `hookSpecificOutput.permissionDecision = "deny"`
-and `permissionDecisionReason`, which the agent sees. The hook writes no
-usage line; the commands the agent then runs do.
+and `permissionDecisionReason`, which the agent sees. The hook carries no
+number: the estimate and the limit are the CLI's. Each routed Read costs one
+`size` call (one usage line); a PDF or Office file is converted once to be
+measured, then cached.
 
 To register it for one project, add to that project's
 `.claude/settings.json` (or `~/.claude/settings.json` for every session),
@@ -230,7 +261,7 @@ with the absolute path of this checkout:
           {
             "type": "command",
             "command": "/path/to/trusty-tools/crates/trusty-summarizer/hooks/route-documents",
-            "timeout": 10
+            "timeout": 90
           }
         ]
       }
@@ -284,6 +315,9 @@ max_sentences = 3
 [warm]
 enabled = true             # false = always --no-warm
 idle_timeout_secs = 600
+
+[read]
+full_max_tokens = 8000    # open: full text at or under, summary above (#13630)
 ```
 
 ## Warm process
@@ -432,7 +466,12 @@ description = "a report of findings, a survey, study or analysis"
 
 The cache lives in `cache.dir`, else `$TRUSTY_SUMMARIZER_CACHE_DIR`, else
 `$XDG_CACHE_HOME/trusty-summarizer`, else `~/.cache/trusty-summarizer`. Its
-key is the content hash plus every setting that changes output.
+key is the content hash plus every setting that changes output and a
+cache-affecting version, not the crate version, so an upgrade that changes
+no such setting keeps the cache (#13630). An edit changes the hash, so the
+old entry is never served; old entries stay on disk (no clean-up yet). One
+build per key runs at a time, across processes: two simultaneous reads of
+one large document make one model call.
 
 ## Converter worker
 
@@ -447,7 +486,10 @@ The CLI looks for the worker, in order: `convert.worker` in the config,
 `$TRUSTY_SUMMARIZER_CONVERT`, the directory holding `trusty-summarizer`
 (so two binaries installed side by side, or built into one target
 directory, work), then `PATH`. When none is found, each document gets a
-`worker_missing` error record and text files still work.
+`worker_missing` error record and text files still work. The record's
+message ends with the fallback, "read the document directly": the agent
+instructions (BASE-AGENT, "Read Long Documents") send the agent to read the
+file itself, and the Read hook lets that Read through.
 
 Per-file failures and their record `kind`:
 
@@ -516,8 +558,10 @@ cargo build --locked --manifest-path workers/summarizer-convert/Cargo.toml --all
 cargo test --locked --manifest-path workers/summarizer-convert/Cargo.toml --no-fail-fast
 ```
 
-Install both binaries into one directory, so the CLI finds the worker
-beside itself:
+The release archive must carry both binaries side by side, so a release
+install converts PDF and Office files with no further step (`workers/summarizer-convert/tests/release_layout.rs` pins that layout).
+From source, install both binaries into one directory, so the CLI finds the
+worker beside itself:
 
 ```sh
 cargo install --locked --path crates/trusty-summarizer

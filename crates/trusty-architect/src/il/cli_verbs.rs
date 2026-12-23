@@ -6,6 +6,8 @@
 //! `datg.py main` does and call [`crate::il::Ledger::write_ops`]; read verbs live
 //! in `cli_read.rs`. `update`/`batch` with `esc=architect` then run
 //! `$DATG_NOTIFY_CMD` (a failure is logged and printed, never fatal).
+//! #12294: `close`, `update` and `batch` then close each `ar-T` task they closed on
+//! the dashboard (`close_from_env`); a failure is a `warning:` line, never fatal.
 //! Test: `golden_steps_match_python_byte_for_byte`, `session_set_merges_and_validates`,
 //! `usage_errors_exit_two_and_write_nothing`.
 
@@ -37,6 +39,11 @@ const SESSION: Spec = Spec {
     flags: &["boundary"],
     repeat: &["wait", "owe", "agent", "cron", "ref"],
 };
+const PARK: Spec = Spec {
+    values: &[],
+    flags: &["dry-run"],
+    repeat: &["id"],
+};
 const PRUNE: Spec = Spec {
     values: &["answered-hours"],
     flags: &["dry-run", "require-outcome"],
@@ -53,6 +60,17 @@ fn positional(p: &super::args::Parsed, n: usize, what: &str) -> IlResult<String>
         .get(n)
         .cloned()
         .ok_or_else(|| IlError::Invalid(format!("the following arguments are required: {what}")))
+}
+
+/// Refuses positionals past the first `n`, as argparse's `unrecognized arguments`.
+// #12294: the park verbs parse as strictly as `datg.py`; the shared parser keeps them.
+fn at_most(p: &super::args::Parsed, n: usize) -> IlResult<()> {
+    match p.pos.get(n..) {
+        Some(extra) if !extra.is_empty() => {
+            invalid(format!("unrecognized arguments: {}", extra.join(" ")))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// `none` states an empty list; otherwise each value is parsed.
@@ -243,6 +261,19 @@ fn notify_escalations(cx: &mut Cx, w: &Where, evs: &[Ev], st: &Json) -> IlResult
     Ok(())
 }
 
+/// #12294: `datg.close_on_dashboard(project, evs)` after `close`, `update` and `batch`
+/// (datg.py 2066-2104): the `datg` commands' form, lock wait 15 s, each call bounded at the
+/// dashboard-sync child bound, 300 s (datg.py 1400 leaves them unbounded).
+fn close_on_dashboard(cx: &mut Cx, w: &Where, evs: &[Ev]) -> IlResult<()> {
+    let ledger = cx.ledger(w)?;
+    let env = |k: &str| cx.env.get(k).map(str::to_owned);
+    let lines = crate::ilsync::close::close_from_env(&env, cx.clock, &ledger.paths, evs, None);
+    for line in &lines {
+        cx.out.eprintln(line);
+    }
+    Ok(())
+}
+
 /// Runs one `datg` verb; returns its exit code.
 pub fn dispatch(cx: &mut Cx, w: &Where, verb: &str, rest: &[String]) -> IlResult<i32> {
     match verb {
@@ -265,6 +296,7 @@ pub fn dispatch(cx: &mut Cx, w: &Where, verb: &str, rest: &[String]) -> IlResult
             let (op, _) = update_op(rest)?;
             let (evs, st) = write_ops_print(cx, w, &[op])?;
             notify_escalations(cx, w, &evs, &st)?;
+            close_on_dashboard(cx, w, &evs)?;
         }
         "close" => {
             let p = parse_args(
@@ -279,7 +311,8 @@ pub fn dispatch(cx: &mut Cx, w: &Where, verb: &str, rest: &[String]) -> IlResult
                 ("id", positional(&p, 0, "id")?.into()),
                 ("outcome", require(&p, "outcome")?.into()),
             ]);
-            write_ops_print(cx, w, &[op])?;
+            let (evs, _) = write_ops_print(cx, w, &[op])?;
+            close_on_dashboard(cx, w, &evs)?;
         }
         "rebalance" => {
             let ledger = cx.ledger(w)?;
@@ -336,6 +369,7 @@ pub fn dispatch(cx: &mut Cx, w: &Where, verb: &str, rest: &[String]) -> IlResult
             };
             let (evs, st) = write_ops_print(cx, w, &ops)?;
             notify_escalations(cx, w, &evs, &st)?;
+            close_on_dashboard(cx, w, &evs)?;
         }
         "session" => {
             write_ops_print(cx, w, &[session_op(rest)?])?;
@@ -356,6 +390,23 @@ pub fn dispatch(cx: &mut Cx, w: &Where, verb: &str, rest: &[String]) -> IlResult
         }
         "rotate" => {
             let msg = cx.ledger(w)?.rotate(&cx.ctx())?;
+            cx.out.println(&msg);
+        }
+        // #12294: the park verbs of `datg.py` (`park.rs`).
+        "park-archive" => {
+            let p = parse_args(rest, &PARK)?;
+            at_most(&p, 0)?; // #12294: a stray `ID` (no `--id`) must not archive every task.
+            let ids = p.repeated("id").unwrap_or_default();
+            let msg = cx
+                .ledger(w)?
+                .park_archive(&cx.ctx(), ids, p.flag("dry-run"))?;
+            cx.out.println(&msg);
+        }
+        "park-restore" => {
+            let p = parse_args(rest, &Spec::default())?;
+            let id = positional(&p, 0, "id")?;
+            at_most(&p, 1)?; // #12294: `park-restore A B` is refused, not a restore of A.
+            let msg = cx.ledger(w)?.park_restore(&cx.ctx(), &id)?;
             cx.out.println(&msg);
         }
         "remind-fire" => return super::cli_read::remind_fire(cx, w, rest),

@@ -1,4 +1,4 @@
-importScripts("indicator.js", "pages.js", "codes.js");
+importScripts("indicator.js", "pages.js", "codes.js", "panel_link.js");
 const origin = "chrome-extension://" + chrome.runtime.id;
 let connection = null;
 let connecting = false;
@@ -10,6 +10,13 @@ let timer;
 let readyWaiters = [];
 
 const storageReady = chrome.storage.local.setAccessLevel({accessLevel:"TRUSTED_CONTEXTS"});
+// #13300: the Architect side panel rides the active native port; `send` refuses until the broker acknowledged.
+const panel = TrustyPanelLink({origin, storageReady,
+  send:frame => { if (!ready || !connection) return false; connection.postMessage(frame); return true; },
+  architect:tab => TrustyControlIndicator.architect(tab)});
+// #13300: the side panel is off by default and enabled per tab by the popup's Open Architect click, so it
+//   shows only in the tab the owner opened it for, never in every tab of every window.
+void chrome.sidePanel?.setOptions({enabled:false}).catch(() => {});
 // #11371: an attachment a previous worker run held (its emulation) is released at start; connect waits for
 // it, so no act() attachment made under the new connection is swept.
 const swept = TrustyEmulation.sweep().catch(() => {});
@@ -26,9 +33,17 @@ const lifetime = (async () => {
   const carried = typeof handoff?.incarnation === "string" && handoff.incarnation &&
     Number.isFinite(handoff.at) && Date.now() - handoff.at >= 0 && Date.now() - handoff.at < HANDOFF_MS;
   const fresh = carried ? handoff.incarnation : crypto.randomUUID();
-  await chrome.storage.session.set({incarnation:fresh});
+  // #12639: the grant table rides the same handoff; the broker's acknowledgement then prunes it to `live`.
+  await chrome.storage.session.set({incarnation:fresh, ...(carried ? {grants:handedGrants(handoff.grants)} : {})});
   return fresh;
 })();
+// #12639: the rows a self-reload handed over, well-formed ones only ({scope, tab} under a `g-` id).
+function handedGrants(table) {
+  const rows = Object.entries(table && typeof table === "object" ? table : {});
+  return Object.fromEntries(rows.filter(([grant, row]) => /^g-[0-9a-f]{1,64}$/.test(grant) &&
+    (row?.scope === "profile" ? row.tab === null : row?.scope === "tab" && Number.isInteger(row.tab)))
+    .map(([grant, row]) => [grant, {scope:row.scope, tab:row.tab}]));
+}
 const report = status => chrome.storage.session.set({status});
 async function identity() {
   const {email} = await chrome.identity.getProfileUserInfo({accountStatus:"ANY"});
@@ -45,7 +60,7 @@ function transcript(role, hello, nonce) {
 }
 function settleReady(ok) {
   ready = ok;
-  if (!ok) return;
+  if (!ok) { panel.closed(); return; } // #13300: open panel requests fail as NotConnected.
   for (const resolve of readyWaiters.splice(0)) resolve();
 }
 // Resolves once the broker acknowledged this worker's hello; refuses after `ms` without one.
@@ -65,17 +80,31 @@ function loadedAssets() {
   const name = chrome.runtime.getManifest?.()?.version_name;
   return typeof name === "string" && name.includes("+") ? name.split("+").pop() : null;
 }
+// #12982: the stamp the broker sent in this link's acknowledgement or refusal, for the popup's `status`. A new
+//   hello, the broker closing the port, reconnect() and the worker's own drop() clear it, except that a refusal's
+//   stamp stays until the next hello; a malformed one is null.
+// Test: tests/js/assets_status.test.mjs `status carries the stamp of the acknowledgement and none after the port closes`,
+//   `a link the worker drops itself keeps no stamp`, `a new handshake drops the earlier stamp before its own
+//   acknowledgement`, `a refused handshake's stamp is kept until the next hello`.
+let expectedAssets = null;
+const keepAssets = stamp => { expectedAssets = typeof stamp === "string" && /^[0-9a-f]{16}$/.test(stamp) ? stamp : null; };
 // Why: Chrome keeps running the code it loaded, so republished assets need a reload (#11363).
 // What: when the broker reports another stamp, reloads the extension at most once per stamp. The guard is
-//   in storage.local, because the reload clears storage.session; the incarnation handoff is written last.
+//   in storage.local, because the reload clears storage.session; the incarnation handoff, with the grant
+//   table (#12639), is written last.
 // Test: tests/test_worker.mjs `a stale asset stamp in the acknowledgement reloads the extension once`,
-//   `a self-reload keeps the browser incarnation and a browser restart does not`.
+//   `a self-reload keeps the browser incarnation and a browser restart does not`; tests/js/grants.test.mjs
+//   `a self-reload keeps the grant, so existing and new tabs keep their access`,
+//   `a stale reload handoff restores no grant row`.
 async function checkAssets(stamp) {
   if (typeof stamp !== "string" || !stamp || stamp === loadedAssets()) return;
   const {reloaded_for:done} = await chrome.storage.local.get("reloaded_for");
   if (done === stamp) return;
   await chrome.storage.local.set({reloaded_for:stamp});
-  await chrome.storage.local.set({reload_incarnation:{incarnation:await lifetime, at:Date.now()}});
+  // #12639: the reload clears storage.session, so the grant table is handed over too; without its row the
+  //   next page op answered UnknownGrant, the broker ended the grant and the host reach left every tab.
+  const {grants = {}} = await chrome.storage.session.get("grants");
+  await chrome.storage.local.set({reload_incarnation:{incarnation:await lifetime, at:Date.now(), grants}});
   chrome.runtime.reload();
 }
 function schedule() {
@@ -114,8 +143,10 @@ async function connect() {
     function drop() {
       if (connection !== port) return;
       connection = null;
+      // #12982: Chrome fires no onDisconnect for a port the worker closes; only a refusal keeps its stamp.
+      if (phase !== "refused") keepAssets(null);
       void TrustyControlIndicator.clearAll();
-      void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
+      void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); // #11371, #13486, #13580: nor any emulation, observation or capture.
       lost();
       clearTimeout(timeout);
       port.disconnect();
@@ -125,8 +156,9 @@ async function connect() {
       void chrome.runtime.lastError;
       if (connection === port) {
         connection = null;
+        keepAssets(null); // #12982: a closed link expects nothing.
         void TrustyControlIndicator.clearAll();
-        void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
+        void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); // #11371, #13486, #13580: nor any emulation, observation or capture.
         lost();
         clearTimeout(timeout);
         // #11529: before the acknowledgement the failure is the pairing's, not an idle port.
@@ -141,6 +173,8 @@ async function connect() {
         // #11529: a refusal carries the published asset stamp; a worker that never gets an
         // acknowledgement still reloads when it runs other assets.
         if (msg?.ok === false && phase !== "active") {
+          keepAssets(msg.assets); // #12982
+          phase = "refused"; // #12982: drop() keeps this refusal's stamp until the next hello.
           await checkAssets(msg.assets);
           throw new Error("Pairing refused");
         }
@@ -166,7 +200,15 @@ async function connect() {
           await codes.acknowledged(msg.live, fresh);
           await report("Connected as " + enrollment.profile);
           settleReady(true);
+          keepAssets(msg.assets); // #12982
           await checkAssets(msg.assets);
+          return;
+        }
+        // #13300: a `panel_reply` push carries op and no id; a frame with an id and no op answers a panel request
+        //   (an unmatched one is dropped, since echoing it would make the broker refuse the port).
+        if (phase === "active" && msg?.op === "panel_reply" && !("id" in msg)) { panel.push(msg); return; }
+        if (phase === "active" && msg && typeof msg === "object" && !("op" in msg) && "id" in msg) {
+          panel.response(msg);
           return;
         }
         if (phase !== "active" || !["string","number"].includes(typeof msg.id)) throw new Error("Unexpected message");
@@ -180,6 +222,7 @@ async function connect() {
         if (valid()) { void report(error.message); drop(); }
       }
     });
+    keepAssets(null); // #12982: a new handshake starts with no expected stamp.
     port.postMessage(hello);
   } catch (error) {
     void report(error.message);
@@ -193,8 +236,9 @@ async function connect() {
 function reconnect() {
   epoch++;
   settleReady(false);
+  keepAssets(null); // #12982: the dropped link's stamp goes with it.
   void TrustyControlIndicator.clearAll();
-  void TrustyEmulation.resetAll(); // #11371: no emulation outlives the broker link.
+  void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); // #11371, #13486, #13580: nor any emulation, observation or capture.
   const port = connection;
   connection = null;
   port?.disconnect();
@@ -227,9 +271,7 @@ function bootstrap(request) {
 
 // #11239: the verified enroll channel carries pairing, Connect, the grant list and revoke; the workflow
 // enroll ops are gone.
-// #12246: the owner's typing grants for secret fields travel the same verified channel.
-const CODE_OPS = new Set(["connect","grants","revoke_grant","revoke_grants","pair","unpair",
-  "typing_grant","typing_grants","revoke_typing_grant","revoke_typing_grants"]);
+const CODE_OPS = new Set(["connect","grants","revoke_grant","revoke_grants","pair","unpair"]);
 let originChain = Promise.resolve();
 const origins = {
   remember(tab, value) {
@@ -249,25 +291,21 @@ let pageCommands;
 const pageOps = () => pageCommands ||= TrustyPages.commands({identity, ended:(grant, last) => codes.ended(grant, last),
   grant:async grant => (await codes.readTable())[grant] || null, ...origins});
 const codes = TrustyCodes({bootstrap, identity, online, reconnect:() => reconnect()});
-const codeTypes = ["status","connect","pair","unpair","grants","revoke_grant","revoke_grants",
-  "typing_grant","typing_grants","revoke_typing_grant","revoke_typing_grants"];
+const codeTypes = ["status","connect","pair","unpair","grants","revoke_grant","revoke_grants"];
 chrome.runtime.onMessage.addListener((msg,sender,reply) => {
+  if (panel.claims(msg, sender)) return panel.message(msg, reply); // #13300
   if (sender.id !== chrome.runtime.id || sender.url !== origin + "/setup.html" || !codeTypes.includes(msg?.type)) return;
-  // #12246: only the action popup creates a typing grant; setup.html opened in a tab (the options page) has
-  //   `sender.tab`, and a tab is what a debugger-driven agent could reach.
-  if (msg.type === "typing_grant" && sender.tab !== undefined) { reply({ok:false, error:"InvalidRequest"}); return; }
   // Owner ruling Dqw 2026-11-16: the broker's reason code reaches the popup.
   const reason = error => /^[a-z_]{1,40}$/.test(error.response?.reason ?? "") ? {reason:error.response.reason} : {};
-  storageReady.then(() => codes.setup(msg)).then(reply,error => reply({ok:false,error:error.message,...reason(error)}));
+  // #12982: `status` also carries the stamp the broker expects (null when unknown).
+  const answer = result => msg.type === "status" ? {...result, expected_assets:expectedAssets} : result;
+  storageReady.then(() => codes.setup(msg)).then(result => reply(answer(result)),
+    error => reply({ok:false,error:error.message,...reason(error)}));
   return true;
 });
-// #11239: a profile that used the removed site enrollment holds registered scripts naming content.js.
-void (async () => {
-  try {
-    const ids = (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).filter(i => i.startsWith("site-"));
-    if (ids.length) await chrome.scripting.unregisterContentScripts({ids});
-  } catch { /* Nothing registered, or no scripting API. */ }
-})();
+// #12437: each start retires what the removed per-site features left (per-site host permissions, the
+//   `site-*` scripts of #11239, the workflow `pending` record); it never throws and nothing waits for it.
+void storageReady.catch(() => {}).then(() => codes.retireSiteAccess());
 chrome.identity.onSignInChanged.addListener(reconnect);
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);

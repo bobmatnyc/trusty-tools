@@ -83,11 +83,12 @@ mod tests {
         // removes `upgrade`, which nothing called (→ 20). #7434 adds
         // `add_root` (→ 21). #10110 adds `remove_files` (→ 22). #10551 adds
         // `embed_missing` (→ 23). #10531 adds `ensure_project` (→ 24).
+        // #13630 adds `document_read` (→ 25).
         let tools = SearchMcpService.tools();
         assert_eq!(
             tools.len(),
-            24,
-            "expected 24 MCP tools (including console_metrics, typeahead, add_root, remove_files, embed_missing and ensure_project), got {}: {:?}",
+            25,
+            "expected 25 MCP tools (including console_metrics, typeahead, add_root, remove_files, embed_missing, ensure_project and document_read), got {}: {:?}",
             tools.len(),
             tools
                 .iter()
@@ -136,9 +137,9 @@ mod tests {
         // console_metrics → 20. Issue #1557: +1 for typeahead → 21.
         // #9169: -1 for the removed `upgrade` → 20. #7434: +1 for add_root → 21.
         // #10110: +1 for remove_files → 22. #10551: +1 for embed_missing → 23.
-        // #10531: +1 for ensure_project → 24.
+        // #10531: +1 for ensure_project → 24. #13630: +1 for document_read → 25.
         let svc: Box<dyn ServiceDescriptor> = Box::new(SearchMcpService);
         assert_eq!(svc.name(), "trusty-search");
-        assert_eq!(svc.tools().len(), 24);
+        assert_eq!(svc.tools().len(), 25);
     }
 }

@@ -23,7 +23,9 @@ use crate::core::mcp_config::BUILTIN_MANAGED_MCP_SERVERS;
 /// `the_floor_names_the_registered_trusty_browser_mcp_server`.
 // #11933: `trusty-browser-mcp` is the key `tm install` registers; the bare
 // crate name `trusty-browser` matched no registered server.
-pub const EXTRA_FLOOR: &[&str] = &["claude-in-chrome", "trusty-browser-mcp"];
+// #11795: `trusty-review` left the default builtins but code-critic and
+// version-control still grant it, so an opted-in review stays undeniable.
+pub const EXTRA_FLOOR: &[&str] = &["claude-in-chrome", "trusty-browser-mcp", "trusty-review"];
 
 /// Whether `name` is a never-deny MCP server.
 ///
@@ -117,6 +119,8 @@ pub const SKILL_FLOOR_EXACT: &[&str] = &[
     "architect-review",
     // #10161 D3b: the dashboard skill.
     "architect-dashboard",
+    // #12441: the seeded crate reference and configuration map.
+    "trusty-tools",
     // #11896: no drift-guard or improver skill; both ship as agents (D2f).
     "cargo-publish",
     "git-workflow",

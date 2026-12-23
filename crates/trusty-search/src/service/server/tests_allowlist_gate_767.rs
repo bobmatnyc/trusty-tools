@@ -54,6 +54,9 @@ fn fixture(dir: &Path, approved: &[&Path]) -> AllowlistPaths {
                 exclude: Vec::new(),
                 extensions: Vec::new(),
                 skip_kg: false,
+                allow_sensitive_path: false,
+                sensitive_classes: Vec::new(),
+                download_cloud_docs: None,
             })
             .collect(),
     };
@@ -71,6 +74,7 @@ fn create_req(id: &str, root_path: PathBuf) -> super::router::CreateIndexRequest
         exclude_globs: None,
         profile: None,
         extensions: None,
+        extra_extensions: None,
         domain_terms: None,
         path_filter: None,
         include_docs: None,

@@ -102,6 +102,8 @@ pub const FOLDED_METHODS: &[&str] = &[
     "memory.drawers_list",
     "memory.drawer_create",
     "memory.drawer_delete",
+    // #13438: read one drawer by id; socket-only, not an MCP tool.
+    "memory.drawer_get",
     "memory.kg_all",
     "memory.kg_count",
     "memory.kg_subjects_with_counts",
@@ -302,6 +304,13 @@ pub fn build_router(state: AppState) -> RpcRouter {
         "memory.drawer_delete",
         palaces::DeleteDrawerParams,
         palaces::delete_drawer
+    );
+    // #13438: read one drawer by id.
+    let router = bind!(
+        router,
+        "memory.drawer_get",
+        palaces::GetDrawerParams,
+        palaces::get_drawer
     );
     let router = bind!(router, "memory.kg_all", kg::KgListParams, kg::kg_all);
     let router = bind!(router, "memory.kg_count", PalaceParams, kg::kg_count);

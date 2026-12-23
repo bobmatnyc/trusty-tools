@@ -1,0 +1,2 @@
+Added
+- `GET /api/console/assistants/{id}/turns` also serves the finished runs of scheduled tasks, read from the instance's `stores/threads/` files: a `task` thread keyed `plan_…` whose turn is `done`, with `origin: "scheduled"`, merged by time with the ordinary turns. A plan thread file or unparseable file that cannot be used is logged and counted in `skipped`; the read is bounded to 500 files, 1 MiB per file and 16 MiB per request. The Trusty Assistants page labels such a turn "Sent by scheduled task" (#13112).

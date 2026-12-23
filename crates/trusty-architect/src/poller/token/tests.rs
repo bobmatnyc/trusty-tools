@@ -605,6 +605,57 @@ fn fanout_counts_live_subagents_only() {
     assert_eq!(fps(&e.run()), ["fanout:4"]);
 }
 
+/// #11826 (f): replay of the shadow's scheduler-only `fanout:4` of
+/// 2026-12-16T02:31:53Z (one session, seven subagent transcripts: five
+/// ended 26-172 s before the scan, two live). From the files' final shapes
+/// (an `end_turn` assistant line, then an `attachment` line) the scan counts
+/// two live subagents and raises nothing, as `token_watch.py:525` does: the
+/// row does not reproduce from the file shapes. A read that lands before two
+/// of the ended files' `end_turn` lines are written counts four and raises
+/// `fanout:4`: the row depends on when each poller reads, not on the rule.
+#[test]
+fn fanout_replay_counts_a_subagent_ended_only_once_its_end_turn_is_written() {
+    let ended = [
+        ("e0", 26.0),
+        ("e1", 124.0),
+        ("e2", 69.0),
+        ("e3", 172.0),
+        ("e4", 101.0),
+    ];
+    let shape = |id: &str, ago: f64, end_written: bool| -> Vec<String> {
+        let t = NOW - ago;
+        let mut ls = vec![
+            line(&format!("{id}-1"), t - 30.0, 1000),
+            user(t - 20.0, "tool result", "cli"),
+            line(&format!("{id}-2"), t - 10.0, 1000),
+        ];
+        if end_written {
+            ls.push(stopped(&format!("{id}-3"), t));
+            ls.push(format!(
+                "{}\n",
+                json!({"type": "attachment", "timestamp": iso_ms(t + 0.03)})
+            ));
+        }
+        ls
+    };
+    // Which ended files the scan sees ended, and the fingerprints it raises.
+    let runs: [(&[&str], &[&str]); 2] = [
+        (&["e0", "e1", "e2", "e3", "e4"], &[]),
+        (&["e1", "e2", "e3"], &["fanout:4"]),
+    ];
+    for (written, want) in runs {
+        let d = tempfile::tempdir().expect("tmp");
+        let e = Env::new(d.path());
+        for (id, ago) in ended {
+            e.write(&e.sub(id), &shape(id, ago, written.contains(&id)));
+        }
+        for (id, ago) in [("l0", 2.0), ("l1", 1.0)] {
+            e.write(&e.sub(id), &shape(id, ago, false));
+        }
+        assert_eq!(fps(&e.run()), want, "ended files written: {written:?}");
+    }
+}
+
 #[test]
 fn family_fable_is_not_priced_as_sonnet() {
     let u = json!({"input_tokens": 10, "output_tokens": 1000, "cache_read_input_tokens": 50_000});

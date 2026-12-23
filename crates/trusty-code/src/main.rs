@@ -162,17 +162,28 @@ enum Command {
         #[arg(long, conflicts_with = "project")]
         projectless: bool,
 
-        /// Run the DELEGATING PM instead of the solo agent (#8184).
+        /// Run the SOLO agent instead of the delegating PM (#12780).
         ///
-        /// An interactive session runs one agent that reads, edits and runs
-        /// commands itself; the stock `pm` card asks before `bash`,
-        /// `write_file`, `write_files` and `edit` (#3422), and reads are
-        /// unprompted. This flag restores the pre-#8184 shape: the
-        /// top-level agent gets `delegate_to_agent` and hands implementation
-        /// work to a sub-agent instead of doing it. Sent as
-        /// `session.create`'s `delegate` param.
-        #[arg(long)]
+        /// The default session is manager mode: the top-level agent gets
+        /// `delegate_to_agent` and hands implementation work to a sub-agent
+        /// (owner decision D3d). This flag asks for the solo agent, which
+        /// reads, edits and runs commands itself; the stock `pm` card asks
+        /// before `bash`, `write_file`, `write_files` and `edit` (#3422).
+        /// The parsed field is the resolved mode: `true` unless this flag is
+        /// given. Sent as `session.create`'s `delegate` param.
+        // #12780: SetFalse makes delegate mode the default.
+        #[arg(long = "no-delegate", action = clap::ArgAction::SetFalse)]
         delegate: bool,
+
+        /// Run the delegating PM. This is the default (#12780); the flag
+        /// stays so scripts that pass it keep working.
+        #[arg(long = "delegate", conflicts_with = "delegate")]
+        delegate_flag: bool,
+
+        // #12707: the same model and provider flags as `run-task`, sent on
+        // every `task.run` this TUI session issues.
+        #[command(flatten)]
+        models: trusty_code::provider::ModelSelection,
     },
 
     /// Create (or target) a session, run a task through it via the daemon's
@@ -211,22 +222,14 @@ enum Command {
         #[arg(long)]
         json: bool,
 
-        /// Override the python-engineer's model for this run only (#1035).
-        /// Falls back to the `TCODE_ENGINEER_MODEL` env var, then the agent
-        /// config's own model.
-        #[arg(long, value_name = "SLUG")]
-        engineer_model: Option<String>,
-
-        /// Override the TOP-LEVEL agent's own model for this run only
-        /// (#8030) — the half `--engineer-model` never covered. Falls back to
-        /// `TCODE_PM_MODEL`, then the agent's front-matter `model:`, then the
-        /// built-in default. Accepts the short `opus`/`sonnet`/`haiku`
-        /// aliases. Applies to both execution paths.
-        #[arg(long, value_name = "SLUG")]
-        pm_model: Option<String>,
+        // #12707: `--engineer-model`, `--pm-model` and the two provider
+        // flags, shared with `tcode tui`.
+        #[command(flatten)]
+        models: trusty_code::provider::ModelSelection,
 
         /// Override the top-level loop's turn cap for this run only (#8128).
-        /// Falls back to `TCODE_MAX_TURNS`, then the loop's built-in 8. Raise
+        /// Falls back to `TCODE_MAX_TURNS`, then the loop's built-in 8, or
+        /// 40 in micro mode. Raise
         /// it for a multi-step delivery task. Applies to both execution
         /// paths. Must be at least 1.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
@@ -238,10 +241,28 @@ enum Command {
         legacy_in_process: bool,
 
         /// Per-call `HarnessMode` override (#2059, vision spec §5.9):
-        /// `daily-driver` or `parity`. Passed as `task.run`'s `mode` param
-        /// (thin-client path only — ignored under `--legacy-in-process`,
-        /// which has no mode concept). `TRUSTY_CODE_MODE` still overrides
-        /// this per the resolution precedence in `crate::mode`'s docs.
+        /// `daily-driver`, `parity` or `micro`. Passed as `task.run`'s `mode`
+        /// param (thin-client path only; `--legacy-in-process` always runs
+        /// `daily-driver` and refuses `micro`). `TRUSTY_CODE_MODE` still
+        /// overrides this, but a run that asks for `micro` fails instead of
+        /// running another mode.
+        ///
+        /// `micro` (#13775) runs AGENT alone with a short prompt and one tool,
+        /// `bash`, in a sandbox that can write only in the project and in one
+        /// temp directory per run. AGENT must have `bash` and no permission
+        /// rule for another tool. The project may not be `/`, the home
+        /// directory or a directory above it. The run is also refused when the
+        /// home directory cannot be determined. The sandbox limits file writes
+        /// only. The shell can read any file the user can read, credentials included,
+        /// and can use the network. A command can ask a service outside the
+        /// sandbox to write for it. It can also change the project's `.git`:
+        /// check its config and hooks before you run git there. Build output
+        /// must go inside the project. On Linux, changing the permissions,
+        /// ownership, attributes or timestamps of outside files is not
+        /// blocked. macOS uses sandbox-exec; Linux needs Landlock on kernel
+        /// 6.2 or newer; elsewhere the run is refused. A run started from the
+        /// command line has no trusty-mpm guard: only a session managed by
+        /// trusty-mpm checks each command with it.
         #[arg(long, value_name = "MODE")]
         mode: Option<String>,
 
@@ -559,6 +580,8 @@ async fn main() -> Result<()> {
         trusty_code::logging::init_tracing();
         None
     };
+    // #12707: user-level agents and skills (Claude Code, trusty-mpm), read-only.
+    trusty_code::paths::mpm::install_process_user_tier();
 
     match cli.command {
         Command::Serve {
@@ -575,26 +598,29 @@ async fn main() -> Result<()> {
         // failure.
         // #4512: that failure is now rare — a missing daemon is started, not
         // reported.
-        // #8184: `--delegate` is the ONE opt-in back to the delegating PM.
+        // #12780: `delegate` is the resolved mode — manager by default,
+        // `--no-delegate` for the solo agent.
         Command::Tui {
             project,
             projectless,
             delegate,
-        } => run_thin_client(cli::tui::run(project, projectless, delegate), "tui").await,
+            delegate_flag: _,
+            models,
+        } => run_thin_client(cli::tui::run(project, projectless, delegate, models), "tui").await,
 
         Command::RunTask {
             agent,
             task,
             project,
             json,
-            engineer_model,
+            // #12707: the shared model/provider flags.
+            models,
             legacy_in_process,
             mode,
             timeout_seconds,
             permission_mode,
             no_delegate,
-            // #8030/#8128: both reach either execution path below.
-            pm_model,
+            // #8128: reaches either execution path below.
             max_turns,
         } => {
             if legacy_in_process {
@@ -607,13 +633,17 @@ async fn main() -> Result<()> {
                     &task,
                     &project,
                     json,
-                    engineer_model,
+                    models.engineer_model,
                     timeout_seconds,
                     permission_mode,
                     // #8031: single-agent run — no `delegate_to_agent`.
                     no_delegate,
-                    pm_model,
+                    models.pm_model,
                     max_turns,
+                    models.pm_provider,
+                    models.engineer_provider,
+                    // #13775: this path refuses micro mode.
+                    mode.as_deref(),
                 )
                 .await
             } else {
@@ -623,13 +653,12 @@ async fn main() -> Result<()> {
                     &agent,
                     &task,
                     json,
-                    engineer_model,
                     mode,
                     timeout_seconds,
                     // #8031: single-agent run — no `delegate_to_agent`.
                     no_delegate,
-                    pm_model,
                     max_turns,
+                    models,
                 )
                 .await
                 {

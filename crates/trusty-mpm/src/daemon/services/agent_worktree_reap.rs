@@ -93,6 +93,9 @@ use crate::daemon::state::DaemonState;
 use crate::session_manager::decommission::WorktreeRemoval;
 use crate::session_manager::worktree_ignored_output::ignored_output_refusal;
 use crate::session_manager::worktree_liveness::process_holding;
+use crate::session_manager::worktree_open_pr_gate::{
+    OpenPrSkip, PrStateProbe, log_open_pr_summary, open_pr_skip,
+};
 use crate::session_manager::worktree_ownership::{
     AgentDelegationState, AgentWorktreeOwner, SentinelOwner, find_agent_worktree,
     is_harness_agent_worktree, read_sentinel_owner,
@@ -119,6 +122,9 @@ pub enum ReapOutcome {
     Refused(String),
     /// Git failed after deleting some or all of the tree (#8782); never kept.
     PartiallyRemoved(String),
+    /// #12339: left in place for its pull-request state — an open PR, an
+    /// unreadable state, or a detached HEAD.
+    KeptOpenPr(OpenPrSkip),
 }
 
 impl ReapOutcome {
@@ -126,6 +132,7 @@ impl ReapOutcome {
     pub fn refusal(&self) -> Option<&str> {
         match self {
             Self::Refused(r) => Some(r),
+            Self::KeptOpenPr(skip) => Some(&skip.reason),
             _ => None,
         }
     }
@@ -222,6 +229,10 @@ pub(crate) fn delegation_state_for_agent(
 ///    `trusty-memory serve --foreground` started by hand inside an agent
 ///    worktree ran for a day in exactly that blind spot. This gate asks the
 ///    OS instead, and fails toward IN USE when it cannot get an answer.
+///    6a. [`open_pr_skip`] with `pr_probe` → [`ReapOutcome::KeptOpenPr`] when
+///    the branch has an open PR, its PR state cannot be read, or HEAD is
+///    detached (#12339). Fails closed: only a lookup that finds no open PR
+///    passes.
 /// 7. `git worktree remove --force` — force because a clean tree can still hold
 ///    gitignored build output that plain `remove` refuses, and because gates 5,
 ///    5a and 6 have already established there is nothing to lose. A non-zero exit
@@ -240,8 +251,16 @@ pub(crate) fn delegation_state_for_agent(
 /// `reap_never_reports_removed_while_the_path_survives`,
 /// `reap_keeps_gitignored_run_output_in_a_zero_commit_tree`,
 /// `reap_keeps_untracked_run_output_in_a_zero_commit_tree`,
-/// `reap_removes_a_zero_commit_tree_holding_only_build_output`.
-pub(crate) fn reap_worktree(path: &Path, agent_id: &str, in_use: &[PathBuf]) -> ReapOutcome {
+/// `reap_removes_a_zero_commit_tree_holding_only_build_output`,
+/// `reap_keeps_a_worktree_whose_branch_has_an_open_pr_12339`,
+/// `reap_keeps_a_worktree_when_the_pr_lookup_fails_12339`,
+/// `reap_keeps_a_detached_head_worktree_12339`.
+pub(crate) fn reap_worktree(
+    path: &Path,
+    agent_id: &str,
+    in_use: &[PathBuf],
+    pr_probe: PrStateProbe,
+) -> ReapOutcome {
     if !path.exists() {
         return ReapOutcome::AlreadyGone;
     }
@@ -309,6 +328,11 @@ pub(crate) fn reap_worktree(path: &Path, agent_id: &str, in_use: &[PathBuf]) -> 
     // git wrote. Last, because it is the most expensive.
     if let Some(holder) = process_holding(path) {
         return ReapOutcome::Refused(format!("{} is still occupied — {holder}", path.display()));
+    }
+    // #12339: a clean, pushed branch is what an open PR is built on. An
+    // unreadable PR state or a detached HEAD keeps the tree too.
+    if let Some(skip) = open_pr_skip(path, pr_probe) {
+        return ReapOutcome::KeptOpenPr(skip);
     }
     // #4118 pattern: the authoritative ownership read is the one adjacent to
     // the removal. The only in-window transition is another agent claiming this
@@ -501,12 +525,17 @@ async fn reap_and_record(
     id: DelegationId,
 ) -> ReapOutcome {
     let in_use = paths_in_use(state, agent_id).await;
+    // #12339, #12640: the manager's lookup — the budgeted one unless a test
+    // installed a fake.
+    // #12640 r2: a fresh listing, never the sweep's reused one.
+    let pr_probe = state.session_manager().await.reap_pr_state_probe();
     let removal_path = path.clone();
     let reap_agent_id = agent_id.to_string();
-    let outcome =
-        tokio::task::spawn_blocking(move || reap_worktree(&removal_path, &reap_agent_id, &in_use))
-            .await
-            .unwrap_or_else(|e| ReapOutcome::Refused(format!("reap task panicked: {e}")));
+    let outcome = tokio::task::spawn_blocking(move || {
+        reap_worktree(&removal_path, &reap_agent_id, &in_use, pr_probe)
+    })
+    .await
+    .unwrap_or_else(|e| ReapOutcome::Refused(format!("reap task panicked: {e}")));
     if outcome == ReapOutcome::Removed {
         // #8994 S2c: only a removal this reap made; the ledger re-checks it.
         super::worktree_removal_ledger::record_reaped(state, &path).await;
@@ -525,6 +554,8 @@ async fn reap_and_record(
         ReapOutcome::PartiallyRemoved(report) => {
             tracing::warn!(agent_id, path = %path.display(), "agent-worktree reap: {report}");
         }
+        // #12339: logged at debug by the gate; the pass logs one summary.
+        ReapOutcome::KeptOpenPr(_) => {}
     }
     outcome
 }
@@ -618,8 +649,9 @@ fn agent_worktrees_of(store: &Path, session: SessionId) -> Vec<(PathBuf, AgentWo
 /// ended — the same signal #4337 already treats as unambiguous when it clears a
 /// stale `claude_session_id`. That is the strength of proof `SubagentStop`
 /// carries, applied to every child at once, so no gate is weakened to use it: a
-/// candidate still has to pass the sentinel, in-use, git-registry, dirt and
-/// process-liveness gates, and a tree holding unsaved work is still kept.
+/// candidate still has to pass the sentinel, in-use, git-registry, dirt,
+/// process-liveness and open-PR (#12339) gates, and a tree holding unsaved work
+/// is still kept.
 ///
 /// # The returned handle
 ///
@@ -639,7 +671,8 @@ fn agent_worktrees_of(store: &Path, session: SessionId) -> Vec<(PathBuf, AgentWo
 /// `session_end_keeps_a_worktree_that_holds_unsaved_work`,
 /// `session_end_spares_another_sessions_agent`,
 /// `session_end_without_a_cwd_reaps_nothing`,
-/// `session_end_without_a_cwd_resolves_no_store`.
+/// `session_end_without_a_cwd_resolves_no_store`,
+/// `session_end_keeps_a_worktree_whose_branch_has_an_open_pr_12339`.
 pub fn spawn_on_session_end(
     state: &Arc<DaemonState>,
     session: SessionId,
@@ -657,6 +690,7 @@ pub fn spawn_on_session_end(
     let state = Arc::clone(state);
     Some(tokio::spawn(async move {
         let mut summary = SweepSummary::default();
+        let mut open_pr_skips = Vec::new();
         for (path, owner) in candidates {
             // Each candidate resolves its OWN `in_use` set, which excludes its
             // own delegation. These agents never reported a stop, so their
@@ -667,8 +701,18 @@ pub fn spawn_on_session_end(
                 ReapOutcome::AlreadyGone => summary.already_gone += 1,
                 ReapOutcome::Refused(_) => summary.kept += 1,
                 ReapOutcome::PartiallyRemoved(_) => summary.partially_removed += 1,
+                // #12339: kept, and named in this pass's open-PR summary.
+                ReapOutcome::KeptOpenPr(skip) => {
+                    summary.kept += 1;
+                    open_pr_skips.push(skip);
+                }
             }
         }
+        log_open_pr_summary("agent-worktree reap", &open_pr_skips);
+        // #12640: the pass's lookup counts, in one line.
+        crate::session_manager::worktree_open_pr_budget::log_pr_lookup_counts(
+            "agent-worktree reap",
+        );
         let SweepSummary {
             removed,
             already_gone,

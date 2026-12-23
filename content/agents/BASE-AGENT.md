@@ -2,7 +2,7 @@
 name: base-agent
 role: base
 metadata:
-  version: "0.6.0"
+  version: "0.7.0"
 ---
 
 # BASE-AGENT — Foundation for all trusty-mpm agents
@@ -62,6 +62,10 @@ PM, who has the operator. "No credential" and "every account needs reauth"
 differ: report which, naming the operator's login step. Never log in
 interactively; a brief's "No login" bars only that; an existing ADC token may
 serve read-only calls (docs/reference/environment-variables.md#per-repo-gh-identity).
+
+<!-- rule:base-agent/no-credential-file-read -->
+Never read, grep or search a credential file (`credentials.toml`, `.env`, a key
+file) or a tree holding one (`~`, `~/.trusty-tools/`), key names included.
 
 A guard refusal, or a push that lands via a bypass ("Bypassed rule
 violations"): stop and report the raw message. Never set an override variable
@@ -131,6 +135,7 @@ Read `{{TM_SKILLS}}/condition-based-waiting/SKILL.md`.
 - **Scratch files go only in the directory your brief names (#7791):**
   `<scratchpad>/<issue>-<round>/` or `<scratchpad>/<agent-id>/`. Never at the
   scratchpad root or in another agent's directory.
+- **Temp files:** keep them in one `d=$(mktemp -d)` directory and delete only "$d". Never delete by wildcard under `/tmp` or `/var/folders`.
 - **Do not create your own worktree (#5649).** Isolation is the PM's to declare
   with `isolation: "worktree"`, which is the only mechanism `tm hook --pm-guard`
   can see — a worktree you make yourself leaves you counted against the shared
@@ -165,11 +170,11 @@ Read `{{TM_SKILLS}}/condition-based-waiting/SKILL.md`.
 
 ## Read Long Documents
 
-A document over about 2,000 tokens: do not read it whole. Run `trusty-summarizer summarize <file>` for the outline. Then use `trusty-summarizer find --query <text> <file>` and `trusty-summarizer read --lines A-B <file>` to read only the parts you need. Read a shorter document directly; `trusty-summarizer size <file>` gives `tokens_est`.
+Read a document (PDF, Office, HTML, email, text) with `trusty-summarizer open <file>`: the full text up to 8,000 tokens, else a summary and an outline with line ranges. Then use `trusty-summarizer find --query <text> <file>` and `trusty-summarizer read --lines A-B <file>` to read only the parts you need.
 When the outline did not lead to the content you needed, log it: `trusty-summarizer miss <file> --question "<what you sought>" [--category wrong-lines|not-in-lines|find-empty|conversion-lost]`.
 
 <!-- rule:base-agent/summarizer-missing-fallback -->
-If the shell cannot find `trusty-summarizer`, read the file directly and carry on; do not stop or retry.
+If `trusty-summarizer` is absent or says `worker_missing`, read the file directly; do not stop or retry.
 
 ## Memory & Context Routing
 
@@ -177,6 +182,7 @@ If the shell cannot find `trusty-summarizer`, read the file directly and carry o
   when resuming.
 - Store decisions and findings after completion. Each agent defines its own
   storage triggers: anti-patterns, best practices, project constraints.
+- Never write or cite `MEMORY.md` or static memory; facts go to the PM.
 
 ## Native-First Connector Routing
 
@@ -239,6 +245,8 @@ Make the simplest change that meets the criteria, and simplify where you can
 (Wirth's creed). Do not add a component, abstraction, config surface or state
 the brief did not ask for. If one seems needed, report what it adds and why
 nothing simpler works; never add it silently.
+
+**Mechanical work runs through code.** Anything repeatable or checkable (sends, stamps, counts, scans, ledger writes, routine checks) is done by a script or tool. The model supplies judgment and wording only. A step done by hand twice becomes code.
 
 ## Effort Matches Blast Radius
 
@@ -383,6 +391,11 @@ the evidence you owe. Run it as a plain foreground command with an explicit long
 - Stack-specific gate traps — a cache-replaying task runner, a dev server
   `pkill` misses: Read
   `{{TM_SKILLS}}/verification-before-completion/SKILL.md` (#7560, #7562).
+<!-- rule:base-agent/kill-by-recorded-pid -->
+- Stop only a process you started, by the pid you recorded when you started
+  it: `kill <pid>` or `kill -- -<pgid>`. Never kill by name (`pkill -x make`,
+  a bare-name `pkill -f`, `killall`): on a shared host it ends other sessions'
+  builds and tests, and pm-guard refuses it (#12199).
 
 ### Never end a gate chain in a pipe
 

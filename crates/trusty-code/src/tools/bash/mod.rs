@@ -13,6 +13,7 @@
 //! exit, timeout-kill, cwd honoring, stdout/stderr truncation, registry
 //! registration, and dispatch.
 
+mod sandbox;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +27,9 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::tools::traits::{ServiceTier, ToolExecutor, ToolResult};
+
+use sandbox::Sandbox;
+pub use sandbox::{SandboxError, SandboxedBashTool};
 
 /// Maximum bytes captured from stdout or stderr before truncation.
 pub(crate) const MAX_OUTPUT_BYTES: usize = 100 * 1024; // 100 KB
@@ -99,6 +103,14 @@ impl ToolExecutor for BashTool {
     /// What: Returns a `{ type: "function", function: { … } }` Value.
     /// Test: Checked via `bash::tests::registry_registration_and_dispatch`.
     fn schema(&self) -> Value {
+        // #12707: state this tool's real default, never a fixed 120, so a
+        // model that copies the number passes the same value it would omit.
+        let timeout_text = format!(
+            "Optional timeout in seconds. Omit it to use this run's default of {} s, \
+             which suits long builds and test suites. The child process (and its \
+             group) is killed on expiry.",
+            self.default_timeout.as_secs()
+        );
         json!({
             "type": "function",
             "function": {
@@ -113,7 +125,7 @@ impl ToolExecutor for BashTool {
                         },
                         "timeout_secs": {
                             "type": "integer",
-                            "description": "Optional timeout in seconds. Defaults to 120. The child process (and its group) is killed on expiry.",
+                            "description": timeout_text,
                             "minimum": 1
                         }
                     },
@@ -137,6 +149,19 @@ impl ToolExecutor for BashTool {
     }
 
     async fn execute(&self, args: Value) -> ToolResult {
+        self.run(args, None).await
+    }
+}
+
+impl BashTool {
+    /// Runs one call, confined when `sandbox` is given.
+    ///
+    /// Why: #13775: one body keeps the timeout, group kill and output capture
+    /// the same for the plain and the confined tool.
+    /// What: `None` runs `sh -c` as the user. With a sandbox, a command that
+    /// cannot be confined is refused before anything is spawned.
+    /// Test: `bash::tests`, `bash::sandbox::tests`.
+    async fn run(&self, args: Value, sandbox: Option<&Sandbox>) -> ToolResult {
         // ── Parse arguments ────────────────────────────────────────────────
         let Some(command) = args.get("command").and_then(Value::as_str) else {
             return ToolResult::err("bash: missing required 'command' parameter");
@@ -152,8 +177,19 @@ impl ToolExecutor for BashTool {
         let call_timeout = Duration::from_secs(timeout_secs);
 
         // ── Build the subprocess ───────────────────────────────────────────
-        let mut cmd = Command::new("sh");
-        cmd.arg("-c").arg(command);
+        let mut cmd = match sandbox {
+            None => {
+                let mut sh = Command::new("sh");
+                sh.arg("-c").arg(command);
+                sh
+            }
+            Some(sandbox) => match sandbox.shell_command(command).await {
+                Ok(confined) => confined,
+                Err(e) => {
+                    return ToolResult::err(format!("bash: command refused, not sandboxed: {e}"));
+                }
+            },
+        };
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
         cmd.stdin(std::process::Stdio::null());
@@ -178,12 +214,24 @@ impl ToolExecutor for BashTool {
             });
         }
 
+        // #12707: a dropped future (the agent loop's deadline) kills the shell.
+        cmd.kill_on_drop(true);
+
         let mut child = match cmd.spawn() {
             Ok(c) => c,
+            // #13775: a sandbox set up in the child reports its failure here.
+            Err(e) if sandbox.is_some() => {
+                return ToolResult::err(format!(
+                    "bash: command refused, cannot start it sandboxed: {e}"
+                ));
+            }
             Err(e) => {
                 return ToolResult::err(format!("bash: failed to spawn command: {e}"));
             }
         };
+        // #12707: and the rest of its process group, which `kill_on_drop`
+        // does not reach. Disarmed once the child is reaped.
+        let mut group_guard = ProcessGroupGuard::new(child.id());
 
         // Grab the piped handles before consuming `child` in the wait call.
         let mut stdout_handle = child.stdout.take().expect("stdout is piped");
@@ -198,7 +246,13 @@ impl ToolExecutor for BashTool {
             let (stdout_res, stderr_res, wait_res) = tokio::join!(
                 read_capped(&mut stdout_handle, MAX_OUTPUT_BYTES),
                 read_capped(&mut stderr_handle, MAX_OUTPUT_BYTES),
-                child.wait()
+                async {
+                    let reaped = child.wait().await;
+                    // #12707: the pgid may be reused once the shell is
+                    // reaped, even while a descendant still holds stdout.
+                    group_guard.disarm();
+                    reaped
+                }
             );
 
             stdout_bytes.extend_from_slice(&stdout_res);
@@ -233,6 +287,7 @@ impl ToolExecutor for BashTool {
                 // itself).
                 let _ = child.kill().await;
                 let _ = child.wait().await;
+                group_guard.disarm();
 
                 ToolResult::err(format!(
                     "bash: command timed out after {timeout_secs}s and was killed\ncommand: {command}"
@@ -241,6 +296,8 @@ impl ToolExecutor for BashTool {
 
             // ── Completed (exit 0 or non-zero) ────────────────────────────
             Ok(Ok((stdout_bytes, stderr_bytes, status))) => {
+                // The shell exited on its own; its group is not ours to kill.
+                group_guard.disarm();
                 let stdout = lossy_truncated(&stdout_bytes, MAX_OUTPUT_BYTES);
                 let stderr = lossy_truncated(&stderr_bytes, MAX_OUTPUT_BYTES);
                 let exit_code = status.code().unwrap_or(-1);
@@ -279,6 +336,46 @@ impl ToolExecutor for BashTool {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/// Kills a spawned command's process group when dropped while armed.
+///
+/// Why: #12707: the agent loop's deadline drops `BashTool::execute` before the
+/// tool's own timeout arm runs. The child is `setsid`'d, so `kill_on_drop`
+/// reaches only the shell and its descendants orphan.
+/// What: holds the child's pid, which is its pgid after `setsid`; `Drop` sends
+/// `SIGKILL` to `-pgid` unless [`ProcessGroupGuard::disarm`] ran first (the
+/// child was reaped). A no-op off Unix or when the pid is unknown.
+/// Test: `bash::tests::dropped_execute_kills_the_process_group`.
+struct ProcessGroupGuard {
+    pgid: Option<i32>,
+}
+
+impl ProcessGroupGuard {
+    fn new(pid: Option<u32>) -> Self {
+        Self {
+            pgid: pid.and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 0),
+        }
+    }
+
+    /// The child was reaped; dropping must not signal a group id that the
+    /// kernel may reuse.
+    fn disarm(&mut self) {
+        self.pgid = None;
+    }
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid {
+            // SAFETY: `kill` is async-signal-safe and touches no memory; a
+            // negative id targets the process group the child leads.
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+}
 
 /// Read up to `cap` bytes from an async reader without exceeding memory.
 ///

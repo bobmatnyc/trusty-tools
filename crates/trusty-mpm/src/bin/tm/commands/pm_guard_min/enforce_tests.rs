@@ -14,6 +14,7 @@ fn env_as(architect: bool) -> impl Fn(&Value, &Path) -> GuardEnv {
         cwd: home.to_path_buf(),
         r5_allow: Vec::new(),
         architect,
+        binding: Binding::unbound(),
     }
 }
 
@@ -121,6 +122,7 @@ fn the_release_install_paths_pass_rule_1() {
         cwd: home.join("elsewhere"),
         r5_allow: Vec::new(),
         architect: false,
+        binding: Binding::unbound(),
     };
     let bash = |cmd: &str| {
         decide(
@@ -156,4 +158,26 @@ fn the_release_install_paths_pass_rule_1() {
             "{cmd} must be refused"
         );
     }
+}
+
+/// #12505: a subagent's by-name kill is refused with the full guard's own
+/// GP-055 reason, and the log line carries no command text.
+#[test]
+fn a_subagent_name_kill_is_refused_with_the_floor_reason_12505() {
+    let home = tempfile::tempdir().unwrap();
+    let cmd = "pkill -f 'sleep 60'";
+    let raw = json!({ "session_id": "s-12505", "agent_id": "a-12505", "tool_name": "Bash",
+        "tool_input": { "command": cmd } })
+    .to_string()
+    .into_bytes();
+    let Outcome::RefuseNameKill { line, reason } =
+        decide(Some(&raw), Some(home.path()), &env_as(false))
+    else {
+        panic!("a subagent's pattern kill must be refused");
+    };
+    assert_eq!(Some(reason), evaluate_name_kill(cmd, Some("s-12505")));
+    assert_eq!(line["rule"], PROCESS_NAME_KILL_RULE);
+    assert_eq!(line["enforced"], true);
+    assert!(!line.to_string().contains("sleep 60"), "{line}");
+    assert_eq!(guard_policy::for_rule(PROCESS_NAME_KILL_RULE).id, "GP-055");
 }

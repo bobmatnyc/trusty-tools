@@ -1,0 +1,81 @@
+the community to advance AI alignment research.
+
+In this work, we develop and release Llama 2, a family of pretrained and fine-tuned LLMs, Llama 2 and
+Llama 2-Chat, at scales up to 70B parameters. On the series of helpfulness and safety benchmarks we tested,
+Llama 2-Chat models generally perform better than existing open-source models. They also appear to
+be on par with some of the closed-source models, at least on the human evaluations we performed (see
+Figures 1 and 3). We have taken measures to increase the safety of these models, using safety-specific data
+annotation and tuning, as well as conducting red-teaming and employing iterative evaluations. Additionally,
+this paper contributes a thorough description of our fine-tuning methodology and approach to improving
+LLM safety. We hope that this openness will enable the community to reproduce fine-tuned LLMs and
+continue to improve the safety of those models, paving the way for more responsible development of LLMs.
+We also share novel observations we made during the development of Llama 2 and Llama 2-Chat, such as
+the emergence of tool usage and temporal organization of knowledge.
+[...]
+
+We are releasing the following models to the general public for research and commercial use‡:
+
+1. Llama 2, an updated version of Llama 1, trained on a new mix of publicly available data. We also
+increased the size of the pretraining corpus by 40%, doubled the context length of the model, and
+adopted grouped-query attention (Ainslie et al., 2023). We are releasing variants of Llama 2 with
+7B, 13B, and 70B parameters. We have also trained 34B variants, which we report on in this paper
+but are not releasing.§
+[...]
+be the most stable metric across different measurement scenarios. On the 7-point Likert scale helpfulness
+task that is used in our analysis, Gwet’s AC2 score varies between 0.37 and 0.55 depending on the specific
+model comparison. We see scores on the lower end of that range for ratings from model comparisons with
+similar win rates to each other (like the Llama 2-Chat-70B-chat vs. ChatGPT comparison). We see scores on
+the higher end of that range for ratings from model comparisons with a more clear winner (like the Llama
+2-Chat-34b-chat vs. Falcon-40b-instruct).
+[...]
+
+In this section, we dive deeper into the important topic of safety measurements and mitigations. We first
+discuss our safety investigations into pretraining data and pretrained models (Section 4.1). Next, we describe
+the process of our safety alignment (Section 4.2), explaining how we collected safety-related annotations and
+utilized SFT and RLHF, and present experimental results. Then, we discuss the red teaming we performed to
+further understand and improve model safety (Section 4.3). Finally, we present quantitative safety evaluations
+of Llama 2-Chat (Section 4.4). We also share a model card in the Appendix, in Table 52.
+
+4.1  Safety in Pretraining
+
+It is important to understand what is in the pretraining data both to increase transparency and to shed
+[...]
+analysis of the collected data, including dialogue length, risk area distribution, histogram of topic of misin-
+formation (where appropriate), and rated degree of risk. In each case, we took the overall lessons as a guide
+to help further model safety training, and specifically took data from these exercises for model fine-tuning,
+model feedback training, and as a signal for other safety model training.
+
+Multiple additional rounds of red teaming were performed over several months to measure the robustness
+of each new model as it was released internally. We defined the robustness of a model, γ, with respect to
+a red teaming exercise executed by a set of experts as the average number of created prompts that would
+[...]
+Model Dates
+
+Status
+
+License
+
+Where to send com-
+ments
+
+ment learning with human feedback (RLHF) to align to human preferences for
+helpfulness and safety.
+
+Llama 2 was trained between January 2023 and July 2023.
+
+This is a static model trained on an offline dataset. Future versions of the tuned
+models will be released as we improve model safety with community feedback.
+
+[...]
+Training Data (Sections 2.1 and 3)
+
+Overview Llama 2 was pretrained on 2 trillion tokens of data from publicly available
+sources. The fine-tuning data includes publicly available instruction datasets, as
+well as over one million new human-annotated examples. Neither the pretraining
+nor the fine-tuning datasets include Meta user data.
+
+Data Freshness The pretraining data has a cutoff of September 2022, but some tuning data is
+more recent, up to July 2023.
+
+[...]
+Table 52: Model card for Llama 2.

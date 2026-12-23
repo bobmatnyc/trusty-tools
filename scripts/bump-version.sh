@@ -69,11 +69,17 @@ tag_prefix_for() {
   echo "${crate_dir}"
 }
 
+# #13646: a crate version is X.Y.Z or X.Y.Z-<prerelease> (e.g. 2.0.0-rc.1);
+# prerelease identifiers are dot-separated [0-9A-Za-z-] runs. Anything else is
+# refused, never guessed at.
+SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+
 usage() {
   echo "Usage: scripts/bump-version.sh <crate-dir> <major|minor|patch> [--no-changelog]" >&2
   echo "" >&2
   echo "  <crate-dir>            directory under crates/ (e.g. trusty-search)" >&2
   echo "  <major|minor|patch>    semver component to increment" >&2
+  echo "                         (a prerelease such as 2.0.0-rc.1 plus any bump finalizes to 2.0.0)" >&2
   echo "  --no-changelog         bump the manifest only; leave changelog.d/ alone" >&2
   echo "" >&2
   echo "Reads the package version from crates/<crate-dir>/Cargo.toml, bumps it," >&2
@@ -96,10 +102,12 @@ usage() {
 read_package_version() {
   local manifest="$1"
   local version
-  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' "${manifest}" \
-    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
-  if [[ -z "${version}" ]]; then
-    echo "ERROR: could not find a package version (version = \"X.Y.Z\") in ${manifest}" >&2
+  # `|| true`: no match must reach the ERROR below, not die silently under
+  # pipefail + errexit (#13646).
+  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9][^"]*"' "${manifest}" \
+    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/' || true)"
+  if [[ -z "${version}" ]] || ! [[ "${version}" =~ ${SEMVER_RE} ]]; then
+    echo "ERROR: could not find a package version (version = \"X.Y.Z[-prerelease]\") in ${manifest}" >&2
     return 1
   fi
   echo "${version}"
@@ -130,12 +138,25 @@ read_package_name() {
 # components: a minor bump zeroes patch; a major bump zeroes minor and patch).
 bump_semver() {
   local current="$1" level="$2"
-  local major minor patch
-  IFS='.' read -r major minor patch <<<"${current}"
+  local core pre major minor patch
+  core="${current%%-*}"
+  pre=""
+  [[ "${current}" == *-* ]] && pre="${current#*-}"
+  IFS='.' read -r major minor patch <<<"${core}"
+  # A prerelease finalizes (npm semantics, #13646): when the level's component
+  # is already the one the prerelease leads up to, the bump just drops the
+  # prerelease (2.0.0-rc.1 + major|minor|patch -> 2.0.0; 1.2.3-rc.1 + patch ->
+  # 1.2.3). Otherwise it bumps as usual (1.2.3-rc.1 + minor -> 1.3.0).
   case "${level}" in
-    major) major=$((major + 1)); minor=0; patch=0 ;;
-    minor) minor=$((minor + 1)); patch=0 ;;
-    patch) patch=$((patch + 1)) ;;
+    major)
+      if [[ -n "${pre}" && "${minor}" -eq 0 && "${patch}" -eq 0 ]]; then :
+      else major=$((major + 1)); minor=0; patch=0; fi ;;
+    minor)
+      if [[ -n "${pre}" && "${patch}" -eq 0 ]]; then :
+      else minor=$((minor + 1)); patch=0; fi ;;
+    patch)
+      if [[ -n "${pre}" ]]; then :
+      else patch=$((patch + 1)); fi ;;
     *)
       echo "ERROR: invalid bump level '${level}' (expected major|minor|patch)" >&2
       return 1

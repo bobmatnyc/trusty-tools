@@ -9,6 +9,12 @@
 //! touchpoint sits in the private `platform` module.
 //! Test: the `*_tests.rs` files beside this module.
 
+// #12479: whether each stored item's ACL still names this binary (read-only).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod acl_check;
+// #12479: the macOS ACL reader behind `acl_check`; public Security calls only.
+#[cfg(target_os = "macos")]
+mod acl_os;
 pub mod agent_deny;
 mod backend;
 // #10524: the Keychain backend's calls over the one vault blob item.
@@ -16,6 +22,15 @@ mod blob_keychain;
 // #10524: `secrets.migrate` — per-item Keychain items into the blob and back.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub(crate) mod blob_migrate;
+// #12590: bounded migrate reads and write lock, and the step that stopped.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) mod migrate_bounds;
+// #12479: re-pin an owned item's ACL by delete + add, restoring on failure.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) mod blob_repin;
+// #12479: whether this binary's new Keychain items trust a stable requirement.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) mod caller_signing;
 // #7520: the server's per-session cache of CLI-backed values; only the
 // server builds one, so without `server` it is never constructed.
 #[cfg_attr(

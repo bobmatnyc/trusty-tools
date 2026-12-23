@@ -619,8 +619,9 @@ pub(crate) async fn handle_kg_bootstrap(state: &AppState, args: Value) -> Result
 /// parameter must be explicitly set to `true` by the operator.
 ///
 /// What:
-/// - `check=true` or `confirm` absent/false: call `check_crates_io` (fresh,
+/// - `check=true` or `confirm` absent/false: call `lookup_crates_io` (fresh,
 ///   bypassing the 24h cache) and return current vs. available. No install.
+///   A failed lookup returns an error on both paths (#12480).
 /// - `confirm=true`: call `upgrade_and_restart`. The MCP response is returned
 ///   BEFORE the process exits so the client receives the result, then the
 ///   daemon restarts (under launchd) or prints a hint (unsupervised). To
@@ -641,7 +642,10 @@ pub(crate) async fn handle_upgrade_tool(state: &AppState, args: Value) -> Result
     let current = env!("CARGO_PKG_VERSION");
 
     // Check-only path: report versions, no install.
-    let info = trusty_common::update::check_crates_io(crate_name, current).await;
+    // #12480: a failed lookup is a tool error, never "already up to date".
+    let info = trusty_common::update::lookup_crates_io(crate_name, current)
+        .await
+        .map_err(anyhow::Error::new)?;
 
     let (latest, is_update) = match &info {
         Some(u) => (u.latest.as_str(), true),

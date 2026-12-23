@@ -1,0 +1,458 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644",
+  "scripts": {
+   "ctx-watch.py": "f98892894a3913cce8227c030aca7fb37f130300",
+   "datg.py": "1b2fb4ea5a013c9d0ba865a7b0ec8b6599b8236e",
+   "fleet-poll-ledger.py": "cee7efdabf50051bfadad8c2c7468b63f2a39067",
+   "fleet-poll.py": "449d79f5a68bf49cbdc73e7bcf9549fdb6109d4a",
+   "il-cron.py": "4f0736e06c07086349823a42be5103b04ec1afaa",
+   "il_remind.py": "d45dbbde9ce7361b02a2b63dbe72c46fc20086fa",
+   "share_requests.py": "f96c95dcf1aef80bfa5d6e45cdb7948fe2a850a6"
+  }
+ },
+ "path": "/usr/bin:/bin",
+ "cases": [
+  {
+   "name": "il-cron-gated",
+   "step": "il_cron",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "IL_SCHEDULE": "{tmp}/local/il-schedule.json",
+    "IL_CRON_STATE": "{tmp}/inbox/il-cron-state.json",
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox"
+   },
+   "files": {
+    "local/il-schedule.json": "{\"jobs\": [{\"name\": \"echo-fail\", \"command\": \"/bin/sh -c 'echo boom; exit 3'\", \"due\": \"2026-11-30T00:00Z\", \"every\": \"1d\"}], \"sessions\": []}",
+    "inbox/il-cron-state.json": "{\"last_cycle\": 1796126390.0}"
+   },
+   "watch": [
+    "inbox/il-cron-state.json"
+   ],
+   "alerts": [],
+   "logged": [],
+   "after": {
+    "inbox/il-cron-state.json": "{\"last_cycle\": 1796126390.0}"
+   }
+  },
+  {
+   "name": "il-cron-job-gives-up",
+   "step": "il_cron",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "IL_SCHEDULE": "{tmp}/local/il-schedule.json",
+    "IL_CRON_STATE": "{tmp}/inbox/il-cron-state.json",
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox"
+   },
+   "files": {
+    "local/il-schedule.json": "{\"jobs\": [{\"name\": \"echo-fail\", \"command\": \"/bin/sh -c 'echo boom; exit 3'\", \"due\": \"2026-11-30T00:00Z\", \"every\": \"1d\"}], \"sessions\": []}",
+    "inbox/il-cron-state.json": "{\"last_cycle\": 0, \"jobs\": {\"echo-fail\": {\"fails\": 2}}}"
+   },
+   "watch": [
+    "inbox/il-cron-state.json"
+   ],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "il_cron",
+     "fingerprint": "il-cron|echo-fail|2026-12-01T12",
+     "detail": "job echo-fail failed 3 times: boom",
+     "display": "il_cron: job echo-fail failed 3 times: boom"
+    }
+   ],
+   "logged": [],
+   "after": {
+    "inbox/il-cron-state.json": "{\"last_cycle\": 1796126400.0, \"jobs\": {\"echo-fail\": {\"fails\": 0, \"last_run\": 1796126400.0, \"last_result\": \"fail: boom\", \"gave_up_at\": 1796126400.0}}}"
+   }
+  },
+  {
+   "name": "il-cron-dry-run-writes-nothing",
+   "step": "il_cron",
+   "dry": true,
+   "now": 1796126400.0,
+   "env": {
+    "IL_SCHEDULE": "{tmp}/local/il-schedule.json",
+    "IL_CRON_STATE": "{tmp}/inbox/il-cron-state.json",
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox"
+   },
+   "files": {
+    "local/il-schedule.json": "{\"jobs\": [{\"name\": \"echo-fail\", \"command\": \"/bin/sh -c 'echo boom; exit 3'\", \"due\": \"2026-11-30T00:00Z\", \"every\": \"1d\"}], \"sessions\": []}",
+    "inbox/il-cron-state.json": "{\"last_cycle\": 0, \"jobs\": {\"echo-fail\": {\"fails\": 2}}}"
+   },
+   "watch": [
+    "inbox/il-cron-state.json"
+   ],
+   "alerts": [],
+   "logged": [],
+   "after": {
+    "inbox/il-cron-state.json": "{\"last_cycle\": 0, \"jobs\": {\"echo-fail\": {\"fails\": 2}}}"
+   }
+  },
+  {
+   "name": "il-cron-state-not-an-object",
+   "step": "il_cron",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "IL_SCHEDULE": "{tmp}/local/il-schedule.json",
+    "IL_CRON_STATE": "{tmp}/inbox/il-cron-state.json",
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox"
+   },
+   "files": {
+    "local/il-schedule.json": "{\"jobs\": [{\"name\": \"echo-fail\", \"command\": \"/bin/sh -c 'echo boom; exit 3'\", \"due\": \"2026-11-30T00:00Z\", \"every\": \"1d\"}], \"sessions\": []}",
+    "inbox/il-cron-state.json": "[1]"
+   },
+   "watch": [
+    "inbox/il-cron-state.json"
+   ],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "il_cron",
+     "fingerprint": "il-cron|error|AttributeError",
+     "detail": "il-cron error AttributeError: 'list' object has no attribute 'get'",
+     "display": "il_cron: il-cron error AttributeError: 'list' object has no attribute 'get'"
+    }
+   ],
+   "logged": [],
+   "after": {
+    "inbox/il-cron-state.json": "[1]"
+   }
+  },
+  {
+   "name": "share-queued",
+   "step": "share_request",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox"
+   },
+   "files": {
+    "inbox/share-requests.jsonl": "{\"id\": \"sr-1\", \"ts\": \"2026-12-01T11:00:00Z\", \"target\": \"slack\", \"project\": \"p\", \"path\": \"briefs/a.md\", \"mb_id\": \"MB0001\", \"title\": \"First brief\", \"status\": \"queued\"}\n{\"id\": \"sr-2\", \"ts\": \"2026-12-01T11:01:00Z\", \"target\": \"notion\", \"project\": \"p\", \"path\": \"briefs/b.md\", \"mb_id\": null, \"title\": \"Second brief\", \"status\": \"queued\"}\n{\"id\": \"sr-3\", \"ts\": \"2026-12-01T11:02:00Z\", \"target\": \"slack\", \"project\": \"p\", \"path\": \"briefs/c.md\", \"mb_id\": \"MB0003\", \"title\": \"Sent already\", \"status\": \"done\"}\nnot json\n"
+   },
+   "watch": [
+    "inbox/share-requests.jsonl"
+   ],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "share_request",
+     "fingerprint": "sr-1",
+     "detail": "slack MB0001 First brief",
+     "display": "share_request: slack MB0001 First brief"
+    },
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "share_request",
+     "fingerprint": "sr-2",
+     "detail": "notion - Second brief",
+     "display": "share_request: notion - Second brief"
+    }
+   ],
+   "logged": [],
+   "after": {
+    "inbox/share-requests.jsonl": "{\"id\": \"sr-1\", \"ts\": \"2026-12-01T11:00:00Z\", \"target\": \"slack\", \"project\": \"p\", \"path\": \"briefs/a.md\", \"mb_id\": \"MB0001\", \"title\": \"First brief\", \"status\": \"queued\"}\n{\"id\": \"sr-2\", \"ts\": \"2026-12-01T11:01:00Z\", \"target\": \"notion\", \"project\": \"p\", \"path\": \"briefs/b.md\", \"mb_id\": null, \"title\": \"Second brief\", \"status\": \"queued\"}\n{\"id\": \"sr-3\", \"ts\": \"2026-12-01T11:02:00Z\", \"target\": \"slack\", \"project\": \"p\", \"path\": \"briefs/c.md\", \"mb_id\": \"MB0003\", \"title\": \"Sent already\", \"status\": \"done\"}\nnot json\n"
+   }
+  },
+  {
+   "name": "share-no-queue",
+   "step": "share_request",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox"
+   },
+   "files": {},
+   "watch": [
+    "inbox/share-requests.jsonl"
+   ],
+   "alerts": [],
+   "logged": [],
+   "after": {
+    "inbox/share-requests.jsonl": null
+   }
+  },
+  {
+   "name": "share-row-missing-title",
+   "step": "share_request",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox"
+   },
+   "files": {
+    "inbox/share-requests.jsonl": "{\"id\": \"sr-9\", \"target\": \"slack\", \"status\": \"queued\"}\n"
+   },
+   "watch": [
+    "inbox/share-requests.jsonl"
+   ],
+   "alerts": [],
+   "logged": [
+    "share requests ERROR KeyError: 'title'"
+   ],
+   "after": {
+    "inbox/share-requests.jsonl": "{\"id\": \"sr-9\", \"target\": \"slack\", \"status\": \"queued\"}\n"
+   }
+  },
+  {
+   "name": "reminder-fires",
+   "step": "reminder",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"ab\",\"v\":4,\"config\":{\"block_after\":\"2026-10-12T13:30Z\"},\"goals\":[{\"id\":\"ab-G01\",\"rank\":1,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"standing: collects tasks that meet no other goal\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"ab-T01\",\"goal\":\"ab-G01\",\"title\":\"Ship the thing\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-12-15T22:13Z\",\"done_when\":\"it ships\",\"reminders\":[{\"n\":1,\"at\":\"2026-12-01T09:00Z\",\"every\":null,\"note\":\"check the rollout\",\"state\":\"pending\"},{\"n\":2,\"at\":\"2026-12-01T10:00Z\",\"every\":\"1d\",\"note\":\"second one\",\"state\":\"pending\"}]}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-12-15T22:13Z\",\"written_epoch\":1797372836}}\n",
+    "local/il/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-init\",\"ev\":\"open\",\"note\":\"init\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"open\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #1 2026-12-01T09:00Z\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #2 2026-12-01T10:00Z\"}\n"
+   },
+   "watch": [
+    "local/il/.trusty-mpm/datg/state.json",
+    "local/il/.trusty-mpm/datg/log.jsonl"
+   ],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "reminder",
+     "fingerprint": "cb9eebc29053",
+     "detail": "ab-T01 #1: check the rollout (due 2026-12-01T09:00Z; task: Ship the thing)",
+     "display": "reminder: ab-T01 #1: check the rollout (due 2026-12-01T09:00Z; task: Ship the thing)"
+    },
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "reminder",
+     "fingerprint": "3c2a10b33230",
+     "detail": "ab-T01 #2: second one (due 2026-12-01T10:00Z; task: Ship the thing)",
+     "display": "reminder: ab-T01 #2: second one (due 2026-12-01T10:00Z; task: Ship the thing)"
+    }
+   ],
+   "logged": [],
+   "after": {
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"ab\",\"v\":5,\"config\":{\"block_after\":\"2026-10-12T13:30Z\"},\"goals\":[{\"id\":\"ab-G01\",\"rank\":1,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"standing: collects tasks that meet no other goal\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"ab-T01\",\"goal\":\"ab-G01\",\"title\":\"Ship the thing\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-12-15T22:13Z\",\"done_when\":\"it ships\",\"reminders\":[{\"n\":1,\"at\":\"2026-12-01T09:00Z\",\"every\":null,\"note\":\"check the rollout\",\"state\":\"fired\",\"fired_at\":\"2026-12-01T12:00Z\",\"fires\":1},{\"n\":2,\"at\":\"2026-12-01T10:00Z\",\"every\":\"1d\",\"note\":\"second one\",\"state\":\"fired\",\"fired_at\":\"2026-12-01T12:00Z\",\"fires\":1}]}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-12-15T22:13Z\",\"written_epoch\":1797372836}}\n",
+    "local/il/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-init\",\"ev\":\"open\",\"note\":\"init\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"open\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #1 2026-12-01T09:00Z\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #2 2026-12-01T10:00Z\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #1 fired\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #2 fired\"}\n"
+   }
+  },
+  {
+   "name": "reminder-dry-run-writes-nothing",
+   "step": "reminder",
+   "dry": true,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"ab\",\"v\":4,\"config\":{\"block_after\":\"2026-10-12T13:30Z\"},\"goals\":[{\"id\":\"ab-G01\",\"rank\":1,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"standing: collects tasks that meet no other goal\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"ab-T01\",\"goal\":\"ab-G01\",\"title\":\"Ship the thing\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-12-15T22:13Z\",\"done_when\":\"it ships\",\"reminders\":[{\"n\":1,\"at\":\"2026-12-01T09:00Z\",\"every\":null,\"note\":\"check the rollout\",\"state\":\"pending\"},{\"n\":2,\"at\":\"2026-12-01T10:00Z\",\"every\":\"1d\",\"note\":\"second one\",\"state\":\"pending\"}]}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-12-15T22:13Z\",\"written_epoch\":1797372837}}\n",
+    "local/il/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-init\",\"ev\":\"open\",\"note\":\"init\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"open\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #1 2026-12-01T09:00Z\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #2 2026-12-01T10:00Z\"}\n"
+   },
+   "watch": [
+    "local/il/.trusty-mpm/datg/state.json",
+    "local/il/.trusty-mpm/datg/log.jsonl"
+   ],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "reminder",
+     "fingerprint": "cb9eebc29053",
+     "detail": "ab-T01 #1: check the rollout (due 2026-12-01T09:00Z; task: Ship the thing)",
+     "display": "reminder: ab-T01 #1: check the rollout (due 2026-12-01T09:00Z; task: Ship the thing)"
+    },
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "",
+     "pane": "",
+     "kind": "reminder",
+     "fingerprint": "3c2a10b33230",
+     "detail": "ab-T01 #2: second one (due 2026-12-01T10:00Z; task: Ship the thing)",
+     "display": "reminder: ab-T01 #2: second one (due 2026-12-01T10:00Z; task: Ship the thing)"
+    }
+   ],
+   "logged": [],
+   "after": {
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"ab\",\"v\":4,\"config\":{\"block_after\":\"2026-10-12T13:30Z\"},\"goals\":[{\"id\":\"ab-G01\",\"rank\":1,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"standing: collects tasks that meet no other goal\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"ab-T01\",\"goal\":\"ab-G01\",\"title\":\"Ship the thing\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-12-15T22:13Z\",\"done_when\":\"it ships\",\"reminders\":[{\"n\":1,\"at\":\"2026-12-01T09:00Z\",\"every\":null,\"note\":\"check the rollout\",\"state\":\"pending\"},{\"n\":2,\"at\":\"2026-12-01T10:00Z\",\"every\":\"1d\",\"note\":\"second one\",\"state\":\"pending\"}]}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-12-15T22:13Z\",\"written_epoch\":1797372837}}\n",
+    "local/il/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-init\",\"ev\":\"open\",\"note\":\"init\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"open\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #1 2026-12-01T09:00Z\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #2 2026-12-01T10:00Z\"}\n"
+   }
+  },
+  {
+   "name": "reminder-none-due",
+   "step": "reminder",
+   "dry": false,
+   "now": 1796112000.0,
+   "env": {},
+   "files": {
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"ab\",\"v\":4,\"config\":{\"block_after\":\"2026-10-12T13:30Z\"},\"goals\":[{\"id\":\"ab-G01\",\"rank\":1,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"standing: collects tasks that meet no other goal\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"ab-T01\",\"goal\":\"ab-G01\",\"title\":\"Ship the thing\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-12-15T22:13Z\",\"done_when\":\"it ships\",\"reminders\":[{\"n\":1,\"at\":\"2026-12-01T09:00Z\",\"every\":null,\"note\":\"check the rollout\",\"state\":\"pending\"},{\"n\":2,\"at\":\"2026-12-01T10:00Z\",\"every\":\"1d\",\"note\":\"second one\",\"state\":\"pending\"}]}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-12-15T22:13Z\",\"written_epoch\":1797372837}}\n",
+    "local/il/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-init\",\"ev\":\"open\",\"note\":\"init\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"open\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #1 2026-12-01T09:00Z\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #2 2026-12-01T10:00Z\"}\n"
+   },
+   "watch": [
+    "local/il/.trusty-mpm/datg/state.json",
+    "local/il/.trusty-mpm/datg/log.jsonl"
+   ],
+   "alerts": [],
+   "logged": [],
+   "after": {
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"ab\",\"v\":4,\"config\":{\"block_after\":\"2026-10-12T13:30Z\"},\"goals\":[{\"id\":\"ab-G01\",\"rank\":1,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"standing: collects tasks that meet no other goal\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"ab-T01\",\"goal\":\"ab-G01\",\"title\":\"Ship the thing\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-12-15T22:13Z\",\"done_when\":\"it ships\",\"reminders\":[{\"n\":1,\"at\":\"2026-12-01T09:00Z\",\"every\":null,\"note\":\"check the rollout\",\"state\":\"pending\"},{\"n\":2,\"at\":\"2026-12-01T10:00Z\",\"every\":\"1d\",\"note\":\"second one\",\"state\":\"pending\"}]}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-12-15T22:13Z\",\"written_epoch\":1797372837}}\n",
+    "local/il/.trusty-mpm/datg/log.jsonl": "{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-init\",\"ev\":\"open\",\"note\":\"init\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"open\",\"note\":\"Ship the thing\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #1 2026-12-01T09:00Z\"}\n{\"t\":\"2026-12-15T22:13Z\",\"id\":\"ab-T01\",\"ev\":\"update\",\"note\":\"reminder #2 2026-12-01T10:00Z\"}\n"
+   }
+  },
+  {
+   "name": "reminder-state-missing",
+   "step": "reminder",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {},
+   "watch": [
+    "local/il/.trusty-mpm/datg/state.json"
+   ],
+   "alerts": [],
+   "logged": [
+    "reminders ERROR DatgError: state.json missing; run init"
+   ],
+   "after": {
+    "local/il/.trusty-mpm/datg/state.json": null
+   }
+  },
+  {
+   "name": "reminder-state-bad-shape",
+   "step": "reminder",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {},
+   "files": {
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"ab\"}"
+   },
+   "watch": [
+    "local/il/.trusty-mpm/datg/state.json",
+    "local/il/.trusty-mpm/datg/log.jsonl"
+   ],
+   "alerts": [],
+   "logged": [
+    "reminders ERROR DatgError: state.json malformed (bad shape); refusing to write"
+   ],
+   "after": {
+    "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"ab\"}",
+    "local/il/.trusty-mpm/datg/log.jsonl": null
+   }
+  },
+  {
+   "name": "ctx-watch-no-sessions",
+   "step": "ctx_watch",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "IL_SCHEDULE": "{tmp}/local/il-schedule.json",
+    "SESSIONS_DIR": "{tmp}/sessions",
+    "TRANSCRIPT_BASE": "{tmp}/projects",
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox",
+    "CTX_PROXY_LOG": "{tmp}/usage/ctx-proxy.jsonl",
+    "CTX_CYCLE_JSONL": "{tmp}/usage/ctx-cycle.jsonl"
+   },
+   "files": {
+    "local/il-schedule.json": "{\"sessions\": []}"
+   },
+   "watch": [
+    "inbox/ctx-watch-state.json",
+    "usage/ctx-proxy.jsonl"
+   ],
+   "alerts": [],
+   "logged": [],
+   "after": {
+    "inbox/ctx-watch-state.json": "{}",
+    "usage/ctx-proxy.jsonl": null
+   }
+  },
+  {
+   "name": "ctx-watch-s3-idle-report",
+   "step": "ctx_watch",
+   "dry": false,
+   "now": 1796126400.0,
+   "env": {
+    "IL_SCHEDULE": "{tmp}/local/il-schedule.json",
+    "SESSIONS_DIR": "{tmp}/sessions",
+    "TRANSCRIPT_BASE": "{tmp}/projects",
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox",
+    "CTX_PROXY_LOG": "{tmp}/usage/ctx-proxy.jsonl",
+    "CTX_CYCLE_JSONL": "{tmp}/usage/ctx-cycle.jsonl"
+   },
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-01T11:00:00Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-01T11:50:00Z\", \"message\": {\"usage\": {\"input_tokens\": 140000, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"boundary_at\": \"2026-12-01T11:49:40Z\"}}",
+    "local/il-schedule.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"{tmp}/proj\", \"signals\": [\"S3\"]}]}"
+   },
+   "watch": [
+    "inbox/ctx-watch-state.json",
+    "usage/ctx-proxy.jsonl"
+   ],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "tm-x",
+     "pane": "",
+     "kind": "ctxwatch",
+     "fingerprint": "S3|tm-x|1796125800",
+     "detail": "S3 clear: idle 10 min before cache expiry, ctx 160k",
+     "display": "[tm-x]: ctxwatch: S3 clear: idle 10 min before cache expiry, ctx 160k"
+    }
+   ],
+   "logged": [],
+   "after": {
+    "inbox/ctx-watch-state.json": "{}",
+    "usage/ctx-proxy.jsonl": "{\"ts\": \"2026-12-01T12:00:00Z\", \"session\": \"tm-x\", \"ctx\": 160000, \"boundary_at\": \"2026-12-01T11:49:40Z\", \"reported_stale\": null, \"proxy_stale\": 99, \"method\": \"pre-boundary-share\", \"il_readable\": true, \"fired\": [\"S3\"]}\n"
+   }
+  },
+  {
+   "name": "ctx-watch-dry-run-writes-nothing",
+   "step": "ctx_watch",
+   "dry": true,
+   "now": 1796126400.0,
+   "env": {
+    "IL_SCHEDULE": "{tmp}/local/il-schedule.json",
+    "SESSIONS_DIR": "{tmp}/sessions",
+    "TRANSCRIPT_BASE": "{tmp}/projects",
+    "SUPERVISOR_INBOX_DIR": "{tmp}/inbox",
+    "CTX_PROXY_LOG": "{tmp}/usage/ctx-proxy.jsonl",
+    "CTX_CYCLE_JSONL": "{tmp}/usage/ctx-cycle.jsonl"
+   },
+   "files": {
+    "sessions/1.json": "{\"pid\": 1, \"sessionId\": \"sid1\", \"tmux\": \"tm-x:@1.%1\", \"updatedAt\": 1}",
+    "projects/-p/sid1.jsonl": "{\"type\": \"assistant\", \"timestamp\": \"2026-12-01T11:00:00Z\", \"message\": {\"usage\": {\"input_tokens\": 83000}}}\n{\"type\": \"assistant\", \"timestamp\": \"2026-12-01T11:50:00Z\", \"message\": {\"usage\": {\"input_tokens\": 140000, \"cache_read_input_tokens\": 15000, \"cache_creation_input_tokens\": 5000}}}\n",
+    "proj/.trusty-mpm/datg/state.json": "{\"session\": {\"boundary_at\": \"2026-12-01T11:49:40Z\"}}",
+    "local/il-schedule.json": "{\"sessions\": [{\"name\": \"tm-x\", \"project\": \"{tmp}/proj\", \"signals\": [\"S3\"]}]}"
+   },
+   "watch": [
+    "inbox/ctx-watch-state.json",
+    "usage/ctx-proxy.jsonl"
+   ],
+   "alerts": [
+    {
+     "ts": "2026-12-01T12:00:00Z",
+     "session": "tm-x",
+     "pane": "",
+     "kind": "ctxwatch",
+     "fingerprint": "S3|tm-x|1796125800",
+     "detail": "S3 clear: idle 10 min before cache expiry, ctx 160k",
+     "display": "[tm-x]: ctxwatch: S3 clear: idle 10 min before cache expiry, ctx 160k"
+    }
+   ],
+   "logged": [],
+   "after": {
+    "inbox/ctx-watch-state.json": null,
+    "usage/ctx-proxy.jsonl": null
+   }
+  }
+ ]
+}

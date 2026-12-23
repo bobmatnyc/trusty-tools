@@ -1,0 +1,322 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a2e093f551036500d7933966097d25c001eccd39",
+  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "scripts": {
+   "brief_ids.py": "7c6c44b92136f1aa12be7e84fb17c5d00aa11422",
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_harness.py": "8849d857e3e8a46258b746a3bf893bc3badf1758",
+   "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_mask.py": "30df0800e2b57662c2f1b03b3a87f7475644df6b",
+   "dashboard_pane.py": "29ad9fa818974f80e5115b66bf322dfb8974a468",
+   "dashboard_pane_tail.py": "041c7a6597e77b6b6084878f4c8286acea7c20f9",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "dashboard_tasks.py": "8b93cd1eeb0ce922bc489d2c6ee433ff417d007d",
+   "dashboard_viz.py": "3216d143d8f036a90b046a5388b1d05d6ab5665a",
+   "datg.py": "39f3a8344880f1f54cfb65ced7e915358f15de00",
+   "factory_tasks.py": "74c77b9af8ca80ecac2bd67eacf49a721a4ad2f5",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "il_remind.py": "d75ab701b60e7f8f1d0709e477c7d5afec719fc0",
+   "il_timeline.py": "541007f3c44b12c998cf5f7ee9393196cd6dd67d",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  }
+ },
+ "view": "activity",
+ "cases": [
+  {
+   "name": "main",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a01', 1, '{AR}-Tgk', '{AR}-Tgk', 1764690000.5, 120, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a02', 2, '{AR}-Tgk', NULL, 1764613600.25, 30, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a03', 2, 'qa-Tab', '{AR}-Tgk', 1764613600.0, 7, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a04', 3, 'qa-Tab', 'Ggz:unassigned', 1764500000.75, 40, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a05', 3, '(no task id)', 'Ggz:unassigned', 1764095200.25, 5, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a06', 3, '(no task id)', 'Ggz:unassigned', 1764095200.0, 900, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a07', 4, '{AR}-Tzz', '{AR}-Tzz', 1764000000.5, 11, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a08', 5, 'T02', 'qa-Tq2', 1764699999.9999996, 0, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a09', 5, 'qa-Tq2', '{AR}-Tgk', 1764800000.5, 3, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a10', 6, 'qa-Tab', 'qa-Tab', 1764400000.125, 9223372036854775807, 's');"
+    }
+   },
+   "call": {
+    "items": {
+     "T01": [
+      "T01",
+      "{AR}-Tgk"
+     ],
+     "T02": [
+      "T02"
+     ],
+     "T03": [
+      "Ggz:unassigned",
+      "qa-Tab"
+     ],
+     "T04": [
+      "{AR}-Tzz"
+     ],
+     "T05": [],
+     "T06": [
+      "qa-Tq2",
+      "",
+      "T02"
+     ],
+     "Z00": [
+      "{AR}-Tgk",
+      "qa-Tab"
+     ]
+    },
+    "now": 1764700000.25,
+    "db": "$ROOT/tasks.db"
+   },
+   "expect": "{\"T01\": {\"n_24h\": 3, \"n_7d\": 4, \"tokens_7d\": 160, \"ids\": [\"T01\", \"{AR}-Tgk\"], \"last_at\": \"2025-12-03T22:13:20Z\"}, \"T02\": {\"n_24h\": 1, \"n_7d\": 1, \"tokens_7d\": 0, \"ids\": [\"T02\"], \"last_at\": \"2025-12-02T18:26:40Z\"}, \"T03\": {\"n_24h\": 0, \"n_7d\": 4, \"tokens_7d\": 9223372036854775859, \"ids\": [\"Ggz:unassigned\", \"qa-Tab\"], \"last_at\": \"2025-12-01T18:26:40Z\"}, \"T06\": {\"n_24h\": 2, \"n_7d\": 2, \"tokens_7d\": 3, \"ids\": [\"\", \"T02\", \"qa-Tq2\"], \"last_at\": \"2025-12-03T22:13:20Z\"}, \"Z00\": {\"n_24h\": 3, \"n_7d\": 6, \"tokens_7d\": 9223372036854776007, \"ids\": [\"{AR}-Tgk\", \"qa-Tab\"], \"last_at\": \"2025-12-03T22:13:20Z\"}}"
+  },
+  {
+   "name": "no-items",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a01', 1, '{AR}-Tgk', '{AR}-Tgk', 1764690000.5, 120, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a02', 2, '{AR}-Tgk', NULL, 1764613600.25, 30, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a03', 2, 'qa-Tab', '{AR}-Tgk', 1764613600.0, 7, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a04', 3, 'qa-Tab', 'Ggz:unassigned', 1764500000.75, 40, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a05', 3, '(no task id)', 'Ggz:unassigned', 1764095200.25, 5, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a06', 3, '(no task id)', 'Ggz:unassigned', 1764095200.0, 900, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a07', 4, '{AR}-Tzz', '{AR}-Tzz', 1764000000.5, 11, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a08', 5, 'T02', 'qa-Tq2', 1764699999.9999996, 0, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a09', 5, 'qa-Tq2', '{AR}-Tgk', 1764800000.5, 3, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a10', 6, 'qa-Tab', 'qa-Tab', 1764400000.125, 9223372036854775807, 's');"
+    }
+   },
+   "call": {
+    "items": {},
+    "now": 1764700000.25,
+    "db": "$ROOT/tasks.db"
+   },
+   "expect": "{}"
+  },
+  {
+   "name": "nothing-in-window",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, out_tokens INTEGER NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n\nINSERT INTO files VALUES (1, '$ROOT/t/arch-s1.jsonl', '$ENCROOT-arch', 's1', 'main', '', '', 'tm-arch', '$ROOT/missing/s1.jsonl', NULL);\nINSERT INTO files VALUES (2, '$ROOT/t/alpha-agent.jsonl', '$ENCROOT-proj-alpha', 's2', 'agent', 'engineer', 'fix the bug', 'tm-alpha', '$ROOT/t/alpha-agent.jsonl', NULL);\nINSERT INTO files VALUES (3, '$ROOT/t/beta.jsonl', '$ENCROOT-proj-beta', 's3', 'main', '', '', 'tm-beta', '$ROOT/t/beta.jsonl', NULL);\nINSERT INTO files VALUES (4, '$ROOT/t/gamma.jsonl', '$ENCROOT-proj-gamma', 's4', 'main', '', '', '', '$ROOT/t/gamma.jsonl', NULL);\nINSERT INTO files VALUES (5, '$ROOT/t/delta.jsonl', '$ENCROOT-proj-delta', 's5', 'main', '', '', 'tm-delta', '$ROOT/t/delta.jsonl', NULL);\nINSERT INTO files VALUES (6, '$ROOT/t/gamma2.jsonl', '$ENCROOT-proj-gamma', 's6', 'main', '', '', 'tm-gamma', '', NULL);\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a01', 1, '{AR}-Tgk', '{AR}-Tgk', 1764690000.5, 120, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a02', 2, '{AR}-Tgk', NULL, 1764613600.25, 30, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a03', 2, 'qa-Tab', '{AR}-Tgk', 1764613600.0, 7, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a04', 3, 'qa-Tab', 'Ggz:unassigned', 1764500000.75, 40, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a05', 3, '(no task id)', 'Ggz:unassigned', 1764095200.25, 5, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a06', 3, '(no task id)', 'Ggz:unassigned', 1764095200.0, 900, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a07', 4, '{AR}-Tzz', '{AR}-Tzz', 1764000000.5, 11, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a08', 5, 'T02', 'qa-Tq2', 1764699999.9999996, 0, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a09', 5, 'qa-Tq2', '{AR}-Tgk', 1764800000.5, 3, 's');\nINSERT INTO msgs (msg_id, file_id, task_id, col, ts, out_tokens, src) VALUES ('a10', 6, 'qa-Tab', 'qa-Tab', 1764400000.125, 9223372036854775807, 's');"
+    }
+   },
+   "call": {
+    "items": {
+     "T01": [
+      "T01",
+      "{AR}-Tgk"
+     ],
+     "T02": [
+      "T02"
+     ],
+     "T03": [
+      "Ggz:unassigned",
+      "qa-Tab"
+     ],
+     "T04": [
+      "{AR}-Tzz"
+     ],
+     "T05": [],
+     "T06": [
+      "qa-Tq2",
+      "",
+      "T02"
+     ],
+     "Z00": [
+      "{AR}-Tgk",
+      "qa-Tab"
+     ]
+    },
+    "now": 1764900000.5,
+    "db": "$ROOT/tasks.db"
+   },
+   "expect": "{\"T01\": {\"n_24h\": 0, \"n_7d\": 4, \"tokens_7d\": 160, \"ids\": [\"T01\", \"{AR}-Tgk\"], \"last_at\": \"2025-12-03T22:13:20Z\"}, \"T02\": {\"n_24h\": 0, \"n_7d\": 1, \"tokens_7d\": 0, \"ids\": [\"T02\"], \"last_at\": \"2025-12-02T18:26:40Z\"}, \"T03\": {\"n_24h\": 0, \"n_7d\": 3, \"tokens_7d\": 9223372036854775854, \"ids\": [\"Ggz:unassigned\", \"qa-Tab\"], \"last_at\": \"2025-12-01T18:26:40Z\"}, \"T06\": {\"n_24h\": 0, \"n_7d\": 2, \"tokens_7d\": 3, \"ids\": [\"\", \"T02\", \"qa-Tq2\"], \"last_at\": \"2025-12-03T22:13:20Z\"}, \"Z00\": {\"n_24h\": 0, \"n_7d\": 6, \"tokens_7d\": 9223372036854776007, \"ids\": [\"{AR}-Tgk\", \"qa-Tab\"], \"last_at\": \"2025-12-03T22:13:20Z\"}}"
+  },
+  {
+   "name": "no-database",
+   "files": {},
+   "call": {
+    "items": {
+     "T01": [
+      "T01",
+      "{AR}-Tgk"
+     ],
+     "T02": [
+      "T02"
+     ],
+     "T03": [
+      "Ggz:unassigned",
+      "qa-Tab"
+     ],
+     "T04": [
+      "{AR}-Tzz"
+     ],
+     "T05": [],
+     "T06": [
+      "qa-Tq2",
+      "",
+      "T02"
+     ],
+     "Z00": [
+      "{AR}-Tgk",
+      "qa-Tab"
+     ]
+    },
+    "now": 1764700000.25,
+    "db": "$ROOT/tasks.db"
+   },
+   "expect": "{}"
+  },
+  {
+   "name": "database-is-a-directory",
+   "files": {
+    "tasks.db": {
+     "dir": true
+    }
+   },
+   "call": {
+    "items": {
+     "T01": [
+      "T01",
+      "{AR}-Tgk"
+     ],
+     "T02": [
+      "T02"
+     ],
+     "T03": [
+      "Ggz:unassigned",
+      "qa-Tab"
+     ],
+     "T04": [
+      "{AR}-Tzz"
+     ],
+     "T05": [],
+     "T06": [
+      "qa-Tq2",
+      "",
+      "T02"
+     ],
+     "Z00": [
+      "{AR}-Tgk",
+      "qa-Tab"
+     ]
+    },
+    "now": 1764700000.25,
+    "db": "$ROOT/tasks.db"
+   },
+   "expect": {
+    "raised": "OperationalError: unable to open database file"
+   }
+  },
+  {
+   "name": "empty-database",
+   "files": {
+    "tasks.db": ""
+   },
+   "call": {
+    "items": {
+     "T01": [
+      "T01",
+      "{AR}-Tgk"
+     ],
+     "T02": [
+      "T02"
+     ],
+     "T03": [
+      "Ggz:unassigned",
+      "qa-Tab"
+     ],
+     "T04": [
+      "{AR}-Tzz"
+     ],
+     "T05": [],
+     "T06": [
+      "qa-Tq2",
+      "",
+      "T02"
+     ],
+     "Z00": [
+      "{AR}-Tgk",
+      "qa-Tab"
+     ]
+    },
+    "now": 1764700000.25,
+    "db": "$ROOT/tasks.db"
+   },
+   "expect": {
+    "raised": "OperationalError: no such table: msgs"
+   }
+  },
+  {
+   "name": "corrupt-database",
+   "files": {
+    "tasks.db": "garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage garbage "
+   },
+   "call": {
+    "items": {
+     "T01": [
+      "T01",
+      "{AR}-Tgk"
+     ],
+     "T02": [
+      "T02"
+     ],
+     "T03": [
+      "Ggz:unassigned",
+      "qa-Tab"
+     ],
+     "T04": [
+      "{AR}-Tzz"
+     ],
+     "T05": [],
+     "T06": [
+      "qa-Tq2",
+      "",
+      "T02"
+     ],
+     "Z00": [
+      "{AR}-Tgk",
+      "qa-Tab"
+     ]
+    },
+    "now": 1764700000.25,
+    "db": "$ROOT/tasks.db"
+   },
+   "expect": {
+    "raised": "DatabaseError: file is not a database"
+   }
+  },
+  {
+   "name": "no-out-tokens-column",
+   "files": {
+    "tasks.db": {
+     "sql": "\nCREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, project TEXT NOT NULL, session TEXT NOT NULL,\n  kind TEXT NOT NULL, agent TEXT NOT NULL DEFAULT '', what TEXT NOT NULL DEFAULT '', tm TEXT NOT NULL DEFAULT '',\n  transcript TEXT NOT NULL DEFAULT '', agent_task TEXT);\nCREATE TABLE msgs (msg_id TEXT PRIMARY KEY, file_id INTEGER NOT NULL, task_id TEXT NOT NULL, col TEXT, raw_task TEXT,\n  origin TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, src TEXT NOT NULL,\n  in_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, cache_write INTEGER NOT NULL DEFAULT 0,\n  model TEXT, ing REAL NOT NULL DEFAULT 0) WITHOUT ROWID;\n"
+    }
+   },
+   "call": {
+    "items": {
+     "T01": [
+      "T01",
+      "{AR}-Tgk"
+     ],
+     "T02": [
+      "T02"
+     ],
+     "T03": [
+      "Ggz:unassigned",
+      "qa-Tab"
+     ],
+     "T04": [
+      "{AR}-Tzz"
+     ],
+     "T05": [],
+     "T06": [
+      "qa-Tq2",
+      "",
+      "T02"
+     ],
+     "Z00": [
+      "{AR}-Tgk",
+      "qa-Tab"
+     ]
+    },
+    "now": 1764700000.25,
+    "db": "$ROOT/tasks.db"
+   },
+   "expect": {
+    "raised": "OperationalError: no such column: out_tokens"
+   }
+  }
+ ]
+}

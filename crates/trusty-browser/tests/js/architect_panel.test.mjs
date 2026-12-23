@@ -1,0 +1,402 @@
+// #13300 P2: the Architect side panel. The worker runs in the shared fixture (fake Chrome and native port); the
+//   popup and the panel page run in a vm against a minimal fake DOM.
+// Run: node --test crates/trusty-browser/tests/js/*.test.mjs
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import test from "node:test";
+import vm from "node:vm";
+
+import {ENROLLED, codeFixture, plain, settle} from "./fixture.mjs";
+
+const ID = "jabfhcolknbbdajilgpficniedhcfahc";
+const PANEL = {id:ID, url:"chrome-extension://" + ID + "/architect_panel.html"};
+const POPUP = {id:ID, url:"chrome-extension://" + ID + "/setup.html"};
+const ask = (f, msg, sender = PANEL) => new Promise((resolve, reject) => {
+  if (f.chrome.runtime.onMessage.fire(msg, sender, resolve) !== true) reject(new Error("not claimed"));
+}).then(plain);
+const stored = f => f.localStore.architect_panel;
+const threadOf = (f, id) => stored(f).threads.find(t => t.id === id);
+// The broker answers the latest request frame of `op` with `fields`, echoing its id.
+async function brokerAnswers(f, op, fields) {
+  await settle();
+  const frame = f.sent.findLast(m => m.op === op);
+  assert.ok(frame, op + " was sent");
+  await f.native.onMessage.fire({id:frame.id, ...fields});
+  await settle();
+  return frame;
+}
+async function sendOn(f, thread, text, answer) {
+  const reply = ask(f, {type:"panel_send", thread, text});
+  const frame = await brokerAnswers(f, "owner_panel_send", answer);
+  return {frame, reply:await reply};
+}
+const push = async (f, fields) => { await f.native.onMessage.fire({op:"panel_reply", ...fields}); await settle(); };
+const acks = f => f.sent.filter(m => m.op === "panel_reply_ack").map(m => m.reply_id);
+
+test("a send stores sending, then sent with its task id", async () => {
+  const f = await codeFixture();
+  const {thread} = await ask(f, {type:"panel_thread"});
+  assert.match(thread, /^[A-Za-z0-9._-]{1,64}$/);
+  const pending = ask(f, {type:"panel_send", thread, text:"status of #13300?"});
+  await settle();
+  assert.equal(threadOf(f, thread).messages[0].state, "sending");
+  const frame = await brokerAnswers(f, "owner_panel_send", {ok:true, task_id:"pn-T01@1211", row_id:"row-1"});
+  assert.deepEqual(Object.keys(frame).sort(), ["id", "op", "text", "thread"]);
+  assert.equal(frame.thread, thread);
+  assert.equal((await pending).task_id, "pn-T01@1211");
+  assert.deepEqual([threadOf(f, thread).messages[0].state, threadOf(f, thread).messages[0].task_id], ["sent", "pn-T01@1211"]);
+  assert.equal(f.native.closed, false, "the port stays up");
+});
+
+test("each send error code is stored on the message", async () => {
+  const f = await codeFixture();
+  const {thread} = await ask(f, {type:"panel_thread"});
+  const codes = ["PanelNotConfigured", "PanelStateUnavailable", "PanelInboxUnavailable", "PanelTaskIdsExhausted", "InvalidRequest"];
+  for (const error of codes) {
+    const {reply} = await sendOn(f, thread, "hello", {ok:false, error, message:"refused"});
+    assert.deepEqual([reply.ok, reply.error], [false, error]);
+    const m = threadOf(f, thread).messages.find(x => x.key === reply.key);
+    assert.deepEqual([m.state, m.error], ["failed", error]);
+  }
+  // Not connected: nothing goes out and the message fails as NotConnected.
+  const down = await codeFixture({ack:false});
+  const {thread:t2} = await ask(down, {type:"panel_thread"});
+  const reply = await ask(down, {type:"panel_send", thread:t2, text:"hello"});
+  assert.equal(reply.error, "NotConnected");
+  assert.equal(down.sent.filter(m => m.op === "owner_panel_send").length, 0);
+});
+
+test("panel_status maps to the five offline states", async () => {
+  const down = await codeFixture({ack:false});
+  assert.equal((await ask(down, {type:"panel_status"})).state, "disconnected");
+  const f = await codeFixture();
+  const cases = [[{configured:false, architect_live:"unknown"}, "unconfigured"], [{configured:true, architect_live:false}, "architect_down"],
+    [{configured:true, architect_live:"unknown"}, "architect_unknown"], [{configured:true, architect_live:true}, "online"]];
+  for (const [status, state] of cases) {
+    const reply = ask(f, {type:"panel_status"});
+    const frame = await brokerAnswers(f, "panel_status", {ok:true, ...status});
+    assert.deepEqual(Object.keys(frame).sort(), ["id", "op"]);
+    assert.equal((await reply).state, state, JSON.stringify(status));
+  }
+});
+
+test("a reply lands under its own thread and marks the message answered", async () => {
+  const f = await codeFixture();
+  const {thread:a} = await ask(f, {type:"panel_thread"});
+  const {thread:b} = await ask(f, {type:"panel_thread"});
+  await sendOn(f, a, "to a", {ok:true, task_id:"pn-T01@1211", row_id:"r1"});
+  await sendOn(f, b, "to b", {ok:true, task_id:"pn-T02@1211", row_id:"r2"});
+  await push(f, {thread:b, task_id:"pn-T02@1211", reply_id:"rep-1", text:"answer for b"});
+  assert.deepEqual(threadOf(f, b).messages.map(m => [m.role, m.state ?? null, m.text]),
+    [["owner", "answered", "to b"], ["architect", null, "answer for b"]]);
+  assert.deepEqual(threadOf(f, a).messages.map(m => [m.role, m.state]), [["owner", "sent"]]);
+  assert.deepEqual(acks(f), ["rep-1"]);
+});
+
+test("a repeated reply_id is stored once and acked again", async () => {
+  const f = await codeFixture();
+  const {thread} = await ask(f, {type:"panel_thread"});
+  const reply = {thread, task_id:"pn-T01@1211", reply_id:"rep-7", text:"once"};
+  await push(f, reply);
+  await push(f, reply);
+  assert.equal(threadOf(f, thread).messages.filter(m => m.reply_id === "rep-7").length, 1);
+  assert.deepEqual(acks(f), ["rep-7", "rep-7"], "a redelivery is acked so the broker stops sending it");
+});
+
+test("a reply is acked only after it is stored", async () => {
+  const f = await codeFixture();
+  const order = [];
+  const set = f.chrome.storage.local.set;
+  f.chrome.storage.local.set = async data => { await set(data); order.push("stored"); };
+  const post = f.native.postMessage.bind(f.native);
+  f.native.postMessage = m => { if (m.op === "panel_reply_ack") order.push("ack"); post(m); };
+  await push(f, {thread:"t-one", task_id:"pn-T01@1211", reply_id:"rep-1", text:"hi"});
+  assert.deepEqual(order, ["stored", "ack"]);
+  // A failed write sends no ack, so the broker delivers the reply again.
+  f.chrome.storage.local.set = async () => { throw new Error("QUOTA_BYTES quota exceeded"); };
+  await push(f, {thread:"t-one", task_id:"pn-T01@1211", reply_id:"rep-2", text:"lost?"});
+  assert.deepEqual(acks(f), ["rep-1"]);
+  assert.equal(f.native.closed, false);
+});
+
+test("a reply with no panel open is stored and acked", async () => {
+  const f = await codeFixture();
+  await push(f, {thread:"t-0a1b2c", task_id:"pn-T03@1211", reply_id:"rep-9", text:"while you were away"});
+  assert.deepEqual(threadOf(f, "t-0a1b2c").messages.map(m => m.text), ["while you were away"]);
+  assert.deepEqual(acks(f), ["rep-9"]);
+  assert.equal(f.native.closed, false, "a push no longer closes the port");
+  // The ack's own answer is consumed, never echoed back to the broker.
+  const ack = f.sent.findLast(m => m.op === "panel_reply_ack");
+  const before = f.sent.length;
+  await f.native.onMessage.fire({id:ack.id, ok:true});
+  await settle();
+  assert.equal(f.sent.length, before);
+});
+
+test("an unknown broker op is answered with its id and a stray response is not echoed", async () => {
+  const f = await codeFixture();
+  assert.deepEqual(await f.command("mystery_op"), {id:"c1", ok:false, error:"InvalidOperation"});
+  const before = f.sent.length;
+  await f.native.onMessage.fire({id:"p-99", ok:true});
+  await settle();
+  assert.equal(f.sent.length, before, "an answer to no request gets no answer");
+  assert.equal(f.native.closed, false);
+});
+
+test("Open Architect groups the panel's tab under Architect and reuses the group", async () => {
+  const f = await codeFixture();
+  assert.deepEqual(await ask(f, {type:"architect_group", tab:7}, POPUP), {ok:true});
+  assert.deepEqual(await ask(f, {type:"architect_group", tab:8}, POPUP), {ok:true});
+  const architect = [...f.groups.values()].filter(g => g.title === "Architect");
+  assert.equal(architect.length, 1);
+  assert.deepEqual([f.tabs.get(7).group, f.tabs.get(8).group], [architect[0].id, architect[0].id]);
+  // The panel page may not ask for grouping, and the popup may not send panel messages.
+  await assert.rejects(ask(f, {type:"architect_group", tab:7}));
+  await assert.rejects(ask(f, {type:"panel_send", thread:"t-x", text:"x"}, POPUP));
+});
+
+// A minimal DOM: textContent only; assigning innerHTML throws, and `created` records every element.
+function fakeDom() {
+  const created = [], byId = new Map();
+  const make = tag => {
+    const el = {tagName:tag.toUpperCase(), children:[], className:"", hidden:false, disabled:false, value:"", style:{}, on:{}, own:"",
+      get textContent() { return this.own + this.children.map(c => c.textContent).join(""); },
+      set textContent(v) { this.own = String(v); this.children = []; },
+      set innerHTML(_) { throw new Error("innerHTML used"); },
+      append(...c) { this.children.push(...c); }, replaceChildren(...c) { this.own = ""; this.children = c; },
+      addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView() {}};
+    created.push(el);
+    return el;
+  };
+  const document = {createElement:make, getElementById:id => byId.get(id) ?? byId.set(id, make("div")).get(id),
+    hidden:false, on:{}, addEventListener(type, fn) { this.on[type] = fn; }};
+  return {document, created, el:id => document.getElementById(id)};
+}
+const pageSource = await readFile(new URL("../../extension/architect_panel.js", import.meta.url), "utf8");
+// `clock.now` is the page's Date.now(). `f` binds the page to a worker fixture: it reads that worker's storage,
+//   hears its writes and sends it every message but panel_status.
+async function panelPage({data, state = "online", clock = {now:0}, f} = {}) {
+  const dom = fakeDom(), sent = [], intervals = [], ticks = [], heard = [];
+  const {local:store} = f?.chrome.storage ?? {};
+  const local = f ? {...store} : {get:async () => ({architect_panel:structuredClone(data)})};
+  if (f) {
+    const set = f.chrome.storage.local.set;
+    f.chrome.storage.local.set = async change => {
+      await set(change);
+      for (const fn of heard) fn({architect_panel:{newValue:structuredClone(stored(f))}}, "local");
+    };
+    // A page write goes through the same store, so a page that wrote the panel's data itself would race the worker.
+    local.set = change => f.chrome.storage.local.set(change);
+    local.get = keys => f.chrome.storage.local.get(keys);
+  }
+  const chrome = {storage:{local, onChanged:{addListener(fn) { heard.push(fn); }}},
+    runtime:{sendMessage:async msg => { sent.push(plain(msg));
+      return msg.type === "panel_status" ? {ok:true, state} : f ? ask(f, plain(msg)) : {ok:true}; }}};
+  vm.runInNewContext(pageSource, {document:dom.document, chrome, Date:{now:() => clock.now}, ResizeObserver:class { observe() {} },
+    setInterval:(fn, ms) => { intervals.push(ms); ticks.push(fn); return 0; }});
+  await settle();
+  const tabs = () => dom.el("threads").children.map(li => li.children[0]);
+  return {...dom, sent, intervals, tabs, tick:async () => { for (const fn of ticks) fn(); await settle(); },
+    open:title => tabs().find(b => b.textContent.startsWith(title)).on.click(),
+    titles:() => tabs().map(b => b.textContent),
+    selected:() => tabs().filter(b => b.className.split(" ").includes("selected")).map(b => b.textContent),
+    metas:() => dom.el("messages").children.map(li => li.children[0].textContent),
+    texts:() => dom.el("messages").children.map(li => li.children[1].textContent)};
+}
+
+test("a reply with markup renders as text and each message shows its state and task id", async () => {
+  const payload = "<img src=x onerror=\"globalThis.pwned=1\">";
+  const messages = [{key:"m1", role:"owner", text:"a", state:"sending"}, {key:"m2", role:"owner", text:"b", state:"sent", task_id:"pn-T01@1211"},
+    {key:"m3", role:"owner", text:"c", state:"answered", task_id:"pn-T01@1211"}, {key:"m4", role:"owner", text:"d", state:"failed", error:"PanelNotConfigured"},
+    {key:"r1", role:"architect", text:payload, task_id:"pn-T01@1211", reply_id:"rep-1"}];
+  const page = await panelPage({data:{threads:[{id:"t-1", title:"Thread 1", messages}], seen:["rep-1"]}});
+  const items = page.el("messages").children;
+  assert.deepEqual(items.map(li => li.children[0].textContent), ["You · sending…", "You · sent · task pn-T01@1211",
+    "You · answered · task pn-T01@1211", "You · failed: PanelNotConfigured", "Architect · task pn-T01@1211"]);
+  assert.equal(items[4].children[1].textContent, payload);
+  assert.equal(page.created.some(el => el.tagName === "IMG"), false);
+});
+
+test("each offline state shows its own label and only a reachable, configured panel may send", async () => {
+  const labels = new Set();
+  const expect = {disconnected:false, unconfigured:false, architect_down:true, architect_unknown:true, online:true};
+  for (const [state, canSend] of Object.entries(expect)) {
+    const page = await panelPage({data:{threads:[{id:"t-1", title:"T", messages:[]}], seen:[]}, state});
+    assert.equal(page.el("status").className, "status " + state);
+    labels.add(page.el("status").children[0].textContent);
+    assert.equal(page.el("send").disabled, !canSend, state);
+    assert.deepEqual(page.sent, [{type:"panel_status"}], "status is asked once at open; later polls run on the interval");
+    assert.deepEqual(page.intervals, [15000]);
+  }
+  assert.equal(labels.size, 5);
+});
+
+test("the panel builds no markup and drives no browser API", async () => {
+  for (const file of ["architect_panel.js", "panel_link.js"]) {
+    const text = await readFile(new URL("../../extension/" + file, import.meta.url), "utf8");
+    for (const banned of [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /\beval\s*\(/, /new Function/,
+      /chrome\.debugger/, /chrome\.scripting/, /chrome\.tabs\./, /console\./]) assert.doesNotMatch(text, banned, file);
+  }
+});
+
+test("Open Architect enables and opens the panel in the click, then groups the tab", async () => {
+  const calls = [];
+  const elements = new Map();
+  const element = () => ({hidden:false, disabled:false, textContent:"", on:{}, addEventListener(t, fn) { this.on[t] = fn; }});
+  const chrome = {
+    runtime:{getManifest:() => ({version:"0.2.3"}), sendMessage:msg => { calls.push(["message", msg]);
+      return msg.type === "status" ? new Promise(() => {}) : Promise.resolve({ok:true}); }},
+    permissions:{}, tabs:{query:async () => [{id:42}]},
+    sidePanel:{setOptions:async o => { calls.push(["setOptions", o]); }, open:async o => { calls.push(["open", o]); }},
+  };
+  const setup = await readFile(new URL("../../extension/setup.js", import.meta.url), "utf8");
+  vm.runInNewContext(setup, {chrome, document:{getElementById:id => elements.get(id) ?? elements.set(id, element()).get(id)}});
+  await settle();
+  const button = elements.get("open-architect");
+  assert.equal(button.disabled, false);
+  calls.length = 0;
+  button.on.click();
+  // Synchronous, before any await: the click's user gesture is still live for sidePanel.open.
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["setOptions", {tabId:42, path:"architect_panel.html", enabled:true}],
+    ["open", {tabId:42}], ["message", {type:"architect_group", tab:42}]]);
+});
+
+// #13420: the wait on a sent message, the saved selection and the unread mark.
+const MIN = 60000;
+// What the extension stored before #13420: no selection, no unread marks.
+const oldState = () => ({threads:[
+  {id:"t-1", title:"Thread 1", created:1, messages:[
+    {key:"m-1", role:"owner", text:"first", state:"answered", task_id:"pn-T01@1211", at:1},
+    {key:"r-0", role:"architect", text:"old answer", task_id:"pn-T01@1211", reply_id:"rep-old", at:2}]},
+  {id:"t-2", title:"Thread 2", created:3, messages:[
+    {key:"m-2", role:"owner", text:"second", state:"sent", task_id:"pn-T02@0202", at:3}]},
+], seen:["rep-old"]});
+const withOldState = () => codeFixture({local:{...structuredClone(ENROLLED), architect_panel:oldState()}});
+
+test("a sent message shows how long it has waited", async () => {
+  const at = 1000000, clock = {now:at};
+  const messages = [{key:"m1", role:"owner", text:"a", state:"sent", task_id:"pn-T01@1", at},
+    {key:"m2", role:"owner", text:"b", state:"answered", task_id:"pn-T01@2", at},
+    {key:"m3", role:"owner", text:"c", state:"failed", error:"Timeout", at}];
+  const page = await panelPage({data:{threads:[{id:"t-1", title:"T", messages}], seen:[]}, clock});
+  const rows = page.el("messages").children;
+  const line = wait => "You · sent · task pn-T01@1 · no reply yet, waiting " + wait;
+  for (const [ms, wait] of [[0, "under 1 min"], [59999, "under 1 min"], [MIN, "1 min"], [10 * MIN, "10 min"], [60 * MIN, "1 h 0 min"],
+    [125 * MIN, "2 h 5 min"], [27 * 60 * MIN, "1 d 3 h"], [-5 * MIN, "under 1 min"]]) {
+    clock.now = at + ms;
+    await page.tick();
+    assert.equal(page.metas()[0], line(wait), String(ms));
+  }
+  assert.deepEqual(page.metas().slice(1), ["You · answered · task pn-T01@2", "You · failed: Timeout"]);
+  assert.equal(page.el("messages").children, rows, "an advancing wait does not rebuild the list");
+  // The list is a live region: the wait must not be announced each time it advances.
+  assert.equal(page.created.findLast(el => el.className === "wait").ariaLive, "off");
+  assert.doesNotMatch(page.metas()[0], /received|read|seen|delivered/i);
+});
+
+test("the selected thread survives a panel reload", async () => {
+  const f = await withOldState();
+  const first = await panelPage({f});
+  assert.deepEqual(first.selected(), ["Thread 1"]);
+  first.open("Thread 2");
+  await settle();
+  const second = await panelPage({f});
+  assert.deepEqual([second.selected(), second.texts()], [["Thread 2"], ["second"]]);
+  // A new thread is selected, and stays selected.
+  second.el("new-thread").on.click();
+  await settle();
+  assert.deepEqual(second.selected(), ["Thread 3"]);
+  assert.deepEqual((await panelPage({f})).selected(), ["Thread 3"]);
+});
+
+test("a saved thread that no longer exists falls back to the first thread", async () => {
+  for (const selected of ["t-gone", 7, null, {id:"t-2"}]) {
+    const page = await panelPage({data:{...oldState(), selected}});
+    assert.deepEqual([page.selected(), page.texts()], [["Thread 1"], ["first", "old answer"]], JSON.stringify(selected));
+  }
+  assert.deepEqual((await panelPage({data:{threads:[], seen:[], selected:"t-gone"}})).selected(), []);
+  const f = await withOldState();
+  assert.deepEqual(await ask(f, {type:"panel_select", thread:"t-gone"}), {ok:false, error:"UnknownThread"});
+  assert.equal(stored(f).selected, undefined);
+});
+
+test("a reply for another thread marks it unread and leaves the open thread unchanged", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  const before = page.el("messages").children;
+  await push(f, {thread:"t-2", task_id:"pn-T02@0202", reply_id:"rep-2", text:"answer two"});
+  assert.deepEqual(page.titles(), ["Thread 1", "Thread 2 · new reply"], "the mark is text, not colour alone");
+  assert.deepEqual(page.selected(), ["Thread 1"]);
+  assert.equal(page.el("messages").children, before, "the open thread is not rebuilt");
+  const reloaded = await panelPage({f});
+  assert.deepEqual(reloaded.titles(), ["Thread 1", "Thread 2 · new reply"], "the mark survives a reload");
+});
+
+test("opening an unread thread clears its mark", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  await push(f, {thread:"t-2", task_id:"pn-T02@0202", reply_id:"rep-2", text:"answer two"});
+  page.open("Thread 2");
+  await settle();
+  assert.deepEqual([page.titles(), page.texts()], [["Thread 1", "Thread 2"], ["second", "answer two"]]);
+  const reloaded = await panelPage({f});
+  assert.deepEqual([reloaded.titles(), reloaded.selected()], [["Thread 1", "Thread 2"], ["Thread 2"]]);
+});
+
+test("a reply to the open thread is read only while the panel is visible", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  await push(f, {thread:"t-1", task_id:"pn-T01@1", reply_id:"rep-3", text:"seen at once"});
+  assert.deepEqual([page.titles(), threadOf(f, "t-1").unread], [["Thread 1", "Thread 2"], undefined]);
+  // The panel of a background tab stays loaded but hidden; nobody has seen its reply.
+  page.document.hidden = true;
+  await push(f, {thread:"t-1", task_id:"pn-T01@1", reply_id:"rep-4", text:"not seen"});
+  assert.equal(threadOf(f, "t-1").unread, "rep-4");
+  page.document.hidden = false;
+  page.document.on.visibilitychange();
+  await settle();
+  assert.equal(threadOf(f, "t-1").unread, undefined);
+  // Reading an earlier reply does not clear the mark of a later one.
+  page.document.hidden = true;
+  await push(f, {thread:"t-1", task_id:"pn-T01@1", reply_id:"rep-5", text:"later"});
+  await ask(f, {type:"panel_read", thread:"t-1", reply_id:"rep-4"});
+  assert.equal(threadOf(f, "t-1").unread, "rep-5");
+});
+
+test("state stored before the upgrade loads whole and shows nothing unread", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  assert.deepEqual([page.titles(), page.texts()], [["Thread 1", "Thread 2"], ["first", "old answer"]]);
+  page.open("Thread 2");
+  await settle();
+  // An old reply redelivered is acked, not stored or flagged again; a new one is stored.
+  await push(f, {thread:"t-1", task_id:"pn-T01@1211", reply_id:"rep-old", text:"old answer"});
+  assert.deepEqual(page.titles(), ["Thread 1", "Thread 2"]);
+  assert.deepEqual(plain({...stored(f), selected:undefined}), plain(oldState()), "nothing stored before is changed or lost");
+  assert.equal(stored(f).selected, "t-2");
+  await push(f, {thread:"t-1", task_id:"pn-T01@1211", reply_id:"rep-new", text:"new answer"});
+  assert.deepEqual(threadOf(f, "t-1").messages.map(m => m.text), ["first", "old answer", "new answer"]);
+  assert.deepEqual([acks(f), plain(stored(f).seen)], [["rep-old", "rep-new"], ["rep-old", "rep-new"]]);
+});
+
+test("saving the selection and read marks never overwrites a reply stored at the same time", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  // Each read-modify-write now spans several turns, so an unserialized second writer would lose an update.
+  const {local:store} = f.chrome.storage, {get, set} = store;
+  const slow = fn => async arg => { await new Promise(r => setImmediate(r)); const out = await fn(arg); await new Promise(r => setImmediate(r)); return out; };
+  Object.assign(store, {get:slow(get), set:slow(set)});
+  const ids = Array.from({length:12}, (_, i) => "rep-c" + i);
+  for (const [i, reply_id] of ids.entries()) {
+    page.open(i % 2 ? "Thread 1" : "Thread 2");
+    void f.native.onMessage.fire({op:"panel_reply", thread:i % 3 ? "t-1" : "t-2", task_id:"pn-T01@9", reply_id, text:reply_id});
+    if (i % 4 === 0) await new Promise(r => setImmediate(r));
+  }
+  for (let i = 0; i < 20; i++) await settle();
+  const texts = stored(f).threads.flatMap(t => t.messages.map(m => m.text));
+  assert.deepEqual(texts.filter(t => t.startsWith("rep-c")).sort(), [...ids].sort());
+  assert.deepEqual([...acks(f)].sort(), [...ids].sort());
+  assert.equal(stored(f).selected, "t-1", "the last click wins");
+  assert.deepEqual(page.titles(), ["Thread 1", "Thread 2 · new reply"].map((t, i) => stored(f).threads[i].unread ? t : t.split(" · ")[0]));
+  assert.equal(stored(f).threads[0].unread, undefined, "the open thread is read");
+});

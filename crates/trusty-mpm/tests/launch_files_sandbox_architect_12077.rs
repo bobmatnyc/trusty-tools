@@ -44,6 +44,8 @@ fn architect_launch_sandbox(
     let role = trusty_mpm::core::session_launch::sandbox_role_for(profile);
     let sandbox = trusty_mpm::core::claude_sandbox::opted_in_launch_sandbox(
         opted_in,
+        // #12077 AC3: the unsandboxed Architect needs no workspace tmux server.
+        None,
         role,
         workspace,
         Some(home),

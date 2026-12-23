@@ -19,6 +19,8 @@
 //! state as it was. A probe counts (`last_probe`, `tries`) only after the
 //! launcher started it; a failed launch is logged and the alerts are kept.
 //! The prototype records the probe first and loses the alerts.
+//! #12301: a launcher may save that record before the start
+//! ([`ProbeLauncher::record`]); when it cannot, no probe starts.
 //! Test: `tests/parity_usage.rs`, `tests/usage_ported.rs`,
 //! `tests/steps_fail_open.rs`, `tests/steps_cycle.rs`.
 
@@ -140,6 +142,16 @@ pub trait ProbeLauncher {
     /// # Errors
     /// The probe could not be started.
     fn launch(&self, session: &str, pane: &str, account: &str) -> io::Result<()>;
+
+    /// Saves `usage`, the `usage` state that counts the probe about to start;
+    /// called again with the uncounted state when that start failed. The
+    /// default saves nothing: the caller commits the state after the cycle.
+    ///
+    /// # Errors
+    /// The record could not be saved; the probe must not start.
+    fn record(&self, _usage: &Map<String, Value>) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// The real launcher: `usage-probe.sh <session> <pane> <account>` in a new
@@ -302,6 +314,29 @@ fn num(st: &Map<String, Value>, key: &str) -> Result<f64, UsageError> {
     }
 }
 
+/// Records the probe (`probed`), then starts it in `[session, pane, account]`.
+/// A failed start puts the record back to `unprobed`, so it is tried again.
+///
+/// # Errors
+/// The record was not saved (nothing started), or the probe did not start.
+fn start_probe(
+    launcher: &dyn ProbeLauncher,
+    [session, pane, account]: [&str; 3],
+    unprobed: &Map<String, Value>,
+    probed: &Map<String, Value>,
+) -> io::Result<()> {
+    // #12301: record first; a later process must see a probe that typed.
+    launcher
+        .record(probed)
+        .map_err(|e| io::Error::other(format!("not started, its record was not saved: {e}")))?;
+    launcher
+        .launch(session, pane, account)
+        .map_err(|e| match launcher.record(unprobed) {
+            Ok(()) => e,
+            Err(r) => io::Error::other(format!("{e}; the failed start stays recorded: {r}")),
+        })
+}
+
 /// `poll_step(state, now, idle_panes, dry_run, launcher)` over the poll
 /// state's other keys (`state["usage"]`). See the module docs for the
 /// commit rule.
@@ -370,15 +405,15 @@ pub fn poll_step(
     let mut launch_error = None;
     if let (true, Some((session, pane)), false) = (due, idle.first(), dry_run) {
         // #9801: a probe counts only once it started (the prototype counts first).
-        match launcher.launch(session, pane, &acct) {
-            Ok(()) => {
-                let next = match st.get("tries") {
-                    Some(Value::Number(n)) if n.is_f64() => Value::from(tries + 1.0),
-                    _ => Value::from(tries as i64 + 1),
-                };
-                st.insert("last_probe".to_owned(), now_ts.into());
-                st.insert("tries".to_owned(), next);
-            }
+        let next = match st.get("tries") {
+            Some(Value::Number(n)) if n.is_f64() => Value::from(tries + 1.0),
+            _ => Value::from(tries as i64 + 1),
+        };
+        let mut probed = st.clone();
+        probed.insert("last_probe".to_owned(), now_ts.into());
+        probed.insert("tries".to_owned(), next);
+        match start_probe(launcher, [session, pane, &acct], &st, &probed) {
+            Ok(()) => st = probed,
             Err(e) => launch_error = Some(e),
         }
     }

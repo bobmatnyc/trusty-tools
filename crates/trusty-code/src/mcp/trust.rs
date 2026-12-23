@@ -29,9 +29,22 @@
 //!
 //! // #5428: trust-by-content per the #7422/#3033 ruling.
 //!
-//! Test: `super::tests::trust_tests` — the whole module.
+//! #12707: the Claude Code `.mcp.json` tier is gated PER SERVER by the
+//! approval state trusty-mpm already defers to (#7892) — the operator-owned
+//! `settings.json` and `.claude.json` in trusty-mpm's managed Claude config
+//! dir, read through `trusty_mcp::config::claude_approval`. There is no second
+//! trust store. See [`mcp_json_approvals`]. The `mcp.toml` rule above is
+//! unchanged.
+//!
+//! Test: `super::tests::trust_tests` — the whole module;
+//! `super::tests::mcp_json_tests` for the `.mcp.json` gate.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use trusty_mcp::config::McpConfigError;
+use trusty_mcp::config::claude_approval::{
+    Approval, operator_approval_tiers, resolve_operator_approval,
+};
 
 use trusty_mcp::config::{McpServerConfig, McpServerOverride, McpTransport};
 
@@ -177,4 +190,121 @@ fn refusal(path: &Path, server: &str, what: &str) -> McpIssue {
         detail: format!("the project entry {server:?} {what}; it was not loaded"),
         remedy: REMEDY.to_string(),
     }
+}
+
+/// trusty-mpm's managed Claude config dir under a `.trusty-tools` dir.
+///
+/// Why: #12707 — the approval state `tcode` honours is the one trusty-mpm
+/// sessions use, in `<tools_dir>/trusty-mpm/claude-config`
+/// (`trusty_mpm::core::trusty_tools_config::managed_claude_config_dir`).
+/// trusty-code cannot depend on trusty-mpm, so the two segments are spelled
+/// here and pinned against `trusty_common::install_paths::InstallPaths::tools_dir`.
+/// Test: `super::tests::config_tests::mpm_approval_dir_follows_install_paths`.
+pub fn mpm_claude_config_dir(tools_dir: &Path) -> PathBuf {
+    tools_dir.join("trusty-mpm").join("claude-config")
+}
+
+/// The managed Claude config dir that pairs with a shared `servers.toml` path.
+///
+/// Why: every loader takes the `servers.toml` path, which production builds
+/// from `InstallPaths::config_dir` as `<tools_dir>/mcp/servers.toml`; deriving
+/// the approval dir from it keeps one injected home covering both, so no test
+/// reads the operator's real files.
+/// What: `<servers.toml>/../../trusty-mpm/claude-config`.
+/// Test: `super::tests::config_tests::mpm_approval_dir_follows_install_paths`.
+pub fn approval_dir_for(global_path: &Path) -> PathBuf {
+    let tools_dir = global_path
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new(""));
+    mpm_claude_config_dir(tools_dir)
+}
+
+/// Which `.mcp.json` servers the operator has approved, plus the findings.
+///
+/// Why: #12707 — the single place the `.mcp.json` trust decision is made, on
+/// the state trusty-mpm defers to rather than a second store.
+/// What: reads `trusty_mcp::config::claude_approval::operator_approval_tiers`
+/// (operator tiers only, so a repo's `.claude/settings*.json` cannot approve
+/// itself; the `projects` record matched on the literal and canonical root)
+/// and resolves each name with `resolve_operator_approval`, so a
+/// `disabledMcpjsonServers` entry in ANY tier refuses the server whatever
+/// another tier enables. `Enabled` is returned for loading. `Disabled`
+/// never loads and is logged at `debug` only, because the operator chose it.
+/// `Prompt` does not load, and every such name goes into ONE [`McpIssue`]
+/// saying how to approve it in trusty-mpm. An approval file that exists but
+/// cannot be read or parsed approves nothing and is one issue.
+/// Test: `super::tests::mcp_json_tests::an_enabled_server_loads`,
+/// `super::tests::mcp_json_tests::a_disabled_server_never_loads`,
+/// `super::tests::mcp_json_tests::a_project_refusal_beats_a_blanket_enable_in_settings`,
+/// `super::tests::mcp_json_tests::a_refusal_in_one_tier_beats_an_enabled_list_in_another`,
+/// `super::tests::mcp_json_tests::an_undecided_server_does_not_load_and_is_reported`,
+/// `super::tests::mcp_json_tests::the_repo_tier_cannot_approve_itself`,
+/// `super::tests::mcp_json_tests::an_unreadable_approval_file_is_an_issue_and_loads_nothing`.
+pub fn mcp_json_approvals(
+    approval_dir: &Path,
+    project_root: &Path,
+    mcp_json_path: &Path,
+    names: &[&str],
+) -> (Vec<String>, Vec<McpIssue>) {
+    let tiers = match operator_approval_tiers(project_root, approval_dir) {
+        Ok(tiers) => tiers,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "mcp: the trusty-mpm approval state could not be read; no .mcp.json server is loaded",
+            );
+            let path = match &e {
+                McpConfigError::Io { path, .. } | McpConfigError::Parse { path, .. } => {
+                    path.clone()
+                }
+                _ => approval_dir.to_path_buf(),
+            };
+            return (
+                Vec::new(),
+                vec![McpIssue {
+                    tier: McpTier::Global,
+                    path,
+                    detail: format!("the trusty-mpm MCP approval state could not be read: {e}"),
+                    remedy: "Fix or remove that file. Until then no `.mcp.json` server is loaded."
+                        .to_string(),
+                }],
+            );
+        }
+    };
+    let mut approved = Vec::new();
+    let mut undecided = Vec::new();
+    for name in names {
+        // #12707: a refusal in any operator tier is final, not first-match.
+        match resolve_operator_approval(name, &tiers) {
+            Approval::Enabled => approved.push((*name).to_string()),
+            Approval::Disabled => {
+                tracing::debug!(server = %name, "mcp: .mcp.json server refused in trusty-mpm; not loaded");
+            }
+            Approval::Prompt => undecided.push(*name),
+        }
+    }
+    if undecided.is_empty() {
+        return (approved, Vec::new());
+    }
+    tracing::warn!(
+        path = %mcp_json_path.display(),
+        servers = ?undecided,
+        "mcp: .mcp.json servers not yet approved in trusty-mpm were not loaded",
+    );
+    let issue = McpIssue {
+        tier: McpTier::McpJson,
+        path: mcp_json_path.to_path_buf(),
+        detail: format!(
+            "the `.mcp.json` servers {undecided:?} are not approved for this project, so they \
+             were not loaded"
+        ),
+        remedy: format!(
+            "Approve them in a trusty-mpm session in this project (Claude Code asks once and \
+             records the answer in {dir}/.claude.json), or list them in `enabledMcpjsonServers` \
+             in {dir}/settings.json. tcode loads only approved servers.",
+            dir = approval_dir.display(),
+        ),
+    };
+    (approved, vec![issue])
 }

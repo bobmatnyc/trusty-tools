@@ -162,13 +162,26 @@ if [ -z "$PKG_NAME" ]; then
   exit 2
 fi
 
+# #13646: a version is X.Y.Z or X.Y.Z-<prerelease> (e.g. 2.0.0-rc.1), with
+# dot-separated [0-9A-Za-z-] identifiers. Anything else is a usage error
+# (exit 2) — never a pass, never a finding.
+SEMVER_RE='[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?'
+
 if [ -n "$VERSION_ARG" ]; then
   VERSION="$VERSION_ARG"
+  if ! printf '%s\n' "$VERSION" | grep -qE "^${SEMVER_RE}$"; then
+    echo "check-changelog-assembled: ERROR: invalid version '${VERSION}' (expected X.Y.Z or X.Y.Z-<prerelease>, e.g. 2.0.0-rc.1)" >&2
+    exit 2
+  fi
 else
-  VERSION="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' "$MANIFEST" \
-    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
-  if [ -z "$VERSION" ]; then
-    echo "check-changelog-assembled: ERROR: could not find version = \"X.Y.Z\" in ${MANIFEST}" >&2
+  # First quoted `version = "<digit>..."` line, then validate it: a malformed
+  # prerelease must fail here, not be skipped for a later dependency pin.
+  # `|| true`: a no-match grep exits 1, which pipefail + errexit would turn
+  # into a silent exit before the check below.
+  VERSION="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9][^"]*"' "$MANIFEST" \
+    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/' || true)"
+  if [ -z "$VERSION" ] || ! printf '%s\n' "$VERSION" | grep -qE "^${SEMVER_RE}$"; then
+    echo "check-changelog-assembled: ERROR: could not find version = \"X.Y.Z[-prerelease]\" in ${MANIFEST}" >&2
     exit 2
   fi
 fi
