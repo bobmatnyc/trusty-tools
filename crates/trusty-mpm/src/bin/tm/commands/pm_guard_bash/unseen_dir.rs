@@ -42,8 +42,14 @@ const OPERAND_ROOTS: [&str; 4] = ["~/", "$HOME/", "${HOME}/", "/"];
 /// [`body_is_clear`] refuses, or qualifier text. The mark holds the sourced
 /// operand only when that file is the one unseen code, its operand is literal
 /// ([`literal_operand`]), no operand text is quoted against expansion, and
-/// the command binds no `HOME`.
+/// the command binds no `HOME`. #13972 review (HIGH 1, HIGH 2): and only
+/// when the source is the command's first command ([`runs_first`]), the
+/// file's name appears once in the command ([`names_once`]), and the command
+/// holds no `trap`, `alias` or `eval` text (PM ruling), so no earlier write
+/// the guard does not model and no handler's `HOME` reaches the file.
 /// Test: `relative_writes_after_unseen_code_are_refused_13972`,
+/// `a_write_the_guard_does_not_model_before_a_source_keeps_it_unseen_13972`,
+/// `a_trap_or_alias_in_the_command_ends_the_source_exemption_13972`,
 /// `a_cd_in_a_trap_or_alias_body_refuses_relative_writes_13972`,
 /// `the_exemption_needs_one_literal_source_and_no_home_binding_13972`.
 pub(crate) fn unseen_writes(command: &str) -> Option<AnchorWrite> {
@@ -77,8 +83,16 @@ pub(crate) fn unseen_mark(command: &str) -> Option<(AnchorWrite, bool)> {
         .iter()
         .any(|form| command.contains(form));
     let alone = !qualifier && !handled && !quoted;
+    // #13972 review: the source runs first, alone names its file, and no
+    // trap, alias or `eval` can rebind `HOME` before `~` expands.
+    let first = runs_first(&text)
+        && !["trap", "alias", "eval"]
+            .iter()
+            .any(|w| command.contains(w));
     let file = match notes.sources.as_slice() {
-        [one] if alone && assigned.home_scopes.is_empty() => literal_operand(one),
+        [one] if alone && first && assigned.home_scopes.is_empty() => {
+            literal_operand(one).filter(|file| names_once(command, file))
+        }
         _ => None,
     };
     let ordered = !qualifier && !notes.in_loop;
@@ -125,6 +139,22 @@ fn single_quoted_evals(command: &str) -> bool {
         let after = body[close + 1..].trim_start_matches([' ', '\t']);
         after.chars().next().is_none_or(|c| ";&|)\n".contains(c))
     })
+}
+
+/// Whether `text` starts with its `.` or `source` word, so no command of it
+/// runs before the source (#13972 review, HIGH 1).
+fn runs_first(text: &str) -> bool {
+    let lead = text.trim_start();
+    [". ", ".\t", "source ", "source\t"]
+        .iter()
+        .any(|word| lead.starts_with(word))
+}
+
+/// Whether the last name of the sourced `file` occurs once in `command`: in
+/// its operand alone, so no other word can name it (#13972 review, HIGH 1).
+fn names_once(command: &str, file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    !name.is_empty() && command.matches(name).count() == 1
 }
 
 /// Whether `command`'s text, quotes and backslashes dropped, could hold a
