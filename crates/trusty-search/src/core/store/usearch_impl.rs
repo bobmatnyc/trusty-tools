@@ -100,6 +100,7 @@ impl VectorStore for UsearchStore {
         // #10303: read before the graph lock (lock order).
         let tombstoned = self.has_tombstones().await;
         let (matches, traverse_at) = {
+            let _slot = self.slots.query().await?; // #14095
             let index = self.index.read().await;
             // #8232: checked under the read lock the close's reset waits on.
             self.refuse_if_closed("search")?;
@@ -189,6 +190,7 @@ impl VectorStore for UsearchStore {
         // #12108: the same split as `search`; the key map is read once, so
         // its lock wait counts as graph lock wait.
         let started = Instant::now();
+        let _slot = self.slots.query().await?; // #14095
         let index = self.index.read().await;
         self.refuse_if_closed("search")?;
         let key_to_id = self.key_to_id.read().await;
@@ -530,9 +532,7 @@ impl VectorStore for UsearchStore {
             if new_cap > max_elem {
                 new_cap = max_elem;
             }
-            index
-                .reserve(new_cap)
-                .map_err(|e| anyhow!("usearch reserve grow failed: {e}"))?;
+            super::search_slots::reserve(&index, new_cap)?;
         }
         for &key in &existing {
             index

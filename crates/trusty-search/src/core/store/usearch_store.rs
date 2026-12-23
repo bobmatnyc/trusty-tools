@@ -418,6 +418,8 @@ pub struct UsearchStore {
     pub(super) compact: super::usearch_compact::CompactState,
     /// #10303: keys a view-mode removal tombstoned; see `usearch_tombstones`.
     pub(super) tombstones: tokio::sync::Mutex<super::usearch_tombstones::TombstoneState>,
+    /// #14095: keeps searches of `index` within usearch's search slots.
+    pub(super) slots: super::search_slots::SearchSlots,
 }
 
 impl UsearchStore {
@@ -465,9 +467,7 @@ impl UsearchStore {
         let initial = expected_chunks
             .max(INITIAL_CAPACITY)
             .min(hnsw_max_elements());
-        index
-            .reserve(initial)
-            .map_err(|e| anyhow!("usearch reserve failed: {e}"))?;
+        super::search_slots::reserve(&index, initial)?;
 
         Ok(Self {
             index: Arc::new(RwLock::new(index)),
@@ -487,6 +487,7 @@ impl UsearchStore {
             compact: super::usearch_compact::CompactState::fresh(),
             promotions: AtomicU64::new(0),
             tombstones: tokio::sync::Mutex::new(Default::default()),
+            slots: super::search_slots::SearchSlots::new(),
         })
     }
 
@@ -1117,9 +1118,7 @@ impl UsearchStore {
         let applied = self.apply_tombstones_to_graph(&index, &tombstoned).await?;
         let size = index.size();
         if index.capacity() < size {
-            index
-                .reserve(size.max(INITIAL_CAPACITY))
-                .map_err(|e| anyhow!("usearch reserve after promote failed: {e}"))?;
+            super::search_slots::reserve(&index, size.max(INITIAL_CAPACITY))?;
         }
         self.is_view.store(false, Ordering::Release);
         self.promotions.fetch_add(1, Ordering::Relaxed); // #10195
@@ -1156,9 +1155,7 @@ impl UsearchStore {
             if new_cap > max_elem {
                 new_cap = max_elem;
             }
-            index
-                .reserve(new_cap)
-                .map_err(|e| anyhow!("usearch reserve grow failed: {e}"))?;
+            super::search_slots::reserve(index, new_cap)?;
         }
         Ok(())
     }

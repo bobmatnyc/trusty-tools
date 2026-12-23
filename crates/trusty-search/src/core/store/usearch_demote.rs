@@ -182,6 +182,7 @@ impl UsearchStore {
         }
 
         if let Err(e) = index.view(&path_str) {
+            super::search_slots::restore(&index); // #14095
             tracing::warn!(
                 "usearch: failed to demote {} to view ({e}) — leaving index heap-resident",
                 path.display()

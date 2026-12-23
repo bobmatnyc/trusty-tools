@@ -148,10 +148,12 @@ impl UsearchStore {
     /// at most [`MAX_PASSES`] times; the last step is always a full sweep.
     ///
     /// Postcondition: the heal marker is current only when that last sweep
-    /// found every key; a remainder is logged with its count and index path. A
-    /// vector whose re-insert fails is put back and the call returns `Err`.
+    /// found every key and no write landed since before it copied its keys; a
+    /// remainder is logged with its count and index path. A vector whose
+    /// re-insert fails is put back and the call returns `Err`.
     /// Test: `super::build_repair_14095_tests::every_key_finds_itself_after_a_full_build`,
-    /// `super::build_repair_14095_tests::a_vector_that_cannot_be_put_back_is_unmapped_and_reported`.
+    /// `super::build_repair_14095_tests::a_vector_that_cannot_be_put_back_is_unmapped_and_reported`,
+    /// `super::repair_races_14095_tests::a_write_during_the_last_sweep_keeps_the_repair_due`.
     pub(super) async fn repair_in_place(&self, fault: RebuildFault) -> Result<CompactReport> {
         let started = Instant::now();
         {
@@ -161,7 +163,12 @@ impl UsearchStore {
         }
         let vectors_before = self.index.read().await.size();
         let mut out = Outcome::default();
+        let mut swept = (0, 0);
         for pass in 0..=MAX_PASSES {
+            swept = {
+                let _gate = self.save_lock.lock().await;
+                self.graph_version()
+            };
             let found = self.sweep_live().await?;
             if pass == 0 {
                 out.duplicate_ties = found.duplicate_ties;
@@ -172,10 +179,14 @@ impl UsearchStore {
             }
             let stranded: Vec<u64> = found.stranded.into_iter().map(|(_, key)| key).collect();
             out.relinked += stranded.len();
+            let slots = self.slots.sweep().await?;
             let index = self.index.clone().read_owned().await;
-            let steps = tokio::task::spawn_blocking(move || repair_steps(&index, stranded, pass))
-                .await
-                .map_err(|e| anyhow!("usearch repair plan panicked: {e}"))??;
+            let steps = tokio::task::spawn_blocking(move || {
+                let _slots = slots;
+                repair_steps(&index, stranded, pass)
+            })
+            .await
+            .map_err(|e| anyhow!("usearch repair plan panicked: {e}"))??;
             for (keys, beam) in steps {
                 for slice in keys.chunks(REINSERT_SLICE) {
                     self.reinsert_live(slice.to_vec(), beam, &fault).await?;
@@ -190,8 +201,16 @@ impl UsearchStore {
         // A view load may have demoted the store between slices; the marker
         // only reaches disk from a mutable store.
         self.ensure_mutable().await?;
-        if stranded == 0 {
+        // The last sweep did not check a write that landed after it began.
+        let written = self.graph_version() != swept;
+        if stranded == 0 && !written {
             self.compact.set_heal_epoch(GRAPH_HEAL_EPOCH);
+        } else if written {
+            tracing::info!(
+                path = %path,
+                "usearch: the graph was written during the last repair sweep, so the repair \
+                 stays due (#14095)"
+            );
         }
         self.mark_dirty();
         Ok(CompactReport {
@@ -204,6 +223,12 @@ impl UsearchStore {
         })
     }
 
+    /// Moves on every change to the graph: `graph_epoch`, and the churn count
+    /// for a replacement whose add then failed. Read it under `save_lock`.
+    fn graph_version(&self) -> (u64, u64) {
+        (self.graph_epoch(), self.compact.churn())
+    }
+
     /// Search every mapped key with its stored vector, one slice of keys per
     /// hold of the graph read lock. A key removed meanwhile is skipped.
     async fn sweep_live(&self) -> Result<Sweep> {
@@ -212,10 +237,12 @@ impl UsearchStore {
         let threads = rebuild_threads(keys.len());
         let mut all = Sweep::default();
         for start in (0..keys.len()).step_by(SWEEP_SLICE) {
+            let slots = self.slots.sweep().await?;
             let index = self.index.clone().read_owned().await;
             self.refuse_if_closed("repair")?;
             let keys = Arc::clone(&keys);
             let part = tokio::task::spawn_blocking(move || {
+                let _slots = slots;
                 let slice = &keys[start..keys.len().min(start + SWEEP_SLICE)];
                 sweep(&index, slice.len(), dim, threads, &|i, buffer| {
                     let got = index

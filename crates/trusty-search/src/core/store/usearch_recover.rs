@@ -139,6 +139,7 @@ impl UsearchStore {
         {
             let index = self.index.write().await;
             if let Err(e) = index.view(&path_str) {
+                super::search_slots::restore(&index); // #14095
                 tracing::warn!(
                     "usearch: cannot adopt snapshot {} — view() failed ({e}); leaving the \
                      store as it was (issue #4707)",
@@ -305,6 +306,7 @@ impl UsearchStore {
         let vectors = index.size();
         let mut buffer = vec![0u8; index.serialized_length()];
         index.save_to_buffer(&mut buffer).map_err(|e| {
+            super::search_slots::restore(index); // #14095
             anyhow!(
                 "usearch failed to promote view → mutable load: {load_err}; and the mapped \
                  snapshot {} could not be serialized for an in-memory rebuild either: {e} \
@@ -313,6 +315,7 @@ impl UsearchStore {
             )
         })?;
         index.load_from_buffer(&buffer).map_err(|e| {
+            super::search_slots::restore(index); // #14095
             anyhow!(
                 "usearch failed to promote view → mutable load: {load_err}; and the in-memory \
                  rebuild of {} could not be deserialized: {e} (issue #6299)",
@@ -321,9 +324,7 @@ impl UsearchStore {
         })?;
         let size = index.size();
         if index.capacity() < size {
-            index
-                .reserve(size.max(1))
-                .map_err(|e| anyhow!("usearch reserve after in-memory rebuild failed: {e}"))?;
+            super::search_slots::reserve(index, size.max(1))?;
         }
         tracing::error!(
             "usearch: snapshot {} could not be re-read to promote this index ({load_err}) — \

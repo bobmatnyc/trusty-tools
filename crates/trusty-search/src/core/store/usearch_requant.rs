@@ -255,7 +255,8 @@ pub(super) fn rebuild_threads(keys: usize) -> usize {
         return 1;
     }
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    (cores / 2).clamp(1, 8)
+    // #14095: a sweep of the live graph must fit the slots kept for it.
+    (cores / 2).clamp(1, super::search_slots::SWEEP_SLOTS)
 }
 
 /// An empty index sized for `n` vectors at `quantization`, tuned like
@@ -282,9 +283,7 @@ pub(super) fn new_rebuild_index(
         multi: false,
     })
     .map_err(|e| anyhow!("usearch Index::new for rebuild at {label} failed: {e}"))?;
-    rebuilt
-        .reserve(n.max(1).min(hnsw_max_elements()))
-        .map_err(|e| anyhow!("usearch reserve for rebuild at {label} failed: {e}"))?;
+    super::search_slots::reserve(&rebuilt, n.max(1).min(hnsw_max_elements()))?;
     Ok(rebuilt)
 }
 
