@@ -925,6 +925,52 @@ mod over_the_shim {
         assert!(keychain.is_empty());
     }
 
+    /// A mirrored `set` of [`NEW`] over `shim`; the response and whether
+    /// the Keychain is still empty.
+    fn set_over(shim: &OpShim) -> (SetResponse, bool) {
+        let tmp = TempDir::new().unwrap();
+        let mirror = shim.backend(&tmp.path().join("tmp"));
+        let (keychain, store) = store(&tmp);
+        let response = dual_set(
+            &store,
+            &mirror,
+            MIRROR_OP_CAP,
+            &vault(),
+            &key(),
+            &v(NEW),
+            StoreWriter::Person,
+        )
+        .unwrap();
+        (response, keychain.is_empty())
+    }
+
+    /// Why: design §2.3 row 6 — "isn't a vault" is also what `op` says for a
+    /// vault this identity cannot see, so the 1Password prior is unknown and
+    /// neither store is written.
+    /// Test: itself.
+    #[test]
+    fn dual_set_into_a_missing_or_hidden_vault_writes_nothing() {
+        let shim = OpShim::new();
+        shim.fail(
+            "list",
+            "[ERROR] \"trusty/acme/web\" isn't a vault in this account.",
+        );
+        let (response, keychain_empty) = set_over(&shim);
+        assert_eq!(
+            outcomes(&response),
+            (
+                StoreOutcome::Skipped,
+                None,
+                StoreOutcome::Failed,
+                Some(reason::NO_VAULT)
+            )
+        );
+        assert_eq!(response.outcome, SetOutcome::Stopped);
+        assert!(!response.reconciliation_needed);
+        assert!(keychain_empty, "written against an unknown prior");
+        assert!(!shim.calls().contains("item create"), "{}", shim.calls());
+    }
+
     /// Why: AC4 — a hung `op` write after the Keychain write is cut at the
     /// cap; the Keychain outcome `saved` comes back with the mirror's
     /// `failed(timeout)` and `reconciliation_needed`. The value never

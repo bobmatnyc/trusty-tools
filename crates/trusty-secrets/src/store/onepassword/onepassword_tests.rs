@@ -168,9 +168,10 @@ fn onepassword_errors_never_carry_the_value() {
     assert!(!format!("{:?}", fx.backend).contains(VALUE));
 }
 
-/// Why: A3 — a missing item is a miss, and so is a missing vault for
-/// `get`; a locked, signed-out or unknown failure is an error and never a
-/// miss. #7524 P2-M3: a missing vault on `delete` is an error.
+/// Why: A3 — a missing item is a miss; a locked, signed-out or unknown
+/// failure is an error and never a miss. `op` says "isn't a vault" for one
+/// this identity cannot see too, so that is an error on `delete` (#7524
+/// P2-M3) and on `get` (#14103).
 /// Test: itself.
 #[test]
 fn onepassword_missing_is_none_and_failures_are_errors() {
@@ -184,7 +185,11 @@ fn onepassword_missing_is_none_and_failures_are_errors() {
         "list",
         "[ERROR] \"trusty/acme/web\" isn't a vault in this account.",
     );
-    assert!(fx.backend.get(&v, &k).unwrap().is_none(), "no such vault");
+    let read = fx.backend.get(&v, &k);
+    assert!(
+        matches!(read, Err(SecretsError::Backend { .. })),
+        "the vault may only be hidden: {read:?}"
+    );
     // #7524 P2-M3: on delete, "isn't a vault" is an error, never a miss.
     let err = fx.backend.delete(&v, &k).unwrap_err();
     assert!(
