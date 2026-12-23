@@ -7,6 +7,7 @@ import sqlite3
 import time
 
 import voice
+from activity import Preview
 from reply_text import parts, visible_reply
 from setup_bot import verify_bot
 
@@ -101,7 +102,11 @@ class Channel:
         )
 
     def converse(self, text, tid, spoken=False):
-        thread, answer = self.chat.ask(text, tid)
+        if spoken:
+            thread, answer = self.chat.ask(text, tid)
+        else:
+            with Preview(self.bot, self.owner) as progress:
+                thread, answer = self.chat.ask(text, tid, progress=progress)
         self.db.execute("UPDATE binding SET thread=? WHERE bot=?", (thread, self.id))
         visible = visible_reply(answer)
         for part in parts(visible):

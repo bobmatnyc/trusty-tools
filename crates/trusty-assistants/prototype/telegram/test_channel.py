@@ -20,6 +20,8 @@ class Bot:
     def call(self, method, **params):
         if method == "getMe":
             return dict(id=self.num, username=self.username, is_bot=True)
+        if method in ("sendMessageDraft", "sendChatAction"):
+            return True
         if method == "sendMessage":
             self.messages.append(params)
             return {"message_id": len(self.messages)}

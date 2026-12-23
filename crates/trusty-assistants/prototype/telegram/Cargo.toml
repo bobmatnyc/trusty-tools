@@ -8,6 +8,6 @@ publish = false
 
 [dependencies]
 trusty-channels = { path = "../../../trusty-channels" }
-tokio = { version = "1", features = ["macros","rt"] }
+tokio = { version = "1", features = ["macros","rt","time"] }
 serde_json = "1"
 base64 = "0.22"

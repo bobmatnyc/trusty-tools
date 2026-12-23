@@ -20,6 +20,18 @@ async fn call(bot: &BaseClient, r: &Value) -> Option<Value> {
                     .clone(),
             )
         }
+        // Activity is disposable. Bound retries and network waits so status
+        // updates cannot hold the final send behind a lengthy timeout.
+        method @ ("sendMessageDraft" | "sendChatAction") => {
+            let value = tokio::time::timeout(
+                std::time::Duration::from_millis(900),
+                bot.call_method(method, body),
+            )
+            .await
+            .ok()?
+            .ok()?;
+            Some(value["result"].clone())
+        }
         method @ ("getMe" | "getWebhookInfo" | "sendMessage" | "answerCallbackQuery") => {
             Some(bot.call_method(method, body).await.ok()?["result"].clone())
         }

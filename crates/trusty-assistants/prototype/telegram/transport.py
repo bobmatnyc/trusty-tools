@@ -30,7 +30,7 @@ class Chat:
             ):
                 raise ValueError("Expected trusted TA HTTPS base URL")
 
-    def request(self, path, body=None, stream=False):
+    def request(self, path, body=None, stream=False, progress=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=190)
         try:
             conn.request(
@@ -39,6 +39,7 @@ class Chat:
                 None if body is None else json.dumps(body),
                 {
                     "Content-Type": "application/json",
+                    **({"X-TA-Progress": "1"} if stream and progress else {}),
                     "Origin": f"http://127.0.0.1:{self.port}",
                 },
             )
@@ -56,6 +57,12 @@ class Chat:
                 elif line.startswith(b"data: "):
                     if event == "chunk":
                         parts.append(json.loads(line[6:])["text"])
+                    elif progress and event in ("progress", "tool", "inference"):
+                        try:
+                            data = json.loads(line[6:])
+                        except (ValueError, RecursionError):
+                            continue
+                        progress(event, data)
                     elif event == "done":
                         return "".join(parts)
             raise RuntimeError("Incomplete TA answer")
@@ -65,13 +72,15 @@ class Chat:
     def thread(self, tid):
         return self.request(self.prefix + "/threads/" + identifier(tid))
 
-    def ask(self, text, tid=None):
+    def ask(self, text, tid=None, *, progress=None):
         path, body = "/chat/turn", {"text": text, "attachments": []}
         if tid:
             body["thread_id"] = identifier(tid)
         start = self.request(self.prefix + path, body)
         thread = identifier(start["thread"]["id"])
         answer = self.request(
-            self.prefix + "/chat/stream/" + identifier(start["turn_id"]), stream=True
+            self.prefix + "/chat/stream/" + identifier(start["turn_id"]),
+            stream=True,
+            progress=progress,
         )
         return thread, answer
