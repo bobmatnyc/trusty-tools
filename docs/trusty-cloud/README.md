@@ -16,7 +16,8 @@ design. Decision records are in [`decisions/`](decisions/).
 ## Shape
 
 - **One host.** Harness, delegation, messaging and builds run on one host. That
-  host is a Linux build machine for the live proof. It is a cloud VM later.
+  host is a Linux build machine for the live proof. It is a cloud VM later. In
+  the proof, the signer runs apart from that host, on the operator's Mac.
 - **Node.** The node is always a container, from the start. This keeps EKS
   possible later.
 - **Coding container.** It holds the agents and the edited files. It holds no
@@ -42,8 +43,13 @@ live run in micro mode.
 
 ## Credentials and spend
 
-- A signer runs outside the container. It reads short-lived credentials once
-  from stdin. The container holds no real credential.
+- A signer runs on the operator's Mac, outside the container. It reads
+  short-lived credentials once from stdin. The cloud credentials stay on the
+  Mac. No credential goes to the build machine or the container.
+- The coding container reaches the signer through an ssh reverse tunnel opened
+  from the Mac. The build machine's end is bound so that only the coding
+  container can reach it.
+- If the tunnel drops, the run fails the same way as when the signer dies.
 - The signer signs calls for one model only.
 - The signer caps spend at 3.00 USD. It reserves each call's worst case before
   it sends the call.
@@ -70,8 +76,10 @@ from node status (`provisioning`, `active`, `decommissioning`,
 `decommissioned`, `failed`, `unknown`). A session stays `active` until its work
 stops. Then the node is decommissioned.
 
-A read-only `terraform plan` is preparation. Apply, assume-role and model calls
-each need a GO.
+A read-only `terraform plan` is preparation and uses the existing dev sign-in.
+Apply, assume-role and model calls each need a GO. Write actions (apply,
+assume-role and destroy) use a separate short-lived MFA session that the owner
+creates.
 
 ## Records and cost
 
@@ -120,5 +128,7 @@ Simulated responses do not count as acceptance. The proof passes when:
   decided.
 - **Private repositories.** The proof uses a public repository. Repository
   credentials for private ones are not decided.
+- **Signer on the later cloud VM.** The placement above covers the live proof
+  on the build machine. Where the signer runs for a cloud VM is not decided.
 - **Cloud-side shutdown.** How the later VM enforces its deadline if the driver
   is gone is not settled under the Terraform design.

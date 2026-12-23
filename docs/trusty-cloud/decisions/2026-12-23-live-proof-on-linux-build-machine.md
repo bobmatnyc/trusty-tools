@@ -5,7 +5,7 @@
 
 ## Decision
 
-The live proof runs on a Linux build machine with real `us.amazon.ergo-1.0` responses before any EC2 instance. The signer runs outside the container, reads credentials once from stdin, caps spend at 3.00 USD (reserved before each call) and has a 30-minute deadline.
+The live proof runs on a Linux build machine with real `us.amazon.ergo-1.0` responses before any EC2 instance. The signer runs on the operator's Mac, outside the container. It reads credentials once from stdin, caps spend at 3.00 USD (reserved before each call) and has a 30-minute deadline.
 
 ## Reason
 
@@ -18,4 +18,4 @@ The whole path is tested with real model responses before cloud compute starts.
 
 ## Replaces
 
-The plan's first proof on EC2. It also replaces the draft that passed session credentials into the container: the signer holds them outside it.
+The plan's first proof on EC2. It also replaces the draft that passed session credentials into the container: the signer holds them on the operator's Mac. See [signer on the operator's Mac](2026-12-23-signer-on-operator-mac.md).
