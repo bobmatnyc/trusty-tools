@@ -64,8 +64,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #14340: pages.js sets date, time, color and range fields through page_type;
 /// #14102: the manifest (0.2.4) adds declarativeNetRequestWithHostAccess; headers.js holds page_headers, which
 /// pages.js wires in and worker.js ends with the link and sweeps at each start; header_masks.js hides the
-/// active values in netcapture.js, and emulation.js shares its attachment with them.
-const EMBEDDED_SIGNATURE: &str = "b80111ba3c78e696e886cea60021ead14e0f57e010db5da65a5ab048f6d99b2e";
+/// active values in netcapture.js, and emulation.js shares its attachment with them;
+/// #12777: pages.js names the captured size and the limit on CaptureTooLarge.
+const EMBEDDED_SIGNATURE: &str = "affffae7aedc479fa3e00bbf1e468efffb81aa36654d0c834f67e494deed667a";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

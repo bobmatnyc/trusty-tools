@@ -793,7 +793,8 @@ TrustyPages.commands = deps => {
   // #12446: `fallback` says why the script click could not run after a refused trusted click.
   const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next",
     "reason","site","landed","stage","fallback","exception", // #14034: `exception` names a worker_exception's class.
-    "matches","before","after"]; // #14053: what page_replace_text found, and the blocks before and after damage.
+    "matches","before","after", // #14053: what page_replace_text found, and the blocks before and after damage.
+    "captured_base64_chars","limit_base64_chars"]; // #12777: the size and limit of a CaptureTooLarge.
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -1464,7 +1465,8 @@ TrustyPages.commands = deps => {
   // What: probes, attaches chrome.debugger only to an accessible tab still on the lease's document (the
   //   debugging bar resizes the viewport, so the metrics are read after the attach, as a coordinate action
   //   reads them), then CDP Page.captureScreenshot as PNG of the viewport. A PNG
-  //   over CAPTURE_BUDGET answers CaptureTooLarge; it is never retaken smaller (#11211 AC4).
+  //   over CAPTURE_BUDGET answers CaptureTooLarge, naming its size and the limit in base64 characters (#12777);
+  //   it is never retaken smaller (#11211 AC4).
   //   Bounded at 6 s; always detaches, and once it returns no leftover capture reaches a later attachment.
   //   Uses the existing debugger permission only.
   // Test: tests/js/pages.test.mjs `the first png over the budget is refused CaptureTooLarge with no retake`,
@@ -1508,7 +1510,10 @@ TrustyPages.commands = deps => {
       }
       if (typeof shot?.data !== "string") throw new Error("capture");
       // #11211 AC4: the first capture over the budget is refused; no downscale retry.
-      if (shot.data.length > CAPTURE_BUDGET) throw refuse("CaptureTooLarge", {tab:req.tab});
+      if (shot.data.length > CAPTURE_BUDGET) {
+        throw refuse("CaptureTooLarge", {tab:req.tab, captured_base64_chars:shot.data.length,
+          limit_base64_chars:CAPTURE_BUDGET});
+      }
       return {document:req.document, data:shot.data, region, metrics};
     }
   }

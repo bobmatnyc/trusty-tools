@@ -51,9 +51,16 @@ test("the first png over the budget is refused CaptureTooLarge with no retake", 
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
   withView(f);
+  // #12777: an image of exactly the limit is still returned.
+  f.png = "A".repeat(700000);
+  const fits = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
+  assert.equal(fits.result.data.length, 700000);
+  f.cdp.length = 0;
   f.png = "A".repeat(700004);
   const big = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
-  assert.deepEqual(big, {id:big.id, ok:false, error:"CaptureTooLarge", tab:7});
+  // #12777: the refusal names the size and the limit, both in base64 characters.
+  assert.deepEqual(big, {id:big.id, ok:false, error:"CaptureTooLarge", tab:7,
+    captured_base64_chars:700004, limit_base64_chars:700000});
   assert.equal(shots(f).length, 1);
   assert.equal(shots(f)[0].params.clip, undefined);
   assert.equal(f.cdp.at(-1).method, "detach");
