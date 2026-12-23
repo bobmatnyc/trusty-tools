@@ -1317,6 +1317,10 @@ async fn every_verb_fails_without_a_value_when_the_socket_is_unreachable() {
 #[path = "assign_tests.rs"]
 mod assign_tests;
 
+// #14103: a mirrored `set`, over a canned-JSON fake socket.
+#[path = "vault_cli_tests.rs"]
+mod vault_cli_tests;
+
 /// See G0b secrets JSON import: a nested `.json` file lands under
 /// upper-snake names through the dotenv import's storage loop.
 #[tokio::test]
