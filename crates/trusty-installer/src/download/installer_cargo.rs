@@ -36,7 +36,8 @@ pub(crate) async fn install_approved(
 ///
 /// # Errors
 /// Cargo's failure, including an index without `approved`, or a build that is
-/// not `approved`. Both leave every file in `bin_dir` as it was.
+/// not `approved`. Both leave every file in `bin_dir` as it was. A placement
+/// failure is [`place_both`]'s.
 ///
 /// Test: `installer_cargo_tests::cargo_is_asked_for_exactly_the_approved_version`,
 /// `installer_cargo_tests::a_failed_or_wrong_cargo_build_replaces_nothing`.
@@ -75,7 +76,13 @@ async fn install_approved_with(
 ///
 /// What: copies both next to their destination first, so a full disk fails
 /// before either name is replaced, then renames each.
-/// Test: `installer_cargo_tests::cargo_is_asked_for_exactly_the_approved_version`.
+///
+/// # Errors
+/// `PartlyReplaced` when a rename fails after an earlier name was replaced; any
+/// other failure replaced nothing.
+///
+/// Test: `installer_cargo_tests::cargo_is_asked_for_exactly_the_approved_version`,
+/// `install_self_tests::a_second_name_that_cannot_be_replaced_is_an_integrity_failure`.
 pub(crate) fn place_both(built: &Path, bin_dir: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(bin_dir)
         .with_context(|| format!("creating install dir {}", bin_dir.display()))?;
@@ -87,8 +94,19 @@ pub(crate) fn place_both(built: &Path, bin_dir: &Path) -> anyhow::Result<()> {
             .with_context(|| format!("cargo built no `{name}`"))?;
         staged.push((copy, bin_dir.join(&name)));
     }
-    for (copy, dest) in staged {
-        std::fs::rename(&copy, &dest).with_context(|| format!("replacing {}", dest.display()))?;
+    for (done, (copy, dest)) in staged.into_iter().enumerate() {
+        let Err(e) = std::fs::rename(&copy, &dest) else {
+            continue;
+        };
+        if done == 0 {
+            return Err(e).with_context(|| format!("replacing {}", dest.display()));
+        }
+        // #14085: typed, so a bulk install cannot report this as a skip.
+        return Err(anyhow::Error::new(DowngradeRefusal::PartlyReplaced {
+            crate_name: INSTALLER.to_owned(),
+            path: dest,
+            reason: e.to_string(),
+        }));
     }
     Ok(())
 }

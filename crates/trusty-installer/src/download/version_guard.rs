@@ -123,6 +123,20 @@ pub enum DowngradeRefusal {
         /// The version the guard approved.
         approved: String,
     },
+    /// One installer name was replaced and a later one could not be (#14085).
+    #[error(
+        "{crate_name} was only partly replaced: could not replace {} ({reason}); the installed \
+         names may now hold different versions",
+        path.display()
+    )]
+    PartlyReplaced {
+        /// The crate being installed.
+        crate_name: String,
+        /// The path that was not replaced.
+        path: PathBuf,
+        /// What went wrong replacing it.
+        reason: String,
+    },
     /// No release archive was placed and crates.io has no such crate (#12341).
     ///
     /// Not an integrity failure: nothing exists that could replace the
