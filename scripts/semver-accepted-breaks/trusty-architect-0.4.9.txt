@@ -1,9 +1,89 @@
 crate   trusty-architect
 version 0.4.9
 reason  Owner ruling: the IL park port (#12294, PR #12918) adds a parked fault state, Fault::Parked; no known external consumer matches this enum exhaustively. See docs/reference/semver-gate.md.
+# Source: preflight-publish.sh CHECK 5, run-20261222T192940Z-32454, release sha 80cfc39698,
+# baseline trusty-architect 0.4.8. 82 computed entries copied from the generated record
+# (P1.out); P1.err sha256 57160b92a1a4b3943da7ee789ca50be218961323f7854f4fc6cfbdd1058dd6cf.
+# The earlier #12926 Fault:Parked entry is one of the 82 (kept once, not duplicated).
+accept  constructible_struct_adds_field field Args.only
+accept  constructible_struct_adds_field field Args.override_pm
+accept  constructible_struct_adds_field field Collected.arch_ran
+accept  constructible_struct_adds_field field Collected.laps
+accept  constructible_struct_adds_field field Config.effort_state
+accept  constructible_struct_adds_field field Config.selftest_canary_root
+accept  constructible_struct_adds_field field Config.triage_log
+accept  constructible_struct_adds_field field Context.cycle
+accept  constructible_struct_adds_field field Cx.il_schedule
+accept  constructible_struct_adds_field field Decision.band_load15
+accept  constructible_struct_adds_field field Decision.ledger
+accept  constructible_struct_adds_field field Decision.pm_intake
+accept  constructible_struct_adds_field field Deps.sync
+accept  constructible_struct_adds_field field Deps.verifier
+accept  constructible_struct_adds_field field Joined.relaxed
+accept  constructible_struct_adds_field field PaneInfo.session_name
+accept  constructible_struct_adds_field field Plan.labels
+accept  constructible_struct_adds_field field Plan.problems
+accept  constructible_struct_adds_field field PlistSpec.autosend
+accept  constructible_struct_adds_field field Relay.from_owner
+accept  constructible_struct_adds_field field Report.ack_races
+accept  constructible_struct_adds_field field Report.listed
+accept  constructible_struct_adds_field field Report.owner_races
+accept  constructible_struct_adds_field field Report.proof_unreadable
+accept  constructible_struct_adds_field field Report.relaxed
+accept  constructible_struct_adds_field field Report.shadow_laps_unreadable
+accept  constructible_struct_adds_field field Report.state_races
+accept  constructible_struct_adds_field field Report.steps
+accept  constructible_struct_adds_field field Report.unraised_rows
+accept  constructible_struct_adds_field field Rig.factory_sender_aliases
+accept  constructible_struct_adds_field field ShadowRecord.band_load15
+accept  constructible_struct_adds_field field ShadowRecord.ledger
+accept  constructible_struct_adds_field field ShadowRecord.pm_intake
+accept  enum_variant_added variant Builtin:TurnRecord
 accept  enum_variant_added variant Fault:Parked
-# INCOMPLETE (ar-Tjr@1222, ruling D-svab (a)): CHECK 5 computed more breaks for 0.4.9
-# ("[WARN] semver: RECORDED BREAK", P1 run 2026-12-22 19:30Z, release sha 80cfc39698c7,
-# baseline trusty-architect 0.4.8; evidence #13958). The per-entry `Failed in:` list was
-# not recoverable: the P1.out/P1.err transcripts and the record dir are not on the Mac or
-# EVO. Add the missing `accept` rows from a rerun of check_semver.sh on EVO before landing.
+accept  function_missing function trusty_architect::il::ilio::check::check
+accept  function_missing function trusty_architect::poller::steps::ledger_shim::ledger_shim_step
+accept  function_missing function trusty_architect::poller::steps::ledger_shim::run_ledger_shim
+accept  function_missing function trusty_architect::poller::steps::ledger_shim::shim_argv
+accept  function_missing function trusty_architect::sched::parity_kind::ack_raced
+accept  function_missing function trusty_architect::sched::parity_kind::earliest_acks
+accept  function_missing function trusty_architect::tasks::track::git_tx::git_events
+accept  function_missing function trusty_architect::tasks::track::git_tx::try_tx_events
+accept  function_missing function trusty_architect::tasks::track::git_tx::tx_events
+accept  function_missing function trusty_architect::tasks::track::progress::apply_events
+accept  function_missing function trusty_architect::tasks::track::progress::explicit
+accept  function_missing function trusty_architect::tasks::track::progress::ilio_events
+accept  function_missing function trusty_architect::tasks::track::progress::inbox_events
+accept  function_missing function trusty_architect::tasks::track::progress::line_events
+accept  function_missing function trusty_architect::tasks::track::progress::py_epoch
+accept  function_missing function trusty_architect::tasks::track::progress::step
+accept  function_missing function trusty_architect::tasks::track::progress_run::load_state
+accept  function_missing function trusty_architect::tasks::track::progress_run::save_state
+accept  function_missing function trusty_architect::tasks::track::progress_run::state_json
+accept  function_missing function trusty_architect::tasks::track::tag::pct_in_line
+accept  function_missing function trusty_architect::tasks::track::tag::progress_ids
+accept  function_missing function trusty_architect::tasks::track::tag_relay::is_voice
+accept  function_missing function trusty_architect::tasks::track::tag_relay::mode
+accept  function_parameter_count_changed trusty_architect::hooks::pending_dedupe::decide_json now takes 7 parameters instead of 6
+accept  function_parameter_count_changed trusty_architect::il::ilio::warn::warn_row now takes 6 parameters instead of 5
+accept  function_parameter_count_changed trusty_architect::il_agent::check_handback now takes 5 parameters instead of 4
+accept  function_parameter_count_changed trusty_architect::il_agent::handback now takes 5 parameters instead of 4
+accept  function_parameter_count_changed trusty_architect::poller::token::token_alerts now takes 4 parameters instead of 3
+accept  function_parameter_count_changed trusty_architect::sched::cutover::rollback now takes 5 parameters instead of 3
+accept  function_parameter_count_changed trusty_architect::tasks::track::factory_send::auto_send now takes 7 parameters instead of 8
+accept  function_parameter_count_changed trusty_architect::tasks::track::progress_run::run now takes 5 parameters instead of 6
+accept  method_parameter_count_changed trusty_architect::ilsync::run::Cx::steer_db takes 1 parameters, but now takes 2 parameters
+accept  module_missing mod trusty_architect::tasks::track::git_tx
+accept  module_missing mod trusty_architect::tasks::track::progress
+accept  pub_module_level_const_missing ACK_RACE_S
+accept  pub_module_level_const_missing CAP
+accept  pub_module_level_const_missing OVERLAP_S
+accept  pub_module_level_const_missing SEEN_KEEP_S
+accept  pub_module_level_const_missing SHIM_SCRIPT
+accept  pub_module_level_const_missing SHIM_TIMEOUT
+accept  struct_missing struct trusty_architect::tasks::track::progress::ProgressEvent
+accept  struct_missing struct trusty_architect::tasks::track::progress_run::Sources
+accept  struct_missing struct trusty_architect::tasks::track::progress_run::State
+accept  struct_pub_field_missing field ack_raced of struct Report
+accept  struct_pub_field_missing field owner of struct Relay
+accept  trait_method_added trait method trusty_architect::sched::cutover::Ops::running_relays
+accept  trait_method_added trait method trusty_architect::tasks::track::factory_send::CuePorts::ready
