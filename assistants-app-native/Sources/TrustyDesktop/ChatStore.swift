@@ -69,6 +69,12 @@ final class ChatStore {
     var threads: [ThreadItem] = []
     var assistants: [String] = []
     private(set) var projects: [WorkspaceProject]?
+    var ownedProjects: [ProjectConfiguration] = []
+    func projectTitle(_ id: String) -> String {
+        if id == "Unsorted" { return "Unfiled" }
+        return ownedProjects.first { $0.id == id }?.title ?? id
+    }
+
     private var chosenAssistant: String?
     private var lastSelection: [String: ThreadKey] = [:]
     var selection: ThreadKey? {

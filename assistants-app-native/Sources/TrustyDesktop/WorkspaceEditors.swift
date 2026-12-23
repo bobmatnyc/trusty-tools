@@ -9,7 +9,7 @@ struct WorkspaceHeader<Actions: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             Button(action: close) { Image(systemName: "chevron.left").frame(width: 32, height: 36) }
-                .buttonStyle(.plain).accessibilityLabel("Back to conversation").help("Back to conversation")
+                .buttonStyle(.plain).accessibilityLabel("Back").help("Back")
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline).lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
@@ -107,15 +107,14 @@ private struct CanvasDocument: View {
         }
         .background(Foundry.canvas).foregroundStyle(Foundry.text).tint(Foundry.accent)
         .task { await load() }
-        .interactiveDismissDisabled(dirty || saving)
-        .confirmationDialog("Discard your unsaved edit?", isPresented: Binding(
-            get: { pendingNavigation != nil }, set: { if !$0 { pendingNavigation = nil } }
-        ), titleVisibility: .visible, presenting: pendingNavigation) { next in
-            if next == .close, store.cache != nil {
-                Button("Keep draft and close") { Task { await saveDraftAndClose() } }
+        .workspaceDecision("Discard your unsaved edit?", active: pendingNavigation != nil) {
+            if let next = pendingNavigation {
+                if next == .close, store.cache != nil {
+                    Button("Keep draft and close") { pendingNavigation = nil; Task { await saveDraftAndClose() } }
+                }
+                Button("Discard edit", role: .destructive) { transition(next) }
+                Button("Keep editing") { pendingNavigation = nil }
             }
-            Button("Discard edit", role: .destructive) { transition(next) }
-            Button("Keep editing", role: .cancel) { pendingNavigation = nil }
         }
     }
 

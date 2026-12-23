@@ -126,9 +126,10 @@ routes = {
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
 config_prefix = "/api/console/assistants/"
 config_routes = {
-    "GET": re.compile(config_prefix + rf"(settings/profile|{config_instance}/(project|search-indexes|skills|sign-ins))"),
+    "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins))"),
     "PUT": re.compile(config_prefix + config_instance + "/project"),
-    "PATCH": re.compile(config_prefix + "settings/profile"),
+    "POST": re.compile(config_prefix + "settings/projects"),
+    "PATCH": re.compile(config_prefix + r"settings/(profile|projects)"),
 }
 
 
@@ -168,6 +169,8 @@ def workspace_target(operation, body):
         if not all(isinstance(v, str) for v in values.values()):
             raise ValueError("Invalid document reference")
         leaf = {"files": "list", "read": "read", "document": "blocks"}[operation]
+        if operation == "files" and fields.get("dates") is True:
+            values["dates"] = "1"
         return "GET", "/api/docs/" + leaf + "?" + urlencode(values), None
     if operation in ("save", "append"):
         return "POST", "/api/docs/" + ("block" if operation == "save" else "append"), body
