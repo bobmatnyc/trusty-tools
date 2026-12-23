@@ -315,8 +315,8 @@ def run_arm(name, binary, corpus, args):
         root = os.path.join(corpus, args.subdir) if args.subdir else corpus
         # #14094: approve disposable corpus in this arm's sandbox (default-deny #767)
         # `index add` is the only approval verb (crates/trusty-search/src/commands/index_action.rs);
-        # --allow-sensitive-path because the work dir is usually under /tmp (denylisted).
-        approve = arm.cli("index", "add", root, "--allow-sensitive-path", timeout=120)
+        # the work dir must sit outside denylisted prefixes such as /tmp (use ~/analytics).
+        approve = arm.cli("index", "add", root, timeout=120)
         if approve.returncode != 0:
             raise RuntimeError(f"{name}: index approval failed: {approve.stderr[-2000:]}")
         out = arm.cli("index", root, "--name", INDEX_ID, "--json", timeout=args.index_timeout)
