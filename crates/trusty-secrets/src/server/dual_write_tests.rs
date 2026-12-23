@@ -114,6 +114,59 @@ async fn server_mirrored_set_reports_both_stores_and_audits_the_codes() {
     server.stop().await;
 }
 
+/// A server over `shim` whose account config (`State::file_consent_config`)
+/// is `account`, apart from the fixture's valid selecting machine config.
+async fn start_with_account_file(fx: &Fixture, shim: &OpShim, account: &Path) -> Running {
+    let mut state = fx.state(over_shim(fx, shim, None));
+    state.file_consent_config = Some(account.to_path_buf());
+    fx.start_state(state).await
+}
+
+/// Why: #14103 — an account config that is present but does not parse
+/// must not read as "mirror off": the set stops before any write. A truly
+/// absent file is still "mirror off", a single-store set.
+/// Red while `mirror_for` read the parse error through `.ok().flatten()`.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_set_stops_when_the_account_config_does_not_parse() {
+    let fx = fixture();
+    let account = fx.tmp.path().join("account.yaml");
+    std::fs::write(&account, "secrets: [unclosed\n").unwrap();
+    assert!(crate::store::config::load_machine_at(&account).is_err());
+    let shim = OpShim::new();
+    let server = start_with_account_file(&fx, &shim, &account).await;
+    let refused = set(&fx, "A").await;
+    assert_eq!(fixed_error(&refused, method::SET), ErrorKind::ConfigInvalid);
+    assert!(fx.keychain.is_empty(), "a refused set wrote the Keychain");
+    assert!(!shim.spawned(), "a refused set ran `op`");
+
+    std::fs::remove_file(&account).unwrap();
+    let single = ok(set(&fx, "A").await);
+    assert!(single.get("backends").is_none(), "{single}");
+    assert!(!shim.spawned(), "an absent config mirrored the set");
+    server.stop().await;
+}
+
+/// Why: #14103 — an account config that is present but cannot be read as
+/// a file stops the set before any write, as a parse error does.
+/// Red while `mirror_for` read the read error through `.ok().flatten()`.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_set_stops_when_the_account_config_is_unreadable() {
+    let fx = fixture();
+    // A directory where the file belongs: present, but not readable as one.
+    let account = fx.tmp.path().join("account-dir");
+    std::fs::create_dir(&account).unwrap();
+    assert!(crate::store::config::load_machine_at(&account).is_err());
+    let shim = OpShim::new();
+    let server = start_with_account_file(&fx, &shim, &account).await;
+    let refused = set(&fx, "A").await;
+    assert_eq!(fixed_error(&refused, method::SET), ErrorKind::ConfigInvalid);
+    assert!(fx.keychain.is_empty(), "a refused set wrote the Keychain");
+    assert!(!shim.spawned(), "a refused set ran `op`");
+    server.stop().await;
+}
+
 /// Why: AC4 — only the machine config may set `mirror_onepassword` or
 /// `vault_apply`; a tracked project file naming either is refused before
 /// any `op` runs.
