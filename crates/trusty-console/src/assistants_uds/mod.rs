@@ -343,7 +343,7 @@ pub struct AskRequest {
     /// the daemon then sends its step lines before the reply line. `None`
     /// is omitted from the wire, so every other ask keeps its bytes.
     /// Test: `tests::the_wire_shapes_are_pinned`,
-    /// `ask_progress_tests::the_stream_passes_steps_then_one_final_line`.
+    /// `ask_progress_tests::the_exchange_hands_step_lines_to_the_sink_then_reads_the_reply`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<bool>,
 }

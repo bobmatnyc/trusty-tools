@@ -185,7 +185,7 @@ pub async fn ask_socket(
 /// request asks for the daemon's step lines, each handed to `activity` as it
 /// arrives; without it the exchange is unchanged.
 /// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`),
-/// `ask_progress_tests::the_stream_passes_steps_then_one_final_line`,
+/// `ask_progress_tests::the_exchange_hands_step_lines_to_the_sink_then_reads_the_reply`,
 /// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
 /// `ask_forwards_kind_digest_and_refuses_any_other_kind` (`tests/assistants_ask.rs`).
 #[allow(clippy::too_many_arguments)] // #13525: the request's kind.

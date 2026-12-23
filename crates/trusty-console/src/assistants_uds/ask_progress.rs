@@ -115,7 +115,7 @@ fn name_is_plain(event: &StepEvent) -> bool {
 ///
 /// Why: #14098 — every open step settles on answer, stop, failure and lost
 /// connection, so no client is left showing a step that ended.
-/// Test: `ask_progress_tests::a_lost_daemon_settles_the_open_step_before_the_final_line`.
+/// Test: `ask_with_progress_settles_the_open_step_when_the_daemon_hangs_up` (`tests/assistants_ask.rs`).
 #[derive(Debug, Default)]
 pub struct OpenSteps(Vec<StepEvent>);
 
@@ -210,8 +210,8 @@ pub fn reply_body(
 /// for the whole stream. The task ends when the ask ends or the caller leaves;
 /// either way it logs one `assistants: ask stream ended` line with the
 /// instance, the outcome and the duration, never the question or the answer.
-/// Test: `ask_progress_tests::the_stream_passes_steps_then_one_final_line`,
-/// `ask_progress_tests::a_lost_daemon_settles_the_open_step_before_the_final_line`.
+/// Test: `ask_with_progress_streams_checked_steps_then_one_final_line` (`tests/assistants_ask.rs`),
+/// `ask_with_progress_settles_the_open_step_when_the_daemon_hangs_up` (`tests/assistants_ask.rs`).
 pub(crate) fn streamed(
     id: InstanceId,
     owner: bool,
