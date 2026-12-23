@@ -105,6 +105,9 @@ class Channel:
         if spoken:
             thread, answer = self.chat.ask(text, tid)
         else:
+            # #14098: Telegram has no call that removes a draft. A failure leaves the
+            # preview first; `run.dispatch` then sends the one failure message, which
+            # ends the draft at once. An empty answer is a message too (`visible_reply`).
             with Preview(self.bot, self.owner) as progress:
                 thread, answer = self.chat.ask(text, tid, progress=progress)
         self.db.execute("UPDATE binding SET thread=? WHERE bot=?", (thread, self.id))

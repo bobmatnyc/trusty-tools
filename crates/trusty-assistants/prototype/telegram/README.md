@@ -26,17 +26,21 @@ Owner alerts and decisions remain exclusively in the existing Trusty notificatio
 
 ## Live text activity
 
-Each private text turn starts one ephemeral Telegram draft. The worker refreshes
-the same draft at most once per 1.25 seconds. It falls back to a typing action
-every four seconds on draft failure. The preview stops before the ordinary final
-send. Status calls have a 900 ms deadline in the Rust transport. Update that
-binary with the Python worker. The previous binary cannot send previews.
+Each private text turn shows the native typing sign and, from the first real
+model start, one temporary Telegram draft. The draft reads "Thinking…" while a
+model call runs, the tool's approved label while a tool runs, and "Thinking…"
+again on the next model call. A step's seconds show only while that step runs.
+The draft and the typing sign share one budget of one Bot API call per second.
+Typing is sent again every 4.5 seconds, and an unchanged draft every 20 seconds,
+under Telegram's 5 second and 30 second limits. Drafts work in private chats
+only. Telegram has no call that removes a draft, so a failed turn ends it at
+once with its one failure message. Status calls have a 900 ms deadline in the
+Rust transport. Update that binary with the Python worker. The previous binary
+cannot send previews.
 
-The chat stream opts in with X-TA-Progress: 1. The activity display consumes
-progress states dispatched, reply_received and saved. As in the Mac client,
-inference and tool events use state running, done or failed. Only approved
-display names appear. A keepalive or dispatch never counts as a model call.
-Without detailed backend events only elapsed time and confirmed stages appear.
-No message text, arguments, output or model reasoning enters the preview.
+The chat stream opts in with X-TA-Progress: 1. As in the Mac client, inference
+and tool events use state running, done or failed. Only approved display names
+appear. A keepalive or dispatch never counts as a model call. No message text,
+arguments, output or model reasoning enters the preview.
 
 Run python3 -B -m unittest test_activity for the isolated draft and stream tests.
