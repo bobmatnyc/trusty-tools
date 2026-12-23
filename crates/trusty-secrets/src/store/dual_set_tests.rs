@@ -316,11 +316,19 @@ impl Fx {
 
 /// `(keychain outcome, keychain reason, 1Password outcome, 1Password reason)`.
 fn outcomes(response: &SetResponse) -> (StoreOutcome, Option<&str>, StoreOutcome, Option<&str>) {
+    outcomes_from("keychain", response)
+}
+
+/// [`outcomes`] of a response whose first store must have the id `primary`.
+fn outcomes_from<'a>(
+    primary: &str,
+    response: &'a SetResponse,
+) -> (StoreOutcome, Option<&'a str>, StoreOutcome, Option<&'a str>) {
     assert_eq!(response.backends.len(), 2, "{response:?}");
     let (k, o) = (&response.backends[0], &response.backends[1]);
     assert_eq!(
         (k.backend.as_str(), o.backend.as_str()),
-        ("keychain", "onepassword")
+        (primary, "onepassword")
     );
     (
         k.outcome,
@@ -885,6 +893,13 @@ mod over_the_shim {
             NamesIndex::at(tmp.path().join("index")),
         );
         (keychain, store)
+    }
+
+    /// `super::outcomes` for [`store`]'s primary, whose id is `memory`.
+    fn outcomes(
+        response: &SetResponse,
+    ) -> (StoreOutcome, Option<&str>, StoreOutcome, Option<&str>) {
+        outcomes_from("memory", response)
     }
 
     /// Why: AC4 — one total cap covers every `op` call of a request: a hung
