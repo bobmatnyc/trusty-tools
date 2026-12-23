@@ -10,7 +10,10 @@
 //! [`decide`], re-reads every prior the row relies on, writes the primary
 //! through [`SecretStore`] (which keeps the agent-deny and index checks), re-reads the
 //! mirror, and writes it. Every mirror call runs under one total time cap
-//! (`store::deadline::within`), so a hung `op` cannot hold the reply. No
+//! (`store::deadline::within`), so a hung `op` cannot hold the reply.
+//! #14103: one mirrored set of a key runs at a time in this process, first
+//! read to last write (`store::key_locks`), so none writes between another's
+//! re-check and its write. No
 //! path deletes, rolls back or repairs a value that was there before; a
 //! partial write is reported as `reconciliation_needed`.
 //! Limits (design §2.3): a re-read narrows the race with an outside editor
@@ -29,6 +32,12 @@ use crate::api::{SecretKey, SecretValue, SecretsError, VaultName};
 /// What: inside the 120 s write deadline, leaving room for a Keychain
 /// prompt; one `op` call alone may use all of it.
 pub(crate) const MIRROR_OP_CAP: Duration = Duration::from_secs(60);
+
+/// The longest a mirrored `set` waits for another one of the same key.
+///
+/// What: the index lock's wait; a longer holder is a hung `op` or an open
+/// Keychain prompt, and the caller is told to retry.
+const KEY_WAIT: Duration = Duration::from_secs(10);
 
 /// A design §2.3 table row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,7 +221,10 @@ fn unfinished(
 ///
 /// Why: see the module docs; design §2.3 is the contract.
 /// What, in order: refuse an empty value; for an agent writer, refuse a
-/// denied key before any read; read K (primary) and O (mirror); a failed
+/// denied key before any read; take the key's turn, or refuse with
+/// [`SecretsError::LockTimeout`] and nothing written after [`KEY_WAIT`],
+/// `cap` or the request deadline, whichever is first; read K (primary) and O
+/// (mirror); a failed
 /// read stops with that store `failed` and the other `skipped`; [`decide`];
 /// row 6 stops with each store holding a copy other than `value` in
 /// `conflict`. A row that writes re-reads both priors; a difference is
@@ -222,13 +234,14 @@ fn unfinished(
 /// the mirror is never touched; the error is returned as it is, unless the
 /// Keychain changed or may have ([`unfinished`]). Rows
 /// 1, 2 and 4 re-read O again and write the mirror. Every mirror call runs
-/// within `cap` of the start, in total. When one store was written and the
+/// within `cap` of the first read, in total. When one store was written and the
 /// other was not, `reconciliation_needed` is set.
 /// Test: `dual_set_row_table_writes_exactly_what_the_design_says`,
 /// `dual_set_stops_on_an_unknown_prior_and_writes_nothing`,
 /// `dual_set_recheck_difference_stops_before_any_write`,
 /// `dual_set_partial_write_reports_reconciliation_and_a_retry_writes_nothing`,
 /// `dual_set_primary_failure_never_writes_the_mirror`,
+/// `dual_set_two_sets_of_one_key_never_leave_the_stores_apart`,
 /// `dual_set_denied_or_index_failing_key_writes_nothing_on_rows_3_and_4`.
 pub(crate) fn dual_set(
     primary: &SecretStore,
@@ -249,6 +262,16 @@ pub(crate) fn dual_set(
             vault: vault.to_string(),
         });
     }
+    // #14103: held to the end of the call, and always taken before the index
+    // lock, so the two cannot deadlock.
+    let wait = KEY_WAIT.min(cap);
+    let wait = deadline::remaining().map_or(wait, |left| wait.min(left));
+    let Some(_turn) = primary.index().key_locks().acquire(vault, key, wait) else {
+        return Err(SecretsError::LockTimeout {
+            path: primary.index().path_for(vault),
+            waited: wait,
+        });
+    };
     let until = Instant::now() + cap;
     // #14103: one total cap over every `op` call, inside the request deadline.
     let mirror_get = || deadline::within(until, || mirror.get(vault, key));

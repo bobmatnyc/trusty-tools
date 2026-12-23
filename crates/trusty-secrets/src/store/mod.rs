@@ -57,6 +57,9 @@ pub(crate) mod deadline;
 pub(crate) mod dual_set;
 #[cfg(all(test, feature = "server"))]
 mod dual_set_tests;
+// #14103: one mirrored set at a time per key.
+#[cfg(feature = "server")]
+pub(crate) mod key_locks;
 // #7519: the runner the CLI-backed backends share; Unix only, because it
 // kills the child's process group.
 #[cfg(all(unix, feature = "cli-backends"))]
