@@ -11,7 +11,8 @@ What: for each arm, in sequence, on one fresh sandbox directory per arm:
      HOME and data dir; never the live daemon, socket or data dir);
   2. clones the corpus (this public repo at a pinned sha) and indexes it;
   3. warm phase: runs the query set REPS times, records latency and the
-     reference top-k;
+     reference top-k; a failed or empty search here stops the run, so no
+     result is ever built on one;
   4. CYCLES eviction cycles: no queries until the arm's eviction log line
      appears, waits SETTLE seconds (~100 s), reads RSS, then probes the first
      query after eviction until its results are complete (see below) and
@@ -33,10 +34,12 @@ Both arms get the same knobs: the idle window (TRUSTY_QUERY_IDLE_EVICT_SECS
 for the candidate's query-idle park, TRUSTY_CHUNKS_IDLE_EVICT_SECS with cost
 scaling off for the baseline's in-place chunk eviction), always-warm sidecar.
 
-Test: none (a measurement harness; `--dry-run` prints the plan).
+Test: scripts/tests/test_bench_idle_eviction_14094.py (fakes only; `--dry-run`
+prints the plan).
 Usage: python3 -I scripts/bench_idle_eviction_14094.py \
          --baseline-bin B/trusty-search --candidate-bin C/trusty-search \
-         --work-dir /tmp/ts-14094-bench --out /tmp/ts-14094-bench/result.json
+         --work-dir ~/analytics/ts-14094-bench \
+         --out ~/analytics/ts-14094-bench/result.json
 """
 
 import argparse
@@ -208,24 +211,27 @@ class Arm:
             return fh.read().count(EVICT_MARKER[self.name])
 
     def search_body(self, query):
-        """(latency_ms, top-k ids or None, server latency_ms or None, body or None)."""
+        """(latency_ms, top-k ids or None, server latency_ms or None, body or None, error or None).
+
+        `error` names why the response is unusable: exit code, unparsable JSON or empty results.
+        """
         started = time.monotonic()
         out = self.cli("--index", INDEX_ID, "search", query, "--json", "-k", str(self.args.top_k))
         wall_ms = (time.monotonic() - started) * 1000.0
         if out.returncode != 0:
-            return wall_ms, None, None, None
+            return wall_ms, None, None, None, f"exit code {out.returncode}: {out.stderr[-2000:]}"
         try:
             body = json.loads(out.stdout)
-        except json.JSONDecodeError:
-            return wall_ms, None, None, None
+        except json.JSONDecodeError as exc:
+            return wall_ms, None, None, None, f"unparsable JSON: {exc}"
         results = body.get("results", body) if isinstance(body, dict) else body
         ids = [r.get("id") or f"{r.get('file')}:{r.get('start_line')}" for r in results or []]
         server = body.get("latency_ms") if isinstance(body, dict) else None
-        return wall_ms, ids, server, body
+        return wall_ms, ids, server, body, None if ids else "empty results"
 
     def search(self, query):
         """(latency_ms, top-k ids, server latency_ms or None)."""
-        wall_ms, ids, server, _ = self.search_body(query)
+        wall_ms, ids, server, _, _ = self.search_body(query)
         return wall_ms, ids, server
 
     def health(self):
@@ -259,7 +265,7 @@ def probe_first_query(arm, query, reference, args):
     degraded, degraded_as_complete, attempts, ids = [], 0, 0, None
     while True:
         attempts += 1
-        _, ids, _, body = arm.search_body(query)
+        _, ids, _, body, _ = arm.search_body(query)
         elapsed = (time.monotonic() - started) * 1000.0
         has_results = bool(ids)
         lanes = degraded_lanes(body) if body is not None else ["no_response"]
@@ -327,7 +333,10 @@ def run_arm(name, binary, corpus, args):
         reference, warm = {}, []
         for rep in range(args.reps):
             for q in QUERIES:
-                ms, ids, _ = arm.search(q)
+                ms, ids, _, _, error = arm.search_body(q)
+                # #14094: a failed reference would "match" a failed search after eviction
+                if error is not None:
+                    raise RuntimeError(f"{name}: warm search {q!r} failed in rep {rep + 1}: {error}")
                 warm.append(ms)
                 if rep == 0:
                     reference[q] = ids
@@ -419,7 +428,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--baseline-bin", required=True)
     ap.add_argument("--candidate-bin", required=True)
-    ap.add_argument("--work-dir", required=True, help="a NEW directory; never the live data dir")
+    ap.add_argument("--work-dir", required=True,
+                    help="a NEW directory, never the live data dir and not under /tmp: "
+                         "`index add` refuses denylisted prefixes; use e.g. ~/analytics/ts-14094-bench")
     ap.add_argument("--out", required=True)
     ap.add_argument("--sha", default=CORPUS_SHA)
     ap.add_argument("--subdir", default="crates/trusty-search",
