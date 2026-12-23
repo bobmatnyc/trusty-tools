@@ -185,6 +185,19 @@ pub trait SecretBackend: Send + Sync + fmt::Debug {
         None
     }
 
+    /// This backend as [`std::any::Any`], for a caller that needs its
+    /// concrete type (#14103).
+    ///
+    /// Why: `secrets.vault_preview` and `secrets.vault_apply` are vault-level
+    /// operations of the 1Password backend alone, reached through the same
+    /// factory (and its enablement and sandbox checks) as every value call.
+    /// What: `None` by default; the 1Password backend answers itself.
+    /// Test: `server_vault_preview_and_apply_run_over_the_factory_backend`.
+    #[doc(hidden)]
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
     /// Prove this process can use the backend now, for `secrets.doctor`.
     ///
     /// Why: #10589 — the capability flags alone said the Keychain was

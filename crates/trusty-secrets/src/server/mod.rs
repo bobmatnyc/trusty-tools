@@ -58,6 +58,8 @@ mod core_dump;
 // #7524 P2-M1: one table for the server's deadline and the client's wait.
 mod deadline;
 mod doctor;
+// #14103: `secrets.set`'s 1Password mirror.
+mod dual_write;
 pub mod errors;
 // #9070: S8 slice 2, the exec-grant method bodies.
 mod exec;
@@ -91,6 +93,8 @@ mod ticket_checks;
 mod ticket_methods;
 mod tools;
 mod unlock;
+// #14103: `secrets.vault_preview` and `secrets.vault_apply` (design §2.9).
+mod vault_org;
 
 pub use ancestry::{
     OsProcessTable, ProcComm, ProcessError, ProcessTable, StartTime, has_agent_ancestor,

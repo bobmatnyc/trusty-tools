@@ -126,6 +126,8 @@ pub(crate) struct Gate<'a> {
     grant_drop: Option<crate::store::grant_cache::DropReason>,
     served_from: Option<super::audit::ServedFrom>,
     migration: Option<super::audit::MigrationAudit>,
+    // #14103: a mirrored set's per-store outcome codes.
+    backends: Vec<crate::api::methods::BackendResult>,
     admitted: Option<Admitted>,
 }
 
@@ -170,6 +172,7 @@ pub(crate) fn audited(
         grant_drop: None,
         served_from: None,
         migration: None,
+        backends: Vec::new(),
         admitted: None,
     };
     let result = body(&mut gate);
@@ -274,6 +277,11 @@ impl Gate<'_> {
     /// Name a `secrets.migrate` call's step and counts on its record (#10524).
     pub(crate) fn migration(&mut self, migration: super::audit::MigrationAudit) {
         self.migration = Some(migration);
+    }
+
+    /// Name a mirrored set's per-store outcome codes on its record (#14103).
+    pub(crate) fn backends(&mut self, backends: &[crate::api::methods::BackendResult]) {
+        self.backends = backends.to_vec();
     }
 
     /// Mark this call's records as read under a live unlock grant (#10524).
@@ -455,6 +463,7 @@ impl Gate<'_> {
         record.grant_drop = self.grant_drop;
         record.served_from = self.served_from;
         record.migration = self.migration.clone();
+        record.backends = self.backends.clone();
         // #11464: `host` only once the gate was verified; the label is never
         // trusted and says so.
         if let Some(remote) = &self.remote {

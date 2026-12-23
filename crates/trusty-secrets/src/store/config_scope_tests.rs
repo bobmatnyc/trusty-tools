@@ -749,3 +749,39 @@ fn config_value_write_into_file_needs_the_consent_config() {
         check_value_write_for(&BackendId::keychain(), consent.as_deref(), true).unwrap();
     }
 }
+
+/// Why: #14103 AC4 — only the account's machine file turns on the mirror or
+/// the vault apply, and only beside an enabled `onepassword` section; a
+/// tracked project file naming either flag is refused, whatever its value.
+/// Test: itself.
+#[test]
+fn config_mirror_and_vault_apply_need_the_machine_file() {
+    let tmp = TempDir::new().unwrap();
+    let machine = |yaml: &str| {
+        let path = tmp.path().join("machine.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        load_machine_at(&path).unwrap().unwrap()
+    };
+    let on =
+        machine("secrets:\n  onepassword: {}\n  mirror_onepassword: true\n  vault_apply: true\n");
+    assert!(on.mirrors_onepassword() && on.allows_vault_apply());
+    let unenabled = machine("secrets:\n  mirror_onepassword: true\n  vault_apply: true\n");
+    assert!(!unenabled.mirrors_onepassword() && !unenabled.allows_vault_apply());
+    let off = machine("secrets:\n  onepassword: {}\n  mirror_onepassword: false\n");
+    assert!(!off.mirrors_onepassword() && !off.allows_vault_apply());
+
+    for (flag, value) in [
+        ("mirror_onepassword", "true"),
+        ("mirror_onepassword", "false"),
+        ("vault_apply", "true"),
+    ] {
+        let path = tmp.path().join("project.yaml");
+        std::fs::write(&path, format!("secrets:\n  {flag}: {value}\n")).unwrap();
+        let project = load_project_at(&path).unwrap().unwrap();
+        let err = check_project_backend(Some(&project), &path).unwrap_err();
+        assert!(
+            matches!(err, SecretsError::TrackedCliSettingRefused { key, .. } if key == flag),
+            "{flag}: {err:?}"
+        );
+    }
+}

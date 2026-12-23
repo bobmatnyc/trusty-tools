@@ -52,6 +52,11 @@ mod held_keychain;
 // #7524 P2-M1: the per-request deadline the server sets and the runner reads.
 #[cfg(any(feature = "server", feature = "cli-backends"))]
 pub(crate) mod deadline;
+// #14103: the Keychain + 1Password managed dual write.
+#[cfg(feature = "server")]
+pub(crate) mod dual_set;
+#[cfg(all(test, feature = "server"))]
+mod dual_set_tests;
 // #7519: the runner the CLI-backed backends share; Unix only, because it
 // kills the child's process group.
 #[cfg(all(unix, feature = "cli-backends"))]
@@ -144,6 +149,9 @@ pub use scope::{
     parse_remote_identity,
 };
 pub use secret_store::SecretStore;
+// #14103: how a mirrored set judges its caller.
+#[cfg(feature = "server")]
+pub(crate) use secret_store::Writer as StoreWriter;
 // #11738: named on an audit record when a read fell back from a corrupt blob.
 pub use vault_blob::BlobFallback;
 

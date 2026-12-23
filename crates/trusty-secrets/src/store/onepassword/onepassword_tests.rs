@@ -108,7 +108,8 @@ fn onepassword_set_creates_with_the_value_on_stdin_only() {
 
 /// Why: A1 and owner ruling 2026-10-07 — an existing key is `op item edit
 /// <id> --template <file>`: the value is only in the template file, which
-/// is gone afterwards. Never delete-then-create.
+/// is gone afterwards. Never delete-then-create. #14103: the template is
+/// the item `op item get` fetched first (B2).
 /// Test: itself.
 #[test]
 fn onepassword_set_edits_through_a_template_file_that_is_removed() {
@@ -116,12 +117,16 @@ fn onepassword_set_edits_through_a_template_file_that_is_removed() {
     fx.shim.seed("item1", "API_KEY", "old-value", "PASSWORD");
     fx.backend.set(&vault(), &key("API_KEY"), &value()).unwrap();
     let calls = fx.shim.calls();
-    let edit = calls.lines().nth(1).unwrap();
-    assert!(
-        edit.starts_with("item edit item1 --vault trusty/acme/web --template /"),
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(
+        lines[1], "item get item1 --vault trusty/acme/web --format json",
         "{calls}"
     );
-    assert_eq!(calls.lines().count(), 2, "no create and no delete: {calls}");
+    assert!(
+        lines[2].starts_with("item edit item1 --vault trusty/acme/web --template /"),
+        "{calls}"
+    );
+    assert_eq!(lines.len(), 3, "no create and no delete: {calls}");
     assert!(fx.shim.template_log().contains(VALUE));
     assert!(fx.shim.stdin_log().is_empty());
     assert!(!calls.contains(VALUE) && !fx.shim.env_log().contains(VALUE));

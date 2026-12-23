@@ -65,7 +65,10 @@ pub(crate) fn request_deadline(name: &str) -> Duration {
         | method::COPY
         | method::GRANT
         | method::RESOLVE
-        | method::SET_AGENTS_MAY_USE => WRITE_DEADLINE,
+        | method::SET_AGENTS_MAY_USE
+        // #14103: several `op` calls, capped in total by this deadline.
+        | method::VAULT_PREVIEW
+        | method::VAULT_APPLY => WRITE_DEADLINE,
         // #11464: inside the gate's 10 s, plus `BODY_GRACE`.
         method::GATE => REMOTE_DEADLINE,
         // #12479: an open Keychain prompt outlasted `READ_DEADLINE`.

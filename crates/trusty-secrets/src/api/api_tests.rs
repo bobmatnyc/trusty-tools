@@ -508,3 +508,37 @@ fn keychain_timeout_text_names_the_item_service_and_the_prompt() {
     let text = timeout("onepassword").to_string();
     assert!(!text.contains("authorization prompt"), "{text}");
 }
+
+/// Why: #14103 — `backends` and `reconciliation_needed` are additive: a
+/// pre-#14103 response still decodes, a single-store response still encodes
+/// without them, and a mirrored one carries a code per store, never a value.
+/// Test: itself.
+#[test]
+fn api_set_response_without_backends_still_decodes() {
+    use super::methods::{BackendResult, SetOutcome, SetResponse, StoreOutcome, reason};
+    let old: SetResponse =
+        serde_json::from_str(r#"{"outcome":"new","masked":"sk-…cdef"}"#).unwrap();
+    assert!(old.backends.is_empty() && !old.reconciliation_needed);
+    assert_eq!(old.outcome, SetOutcome::New);
+    assert_eq!(
+        serde_json::to_value(&old).unwrap(),
+        serde_json::json!({"outcome": "new", "masked": "sk-…cdef"})
+    );
+
+    let mirrored = SetResponse {
+        backends: vec![
+            BackendResult::new(BackendId::keychain(), StoreOutcome::Saved),
+            BackendResult::new(BackendId::onepassword(), StoreOutcome::Failed)
+                .because(reason::TIMEOUT),
+        ],
+        reconciliation_needed: true,
+        ..old
+    };
+    assert_eq!(
+        serde_json::to_value(&mirrored).unwrap(),
+        serde_json::json!({"outcome": "new", "masked": "sk-…cdef",
+            "backends": [{"backend": "keychain", "outcome": "saved"},
+                         {"backend": "onepassword", "outcome": "failed", "reason": "timeout"}],
+            "reconciliation_needed": true})
+    );
+}

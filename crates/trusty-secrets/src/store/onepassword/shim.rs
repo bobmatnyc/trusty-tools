@@ -8,7 +8,13 @@
 //! `stdin.log` and an edit's template to `template.log`, and fails or
 //! delays one subcommand on demand. Every scripted failure first echoes the value it
 //! holds — stdin to stderr for `create`, the template to stderr for
-//! `edit`, every stored value to stdout for `read` — the worst case for A2.
+//! `edit`, every stored value to stdout for `read` and `get` — the worst
+//! case for A2.
+//! #14103: also `item get` (the full item JSON: `full/<id>` when seeded or
+//! last edited, else built from `items/<id>`), `vault list` (`vaults/<id>`:
+//! name, type) and `vault create`; their fail/delay names are `get`,
+//! `vault-list` and `vault-create`. An edit stores its whole template as
+//! `full/<id>` and the `password` field's value as the item's value.
 //! Running through `/bin/sh` avoids `ETXTBSY` when another test thread
 //! forks while the script is open for writing.
 //!
@@ -42,13 +48,13 @@ if [ -f "$L/headless" ] && [ "$OP_SERVICE_ACCOUNT_TOKEN" != "$(cat "$L/headless"
   echo '[ERROR] 2026/10/07 12:00:00 You are not currently signed in. Please run `op signin --help` for instructions' >&2
   exit 1
 fi
-if [ "$1" = read ]; then name=read; else name=$2; fi
+if [ "$1" = read ]; then name=read; elif [ "$1" = vault ]; then name="vault-$2"; else name=$2; fi
 if [ -f "$L/delay.$name" ]; then sleep "$(cat "$L/delay.$name")"; fi
 if [ -f "$L/fail.$name" ]; then
   case "$name" in
     create) cat >&2 ;;
     edit) for a in "$@"; do if [ -f "$a" ]; then cat "$a" >&2; fi; done ;;
-    read) for f in "$L"/items/*; do if [ -f "$f" ]; then sed -n 2p "$f"; fi; done ;;
+    read|get) for f in "$L"/items/*; do if [ -f "$f" ]; then sed -n 2p "$f"; fi; done ;;
   esac
   cat "$L/fail.$name" >&2
   exit 1
@@ -86,9 +92,42 @@ case "$name" in
     fi
     cat "$tpl" >> "$L/template.log"
     printf '\n' >> "$L/template.log"
-    value=$(sed -n 's/.*"value":"\([^"]*\)".*/\1/p' "$tpl")
+    cp "$tpl" "$L/full/$id"
+    value=$(tr -d '\n' < "$tpl" | sed -n 's/.*"id":"password"[^}]*"value":"\([^"]*\)".*/\1/p')
     title=$(sed -n 1p "$L/items/$id")
     printf '%s\n%s\nPASSWORD\n' "$title" "$value" > "$L/items/$id" ;;
+  get)
+    id=$3
+    if [ ! -f "$L/items/$id" ]; then
+      echo "[ERROR] \"$id\" isn't an item in the \"trusty/acme/web\" vault" >&2
+      exit 1
+    fi
+    if [ -f "$L/full/$id" ]; then
+      cat "$L/full/$id"
+    else
+      printf '{"id":"%s","title":"%s","category":"%s","vault":{"id":"vault7519"},"fields":[{"id":"password","type":"CONCEALED","purpose":"PASSWORD","label":"password","value":"%s"}]}\n' \
+        "$id" "$(sed -n 1p "$L/items/$id")" "$(sed -n 3p "$L/items/$id")" "$(sed -n 2p "$L/items/$id")"
+    fi ;;
+  vault-list)
+    printf '['
+    sep=''
+    for f in "$L"/vaults/*; do
+      [ -f "$f" ] || continue
+      printf '%s{"id":"%s","name":"%s","type":"%s","content_version":1}' \
+        "$sep" "${f##*/}" "$(sed -n 1p "$f")" "$(sed -n 2p "$f")"
+      sep=','
+    done
+    printf ']\n' ;;
+  vault-create)
+    if [ -f "$L/refuse.create" ] && [ "$3" = "$(cat "$L/refuse.create")" ]; then
+      echo "[ERROR] you do not have permission to create a vault" >&2
+      exit 1
+    fi
+    id="made$(ls "$L/vaults" | wc -l | tr -d ' ')"
+    if [ ! -f "$L/hide.create" ]; then
+      printf '%s\nUSER_CREATED\n' "$3" > "$L/vaults/$id"
+    fi
+    printf '{"id":"%s","name":"%s"}\n' "$id" "$3" ;;
   delete)
     id=$3
     if [ ! -f "$L/items/$id" ]; then
@@ -124,6 +163,9 @@ impl OpShim {
         let body = SCRIPT.replace("@DIR@", &dir.path().display().to_string());
         std::fs::write(&script, body).unwrap();
         std::fs::create_dir(dir.path().join("items")).unwrap();
+        // #14103: full item JSON for `item get`, and the account's vaults.
+        std::fs::create_dir(dir.path().join("full")).unwrap();
+        std::fs::create_dir(dir.path().join("vaults")).unwrap();
         Self { dir, script }
     }
 
@@ -163,8 +205,47 @@ impl OpShim {
         std::fs::write(self.path("items").join(id), body).unwrap();
     }
 
-    /// Make subcommand `op` (`list`, `create`, `edit`, `delete`, `read`)
-    /// echo what it holds, print `stderr`, and exit 1.
+    /// Store `json` as the full item `op item get <id>` prints (#14103).
+    pub(crate) fn seed_full(&self, id: &str, json: &str) {
+        std::fs::write(self.path("full").join(id), json).unwrap();
+    }
+
+    /// The full item JSON `item get` prints for `id`, as last seeded or edited.
+    pub(crate) fn full(&self, id: &str) -> String {
+        std::fs::read_to_string(self.path("full").join(id)).unwrap_or_default()
+    }
+
+    /// Add a vault named `name` of 1Password type `kind` (#14103).
+    pub(crate) fn seed_vault(&self, id: &str, name: &str, kind: &str) {
+        std::fs::write(self.path("vaults").join(id), format!("{name}\n{kind}\n")).unwrap();
+    }
+
+    /// Every vault's name, sorted.
+    pub(crate) fn vault_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.path("vaults"))
+            .unwrap()
+            .map(|entry| {
+                let body = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+                body.lines().next().unwrap_or_default().to_string()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Make `vault create <name>` fail for `name` only.
+    pub(crate) fn refuse_create(&self, name: &str) {
+        std::fs::write(self.path("refuse.create"), name).unwrap();
+    }
+
+    /// Make `vault create` succeed without the vault appearing in a listing.
+    pub(crate) fn hide_created(&self) {
+        std::fs::write(self.path("hide.create"), "").unwrap();
+    }
+
+    /// Make subcommand `op` (`list`, `create`, `edit`, `delete`, `read`,
+    /// `get`, `vault-list`, `vault-create`) echo what it holds, print
+    /// `stderr`, and exit 1.
     pub(crate) fn fail(&self, op: &str, stderr: &str) {
         std::fs::write(self.path(&format!("fail.{op}")), stderr).unwrap();
     }

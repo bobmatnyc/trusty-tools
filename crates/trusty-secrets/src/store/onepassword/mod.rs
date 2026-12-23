@@ -17,10 +17,12 @@
 //!   `op read --no-newline op://<vault id>/<id>/password`, the value on
 //!   stdout. Two rows are an error.
 //! - `set`: no row is `op item create --vault <v> -`, the JSON item template
-//!   with the value on stdin. One row is `op item edit <id> --vault <v>
-//!   --template <file>`, the template in a 0600 file in a 0700 directory
-//!   that is removed on drop (owner ruling 2026-10-07). Never
-//!   delete-then-create or create-then-archive. Two rows are an error.
+//!   with the value on stdin. One row is `op item get <id> --vault <v>
+//!   --format json`, then `op item edit <id> --vault <v> --template <file>`
+//!   with that item, only its password value replaced (#14103 B2), in a
+//!   0600 file in a 0700 directory that is removed on drop (owner ruling
+//!   2026-10-07). Never delete-then-create or create-then-archive. Two rows
+//!   are an error.
 //! - `delete`: `op item delete <id> --vault <v>` for each row; no row is
 //!   `Ok(false)`. No vault is [`SecretsError::VaultNotVisible`], never a
 //!   miss (#7524 P2-M3): the item may sit in a vault this identity cannot
@@ -60,11 +62,17 @@ mod program;
 mod settings;
 #[cfg(test)]
 pub(crate) mod shim;
+// #14103: `op vault list`, `op vault create` and the design §2.9 preview.
+pub(crate) mod vaults;
 
 #[cfg(test)]
 mod onepassword_tests;
 #[cfg(test)]
 mod path_tests;
+#[cfg(test)]
+mod update_tests;
+#[cfg(test)]
+mod vaults_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -127,6 +135,12 @@ impl OnePasswordBackend {
     /// [`SecretsError::CliNotInstalled`], and nothing is spawned.
     /// Test: `onepassword_without_op_in_the_system_dirs_names_the_program_pin`.
     fn command(&self, vault: &VaultName, key: &SecretKey) -> Result<CliCommand, SecretsError> {
+        Ok(self.untargeted()?.target(vault, key))
+    }
+
+    /// [`Self::command`] naming no vault or key, for a vault-level call
+    /// (#14103).
+    fn untargeted(&self) -> Result<CliCommand, SecretsError> {
         let s = &self.settings;
         // #7519: a bare or relative name would resolve at spawn, through
         // `PATH` or the working directory, where a planted `op` answers.
@@ -136,8 +150,7 @@ impl OnePasswordBackend {
         let mut command = CliCommand::new(SPEC)
             .program(&s.program)
             .args(&s.leading_args)
-            .timeout(s.timeout)
-            .target(vault, key);
+            .timeout(s.timeout);
         // #7519: non-secret settings stay in argv, never in the env overlay.
         if let Some(account) = &s.account {
             command = command.arg("--account").arg(account);
@@ -229,6 +242,39 @@ impl OnePasswordBackend {
         }
     }
 
+    /// `op item get <id> --vault <v> --format json`: the whole item, value
+    /// and every other field included, held as a [`SecretValue`] (#14103).
+    ///
+    /// What: the id passes `checked_id` before it reaches argv. An item
+    /// gone since the listing is the `VANISHED` error.
+    /// Test: `onepassword_update_preserves_every_other_field_byte_for_byte`.
+    fn item_get(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        row: &Listed,
+    ) -> Result<SecretValue, SecretsError> {
+        let id = item::checked_id(&row.id).map_err(|reason| self.failed(vault, key, reason))?;
+        let run = self
+            .command(vault, key)?
+            .args([
+                "item",
+                "get",
+                id,
+                "--vault",
+                vault.as_str(),
+                "--format",
+                "json",
+            ])
+            .run()?;
+        let verdict = run.verdict;
+        match verdict {
+            Verdict::Ok => Ok(run.stdout),
+            Verdict::Missing => Err(self.failed(vault, key, VANISHED)),
+            _ => Err(self.run_error(run, vault, key)),
+        }
+    }
+
     /// `op item edit <id> --vault <v> --template <file>`.
     fn edit(
         &self,
@@ -268,6 +314,11 @@ impl SecretBackend for OnePasswordBackend {
         Capabilities::READ | Capabilities::WRITE
     }
 
+    // #14103: the vault preview and apply need the concrete backend.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn get(&self, vault: &VaultName, key: &SecretKey) -> Result<Option<SecretValue>, SecretsError> {
         let rows = match self.lookup(vault, key)? {
             Lookup::NoVault => return Ok(None),
@@ -300,7 +351,14 @@ impl SecretBackend for OnePasswordBackend {
         // #7519: owner ruling — find, then create or edit; never replace.
         match self.single(vault, key, rows)? {
             None => self.create(vault, key, &template),
-            Some(row) => self.edit(vault, key, &row, &template),
+            Some(row) => {
+                // #14103: B2 — send the fetched item back, only its password changed.
+                let full = self.item_get(vault, key, &row)?;
+                let merged = item::merged_template(&full, value)
+                    .map_err(|reason| self.failed(vault, key, reason))?;
+                drop(full);
+                self.edit(vault, key, &row, &merged)
+            }
         }
     }
 
@@ -336,6 +394,21 @@ impl SecretBackend for OnePasswordBackend {
             }
         }
         Ok(removed)
+    }
+}
+
+/// The reason code a 1Password `Backend` error's fixed `reason` maps to
+/// (#14103), or `None` for a reason this backend did not write.
+///
+/// Test: `dual_set_failures_report_a_code_never_a_value`.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) fn reason_code(reason: &str) -> Option<&'static str> {
+    use crate::api::methods::reason as code;
+    match reason {
+        NO_VAULT => Some(code::NO_VAULT),
+        AMBIGUOUS => Some(code::AMBIGUOUS),
+        FOREIGN => Some(code::FOREIGN_CATEGORY),
+        _ => None,
     }
 }
 

@@ -55,8 +55,9 @@ pub struct SecretStore {
 }
 
 /// Who a value write is judged as (#10459): the deny check and the mask.
+// #14103: crate-visible, so a mirrored set judges its caller the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Writer {
+pub(crate) enum Writer {
     Person,
     Agent,
     Architect,
@@ -249,7 +250,7 @@ impl SecretStore {
         key: &SecretKey,
         value: &SecretValue,
     ) -> Result<SetResponse, SecretsError> {
-        self.set_judged(vault, key, value, Writer::Person)
+        self.set_judged(vault, key, value, Writer::Person, true)
     }
 
     /// [`Self::set`] for a caller under Claude Code (#10459).
@@ -269,7 +270,7 @@ impl SecretStore {
         key: &SecretKey,
         value: &SecretValue,
     ) -> Result<SetResponse, SecretsError> {
-        self.set_judged(vault, key, value, Writer::Agent)
+        self.set_judged(vault, key, value, Writer::Agent, true)
     }
 
     /// [`Self::set`] for the launched Architect (#10459 P1).
@@ -285,17 +286,39 @@ impl SecretStore {
         key: &SecretKey,
         value: &SecretValue,
     ) -> Result<SetResponse, SecretsError> {
-        self.set_judged(vault, key, value, Writer::Architect)
+        self.set_judged(vault, key, value, Writer::Architect, true)
+    }
+
+    /// [`Self::set`] judged as `writer`, for a mirrored set (#14103).
+    ///
+    /// Why: design §2.3 rows 3 and 4 — the Keychain already holds the value,
+    /// so its write is skipped, but the agent deny and the index lock must
+    /// still refuse the call before 1Password is touched.
+    /// What: `write_backend: false` makes every check and the index row but
+    /// never writes the backend, and a failed index publish deletes nothing
+    /// (the backend value predates this call).
+    /// Test: `dual_set_denied_or_index_failing_key_writes_nothing_on_rows_3_and_4`.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn set_as(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+        writer: Writer,
+        write_backend: bool,
+    ) -> Result<SetResponse, SecretsError> {
+        self.set_judged(vault, key, value, writer, write_backend)
     }
 
     /// The body of [`Self::set`], [`Self::set_for_agent`] and
-    /// [`Self::set_for_architect`].
+    /// [`Self::set_for_architect`]; see [`Self::set_as`] for `write_backend`.
     fn set_judged(
         &self,
         vault: &VaultName,
         key: &SecretKey,
         value: &SecretValue,
         writer: Writer,
+        write_backend: bool,
     ) -> Result<SetResponse, SecretsError> {
         if value.is_empty() {
             return Err(SecretsError::InvalidValue { reason: "is empty" });
@@ -318,6 +341,10 @@ impl SecretStore {
                         vault: vault.to_string(),
                     });
                 }
+                // #14103: rows 3 and 4 keep the Keychain copy as it is.
+                if !write_backend {
+                    return Ok(());
+                }
                 // #11429: a write abandoned at the time limit that lands once
                 // its prompt is approved still publishes its index row.
                 let late = late_row(
@@ -329,7 +356,14 @@ impl SecretStore {
                 );
                 late_write::scoped(late, || self.backend.set(vault, key, value))
             },
-            |outcome, publish| self.compensate(vault, key, outcome, publish),
+            // #14103: an admit wrote no value, so there is nothing to undo.
+            |outcome, publish| {
+                if write_backend {
+                    self.compensate(vault, key, outcome, publish)
+                } else {
+                    publish
+                }
+            },
         )?;
         // #10459: an agent's (and the Architect's) confirmation shows the
         // length only.
@@ -338,7 +372,12 @@ impl SecretStore {
         } else {
             mask_secret(value.expose())
         };
-        Ok(SetResponse { outcome, masked })
+        Ok(SetResponse {
+            outcome,
+            masked,
+            backends: Vec::new(),
+            reconciliation_needed: false,
+        })
     }
 
     /// Undo a new key's backend write after the index publish failed.
