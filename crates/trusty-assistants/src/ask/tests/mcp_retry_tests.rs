@@ -273,7 +273,11 @@ async fn a_retried_search_server_on_another_index_refuses_every_search() {
     engine.start_mcp().await;
     let first = shared.cell().get().expect("the set was loaded").current();
     assert_eq!(first.unconnected(), ["trusty-search"]);
-    assert_eq!(first.search_pin(), Some("a"), "the load's pin is read from the file");
+    assert_eq!(
+        first.search_pin(),
+        Some("a"),
+        "the load's pin is read from the file"
+    );
 
     search_on_index(&toml, &script, "b");
     engine.ask("search okg").await.expect("the ask answers");
@@ -327,8 +331,14 @@ async fn a_refused_retry_keeps_the_set_and_doubles_the_wait() {
         .expect("a refused retry is no refused load");
 
     let tools = &set.diagnostics().tools;
-    assert!(tools.iter().any(|t| t == SEARCH_TOOL), "the old set: {tools:?}");
-    assert!(!tools.iter().any(|t| t == MEMORY_TOOL), "nothing joined: {tools:?}");
+    assert!(
+        tools.iter().any(|t| t == SEARCH_TOOL),
+        "the old set: {tools:?}"
+    );
+    assert!(
+        !tools.iter().any(|t| t == MEMORY_TOOL),
+        "nothing joined: {tools:?}"
+    );
     assert_eq!(spawn_count(&dead), 1, "the refused retry spawned nothing");
     assert_eq!(current(&shared).1, ["trusty-memory"], "still to be retried");
     let cell = shared.cell();
