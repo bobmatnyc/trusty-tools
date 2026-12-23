@@ -2,7 +2,7 @@
 
 Status: Proposal — awaits owner ratification (design-first rule #14047)
 Request: owner, 03:20:27Z via Architect (ar-Tjr@1220): save passwords in 1Password as well as the Apple Keychain; synchronize vault organization.
-Revision 3 (owner decision Dvb: managed update; B2: preserve all item fields). Scope of this phase: design only. No code, no live Keychain or `op` call.
+Revision 4 (Dvb managed update; B2 field-preserving edit; vault organization restored as its own slice, Architect 04:21Z). Scope of this phase: design only. No code, no live Keychain or `op` call.
 
 ## 1. Current state (all paths under `crates/trusty-secrets/`)
 
@@ -22,7 +22,7 @@ Machine-config boolean `mirror_onepassword = true` (`MachineSecretsConfig`, `con
 Why not simpler: `secrets.copy` is a second call and overwrites; a client double call loses the single audited write and per-store outcome.
 
 ### 2.2 Mapping
-Both stores are addressed by `(VaultName, SecretKey)`: 1Password vault `trusty/<owner>[/<repo>]`, item title = key; group = owner vault `trusty/<owner>`. No table. A missing 1Password vault is `failed(no_vault)`. Out of scope, always: bulk reads, backfill of other keys, deletes, vault create/rename/delete. One key per call.
+Both stores are addressed by `(VaultName, SecretKey)`: 1Password vault `trusty/<owner>[/<repo>]`, item title = key; group = owner vault `trusty/<owner>`. No table. A missing 1Password vault is `failed(no_vault)`. The write path (2.1-2.7) never reads in bulk, backfills, deletes, or creates/renames/deletes a vault; one key per call. Vault organization is the separate slice in 2.9.
 
 ### 2.3 Managed update: read, decide, re-check, write
 Let N = requested value, K = Keychain prior, O = 1Password prior, `abs` = absent, `?` = unknown (read failed, locked, timeout). Both priors are read into `SecretValue` (zeroized, never formatted) BEFORE any write: K via `SecretBackend::get` (`keychain.rs:340`), O via `lookup` then `op read` (`onepassword/mod.rs:173,271`; one lookup per call).
@@ -59,6 +59,19 @@ Mechanism: (1) `op item get <id> --vault <v> --format json` into a zeroizing `Se
 Lines that change: `item.rs` gains `merged_template(full_item, value)` next to `template` (`:91`); `mod.rs:288-300` `set` calls it on the update branch (create keeps `template`, `:214-230`); `edit` (`:233`) takes the merged template. This also changes the existing 1Password-primary update path, which is intended.
 Fake `op` shim test (`onepassword/shim.rs`): fetched item carries extra field, section, URL, notes and tags; assert the template the shim receives has every one byte-identical and only the password value differing, and that argv holds no value. A fake cannot show that real `op` accepts read-only fields (`id`, `updated_at`) in a template; step 4 of 2.8 proves that. If real `op` rejects them, the merge strips only those fixed read-only keys, and the test asserts that list.
 
+### 2.9 Vault organization: separate slice, phase 1 = metadata-only preview
+Request basis: owner 03:20:27Z, "Synchronize vault organization". Independent of 2.1-2.8; it can ship before or after the dual write.
+Inputs: a scope selector, `--owner <o>`, `--project <o/r>` or `--group <o>` (group = the owner vault `trusty/<owner>`; project = `trusty/<owner>/<repo>`), resolved to trusty vault names through the existing scope code (`server/methods.rs:130` `scopes`, `store/scope.rs`). No selector in this phase means the checkout's own scope only; never every vault on the machine.
+Outputs: one row per trusty vault: `{vault, status, item_count, reason_code}`; names, counts and reason codes only. Statuses: `present` (exactly one private match), `missing` (no match), `ambiguous`, `unknown` (`op` locked, timed out, or an unreadable list).
+Ambiguity kinds (reason codes): `several_vaults` (more than one 1Password vault has that exact name); `name_variant` (a vault differs only by case or surrounding/inner whitespace); `shared_vault` (the only match is a shared vault, not private to this account); `title_collision` (two items in the vault share one key title, the condition `single` already refuses, `mod.rs:201`); `foreign_category` (an item with the key's title is not category PASSWORD, `mod.rs:188-190`).
+`op` calls, all metadata only:
+- `op vault list --format json`: NEW call (no current code runs it; `grep` of `crates/trusty-secrets/src` finds no `vault list`). Returns vault id, name and shared/private indicators; no items, no values. Whether the output marks shared vaults is live step V2.
+- `op item list --vault <v> --format json`: EXISTING, `onepassword/mod.rs:173-180` (`lookup`). Parsed by `Listed` (`item.rs:28-36`) which keeps id, title, category, vault id; `op` also returns `version` (the shim row at `shim.rs:62` carries it, and 2.3's version check can use it). It returns item metadata, not field values. The preview counts titles and never calls `op read` or `op item get`.
+Both run through the shared runner, absolute path, no value in argv, stderr never copied into an error (`mod.rs:33-39`). Read-only: the preview cannot reach `create`, `edit` or `delete`.
+Create step: DEFERRED. Bob's words ask to synchronize organization; a preview names exactly what a create would do and satisfies "see the differences" without a write. If ratified later it stays explicit, per vault, on confirm, PRIVATE vaults only (`op vault create <name>`); never bulk, never a shared vault, no membership or permission change, no rename, no delete.
+Tests (fake `op` shim, `onepassword/shim.rs`): `missing`; each ambiguity kind; empty account (`op vault list` returns `[]`, all `missing`); `op` locked gives `unknown` for every row, not `missing`; output contains no item title beyond counts and no value; no call other than the two above is made.
+Live step (extends 2.8): V1 create a private test vault `trusty/<owner>/vault-preview-check` and a second, deliberately name-variant vault by hand in the app; V2 run the preview for that project and expect `present`, then `name_variant`/`several_vaults` and the shared indicator as set up; V3 add two same-title items and expect `title_collision`; V4 lock `op`: expect `unknown`. Names and outcomes only; no delete by trusty; remove the test vaults by hand.
+
 ### 2.7 No leaks, no deletion
 No value in argv, logs, audit, error text, `Debug` or any queue. No delete, no vault operation, no SSH key movement, no fallback to a file when locked. Tests with fakes: each table row; stop on `?`; stop on a changed re-check before any write; partial then repair; marker mismatch refuses; primary failure writes no mirror; field preservation; leak tests above.
 
@@ -72,7 +85,7 @@ No value in argv, logs, audit, error text, `Debug` or any queue. No delete, no v
 Undo with no delete by trusty: set `mirror_onepassword = false`; leave the throwaway key, item and vault, or remove them by hand in the 1Password app and Keychain Access.
 
 ## 3. New surface
-One boolean (machine config), one additive response field `backends`, one optional names-only index field `mirror_pending_version`, one `op item get` call. No new crate, process, queue, file, verb or doctor row. Dropped: vault-sync verb, reconcile verb.
+Write slice: one boolean (machine config), one additive response field `backends`, one optional names-only index field `mirror_pending_version`, one `op item get` call. Vault slice (2.9): one read-only verb `secrets vault-preview` and one `op vault list` call. No new crate, process, queue or file. The reconcile verb stays dropped.
 
 ## 4. Proposed issues (not filed)
 
@@ -90,3 +103,8 @@ One boolean (machine config), one additive response field `backends`, one option
 4. Machine-only flag and live-check procedure
    - AC1: only the account's machine config enables `mirror_onepassword`; a project file naming it is refused.
    - AC2: the 2.8 procedure runs on a throwaway vault, prints no value, and its undo needs no delete by trusty.
+5. Vault organization preview (`secrets vault-preview`, read-only; separate from 1-4)
+   - AC1: given `--owner`, `--project` or `--group`, it returns per trusty vault a status (`present`/`missing`/`ambiguous`/`unknown`) and a reason code (`several_vaults`, `name_variant`, `shared_vault`, `title_collision`, `foreign_category`), with counts only.
+   - AC2: it calls only `op vault list --format json` and `op item list --vault <v> --format json`; it never reads an item value and never creates, edits, renames or deletes.
+   - AC3: fake-`op` tests cover missing, each ambiguity kind, an empty account and a locked `op` (`unknown`, never `missing`).
+   - AC4: the live procedure in 2.9 passes on private test vaults, and create is not in this slice.
