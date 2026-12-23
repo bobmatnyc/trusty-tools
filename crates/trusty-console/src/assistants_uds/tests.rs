@@ -219,7 +219,9 @@ fn the_wire_structs_match_the_source() {
             // console sends it, with `chat`, only for the verified owner.
             "owner_channel: Option<bool>",
             // #12945: display only; the console checks it before forwarding.
-            "client_surface: Option<ClientSurface>"
+            "client_surface: Option<ClientSurface>",
+            // Reply ratings: digests and helpfulness only, omitted when empty.
+            "reply_feedback: Vec<(String, bool)>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
