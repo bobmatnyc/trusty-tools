@@ -53,7 +53,7 @@ Factory mode is not a command or a setting. No `tm` flag or config key turns it 
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
 
-2. Set up the Architect with `tm fleet init`. It creates a local-only project and starts the session. After that, `tm architect` starts the Architect or reattaches to it. Installing the Architect by default is still being finished for 2.0.0 (see What Is Coming).
+2. Set up the Architect with `tm fleet init`. It creates a local-only project and starts the session. After that, `tm architect` starts the Architect or reattaches to it.
 
    ```bash
    tm fleet init
@@ -73,7 +73,7 @@ Factory mode is not a command or a setting. No `tm` flag or config key turns it 
    tm issue next --repo OWNER/REPO --goal G01 --limit 5
    ```
 
-   Add `--json` for a list a script can read, and `--refresh` to skip the cache. `--repo` defaults to the repository in your current directory, and `--limit` defaults to 10. `tm issue next` first shipped in trusty-mpm 1.14.10 and is in 1.15.0, the current release on crates.io.
+   Add `--json` for a list a script can read, and `--refresh` to skip the cache. `--repo` defaults to the repository in your current directory, and `--limit` defaults to 10. `tm issue next` first shipped in trusty-mpm 1.14.10.
 
 If your repository uses different labels, a per-repository override file, `issue-next.yaml`, maps your ready labels, not-ready labels and priority labels to the command's rules.
 
@@ -83,8 +83,7 @@ Start small. Mark three well-specified issues ready and watch what the session d
 
 These are planned or proposed, not shipped:
 
-- **The Architect release, coming in 2.0.0.** Still being finished for it: installing the Architect by default, and moving its helper scripts to Rust.
-- **A dashboard view in 2.4.0,** after 2.0.0.
+- **A dashboard view for the Architect in 2.4.0.** The Architect itself is released with trusty-mpm 2.0.0.
 - **Shared intent between factories,** so work can move across several of them while staying tied to what you want. This is a design direction and has no implementation yet.
 
 ## Where to Go Next

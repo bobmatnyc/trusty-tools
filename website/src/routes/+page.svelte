@@ -21,7 +21,7 @@
 	const strips = $derived(new Map(data.strips.map((strip) => [strip.name, strip])));
 
 	const description =
-		'trusty-tools is one Cargo workspace for the trusty-* ecosystem: hybrid code search, a memory palace, and a code-analysis sidecar, each with an MCP server.';
+		'trusty-tools is one Cargo workspace for the trusty-* ecosystem: hybrid code search, a memory palace, multi-agent orchestration, code review, and a coding harness.';
 </script>
 
 <svelte:head>
@@ -66,9 +66,9 @@
 			against one lockfile.
 		</p>
 		<p class="text-foundry-secondary">
-			Each crate versions, tags, and publishes independently, and everything is MIT licensed. All
-			five flagship tools below speak the Model Context Protocol, so they plug into Claude Code and
-			any other MCP client without a bespoke integration.
+			Each crate versions, tags, and publishes independently, and everything is MIT licensed.
+			trusty-search, trusty-memory, trusty-mpm and trusty-review serve the Model Context Protocol,
+			so they plug into Claude Code and any other MCP client without a bespoke integration.
 		</p>
 	</div>
 	<dl class="mt-10 flex flex-wrap gap-x-10 gap-y-4">
@@ -84,7 +84,7 @@
 <!-- FLAGSHIP TOOLS -->
 <section class="mx-auto max-w-content px-4 pb-16 sm:px-6">
 	<h2 id="flagships" class="scroll-mt-24 font-display text-2xl font-bold sm:text-3xl">
-		Five flagship tools
+		Six flagship tools
 	</h2>
 	<p class="mt-3 max-w-2xl text-foundry-secondary">
 		Each one has its own page — what it does, how it works, and how to install it.
@@ -108,8 +108,10 @@
 			     scrolling the page sideways at 375px. #5200 surfaced this once the
 			     suite actually ran; related to #5255, which named the 320px case. -->
 			<article class="card flex min-w-0 flex-col">
-				<p class="eyebrow">{flagship.unit}</p>
-				<h3 class="mt-2 break-words font-display text-xl font-semibold">
+				{#if !flagship.released}
+					<p class="eyebrow mb-2">Not yet released</p>
+				{/if}
+				<h3 class="break-words font-display text-xl font-semibold">
 					<a
 						href="/tools/{flagship.slug}"
 						class="text-foundry-primary underline decoration-1 underline-offset-4 hover:decoration-2"
