@@ -90,7 +90,11 @@ impl Backoff {
         }
         unconnected
             .iter()
-            .filter(|name| self.waits.get(name.as_str()).is_some_and(|w| now >= w.next_at))
+            .filter(|name| {
+                self.waits
+                    .get(name.as_str())
+                    .is_some_and(|w| now >= w.next_at)
+            })
             .cloned()
             .collect()
     }

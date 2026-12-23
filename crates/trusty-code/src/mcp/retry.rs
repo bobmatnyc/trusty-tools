@@ -14,7 +14,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::{McpIssue, McpTier, McpToolSet};
-use crate::tools::traits::ToolExecutor;
 
 impl McpToolSet {
     /// The servers whose spawn or handshake failed at this set's load.
@@ -57,8 +56,11 @@ impl McpToolSet {
             diagnostics,
             unconnected: still,
         } = retried;
-        let retried_names: Vec<String> =
-            diagnostics.statuses.iter().map(|s| s.name.clone()).collect();
+        let retried_names: Vec<String> = diagnostics
+            .statuses
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
         let mut merged = McpToolSet {
             tools: self.tools.clone(),
             diagnostics: self.diagnostics.clone(),

@@ -44,7 +44,10 @@ fn first_start_fails(spawns: &Path, tool: &str, first: &str, delay_secs: u32) ->
 
 /// A server that logs each start to `spawns` and exits before the handshake.
 fn dead_server(spawns: &Path) -> String {
-    format!("#!/bin/sh\necho spawned >> '{}'\nexit 0\n", spawns.display())
+    format!(
+        "#!/bin/sh\necho spawned >> '{}'\nexit 0\n",
+        spawns.display()
+    )
 }
 
 /// The tool names of the current set in `shared`, and its unconnected servers.
@@ -90,7 +93,10 @@ async fn a_server_that_times_out_first_joins_a_later_ask() {
     assert_eq!(requests.len(), 2, "one model request per ask");
     for request in &requests {
         let tools = serde_json::to_string(&request.tools).expect("serialise tools");
-        assert!(tools.contains(MEMORY_TOOL), "the retried server is offered: {tools}");
+        assert!(
+            tools.contains(MEMORY_TOOL),
+            "the retried server is offered: {tools}"
+        );
     }
     assert_eq!(
         spawn_count(&log),
@@ -130,8 +136,14 @@ async fn a_dead_server_is_not_retried_before_its_wait() {
     assert_eq!(spawn_count(&dead), 1, "no retry before the wait is over");
     for request in llm.requests() {
         let tools = serde_json::to_string(&request.tools).expect("serialise tools");
-        assert!(tools.contains(SEARCH_TOOL), "the healthy server stays: {tools}");
-        assert!(!tools.contains(MEMORY_TOOL), "the dead server is not offered: {tools}");
+        assert!(
+            tools.contains(SEARCH_TOOL),
+            "the healthy server stays: {tools}"
+        );
+        assert!(
+            !tools.contains(MEMORY_TOOL),
+            "the dead server is not offered: {tools}"
+        );
     }
     assert_eq!(current(&shared).1, ["trusty-memory"], "still to be retried");
 }
@@ -163,11 +175,18 @@ async fn a_connected_server_is_never_spawned_again() {
         engine.ask(question).await.expect("the ask answers");
     }
 
-    assert_eq!(spawn_count(&healthy), 1, "the connected server is never re-spawned");
+    assert_eq!(
+        spawn_count(&healthy),
+        1,
+        "the connected server is never re-spawned"
+    );
     assert!(spawn_count(&dead) >= 2, "the dead server was retried");
     for request in llm.requests() {
         let tools = serde_json::to_string(&request.tools).expect("serialise tools");
-        assert!(tools.contains(SEARCH_TOOL), "the connected server stays: {tools}");
+        assert!(
+            tools.contains(SEARCH_TOOL),
+            "the connected server stays: {tools}"
+        );
     }
 }
 
@@ -183,9 +202,9 @@ async fn concurrent_asks_run_one_retry() {
     // still running when the second caller arrives.
     let body = first_start_fails(&log, "memory_recall", "exit 0", 1);
     let toml = servers_toml(tmp.path(), &[("trusty-memory", body)]);
-    let mut policy = policy(Duration::ZERO);
-    policy.handshake = Duration::from_secs(5);
-    let shared = SharedMcp::with_retry_policy(policy);
+    let mut slow = policy(Duration::ZERO);
+    slow.handshake = Duration::from_secs(5);
+    let shared = SharedMcp::with_retry_policy(slow);
     let llm = Arc::new(Scripted::new(vec![]));
     let engine = AskEngine::new(home, llm)
         .with_mcp_config(toml)
@@ -201,10 +220,17 @@ async fn concurrent_asks_run_one_retry() {
     let offered = |set: &crate::ask::shared_mcp::LoadedMcp| {
         set.diagnostics().tools.iter().any(|t| t == MEMORY_TOOL)
     };
-    assert!(offered(&a) || offered(&b), "the retrying caller has the tool");
+    assert!(
+        offered(&a) || offered(&b),
+        "the retrying caller has the tool"
+    );
     let after = engine.mcp_tools(&root).await.expect("a later caller");
     assert!(offered(&after), "a later caller has the tool");
-    assert_eq!(spawn_count(&log), 2, "a connected server is not started again");
+    assert_eq!(
+        spawn_count(&log),
+        2,
+        "a connected server is not started again"
+    );
 }
 
 /// #14134: each wait is due no sooner than it says, doubles after each
@@ -221,13 +247,23 @@ fn the_wait_doubles_up_to_the_cap() {
     let at = |secs: u64| t0 + Duration::from_secs(secs);
     let mut backoff = Backoff::new(policy, &names, t0);
 
-    assert!(backoff.due(&names, at(9)).is_empty(), "not before the first wait");
+    assert!(
+        backoff.due(&names, at(9)).is_empty(),
+        "not before the first wait"
+    );
     assert_eq!(backoff.due(&names, at(10)), names);
     assert_eq!(backoff.failed("m", at(10)), Duration::from_secs(20));
-    assert!(backoff.due(&names, at(29)).is_empty(), "not before the doubled wait");
+    assert!(
+        backoff.due(&names, at(29)).is_empty(),
+        "not before the doubled wait"
+    );
     assert_eq!(backoff.due(&names, at(30)), names);
     assert_eq!(backoff.failed("m", at(30)), Duration::from_secs(40));
-    assert_eq!(backoff.failed("m", at(70)), Duration::from_secs(40), "capped");
+    assert_eq!(
+        backoff.failed("m", at(70)),
+        Duration::from_secs(40),
+        "capped"
+    );
     backoff.settled("m");
     assert!(
         backoff.due(&names, at(1000)).is_empty(),

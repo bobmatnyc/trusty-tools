@@ -98,7 +98,11 @@ async fn a_retried_server_joins_the_set_and_the_connected_one_stays() {
     let merged = set.merged_with(retried);
 
     assert_eq!(merged.tool_names(), ["mcp__alpha__a", "mcp__beta__b"]);
-    assert!(merged.unconnected().is_empty(), "{:?}", merged.unconnected());
+    assert!(
+        merged.unconnected().is_empty(),
+        "{:?}",
+        merged.unconnected()
+    );
     assert!(
         merged.diagnostics().statuses.iter().all(|s| s.usable),
         "{:?}",
@@ -109,7 +113,11 @@ async fn a_retried_server_joins_the_set_and_the_connected_one_stays() {
         "the connected server's tool is the same live client",
     );
     assert_eq!(spawn_count(&alpha_log), 1, "alpha is never started again");
-    assert_eq!(spawn_count(&beta_log), 2, "beta failed once, then connected");
+    assert_eq!(
+        spawn_count(&beta_log),
+        2,
+        "beta failed once, then connected"
+    );
 }
 
 /// #14134: a server that fails its retry stays unconnected and unusable;
@@ -130,6 +138,10 @@ async fn a_server_that_fails_again_stays_unconnected() {
 
     assert_eq!(merged.unconnected(), ["ghost".to_string()]);
     assert!(merged.is_empty());
-    assert_eq!(merged.diagnostics().statuses.len(), 1, "one status, replaced");
+    assert_eq!(
+        merged.diagnostics().statuses.len(),
+        1,
+        "one status, replaced"
+    );
     assert!(!merged.diagnostics().statuses[0].usable);
 }

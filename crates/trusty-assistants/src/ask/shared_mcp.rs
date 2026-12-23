@@ -101,7 +101,7 @@ impl SharedMcp {
 
     /// A set retried under `policy` rather than the default.
     #[cfg(test)]
-    pub(crate) fn with_retry_policy(policy: McpRetryPolicy) -> Self {
+    pub(super) fn with_retry_policy(policy: McpRetryPolicy) -> Self {
         Self {
             policy,
             ..Self::default()
