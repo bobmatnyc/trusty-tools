@@ -214,7 +214,7 @@ impl<'a, T: Eq + Hash> Matcher<'a, T> {
             }
             group.push(c);
         }
-        if !group.is_empty() && !(group.len() == 1 && group[0].tag == "equal") {
+        if !group.is_empty() && (group.len() != 1 || group[0].tag != "equal") {
             groups.push(group);
         }
         groups
