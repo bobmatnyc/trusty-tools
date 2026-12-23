@@ -16,11 +16,12 @@
 //! clears it. The result is `{active: <number of headers in force>}`.
 //! Test: `headers_tests.rs`.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use trusty_secrets::{SecretKey, SecretValue};
 
 use crate::headers_grant::{Resolve, Token, VaultFault, reference};
+use crate::pages_netcap_masks::CaptureMasks;
 use crate::pyjson::Json;
 use crate::refusal::{PAGE_ERRORS, Refusal, UNFINISHED};
 
@@ -392,6 +393,8 @@ struct Entry {
 struct State {
     next: u64,
     entries: Vec<Entry>,
+    /// Running captures; each keeps every name and value it was told of.
+    captures: Vec<Weak<CaptureMasks>>,
 }
 
 /// The headers in force, in memory only, so a broker restart leaves none.
@@ -454,9 +457,32 @@ impl ActiveHeaders {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Record a set before it is sent.
+    /// The masks of a capture that starts now.
+    ///
+    /// Why: the file must hide the values of every tab, since a page can show
+    /// one tab's value in another. What: holds every recorded set, one still
+    /// ending included, and is told of each later set while it is held.
+    /// Test: `a_capture_running_at_a_clear_still_masks`,
+    /// `a_capture_learns_of_a_set_made_while_it_runs`.
+    pub(crate) fn watch(&self) -> Arc<CaptureMasks> {
+        let masks = Arc::new(CaptureMasks::default());
+        let mut state = self.state();
+        for header in state.entries.iter().flat_map(|e| &e.headers) {
+            masks.add(&header.name, &header.value);
+        }
+        state.captures.retain(|c| c.strong_count() > 0);
+        state.captures.push(Arc::downgrade(&masks));
+        masks
+    }
+
+    /// Record a set, and tell the running captures, before it is sent.
     fn begin(&self, owner: &Owner, headers: Vec<Header>) -> u64 {
         let mut state = self.state();
+        for capture in state.captures.iter().filter_map(Weak::upgrade) {
+            for header in &headers {
+                capture.add(&header.name, &header.value);
+            }
+        }
         state.next += 1;
         let id = state.next;
         state.entries.push(Entry {

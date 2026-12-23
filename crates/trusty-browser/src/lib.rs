@@ -73,6 +73,8 @@ mod pages_frames;
 // #13580: page_capture_network, its redaction pass and its capture file.
 mod pages_netcap;
 mod pages_netcap_file;
+// #14102: the active request headers a capture must hide.
+mod pages_netcap_masks;
 mod pages_netcap_names;
 mod pages_netcap_redact;
 mod pages_netcap_scan;

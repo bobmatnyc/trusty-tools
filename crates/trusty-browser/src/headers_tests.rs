@@ -566,3 +566,41 @@ async fn a_worker_refusal_keeps_only_its_code() {
         assert_eq!(refused.expect_err(code), Refusal::new(want));
     }
 }
+
+/// Does a capture holding `masks` hide the value?
+fn hides(masks: &CaptureMasks) -> bool {
+    let raw = Json::object([("status_text", Json::from(CANARY))]);
+    let masked = masks.entry(&raw, &mut crate::pages_netcap_redact::Counts::default());
+    masked.is_some_and(|m| !m.dumps(false).expect("dumps").contains(CANARY))
+}
+
+#[tokio::test]
+async fn a_capture_running_at_a_clear_still_masks() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    let running = record.watch();
+    record.end_session(1);
+    let while_ending = record.watch();
+    record.settle(&worker).await;
+    assert!(record.state().entries.is_empty());
+    assert!(hides(&running), "the capture that saw the headers");
+    assert!(hides(&while_ending), "not confirmed gone when it started");
+    assert!(!hides(&record.watch()), "nothing is left to hide");
+}
+
+#[tokio::test]
+async fn a_capture_learns_of_a_set_made_while_it_runs() {
+    let (record, worker) = (Arc::new(ActiveHeaders::default()), FakeWorker::default());
+    let running = record.watch();
+    drop(record.watch());
+    // The masks are in place before the command is sent, so even a set whose
+    // reply is lost is hidden.
+    let (seen, probe) = (Arc::new(Mutex::new(false)), Arc::clone(&running));
+    let out = Arc::clone(&seen);
+    *worker.during.lock().expect("during") = Some(Box::new(move || {
+        *out.lock().expect("seen") = hides(&probe);
+    }));
+    set(&record, &owner(7, 1), &worker).await;
+    assert!(*seen.lock().expect("seen"));
+    assert!(hides(&running));
+}
