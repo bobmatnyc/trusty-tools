@@ -57,7 +57,7 @@ globalThis.TrustyEmulation = (() => {
   }
   // #14102: a service worker's own fetch belongs to no tab, so it would miss the headers. Chrome drops the bypass
   //   on Network.disable and ignores it without Network.enable.
-  // Test: tests/js/headers.test.mjs `the service-worker bypass survives a capture, an emulation and its reset`.
+  // Test: tests/extension/test_headers.mjs `the service-worker bypass survives a capture, an emulation and its reset`.
   async function bypass(tabId) {
     if (!held.get(tabId)?.headers) return;
     await chrome.debugger.sendCommand({tabId}, "Network.enable", {});
@@ -66,7 +66,7 @@ globalThis.TrustyEmulation = (() => {
   // Why: headers need an attachment for as long as their rules stand (#14102).
   // What: takes the tab's debugger turn, holds the attachment and turns the bypass on, each step bounded. Every
   //   refusal is a bare DebuggerBusy: `busy`'s cause carries Chrome's text.
-  // Test: tests/js/headers.test.mjs `a busy debugger answers DebuggerBusy and installs nothing`,
+  // Test: tests/extension/test_headers.mjs `a busy debugger answers DebuggerBusy and installs nothing`,
   //   `a page that never answers the bypass is DebuggerBusy inside 8 s`.
   async function holdForHeaders(tabId) {
     const busyNow = () => refuse("DebuggerBusy", {tab:tabId});

@@ -8,14 +8,14 @@
 //   broker: the raw value; percent-encoded, repeated too, `+` for a space; JSON-escaped (a quote at most four
 //   layers deep, a backslash three); and the part after an authorization scheme alone. Not found: base64, hex, a
 //   hash, HTML entities, another letter case, a value split over fields. Values stay in memory only.
-// Test: tests/js/header_masks.test.mjs.
+// Test: tests/extension/test_header_masks.mjs.
 globalThis.TrustyHeaderMasks = (() => {
   const MASK = "[REDACTED]";
   const SCHEMES = ["apikey", "basic", "bearer", "digest", "dpop", "token"];
   // Most backslashes read as one escape: a quote four JSON layers deep has 15.
   const MAX_ESCAPE = 16;
   // Most steps one string may cost. The page controls the text; past this the whole string is masked.
-  const MAX_WORK = 100e6;
+  const MAX_WORK = 40e6;
   const [SPACE, PLUS, PERCENT, BACKSLASH, QUOTE, SLASH] = [..." +%\\\"/"].map(c => c.charCodeAt(0));
   // set key -> its values; every running capture's list.
   const active = new Map(), captures = new Set();
@@ -36,11 +36,11 @@ globalThis.TrustyHeaderMasks = (() => {
   function spellings(text, at, want, out) {
     const first = text.charCodeAt(at);
     let steps = 1;
-    if (first === want || (want === SPACE && first === PLUS)) out.add(at + 1);
+    if (first === want || (want === SPACE && first === PLUS)) out.push(at + 1);
     if (first === PERCENT) {
       for (let i = at + 1; ; i += 2, steps++) {
         const code = hex(text, i);
-        if (code === want) out.add(i + 2);
+        if (code === want) out.push(i + 2);
         if (code !== PERCENT) break;
       }
     }
@@ -49,23 +49,25 @@ globalThis.TrustyHeaderMasks = (() => {
       while (run < MAX_ESCAPE && text.charCodeAt(at + run) === BACKSLASH) run++;
       steps += run;
       const after = at + run;
-      if (want === BACKSLASH) for (const n of [2, 4, 8]) if (n <= run) out.add(at + n);
-      if ((want === QUOTE || want === SLASH) && text.charCodeAt(after) === want) out.add(after + 1);
-      if (text.startsWith("u00", after) && hex(text, after + 3) === want) out.add(after + 5);
+      if (want === BACKSLASH) for (const n of [2, 4, 8]) if (n <= run) out.push(at + n);
+      if ((want === QUOTE || want === SLASH) && text.charCodeAt(after) === want) out.push(after + 1);
+      if (text.startsWith("u00", after) && hex(text, after + 3) === want) out.push(after + 5);
     }
     return steps;
   }
   // Where the longest spelling of `value` that starts at `at` ends, else -1. `%25` is ambiguous, so every reading
   //   is followed.
   function matchEnd(text, at, value, work) {
-    let reached = new Set([at]);
+    let reached = [at], next = [];
     for (let i = 0; i < value.length; i++) {
-      const next = new Set();
-      for (const from of reached) work.left -= spellings(text, from, value.charCodeAt(i), next);
-      if (next.size === 0 || work.left < 0) return -1;
-      reached = next;
+      const want = value.charCodeAt(i);
+      for (const from of reached) work.left -= spellings(text, from, want, next);
+      if (next.length === 0 || work.left < 0) return -1;
+      if (next.length > 1) next = [...new Set(next)];
+      [reached, next] = [next, reached];
+      next.length = 0;
     }
-    return Math.max(...reached);
+    return reached.reduce((a, b) => Math.max(a, b));
   }
   function maskText(list, text) {
     if (list.size === 0 || text === "") return text;

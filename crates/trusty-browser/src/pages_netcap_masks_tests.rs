@@ -239,3 +239,27 @@ fn the_part_after_a_scheme_is_masked_alone() {
     assert_eq!(hide("one two", "CANARY one"), "one two");
     assert_eq!(hide("Bearer other", "Bearer CANARY-1"), "Bearer other");
 }
+
+/// The extension's real output, pinned by `tests/extension/test_header_masks.mjs`, holds no piece of a value
+/// that its own rules would have cut, before and after the broker's check.
+#[test]
+fn the_extensions_output_passes_the_brokers_check() {
+    let sent = Json::parse(include_bytes!("../tests/fixtures/header_capture.json")).expect("json");
+    for (value, pieces) in [
+        ("CANARY one two", &["CANARY", "one", "two"][..]),
+        ("p4ss,Zx9&Qr", &["p4ss", "Zx9", "Qr"][..]),
+    ] {
+        let Some(Json::Array(entries)) = sent.get(value) else {
+            panic!("no entries for {value}");
+        };
+        assert_eq!(entries.len(), 1);
+        let extension = entries[0].dumps(false).expect("dumps");
+        let (broker, _) = written(&entries[0], masks(&[("X-Preview-Id", value)]));
+        for text in [&extension, &broker] {
+            assert!(text.contains(MASK), "{text}");
+            for piece in pieces {
+                assert!(!text.contains(piece), "{piece} in {text}");
+            }
+        }
+    }
+}

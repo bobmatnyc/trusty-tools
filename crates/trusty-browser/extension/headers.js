@@ -11,7 +11,7 @@
 //   name or a value, and nothing is logged or stored.
 // Not covered: a shared worker's fetch, a WebSocket. `topDomains` and `initiatorDomains` match a host with its
 //   subdomains and every port, so a page there can make the target receive the headers.
-// Test: tests/js/headers.test.mjs; real Chromium: tests/extension/test_headers_live.py.
+// Test: tests/extension/test_headers.mjs; real Chromium: tests/extension/test_headers_live.py.
 globalThis.TrustyHeaders = (() => {
   // The broker stops waiting after 8 s and then drops the whole connection, so an answer leaves before that.
   const ANSWER_MS = 7000, RETRY_MS = 1000;
@@ -27,7 +27,8 @@ globalThis.TrustyHeaders = (() => {
     if (typeof origin !== "string") return false;
     let url;
     try { url = new URL(origin); } catch { return false; }
-    return url.origin === origin && (url.protocol === "https:" ||
+    // A URL host may hold `*`, which chrome.permissions reads as a wildcard.
+    return url.origin === origin && /^[a-z0-9._-]+$/.test(url.hostname) && (url.protocol === "https:" ||
       (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)));
   }
   const header = h => h !== null && typeof h === "object" && Object.keys(h).length === 2 &&
@@ -110,7 +111,7 @@ globalThis.TrustyHeaders = (() => {
   // Why: the port or the grant can end at any wait, and nobody would then remove the rules (#14102 F3, D1).
   // What: one set, inside the tab's queue. Checks that it still stands as the last step before the install and
   //   again after it; after an attempted install every failure removes all rules of the tab.
-  // Test: tests/js/headers.test.mjs `a set whose port or grant ended before the install adds nothing`,
+  // Test: tests/extension/test_headers.mjs `a set whose port or grant ended before the install adds nothing`,
   //   `a port, grant or tab that ends during the install leaves no rule`, `a failed install leaves no rule`.
   async function install(req, job, deps) {
     const {tab, grant} = req;
@@ -169,7 +170,7 @@ globalThis.TrustyHeaders = (() => {
   // Why: rules outlive the worker that set them (#14102).
   // What: removes every session rule, all of them ours, once per worker run; a failure rejects with fixed text
   //   and the next call tries again. worker.js calls it first and awaits it before each connect.
-  // Test: tests/js/headers.test.mjs `leftover rules go first at a worker start, before the port opens`,
+  // Test: tests/extension/test_headers.mjs `leftover rules go first at a worker start, before the port opens`,
   //   `a failed start cleanup keeps the port closed until a later one works`.
   async function sweep() {
     if (!chrome.declarativeNetRequest) return;

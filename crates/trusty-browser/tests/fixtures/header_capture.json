@@ -1,0 +1,58 @@
+{
+ "CANARY one two": [
+  {
+   "target": "tab",
+   "method": "POST",
+   "url": "https://app.example.test/v1/[REDACTED]/x?token=[REDACTED]&q=[REDACTED]&r=[REDACTED]",
+   "resource_type": "XHR",
+   "status": 200,
+   "status_text": "Hello [REDACTED]",
+   "mime_type": "application/json",
+   "request_headers": {
+    "X-Preview-Id": "[REDACTED]",
+    "Referer": "https://app.example.test/?token=[REDACTED]",
+    "Content-Type": "application/json"
+   },
+   "response_headers": {
+    "X-Echo": "password=[REDACTED]; ok",
+    "X-Bearer": "[REDACTED]"
+   },
+   "request_body": "{\"sent\":\"token=[REDACTED]\"}",
+   "response_body": "{\"text\":\"secret=[REDACTED], ok\",\"k [REDACTED]\":1,\"plain\":\"kept\",\"inner\":\"{\\\"deep\\\":\\\"[REDACTED]\\\",\\\"more\\\":\\\"[\\\\\\\"[REDACTED]\\\\\\\"]\\\"}\"}",
+   "body_skipped": null,
+   "body_truncated": false,
+   "encoded_bytes": 10,
+   "started_ms": 0,
+   "duration_ms": 200,
+   "failed": null
+  }
+ ],
+ "p4ss,Zx9&Qr": [
+  {
+   "target": "tab",
+   "method": "POST",
+   "url": "https://app.example.test/v1/[REDACTED]/x?token=[REDACTED]&q=[REDACTED]&r=[REDACTED]",
+   "resource_type": "XHR",
+   "status": 200,
+   "status_text": "Hello [REDACTED]",
+   "mime_type": "application/json",
+   "request_headers": {
+    "X-Preview-Id": "[REDACTED]",
+    "Referer": "https://app.example.test/?token=[REDACTED]",
+    "Content-Type": "application/json"
+   },
+   "response_headers": {
+    "X-Echo": "password=[REDACTED]; ok",
+    "X-Bearer": "[REDACTED]"
+   },
+   "request_body": "{\"sent\":\"token=[REDACTED]\"}",
+   "response_body": "{\"text\":\"secret=[REDACTED], ok\",\"k [REDACTED]\":1,\"plain\":\"kept\",\"inner\":\"{\\\"deep\\\":\\\"[REDACTED]\\\",\\\"more\\\":\\\"[\\\\\\\"[REDACTED]\\\\\\\"]\\\"}\"}",
+   "body_skipped": null,
+   "body_truncated": false,
+   "encoded_bytes": 10,
+   "started_ms": 0,
+   "duration_ms": 200,
+   "failed": null
+  }
+ ]
+}

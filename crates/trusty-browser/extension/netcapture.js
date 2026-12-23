@@ -18,7 +18,7 @@
 //   Top-level code touches no `chrome` API.
 //   #14102: the exact values of active extra request headers are masked first (header_masks.js), since a rule
 //   here can cut a value and nobody recognises the rest.
-// Test: tests/js/netcapture.test.mjs; #14102: tests/js/header_capture.test.mjs.
+// Test: tests/js/netcapture.test.mjs; #14102: tests/extension/test_header_masks.mjs.
 globalThis.TrustyNetCapture = (() => {
   const {watch, none} = globalThis.TrustyHeaderMasks;
   const MASK = "[REDACTED]";
