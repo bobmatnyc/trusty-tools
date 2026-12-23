@@ -6,6 +6,7 @@ import sqlite3
 import time
 
 import voice
+from setup_bot import verify_bot
 
 
 class Channel:
@@ -13,8 +14,7 @@ class Channel:
         if type(owner) is not int or owner <= 0:
             raise ValueError("Pair an owner first")
         me = bot.call("getMe")
-        if not me["is_bot"] or me["username"].lower() != username.lower():
-            raise ValueError("Wrong bot")
+        verify_bot(me, username, chat.assistant)
         self.bot, self.chat, self.owner, self.clock = bot, chat, owner, clock
         self.db = sqlite3.connect(db, isolation_level=None)
         self.db.executescript("""
@@ -23,7 +23,7 @@ class Channel:
             CREATE TABLE IF NOT EXISTS cards (bot INTEGER, token TEXT PRIMARY KEY, message INTEGER,
                 payload TEXT, expires INTEGER, due INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS replies (bot INTEGER, message INTEGER, thread TEXT, PRIMARY KEY(bot,message));
-            CREATE TABLE IF NOT EXISTS seen (bot INTEGER, tid TEXT, turn TEXT, PRIMARY KEY(bot,tid,turn));
+
         """)
         self.id = me["id"]
         self.db.execute(
@@ -43,6 +43,8 @@ class Channel:
 
     def send(self, text, payload=None, tid=None):
         buttons, token = [], secrets.token_urlsafe(12)
+        if payload and not actions(payload):
+            raise ValueError("Unsupported card")
         if payload:
             buttons.append(
                 [
@@ -74,6 +76,10 @@ class Channel:
                 "INSERT OR REPLACE INTO replies VALUES(?,?,?)",
                 (self.id, msg["message_id"], tid),
             )
+            self.db.execute(
+                "DELETE FROM replies WHERE bot=? AND message NOT IN (SELECT message FROM replies WHERE bot=? ORDER BY message DESC LIMIT 500)",
+                (self.id, self.id),
+            )
         if payload:
             self.db.execute(
                 "INSERT INTO cards(bot,token,message,payload,expires) VALUES(?,?,?,?,?)",
@@ -86,39 +92,13 @@ class Channel:
                 ),
             )
 
-    def notify(self, item):
-        tid, turn, req = item
-        text = "A decision is waiting in TA."
-        if simple(req):
-            text = (
-                req["question"]
-                + "\n"
-                + req["fields"][0]["label"]
-                + "\nAnswer in TA only. No direct execution."
-            )
-        self.send(text, {"item": item}, tid)
+    def prune(self):
+        self.db.execute(
+            "DELETE FROM cards WHERE bot=? AND expires<=?", (self.id, self.clock())
+        )
 
-    def check(self):
-        now = self.clock()
-        self.db.execute("DELETE FROM cards WHERE expires<=? AND bot=?", (now, self.id))
-        waiting = list(self.chat.waiting())
-        for item in waiting:
-            tid, turn, _ = item
-            if self.db.execute(
-                "INSERT OR IGNORE INTO seen VALUES(?,?,?)", (self.id, tid, turn)
-            ).rowcount:
-                self.notify(item)
-        for token, raw in self.db.execute(
-            "SELECT token,payload FROM cards WHERE bot=? AND due>0 AND due<=?",
-            (self.id, now),
-        ).fetchall():
-            item = json.loads(raw)["item"]
-            self.db.execute("DELETE FROM cards WHERE token=?", (token,))
-            if item in waiting:
-                self.notify(item)
-
-    def converse(self, text, tid, decision=None, spoken=False):
-        thread, answer = self.chat.ask(text, tid, decision)
+    def converse(self, text, tid, spoken=False):
+        thread, answer = self.chat.ask(text, tid)
         self.db.execute("UPDATE binding SET thread=? WHERE bot=?", (thread, self.id))
         if (
             len(answer) > 3800
@@ -148,25 +128,21 @@ class Channel:
                 text="Expired or already handled.",
             )
             return
-        if action == "later":
-            self.db.execute(
-                "UPDATE cards SET due=?,expires=? WHERE token=?",
-                (self.clock() + 3600, self.clock() + 4500, token),
-            )
-        else:
-            self.db.execute("DELETE FROM cards WHERE token=?", (token,))
+        if action == "send":
+            # Reserve before submitting. An ambiguous failure must never replay.
+            claimed = self.db.execute(
+                "UPDATE cards SET due=-1 WHERE bot=? AND token=? AND due=0",
+                (self.id, token),
+            ).rowcount
+            if not claimed:
+                return
+            self.converse(payload["text"], payload["thread"], spoken=True)
+        self.db.execute("DELETE FROM cards WHERE bot=? AND token=?", (self.id, token))
         self.bot.call(
             "answerCallbackQuery",
             callback_query_id=cb["id"],
-            text="Snoozed for one hour." if action == "later" else "Received.",
+            text="Submitted." if action == "send" else "Cancelled.",
         )
-        if action == "send":
-            self.converse(payload["text"], payload["thread"], spoken=True)
-        elif action in ("yes", "no"):
-            tid, turn, req = payload["item"]
-            self.converse(
-                "", tid, (turn, req, "Approve" if action == "yes" else "Decline")
-            )
 
     def handle(self, update):
         # One serial consumer per bot. Claim before side effects, even across restarts.
@@ -229,19 +205,8 @@ class Channel:
             self.converse(text, tid)
 
 
-def simple(req):
-    fields = req["fields"]
-    return (
-        len(fields) == 1
-        and fields[0]["kind"] == "choice"
-        and fields[0]["choices"] == ["Approve", "Decline"]
-        and len(req["question"]) + len(fields[0]["label"]) < 1800
-    )
-
-
 def actions(payload):
-    if "text" in payload:
+    # Never accept legacy decision buttons. Owner requests stay in Trusty.
+    if set(payload) == {"text", "thread"}:
         return [("Send", "send"), ("Cancel", "cancel")]
-    return (
-        [("Approve", "yes"), ("Decline", "no")] if simple(payload["item"][2]) else []
-    ) + [("Snooze 1h", "later")]
+    return []

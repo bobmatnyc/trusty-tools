@@ -12,7 +12,26 @@ def key(assistant):
     return "TA_TELEGRAM_" + assistant.upper().replace("-", "_") + "_TOKEN"
 
 
+def verify_name(assistant, username):
+    key(assistant)
+    expected = "ta_" + assistant.replace("-", "_") + "_bot"
+    if username.lower() != expected or len(expected) > 32:
+        raise ValueError("Expected a dedicated TA bot for this assistant")
+
+
+def verify_bot(me, username, assistant):
+    verify_name(assistant, username)
+    if (
+        me.get("is_bot") is not True
+        or me.get("username", "").lower() != username.lower()
+        or type(me.get("id")) is not int
+        or me["id"] <= 0
+    ):
+        raise ValueError("Wrong bot")
+
+
 def main(assistant, username):
+    verify_name(assistant, username)
     if not sys.stdin.isatty() or not re.fullmatch("[A-Za-z0-9_]{2,29}bot", username):
         raise SystemExit("Use Terminal with a Telegram bot username.")
     name = key(assistant)

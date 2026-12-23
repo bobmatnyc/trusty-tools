@@ -372,3 +372,33 @@ async fn voice_refuses_unrelated_files() {
         .is_err());
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
+
+#[test]
+fn dedicated_bot_uses_explicit_token() {
+    assert!(BaseClient::dedicated_bot(TEST_TOKEN.into())
+        .unwrap()
+        .has_token());
+}
+
+#[tokio::test]
+async fn polling_conflict_preserves_status() {
+    for status in [409, 200] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(method_path("getUpdates")))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_json(serde_json::json!({
+                    "ok": false, "error_code": 409, "description": "Conflict"
+                })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = client_for(&server).await;
+        let error = client
+            .call_method("getUpdates", &serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TelegramError::UnexpectedStatus(409)));
+    }
+}

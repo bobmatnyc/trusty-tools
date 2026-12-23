@@ -65,29 +65,10 @@ class Chat:
     def thread(self, tid):
         return self.request(self.prefix + "/threads/" + identifier(tid))
 
-    def waiting(self):
-        data = self.request("/api/threads?assistant=" + self.assistant)
-        for item in data["threads"]:
-            if item["assistant"] == self.assistant and item.get("waiting"):
-                for turn in self.thread(item["id"])["turns"]:
-                    req = turn.get("request") or {}
-                    if req.get("status") == "open":
-                        yield [item["id"], turn["turn_id"], req]
-
-    def ask(self, text, tid=None, decision=None):
-        if decision:
-            turn, req, value = decision
-            current = self.thread(tid)["turns"]
-            if not any(
-                t["turn_id"] == turn and t.get("request") == req for t in current
-            ):
-                raise ValueError("Stale decision")
-            path = f"/threads/{identifier(tid)}/turns/{identifier(turn)}/request/answer"
-            body = {"id": req["id"], "values": {req["fields"][0]["name"]: value}}
-        else:
-            path, body = "/chat/turn", {"text": text, "attachments": []}
-            if tid:
-                body["thread_id"] = identifier(tid)
+    def ask(self, text, tid=None):
+        path, body = "/chat/turn", {"text": text, "attachments": []}
+        if tid:
+            body["thread_id"] = identifier(tid)
         start = self.request(self.prefix + path, body)
         thread = identifier(start["thread"]["id"])
         answer = self.request(

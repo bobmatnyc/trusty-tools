@@ -3,7 +3,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
-use trusty_channels::telegram::api::{client::BaseClient, constants::TELEGRAM_API_BASE};
+use trusty_channels::telegram::api::{client::BaseClient, error::TelegramError};
 
 async fn call(bot: &BaseClient, r: &Value) -> Option<Value> {
     let body = &r["body"];
@@ -20,11 +20,7 @@ async fn call(bot: &BaseClient, r: &Value) -> Option<Value> {
                     .clone(),
             )
         }
-        method @ ("getMe"
-        | "getWebhookInfo"
-        | "getUpdates"
-        | "sendMessage"
-        | "answerCallbackQuery") => {
+        method @ ("getMe" | "getWebhookInfo" | "sendMessage" | "answerCallbackQuery") => {
             Some(bot.call_method(method, body).await.ok()?["result"].clone())
         }
         _ => None,
@@ -40,14 +36,26 @@ async fn main() -> io::Result<()> {
     if token.is_empty() {
         return Ok(());
     }
-    let Ok(bot) = BaseClient::with_endpoint(TELEGRAM_API_BASE, Some(token)) else {
+    let Ok(bot) = BaseClient::dedicated_bot(token) else {
         return Ok(());
     };
     for line in lines {
         let Ok(request) = serde_json::from_str::<Value>(&line?) else {
             break;
         };
-        let value = call(&bot, &request).await;
+        let value = if request["method"] == "getUpdates" {
+            match bot.call_method("getUpdates", &request["body"]).await {
+                Ok(reply) => Some(reply["result"].clone()),
+                Err(TelegramError::UnexpectedStatus(409)) => {
+                    println!("{}", json!({"conflict":true}));
+                    io::stdout().flush()?;
+                    break;
+                }
+                Err(_) => None,
+            }
+        } else {
+            call(&bot, &request).await
+        };
         println!("{}", json!({"result":value}));
         io::stdout().flush()?;
     }

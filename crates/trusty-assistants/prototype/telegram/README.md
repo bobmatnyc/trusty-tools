@@ -4,7 +4,7 @@ This isolated prototype uses the existing trusty-channels Telegram client and th
 
 ## Local setup
 
-Create one dedicated bot in BotFather. Keep it private and disable group joins. Use only a newly issued credential. For example, run `python3 setup_bot.py home-assistant your_home_bot`. The Terminal prompt hides input and feeds tm secrets set on stdin. Rotate any disclosed credential with BotFather first.
+Create one dedicated bot in BotFather. Keep it private and disable group joins. Use only a newly issued credential. For example, run `python3 setup_bot.py home-assistant ta_home_assistant_bot`. The Terminal prompt hides input and feeds tm secrets set on stdin. Rotate any disclosed credential with BotFather first.
 
 Use Python 3.12 with faster-whisper 1.2.1, cached small.en weights, FFmpeg with libopus and macOS say. Build the transport from this directory with `cargo build --release` in a complete checkout. Run `python3 -m unittest test_channel` with Node installed for local fixtures.
 
@@ -20,8 +20,6 @@ Open the one-time link in your own Telegram account and confirm the numeric ID o
 
 ## Boundaries
 
-The poller reads only messages and button callbacks from the paired private chat. Telegram cloud chats are not end-to-end encrypted. Text replies, voice notes and simple decision questions leave the Mac. Do not enable confidential channels without content policy review. Voice is English, up to two minutes. Review the transcript before submitting. Long spoken replies are limited to the first 900 characters. Temporary audio is removed after processing.
+The poller reads only messages and button callbacks from the paired private chat. Telegram cloud chats are not end-to-end encrypted. Text replies and voice notes leave the Mac. Do not enable confidential channels without content policy review. Voice is English, up to two minutes. Review the transcript before submitting. Long spoken replies are limited to the first 900 characters. Temporary audio is removed after processing.
 
-Only stored TA requests with a single exact Approve or Decline choice get those buttons. They submit a form answer, never a privileged approval. Mac presence checks stay local. Other requests get a generic alert. Snooze checks the original request is still open after one hour. The local SQLite database holds routing IDs and pending card data including unconfirmed transcripts for up to 15 minutes while running. Polling claims updates before effects, so an interrupted request may require manual reconciliation. Never automatically retry an uncertain send.
-
-Production work remains for the shared notification dispatcher, review of delivery policy, installation, real pairing and a controlled delivery check. Do not use live Telegram for the test suite.
+Owner alerts and decisions remain exclusively in the existing Trusty notification system. The assistant worker cannot submit decision cards. A transcript submission with an uncertain outcome stays locked until expiry. Check TA before retrying. Reply routing retains the latest 500 replies per bot. Use a dedicated ta_<assistant>_bot username with hyphens replaced by underscores. A polling conflict stops the worker. Resolve the competing listener before restarting. Do not use live Telegram for the test suite.

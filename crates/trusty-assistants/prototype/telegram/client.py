@@ -26,7 +26,10 @@ class Client:
     def call(self, method, **body):
         self.proc.stdin.write(json.dumps(dict(method=method, body=body)) + "\n")
         self.proc.stdin.flush()
-        result = json.loads(self.proc.stdout.readline())["result"]
+        reply = json.loads(self.proc.stdout.readline())
+        if reply.get("conflict"):
+            raise SystemExit("Bot already in use. Polling stopped.")
+        result = reply["result"]
         if result is None:
             raise RuntimeError("Telegram unavailable")
         return result

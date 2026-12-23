@@ -12,7 +12,9 @@ fn transport(err: reqwest::Error) -> TelegramError {
 }
 
 impl BaseClient {
-    /// Download only Telegram-generated voice paths, enforcing the cap while streaming.
+    /// Why: limit the file paths and bytes accepted from the service.
+    /// Test: voice_refuses_unrelated_files.
+    /// What: Download only Telegram-generated voice paths, enforcing the cap while streaming.
     pub async fn voice_note(&self, id: &str) -> Result<Vec<u8>, TelegramError> {
         let meta = self.call_method("getFile", &json!({"file_id":id})).await?;
         let path = meta["result"]["file_path"].as_str().unwrap_or_default();
@@ -48,7 +50,9 @@ impl BaseClient {
         Ok(bytes)
     }
 
-    /// Upload a local Ogg Opus reply once, silently after the text message.
+    /// Why: avoid duplicate notifications for one reply.
+    /// Test: voice_round_trip_stays_on_the_bound_bot.
+    /// What: Upload a local Ogg Opus reply once, silently after the text message.
     pub async fn send_voice_note(&self, chat: i64, bytes: Vec<u8>) -> Result<Value, TelegramError> {
         let key = self.token.as_deref().ok_or(TelegramError::MissingToken)?;
         if !bytes.starts_with(b"OggS") || bytes.len() > LIMIT {

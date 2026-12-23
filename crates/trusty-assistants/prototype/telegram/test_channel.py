@@ -7,18 +7,19 @@ from transport import Chat
 from setup_bot import key
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chat"))
-from test_requests import RequestCase, fence
+from test_requests import RequestCase
 
 
 class Bot:
     def __init__(self, num=12):
+        self.username = "ta_mock_b_bot" if num == 88 else "ta_mock_a_bot"
         self.num = num
         self.messages = []
         self.voices = []
 
     def call(self, method, **params):
         if method == "getMe":
-            return dict(id=self.num, username="fixture_bot", is_bot=True)
+            return dict(id=self.num, username=self.username, is_bot=True)
         if method == "sendMessage":
             self.messages.append(params)
             return {"message_id": len(self.messages)}
@@ -63,16 +64,16 @@ class Telegram(RequestCase):
         self.c = self.channel()
 
     def channel(self):
-        c = Channel(self.db, self.bot, self.chat, "fixture_bot", 42, lambda: self.now)
+        c = Channel(self.db, self.bot, self.chat, "ta_mock_a_bot", 42, lambda: self.now)
         self.addCleanup(c.db.close)
         return c
 
     def test_bot_and_assistant_are_unique(self):
         self.assertNotEqual(key("izzie"), key("home-assistant"))
         with self.assertRaises(ValueError):
-            Channel(self.db, self.bot, Chat("mock-b"), "fixture_bot", 42)
+            Channel(self.db, self.bot, Chat("mock-b"), "ta_mock_a_bot", 42)
         with self.assertRaises(ValueError):
-            Channel(self.db, Bot(20), self.chat, "fixture_bot", 42)
+            Channel(self.db, Bot(20), self.chat, "ta_mock_a_bot", 42)
         with self.assertRaises(ValueError):
             Channel(self.db, self.bot, self.chat, "wrong_bot", 42)
 
@@ -104,49 +105,6 @@ class Telegram(RequestCase):
             self.c.handle(click(self.bot, 2, 5))
             self.assertEqual([(42, "Thursday")], self.bot.voices)
 
-    def test_approve_decline_and_snooze(self):
-        req = dict(
-            id="test",
-            question="Accept this draft?",
-            fields=[
-                dict(
-                    name="decision",
-                    label="Draft",
-                    kind="choice",
-                    choices=["Approve", "Decline"],
-                    required=True,
-                )
-            ],
-        )
-        for i, expected in enumerate(["Approve", "Decline"]):
-            tid, turn = self.asked(fence(req))
-            self.c.check()
-            k = len(self.bot.messages)
-            self.c.handle(click(self.bot, k, i * 10 + 1, 2))
-            self.now += 3601
-            self.channel().check()
-            self.assertEqual(k + 1, len(self.bot.messages))
-            self.say("Answer received")
-            self.c.handle(click(self.bot, k + 1, i * 10 + 2, i))
-            self.c.handle(click(self.bot, k + 1, i * 10 + 3, 1 - i))
-            self.assertEqual(
-                expected, self.turn_of(tid, turn)["request"]["values"]["decision"]
-            )
-            self.assertEqual(2, len(self.thread(tid)["turns"]))
-
-    def test_private_alert(self):
-        self.c.handle(message(1, text="/silent"))
-        tid, _ = self.asked()
-        self.c.check()
-        self.channel().check()
-        self.assertEqual(2, len(self.bot.messages))
-        msg = self.bot.messages[-1]
-        self.assertTrue(msg["disable_notification"])
-        self.assertNotIn("fixture", msg["text"])
-        self.assertTrue(
-            msg["reply_markup"]["inline_keyboard"][-1][0]["url"].endswith(tid)
-        )
-
     def test_pending_action_never_becomes_an_approval(self):
         self.say("Pending action pa-example (reply yes to approve):\nprivate details")
         self.c.handle(message(1, text="example"))
@@ -168,7 +126,9 @@ class Telegram(RequestCase):
 
     def test_separate_bots_route_same_user(self):
         bot = Bot(88)
-        other = Channel(self.db, bot, Chat("mock-b", self.chat.port), "fixture_bot", 42)
+        other = Channel(
+            self.db, bot, Chat("mock-b", self.chat.port), "ta_mock_b_bot", 42
+        )
         self.addCleanup(other.db.close)
         self.c.handle(message(1, text="personal"))
         other.handle(message(1, text="work"))
@@ -242,7 +202,7 @@ class Telegram(RequestCase):
             patch("builtins.open", mock_open(read_data="42\n")),
             patch("builtins.print"),
         ):
-            self.assertEqual(run.pair(self.bot, "fixture_bot"), (42, 3))
+            self.assertEqual(run.pair(self.bot, "ta_mock_a_bot"), (42, 3))
 
     def test_reply_targets_original_thread_after_switch(self):
         self.say("First")
@@ -254,3 +214,64 @@ class Telegram(RequestCase):
         self.c.handle(message(4, text="follow up", reply_to_message={"message_id": 1}))
         self.assertEqual(first, self.c.state()[0])
         self.assertEqual("follow up", self.thread(first)["turns"][-1]["text"])
+
+    def test_no_parallel_decisions(self):
+        self.assertFalse(hasattr(self.c, "check"))
+        self.assertFalse(hasattr(self.chat, "waiting"))
+        with self.assertRaises(ValueError):
+            self.c.send("review", {"item": ["thread", "turn", {}]})
+        self.assertEqual([], self.bot.messages)
+        self.c.db.execute(
+            "INSERT INTO cards VALUES(12,'old',1,?,900,0)", ('{"item":[]}',)
+        )
+        with patch.object(self.chat, "ask") as ask:
+            self.c.callback({"id": "1", "data": "old:yes"}, {"message_id": 1})
+            ask.assert_not_called()
+
+    def test_failed_submission_preserved_without_replay(self):
+        import run
+
+        self.c.send("Review", {"text": "sample", "thread": None})
+        with (
+            patch.object(self.chat, "ask", side_effect=RuntimeError),
+            patch.object(self.bot, "call") as call,
+        ):
+            run.dispatch(self.c, click(self.bot, 1, 2))
+            self.assertIn("couldn't confirm", call.call_args.kwargs["text"])
+        self.assertEqual((-1,), self.c.db.execute("SELECT due FROM cards").fetchone())
+        with patch.object(self.chat, "ask") as ask:
+            self.c.handle(click(self.bot, 1, 3))
+            ask.assert_not_called()
+        self.now += 901
+        self.c.prune()
+        self.assertIsNone(self.c.db.execute("SELECT token FROM cards").fetchone())
+
+    def test_replies_bounded(self):
+        for i in range(502):
+            self.c.send("ok", tid="t")
+        self.assertEqual(
+            (500, 3),
+            self.c.db.execute("SELECT count(*),min(message) FROM replies").fetchone(),
+        )
+
+    def test_reject_shared_bot(self):
+        from setup_bot import verify_bot
+
+        for actual, expected in [
+            ("t_sess_bot", "t_sess_bot"),
+            ("t_sess_bot", "ta_izzie_bot"),
+            ("ta_other_bot", "ta_izzie_bot"),
+        ]:
+            with self.assertRaises(ValueError):
+                verify_bot(dict(is_bot=True, id=12, username=actual), expected, "izzie")
+
+    def test_conflict_fatal(self):
+        from client import Client
+        from unittest.mock import Mock
+        import io
+        import run
+
+        bot = Client.__new__(Client)
+        bot.proc = Mock(stdin=io.StringIO(), stdout=io.StringIO('{"conflict":true}\n'))
+        with self.assertRaisesRegex(SystemExit, "already in use"):
+            run.updates(bot, 0)

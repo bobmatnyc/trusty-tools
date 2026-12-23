@@ -55,6 +55,21 @@ pub struct BaseClient {
 }
 
 impl BaseClient {
+    /// Why: keep a dedicated assistant's credentials on the Bot API origin.
+    /// What: use only the supplied token and refuse redirects for this worker.
+    /// Test: dedicated_bot_uses_explicit_token.
+    pub fn dedicated_bot(token: String) -> Result<Self> {
+        Ok(Self {
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(45))
+                .build()
+                .context("build dedicated bot client")?,
+            token: Some(token),
+            base_url: TELEGRAM_API_BASE.to_string(),
+        })
+    }
+
     /// Construct with a shared HTTP client and a resolved Telegram token.
     ///
     /// Why: The binary builds exactly one client at startup. Keeping it
@@ -169,6 +184,9 @@ impl BaseClient {
                 .json()
                 .await
                 .map_err(|e| TelegramError::Decode(e.to_string()))?;
+            if method == "getUpdates" && value["ok"] == false && value["error_code"] == 409 {
+                return Err(TelegramError::UnexpectedStatus(409));
+            }
             return interpret_envelope(status.as_u16(), value);
         }
     }
@@ -182,7 +200,6 @@ impl BaseClient {
 /// Test: covered implicitly by `new_succeeds_without_token`.
 fn build_http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!(
             "trusty-channels-telegram/",
             env!("CARGO_PKG_VERSION")

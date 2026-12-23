@@ -10,7 +10,7 @@ import time
 
 from channel import Channel
 from client import Client
-from setup_bot import key
+from setup_bot import key, verify_bot, verify_name
 from transport import Chat
 
 
@@ -66,6 +66,7 @@ def run():
     parser.add_argument("--pair", action="store_true")
     parser.add_argument("--link")
     args = parser.parse_args()
+    verify_name(args.assistant, args.username)
     os.umask(0o077)
     base = Path.home() / "Library/Application Support/trusty-agents/telegram"
     base.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -80,12 +81,9 @@ def run():
         raise SystemExit("Launch through tm secrets exec --stdin")
     bot = Client(sys.stdin.readline().strip())
     me = bot.call("getMe")
-    if (
-        not me["is_bot"]
-        or me["username"].lower() != args.username.lower()
-        or bot.call("getWebhookInfo").get("url")
-    ):
-        raise SystemExit("Bot identity mismatch or webhook already active")
+    verify_bot(me, args.username, args.assistant)
+    if bot.call("getWebhookInfo").get("url"):
+        raise SystemExit("Webhook already active")
     db = base / "channels.sqlite"
     if args.pair:
         owner, cursor = pair(bot, me["username"])
@@ -116,20 +114,39 @@ def run():
             if bot.proc.poll() is not None:
                 raise SystemExit("Transport stopped")
             continue
+        c.prune()
         for event in events:
-            try:
-                c.handle(event)
-            except Exception:
-                print(
-                    "Could not complete update. Check TA before retrying.",
-                    file=sys.stderr,
-                )
-                if (event.get("message") or {}).get("from", {}).get("id") == c.owner:
-                    c.send("I couldn't confirm completion. Check TA before retrying.")
-        try:
-            c.check()
-        except Exception:
-            print("Unable to check pending decisions.", file=sys.stderr)
+            dispatch(c, event)
+
+
+def dispatch(c, event):
+    try:
+        c.handle(event)
+    except Exception:
+        print("Update incomplete. Check TA before retrying.", file=sys.stderr)
+        cb = event.get("callback_query")
+        msg = (cb or event).get("message") or {}
+        sender = (cb or msg).get("from") or {}
+        chat = msg.get("chat") or {}
+        if (
+            sender.get("id") == c.owner
+            and not sender.get("is_bot")
+            and chat.get("id") == c.owner
+            and chat.get("type") == "private"
+        ):
+            warning = "I couldn't confirm completion. Check TA before retrying."
+            if cb:
+                try:
+                    c.bot.call(
+                        "answerCallbackQuery",
+                        callback_query_id=cb["id"],
+                        text=warning,
+                        show_alert=True,
+                    )
+                    return
+                except Exception:
+                    pass
+            c.send(warning)
 
 
 if __name__ == "__main__":
