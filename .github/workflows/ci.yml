@@ -378,6 +378,10 @@ jobs:
       - name: Voice-test reporter tests (#14013)
         run: python3 -m unittest discover -s scripts/tests -p 'test_voice_test_report.py'
 
+      # #14094: the idle-eviction bench stops on a failed warm search; all fakes, no build.
+      - name: Idle-eviction bench script tests (#14094)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_bench_idle_eviction_14094.py'
+
       - name: Sandbox install-paths selftest (#11821)
         run: bash scripts/sandbox_install_paths_selftest.sh
 
