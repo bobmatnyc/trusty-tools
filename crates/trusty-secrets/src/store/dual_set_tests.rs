@@ -971,6 +971,38 @@ mod over_the_shim {
         assert!(!shim.calls().contains("item create"), "{}", shim.calls());
     }
 
+    /// Why: only a JSON array is an item listing. Blank or malformed output
+    /// with exit 0 read as an empty vault, so the Keychain was written and a
+    /// second item with the same title could be created.
+    /// Test: itself.
+    #[test]
+    fn dual_set_on_a_blank_or_malformed_item_list_writes_nothing() {
+        for output in ["", "  \n", "not json", "{}", "null"] {
+            let shim = OpShim::new();
+            shim.answer("list", output);
+            let (response, keychain_empty) = set_over(&shim);
+            assert_eq!(
+                outcomes(&response),
+                (
+                    StoreOutcome::Skipped,
+                    None,
+                    StoreOutcome::Failed,
+                    Some(reason::BACKEND_FAILED)
+                ),
+                "{output:?}"
+            );
+            assert!(keychain_empty, "{output:?}");
+            assert!(!shim.calls().contains("item create"), "{output:?}");
+        }
+        // An actual empty array is an empty vault: row 1 creates both.
+        let shim = OpShim::new();
+        shim.answer("list", "[]\n");
+        let (response, keychain_empty) = set_over(&shim);
+        let saved = (StoreOutcome::Saved, None, StoreOutcome::Saved, None);
+        assert_eq!(outcomes(&response), saved);
+        assert!(!keychain_empty);
+    }
+
     /// Why: AC4 — a hung `op` write after the Keychain write is cut at the
     /// cap; the Keychain outcome `saved` comes back with the mirror's
     /// `failed(timeout)` and `reconciliation_needed`. The value never

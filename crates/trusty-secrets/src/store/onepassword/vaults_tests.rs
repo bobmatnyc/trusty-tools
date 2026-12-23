@@ -173,6 +173,38 @@ fn vault_preview_of_empty_or_malformed_vault_list_output_is_unknown() {
     assert_eq!(preview.rows[0].status, VaultStatus::Missing);
 }
 
+/// Why: #14103 — blank or malformed `op item list` output with exit 0 gave
+/// the vault a count of 0 and hid its title collisions; it is `unknown`
+/// (`access_unclear`). Only `[]` is a vault with no items.
+/// Test: itself.
+#[test]
+fn vault_preview_of_a_blank_or_malformed_item_list_is_unknown() {
+    let mut vaults = scope(&[]);
+    vaults.push((vault("trusty/acme/web"), vec![key("DUP")]));
+    for output in ["", "  \n", "not json", "{}", "null"] {
+        let (shim, _tmp, backend) = fx(true);
+        shim.seed_vault("v1", "trusty/acme/web", "USER_CREATED");
+        shim.answer("list", output);
+        let preview = backend.preview("both", &vaults);
+        assert_eq!(
+            row_of(&preview, "trusty/acme/web"),
+            (
+                VaultStatus::Unknown,
+                Some(code::ACCESS_UNCLEAR.to_string()),
+                0
+            ),
+            "{output:?}"
+        );
+    }
+    let (shim, _tmp, backend) = fx(true);
+    shim.seed_vault("v1", "trusty/acme/web", "USER_CREATED");
+    shim.answer("list", "[]\n");
+    assert_eq!(
+        row_of(&backend.preview("both", &vaults), "trusty/acme/web"),
+        (VaultStatus::Present, None, 0)
+    );
+}
+
 /// Why: #14103 — an apply whose fresh `op vault list` is empty output
 /// aborts before any create (`access_unclear`), so it cannot make a
 /// duplicate of a vault the listing failed to show.

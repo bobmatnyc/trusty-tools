@@ -168,6 +168,38 @@ fn onepassword_errors_never_carry_the_value() {
     assert!(!format!("{:?}", fx.backend).contains(VALUE));
 }
 
+/// Why: #14103 — `op item list` that exits 0 with blank or malformed output
+/// said nothing about the vault; read as empty, `set` made a duplicate item
+/// that every later read refuses as ambiguous. Only `[]` is an empty vault.
+/// Test: itself.
+#[test]
+fn onepassword_blank_or_malformed_item_list_is_an_error_never_empty() {
+    let (v, k) = (vault(), key("API_KEY"));
+    for output in ["", "  \n", "not json", "{}", "null"] {
+        let fx = new_fx();
+        fx.shim.seed("item1", "API_KEY", "old-14103", "PASSWORD");
+        fx.shim.answer("list", output);
+        let errors = [
+            fx.backend.get(&v, &k).map(drop).unwrap_err(),
+            fx.backend.set(&v, &k, &value()).unwrap_err(),
+            fx.backend.delete(&v, &k).map(drop).unwrap_err(),
+        ];
+        for err in errors {
+            assert!(
+                matches!(err, SecretsError::Backend { .. }),
+                "{output:?}: {err:?}"
+            );
+        }
+        assert_eq!(fx.shim.items().len(), 1, "{output:?}: a duplicate item");
+        assert!(!fx.shim.calls().contains("item create"), "{output:?}");
+    }
+    let fx = new_fx();
+    fx.shim.answer("list", "[]\n");
+    assert!(fx.backend.get(&v, &k).unwrap().is_none());
+    fx.backend.set(&v, &k, &value()).unwrap();
+    assert_eq!(fx.shim.items().len(), 1);
+}
+
 /// Why: A3 — a missing item is a miss; a locked, signed-out or unknown
 /// failure is an error and never a miss. `op` says "isn't a vault" for one
 /// this identity cannot see too, so that is an error on `delete` (#7524
