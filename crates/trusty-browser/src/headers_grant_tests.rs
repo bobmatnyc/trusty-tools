@@ -210,6 +210,34 @@ fn an_unreadable_peer_is_refused() {
 }
 
 #[test]
+fn a_real_peer_of_another_user_is_refused() {
+    let (a, _b) = UnixStream::pair().expect("pair");
+    assert_eq!(pid_of(&a, |_| true), Ok(std::process::id()));
+    let refused = pid_of(&a, |_| false);
+    assert_eq!(refused, Err(VaultFault::BrokerUnverified));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_answer_of_another_size_is_refused() {
+    let (a, _b) = UnixStream::pair().expect("pair");
+    // Room for more than the one `ucred` the kernel writes.
+    let mut out = [0u32; 8];
+    let read = peer_option(&a, libc::SOL_SOCKET, libc::SO_PEERCRED, &mut out);
+    let kind = read.expect_err("short answer").kind();
+    assert_eq!(kind, std::io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn the_file_has_no_name_before_the_token_is_written() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = TempDir::new().expect("dir");
+    let (_read, write) = unnamed_file(dir.path()).expect("file");
+    let meta = write.metadata().expect("meta");
+    assert_eq!((meta.nlink(), meta.len()), (0, 0));
+}
+
+#[test]
 fn each_doubt_about_the_peer_refuses() {
     assert_eq!(reader_pid(true, Ok(4242)), Ok(4242));
     let unread = || Err(std::io::ErrorKind::InvalidData.into());

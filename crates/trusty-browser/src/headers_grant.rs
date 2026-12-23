@@ -124,7 +124,13 @@ impl fmt::Debug for Token {
 /// read, an unusable pid or another platform is `BrokerUnverified`.
 /// Test: `the_broker_pid_is_the_kernels`, `an_unreadable_peer_is_refused`.
 pub(crate) fn broker_pid(sock: &impl AsRawFd) -> Result<u32, VaultFault> {
-    reader_pid(verify_peer(sock).is_ok(), peer_pid(sock))
+    pid_of(sock, |s| verify_peer(s).is_ok())
+}
+
+/// [`broker_pid`] with the owner check as a parameter: a test cannot make a
+/// peer of another user. Test: `a_real_peer_of_another_user_is_refused`.
+fn pid_of<S: AsRawFd>(sock: &S, same_user: impl Fn(&S) -> bool) -> Result<u32, VaultFault> {
+    reader_pid(same_user(sock), peer_pid(sock))
 }
 
 /// The pid a grant may name: a proven same-user peer, a read that worked, and
@@ -142,9 +148,7 @@ fn reader_pid(same_user: bool, pid: io::Result<libc::pid_t>) -> Result<u32, Vaul
 
 #[cfg(target_os = "macos")]
 fn peer_pid(sock: &impl AsRawFd) -> io::Result<libc::pid_t> {
-    let mut pid: libc::pid_t = 0;
-    peer_option(sock, libc::SOL_LOCAL, libc::LOCAL_PEERPID, &mut pid)?;
-    Ok(pid)
+    crate::peer_darwin::kernel_pid(sock)
 }
 
 #[cfg(target_os = "linux")]
@@ -164,7 +168,8 @@ fn peer_pid(_sock: &impl AsRawFd) -> io::Result<libc::pid_t> {
 }
 
 /// `getsockopt` into `out`; an answer of another size is an error.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+/// Test: `an_answer_of_another_size_is_refused`.
+#[cfg(target_os = "linux")]
 fn peer_option<T: Copy>(
     sock: &impl AsRawFd,
     level: libc::c_int,
@@ -324,18 +329,25 @@ impl Resolve for Vault {
 /// The read-only descriptor of a nameless file holding `token`.
 ///
 /// Why: `GrantedClient` takes a token only from an unlinked read-only file.
-/// What: makes an owner-only file, opens it to read, removes its name, and
-/// only then writes, so no named file ever holds the token.
 /// Test: `the_token_file_never_has_a_name_while_it_holds_a_token`.
 fn token_file(dir: &Path, token: &Token) -> io::Result<OwnedFd> {
+    let (read, mut write) = unnamed_file(dir)?;
+    write.write_all(token.expose().as_bytes())?;
+    Ok(read.into())
+}
+
+/// The read and write handles of one empty owner-only file with no name left.
+///
+/// Why: its name is gone before the caller can write, so no named file ever
+/// holds the token. Test: `the_file_has_no_name_before_the_token_is_written`.
+fn unnamed_file(dir: &Path) -> io::Result<(File, File)> {
     let named = tempfile::Builder::new()
         .prefix(".header-grant-")
         .tempfile_in(dir)?;
     let read = File::open(named.path())?;
-    let (mut write, path) = named.into_parts();
+    let (write, path) = named.into_parts();
     path.close()?;
-    write.write_all(token.expose().as_bytes())?;
-    Ok(read.into())
+    Ok((read, write))
 }
 
 /// The fault of a failed read; paths and the server's text are dropped.
