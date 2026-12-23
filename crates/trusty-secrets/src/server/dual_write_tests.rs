@@ -114,6 +114,60 @@ async fn server_mirrored_set_reports_both_stores_and_audits_the_codes() {
     server.stop().await;
 }
 
+/// Why: design §2.4, §2.5 — a mirrored `set` whose index write fails after
+/// the Keychain write answers one outcome per store with
+/// `reconciliation_needed`, and its audit record carries both; the user's
+/// existing Keychain item survives with and without an index row.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_mirrored_set_index_failure_is_reported_and_audited() {
+    const OLD: &str = "sk-old-server-14103-abcdef";
+    for indexed in [true, false] {
+        let fx = fixture();
+        let _restore = RestoreMode(fx.settings.index_root.clone());
+        machine(&fx, MIRRORED);
+        let shim = OpShim::new();
+        shim.seed("item1", "POISON", OLD, "PASSWORD");
+        let web = vault("trusty/acme/web");
+        let faulty = PublishFaultBackend::new(&fx, "POISON", false);
+        let old = SecretValue::new(OLD);
+        faulty.inner.set(&web, &key("POISON"), &old).unwrap();
+        if indexed {
+            NamesIndex::at(&fx.settings.index_root)
+                .upsert(&web, &key("POISON"), OLD.len(), 1)
+                .unwrap();
+        }
+        let base = over_shim(&fx, &shim, None);
+        let keychain = Arc::clone(&faulty) as Arc<dyn SecretBackend>;
+        let factory: BackendFactory = Arc::new(move |id: &BackendId| match id.as_str() {
+            BackendId::KEYCHAIN => Ok(Arc::clone(&keychain)),
+            _ => base(id),
+        });
+        let server = fx.start_with(factory).await;
+        let response = set(&fx, "POISON").await;
+        server.stop().await;
+
+        assert!(!wire(&response).contains(VALUE), "{}", wire(&response));
+        assert!(faulty.holds("POISON"), "the Keychain item was deleted");
+        let answer = ok(response);
+        assert_eq!(
+            answer["backends"],
+            json!([{"backend": "faulty", "outcome": "updated", "reason": "index_failed"},
+                   {"backend": "onepassword", "outcome": "skipped"}]),
+            "indexed={indexed}"
+        );
+        assert_eq!(answer["reconciliation_needed"], json!(true));
+        let records = set_records(&fx);
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(
+            serde_json::to_value(&records[0].backends).unwrap(),
+            answer["backends"],
+            "the audit record carries both stores"
+        );
+        assert_eq!(shim.items()[0].2, OLD, "1Password was written");
+    }
+}
+
 /// A server over `shim` whose account config (`State::file_consent_config`)
 /// is `account`, apart from the fixture's valid selecting machine config.
 async fn start_with_account_file(fx: &Fixture, shim: &OpShim, account: &Path) -> Running {

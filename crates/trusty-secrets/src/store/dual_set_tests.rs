@@ -1,6 +1,7 @@
 //! Tests for [`super::dual_set`] (#14103, design §2.3–§2.7): every table
-//! row, each stop, the re-checks, a partial write and its retry, the agent
-//! deny and index checks on rows 3 and 4, the time cap and leak checks.
+//! row, each stop, the re-checks, a partial write and its retry, an index
+//! write that fails after the Keychain write, the agent deny and index
+//! checks on rows 3 and 4, the time cap and leak checks.
 //!
 //! Every store is a fake: [`Fake`] over [`MemoryBackend`], or the fake `op`
 //! shim for the time cap. No test reaches a live Keychain, a live `op` or a
@@ -47,6 +48,13 @@ struct Fake {
     inner: MemoryBackend,
     fail_get: AtomicBool,
     fail_set: AtomicBool,
+    fail_delete: AtomicBool,
+    // A `set` times out, as a write waiting on an access prompt does.
+    time_out_set: AtomicBool,
+    // After a stored `set`, this index root becomes 0500, so the index
+    // publish that follows fails.
+    #[cfg(unix)]
+    break_index: Mutex<Option<std::path::PathBuf>>,
     gets: AtomicUsize,
     sets: AtomicUsize,
     // On read number `.0` (1-based), store `.1` first (`None` removes).
@@ -60,6 +68,10 @@ impl Fake {
             inner: MemoryBackend::new(),
             fail_get: AtomicBool::new(false),
             fail_set: AtomicBool::new(false),
+            fail_delete: AtomicBool::new(false),
+            time_out_set: AtomicBool::new(false),
+            #[cfg(unix)]
+            break_index: Mutex::new(None),
             gets: AtomicUsize::new(0),
             sets: AtomicUsize::new(0),
             swap: Mutex::new(None),
@@ -126,9 +138,26 @@ impl SecretBackend for Fake {
         if self.fail_set.load(Ordering::SeqCst) {
             return Err(self.locked());
         }
-        self.inner.set(vault, key, value)
+        if self.time_out_set.load(Ordering::SeqCst) {
+            return Err(SecretsError::Timeout {
+                backend: self.id.to_string(),
+                operation: "set",
+                vault: vault.to_string(),
+                key: key.to_string(),
+                waited: std::time::Duration::from_secs(1),
+            });
+        }
+        self.inner.set(vault, key, value)?;
+        #[cfg(unix)]
+        if let Some(root) = self.break_index.lock().unwrap().as_deref() {
+            set_mode(root, 0o500);
+        }
+        Ok(())
     }
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {
+        if self.fail_delete.load(Ordering::SeqCst) {
+            return Err(self.locked());
+        }
         self.inner.delete(vault, key)
     }
     fn holds_agent_controls(&self) -> bool {
@@ -151,6 +180,12 @@ impl SecretBackend for Fake {
     ) -> Result<(), SecretsError> {
         self.inner.set_control_item(item, vault, key, present)
     }
+}
+
+#[cfg(unix)]
+fn set_mode(dir: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
 struct Fx {
@@ -191,6 +226,18 @@ impl Fx {
 
     fn set(&self, value: &str) -> SetResponse {
         self.set_as(value, StoreWriter::Person).unwrap()
+    }
+
+    /// [`Self::set_as`] by a person whose index publish fails after the
+    /// Keychain write; the index root is writable again afterwards.
+    #[cfg(unix)]
+    fn set_with_a_failing_index(&self, value: &str) -> Result<SetResponse, SecretsError> {
+        let root = self.store.index().root().to_path_buf();
+        *self.keychain.break_index.lock().unwrap() = Some(root.clone());
+        let result = self.set_as(value, StoreWriter::Person);
+        *self.keychain.break_index.lock().unwrap() = None;
+        set_mode(&root, 0o700);
+        result
     }
 
     fn values(&self) -> (Option<String>, Option<String>) {
@@ -480,6 +527,103 @@ fn dual_set_primary_failure_never_writes_the_mirror() {
         assert_eq!(fx.onepassword.sets.load(Ordering::SeqCst), 0);
         assert_eq!(fx.onepassword.value(), o.map(Into::into));
     }
+}
+
+/// Why: design §2.5 — row 2, the Keychain takes the new value and then the
+/// index write fails: the caller got a bare error, and with no index row
+/// the user's existing Keychain item was deleted. Both stores must be
+/// reported, and an item that was there before stays.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn dual_set_index_failure_after_the_keychain_write_reports_both_stores() {
+    for indexed in [true, false] {
+        let fx = fx(Some(OLD), Some(OLD));
+        if indexed {
+            let index = fx.store.index();
+            index.upsert(&vault(), &key(), OLD.len(), 1).unwrap();
+        }
+        let result = fx.set_with_a_failing_index(NEW);
+        assert_eq!(
+            fx.values(),
+            (Some(NEW.into()), Some(OLD.into())),
+            "indexed={indexed}: the Keychain item was deleted, or 1Password written"
+        );
+        let response = result.expect("one outcome per store, not a bare error");
+        assert_eq!(
+            outcomes(&response),
+            (
+                StoreOutcome::Updated,
+                Some("index_failed"),
+                StoreOutcome::Skipped,
+                None
+            ),
+            "indexed={indexed}"
+        );
+        assert!(response.reconciliation_needed, "indexed={indexed}");
+        assert_eq!(response.outcome, SetOutcome::Updated, "not `stopped`");
+        assert_eq!(fx.onepassword.sets.load(Ordering::SeqCst), 0);
+        let shown = format!("{response:?}");
+        assert!(!shown.contains(NEW) && !shown.contains(OLD), "{shown}");
+    }
+}
+
+/// Why: rows 1 and 5 — an item this call made is removed again when the
+/// index write fails, so nothing changed and the plain error is right; when
+/// that removal fails too, the new item stays and both stores are reported.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn dual_set_index_failure_on_a_new_item_is_undone_or_reported() {
+    for o in [None, Some(NEW)] {
+        let fx1 = fx(None, o);
+        let err = fx1.set_with_a_failing_index(NEW).unwrap_err();
+        assert!(matches!(err, SecretsError::Io { .. }), "{err:?}");
+        assert_eq!(fx1.values(), (None, o.map(Into::into)), "O={o:?}");
+
+        let fx2 = fx(None, o);
+        fx2.keychain.fail_delete.store(true, Ordering::SeqCst);
+        let response = fx2
+            .set_with_a_failing_index(NEW)
+            .expect("one outcome per store, not a bare error");
+        assert_eq!(
+            outcomes(&response),
+            (
+                StoreOutcome::Saved,
+                Some("index_failed"),
+                StoreOutcome::Skipped,
+                None
+            ),
+            "O={o:?}"
+        );
+        assert!(response.reconciliation_needed);
+        assert_eq!(fx2.values(), (Some(NEW.into()), o.map(Into::into)));
+    }
+}
+
+/// Why: a Keychain write cut at its time limit may still land once its
+/// prompt is approved, so its state is unknown: both stores are reported,
+/// never a bare error, and 1Password is not written.
+/// Test: itself.
+#[test]
+fn dual_set_keychain_write_timeout_reports_both_stores() {
+    let fx = fx(Some(OLD), Some(OLD));
+    fx.keychain.time_out_set.store(true, Ordering::SeqCst);
+    let response = fx
+        .set_as(NEW, StoreWriter::Person)
+        .expect("one outcome per store, not a bare error");
+    assert_eq!(
+        outcomes(&response),
+        (
+            StoreOutcome::Failed,
+            Some(reason::TIMEOUT),
+            StoreOutcome::Skipped,
+            None
+        )
+    );
+    assert!(response.reconciliation_needed);
+    assert_ne!(response.outcome, SetOutcome::Stopped, "it may have landed");
+    assert_eq!(fx.onepassword.sets.load(Ordering::SeqCst), 0);
 }
 
 /// Why: AC1 — on rows 3 and 4 the Keychain write is skipped, but the agent
