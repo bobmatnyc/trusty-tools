@@ -378,33 +378,33 @@ fn dual_set_recheck_difference_stops_before_any_write() {
     assert_eq!(fx.onepassword.sets.load(Ordering::SeqCst), 0);
 
     // The 1Password copy appears between read 1 and its first re-check.
-    let fx = fx(None, None);
-    fx.onepassword.swap_on_read(2, Some(OTHER));
-    let response = fx.set(NEW);
+    let fx2 = fx(None, None);
+    fx2.onepassword.swap_on_read(2, Some(OTHER));
+    let response = fx2.set(NEW);
     let got = outcomes(&response);
     assert_eq!(
         (got.0, got.2),
         (StoreOutcome::Skipped, StoreOutcome::Conflict)
     );
-    assert_eq!(fx.values(), (None, Some(OTHER.into())));
+    assert_eq!(fx2.values(), (None, Some(OTHER.into())));
     assert_eq!(
-        fx.keychain.sets.load(Ordering::SeqCst),
+        fx2.keychain.sets.load(Ordering::SeqCst),
         0,
         "a write before the re-checks"
     );
 
     // Changed after the primary write, before the mirror write (read 3).
-    let fx = fx(Some(OLD), Some(OLD));
-    fx.onepassword.swap_on_read(3, Some(OTHER));
-    let response = fx.set(NEW);
+    let fx3 = fx(Some(OLD), Some(OLD));
+    fx3.onepassword.swap_on_read(3, Some(OTHER));
+    let response = fx3.set(NEW);
     let got = outcomes(&response);
     assert_eq!(
         (got.0, got.2),
         (StoreOutcome::Updated, StoreOutcome::Conflict)
     );
     assert!(response.reconciliation_needed);
-    assert_eq!(fx.onepassword.sets.load(Ordering::SeqCst), 0);
-    assert_eq!(fx.values(), (Some(NEW.into()), Some(OTHER.into())));
+    assert_eq!(fx3.onepassword.sets.load(Ordering::SeqCst), 0);
+    assert_eq!(fx3.values(), (Some(NEW.into()), Some(OTHER.into())));
 }
 
 /// Why: design §2.5 worked example — a mirror that fails mid-update leaves
@@ -453,18 +453,18 @@ fn dual_set_partial_write_reports_reconciliation_and_a_retry_writes_nothing() {
     assert_eq!(fx.values(), (Some(NEW.into()), Some(OLD.into())));
 
     // A new key: Keychain saved, 1Password failed; the retry is row 4.
-    let fx = fx(None, None);
-    fx.onepassword.fail_set.store(true, Ordering::SeqCst);
-    assert!(fx.set(NEW).reconciliation_needed);
-    fx.onepassword.fail_set.store(false, Ordering::SeqCst);
-    let retry = fx.set(NEW);
+    let fx2 = fx(None, None);
+    fx2.onepassword.fail_set.store(true, Ordering::SeqCst);
+    assert!(fx2.set(NEW).reconciliation_needed);
+    fx2.onepassword.fail_set.store(false, Ordering::SeqCst);
+    let retry = fx2.set(NEW);
     let got = outcomes(&retry);
     assert_eq!(
         (got.0, got.2),
         (StoreOutcome::ExistsSame, StoreOutcome::Saved)
     );
     assert!(!retry.reconciliation_needed);
-    assert_eq!(fx.values(), (Some(NEW.into()), Some(NEW.into())));
+    assert_eq!(fx2.values(), (Some(NEW.into()), Some(NEW.into())));
 }
 
 /// Why: design §4 issue 1 AC3 — the primary is written first, and the
@@ -504,15 +504,15 @@ fn dual_set_denied_or_index_failing_key_writes_nothing_on_rows_3_and_4() {
         assert_eq!(fx.onepassword.value(), o.map(Into::into));
 
         // A corrupt index, written by the operator.
-        let fx = fx(None, o);
-        fx.store.set(&vault(), &key(), &v(NEW)).unwrap();
-        let index_file = fx.store.index().path_for(&vault());
+        let fx2 = fx(None, o);
+        fx2.store.set(&vault(), &key(), &v(NEW)).unwrap();
+        let index_file = fx2.store.index().path_for(&vault());
         std::fs::write(&index_file, "{ not json").unwrap();
-        let err = fx.set_as(NEW, StoreWriter::Person).unwrap_err();
+        let err = fx2.set_as(NEW, StoreWriter::Person).unwrap_err();
         assert!(matches!(err, SecretsError::IndexCorrupt { .. }), "{err:?}");
-        assert_eq!(fx.onepassword.sets.load(Ordering::SeqCst), 0);
-        assert_eq!(fx.onepassword.value(), o.map(Into::into));
-        assert_eq!(fx.keychain.value(), Some(NEW.into()), "nothing deleted");
+        assert_eq!(fx2.onepassword.sets.load(Ordering::SeqCst), 0);
+        assert_eq!(fx2.onepassword.value(), o.map(Into::into));
+        assert_eq!(fx2.keychain.value(), Some(NEW.into()), "nothing deleted");
     }
 }
 
