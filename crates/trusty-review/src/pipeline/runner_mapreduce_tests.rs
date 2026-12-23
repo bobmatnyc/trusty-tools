@@ -1789,6 +1789,10 @@ async fn mapreduce_mechanical_summary_never_contains_model_prose() {
 #[path = "runner_mapreduce_grade_floor_tests.rs"]
 mod grade_floor;
 
+// #14133: a cut-off or unparsed file reply leaves the review partial.
+#[path = "runner_mapreduce_unread_reply_tests.rs"]
+mod unread_reply;
+
 /// REGRESSION (#10762): the "assessed no files" abort partitions its findings.
 ///
 /// Why: this exit returns through `abort_dry`, which never attached the
