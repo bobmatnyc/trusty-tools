@@ -13,7 +13,9 @@
 //!   `op` says "isn't a vault" both for a vault the account lacks and for
 //!   one this identity cannot see. A row of another category than
 //!   `PASSWORD` is refused, so no other item is read, edited or deleted.
-//! - `get`: no vault or no row is `Ok(None)`. One row is
+//! - `get`: no row is `Ok(None)`. No vault is an error (#14103): the item
+//!   may sit in a vault this identity cannot see, and a mirrored `set` would
+//!   take a miss as "1Password has no copy". One row is
 //!   `op read --no-newline op://<vault id>/<id>/password`, the value on
 //!   stdout. Two rows are an error.
 //! - `set`: no row is `op item create --vault <v> -`, the JSON item template
@@ -100,7 +102,8 @@ const SPEC: CliSpec = CliSpec::new(BackendId::ONEPASSWORD, "op", DEFAULT_TIMEOUT
 const AMBIGUOUS: &str = "more than one 1Password item has this key's title; none was used";
 const FOREIGN: &str =
     "a 1Password item with this key's title is not a Password item; it was left alone";
-const NO_VAULT: &str = "this account has no 1Password vault with this name; create it first";
+const NO_VAULT: &str = "1Password shows this identity no vault with this name; create the vault, \
+                        or give this identity access to it";
 const VANISHED: &str = "the 1Password item was removed while it was being updated";
 
 /// The 1Password backend.
@@ -321,7 +324,8 @@ impl SecretBackend for OnePasswordBackend {
 
     fn get(&self, vault: &VaultName, key: &SecretKey) -> Result<Option<SecretValue>, SecretsError> {
         let rows = match self.lookup(vault, key)? {
-            Lookup::NoVault => return Ok(None),
+            // #14103: missing or not visible; an unknown copy is no miss.
+            Lookup::NoVault => return Err(self.failed(vault, key, NO_VAULT)),
             Lookup::Rows(rows) => rows,
         };
         let Some(row) = self.single(vault, key, rows)? else {

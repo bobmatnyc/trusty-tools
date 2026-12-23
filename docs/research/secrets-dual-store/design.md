@@ -22,7 +22,7 @@ Machine-config boolean `mirror_onepassword = true` (`MachineSecretsConfig`, `con
 Why not simpler: `secrets.copy` is a second call and overwrites; a client double call loses the single audited write and per-store outcome.
 
 ### 2.2 Mapping
-Both stores are addressed by `(VaultName, SecretKey)`: 1Password vault `trusty/<owner>[/<repo>]`, item title = key; group = owner vault `trusty/<owner>`. No table. A missing 1Password vault is `failed(no_vault)`. The write path (2.1-2.7) never reads in bulk, backfills, deletes, or creates/renames/deletes a vault; one key per call. Vault organization is the separate slice in 2.9.
+Both stores are addressed by `(VaultName, SecretKey)`: 1Password vault `trusty/<owner>[/<repo>]`, item title = key; group = owner vault `trusty/<owner>`. No table. `op` says "isn't a vault" both for a missing 1Password vault and for one this identity cannot see, so O is unknown (`?`, row 6): 1Password is `failed(no_vault)`, the Keychain is `skipped`, nothing is written. The write path (2.1-2.7) never reads in bulk, backfills, deletes, or creates/renames/deletes a vault; one key per call. Vault organization is the separate slice in 2.9.
 
 ### 2.3 Managed update: read, decide, re-check, write
 Let N = requested value, K = Keychain prior, O = 1Password prior, `abs` = absent, `?` = unknown (read failed, locked, timeout). Both priors are read into `SecretValue` (zeroized, never formatted) BEFORE any write: K via `SecretBackend::get` (`keychain.rs:340`), O via `lookup` then `op read` (`onepassword/mod.rs:173,271`; one lookup per call).
