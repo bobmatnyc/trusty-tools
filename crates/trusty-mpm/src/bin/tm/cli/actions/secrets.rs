@@ -67,7 +67,7 @@ impl fmt::Debug for ArgText {
     }
 }
 
-// #14103: Architect ruling 2026-12-23; asserted by `set_exit_precedence_is_4_5_3_6`.
+// #14103: asserted by `set_exit_precedence_is_4_5_3_6`.
 /// The exit statuses of `set`, shown under its `--help`.
 const SET_EXIT_HELP: &str = "Exit status:
   0  every store confirmed (saved, updated, exists_same); also a single-store set

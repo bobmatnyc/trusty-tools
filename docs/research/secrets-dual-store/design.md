@@ -1,7 +1,7 @@
 # Secrets dual store: Keychain + 1Password on one write
 
 Status: Proposal — awaits owner ratification (design-first rule #14047)
-Request: owner, 03:20:27Z via Architect (ar-Tjr@1220): save passwords in 1Password as well as the Apple Keychain; synchronize vault organization.
+Request (#14103): save passwords in 1Password as well as the Apple Keychain; synchronize vault organization.
 Revision 5 (Architect 04:22Z: stop on any conflict; no implicit repair; Dvb managed update; B2 field-preserving edit; vault organization restored as its own slice, Architect 04:21Z). Scope of this phase: design only. No code, no live Keychain or `op` call.
 
 ## 1. Current state (all paths under `crates/trusty-secrets/`)

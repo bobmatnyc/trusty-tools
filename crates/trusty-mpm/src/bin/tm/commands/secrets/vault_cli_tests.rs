@@ -317,7 +317,7 @@ async fn set_stopped_prints_stopped_not_stored_exit_6() {
     );
 }
 
-/// Why: Architect ruling 2026-12-23 (a) — the codes and their precedence
+/// Why: #14103 — bridge scripts branch on the codes and their precedence
 /// 4, 5, 3, 6, asserted on the rule and on `set --help`.
 /// Test: itself.
 #[test]

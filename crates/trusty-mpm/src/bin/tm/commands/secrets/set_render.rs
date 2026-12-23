@@ -56,7 +56,7 @@ fn confirmed(row: &BackendResult) -> bool {
 
 /// The exit status of `response`.
 ///
-/// What: precedence 4, 5, 3, 6 (Architect ruling 2026-12-23):
+/// What: precedence 4, 5, 3, 6 (#14103):
 /// `reconciliation_needed` is 4; a `failed` row is 5; a `conflict` row is
 /// 3; `outcome: stopped` is 6. Otherwise a row that did not confirm is 5,
 /// and everything else, a single-store set included, is 0.

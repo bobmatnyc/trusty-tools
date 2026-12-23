@@ -2,7 +2,7 @@
 //!
 //! Why: a mirrored `set` and `vault-apply` can end in more ways than "ok"
 //! or "error", and a caller must tell them apart without parsing text.
-//! Architect ruling 2026-12-23 fixes the values and their precedence.
+//! The values and their precedence are a fixed contract (#14103).
 //! What: the codes, [`VerbExit`] (an error that carries one), and
 //! [`code_of`], the one mapping from a verb's result to a process status.
 //! Test: `set_exit_precedence_is_4_5_3_6`,
