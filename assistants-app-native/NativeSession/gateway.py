@@ -33,20 +33,39 @@ OWNER_TOKEN_HEADER = "X-TA-Owner-Token"
 def owner_token(path):
     """The owner token in ``path``, or None (#13070).
 
-    The file must be a regular file with no group or other permission bit and
-    hold 32 to 4096 visible ASCII bytes after trailing whitespace: the same
-    rules trusty-console applies. The value is never logged.
+    Why: a symlink or another user's file must not stand in for the owner's
+    token, and a stat-then-open pair lets the file change between the check
+    and the read (#14092).
+    What: opens ``path`` once with ``O_NOFOLLOW`` and ``O_NONBLOCK``, then
+    checks the open descriptor with ``fstat``: a regular file owned by
+    ``os.geteuid()`` with no group or other permission bit, holding 32 to 4096
+    visible ASCII bytes after trailing whitespace (trusty-console's rules).
+    Any refusal or ``OSError`` is None, so the request is forwarded with no
+    owner header. No fallback source; the value is never logged.
+    Test: ``test_gateway.SessionRequests.test_refused_owner_token_file_forwards_without_header``.
     """
     if path is None:
         return None
+    # #14092: one O_NOFOLLOW open, then fstat on that descriptor (no TOCTOU, no symlink).
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
     try:
-        st = os.stat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077:
-            return None
-        with open(path, "rb") as f:
-            raw = f.read(4097)
+        fd = os.open(path, flags)
     except OSError:
         return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077 or st.st_uid != os.geteuid():
+            return None
+        raw = b""
+        while len(raw) <= 4096:
+            chunk = os.read(fd, 4097 - len(raw))
+            if not chunk:
+                break
+            raw += chunk
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
     token = raw.rstrip(b" \t\r\n\f\v")
     if len(raw) > 4096 or len(token) < 32 or not all(33 <= b <= 126 for b in token):
         return None
