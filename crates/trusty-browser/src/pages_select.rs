@@ -3,9 +3,10 @@
 //! Why: the lease is what lets a session act on a tab, so whatever the last
 //! holder left there must be gone before it is granted.
 //! What: [`select`] claims the tab (one controller per tab, `TabClaimed`
-//! otherwise), resets the last holder's emulation (#11371), and then
-//! probes the tab.
-//! Test: `page_ops_replay_byte_identically` in `tests/parity_pages.rs`.
+//! otherwise), resets the last holder's emulation (#11371), clears another
+//! session's request headers (#14102), and then probes the tab.
+//! Test: `page_ops_replay_byte_identically` in `tests/parity_pages.rs`;
+//! `tests/parity_pages/headers_takeover.rs`.
 
 use std::sync::Arc;
 
@@ -24,9 +25,12 @@ use crate::refusal::Refusal;
 /// tab another session holds answers `TabClaimed` with its holder and expiry;
 /// a new lease is taken before the `page_tab` probe and dropped if the probe
 /// fails; an existing one keeps its token. A tab whose emulation reset failed
-/// answers `EmulationResetPending` before any probe (#11371).
+/// answers `EmulationResetPending` before any probe (#11371). Headers another
+/// session set there are cleared before the probe, or the lease is refused (#14102).
 /// Test: `page_ops_replay_byte_identically` (`b-select-claimed`, `b-select-repeat`,
-/// `select-malformed-probe`), `select_refuses_a_tab_whose_emulation_reset_failed`.
+/// `select-malformed-probe`), `select_refuses_a_tab_whose_emulation_reset_failed`,
+/// `a_tab_taken_after_a_release_loses_the_headers_first`,
+/// `a_takeover_holds_its_tab_while_the_clear_runs`.
 pub(crate) async fn select(
     core: &Arc<Core>,
     session: &Session,
@@ -51,7 +55,10 @@ pub(crate) async fn select(
             Some(c) => (c.token.clone(), false),
             None => {
                 let token = token_urlsafe(&*core.entropy, 24);
-                let claim = claim_for(session, &peer.generation, tab, token.clone(), now);
+                let mut claim = claim_for(session, &peer.generation, tab, token.clone(), now);
+                // #14102: in use until the probe's `send` ends, so the lease cannot
+                // expire, and the tab change hands, while a reset or clear is awaited.
+                claim.busy = true;
                 inner.claims.push(claim);
                 (token, true)
             }
@@ -67,6 +74,12 @@ pub(crate) async fn select(
             .with("tab", tab)
             .with("retryable", Json::Bool(true))
             .into());
+    }
+    // #14102: another session's headers go before this one acts on the tab.
+    let taken = crate::headers_op::take_over(core, session, &peer.generation, tab).await;
+    if let Err(uncleared) = taken {
+        core.lock().drop_claim(&token);
+        return Err(uncleared.into());
     }
     let key = Some((peer.generation.clone(), tab));
     let args = vec![("tab", Json::Int(tab))];

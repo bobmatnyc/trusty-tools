@@ -8,8 +8,10 @@
 //! grants. [`ActiveHeaders::run`] resolves every value, records the set, and
 //! only then sends one command to the extension. A set that did not provably
 //! apply, or whose owner ended, is marked ending; [`ActiveHeaders::settle`]
-//! clears it. The record lives in memory only. Refusals carry fixed tokens:
-//! no input, no value and no worker text.
+//! clears it. When another session takes the tab, `headers_takeover.rs` clears
+//! the set first and tells the session that made it. The record lives in
+//! memory only. Refusals carry fixed tokens: no input, no value and no worker
+//! text.
 //!
 //! Commands to the extension, op [`OP`]: `{tab, origin, headers:[{name,
 //! value}]}` replaces the tab's whole set; `{tab, origin:null, headers:[]}`
@@ -61,6 +63,10 @@ use crate::headers_grant::{Resolve, Token, VaultFault, reference};
 use crate::pages_netcap_masks::CaptureMasks;
 use crate::pyjson::Json;
 use crate::refusal::{PAGE_ERRORS, Refusal, UNFINISHED};
+
+// #14102: the change of a tab's session, split off for the line cap.
+#[path = "headers_takeover.rs"]
+mod takeover;
 
 /// The op name, on `agent.sock`, to the worker, and as the MCP tool.
 pub(crate) const OP: &str = "page_headers";
@@ -399,10 +405,15 @@ pub(crate) struct Command {
 
 /// The worker connections, as this module uses them; the tests fake it.
 pub(crate) trait Worker {
-    /// Do the owner's grant, session and worker connection all still stand?
+    /// Do the owner's grant, session, worker connection and lease all still stand?
     ///
     /// `GrantEnded` ends the agent's session, so it means only that the grant
-    /// or the session is gone; a lost connection alone is `BrowserDisconnected`.
+    /// or the session is gone; a lost connection alone is `BrowserDisconnected`,
+    /// and a lease this session no longer has on the tab is `StaleLease`.
+    ///
+    /// Takeover order: a session claims the tab first, then calls
+    /// [`ActiveHeaders::take_over`]; a set is recorded first, then calls this.
+    /// So either this refuses the set, or the takeover finds it.
     ///
     /// Teardown order: this must be an error first; then, under the same
     /// broker lock, comes [`ActiveHeaders::end_session`],
@@ -431,6 +442,7 @@ enum Stage {
 struct Entry {
     id: u64,
     owner: Owner,
+    origin: Origin,
     headers: Vec<Header>,
     stage: Stage,
 }
@@ -441,13 +453,16 @@ struct State {
     entries: Vec<Entry>,
     /// Running captures; each keeps every name and value it was told of.
     captures: Vec<Weak<CaptureMasks>>,
+    /// Sets another session's takeover cleared, until their session is told.
+    cleared: Vec<takeover::Cleared>,
 }
 
 /// The headers in force, in memory only, so a broker restart leaves none.
 ///
 /// Why: the values must stay known for masking until the worker has confirmed
 /// that they are gone. What: an entry has no lease, so a lease release or
-/// expiry cannot end it. [`Self::end_session`], [`Self::end_grant`] and
+/// expiry cannot end it; [`Self::take_over`] does, for another session.
+/// [`Self::end_session`], [`Self::end_grant`] and
 /// [`Self::end_tab`] mark entries for [`Self::settle`]; [`Self::tab_closed`]
 /// and [`Self::worker_gone`] drop them, because nobody is left to clear: the
 /// extension removes its rules itself, a stopped one at its next start (see
@@ -531,7 +546,7 @@ impl ActiveHeaders {
     }
 
     /// Record a set, and tell the running captures, before it is sent.
-    fn begin(&self, owner: &Owner, headers: Vec<Header>) -> u64 {
+    fn begin(&self, owner: &Owner, origin: Origin, headers: Vec<Header>) -> u64 {
         let mut state = self.state();
         for capture in state.captures.iter().filter_map(Weak::upgrade) {
             for header in &headers {
@@ -543,6 +558,7 @@ impl ActiveHeaders {
         state.entries.push(Entry {
             id,
             owner: owner.clone(),
+            origin,
             headers,
             stage: Stage::Sending,
         });
@@ -586,6 +602,7 @@ impl ActiveHeaders {
     /// Call it after [`Worker::live`] became an error for the session.
     /// Test: `headers_end_with_their_session_or_grant`.
     pub(crate) fn end_session(&self, session: u64) -> bool {
+        self.state().cleared.retain(|c| c.session != session);
         self.end(|o| o.session == session)
     }
 
@@ -604,16 +621,6 @@ impl ActiveHeaders {
     /// Test: `a_tab_reported_gone_clears_its_headers` in `tests/parity_pages.rs`.
     pub(crate) fn end_tab(&self, generation: &str, tab: i64) -> bool {
         self.end(|o| o.generation == generation && o.tab == tab)
-    }
-
-    /// The tab holds no rule: a clear was confirmed, or the tab is gone.
-    ///
-    /// Test: `a_closed_tab_or_lost_worker_drops_its_headers`.
-    fn tab_closed(&self, generation: &str, tab: i64) {
-        let mut state = self.state();
-        state
-            .entries
-            .retain(|e| !(e.owner.generation == generation && e.owner.tab == tab));
     }
 
     /// The worker's connection ended, so no clear can be sent.
@@ -654,6 +661,8 @@ impl ActiveHeaders {
             Plan::Set { origin, headers } => (origin, headers),
             Plan::Clear => {
                 let _gate = self.gate.lock().await;
+                // The tab may be another session's by now, and so its headers.
+                worker.live(owner)?;
                 self.end(|o| same_tab(o, owner));
                 self.send_clear(owner, worker).await?;
                 return Ok(done(owner, Json::Null, Vec::new()));
@@ -675,7 +684,7 @@ impl ActiveHeaders {
         let reply = done(owner, Json::from(origin.as_str()), names);
         // #14102: recorded before the owner check and the send, so an owner that
         // ends at any later point, or a lost reply, still finds the entry.
-        let id = self.begin(owner, headers);
+        let id = self.begin(owner, origin, headers);
         if let Err(gone) = worker.live(owner) {
             self.state().entries.retain(|e| e.id != id);
             return Err(gone);

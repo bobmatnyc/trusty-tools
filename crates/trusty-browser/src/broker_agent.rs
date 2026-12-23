@@ -113,6 +113,8 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                 // A Python ValueError (a malformed worker origin) closes the session.
                 Err(Stop::Close) => break,
             };
+            // #14102: outside the journal and the audit, so a retry does not repeat it.
+            let response = core.headers.tell(session.id, response);
             if write_frame(&mut writer, &response).await.is_err() {
                 break;
             }

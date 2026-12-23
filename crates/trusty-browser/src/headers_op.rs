@@ -7,7 +7,8 @@
 //! `broker_agent::agent` (session), `Core::retire` (grant), `Core::forget`
 //! (connection) and [`tab_gone`] (tab): each removes its row first, marks the
 //! headers under the same `Core` lock, and then calls
-//! [`Core::settle_headers`]. A lease that is released or expires ends nothing.
+//! [`Core::settle_headers`]. A lease that is released or expires ends nothing;
+//! [`take_over`] clears the headers when another session takes the tab.
 //! Test: `headers_op_tests.rs`; `tests/parity_pages/headers.rs`.
 
 use std::sync::Arc;
@@ -20,6 +21,9 @@ use crate::pages::Stop;
 use crate::pages_ops::{Leased, Ran, Session, renew};
 use crate::pyjson::Json;
 use crate::refusal::{Refusal, with_reload_next};
+
+/// The `reason` of a takeover refused because the clear was not confirmed.
+const UNCLEARED: &str = "other_session_headers_not_cleared";
 
 /// The broker's worker connections, as `headers.rs` uses them.
 pub(crate) struct Workers(pub(crate) Arc<Core>);
@@ -37,6 +41,10 @@ impl Worker for Workers {
         let mut peers = inner.peers.iter();
         if !peers.any(|p| p.generation == owner.generation) {
             return Err(Refusal::new("BrowserDisconnected"));
+        }
+        let mut claims = inner.claims.iter().filter(|c| c.tab == owner.tab);
+        if !claims.any(|c| c.generation == owner.generation && c.owner_session == owner.session) {
+            return Err(Refusal::new("StaleLease"));
         }
         Ok(())
     }
@@ -126,6 +134,33 @@ pub(crate) async fn run(
             Err(with_reload_next(headers::OP, exc).into())
         }
     }
+}
+
+/// Clear another session's headers on `tab` before `session` acts there.
+///
+/// Why: every path that gives a session an existing tab calls this once its
+/// claim stands: `pages_select::select`, `pages_orphans::close` and
+/// `close_tab`. What: `HeadersFailed` with a fixed reason when the clear was
+/// not confirmed; the connection is dropped then, which ends every lease on it
+/// and makes the extension remove its rules, so a retry can succeed.
+/// Test: `a_takeover_whose_clear_is_not_confirmed_is_refused`,
+/// `an_opener_clears_another_sessions_headers_before_it_closes_the_tab`,
+/// `close_orphans_clears_another_sessions_headers_first` in `tests/parity_pages.rs`.
+pub(crate) async fn take_over(
+    core: &Arc<Core>,
+    session: &Session,
+    generation: &str,
+    tab: i64,
+) -> Result<(), Refusal> {
+    let workers = Workers(Arc::clone(core));
+    let headers = &core.headers;
+    let taken = headers.take_over(generation, tab, session.id, &workers);
+    taken.await.map_err(|_| {
+        Refusal::new("HeadersFailed")
+            .with("tab", tab)
+            .with("reason", UNCLEARED)
+            .with("retryable", true)
+    })
 }
 
 /// Another op's refusal `exc` on `tab`: when the tab is gone, so are its headers.
