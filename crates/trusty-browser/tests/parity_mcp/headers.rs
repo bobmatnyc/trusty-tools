@@ -195,6 +195,7 @@ fn page_headers_help_and_schema_match_the_tool() {
     let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
     for says in [
         "``secret://KEY``",
+        "refused reference keeps the older set in force, while a refusal from the browser",
         "before page_navigate, and before page_capture_network",
         "shared workers and WebSocket connections",
         "other ports and subdomains",
