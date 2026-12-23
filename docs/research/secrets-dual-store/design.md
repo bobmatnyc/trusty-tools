@@ -26,7 +26,7 @@ Both stores are addressed by `(VaultName, SecretKey)`: 1Password vault `trusty/<
 
 ### 2.3 Managed update: read, decide, re-check, write
 Let N = requested value, K = Keychain prior, O = 1Password prior, `abs` = absent, `?` = unknown (read failed, locked, timeout). Both priors are read into `SecretValue` (zeroized, never formatted) BEFORE any write: K via `SecretBackend::get` (`keychain.rs:340`), O via `lookup` then `op read` (`onepassword/mod.rs:173,271`; one lookup per call).
-Rule: an existing value changes only when BOTH old copies match each other, on every attempt including a retry. A missing copy is created only when the existing copy already equals N. Anything else, and any `?`, writes nothing to either store.
+Rule: an existing value changes only when BOTH old copies match each other, on every attempt including a retry. An `op item list` that exits 0 with anything but a JSON array (blank output included) is a failed read, so O is `?`; only `[]` is an empty vault. A missing copy is created only when the existing copy already equals N. Anything else, and any `?`, writes nothing to either store.
 
 | # | K | O | Action | Keychain / 1Password result |
 |---|---|---|---|---|

@@ -49,9 +49,7 @@ pub(super) struct ListedVault {
 
 /// The rows of a listing whose title is exactly `key`.
 ///
-/// What: empty or whitespace output is an empty vault. Output that does not
-/// parse is `Err` with a fixed reason; the parser's message, which could
-/// quote the output, is dropped.
+/// What: as [`listing`], keeping the rows titled `key`.
 /// Test: `onepassword_set_creates_with_the_value_on_stdin_only`.
 pub(super) fn matching(stdout: &str, key: &SecretKey) -> Result<Vec<Listed>, &'static str> {
     Ok(listing(stdout)?
@@ -62,12 +60,15 @@ pub(super) fn matching(stdout: &str, key: &SecretKey) -> Result<Vec<Listed>, &'s
 
 /// Every row of an `op item list --format json` listing (#14103).
 ///
-/// What: as [`matching`], without the title filter.
-/// Test: `vault_preview_reports_each_status_and_reason`.
+/// Why: blank output with exit 0 says nothing about the vault; read as an
+/// empty one, `set` made a duplicate and the preview hid collisions.
+/// What: only a JSON array is a listing, and `[]` an empty vault. Anything
+/// else, blank output included, is `Err` with a fixed reason; the parser's
+/// message, which could quote the output, is dropped.
+/// Test: `onepassword_blank_or_malformed_item_list_is_an_error_never_empty`,
+/// `vault_preview_of_a_blank_or_malformed_item_list_is_unknown`.
 pub(super) fn listing(stdout: &str) -> Result<Vec<Listed>, &'static str> {
-    if stdout.trim().is_empty() {
-        return Ok(Vec::new());
-    }
+    // #14103: blank output is not "no items"; it fails the parse.
     serde_json::from_str(stdout).map_err(|_| "the CLI's item list did not parse")
 }
 

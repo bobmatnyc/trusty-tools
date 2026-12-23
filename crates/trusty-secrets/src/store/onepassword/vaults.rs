@@ -101,6 +101,10 @@ impl OnePasswordBackend {
     }
 
     /// `op item list --vault <id> --format json`: titles and categories.
+    ///
+    /// What: output that is not a JSON array is `Err`, so the row is
+    /// `unknown` (#14103).
+    /// Test: `vault_preview_of_a_blank_or_malformed_item_list_is_unknown`.
     fn vault_items(&self, vault_id: &str) -> Result<Vec<Listed>, SecretsError> {
         let id = item::checked_id(vault_id).map_err(|reason| self.vault_failed(reason))?;
         let run = self

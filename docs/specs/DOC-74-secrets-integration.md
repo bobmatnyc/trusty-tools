@@ -503,8 +503,8 @@ commands must never call the equivalent for a value-carrying argument).
 - *Lookup.* Every operation first runs `op item list --vault <vault>`. `op`
   answers "isn't a vault" both for a vault the account lacks and for one the
   current identity cannot see, so that answer never proves a key absent.
-- *Missing vault.* For `get` it is a miss (`Ok(None)`); for `set` it is an
-  error naming the vault. For `delete` it is `vault_not_visible` (-32080),
+- *Missing vault.* For `get` and `set` it is an error naming the vault,
+  never a miss (#14103). For `delete` it is `vault_not_visible` (-32080),
   never a miss, so the delete sweep keeps the key's index row (#7524 P2-M3,
   Architect Decision B). A missing item in a listed vault stays a miss for
   every operation.
