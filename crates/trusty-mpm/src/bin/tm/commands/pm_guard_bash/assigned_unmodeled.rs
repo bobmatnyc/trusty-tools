@@ -87,11 +87,16 @@ fn bare(word: &str) -> &str {
 }
 
 impl Unmodeled {
-    /// Read one line's `words`.
-    pub(super) fn note(&mut self, words: &[String]) {
+    /// Read one line's `words`; `marks` is each word with its quoted
+    /// characters read as `\u{1}` ([`line_marks`]), when the line lexes.
+    pub(super) fn note(&mut self, words: &[String], marks: Option<&[String]>) {
         for (at, raw) in words.iter().enumerate() {
             let word = bare(raw);
             let rest = &words[at + 1..];
+            // #13972 fix round 2: a word whose every `;&|)` is quoted (`"(A3d)."`)
+            // is one word to the shell, so its tail is no command.
+            let op = |w: &str| w.contains([';', '&', '|', ')']);
+            let own = !op(raw) || marks.and_then(|m| m.get(at)).is_none_or(|m| op(m));
             // #13887: a function body runs once per call, with no `do`.
             if raw.contains("()")
                 || (raw == "(" && rest.first().is_some_and(|w| w.starts_with(')')))
@@ -104,11 +109,13 @@ impl Unmodeled {
             if sources_a_file(words, at) {
                 self.sourced = true;
                 // #13972: its operand, which `unseen_dir.rs` may read.
-                self.sources.push(rest.first().cloned().unwrap_or_default());
+                if own {
+                    self.sources.push(rest.first().cloned().unwrap_or_default());
+                }
             }
             // #13972: AC6 counts an `eval` as unseen code.
-            self.eval |= runs_in_command_position(words, at, &["eval"]);
-            let handler = runs_in_command_position(words, at, &["trap", "alias"]);
+            self.eval |= own && runs_in_command_position(words, at, &["eval"]);
+            let handler = own && runs_in_command_position(words, at, &["trap", "alias"]);
             match word {
                 "cd" | "pushd" | "popd" => self.dir_changed = true,
                 // #13941: a handler runs before each command or at each signal.
@@ -167,7 +174,7 @@ impl Unmodeled {
             in_loop: true,
             ..Self::default()
         };
-        inner.note(&words);
+        inner.note(&words, line_marks(body, &words).as_deref());
         for word in &words {
             let Some((left, _)) = bare(word).split_once('=') else {
                 continue;
@@ -475,7 +482,15 @@ fn runs_in_command_position(words: &[String], at: usize, names: &[&str]) -> bool
         || previous.is_none_or(|before| boundary(before) || prefix(before))
 }
 
+/// #13972 fix round 2: `words` (the [`super::line_words`] of `line`) with
+/// each quoted character read as `\u{1}`, or `None` when `line` does not lex
+/// to the same words both ways.
+pub(super) fn line_marks(line: &str, words: &[String]) -> Option<Vec<String>> {
+    let (lexed, marks) = unseen::words_and_marks(line)?;
+    (lexed == words).then_some(marks)
+}
+
 // #13972: whether unseen code may move where a relative write lands.
 #[path = "unseen_dir.rs"]
 mod unseen;
-pub(crate) use unseen::{source_clears, unseen_mark, unseen_writes};
+pub(crate) use unseen::{names_read_past, source_clears, unseen_mark, unseen_writes};

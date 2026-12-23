@@ -266,7 +266,7 @@ fn segments_past_escapes(command: &str) -> Vec<&str> {
 /// `a_heredoc_beside_an_anchor_write_is_still_denied_12419`,
 /// `write_targets_read_past_a_quoted_heredoc_body_12419`,
 /// `an_unquoted_heredoc_body_with_an_apostrophe_is_allowed_13057`.
-fn blank_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) -> Cow<'a, str> {
+pub(super) fn blank_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) -> Cow<'a, str> {
     let data = heredocs.data();
     let ops = (heredocs.bodies().len() > data.len()).then(|| heredoc_operators(command));
     let misread = |body: &&DataBody| {

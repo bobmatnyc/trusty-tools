@@ -424,7 +424,10 @@ fn a_redirect_after_a_relative_source_is_refused_13972() {
 /// AC1: a DEBUG trap runs its `cd` before the `tee`.
 #[test]
 fn tee_after_a_trap_cd_is_refused_13972() {
-    assert!(refused_13972(&fixture(), "trap 'cd @A' DEBUG; tee config.toml"));
+    assert!(refused_13972(
+        &fixture(),
+        "trap 'cd @A' DEBUG; tee config.toml"
+    ));
 }
 
 /// AC1: a DEBUG trap runs its `cd` before the redirect opens.
@@ -470,7 +473,10 @@ fn a_source_after_a_run_script_refuses_a_relative_write_13972() {
 /// AC1: a DEBUG trap sources the file before the `tee`.
 #[test]
 fn a_source_in_a_trap_body_refuses_a_relative_write_13972() {
-    assert!(refused_13972(&with_f3(), "trap '. ~/f3' DEBUG; tee zzz.txt"));
+    assert!(refused_13972(
+        &with_f3(),
+        "trap '. ~/f3' DEBUG; tee zzz.txt"
+    ));
 }
 
 /// AC6: a sourced file the guard cannot read counts as a directory change.
@@ -530,7 +536,10 @@ fn a_clear_sourced_file_keeps_a_relative_write_allowed_13972() {
     write_home(&fx, "clear.env", b"export A=1\n");
     all_allowed(
         &fx,
-        &[". ~/clear.env; tee zzz.txt", ". ~/clear.env; echo hi > zzz.txt"],
+        &[
+            ". ~/clear.env; tee zzz.txt",
+            ". ~/clear.env; echo hi > zzz.txt",
+        ],
     );
 }
 
@@ -605,4 +614,43 @@ fn an_echo_or_colon_handler_keeps_a_relative_write_allowed_13972() {
 fn a_cd_after_an_echo_in_a_handler_refuses_a_relative_write_13972() {
     let command = "trap 'echo hi; cd @A' DEBUG; tee zzz.txt";
     assert!(refused_13972(&fixture(), command));
+}
+
+/// #13972 fix round 2: after an `eval` of one single-quoted string, a
+/// variable the guard reads in full is judged by its values, and a relative
+/// value is still refused; an `eval` whose text the guard does not read, and
+/// a trap body, keep every variable write refused.
+#[test]
+fn a_resolved_variable_after_a_read_eval_is_judged_by_its_values_13972() {
+    let fx = fixture();
+    all_allowed(&fx, &["eval 'F=$(mktemp); echo x > \"$F\"'"]);
+    all_refused(
+        &fx,
+        &[
+            "eval 'cd /'; F=zzz.txt; tee \"$F\"",
+            "F=zzz.txt; eval 'cd /'; tee \"$F\"",
+            "F=@P/x.txt; eval \"$X\"; tee \"$F\"",
+            "F=@P/x.txt; eval 'cd /'\"$X\"; tee \"$F\"",
+            "F=@P/x.txt; eval 'cd /' $X; tee \"$F\"",
+            "F=@P/x.txt; trap 'cd /' DEBUG; tee \"$F\"",
+        ],
+    );
+}
+
+/// #13972 fix round 2: a `)` inside quotes glues nothing, so `"(b)."` runs
+/// no `.`; an unquoted case-arm `x).` still does, and a source in a lifted
+/// here-document substitution still marks the write after it.
+#[test]
+fn only_an_unquoted_glued_dot_sources_a_file_13972() {
+    let fx = fixture();
+    all_allowed(&fx, &["echo \"a (b).\" 2>&1; tee zzz.txt"]);
+    for command in [
+        "case x in x). ./x.sh;; esac; tee zzz.txt",
+        "cat <<EOF\n$(. ./x.sh; tee config.toml)\nEOF",
+    ] {
+        assert!(
+            bash(&fx, &spell(&fx, command)).is_some(),
+            "allowed: {command}"
+        );
+    }
 }

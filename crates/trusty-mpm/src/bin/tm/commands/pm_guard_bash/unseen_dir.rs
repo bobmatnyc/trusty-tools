@@ -24,7 +24,9 @@
 use std::path::{Component, Path};
 
 use super::super::{Assigned, is_shell_name, qualifier};
+use crate::commands::pm_guard_bash::heredoc::HeredocBodies;
 use crate::commands::pm_guard_bash::shell_lex::QuoteScan;
+use crate::commands::pm_guard_bash::write_targets::blank_data_bodies;
 use crate::commands::pm_guard_bash::{AnchorWrite, split_heredoc_bodies, tokenize};
 use crate::commands::pm_guard_secret_script_read::{Body, read_script};
 use crate::commands::pm_guard_trust_anchor_paths::{Placed, dequote, has_shell_pattern, place};
@@ -56,11 +58,14 @@ pub(crate) fn unseen_writes(command: &str) -> Option<AnchorWrite> {
 /// `a_write_before_unseen_code_in_a_loop_is_refused_13972`.
 pub(crate) fn unseen_mark(command: &str) -> Option<(AnchorWrite, bool)> {
     let qualifier = qualifier::runs_qualifier_code(command);
-    if !qualifier && !may_hold_unseen(command) {
+    // #13972 fix round 2: the body framing the write readers use, so a
+    // `cat` body after `$D …` on its operator line is data here too.
+    let text = blank_data_bodies(command, &HeredocBodies::scan(command));
+    if !qualifier && !may_hold_unseen(&text) {
         return None;
     }
     let mut assigned = Assigned::default();
-    assigned.scan(command, 0);
+    assigned.scan(&text, 0);
     let notes = &assigned.unmodeled;
     // #13972: AC6 counts an `eval` as unseen code.
     let handled = notes.handler_unseen || notes.eval;
@@ -78,6 +83,48 @@ pub(crate) fn unseen_mark(command: &str) -> Option<(AnchorWrite, bool)> {
     };
     let ordered = !qualifier && !notes.in_loop;
     Some((AnchorWrite::Unseen(file), ordered))
+}
+
+/// Whether every name `command` assigns keeps the values the guard reads past
+/// its unseen code (#13972 fix round 2).
+///
+/// Why: `eval 'F=$(mktemp); echo x > "$F"'` was refused as a write that
+/// starts in the working directory, though `$F` is a temp path the guard
+/// reads (#12322).
+/// What: `true` only when the unseen code is `eval`s alone, each of one
+/// single-quoted string ([`single_quoted_evals`]), which the assignment
+/// reader reads in full. A sourced file, a trap or alias body the guard does
+/// not clear, and glob-qualifier code each give `false`.
+/// Test: `a_resolved_variable_after_a_read_eval_is_judged_by_its_values_13972`.
+pub(crate) fn names_read_past(command: &str) -> bool {
+    if qualifier::runs_qualifier_code(command) || !single_quoted_evals(command) {
+        return false;
+    }
+    let mut assigned = Assigned::default();
+    assigned.scan(
+        &blank_data_bodies(command, &HeredocBodies::scan(command)),
+        0,
+    );
+    let notes = &assigned.unmodeled;
+    !notes.handler_unseen && !notes.sourced && notes.sources.is_empty()
+}
+
+/// Whether each `eval` in `command`'s raw text takes one single-quoted
+/// string and nothing more: `eval '…'` then a blank, `;`, `&`, `|`, `)` or
+/// the end. Any other spelling (`eval "$X"`, `eval 'a'"$b"`, `eval 'a' b`)
+/// gives `false`, as does any word that only contains `eval`.
+fn single_quoted_evals(command: &str) -> bool {
+    command.match_indices("eval").all(|(at, _)| {
+        let rest = command[at + 4..].trim_start_matches([' ', '\t']);
+        let Some(body) = rest.strip_prefix('\'') else {
+            return false;
+        };
+        let Some(close) = body.find('\'') else {
+            return false;
+        };
+        let after = body[close + 1..].trim_start_matches([' ', '\t']);
+        after.chars().next().is_none_or(|c| ";&|)\n".contains(c))
+    })
 }
 
 /// Whether `command`'s text, quotes and backslashes dropped, could hold a
@@ -423,7 +470,7 @@ fn plain_text(text: &str) -> bool {
 /// quoted character read as `\u{1}`: a word is the same in both when no part
 /// of it is quoted. `None` when the quotes do not close, the lexer refuses
 /// either, or the two cut `line` differently.
-fn words_and_marks(line: &str) -> Option<(Vec<String>, Vec<String>)> {
+pub(super) fn words_and_marks(line: &str) -> Option<(Vec<String>, Vec<String>)> {
     let quotes = QuoteScan::new(line);
     if !quotes.balanced {
         return None;

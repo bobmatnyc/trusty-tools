@@ -215,7 +215,8 @@ impl Assigned {
             // #12322: `read`, `for` and the other assigning builtins.
             self.add_line_sources(&words);
             // #13887: `unset`, `local`, arrays, loops and the like.
-            self.unmodeled.note(&words);
+            let marks = unmodeled::line_marks(line, &words);
+            self.unmodeled.note(&words, marks.as_deref());
         }
         // #13020: the command-position reading takes its sources from the
         // lexed assignments; the base reading takes every `NAME=$(…)`.
@@ -701,7 +702,7 @@ fn is_shell_name(s: &str) -> bool {
 // #13887: shell forms that change a value the readers do not follow.
 #[path = "assigned_unmodeled.rs"]
 mod unmodeled;
-pub(crate) use unmodeled::{source_clears, unseen_mark, unseen_writes};
+pub(crate) use unmodeled::{names_read_past, source_clears, unseen_mark, unseen_writes};
 
 // #13941: zsh glob-qualifier code in the raw command text.
 #[path = "assigned_qualifier.rs"]

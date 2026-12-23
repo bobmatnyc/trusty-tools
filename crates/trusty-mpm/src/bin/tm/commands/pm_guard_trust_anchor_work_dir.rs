@@ -38,7 +38,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::{AnchorWrite, Anchors, Placed, Resolved, dequote, has_shell_pattern, place, resolve};
-use crate::commands::pm_guard_bash::anchor_verbs::{Assigned, source_clears};
+use crate::commands::pm_guard_bash::anchor_verbs::{
+    Assigned, names_read_past, opaque_dest, source_clears,
+};
 use crate::commands::pm_guard_work_budget::{RESOLVE, spend};
 
 /// How a directory follows from the command.
@@ -319,34 +321,39 @@ pub(super) fn judge_writes(
     let programs = by_program(writes);
     let afters = after_unseen(writes);
     let marks = programs.into_iter().zip(afters);
-    writes.iter().zip(marks).find_map(|(write, (program, after))| {
-        // #13972 ruling 04:19Z: only a write after the unseen code.
-        let unseen = dirs.unseen && after;
-        // #13972: after unseen code, a write that starts in the working
-        // directory cannot be placed, unless a wrapper placed its program.
-        if unseen
-            && !(program && dirs.programs_placed)
-            && let Some(word) = starts_in_cwd(write)
-        {
-            return Some(unseen_cwd_reason(&word));
-        }
-        let literal = relative_literal(write);
-        let shown = dirs.shown && (program || !unseen);
-        let in_base = dirs
-            .bases()
-            .filter(|base| base.is_some() || !dirs.none_for_unseen || unseen)
-            .filter(|base| base.is_some() || literal.is_none() || !shown)
-            .find_map(|base| anchors.judge(write, base, home));
-        if in_base.is_some() || extra.is_empty() {
-            return in_base;
-        }
-        let word = literal?;
-        extra.iter().find_map(|spelled| {
-            spend(write_size(write) + path_work(Some(&spelled.dir)));
-            let (write, base) = spelled.place(write, &word);
-            anchors.judge(&write, Some(&base), home)
+    let assigned = OnceCell::new();
+    writes
+        .iter()
+        .zip(marks)
+        .find_map(|(write, (program, after))| {
+            // #13972 ruling 04:19Z: only a write after the unseen code.
+            let unseen = dirs.unseen && after;
+            // #13972: after unseen code, a write that starts in the working
+            // directory cannot be placed, unless a wrapper placed its program.
+            if unseen
+                && !(program && dirs.programs_placed)
+                && let Some(word) = starts_in_cwd(write)
+                && let Some(reason) = unseen_refusal(anchors, &word, &assigned)
+            {
+                return Some(reason);
+            }
+            let literal = relative_literal(write);
+            let shown = dirs.shown && (program || !unseen);
+            let in_base = dirs
+                .bases()
+                .filter(|base| base.is_some() || !dirs.none_for_unseen || unseen)
+                .filter(|base| base.is_some() || literal.is_none() || !shown)
+                .find_map(|base| anchors.judge(write, base, home));
+            if in_base.is_some() || extra.is_empty() {
+                return in_base;
+            }
+            let word = literal?;
+            extra.iter().find_map(|spelled| {
+                spend(write_size(write) + path_work(Some(&spelled.dir)));
+                let (write, base) = spelled.place(write, &word);
+                anchors.judge(&write, Some(&base), home)
+            })
         })
-    })
 }
 
 /// The word of `write` that starts in the shell's working directory, if any
@@ -391,6 +398,31 @@ fn word_in_cwd(word: &str) -> bool {
     }
     let first = word.split_once('/').map_or(word, |(first, _)| first);
     !matches!(first, "$HOME" | "${HOME}")
+}
+
+/// The refusal for `word`, which starts in the working directory after
+/// unseen code, or `None` when its values decide (#13972 fix round 2).
+///
+/// Why: `eval 'F=$(mktemp); echo x > "$F"'` is a temp-file write (#12322),
+/// and `eval 'mktemp() {…}'; F=$(mktemp); …` owes the #12322 reason.
+/// What: with unseen code that leaves every name as read
+/// ([`names_read_past`]), a variable whose every value the guard reads is
+/// judged by those values, each a write of its own that this rule judges
+/// again; one it cannot read gets the #12322 refusal. Any other word, or a
+/// call with no command text, gets [`unseen_cwd_reason`].
+/// Test: `a_resolved_variable_after_a_read_eval_is_judged_by_its_values_13972`.
+fn unseen_refusal(anchors: &Anchors, word: &str, assigned: &OnceCell<Assigned>) -> Option<String> {
+    let command = anchors.command.as_deref();
+    let Some(command) = command.filter(|c| word.starts_with('$') && names_read_past(c)) else {
+        return Some(unseen_cwd_reason(word));
+    };
+    if assigned
+        .get_or_init(|| Assigned::of(command))
+        .resolves(word)
+    {
+        return None;
+    }
+    Some(opaque_dest(command).unwrap_or_else(|| unseen_cwd_reason(word)))
 }
 
 /// The deny for a write that starts in a working directory unseen code may

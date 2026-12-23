@@ -160,9 +160,15 @@ fn with_unseen(command: &str, writes: Vec<AnchorWrite>) -> Vec<AnchorWrite> {
     if writes.iter().all(AnchorWrite::moves_only) {
         return writes;
     }
-    if let Some((mark, ordered)) = assigned::unseen_mark(command) {
-        let at = at.filter(|_| ordered).unwrap_or(0).min(writes.len());
-        writes.insert(at, mark);
+    match assigned::unseen_mark(command) {
+        Some((mark, ordered)) => {
+            let at = at.filter(|_| ordered).unwrap_or(0).min(writes.len());
+            writes.insert(at, mark);
+        }
+        // #13972 fix round 2: a segment ran unseen code the whole-command
+        // read missed (a lifted body's `$(. f; …)`); fail closed.
+        None if at.is_some() => writes.insert(0, AnchorWrite::Unseen(None)),
+        None => {}
     }
     writes
 }
@@ -686,5 +692,5 @@ pub(super) fn sed_edits(args: &[String]) -> Option<Vec<String>> {
 #[path = "assigned_dest.rs"]
 mod assigned;
 pub(crate) use assigned::{
-    Assigned, assigned_write_readings, mktemp_value, opaque_dest, source_clears,
+    Assigned, assigned_write_readings, mktemp_value, names_read_past, opaque_dest, source_clears,
 };
