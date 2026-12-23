@@ -2768,7 +2768,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   function start() {
     loadAssistants().then(() => {
       // A Telegram link can select an existing assistant and thread, never perform an action.
-      const target = /^#thread\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
+      // #14098: read through globalThis, so a page harness without `location` still loads.
+      const target = /^#thread\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})$/.exec(globalThis.location?.hash || "");
       if (target && views.has(target[1])) {
         openThread(target[1], target[2], false);
         return;
