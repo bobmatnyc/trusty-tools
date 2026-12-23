@@ -68,6 +68,7 @@ mod pages_netcap_redact;
 mod pages_netcap_scan;
 mod pages_ops;
 mod pages_orphans;
+mod pages_select;
 mod pages_shapes;
 // #13486: the rendering timing observer `page_timing`.
 mod pages_timing;
