@@ -117,8 +117,8 @@ describe('landing-page content', () => {
 		}
 	});
 
-	// Owner ruling 2026-12-23: six highlighted tools. trusty-analyze leaves the
-	// cards but keeps its /whats-new section.
+	// Six highlighted tools. trusty-analyze leaves the cards but keeps its
+	// /whats-new section.
 	it('cards exactly the six highlighted tools, and keeps trusty-analyze released', () => {
 		expect(FLAGSHIPS.map((f) => f.name)).toEqual([
 			'trusty-search',

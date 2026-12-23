@@ -673,8 +673,8 @@ describe('production build', () => {
 		}
 	});
 
-	// Owner ruling 2026-12-23: six cards, no UNIT numbering, and trusty-analyze
-	// off the cards while its own page stays.
+	// Six cards, no UNIT numbering, and trusty-analyze off the cards while its
+	// own page stays.
 	it('cards the six highlighted tools with no UNIT stamp', () => {
 		expect(FLAGSHIPS).toHaveLength(6);
 		expect(landingPage).not.toMatch(/UNIT \d/);
