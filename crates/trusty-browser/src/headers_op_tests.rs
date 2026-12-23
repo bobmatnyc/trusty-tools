@@ -81,7 +81,8 @@ fn grant() -> Grant {
 
 async fn read_json(s: &mut UnixStream) -> Json {
     let mut head = [0u8; 4];
-    s.read_exact(&mut head).await.expect("head");
+    let read = tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut head));
+    read.await.expect("a command within 5 s").expect("head");
     let mut body = vec![0u8; u32::from_ne_bytes(head) as usize];
     s.read_exact(&mut body).await.expect("body");
     Json::parse(&body).expect("json")
