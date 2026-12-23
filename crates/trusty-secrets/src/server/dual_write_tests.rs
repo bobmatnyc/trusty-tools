@@ -72,7 +72,8 @@ async fn server_mirrored_set_reports_both_stores_and_audits_the_codes() {
     let first = ok(first);
     assert_eq!(
         first["backends"],
-        json!([{"backend": "keychain", "outcome": "saved"},
+        // The fixture's Keychain is a `MemoryBackend`, whose id is `memory`.
+        json!([{"backend": "memory", "outcome": "saved"},
                {"backend": "onepassword", "outcome": "saved"}])
     );
     assert!(first.get("reconciliation_needed").is_none());
@@ -97,7 +98,7 @@ async fn server_mirrored_set_reports_both_stores_and_audits_the_codes() {
         .iter()
         .map(|b| b.backend.as_str())
         .collect();
-    assert_eq!(codes, ["keychain", "onepassword"]);
+    assert_eq!(codes, ["memory", "onepassword"]);
     let audit = std::fs::read_to_string(&fx.settings.audit_log).unwrap();
     for leak in [
         audit.as_str(),
