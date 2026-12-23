@@ -59,8 +59,11 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #14034: an idle capture skips filtered and over-cap requests, and a `worker_exception` names its class;
 /// #13420: the Architect panel shows a sent message's wait, scrolls to a new reply, keeps its selected thread
 /// and labels an unread one, which panel_link.js stores;
-/// #14053: pages_text.js holds page_replace_text, which pages.js wires in.
-const EMBEDDED_SIGNATURE: &str = "68b6420240c635dfac47896f4c53dbbc1a801540f3bcb5b8d3dc5dcad16ec45e";
+/// #14053: pages_text.js holds page_replace_text, which pages.js wires in;
+/// #14102: the manifest (0.2.4) adds declarativeNetRequestWithHostAccess; headers.js holds page_headers, which
+/// pages.js wires in and worker.js ends with the link and sweeps at each start; header_masks.js hides the
+/// active values in netcapture.js, and emulation.js shares its attachment with them.
+const EMBEDDED_SIGNATURE: &str = "a9c1c8047d03eb2b56edbfa119672015e4635d32732471b85c83394c6f7eaf15";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

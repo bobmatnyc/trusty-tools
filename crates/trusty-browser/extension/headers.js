@@ -1,0 +1,211 @@
+// Extra request headers for one tab and one exact origin, `page_headers` (#14102; contract: src/headers.rs).
+// Why: a preview site may accept a test identity only through a request header. Its value is a secret, so it must
+//   reach that origin only, and end with whatever set it.
+// What: {tab, origin, headers:[{name, value}]} replaces the tab's set by declarativeNetRequest session rules;
+//   {tab, origin:null, headers:[]} clears it, with or without a grant row. The answer is {active: count}. Rules
+//   act while this worker is stopped and survive its reload, so they are removed on a clear, a closed tab, a
+//   grant's end, a lost native port and a detached debugger, and `ready` removes leftovers before each worker
+//   connects. Sets, clears and those removals of one tab run through one queue and never overlap; a set whose
+//   port or grant ended is refused, or removed again. A debugger attachment held in emulation.js keeps the page's
+//   service worker from answering in place of the network. A failure is a fixed code only: never Chrome's text, a
+//   name or a value, and nothing is logged or stored.
+// Not covered: a shared worker's fetch, a WebSocket. `topDomains` and `initiatorDomains` match a host with its
+//   subdomains and every port, so a page there can make the target receive the headers.
+// Test: tests/js/headers.test.mjs; real Chromium: tests/extension/test_headers_live.py.
+globalThis.TrustyHeaders = (() => {
+  // The broker stops waiting after 8 s and then drops the whole connection, so an answer leaves before that.
+  const ANSWER_MS = 7000, RETRY_MS = 1000;
+  const TOP_DOMAINS_SINCE = 145;
+  const OTHER_TYPES = ["sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest", "ping",
+    "csp_report", "media", "websocket", "webtransport", "webbundle", "other"];
+  const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
+  // tab -> {grant} of the set in force; jobs: the sets under way; tails: each tab's queue.
+  const active = new Map(), jobs = new Set(), tails = new Map();
+  let nextRule = 1, swept = null;
+
+  function exact(origin) {
+    if (typeof origin !== "string") return false;
+    let url;
+    try { url = new URL(origin); } catch { return false; }
+    return url.origin === origin && (url.protocol === "https:" ||
+      (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)));
+  }
+  const header = h => h !== null && typeof h === "object" && Object.keys(h).length === 2 &&
+    typeof h.name === "string" && /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/.test(h.name) &&
+    typeof h.value === "string" && /^[\x20-\x7e]{1,8192}$/.test(h.value);
+  const spec = {origin:v => v === null || exact(v),
+    headers:v => Array.isArray(v) && v.length <= 4 && v.every(header)};
+
+  function supported() {
+    const version = Number(/Chrom(?:e|ium)\/(\d+)/.exec(globalThis.navigator?.userAgent ?? "")?.[1]);
+    return version >= TOP_DOMAINS_SINCE && typeof chrome.declarativeNetRequest?.updateSessionRules === "function";
+  }
+  function rulesFor(tab, origin, headers) {
+    const host = new URL(origin).hostname;
+    const action = {type:"modifyHeaders",
+      requestHeaders:headers.map(h => ({header:h.name, operation:"set", value:h.value}))};
+    const scope = {tabIds:[tab], regexFilter:"^" + origin.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&") + "\\/"};
+    return [
+      {id:nextRule++, action, condition:{...scope, resourceTypes:["main_frame"]}},
+      // Both filters: each keeps the header from a frame the other lets through.
+      {id:nextRule++, action, condition:{...scope, resourceTypes:OTHER_TYPES, topDomains:[host], initiatorDomains:[host]}},
+    ];
+  }
+  async function ruleIds(tab) {
+    const rules = await chrome.declarativeNetRequest.getSessionRules();
+    return rules.filter(r => r.condition?.tabIds?.includes(tab)).map(r => r.id);
+  }
+
+  // Runs `task` after everything queued for `tab` before it.
+  function queued(tab, task) {
+    const step = (tails.get(tab) ?? Promise.resolve()).then(task);
+    const tail = step.catch(() => {}).then(() => { if (tails.get(tab) === tail) tails.delete(tab); });
+    tails.set(tab, tail);
+    return step;
+  }
+  // `promise`, or the refusal `late()` names once `ms` have passed.
+  function bounded(promise, ms, late) {
+    let timer;
+    const bound = new Promise((_, reject) => { timer = setTimeout(() => reject(late()), ms); });
+    return Promise.race([promise, bound]).finally(() => clearTimeout(timer));
+  }
+  // Removes the tab's rules, then what stood for them. Call it only inside the tab's queue.
+  async function strip(tab) {
+    if (chrome.declarativeNetRequest) {
+      const removeRuleIds = await ruleIds(tab);
+      if (removeRuleIds.length > 0) await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds});
+    }
+    forget(tab);
+  }
+  function forget(tab) {
+    active.delete(tab);
+    TrustyHeaderMasks.remove(tab);
+    void TrustyEmulation.releaseHeaders(tab);
+  }
+  // Why: a removal of our own that fails must not leave the headers in force.
+  // What: strips the tab in its queue while its set still answers `due`, again after RETRY_MS on a failure.
+  function cleanup(tab, due = () => true) {
+    return queued(tab, async () => {
+      while (active.has(tab) && due(active.get(tab))) {
+        try { await strip(tab); } catch { await new Promise(done => setTimeout(done, RETRY_MS)); }
+      }
+    });
+  }
+  // One command under way. Ended once, by `code`: its `wait`s reject, so a step Chrome never answers frees the
+  //   queue for the removal behind it, and no install of it starts.
+  function newJob(req, late) {
+    const job = {tab:req.tab, grant:req.grant, dead:null, late};
+    const over = new Promise((_, reject) => {
+      job.end = code => { job.dead ??= code; reject(refuse(job.dead, {tab:req.tab})); };
+    });
+    over.catch(() => {});
+    job.wait = step => Promise.race([step, over]);
+    return job;
+  }
+  // Ends the sets under way that `which` picks.
+  function kill(which, code) {
+    for (const job of jobs) if (which(job)) job.end(code);
+  }
+
+  // Why: the port or the grant can end at any wait, and nobody would then remove the rules (#14102 F3, D1).
+  // What: one set, inside the tab's queue. Checks that it still stands as the last step before the install and
+  //   again after it; after an attempted install every failure removes all rules of the tab.
+  // Test: tests/js/headers.test.mjs `a set whose port or grant ended before the install adds nothing`,
+  //   `a port, grant or tab that ends during the install leaves no rule`, `a failed install leaves no rule`.
+  async function install(req, job, deps) {
+    const {tab, grant} = req;
+    const stands = async () => {
+      const row = await job.wait(deps.grant(grant));
+      if (job.dead || !deps.live()) throw refuse(job.dead ?? "HeadersFailed", {tab});
+      if (!row) throw refuse("UnknownGrant", {tab});
+      if (row.scope === "tab" && row.tab !== tab) throw refuse("OutOfScope", {tab});
+    };
+    await stands();
+    try { await job.wait(chrome.tabs.get(tab)); } catch { throw refuse(job.dead ?? "TabNotFound", {tab}); }
+    const url = new URL(req.origin);
+    if (await job.wait(chrome.permissions.contains({origins:[`${url.protocol}//${url.hostname}/*`]})) !== true) {
+      throw refuse("PermissionNeeded", {tab}); // Chrome would accept the rules and never apply them.
+    }
+    let tried = false;
+    try {
+      await TrustyEmulation.holdForHeaders(tab);
+      const change = {removeRuleIds:await job.wait(ruleIds(tab)), addRules:rulesFor(tab, req.origin, req.headers)};
+      TrustyHeaderMasks.add(tab, req.headers.map(h => h.value)); // Before any response can echo one.
+      await stands();
+      job.late = "HeadersFailed";
+      tried = true;
+      active.set(tab, {grant});
+      await chrome.declarativeNetRequest.updateSessionRules(change);
+      await stands();
+      return {active:req.headers.length};
+    } catch (error) {
+      if (tried) await strip(tab).catch(() => { void cleanup(tab); });
+      else if (!active.has(tab)) forget(tab);
+      throw error;
+    }
+  }
+  // Runs one checked command. `deps` is {identity, grant, live}; `live()` is false once the port it came on is gone.
+  async function command(req, deps) {
+    const {tab} = req, clear = req.origin === null;
+    const names = new Set(req.headers.map(h => h.name.toLowerCase()));
+    if (clear !== (req.headers.length === 0) || names.size !== req.headers.length) throw refuse("InvalidRequest");
+    if (!clear && !supported()) throw refuse("HeadersUnsupported", {tab});
+    const job = newJob(req, clear ? "HeadersFailed" : "DebuggerBusy");
+    if (!clear) jobs.add(job);
+    // Queued before any wait, so the commands of a tab run in arrival order.
+    const work = queued(tab, async () => {
+      if (await job.wait(deps.identity()) !== req.email) throw refuse("ProfileMismatch", {tab});
+      if (!clear) return install(req, job, deps);
+      await strip(tab); // #14102 F4: no grant row is asked for.
+      return {active:0};
+    });
+    try {
+      return await bounded(work, ANSWER_MS, () => { job.end(job.late); return refuse(job.dead, {tab}); });
+    } catch (error) {
+      throw error?.fields ? error : refuse("HeadersFailed", {tab}); // Never Chrome's text.
+    } finally { jobs.delete(job); }
+  }
+
+  // Why: rules outlive the worker that set them (#14102).
+  // What: removes every session rule, all of them ours, once per worker run; a failure rejects with fixed text
+  //   and the next call tries again. worker.js calls it first and awaits it before each connect.
+  // Test: tests/js/headers.test.mjs `leftover rules go first at a worker start, before the port opens`,
+  //   `a failed start cleanup keeps the port closed until a later one works`.
+  async function sweep() {
+    if (!chrome.declarativeNetRequest) return;
+    const removeRuleIds = (await chrome.declarativeNetRequest.getSessionRules()).map(r => r.id);
+    nextRule = Math.max(0, ...removeRuleIds) + 1;
+    if (removeRuleIds.length > 0) await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds});
+  }
+  const unswept = () => new Error("Header cleanup failed. Retrying…");
+  function ready() {
+    return swept ??= bounded(sweep(), ANSWER_MS, unswept).catch(() => { swept = null; throw unswept(); });
+  }
+  return {
+    spec, command, ready,
+    // The tab closed.
+    async closed(tab) {
+      kill(job => job.tab === tab, "TabNotFound");
+      await cleanup(tab);
+    },
+    // Chrome ended the attachment, and the service-worker bypass with it.
+    async detached(tab) {
+      kill(job => job.tab === tab, "DebuggerBusy");
+      await cleanup(tab);
+    },
+    // Resolves once the grant's rules are gone, or after ANSWER_MS while the removal goes on.
+    async ended(grant) {
+      const tabs = new Set([...jobs].filter(job => job.grant === grant).map(job => job.tab));
+      for (const [tab, set] of active) if (set.grant === grant) tabs.add(tab);
+      kill(job => job.grant === grant, "UnknownGrant");
+      await bounded(Promise.all([...tabs].map(tab => cleanup(tab, set => set.grant === grant))), ANSWER_MS,
+        () => refuse("HeadersFailed")).catch(() => {});
+    },
+    // The native port is gone, so nobody can send a clear.
+    async lost() {
+      const tabs = new Set([...active.keys(), ...[...jobs].map(job => job.tab)]);
+      kill(() => true, "HeadersFailed");
+      await Promise.all([...tabs].map(tab => cleanup(tab)));
+    },
+  };
+})();

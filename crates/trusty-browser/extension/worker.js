@@ -1,4 +1,7 @@
 importScripts("indicator.js", "pages.js", "codes.js", "panel_link.js");
+// #14102: header rules outlive the worker that set them, so each start removes them first; connect waits for it.
+void TrustyHeaders.ready().catch(() => {});
+chrome.tabs?.onRemoved?.addListener(tab => { void TrustyHeaders.closed(tab); });
 const origin = "chrome-extension://" + chrome.runtime.id;
 let connection = null;
 let connecting = false;
@@ -117,6 +120,7 @@ async function connect() {
   connecting = true;
   const generation = epoch;
   try {
+    await TrustyHeaders.ready(); // #14102: no port while a leftover rule may stand.
     await storageReady;
     await swept;
     // #11239: a pairing credential says hello exactly as an enrollment one does.
@@ -146,7 +150,7 @@ async function connect() {
       // #12982: Chrome fires no onDisconnect for a port the worker closes; only a refusal keeps its stamp.
       if (phase !== "refused") keepAssets(null);
       void TrustyControlIndicator.clearAll();
-      void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); // #11371, #13486, #13580: nor any emulation, observation or capture.
+      void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); // #11371, #13486, #13580, #14102: nor any emulation, observation, capture or header.
       lost();
       clearTimeout(timeout);
       port.disconnect();
@@ -158,7 +162,7 @@ async function connect() {
         connection = null;
         keepAssets(null); // #12982: a closed link expects nothing.
         void TrustyControlIndicator.clearAll();
-        void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); // #11371, #13486, #13580: nor any emulation, observation or capture.
+        void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); // #11371, #13486, #13580, #14102: nor any emulation, observation, capture or header.
         lost();
         clearTimeout(timeout);
         // #11529: before the acknowledgement the failure is the pairing's, not an idle port.
@@ -215,7 +219,7 @@ async function connect() {
         let reply;
         // #11239: the workflow adapter ops (inspect, snapshot, click, lease_*) are gone with content.js.
         if (pageOps().handles(msg.op)) {
-          try { reply = await pageOps().command(msg); } catch (error) { reply = pageOps().failure(msg, error); }
+          try { reply = await pageOps().command(msg, valid); } catch (error) { reply = pageOps().failure(msg, error); }
         } else reply = {id:msg.id, ok:false, error:"InvalidOperation"};
         if (valid()) port.postMessage(reply);
       } catch (error) {
@@ -238,7 +242,7 @@ function reconnect() {
   settleReady(false);
   keepAssets(null); // #12982: the dropped link's stamp goes with it.
   void TrustyControlIndicator.clearAll();
-  void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); // #11371, #13486, #13580: nor any emulation, observation or capture.
+  void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); // #11371, #13486, #13580, #14102: nor any emulation, observation, capture or header.
   const port = connection;
   connection = null;
   port?.disconnect();
