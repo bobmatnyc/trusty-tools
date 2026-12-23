@@ -387,7 +387,7 @@ globalThis.TrustyNetCapture = (() => {
       chrome.debugger.onDetach.addListener(onDetach);
       at("enable");
       await cdp("Network.enable", {});
-      await within(deps.bypass(tabId), 1000); // #14102: after every Network.enable.
+      await within(deps.bypass(tabId).catch(() => {}), 1000); // #14102: after every Network.enable.
       if (req.reload || req.until === "navigation") { at("page_enable"); await cdp("Page.enable", {}); state.page = true; }
       at("auto_attach");
       await cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
