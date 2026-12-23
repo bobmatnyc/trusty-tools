@@ -11,6 +11,8 @@ if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importSc
 if (!globalThis.TrustyTiming && typeof importScripts === "function") importScripts("timing.js");
 // #13580: the network capture (page_capture_network), under its own guard.
 if (!globalThis.TrustyNetCapture && typeof importScripts === "function") importScripts("netcapture.js");
+// #14053: the rich-text range replacement (page_replace_text), under its own guard.
+if (!globalThis.TrustyPageText && typeof importScripts === "function") importScripts("pages_text.js");
 globalThis.TrustyPages = (() => {
   // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
   // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).
@@ -722,7 +724,8 @@ TrustyPages.commands = deps => {
   // #12438: `stage` says which step of a click was reached when it was refused or its outcome was lost.
   // #12446: `fallback` says why the script click could not run after a refused trusted click.
   const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next",
-    "reason","site","landed","stage","fallback","exception"]; // #14034: `exception` names a worker_exception's class.
+    "reason","site","landed","stage","fallback","exception", // #14034: `exception` names a worker_exception's class.
+    "matches","before","after"]; // #14053: what page_replace_text found, and the blocks before and after damage.
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -760,6 +763,8 @@ TrustyPages.commands = deps => {
     "page_capture_fetch"]; // #13580: a capture draws nothing into the page either.
   // #13580: the capture ops exist where netcapture.js is loaded (the worker always loads it).
   const netcap = globalThis.TrustyNetCapture;
+  // #14053: one line of text; a control character in the replacement would press a key or split the block.
+  const line = v => typeof v === "string" && v.length <= 8192 && !/\p{Cc}/u.test(v);
   const SPECS = {
     page_tabs:{}, page_tab:{tab}, page_click:{tab, document:doc, ref:actRef, dialog},
     page_drag:{tab, document:doc, ref, target:ref},
@@ -771,6 +776,10 @@ TrustyPages.commands = deps => {
       limit:v => Number.isInteger(v) && v >= 1 && v <= 50},
     page_hover:{tab, document:doc, ref:actRef},
     page_type:{tab, document:doc, ref:actRef, text:v => typeof v === "string" && v.length <= 8192},
+    // #14053: `occurrence` null needs a single match; "" as `replace` deletes the range.
+    page_replace_text:{tab, document:doc, ref:actRef, replace:line,
+      find:v => typeof v === "string" && v.length > 0 && v.length <= 8192,
+      occurrence:v => v === null || (Number.isInteger(v) && v >= 1 && v <= 10000)},
     // #11291: `ref` is a string exactly when `to` is "element"; `wait_ms` bounds the wait for new content.
     page_scroll:{tab, document:doc, to:v => SCROLL_TO.includes(v), ref:scopeRef,
       wait_ms:v => Number.isInteger(v) && v >= 0 && v <= 5000},
@@ -1016,6 +1025,9 @@ TrustyPages.commands = deps => {
     return arrived(tabId, wait);
   }
 
+  // #14053: the `next` of a TextDamaged refusal.
+  const DAMAGE_NEXT = "The page keeps the content in `after`; nothing was undone. Compare it with `before` and " +
+    "repair it, or ask the user to; the same call would edit it again";
   // Why: hover/type/press/scroll/select/upload/drag run only inside the lease's document, or inside the
   //   child document a frame-scoped ref names (#11808), and never report work they did not do.
   // What: `args(ref)` builds the injected arguments from the ref to resolve: the request's own, or the
@@ -1048,6 +1060,12 @@ TrustyPages.commands = deps => {
     if (["StaleElement","NotEditable","NotSelectable","NoSuchOption","NotDraggable"].includes(error)) {
       throw refuse(error, {tab:req.tab});
     }
+    // #14053: nothing was changed, or the editor changed something else; `cause`, `before` and `after` say what.
+    if (["TextNotFound","AmbiguousText","LinkInRange","EmbeddedContent","TextDamaged"].includes(error)) {
+      throw refuse(error, {tab:req.tab, matches:result.matches, ...(error === "TextDamaged" ? {cause:result.cause,
+        next:DAMAGE_NEXT, before:result.before, after:result.after} : {})});
+    }
+    if (error === "EditorReplaced") throw unknown("editor_replaced", "inject.text");
     // #12246: focus on a frame owner no key can reach; nothing was typed. #12437: no `origin` any more.
     if (error === "NotTypable") throw refuse(error, {tab:req.tab});
     const counts = Number.isInteger(result?.typed) && Number.isInteger(result?.accepted);
@@ -1569,6 +1587,10 @@ TrustyPages.commands = deps => {
       await pointAtRef(req); // #12983
       return inject(req, pageKeys, at => [at, "type", req.text]);
     },
+    async page_replace_text(req) { // #14053
+      await pointAtRef(req); // #12983
+      return inject(req, globalThis.TrustyPageText.pageReplaceText, at => [at, req.find, req.replace, req.occurrence]);
+    },
     page_press:req => inject(req, pageKeys, at => [at, "press", {key:req.key, modifiers:req.modifiers}]),
     page_scroll(req) {
       if ((req.to === "element") !== (req.ref !== null)) throw refuse("InvalidRequest");
@@ -1664,7 +1686,7 @@ TrustyPages.commands = deps => {
   //   never a bare BrowserDisconnected`.
   function failure(req, error) {
     if (!error?.fields) {
-      const acting = ["page_click","page_hover","page_type","page_press","page_select","page_scroll","page_navigate",
+      const acting = ["page_click","page_hover","page_type","page_replace_text","page_press","page_select","page_scroll","page_navigate",
         "page_upload","page_back","page_forward","page_reload","page_drag","page_emulate","page_open_tab",
         "page_close_tab","page_click_at","page_type_at"].includes(req.op);
       // #12255: the unexpected exception is named by its site, never by Chrome's text.
