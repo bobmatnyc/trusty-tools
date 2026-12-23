@@ -6,7 +6,9 @@ use super::super::install_member::{install_one_in, MemberPlace};
 use super::*;
 use crate::commands::stable_set::{stable_set, StableMember};
 use crate::download::pinned::{EndpointSource, Endpoints};
-use crate::download::test_fixture::{serve_fixture, write_fake_binary, Routes};
+use crate::download::test_fixture::{
+    dir_snapshot, installer_release_routes, serve_fixture, write_fake_binary, Routes,
+};
 
 /// The rc install.sh placed in the #14016 report.
 const RC: &str = "0.19.0-rc.2";
@@ -94,28 +96,7 @@ const NEWER_STABLE: &str = "0.19.0";
 /// Why: unpinned, this release installs over the rc, so the file changes;
 /// only the pinned keep leaves it in place. No request reaches crates.io.
 async fn release_list_with_newer_stable() -> String {
-    use crate::download::{
-        glibc, release,
-        test_fixture::{fake_tarball, sha256_hex},
-    };
-    let target = crate::download::platform::current_target().expect("a Tier-1 host");
-    let suffix = glibc::select_asset_suffix(SELF_CRATE, target, glibc::host_glibc_version()).suffix;
-    let archive = release::asset_filename(SELF_CRATE, NEWER_STABLE, &suffix);
-    let tarball = fake_tarball(SELF_CRATE, &format!("{SELF_CRATE} {NEWER_STABLE}"));
-    let digest = sha256_hex(&tarball);
-    let body = format!(r#"[{{"tag_name":"{SELF_CRATE}-v{NEWER_STABLE}","prerelease":false}}]"#);
-    let key = format!("/dl/{SELF_CRATE}-v{NEWER_STABLE}/{archive}");
-    let routes: Routes = [
-        ("/releases".to_owned(), (200, body.into_bytes())),
-        (
-            format!("{key}.sha256"),
-            (200, format!("{digest}  {archive}\n").into_bytes()),
-        ),
-        (key, (200, tarball)),
-    ]
-    .into_iter()
-    .collect();
-    serve_fixture(routes).await
+    serve_fixture(installer_release_routes(NEWER_STABLE)).await
 }
 
 /// Why: #14016 — with a pin, a stable release newer than it must not replace
@@ -262,4 +243,211 @@ fn a_pin_is_normalised_or_dropped() {
     assert_eq!(pin("latest"), None);
     assert_eq!(pin(""), None);
     assert_eq!(SelfPin::new(RC, None).pin, None);
+}
+
+/// The two directories an installer install writes to (#14085).
+///
+/// Why: production uses one directory for both, and the floor must hold when
+/// they differ, so a test needs either shape.
+struct Dest {
+    root: tempfile::TempDir,
+    bin: PathBuf,
+    cargo: PathBuf,
+}
+
+impl Dest {
+    /// One directory for the prebuilt and the cargo destination.
+    fn shared() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        Self {
+            root,
+            cargo: bin.clone(),
+            bin,
+        }
+    }
+
+    /// A separate directory for the cargo destination.
+    fn split() -> Self {
+        let mut dest = Self::shared();
+        dest.cargo = dest.root.path().join("cargo");
+        std::fs::create_dir(&dest.cargo).unwrap();
+        dest
+    }
+
+    /// Every file in both directories with its bytes.
+    fn files(&self) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        dir_snapshot(&[&self.bin, &self.cargo])
+    }
+
+    /// Install the installer from the fixture at `base` as the `running` build.
+    async fn install(&self, base: &str, running: &str) -> anyhow::Result<InstalledBinary> {
+        let (releases_url, download_base) = (format!("{base}/releases"), format!("{base}/dl"));
+        let cargo_bin_path = self.cargo.join(SELF_CRATE);
+        let place = MemberPlace {
+            install_dir: &self.bin,
+            cargo_bin_path: &cargo_bin_path,
+            endpoints: EndpointSource::Fixed(Endpoints {
+                releases_url: &releases_url,
+                download_base: &download_base,
+            }),
+        };
+        install_one_in(&installer_member(), &place, &SelfPin::new(running, None)).await
+    }
+}
+
+/// A stand-in installer body printing `version`.
+#[cfg(unix)]
+fn prints(version: &str) -> String {
+    format!("echo 'trusty-installer {version}'")
+}
+
+/// Why: #14085 — with the running rc only at `tctl`, the probe of
+/// `trusty-installer` found nothing, so an older stable release replaced both
+/// names.
+/// What: the rc sits at `tctl`, in the prebuilt directory and then in a
+/// separate cargo directory; the stable release ships a valid archive with
+/// both binaries. The rc is returned as kept and no file changes.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_rc_only_at_tctl_is_kept_over_an_older_stable_release() {
+    let base = serve_fixture(installer_release_routes(STABLE)).await;
+    for dest in [Dest::shared(), Dest::split()] {
+        write_fake_binary(&dest.cargo, "tctl", &prints(RC));
+        let before = dest.files();
+        let result = dest.install(&base, RC).await;
+        assert_eq!(dest.files(), before, "the running rc at tctl was replaced");
+        assert_kept(result, RC);
+    }
+}
+
+/// Why: #14085 — an older stable build at `trusty-installer` hid the running
+/// rc at `tctl`, and the equal-version release replaced both names.
+/// What: 0.18.0 at `trusty-installer`, the rc at `tctl`; the rc is returned as
+/// kept and neither file changes.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_rc_at_tctl_is_kept_beside_an_older_stable_trusty_installer() {
+    let base = serve_fixture(installer_release_routes(STABLE)).await;
+    let dest = Dest::shared();
+    write_fake_binary(&dest.bin, SELF_CRATE, &prints(STABLE));
+    write_fake_binary(&dest.bin, "tctl", &prints(RC));
+    let before = dest.files();
+    let result = dest.install(&base, RC).await;
+    assert_eq!(dest.files(), before, "the running rc at tctl was replaced");
+    assert_kept(result, RC);
+}
+
+/// Why: #14085 — an rc run from outside the destination must not install an
+/// older release there; the running build is part of the floor.
+/// What: with an empty destination, and with an older stable build in it, the
+/// run writes nothing and its error names the running version, the release and
+/// that nothing was written.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_running_rc_outside_the_destination_writes_nothing_and_says_so() {
+    let base = serve_fixture(installer_release_routes(STABLE)).await;
+    for installed in [None, Some("0.17.0")] {
+        let dest = Dest::shared();
+        if let Some(version) = installed {
+            write_fake_binary(&dest.bin, SELF_CRATE, &prints(version));
+        }
+        let before = dest.files();
+        let result = dest.install(&base, RC).await;
+        assert_eq!(dest.files(), before, "an older release was written");
+        let shown = format!("{:#}", result.err().expect("nothing was installed"));
+        for want in [RC, STABLE, "nothing was written"] {
+            assert!(shown.contains(want), "{want:?} missing from {shown:?}");
+        }
+    }
+}
+
+/// Why: #14085 Fail-Open Check — a `tctl` whose version cannot be read may be
+/// the newer build, so it must stop the install.
+/// What: a `tctl` that exits non-zero, prints no version, prints a non-semver
+/// one, is not executable, or is a dangling link, beside a readable
+/// `trusty-installer`; each is `UnreadableInstalled` naming `tctl`, and no
+/// file changes.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_tctl_fails_the_install_and_writes_nothing() {
+    let base = serve_fixture(installer_release_routes(STABLE)).await;
+    for case in ["exit 1", "echo hello", "echo 'tctl 2.0'", "plain", "link"] {
+        let dest = Dest::shared();
+        write_fake_binary(&dest.bin, SELF_CRATE, &prints(STABLE));
+        let tctl = dest.bin.join("tctl");
+        match case {
+            "plain" => std::fs::write(&tctl, "not a program").unwrap(),
+            "link" => std::os::unix::fs::symlink("/nonexistent/tctl", &tctl).unwrap(),
+            body => drop(write_fake_binary(&dest.bin, "tctl", body)),
+        }
+        let state = || (std::fs::read(&tctl).ok(), std::fs::read_link(&tctl).ok());
+        let installer = || std::fs::read(dest.bin.join(SELF_CRATE)).unwrap();
+        let before = (state(), installer());
+        let result = dest.install(&base, STABLE).await;
+        assert_eq!(
+            (state(), installer()),
+            before,
+            "{case}: a file was replaced"
+        );
+        let e = result.err().expect("an unreadable tctl must be an error");
+        assert!(
+            matches!(
+                e.downcast_ref::<DowngradeRefusal>(),
+                Some(DowngradeRefusal::UnreadableInstalled { path, .. }) if *path == tctl
+            ),
+            "{case}: {e:#}"
+        );
+    }
+}
+
+/// Why: #14085 — the floor must not stop a real upgrade: a final release is
+/// newer than its own release candidates.
+/// What: 2.0.0 over a running 2.0.0-rc.3 at `tctl`, and over an equal 2.0.0;
+/// both names then hold the release.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_release_at_or_above_the_floor_still_installs() {
+    let base = serve_fixture(installer_release_routes("2.0.0")).await;
+    for running in ["2.0.0-rc.3", "2.0.0"] {
+        let dest = Dest::shared();
+        write_fake_binary(&dest.bin, "tctl", &format!("# old\n{}", prints(running)));
+        let installed = dest.install(&base, running).await.expect("must install");
+        assert_eq!(installed.version, "2.0.0");
+        for (path, bytes) in dest.files() {
+            let text = String::from_utf8(bytes).unwrap();
+            assert!(!text.contains("# old"), "{running}: {path:?} kept {text:?}");
+        }
+        assert_eq!(dest.files().len(), 2, "both names are placed");
+    }
+}
+
+/// Why: #14085 Fail-Open Check — only the running build is kept; a newer
+/// foreign build at `tctl` is still a refusal, as one at `trusty-installer` is.
+/// What: 9.9.9 at `tctl` while the rc runs; `NewerInstalled` names it and no
+/// file changes.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_newer_tctl_that_is_not_the_running_installer_is_refused() {
+    let base = serve_fixture(installer_release_routes(STABLE)).await;
+    let dest = Dest::shared();
+    write_fake_binary(&dest.bin, "tctl", &prints("9.9.9"));
+    let before = dest.files();
+    let result = dest.install(&base, RC).await;
+    assert_eq!(dest.files(), before, "the newer tctl was replaced");
+    let e = result.err().expect("a newer foreign tctl must be refused");
+    assert!(
+        matches!(
+            e.downcast_ref::<DowngradeRefusal>(),
+            Some(DowngradeRefusal::NewerInstalled { installed, .. }) if installed == "9.9.9"
+        ),
+        "{e:#}"
+    );
 }

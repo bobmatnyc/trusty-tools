@@ -143,3 +143,46 @@ pub(crate) fn write_fake_binary(
     trusty_common::exec_stub::write_executable(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     path
 }
+
+/// Routes for one stable trusty-installer release whose archive holds BOTH
+/// `trusty-installer` and `tctl` (#14085).
+///
+/// Why: the installer's no-downgrade tests must reach a placement in the code
+/// they guard against; a release with no archive would fall through to cargo.
+/// What: `/releases` lists `version`, `/dl/...` serves its archive and
+/// checksum; every placed stub prints `trusty-installer <version>`.
+pub(crate) fn installer_release_routes(version: &str) -> Routes {
+    use super::{glibc, platform, release};
+    let name = "trusty-installer";
+    let target = platform::current_target().expect("this test needs a Tier-1 host");
+    let suffix = glibc::select_asset_suffix(name, target, glibc::host_glibc_version()).suffix;
+    let archive = release::asset_filename(name, version, &suffix);
+    let tarball = fake_tarball_bins(&[name, "tctl"], &format!("{name} {version}"));
+    let digest = sha256_hex(&tarball);
+    let list = format!(r#"[{{"tag_name":"{name}-v{version}","prerelease":false}}]"#);
+    let key = format!("/dl/{name}-v{version}/{archive}");
+    [
+        ("/releases".to_owned(), (200, list.into_bytes())),
+        (
+            format!("{key}.sha256"),
+            (200, format!("{digest}  {archive}\n").into_bytes()),
+        ),
+        (key, (200, tarball)),
+    ]
+    .into_iter()
+    .collect()
+}
+
+/// Every file in `dirs` with its bytes, for a "nothing was written" assertion.
+pub(crate) fn dir_snapshot(
+    dirs: &[&std::path::Path],
+) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    dirs.iter()
+        .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .map(|path| {
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect()
+}
