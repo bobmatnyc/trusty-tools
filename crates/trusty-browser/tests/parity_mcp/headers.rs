@@ -204,6 +204,7 @@ fn page_headers_help_and_schema_match_the_tool() {
         "page text and screenshots",
         "the user cancels the debugging bar: no notice comes, and the call can be repeated",
         "up to about a minute, to this origin only",
+        "When another session takes the tab they are cleared first, and your next reply, a refusal too, names the tab and origin once in ``headers_cleared``",
     ] {
         assert!(help.contains(says), "the help does not say: {says}");
     }
