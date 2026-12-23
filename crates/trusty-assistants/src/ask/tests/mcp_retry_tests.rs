@@ -233,6 +233,114 @@ async fn concurrent_asks_run_one_retry() {
     );
 }
 
+/// Rewrite `toml` to name one trusty-search server, `script`, spawned with
+/// `serve --index <index>`.
+fn search_on_index(toml: &Path, script: &Path, index: &str) {
+    let body = format!(
+        "[[servers]]\nname = \"trusty-search\"\n[servers.transport]\ntype = \"stdio\"\n\
+         command = {:?}\nargs = [\"serve\", \"--index\", {index:?}]\n",
+        script.display().to_string(),
+    );
+    std::fs::write(toml, body).expect("write servers.toml");
+}
+
+/// #14134 / #13633 M2: trusty-search misses its handshake at load under
+/// `--index a`; the file is then rewritten to `--index b`, and the retry
+/// spawns it on `b`. The ask must not hold searches to `a`: the two reads
+/// differ, so the pin is `None` and every search is refused. Fails on
+/// c7b6a4c712, whose merge kept the first load's pin.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_retried_search_server_on_another_index_refuses_every_search() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let log = tmp.path().join("trusty-search.spawns");
+    let toml = servers_toml(
+        tmp.path(),
+        &[(
+            "trusty-search",
+            first_start_fails(&log, "search", "sleep 30", 0),
+        )],
+    );
+    let script = tmp.path().join("trusty-search.sh");
+    search_on_index(&toml, &script, "a");
+    let shared = SharedMcp::with_retry_policy(policy(Duration::ZERO));
+    let llm = Arc::new(Scripted::new(vec![text("one")]));
+    let engine = AskEngine::new(home, llm.clone())
+        .with_mcp_config(&toml)
+        .with_shared_mcp(shared.clone());
+
+    engine.start_mcp().await;
+    let first = shared.cell().get().expect("the set was loaded").current();
+    assert_eq!(first.unconnected(), ["trusty-search"]);
+    assert_eq!(first.search_pin(), Some("a"), "the load's pin is read from the file");
+
+    search_on_index(&toml, &script, "b");
+    engine.ask("search okg").await.expect("the ask answers");
+
+    assert_eq!(spawn_count(&log), 2, "the retry spawned the server");
+    let after = shared.cell().get().expect("the set was loaded").current();
+    assert!(after.unconnected().is_empty(), "the retry connected");
+    assert_eq!(
+        after.search_pin(),
+        None,
+        "the server now runs on `b`; a pin of `a` would let unnamed searches reach `b`",
+    );
+}
+
+/// #14134 Fail-Open Check, the `Err` arm of the retry: the `[mcp]` table no
+/// longer parses when a retry is due, so `load_mcp` refuses it. The load
+/// answers with the old set, the server stays unconnected, and its wait
+/// doubles. `mcp_tools` is called directly: an ask's own config read
+/// refuses such a table before the load (see `a_malformed_mcp_table_refuses_the_mcp_load`).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_retry_keeps_the_set_and_doubles_the_wait() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let config = home.config_path();
+    let dead = tmp.path().join("trusty-memory.spawns");
+    let toml = servers_toml(
+        tmp.path(),
+        &[
+            ("trusty-memory", dead_server(&dead)),
+            ("trusty-search", answering_server("search", 0)),
+        ],
+    );
+    let first = Duration::from_millis(100);
+    let mut retry = policy(first);
+    retry.cap = Duration::from_secs(60);
+    let shared = SharedMcp::with_retry_policy(retry);
+    let engine = AskEngine::new(home, Arc::new(Scripted::new(vec![])))
+        .with_mcp_config(&toml)
+        .with_shared_mcp(shared.clone());
+    let root = engine.project_root().expect("project root");
+
+    engine.start_mcp().await;
+    assert_eq!(spawn_count(&dead), 1);
+    tokio::time::sleep(first + Duration::from_millis(50)).await;
+    std::fs::write(&config, "[mcp]\nservers = \"not-a-list\"\n").expect("write config");
+    let refused_from = Instant::now();
+    let set = engine
+        .mcp_tools(&root)
+        .await
+        .expect("a refused retry is no refused load");
+
+    let tools = &set.diagnostics().tools;
+    assert!(tools.iter().any(|t| t == SEARCH_TOOL), "the old set: {tools:?}");
+    assert!(!tools.iter().any(|t| t == MEMORY_TOOL), "nothing joined: {tools:?}");
+    assert_eq!(spawn_count(&dead), 1, "the refused retry spawned nothing");
+    assert_eq!(current(&shared).1, ["trusty-memory"], "still to be retried");
+    let cell = shared.cell();
+    let slot = cell.get().expect("the set was loaded");
+    let (next_at, delay) = slot.wait_of("trusty-memory").expect("a wait");
+    assert_eq!(delay, first * 2, "the wait doubled");
+    assert!(
+        next_at >= refused_from + first * 2,
+        "not due again before first * 2",
+    );
+}
+
 /// #14134: each wait is due no sooner than it says, doubles after each
 /// failure up to the cap, and a settled server is not due.
 #[test]

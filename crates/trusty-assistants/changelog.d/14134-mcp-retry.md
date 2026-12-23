@@ -7,3 +7,5 @@ Fixed
   memory tools until a restart. A server that failed is tried again after
   30 s, the wait doubling to 10 min after each failure; one retry runs at a
   time, and the servers that connected keep their sessions.
+  A trusty-search retried on a different `--index` than the one first read
+  refuses every search rather than keep the old index.

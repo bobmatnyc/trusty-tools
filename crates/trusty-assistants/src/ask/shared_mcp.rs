@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use trusty_code::mcp::McpToolSet;
 
-use super::tools::search_scope::pin_from_servers;
+use super::tools::search_scope::{SEARCH_SERVER, pin_from_servers};
 use super::{AskEngine, AskError, McpSource, mcp_scope};
 use crate::assistants::read_overrides;
 #[cfg(test)]
@@ -68,12 +68,29 @@ impl LoadedMcp {
         self.search_pin.as_deref()
     }
 
-    /// This set widened by `retried`; the pin stays the one first spawned.
-    // #14134: the connected servers' clients are shared, never re-spawned.
+    /// This set widened by `retried`.
+    ///
+    /// What: the connected servers' clients are shared, never re-spawned.
+    /// #14134 / #13633 M2: when the retry spawned trusty-search, its pin is
+    /// read from the resolution of that spawn, so the pin is the two reads
+    /// [`settled`]: `None` (every search refused) when they differ. Otherwise
+    /// the first load's pin stays.
+    /// Test: `super::tests::mcp_retry_tests::a_retried_search_server_on_another_index_refuses_every_search`.
     fn merged_with(&self, retried: LoadedMcp) -> LoadedMcp {
+        let respawned_search = retried
+            .set
+            .diagnostics()
+            .statuses
+            .iter()
+            .any(|s| s.name == SEARCH_SERVER);
+        let search_pin = if respawned_search {
+            settled(self.search_pin.clone(), retried.search_pin)
+        } else {
+            self.search_pin.clone()
+        };
         LoadedMcp {
             set: self.set.merged_with(retried.set),
-            search_pin: self.search_pin.clone(),
+            search_pin,
         }
     }
 }

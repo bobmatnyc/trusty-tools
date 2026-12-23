@@ -143,6 +143,14 @@ impl McpSlot {
         Arc::clone(&self.current.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
+    /// `name`'s next attempt and the wait that led to it; `None` when it has
+    /// no entry or a retry holds the schedule.
+    #[cfg(test)]
+    pub(in crate::ask) fn wait_of(&self, name: &str) -> Option<(Instant, Duration)> {
+        let backoff = self.backoff.try_lock().ok()?;
+        backoff.waits.get(name).map(|w| (w.next_at, w.delay))
+    }
+
     fn replace(&self, set: LoadedMcp) {
         *self.current.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(set);
     }
@@ -161,7 +169,8 @@ impl AskEngine {
     /// Test: `crate::ask::tests::mcp_retry_tests::a_server_that_times_out_first_joins_a_later_ask`,
     /// `crate::ask::tests::mcp_retry_tests::a_dead_server_is_not_retried_before_its_wait`,
     /// `crate::ask::tests::mcp_retry_tests::a_connected_server_is_never_spawned_again`,
-    /// `crate::ask::tests::mcp_retry_tests::concurrent_asks_run_one_retry`.
+    /// `crate::ask::tests::mcp_retry_tests::concurrent_asks_run_one_retry`,
+    /// `crate::ask::tests::mcp_retry_tests::a_refused_retry_keeps_the_set_and_doubles_the_wait`.
     pub(in crate::ask) async fn retry_unconnected(&self, slot: &McpSlot, project_root: &Path) {
         let Ok(mut backoff) = slot.backoff.try_lock() else {
             return;
