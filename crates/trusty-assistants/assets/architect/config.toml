@@ -9,4 +9,4 @@ fan_out = []
 authority = "advisory"
 
 [ask]
-model = "bedrock/us.anthropic.claude-opus-4-6"
+model = "bedrock/us.anthropic.claude-opus-4-6-v1"

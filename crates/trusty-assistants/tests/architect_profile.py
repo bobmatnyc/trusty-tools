@@ -53,8 +53,7 @@ class ArchitectProfile(unittest.TestCase):
         config = tomllib.loads((self.profile / "config.toml").read_text())
         self.assertEqual(config["id"], "architect")
         self.assertEqual(config["memory"], {"palace":"ta-architect", "fan_out":[]})
-        self.assertTrue(config["ask"]["model"].startswith("bedrock/"))
-        self.assertIn("opus", config["ask"]["model"])
+        self.assertEqual(config["ask"]["model"], "bedrock/us.anthropic.claude-opus-4-6-v1")
 
     def test_advisory(self):
         config = tomllib.loads((self.profile / "config.toml").read_text())
