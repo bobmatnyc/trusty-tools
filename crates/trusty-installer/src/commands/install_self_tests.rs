@@ -600,3 +600,33 @@ async fn an_install_that_lands_another_version_is_an_integrity_failure() {
     let e = result.err().expect("1.9.0 was reported as a success");
     assert!(is_integrity_failure(&e), "{e:#}");
 }
+
+/// Why: #14085 — a second rename that fails leaves the two names on different
+/// versions; a bulk run must report that as a failure, not an optional skip.
+/// What: `tctl` becomes a non-empty directory once the version is approved, so
+/// only `trusty-installer` is replaced; the member fails as an integrity
+/// failure naming `tctl`.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_second_name_that_cannot_be_replaced_is_an_integrity_failure() {
+    let (dir, built) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    place_installer(built.path(), &["trusty-installer", "tctl"], "2.0.0");
+    let tctl = dir.path().join("tctl");
+    let result = install_by_cargo(dir.path(), |_| {
+        std::fs::remove_file(&tctl).unwrap();
+        std::fs::create_dir_all(tctl.join("in-the-way")).unwrap();
+        std::future::ready(crate::download::installer_cargo::place_both(
+            built.path(),
+            dir.path(),
+        ))
+    })
+    .await;
+    let e = result.err().expect("a half-placed installer was a success");
+    let first = std::fs::read_to_string(dir.path().join("trusty-installer")).unwrap();
+    assert!(!first.contains("rc.3"), "the first name must be replaced");
+    assert!(is_integrity_failure(&e), "optional skip: {e:#}");
+    let text = format!("{e:#}");
+    assert!(text.contains(&tctl.display().to_string()), "{text}");
+    assert!(text.contains("may now hold different versions"), "{text}");
+}

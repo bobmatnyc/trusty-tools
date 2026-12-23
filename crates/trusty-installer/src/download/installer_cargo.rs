@@ -76,7 +76,7 @@ async fn install_approved_with(
 /// What: copies both next to their destination first, so a full disk fails
 /// before either name is replaced, then renames each.
 /// Test: `installer_cargo_tests::cargo_is_asked_for_exactly_the_approved_version`.
-fn place_both(built: &Path, bin_dir: &Path) -> anyhow::Result<()> {
+pub(crate) fn place_both(built: &Path, bin_dir: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(bin_dir)
         .with_context(|| format!("creating install dir {}", bin_dir.display()))?;
     let staging = tempfile::tempdir_in(bin_dir)
