@@ -38,6 +38,7 @@ fn every_refusal_kind_leads_its_message() {
             Some("stale_revision"),
         ),
         (SettingsError::Claimed("x".into()), Some("claimed")),
+        (SettingsError::Duplicate("x".into()), Some("duplicate")),
         (SettingsError::Unavailable("x".into()), Some("unavailable")),
         (SettingsError::Failed("x".into()), None),
     ];
@@ -80,7 +81,8 @@ fn an_unknown_instance_is_not_found() {
 /// Why: #14063 — a writer that compared the revision outside the lock has
 /// done so by the time the lock is released, so it overwrites the winner; a
 /// writer that compares under the lock reads the winner and refuses.
-fn lose_a_race<T: Send + 'static>(
+// #14069: also the owner project list's race case.
+pub(super) fn lose_a_race<T: Send + 'static>(
     path: &Path,
     winner: &str,
     race: impl FnOnce() -> T + Send + 'static,

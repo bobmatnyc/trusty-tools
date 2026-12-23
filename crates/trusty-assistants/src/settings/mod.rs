@@ -6,7 +6,8 @@
 //! (ruling Df0), so it runs `ta settings …` as a subprocess, as it does for
 //! `ta plan`, and serves the one JSON object the verb prints.
 //! What: one file per family: [`project`], [`profile`], [`indexes`],
-//! [`skills`] and [`sign_ins`]; [`cli`] parses the command line. A refused
+//! [`skills`] and [`sign_ins`], and [`projects`] for the owner-made project
+//! list (#14069); [`cli`] parses the command line. A refused
 //! request is a [`SettingsError`] whose message starts with its
 //! [`SettingsError::kind`], and exits [`EXIT_REFUSED`]; the console maps the
 //! kind to a status. A failure that a retry may fix exits 1. No error path
@@ -18,6 +19,8 @@ pub mod cli;
 pub mod indexes;
 pub mod profile;
 pub mod project;
+// #14069: the owner-made project list.
+pub mod projects;
 pub mod sign_ins;
 pub mod skills;
 
@@ -62,6 +65,9 @@ pub enum SettingsError {
     /// Another instance claims the project directory.
     #[error("claimed: {0}")]
     Claimed(String),
+    /// #14069: the root or the assistant is already in the project.
+    #[error("duplicate: {0}")]
+    Duplicate(String),
     /// A service the read needs (trusty-search) did not answer.
     #[error("unavailable: {0}")]
     Unavailable(String),
@@ -79,6 +85,7 @@ impl SettingsError {
             Self::NotFound(_) => Some("not_found"),
             Self::StaleRevision(_) => Some("stale_revision"),
             Self::Claimed(_) => Some("claimed"),
+            Self::Duplicate(_) => Some("duplicate"),
             Self::Unavailable(_) => Some("unavailable"),
             Self::Failed(_) => None,
         }
