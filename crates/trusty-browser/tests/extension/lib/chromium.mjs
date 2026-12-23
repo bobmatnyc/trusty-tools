@@ -4,7 +4,9 @@
 // What: `withChromium` launches Chromium (the Playwright download CI installs, or TRUSTY_CHROMIUM) headless
 //   with a copy of the extension granted `http://127.0.0.1/*`, serves one fixture page on loopback, attaches to
 //   the extension's service worker over --remote-debugging-pipe and hands the body `run(fn, arg)`, which
-//   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420). The browser, server and copy are removed afterwards.
+//   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420).
+//   `restartWorker()` stops the worker, wakes it and hands back the new one's `run` (#14102). `prelude` is source
+//   that runs first in every worker of the copy. The browser, server and copy are removed afterwards.
 // Test: `a background tab's read returns the streamed content, not the fallback`,
 //   `a trusted click lands on a link and a button in a background tab`,
 //   `a new reply scrolls into view when the list is at the bottom`.
@@ -114,7 +116,7 @@ export const OPEN = `async url => {
   return {tab:tab.id, visibility:seen.result[0], text:seen.result[1]};
 }`;
 
-export async function withChromium(t, fixture, body) {
+export async function withChromium(t, fixture, body, {prelude = ""} = {}) {
   const binary = chromium();
   assert.ok(binary, "no Chromium: run `python -m playwright install chromium` or set TRUSTY_CHROMIUM");
   const work = mkdtempSync(join(tmpdir(), "trusty-browser-chromium-"));
@@ -123,6 +125,8 @@ export async function withChromium(t, fixture, body) {
   const manifest = JSON.parse(readFileSync(join(extension, "manifest.json"), "utf8"));
   manifest.host_permissions = ["http://127.0.0.1/*"];
   writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
+  const worker = join(extension, "worker.js");
+  if (prelude) writeFileSync(worker, prelude + "\n" + readFileSync(worker, "utf8"));
   const page = readFileSync(fixture);
   const server = createServer((_, res) => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(page); });
   await new Promise(done => server.listen(0, "127.0.0.1", done));
@@ -172,7 +176,20 @@ export async function withChromium(t, fixture, body) {
         await loaded();
       }};
     };
-    return await body({run, openPage, url:`http://127.0.0.1:${server.address().port}/`});
+    // #14102: a caller proves that the new worker is another one by a global the old one held.
+    const restartWorker = async () => {
+      const workers = async () => (await send("Target.getTargets")).targetInfos
+        .filter(x => x.type === "service_worker" && x.url.endsWith("/worker.js"));
+      const [old] = await workers();
+      // An attached session would keep the stopped worker's target, so both go together.
+      await Promise.all([send("Target.closeTarget", {targetId:old.targetId}),
+        send("Target.detachFromTarget", {sessionId}).catch(() => {})]);
+      for (let i = 0; i < 100 && (await workers()).some(x => x.targetId === old.targetId); i++) await sleep(50);
+      // The setup page asks for the status, which starts a stopped worker.
+      await send("Target.createTarget", {url:old.url.replace(/worker\.js$/, "setup.html")});
+      return runIn(await attachWorker(send));
+    };
+    return await body({run, openPage, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
   } finally {
     if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
       await new Promise(done => { proc.once("exit", done); proc.kill(); });
