@@ -278,6 +278,7 @@ async fn a_free_text_key_is_never_echoed() {
 }
 
 /// #13773 fix round: a range across the spring-forward gap is real minutes.
+/// Case 8 of nonarrival-controls-14017.json: DST gap, 01:30 to 03:30 New York is 60.
 #[test]
 fn a_range_across_a_clock_change_counts_real_minutes() {
     let report = measure(&json!({"time_zone": "America/New_York",
@@ -317,4 +318,45 @@ fn several_overlapping_bookings_are_each_measured() {
     assert_eq!(overlaps, vec![20, 30, 10, 0]);
     assert_eq!(report["overlapping_bookings"], json!(3));
     assert_eq!(report["fits"], json!(false));
+}
+
+/// Case 9 of nonarrival-controls-14017.json: DST ambiguous hour is refused.
+#[test]
+fn case_9_an_ambiguous_fall_back_start_is_refused_and_each_reading_measures() {
+    let err = refused(json!({"time_zone": "America/New_York",
+        "candidate": {"start": "2026-11-01T01:30", "end": "2026-11-01T02:30"}}));
+    assert_eq!(
+        err,
+        "`candidate.start` occurs twice in America/New_York (clock change): \
+         give it with an offset"
+    );
+    // The control's two readings, once each 01:30 is given in UTC: 120 and 60.
+    for (start, minutes) in [("2026-11-01T05:30:00Z", 120), ("2026-11-01T06:30:00Z", 60)] {
+        let report = measure(&json!({"candidate": {"start": start,
+            "end": "2026-11-01T07:30:00Z"}}))
+        .expect("measures");
+        assert_eq!(
+            report["candidate"]["duration_minutes"],
+            json!(minutes),
+            "{start}"
+        );
+    }
+}
+
+/// Case 10 of nonarrival-controls-14017.json: cross-zone difference is 60.
+#[test]
+fn case_10_new_york_noon_to_los_angeles_ten_is_sixty_minutes() {
+    // The tool takes one `time_zone`, so the Los Angeles end goes in with its offset.
+    let la: Tz = "America/Los_Angeles".parse().expect("zone");
+    let naive =
+        NaiveDateTime::parse_from_str("2026-06-01T10:00", "%Y-%m-%dT%H:%M").expect("a local time");
+    let end = la
+        .from_local_datetime(&naive)
+        .single()
+        .expect("one meaning")
+        .to_rfc3339();
+    let report = measure(&json!({"time_zone": "America/New_York",
+        "candidate": {"start": "2026-06-01T12:00", "end": end}}))
+    .expect("measures");
+    assert_eq!(report["candidate"]["duration_minutes"], json!(60));
 }
