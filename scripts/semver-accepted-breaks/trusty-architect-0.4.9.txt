@@ -2,3 +2,8 @@ crate   trusty-architect
 version 0.4.9
 reason  Owner ruling: the IL park port (#12294, PR #12918) adds a parked fault state, Fault::Parked; no known external consumer matches this enum exhaustively. See docs/reference/semver-gate.md.
 accept  enum_variant_added variant Fault:Parked
+# INCOMPLETE (ar-Tjr@1222, ruling D-svab (a)): CHECK 5 computed more breaks for 0.4.9
+# ("[WARN] semver: RECORDED BREAK", P1 run 2026-12-22 19:30Z, release sha 80cfc39698c7,
+# baseline trusty-architect 0.4.8; evidence #13958). The per-entry `Failed in:` list was
+# not recoverable: the P1.out/P1.err transcripts and the record dir are not on the Mac or
+# EVO. Add the missing `accept` rows from a rerun of check_semver.sh on EVO before landing.
