@@ -19,7 +19,8 @@
 #                missing or non-directory --doc-root exit 1; an unknown argument, an unknown backend, console
 #                without binaries and --mock-llm with --backend mock exit 2
 #     python     a --python that is relative, missing, not executable,
-#                unparseable, fails its probe, or is 3.9 or 3.10 exits 1
+#                unparseable, fails its probe, hangs past the 5 s probe
+#                bound, or is 3.9 or 3.10 exits 1
 #                naming MIN_PYTHON; a 3.11 stub is admitted; the header
 #                states MIN_PYTHON (#14121)
 #     url        the printed URL is 127.0.0.1 and GET / answers 200
@@ -151,6 +152,11 @@ expect_python_refusal unparseable "$STUBS/garbage"
 expect_python_refusal probe-fails "$STUBS/fails"
 expect_python_refusal old-3.9 "$STUBS/py39"
 expect_python_refusal old-3.10 "$STUBS/py310"
+# A probe that hangs is refused within the launcher's 5 s bound (15 s slack).
+stub hangs 'exec sleep 60'
+T0=$SECONDS
+expect_python_refusal probe-hangs "$STUBS/hangs"
+expect_eq "python probe-hangs bounded" "$(( SECONDS - T0 < 15 ))" 1
 run py-min --backend mock --python "$STUBS/py311" --dir "$DRY" --dry-run
 expect_eq "python $MIN_PY admitted" "$RC" 0
 

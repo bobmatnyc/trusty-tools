@@ -33,7 +33,8 @@
 #   (default) lets it pick a free port, and this script prints the URL from
 #   the server's own start line.
 #   Refusals: a --python that is relative, missing, not executable, gives no
-#     parseable `major.minor` under `env -i <python> -I`, or is older than
+#     parseable `major.minor` under `env -i <python> -I` within 5 s
+#     (PROBE_SECS), or is older than
 #     Python 3.11 (MIN_PYTHON below: device_prompt.py imports tomllib; #14121);
 #     the message names the required version and no other interpreter is
 #     tried. A relative or non-executable binary; a --port that is
@@ -99,6 +100,8 @@ SANDBOX_PATH="/usr/bin:/bin"
 # tomllib, 3.11+). The one copy: check_python reads it, the selftest pins the
 # header to it.
 MIN_PYTHON="3.11"
+# #14121: the bound on check_python's version probe, in seconds.
+PROBE_SECS=5
 START_WAIT_SECS="${SANDBOX_START_WAIT_SECS:-30}"
 ME="sandbox_assistants_chat"
 
@@ -120,7 +123,8 @@ usage() {
 # Why: /usr/bin/python3 is 3.9 on macOS and server.py dies there on `import
 #   tomllib` after the launcher has already reported a start (#14121).
 # What: asks the interpreter itself, under `env -i ... -I`, for
-#   `major.minor`; a failed probe, output that is not two digit groups, or a
+#   `major.minor`, bounded by PROBE_SECS; a failed or timed-out probe,
+#   output that is not two digit groups, or a
 #   version below MIN_PYTHON is a refusal naming MIN_PYTHON. It never tries
 #   another interpreter.
 # Test: scripts/sandbox_assistants_chat_selftest.sh, the `python ...` refusal
@@ -130,8 +134,21 @@ check_python() {
   need="the chat server needs Python $MIN_PYTHON or later; pass --python PATH"
   case "$py" in /*) ;; *) die "--python is not an absolute path: $py; $need" ;; esac
   [ -f "$py" ] && [ -x "$py" ] || die "--python is not an executable file: $py; $need"
-  ver="$(env -i PATH="$SANDBOX_PATH" "$py" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" \
-    || die "--python did not report its version: $py; $need"
+  # #14121: perl bounds the probe (stock macOS has no `timeout`); it reads the
+  # child's output on its own pipe, so a grandchild holding stdout cannot stall
+  # this substitution, and on the alarm it KILLs the child and exits 124.
+  # shellcheck disable=SC2016  # $secs, $pid, $fh are perl variables
+  ver="$(env -i PATH="$SANDBOX_PATH" perl -e '
+    my $secs = shift;
+    my $pid = open(my $fh, "-|", @ARGV) or exit 127;
+    local $SIG{ALRM} = sub { kill "KILL", $pid; exit 124 };
+    alarm $secs;
+    my $out = join "", <$fh>;
+    alarm 0;
+    close $fh or exit 1;
+    print $out;
+  ' "$PROBE_SECS" "$py" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" \
+    || die "--python did not report its version within ${PROBE_SECS} s: $py; $need"
   major="${ver%%.*}"
   minor="${ver#*.}"
   case "$major" in ''|*[!0-9]*) die "--python gave no parseable version: $py; $need" ;; esac
