@@ -131,8 +131,8 @@ fn a_relative_write_with_no_unseen_code_keeps_its_verdict_13972() {
             "tee config.toml",
             "echo x > config.toml",
             "cp a.txt .",
-            // #13972 ruling 12-22: a handler body is read as a sourced one.
-            "trap 'A=1' DEBUG; tee config.toml",
+            // #13972 ruling 04:19Z: `echo`, `printf` and `:` handlers.
+            "trap 'echo hi' DEBUG; tee config.toml",
             "alias v='A=1'; tee config.toml",
             ". ./x.sh; env -C @P tee config.toml",
         ],
@@ -545,4 +545,64 @@ fn a_trap_word_as_an_operand_keeps_its_verdict_13972() {
             "grep -n eval a.txt > zzz.txt",
         ],
     );
+}
+
+/// Ruling 04:19Z: a write before the unseen code keeps the verdict it has
+/// with none.
+#[test]
+fn a_write_before_unseen_code_keeps_its_verdict_13972() {
+    all_allowed(
+        &with_f3(),
+        &[
+            "tee zzz.txt; . ~/f3",
+            "tee config.toml; . ./x.sh",
+            "echo hi > zzz.txt; trap 'cd @A' DEBUG",
+        ],
+    );
+}
+
+/// Ruling 04:19Z: in a loop the unseen code runs before the next pass's
+/// write, so order is not trusted.
+#[test]
+fn a_write_before_unseen_code_in_a_loop_is_refused_13972() {
+    let command = "for i in 1 2; do tee zzz.txt; . ~/f3; done";
+    assert!(refused_13972(&with_f3(), command));
+}
+
+/// Ruling 04:19Z: a `chmod` mode word names no file; the path operand keeps
+/// its verdict.
+#[test]
+fn a_chmod_mode_word_is_not_a_write_operand_13972() {
+    let fx = with_f3();
+    all_allowed(
+        &fx,
+        &[
+            ". ~/f3; chmod 755 @P/s.sh",
+            ". ~/f3; chmod u+x,go-w @P/s.sh",
+            ". ~/f3; chmod -R 0644 @P",
+        ],
+    );
+    assert!(refused_13972(&fx, ". ~/f3; chmod 755 s.sh"));
+}
+
+/// Ruling 04:19Z: a handler body of `echo`, `printf` and `:` changes no
+/// directory.
+#[test]
+fn an_echo_or_colon_handler_keeps_a_relative_write_allowed_13972() {
+    all_allowed(
+        &fixture(),
+        &[
+            "trap 'echo hi' DEBUG; tee zzz.txt",
+            "trap ': ; echo hi' DEBUG; tee zzz.txt",
+            "trap 'printf x' EXIT; tee zzz.txt",
+            "alias e='echo hi'; e; tee zzz.txt",
+        ],
+    );
+}
+
+/// Ruling 04:19Z: anything past `echo` in a handler body still counts.
+#[test]
+fn a_cd_after_an_echo_in_a_handler_refuses_a_relative_write_13972() {
+    let command = "trap 'echo hi; cd @A' DEBUG; tee zzz.txt";
+    assert!(refused_13972(&fixture(), command));
 }

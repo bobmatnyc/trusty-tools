@@ -701,7 +701,7 @@ fn is_shell_name(s: &str) -> bool {
 // #13887: shell forms that change a value the readers do not follow.
 #[path = "assigned_unmodeled.rs"]
 mod unmodeled;
-pub(crate) use unmodeled::{source_clears, unseen_writes};
+pub(crate) use unmodeled::{source_clears, unseen_mark, unseen_writes};
 
 // #13941: zsh glob-qualifier code in the raw command text.
 #[path = "assigned_qualifier.rs"]

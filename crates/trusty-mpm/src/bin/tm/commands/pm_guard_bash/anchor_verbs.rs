@@ -145,9 +145,24 @@ pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, Unplaceab
 
 /// `writes`, and an [`AnchorWrite::Unseen`] mark when it writes something
 /// and `command` runs code the guard does not read (#13972).
-fn with_unseen(command: &str, mut writes: Vec<AnchorWrite>) -> Vec<AnchorWrite> {
-    if !writes.iter().all(AnchorWrite::moves_only) {
-        writes.extend(assigned::unseen_writes(command));
+///
+/// What: the mark takes the place of the first segment that runs unseen code
+/// ([`segment_anchor_writes`] leaves a placeholder there), so only the writes
+/// after it are judged with an unknown working directory (Architect ruling
+/// 12-22 04:19Z). It goes first when the order cannot be trusted
+/// ([`assigned::unseen_mark`]) or no placeholder was left.
+/// Test: `a_write_before_unseen_code_keeps_its_verdict_13972`,
+/// `a_write_before_unseen_code_in_a_loop_is_refused_13972`.
+fn with_unseen(command: &str, writes: Vec<AnchorWrite>) -> Vec<AnchorWrite> {
+    let placeholder = |write: &AnchorWrite| matches!(write, AnchorWrite::Unseen(_));
+    let at = writes.iter().position(placeholder);
+    let mut writes: Vec<AnchorWrite> = writes.into_iter().filter(|w| !placeholder(w)).collect();
+    if writes.iter().all(AnchorWrite::moves_only) {
+        return writes;
+    }
+    if let Some((mark, ordered)) = assigned::unseen_mark(command) {
+        let at = at.filter(|_| ordered).unwrap_or(0).min(writes.len());
+        writes.insert(at, mark);
     }
     writes
 }
@@ -200,6 +215,11 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
         }));
     }
     out.extend(writes);
+    // #13972: where unseen code runs; `with_unseen` puts the mark here. The
+    // segment's own writes open before its code runs.
+    if assigned::unseen_writes(segment).is_some() {
+        out.push(AnchorWrite::Unseen(None));
+    }
     Ok(out)
 }
 
@@ -226,9 +246,17 @@ fn program_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
         // #8433: each operand is written; `-s`'s value is read as one too.
         Verb::Truncate => out.extend(delete_operands(&args).map(AnchorWrite::File)),
         // #11463: judged like a delete, so a glob is judged by its literal
-        // parent (`chmod +x scripts/*.sh` stays allowed). The mode word is
-        // judged too; it names no anchor.
-        Verb::Chmod => out.extend(delete_operands(&args).map(AnchorWrite::Delete)),
+        // parent (`chmod +x scripts/*.sh` stays allowed). #13972: a `chmod`
+        // mode word (`755`, `u+x`) names no file, so it is not judged.
+        Verb::Chmod => {
+            let chmod = matches!(program_name(&argv[at]), "chmod" | "gchmod");
+            let mut operands = delete_operands(&args).peekable();
+            if chmod && !args.iter().any(|a| a.starts_with("--reference")) {
+                // The mode word, when the first operand is one.
+                let _ = operands.next_if(|word| is_chmod_mode(word));
+            }
+            out.extend(operands.map(AnchorWrite::Delete));
+        }
         Verb::Sed => out.extend(
             sed_edits(&args)
                 .unwrap_or_default()
@@ -490,6 +518,20 @@ fn delete_operands(args: &[String]) -> impl Iterator<Item = String> + '_ {
         }
         (!(options && word.starts_with('-') && word.len() > 1)).then(|| word.clone())
     })
+}
+
+/// Whether `word` is a `chmod` mode: octal digits, or comma-separated
+/// symbolic clauses (`u+x`, `go-w`, `a=r,u+w`, `+X`) (#13972).
+/// Test: `a_chmod_mode_word_is_not_a_write_operand_13972`.
+fn is_chmod_mode(word: &str) -> bool {
+    if !word.is_empty() && word.len() <= 5 && word.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+        return true;
+    }
+    !word.is_empty()
+        && word.split(',').all(|clause| {
+            let ops = clause.trim_start_matches(['u', 'g', 'o', 'a']);
+            ops.starts_with(['+', '-', '=']) && ops.chars().all(|c| "+-=rwxXstugo".contains(c))
+        })
 }
 
 /// The writes a `cp`/`mv`/`ln`/`install` segment makes.

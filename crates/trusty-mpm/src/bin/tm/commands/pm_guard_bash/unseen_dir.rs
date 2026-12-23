@@ -45,6 +45,16 @@ const OPERAND_ROOTS: [&str; 4] = ["~/", "$HOME/", "${HOME}/", "/"];
 /// `a_cd_in_a_trap_or_alias_body_refuses_relative_writes_13972`,
 /// `the_exemption_needs_one_literal_source_and_no_home_binding_13972`.
 pub(crate) fn unseen_writes(command: &str) -> Option<AnchorWrite> {
+    unseen_mark(command).map(|(mark, _)| mark)
+}
+
+/// [`unseen_writes`], beside whether the command's order can be trusted:
+/// `false` when the unseen code may run before a write written ahead of it,
+/// in a loop, a `repeat` or a function body, or as glob-qualifier code
+/// (#13972, Architect ruling 12-22 04:19Z).
+/// Test: `a_write_before_unseen_code_keeps_its_verdict_13972`,
+/// `a_write_before_unseen_code_in_a_loop_is_refused_13972`.
+pub(crate) fn unseen_mark(command: &str) -> Option<(AnchorWrite, bool)> {
     let qualifier = qualifier::runs_qualifier_code(command);
     if !qualifier && !may_hold_unseen(command) {
         return None;
@@ -66,7 +76,8 @@ pub(crate) fn unseen_writes(command: &str) -> Option<AnchorWrite> {
         [one] if alone && assigned.home_scopes.is_empty() => literal_operand(one),
         _ => None,
     };
-    Some(AnchorWrite::Unseen(file))
+    let ordered = !qualifier && !notes.in_loop;
+    Some((AnchorWrite::Unseen(file), ordered))
 }
 
 /// Whether `command`'s text, quotes and backslashes dropped, could hold a
@@ -177,12 +188,33 @@ fn may_write(write: &AnchorWrite, names: &[String]) -> bool {
 /// `a_split_cd_in_a_sourced_body_is_unseen_code_13972`,
 /// `a_sourced_body_holds_only_allowlisted_commands_13972`.
 pub(super) fn body_is_clear(body: &str) -> bool {
+    clear_under(body, false)
+}
+
+/// [`body_is_clear`] for a trap or alias body, which may also run `echo`,
+/// `printf` and `:` with [`plain_text`] words (#13972, Architect ruling
+/// 12-22 04:19Z).
+/// Test: `an_echo_or_colon_handler_keeps_a_relative_write_allowed_13972`,
+/// `a_cd_after_an_echo_in_a_handler_refuses_a_relative_write_13972`.
+pub(super) fn handler_body_is_clear(body: &str) -> bool {
+    clear_under(body, true)
+}
+
+/// [`body_is_clear`], with the [`HANDLER_WORDS`] accepted when `handler`.
+fn clear_under(body: &str, handler: bool) -> bool {
     if qualifier::runs_qualifier_code(body) || body.contains('\\') || body.contains("<<") {
         return false;
     }
-    let mut grammar = Grammar::default();
+    let mut grammar = Grammar {
+        handler,
+        ..Grammar::default()
+    };
     body.lines().all(|line| grammar.line(line)) && grammar.done()
 }
+
+/// #13972 ruling 04:19Z: the commands a trap or alias body may also run;
+/// none changes directory.
+const HANDLER_WORDS: [&str; 3] = ["echo", "printf", ":"];
 
 /// The commands a declaration word may start: each takes only `NAME` and
 /// `NAME=value` words here.
@@ -206,6 +238,8 @@ enum State {
     In,
     /// An arm's pattern, ending in an unquoted `)`, or `esac`.
     Pattern,
+    /// Past a [`HANDLER_WORDS`] word: plain words or the command's end.
+    Args,
 }
 
 /// The allowlist a sourced body is read against.
@@ -229,6 +263,8 @@ struct Grammar {
     state: State,
     /// The `case` blocks open.
     open: usize,
+    /// #13972: a trap or alias body, which may run [`HANDLER_WORDS`].
+    handler: bool,
 }
 
 impl Grammar {
@@ -303,6 +339,12 @@ impl Grammar {
                 self.state = State::Declare;
                 true
             }
+            // #13972: `echo hi`, `printf %s x` and `:` in a handler body.
+            State::Start if self.handler && plain && HANDLER_WORDS.contains(&word) => {
+                self.state = State::Args;
+                true
+            }
+            State::Args => plain_text(word),
             State::Start | State::Assign => {
                 self.state = State::Assign;
                 assignment(word, mark)

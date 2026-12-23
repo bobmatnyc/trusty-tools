@@ -24,7 +24,8 @@
 //! path, `~+/…`, `~-/…`, or an expansion other than `$HOME` — cannot be
 //! placed and is refused ([`starts_in_cwd`]; Architect ruling 12-22 04:00Z,
 //! AC1, AC2, AC6). A sourced file the guard reads clear (`unseen_dir.rs`)
-//! moves nothing. Fix round (Architect ruling 12-21 19:36Z): a wrapper's
+//! moves nothing. Ruling 12-22 04:19Z: only the writes after the unseen code
+//! are judged so. Fix round (Architect ruling 12-21 19:36Z): a wrapper's
 //! directory read in full, with every value rooted outside the working
 //! directory, still places the writes its own program makes.
 //! Residual: a glob delete after a `cd` (`cd DIR && rm *`).
@@ -68,6 +69,9 @@ pub(super) struct WorkDirs {
     /// #13972: every wrapper directory is read in full, and no value of one
     /// starts in the working directory.
     programs_placed: bool,
+    /// #13972: the `None` base is there only for [`Self::unseen`], so a write
+    /// before the unseen code is judged without it.
+    none_for_unseen: bool,
 }
 
 impl WorkDirs {
@@ -133,6 +137,7 @@ impl WorkDirs {
             shown: !moved && !unknown && cwd.is_some(),
             unseen,
             programs_placed,
+            none_for_unseen: unseen && !moved && !wrapped,
         }
     }
 
@@ -298,9 +303,12 @@ fn walk(from: &Path, path: &Path) -> PathBuf {
 /// command's directories are not all shown. #13972 fix round: after unseen
 /// code, only a write the wrapped program makes ([`by_program`]) counts them
 /// shown, and every other write that [`starts_in_cwd`] is refused (#13972).
+/// Ruling 04:19Z: only a write after the [`AnchorWrite::Unseen`] mark; one
+/// before it is judged as with no unseen code.
 /// Test: `a_relative_write_after_a_cd_into_a_fenced_tree_is_refused_followup`,
 /// `a_program_directory_keeps_the_hook_directory_judged_followup`,
-/// `a_wrapper_directory_places_only_its_own_program_after_unseen_code_13972`.
+/// `a_wrapper_directory_places_only_its_own_program_after_unseen_code_13972`,
+/// `a_write_before_unseen_code_keeps_its_verdict_13972`.
 pub(super) fn judge_writes(
     anchors: &Anchors,
     writes: &[AnchorWrite],
@@ -309,19 +317,24 @@ pub(super) fn judge_writes(
 ) -> Option<String> {
     let extra = dirs.extra();
     let programs = by_program(writes);
-    writes.iter().zip(programs).find_map(|(write, program)| {
+    let afters = after_unseen(writes);
+    let marks = programs.into_iter().zip(afters);
+    writes.iter().zip(marks).find_map(|(write, (program, after))| {
+        // #13972 ruling 04:19Z: only a write after the unseen code.
+        let unseen = dirs.unseen && after;
         // #13972: after unseen code, a write that starts in the working
         // directory cannot be placed, unless a wrapper placed its program.
-        if dirs.unseen
+        if unseen
             && !(program && dirs.programs_placed)
             && let Some(word) = starts_in_cwd(write)
         {
             return Some(unseen_cwd_reason(&word));
         }
         let literal = relative_literal(write);
-        let shown = dirs.shown && (program || !dirs.unseen);
+        let shown = dirs.shown && (program || !unseen);
         let in_base = dirs
             .bases()
+            .filter(|base| base.is_some() || !dirs.none_for_unseen || unseen)
             .filter(|base| base.is_some() || literal.is_none() || !shown)
             .find_map(|base| anchors.judge(write, base, home));
         if in_base.is_some() || extra.is_empty() {
@@ -391,6 +404,20 @@ fn unseen_cwd_reason(target: &str) -> String {
     )
 }
 
+/// #13972 ruling 04:19Z: for each of `writes`, whether an
+/// [`AnchorWrite::Unseen`] mark comes before it.
+fn after_unseen(writes: &[AnchorWrite]) -> Vec<bool> {
+    let mut past = false;
+    writes
+        .iter()
+        .map(|write| {
+            let after = past;
+            past |= matches!(write, AnchorWrite::Unseen(_));
+            after
+        })
+        .collect()
+}
+
 /// #13972 fix round: for each of `writes`, whether the program a wrapper's
 /// directory runs makes it, as [`AnchorWrite::ProgramDir`] counts them.
 fn by_program(writes: &[AnchorWrite]) -> Vec<bool> {
@@ -402,6 +429,8 @@ fn by_program(writes: &[AnchorWrite]) -> Vec<bool> {
                 left = *program;
                 false
             }
+            // #13972: the mark is no write of a program.
+            AnchorWrite::Unseen(_) => false,
             _ if left > 0 => {
                 left -= 1;
                 true

@@ -117,7 +117,7 @@ impl Unmodeled {
                     if let Some(body) = operands.next() {
                         self.note_body(body);
                         // #13972: a handler body that may change directory.
-                        self.handler_unseen |= handler && !unseen::body_is_clear(body);
+                        self.handler_unseen |= handler && !unseen::handler_body_is_clear(body);
                     }
                 }
                 // #13941: an alias body runs at each use of its name; a body may
@@ -127,7 +127,7 @@ impl Unmodeled {
                         if let Some((_, body)) = operand.split_once('=') {
                             self.note_body(body);
                             // #13972: an alias body that may change directory.
-                            self.handler_unseen |= handler && !unseen::body_is_clear(body);
+                            self.handler_unseen |= handler && !unseen::handler_body_is_clear(body);
                         }
                     }
                 }
@@ -478,4 +478,4 @@ fn runs_in_command_position(words: &[String], at: usize, names: &[&str]) -> bool
 // #13972: whether unseen code may move where a relative write lands.
 #[path = "unseen_dir.rs"]
 mod unseen;
-pub(crate) use unseen::{source_clears, unseen_writes};
+pub(crate) use unseen::{source_clears, unseen_mark, unseen_writes};
