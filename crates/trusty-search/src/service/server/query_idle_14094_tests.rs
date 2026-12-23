@@ -72,6 +72,7 @@ fn resident(state: &SearchAppState, id: &str) -> bool {
 
 /// The pure rule at the boundary: just before, exactly at, and after 12 h.
 #[test]
+#[serial_test::parallel]
 fn query_idle_boundary_just_before_at_and_after_12h() {
     assert!(!query_idle_expired(QUERIED_AT, QUERIED_AT + H12 - 1, H12));
     assert!(query_idle_expired(QUERIED_AT, QUERIED_AT + H12, H12));
@@ -84,6 +85,7 @@ fn query_idle_boundary_just_before_at_and_after_12h() {
 
 /// The clock runs from the latest real query, else from residency start.
 #[test]
+#[serial_test::parallel]
 fn idle_clock_prefers_a_query_and_falls_back_to_residency() {
     assert_eq!(idle_since_unix(Some(10), Some(20), 5), 20);
     assert_eq!(idle_since_unix(Some(30), None, 5), 30);
@@ -93,6 +95,7 @@ fn idle_clock_prefers_a_query_and_falls_back_to_residency() {
 /// `TRUSTY_QUERY_IDLE_EVICT_SECS`: unset is 12 h, `off`/`0` disable, a
 /// number is seconds, garbage falls back to the default.
 #[test]
+#[serial_test::parallel]
 fn query_idle_evict_secs_parses_default_off_and_value() {
     assert_eq!(
         parse_query_idle_evict_secs(None),
@@ -110,6 +113,7 @@ fn query_idle_evict_secs_parses_default_off_and_value() {
 
 /// The guard counts in flight while alive and releases on drop.
 #[test]
+#[serial_test::parallel]
 fn in_flight_guard_counts_and_releases() {
     let activity = QueryActivity::default();
     let id = IndexId::new("a".to_string());
@@ -124,6 +128,7 @@ fn in_flight_guard_counts_and_releases() {
 
 /// Only `stamp` moves the clock, and never backwards; residency does not.
 #[test]
+#[serial_test::parallel]
 fn only_a_stamp_moves_the_query_clock() {
     let activity = QueryActivity::default();
     let id = IndexId::new("a".to_string());
@@ -398,6 +403,7 @@ async fn query_idle_eviction_parks_and_releases_the_charge() {
 
 /// A cold pin with no query in the window, or none ever, is not pre-woken.
 #[test]
+#[serial_test::parallel]
 fn a_lapsed_pin_is_not_pre_woken() {
     let state = SearchAppState::new(IndexRegistry::new());
     let _guards = state.cold_store.register_cold_entries(vec![

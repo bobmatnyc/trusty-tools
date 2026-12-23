@@ -77,6 +77,7 @@ fn id(s: &str) -> IndexId {
 }
 
 #[test]
+#[serial_test::parallel]
 fn estimate_is_chunks_times_ten_kib_plus_the_redb_cache() {
     assert_eq!(BYTES_PER_CHUNK, 10 * 1024);
     assert_eq!(BYTES_PER_INDEX, 64 * MIB);
@@ -89,6 +90,7 @@ fn estimate_is_chunks_times_ten_kib_plus_the_redb_cache() {
 }
 
 #[test]
+#[serial_test::parallel]
 fn budget_env_parses_default_off_and_value() {
     assert_eq!(
         parse_budget_bytes(None),
@@ -107,6 +109,7 @@ fn budget_env_parses_default_off_and_value() {
 /// Two threads race for a budget that holds one load: exactly one is
 /// admitted, the other sees a deficit, and nothing overshoots.
 #[test]
+#[serial_test::parallel]
 fn two_threads_racing_for_the_budget_admit_exactly_one() {
     for _ in 0..200 {
         let budget = Arc::new(ResidentBudget::new(Some(100)));
@@ -291,6 +294,7 @@ async fn budget_sweep_reports_overshoot_when_nothing_is_evictable() {
 
 /// A second admission of an id already being loaded shares that load.
 #[test]
+#[serial_test::parallel]
 fn a_second_load_of_the_same_index_shares_the_reservation() {
     let budget = Arc::new(ResidentBudget::new(Some(100)));
     let first = match budget.try_reserve("a", 60) {
@@ -322,6 +326,7 @@ async fn pre_load_estimate_prefers_the_last_known_charge() {
 
 /// Both refusals render a retryable 503 the socket maps to a retryable code.
 #[test]
+#[serial_test::parallel]
 fn capacity_error_renders_a_retryable_503() {
     let err = CapacityError::Full {
         index_id: "x".into(),
@@ -404,6 +409,7 @@ async fn a_warm_booted_set_over_budget_then_a_cold_load_never_overshoots() {
 /// persisted chunk count, the same formula the charge uses. Fails before the
 /// fix: the estimate was the on-disk size (absent here) plus 64 MiB.
 #[tokio::test]
+#[serial_test::parallel]
 async fn pre_load_estimate_uses_the_persisted_chunk_count() {
     let state = state_with(Some(u64::MAX), &[]);
     let mut big = entry("big", None);
@@ -512,6 +518,7 @@ async fn an_over_budget_restore_never_parks_an_index_with_a_reader_in_flight() {
 /// #14094 review: warm boot keeps only the eager entries that fit the
 /// budget; the rest go cold and lazy-load through admission.
 #[tokio::test]
+#[serial_test::parallel]
 async fn warm_boot_defers_the_eager_entries_over_the_budget() {
     let state = state_with(Some(150 * MIB), &[]);
     let eager: Vec<PersistedIndex> = ["a", "b", "c"]
