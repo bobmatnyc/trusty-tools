@@ -206,6 +206,55 @@ async fn a_set_needs_its_own_lease_on_the_tab() {
     broker.close().await;
 }
 
+/// A worker that never answers, so its command holds the gate.
+struct Stuck;
+
+impl Worker for Stuck {
+    fn live(&self, _: &Owner) -> Result<(), Refusal> {
+        Ok(())
+    }
+    async fn send(&self, _: Command) -> Result<Json, Refusal> {
+        std::future::pending().await
+    }
+    fn drop_connection(&self, _: &str) {}
+}
+
+/// The connection stays here, so only `select` itself can end the new lease.
+#[tokio::test]
+async fn a_takeover_that_gets_no_turn_leaves_no_lease() {
+    let (_dir, broker, _worker) = rig();
+    let core = broker.core();
+    put(core).await;
+    core.lock().claims.clear();
+    let session = Session {
+        id: 2,
+        owner: "owner-2".into(),
+        grant: "g-1".into(),
+        journal: Default::default(),
+        captures: Vec::new(),
+        opened: Vec::new(),
+    };
+    let elsewhere = Owner { tab: 8, ..owner() };
+    let clear = Json::object([("headers", Json::Array(Vec::new()))]);
+    let stuck = core.headers.run(&elsewhere, &clear, Arc::new(Yes), &Stuck);
+    let grant = grant();
+    let taken = tokio::select! {
+        biased;
+        _ = stuck => panic!("the stuck clear answered"),
+        taken = crate::pages_select::select(core, &session, &grant, 7) => taken,
+        () = tokio::time::sleep(Duration::from_secs(5)) => panic!("an unbounded wait"),
+    };
+    assert!(core.lock().claims.is_empty(), "a lease");
+    let want = Refusal::new("HeadersFailed")
+        .with("tab", 7_i64)
+        .with("reason", UNCLEARED)
+        .with("retryable", true);
+    assert_eq!(taken.err(), Some(Stop::Refused(want)));
+    assert_eq!(core.lock().peers.len(), 1, "the connection was dropped");
+    assert!(masked(core), "the headers are still in force");
+    broker.close().await;
+}
+
 /// The record ends with the connection, and nothing is sent.
 #[tokio::test]
 async fn a_lost_connection_drops_the_record() {

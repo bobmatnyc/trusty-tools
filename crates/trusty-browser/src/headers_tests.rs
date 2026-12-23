@@ -739,21 +739,74 @@ async fn a_takeover_clears_only_another_sessions_headers() {
     assert_eq!(record.tell(1, plain()), plain(), "told twice");
 }
 
+/// The dropped connection ends the headers of every tab on it, so each session
+/// is told of its own; the notice does not say that they were cleared.
 #[tokio::test]
-async fn an_unconfirmed_takeover_is_refused_and_told_to_nobody() {
+async fn an_unconfirmed_takeover_is_refused_and_told_as_such() {
+    let lost = |tab: i64| {
+        let row = format!(r#"{{"tab":{tab},"origin":"{SITE}","confirmed":false}}"#);
+        json(&format!(r#"{{"ok":true,"headers_cleared":[{row}]}}"#))
+    };
     for answer in [
         Err(Refusal::new("HeadersFailed")),
         Err(Refusal::new("BrowserDisconnected")),
         Ok(active(1)),
     ] {
-        let worker = FakeWorker::scripted(vec![Ok(active(1)), answer]);
+        let set_twice = vec![Ok(active(1)), Ok(active(1)), answer];
+        let worker = FakeWorker::scripted(set_twice);
         let record = ActiveHeaders::default();
         set(&record, &owner(7, 1), &worker).await;
+        set(&record, &owner(8, 2), &worker).await;
         let taken = record.take_over("gen-1", 7, 2, &worker).await;
         assert!(taken.is_err(), "the tab still has them");
         assert_eq!(*worker.dropped.lock().expect("dropped"), ["gen-1"]);
-        assert_eq!(record.tell(1, plain()), plain());
+        assert_eq!(record.tell(1, plain()), lost(7));
+        assert_eq!(record.tell(2, plain()), lost(8));
+        assert_eq!(record.tell(1, plain()), plain(), "told twice");
     }
+}
+
+/// Only a takeover owes a notice, not a connection that was lost by itself.
+#[tokio::test]
+async fn a_connection_lost_without_a_takeover_leaves_no_notice() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    record.worker_gone("gen-1");
+    assert_eq!(record.tell(1, plain()), plain());
+}
+
+#[tokio::test]
+async fn a_notice_is_told_once() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    assert_eq!(record.take_over("gen-1", 7, 2, &worker).await, Ok(()));
+    assert_eq!(record.tell(1, plain()), told(7));
+    assert_eq!(record.tell(1, plain()), plain());
+}
+
+#[tokio::test]
+async fn a_notice_is_told_to_its_own_session_only() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    assert_eq!(record.take_over("gen-1", 7, 2, &worker).await, Ok(()));
+    assert_eq!(record.tell(2, plain()), plain());
+    assert_eq!(record.tell(1, plain()), told(7));
+}
+
+/// Others' commands hold the gate for too long: nothing is sent or changed.
+#[tokio::test]
+async fn a_takeover_that_gets_no_turn_is_refused() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    let gate = record.gate.lock().await;
+    let taking = record.take_over("gen-1", 7, 2, &worker);
+    let taken = tokio::time::timeout(std::time::Duration::from_secs(5), taking).await;
+    assert!(taken.expect("a bounded wait").is_err());
+    drop(gate);
+    assert_eq!(live_tabs(&record), [7]);
+    assert_eq!(worker.log().len(), 1, "a clear was sent");
+    assert!(worker.dropped.lock().expect("dropped").is_empty());
+    assert_eq!(record.tell(1, plain()), plain());
 }
 
 /// Session ids are not used again, so a notice nobody can hear would stay.

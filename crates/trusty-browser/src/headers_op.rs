@@ -143,10 +143,12 @@ pub(crate) async fn run(
 /// claim stands: `pages_select::select`, `pages_orphans::close` and
 /// `close_tab`. What: `HeadersFailed` with a fixed reason when the clear was
 /// not confirmed; the connection is dropped then, which ends every lease on it
-/// and makes the extension remove its rules, so a retry can succeed.
+/// and makes the extension remove its rules, so a retry can succeed. The same
+/// when earlier commands took too long; then nothing changed but the refusal.
 /// Test: `a_takeover_whose_clear_is_not_confirmed_is_refused`,
 /// `an_opener_clears_another_sessions_headers_before_it_closes_the_tab`,
-/// `close_orphans_clears_another_sessions_headers_first` in `tests/parity_pages.rs`.
+/// `close_orphans_clears_another_sessions_headers_first` in `tests/parity_pages.rs`;
+/// `a_takeover_that_gets_no_turn_leaves_no_lease`.
 pub(crate) async fn take_over(
     core: &Arc<Core>,
     session: &Session,

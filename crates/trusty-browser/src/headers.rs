@@ -66,7 +66,7 @@ use crate::refusal::{PAGE_ERRORS, Refusal, UNFINISHED};
 
 // #14102: the change of a tab's session, split off for the line cap.
 #[path = "headers_takeover.rs"]
-mod takeover;
+pub(crate) mod takeover;
 
 /// The op name, on `agent.sock`, to the worker, and as the MCP tool.
 pub(crate) const OP: &str = "page_headers";
@@ -433,6 +433,8 @@ enum Stage {
     Sending,
     /// The worker confirmed it.
     Live,
+    /// Another session is taking the tab; its owner still stands and is told.
+    Taken,
     /// Its owner ended or its command failed; the worker must clear the tab.
     Ending,
 }
@@ -453,7 +455,7 @@ struct State {
     entries: Vec<Entry>,
     /// Running captures; each keeps every name and value it was told of.
     captures: Vec<Weak<CaptureMasks>>,
-    /// Sets another session's takeover cleared, until their session is told.
+    /// Sets another session's takeover ended, until their session is told.
     cleared: Vec<takeover::Cleared>,
 }
 
@@ -621,18 +623,6 @@ impl ActiveHeaders {
     /// Test: `a_tab_reported_gone_clears_its_headers` in `tests/parity_pages.rs`.
     pub(crate) fn end_tab(&self, generation: &str, tab: i64) -> bool {
         self.end(|o| o.generation == generation && o.tab == tab)
-    }
-
-    /// The worker's connection ended, so no clear can be sent.
-    ///
-    /// The extension removes every rule when its port closes. When the port
-    /// closed because Chrome stopped the worker, that happens at the worker's
-    /// next start, up to about a minute later.
-    /// Call it after [`Worker::live`] became an error for the connection.
-    /// Test: `a_closed_tab_or_lost_worker_drops_its_headers`.
-    pub(crate) fn worker_gone(&self, generation: &str) {
-        let mut state = self.state();
-        state.entries.retain(|e| e.owner.generation != generation);
     }
 
     /// Run one unchecked `page_headers` frame.
