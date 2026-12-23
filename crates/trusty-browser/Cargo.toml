@@ -59,6 +59,9 @@ trusty-common = { workspace = true, features = ["catchup"] }
 trusty-daemon-common = { workspace = true }
 # The shared JSON-RPC envelope types; never rmcp (plan section 2).
 trusty-mcp = { workspace = true }
+# #14102: request header values come from the vault. `server` is the MCP side's
+# `secrets.grant` client; the broker reads with the std-only `granted` client.
+trusty-secrets = { workspace = true, features = ["api", "server"] }
 unicode-normalization = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -67,3 +70,6 @@ keyring = { workspace = true }
 [dev-dependencies]
 # Self dev-dependency: turns on `test-seams` for this crate's own test targets only.
 trusty-browser = { path = ".", features = ["test-seams"] }
+# #14102: an in-process secrets server over `MemoryBackend`, never the Keychain.
+# `test-support` must not reach a production build, so it is declared here only.
+trusty-secrets = { workspace = true, features = ["test-support"] }

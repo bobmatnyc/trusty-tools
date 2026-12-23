@@ -35,6 +35,15 @@ pub mod entropy;
 pub mod frame;
 pub mod grant_store;
 pub mod grants;
+// #14102: vault values for the request headers of one tab and origin.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "#14102: the page_headers op is wired in a later change"
+    )
+)]
+mod headers_grant;
 pub mod host_exe;
 pub mod install_host;
 pub mod keychain_migrate;
