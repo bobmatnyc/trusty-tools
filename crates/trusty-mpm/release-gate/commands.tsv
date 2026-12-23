@@ -183,6 +183,8 @@ secrets unlock	SKIP	-	-	-	-	-	raises the Touch ID presence prompt and opens the 
 secrets lock	SKIP	-	-	-	-	-	ends the live trusty-secrets unlock grant (#10524)
 secrets migrate	SKIP	-	-	-	-	-	moves the login Keychain's trusty items into one vault blob item; Keychain (#10524)
 secrets exec	SKIP	-	-	-	-	-	resolves vault keys into a child env
+secrets vault-preview	SKIP	-	-	-	-	-	needs the trusty-secrets socket and the 1Password op CLI; reads the account vault list (#14103)
+secrets vault-apply	SKIP	-	-	-	-	-	creates 1Password vaults through the trusty-secrets socket (#14103)
 overseer status	SANDBOX	$H	overseer status	-	0	-	D: reads the overseer state through the daemon
 coordinator serve	SANDBOX	$H	coordinator serve --stdio	$FX/initialize.json	0	-	D: JSON-RPC over stdio to the daemon; aliases sm, session-manager, coord
 services list	SKIP	-	-	-	-	-	probes the manifest's service ports on the host, so the result follows the owner's live services; calibration saw a 60 s hang
