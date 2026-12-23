@@ -15,6 +15,7 @@
 //! name, type) and `vault create`; their fail/delay names are `get`,
 //! `vault-list` and `vault-create`. An edit stores its whole template as
 //! `full/<id>` and the `password` field's value as the item's value.
+//! [`OpShim::answer`] makes a subcommand print fixed stdout and exit 0.
 //! Running through `/bin/sh` avoids `ETXTBSY` when another test thread
 //! forks while the script is open for writing.
 //!
@@ -58,6 +59,10 @@ if [ -f "$L/fail.$name" ]; then
   esac
   cat "$L/fail.$name" >&2
   exit 1
+fi
+if [ -f "$L/answer.$name" ]; then
+  cat "$L/answer.$name"
+  exit 0
 fi
 case "$name" in
   list)
@@ -248,6 +253,12 @@ impl OpShim {
     /// `stderr`, and exit 1.
     pub(crate) fn fail(&self, op: &str, stderr: &str) {
         std::fs::write(self.path(&format!("fail.{op}")), stderr).unwrap();
+    }
+
+    /// Make subcommand `op` print exactly `stdout` and exit 0, standing in
+    /// for an `op` that succeeds with empty or malformed output (#14103).
+    pub(crate) fn answer(&self, op: &str, stdout: &str) {
+        std::fs::write(self.path(&format!("answer.{op}")), stdout).unwrap();
     }
 
     /// Make subcommand `op` sleep `secs` seconds before it acts (#7524

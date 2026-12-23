@@ -147,6 +147,55 @@ fn vault_preview_of_a_locked_op_is_unknown_never_missing() {
     assert_eq!(preview.rows[0].status, VaultStatus::Missing);
 }
 
+/// Why: #14103 — an `op vault list` that exits 0 with output that is
+/// empty, malformed, or not a JSON array is `unknown` (`access_unclear`),
+/// never `missing`; only a well-formed `[]` means zero vaults.
+/// Red while empty output read as `[]`.
+/// Test: itself.
+#[test]
+fn vault_preview_of_empty_or_malformed_vault_list_output_is_unknown() {
+    for output in ["", "  \n", "not json", "{\"id\":\"v1\"}", "null", "[1]"] {
+        let (shim, _tmp, backend) = fx(true);
+        shim.answer("vault-list", output);
+        let preview = backend.preview("both", &scope(&["trusty/acme/web", "trusty/acme"]));
+        for row in &preview.rows {
+            assert_eq!(row.status, VaultStatus::Unknown, "{output:?}: {row:?}");
+            assert_eq!(
+                row.reason_code.as_deref(),
+                Some(code::ACCESS_UNCLEAR),
+                "{output:?}"
+            );
+        }
+    }
+    let (shim, _tmp, backend) = fx(true);
+    shim.answer("vault-list", "[]\n");
+    let preview = backend.preview("both", &scope(&["trusty/acme/web"]));
+    assert_eq!(preview.rows[0].status, VaultStatus::Missing);
+}
+
+/// Why: #14103 — an apply whose fresh `op vault list` is empty output
+/// aborts before any create (`access_unclear`), so it cannot make a
+/// duplicate of a vault the listing failed to show.
+/// Red while empty output read as `[]` and every row was `missing`.
+/// Test: itself.
+#[test]
+fn vault_apply_on_empty_vault_list_output_creates_nothing() {
+    let (shim, _tmp, backend) = fx(true);
+    shim.answer("vault-list", "");
+    let vaults = scope(&["trusty/acme/web"]);
+    let preview = backend.preview("both", &vaults);
+    let request = VaultApplyRequest::new(None, preview.preview_id, vec![vault("trusty/acme/web")]);
+    let applied = backend.apply("both", &vaults, &request);
+    assert_eq!(applied.rows.len(), 1);
+    assert_eq!(applied.rows[0].result, ApplyResult::NotCreated);
+    assert_eq!(
+        applied.rows[0].reason.as_deref(),
+        Some(code::ACCESS_UNCLEAR)
+    );
+    assert!(!shim.calls().contains("vault create"), "{}", shim.calls());
+    assert!(shim.vault_names().is_empty());
+}
+
 /// Why: design §2.9 — the preview is read-only: only `op vault list` and
 /// `op item list`; never a read, an item get, a create, edit or delete.
 /// Test: itself.
