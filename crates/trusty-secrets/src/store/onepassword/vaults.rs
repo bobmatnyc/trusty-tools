@@ -81,6 +81,12 @@ fn row(vault: &VaultName, status: VaultStatus, count: usize, reason: Option<&str
 
 impl OnePasswordBackend {
     /// `op vault list --format json`, parsed; any failure is `Err`.
+    ///
+    /// What: only a well-formed JSON array is a listing; `[]` is zero
+    /// vaults. Empty or whitespace output, malformed JSON, or any other JSON
+    /// value is `Err`, so the preview says `unknown` and the apply stops.
+    /// Test: `vault_preview_of_empty_or_malformed_vault_list_output_is_unknown`,
+    /// `vault_apply_on_empty_vault_list_output_creates_nothing`.
     fn vault_list(&self) -> Result<Vec<ListedVault>, SecretsError> {
         let run = self
             .untargeted()?
@@ -89,11 +95,8 @@ impl OnePasswordBackend {
         if run.verdict != Verdict::Ok {
             return Err(self.vault_failed("the 1Password vault list could not be read"));
         }
-        let stdout = run.stdout.expose();
-        if stdout.trim().is_empty() {
-            return Ok(Vec::new());
-        }
-        serde_json::from_str(stdout)
+        // #14103: empty output is not "no vaults"; it fails the parse below.
+        serde_json::from_str(run.stdout.expose())
             .map_err(|_| self.vault_failed("the CLI's vault list did not parse"))
     }
 
@@ -183,13 +186,15 @@ impl OnePasswordBackend {
     ///
     /// Why: names, counts and codes are what the owner decides on; no item
     /// title or value leaves this function.
-    /// What: one `op vault list`; a failure there makes every row `unknown`
-    /// (`access_unclear`), never `missing`. Then one `op item list` per
+    /// What: one `op vault list`; a failure there, or output that is not a
+    /// JSON array, makes every row `unknown` (`access_unclear`), never
+    /// `missing`. Then one `op item list` per
     /// vault with exactly one private exact match. `preview_id` is the hex
     /// SHA-256 over `scope`, the pinned account, and every row's name,
     /// status, reason, count and matched vault ids.
     /// Test: `vault_preview_reports_each_status_and_reason`,
     /// `vault_preview_of_a_locked_op_is_unknown_never_missing`,
+    /// `vault_preview_of_empty_or_malformed_vault_list_output_is_unknown`,
     /// `vault_preview_runs_only_list_calls`.
     pub(crate) fn preview(
         &self,
