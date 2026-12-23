@@ -13,7 +13,24 @@
 //!
 //! Commands to the extension, op [`OP`]: `{tab, origin, headers:[{name,
 //! value}]}` replaces the tab's whole set; `{tab, origin:null, headers:[]}`
-//! clears it. The result is `{active: <number of headers in force>}`.
+//! clears it. The result is `{active: <number of headers in force>}`. The
+//! extension must:
+//!
+//! - run the commands of one tab in arrival order, so a clear always applies
+//!   after an earlier set;
+//! - check that the port and the grant a set came with still stand, right
+//!   before it installs the rules, so a late set adds nothing after a cleanup;
+//! - remove its rules itself when the tab closes, the grant ends, the port
+//!   closes, and at every start of its worker;
+//! - in a capture, mask the values before its own redaction rules, both in
+//!   bodies and in the URL, headers and `status_text`; match the spellings
+//!   `pages_netcap_masks.rs` lists; and keep every value a running capture
+//!   has seen until that capture ends, a cleared one included. The broker's
+//!   mask is the second check and cannot find a value that was already cut.
+//!
+//! On `agent.sock` the op stays out of `refusal::MUTATING`: that list needs a
+//! `request_id`, and a retry carries new grant tokens, so the journal would
+//! answer `Conflict`. A set replaces the whole set, so it can be repeated.
 //! Test: `headers_tests.rs`.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -363,6 +380,12 @@ pub(crate) struct Command {
 /// The worker connections, as this module uses them; the tests fake it.
 pub(crate) trait Worker {
     /// Do the owner's grant, session and worker connection all still stand?
+    ///
+    /// Teardown order: this must turn `false` first; then, under the same
+    /// broker lock, comes [`ActiveHeaders::end_session`],
+    /// [`ActiveHeaders::end_grant`] or [`ActiveHeaders::worker_gone`]; then
+    /// [`ActiveHeaders::settle`] is spawned. In another order a set can begin
+    /// between the two steps and never be marked as ending.
     fn live(&self, owner: &Owner) -> bool;
     /// Send one [`OP`] command and await its result.
     async fn send(&self, command: Command) -> Result<Json, Refusal>;
@@ -447,6 +470,14 @@ fn worker_refusal(exc: &Refusal) -> Refusal {
     }
 }
 
+/// Did the command end with no answer, so that it may still run?
+///
+/// `BrowserDisconnected` is what a lost reply reads for an op outside
+/// `MUTATING`. Test: `a_set_with_no_answer_drops_the_connection`.
+fn unanswered(exc: &Refusal) -> bool {
+    UNFINISHED.contains(&exc.code.as_str())
+}
+
 /// Does the worker report exactly `count` headers in force?
 fn confirms(result: &Json, count: usize) -> bool {
     matches!(result.get("active"), Some(Json::Int(n)) if usize::try_from(*n) == Ok(count))
@@ -524,6 +555,7 @@ impl ActiveHeaders {
 
     /// The agent session ended, however it ended; follow with [`Self::settle`].
     ///
+    /// Call it after [`Worker::live`] turned `false` for the session.
     /// Test: `headers_end_with_their_session_or_grant`.
     pub(crate) fn end_session(&self, session: u64) {
         self.end(|o| o.session == session);
@@ -531,6 +563,7 @@ impl ActiveHeaders {
 
     /// The grant ended; follow with [`Self::settle`].
     ///
+    /// Call it after [`Worker::live`] turned `false` for the grant.
     /// Test: `headers_end_with_their_session_or_grant`.
     pub(crate) fn end_grant(&self, grant: &str) {
         self.end(|o| o.grant == grant);
@@ -548,6 +581,7 @@ impl ActiveHeaders {
 
     /// The worker's connection ended; the extension removes every rule then.
     ///
+    /// Call it after [`Worker::live`] turned `false` for the connection.
     /// Test: `a_closed_tab_or_lost_worker_drops_its_headers`.
     pub(crate) fn worker_gone(&self, generation: &str) {
         let mut state = self.state();
@@ -560,10 +594,14 @@ impl ActiveHeaders {
     /// set that may have applied must be recorded and cleared. What: validates;
     /// resolves off the runtime; records; refuses `GrantEnded` when the owner
     /// ended meanwhile; sends and confirms. A refused or unconfirmed command
-    /// clears the tab, older set included. The reply is built here:
+    /// clears the tab, older set included. A set with no answer may still
+    /// apply, so its clear could be confirmed too early: it drops the
+    /// connection instead, and sends no clear. The reply is built here:
     /// `{ok, tab, origin, headers:[names]}`.
     /// Test: `a_set_is_sent_once_and_replies_without_the_value`,
     /// `a_failed_command_clears_the_tab`,
+    /// `a_set_with_no_answer_drops_the_connection`, `one_command_is_in_flight_at_a_time`,
+    /// `a_session_that_ends_at_the_owner_check_leaves_no_headers`,
     /// `a_grant_that_ends_during_the_read_sends_nothing`.
     pub(crate) async fn run(
         &self,
@@ -611,6 +649,11 @@ impl ActiveHeaders {
                 Refusal::new("GrantEnded")
             }
             Ok(_) => Refusal::new("BrowserRefused"),
+            Err(exc) if unanswered(&exc) => {
+                worker.drop_connection(&owner.generation);
+                self.worker_gone(&owner.generation);
+                return Err(worker_refusal(&exc));
+            }
             Err(exc) => worker_refusal(&exc),
         };
         self.end(|o| same_tab(o, owner));

@@ -71,6 +71,8 @@ struct FakeWorker {
     sent: Mutex<Vec<(i64, Json, usize, String)>>,
     dropped: Mutex<Vec<String>>,
     dead: bool,
+    /// Runs inside the first [`Worker::live`].
+    at_live: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// Runs while a command is in flight.
     during: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
@@ -92,6 +94,9 @@ impl FakeWorker {
 
 impl Worker for FakeWorker {
     fn live(&self, _owner: &Owner) -> bool {
+        if let Some(act) = self.at_live.lock().expect("at_live").take() {
+            act();
+        }
         !self.dead
     }
 
@@ -463,7 +468,6 @@ async fn a_closed_tab_or_lost_worker_drops_its_headers() {
 #[tokio::test]
 async fn a_failed_command_clears_the_tab() {
     for (answer, code) in [
-        (Err(Refusal::new("OutcomeUnknown")), "OutcomeUnknown"),
         (Err(Refusal::new("PermissionNeeded")), "PermissionNeeded"),
         (Ok(active(0)), "BrowserRefused"),
         (Ok(active(2)), "BrowserRefused"),
@@ -479,6 +483,75 @@ async fn a_failed_command_clears_the_tab() {
         assert_eq!(worker.log(), [(7, 1), (7, 1), (7, 0)], "{code}");
         assert!(record.state().entries.is_empty(), "{code}");
     }
+}
+
+/// The set may still apply, so a clear that overtook it would prove nothing.
+#[tokio::test]
+async fn a_set_with_no_answer_drops_the_connection() {
+    for code in ["BrowserDisconnected", "OutcomeUnknown"] {
+        let worker = FakeWorker::scripted(vec![Ok(active(1)), Err(Refusal::new(code))]);
+        let record = ActiveHeaders::default();
+        set(&record, &owner(8, 1), &worker).await;
+        let refused = record
+            .run(&owner(7, 1), &one(), vault_with(""), &worker)
+            .await;
+        assert_eq!(refused.expect_err(code).code, code);
+        assert_eq!(worker.log(), [(8, 1), (7, 1)], "{code}: no clear is sent");
+        assert_eq!(*worker.dropped.lock().expect("dropped"), ["gen-1"]);
+        assert!(record.state().entries.is_empty(), "{code}");
+    }
+}
+
+/// The set is recorded before the owner check, so an end in between marks it.
+#[tokio::test]
+async fn a_session_that_ends_at_the_owner_check_leaves_no_headers() {
+    let record = Arc::new(ActiveHeaders::default());
+    let worker = FakeWorker::default();
+    let ender = Arc::clone(&record);
+    *worker.at_live.lock().expect("at_live") = Some(Box::new(move || ender.end_session(1)));
+    let refused = record
+        .run(&owner(7, 1), &one(), vault_with(""), &worker)
+        .await;
+    assert_eq!(refused.expect_err("ended").code, "GrantEnded");
+    assert_eq!(worker.log(), [(7, 1), (7, 0)]);
+    assert!(record.state().entries.is_empty());
+}
+
+/// Counts the commands in flight; each takes a while to answer.
+#[derive(Default)]
+struct SlowWorker {
+    /// `(in flight, most in flight, total)`.
+    seen: Mutex<(usize, usize, usize)>,
+}
+
+impl Worker for SlowWorker {
+    fn live(&self, _owner: &Owner) -> bool {
+        true
+    }
+
+    async fn send(&self, _command: Command) -> Result<Json, Refusal> {
+        {
+            let mut seen = self.seen.lock().expect("seen");
+            seen.0 += 1;
+            seen.1 = seen.1.max(seen.0);
+            seen.2 += 1;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        self.seen.lock().expect("seen").0 -= 1;
+        Ok(active(1))
+    }
+
+    fn drop_connection(&self, _generation: &str) {}
+}
+
+#[tokio::test]
+async fn one_command_is_in_flight_at_a_time() {
+    let (record, worker) = (ActiveHeaders::default(), SlowWorker::default());
+    let (who, request) = (owner(7, 1), one());
+    let run = || record.run(&who, &request, vault_with(""), &worker);
+    let (first, second) = tokio::join!(run(), run());
+    assert!(first.is_ok() && second.is_ok());
+    assert_eq!(*worker.seen.lock().expect("seen"), (0, 1, 2));
 }
 
 #[tokio::test]
