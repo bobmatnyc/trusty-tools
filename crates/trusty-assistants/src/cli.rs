@@ -8,7 +8,7 @@
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
 //! `approve` (#12453), `list` (#11742), `status` (#13064), `stop` or `agenda` (#12453), `tui` (#12453 I6), `okg ingest`
-//! (#12453), `plan` (#12835), `tasks` (#13437), `contacts` (#13436) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
+//! (#12453), `plan` (#12835), `tasks` (#13437), `contacts` (#13436), `settings` (#14063) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
 //! here opens a network listener; `tui` is an HTTP client of the chat server
 //! only.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
@@ -82,7 +82,9 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " contacts ingest|list|threshold|export|import …\n                        An assistant's work and personal contact tiers (`contacts --help`)\n  ",
     env!("TA_BIN_NAME"),
-    " runner run|install-agent\n                        Serve every assistant instance in one process (`runner --help`)\n\n\
+    " runner run|install-agent\n                        Serve every assistant instance in one process (`runner --help`)\n  ",
+    env!("TA_BIN_NAME"),
+    " settings <family> get|set …\n                        The configuration the console serves as JSON (`settings --help`)\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 
@@ -132,29 +134,13 @@ pub fn run_to_completion() -> Result<()> {
         eprintln!("{failed}");
         std::process::exit(i32::from(crate::okg_ingest_cli::EXIT_ITEMS_FAILED));
     }
-    // #12835: a refused `ta plan` request exits 2; the console maps it to a 4xx.
+    // #12835, #13437, #13436, #14063: a refused plan, tasks, contacts or
+    // settings request exits 2; the console maps it to a 4xx.
     if let Err(e) = &result
-        && let Some(refused) = e.downcast_ref::<crate::plan::PlanError>()
-        && refused.is_refusal()
+        && let Some((refused, code)) = crate::cli_verbs::refusal_exit(e)
     {
         eprintln!("Error: {refused}");
-        std::process::exit(i32::from(crate::plan::EXIT_REFUSED));
-    }
-    // #13437: a refused `ta tasks` request exits 2; a store failure exits 1.
-    if let Err(e) = &result
-        && let Some(refused) = e.downcast_ref::<crate::tasks::TaskError>()
-        && refused.is_refusal()
-    {
-        eprintln!("Error: {refused}");
-        std::process::exit(i32::from(crate::tasks::EXIT_REFUSED));
-    }
-    // #13436: a refused `ta contacts` request exits 2; a store failure exits 1.
-    if let Err(e) = &result
-        && let Some(refused) = e.downcast_ref::<crate::contacts::ContactError>()
-        && refused.is_refusal()
-    {
-        eprintln!("Error: {refused}");
-        std::process::exit(i32::from(crate::contacts::EXIT_REFUSED));
+        std::process::exit(i32::from(code));
     }
     // #12797: `ta handoff --result` printed a state that holds no result.
     if let Err(e) = &result
@@ -219,6 +205,8 @@ enum Command {
     Contacts,
     /// #12951: `runner run|install-agent`, the Assistant Runner.
     Runner,
+    /// #14063: `settings <family> get|set …`, the console config routes.
+    Settings,
     Unknown(String),
 }
 
@@ -256,6 +244,7 @@ fn classify(args: &[String]) -> Command {
         Some("tasks") => Command::Tasks,
         Some("contacts") => Command::Contacts,
         Some("runner") => Command::Runner,
+        Some("settings") => Command::Settings,
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -316,6 +305,7 @@ pub async fn run() -> Result<()> {
         Command::Tasks => crate::tasks::cli::run(&args[2..]).await,
         Command::Contacts => crate::contacts::cli::run(&args[2..]).await,
         Command::Runner => crate::runner::cli(&args[2..]).await,
+        Command::Settings => crate::settings::cli::run(&args[2..]).await,
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
             anyhow::bail!(
