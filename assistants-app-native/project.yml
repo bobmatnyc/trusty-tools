@@ -18,6 +18,7 @@ targets:
       - Sources/TrustyDesktop/RequestSigning.swift
       - Sources/TrustyDesktop/WorkspaceShell.swift
       - Sources/TrustyDesktop/WorkspaceAPI.swift
+      - Sources/TrustyDesktop/WorkspaceFilters.swift
       - Sources/TrustyDesktop/AssetsWorkspace.swift
       - Sources/TrustyDesktop/WorkspaceEditors.swift
       - Sources/TrustyDesktop/WorkspaceSettings.swift
