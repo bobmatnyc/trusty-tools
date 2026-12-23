@@ -180,6 +180,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_upload` | Sets local files under `--upload-root` on an `<input type=file>`. |
 | `page_downloads` | Lists the newest downloads started from the tab's origin, with path and state. |
 | `page_emulate` | Sets the tab's emulation state: `javascript` (false turns it off), `color_scheme` (`light`, `dark`, or null for none), and `width` x `height` (`0` and `0` reset the viewport). Resets when the lease ends. |
+| `page_headers` | Sets 1 to 4 extra request headers on the leased tab for one exact `origin`; `headers` is a list of `{name, value_ref}`. `value_ref` must be `secret://KEY`; a literal value is refused, and no reply, error or audit line holds a value. Each call replaces the whole set, and an empty list clears it. See [Extra request headers](#extra-request-headers) for when they end and what they do not cover. |
 | `browser_open_tab` | Opens a background tab at an `https` URL and returns it already leased to this session. |
 | `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`, even after its lease expired. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session did not open, or one another session now leases, answers `TabNotLeased`. |
 | `browser_close_orphans` | Closes the tabs `browser_tabs` marks `orphaned: true` for this session's own profile. `tabs` limits the call to those ids; an id that is not an orphan is skipped `NotOrphaned`. A tab any session leases is skipped `TabClaimed` and stays open. An orphan leaves the list only when the browser confirms the close. The reply lists `closed` ids and `skipped` entries with `tab` and `reason`. |
@@ -191,6 +192,19 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_release` | Releases a lease taken with `browser_select`. |
 
 The `page_capture_network` file's entry schema is in [docs/reference/trusty-browser-capture-schema.md](../../docs/reference/trusty-browser-capture-schema.md).
+
+#### Extra request headers
+
+`page_headers` is for a site, such as a preview deployment, that accepts a test identity only through a request header (#14102).
+
+- **Values.** `secret://KEY` names a key of the project the agent's MCP server runs in. The MCP server asks the secrets service for a one-shot grant that only the broker can use, so a key denied to agents is refused, and the broker reads the value. Any refusal comes before a value is read or the browser hears of the call.
+- **Order.** Set the headers before `page_navigate`, so the first load carries them, and before `page_capture_network`, which holds the debugger they need: a set during a capture answers `DebuggerBusy`. The capture masks the active names and values.
+- **End.** They end on a clear, when the tab closes, and when this session or the grant ends. They do not end with the lease. They also end when the extension's worker or its connection is lost, or when the user cancels the debugging bar; the agent gets no notice, and the call can be repeated.
+- **Delay.** When Chrome stops the extension's worker, the headers can stay up to about a minute, until it starts again. They still go to the target origin only.
+- **Not covered.** Requests of a shared worker and WebSocket connections do not carry them.
+- **Same site.** Chrome counts other ports and the subdomains of the host as the same site. A page there, or a frame of the origin nested inside another site's frame within it, can cause requests to the origin that carry the headers. Use them only for a host whose every subdomain you trust.
+- **Echo.** A server that repeats a value in its page can expose it to page text and screenshots.
+- **Errors.** `HeadersUnsupported` needs Chrome 145 or later. `HeadersFailed` means Chrome refused the change. `BrowserDisconnected` means the headers are gone; repeat the call.
 
 Read-only observe capabilities are specified in [DOC-97](../../docs/specs/DOC-97-trusty-browser-observe-capabilities.md): the timing observer `page_timing` and the network capture `page_capture_network` (section 4.8.1) ship; the click-path explorer and the API crawler are planned.
 
