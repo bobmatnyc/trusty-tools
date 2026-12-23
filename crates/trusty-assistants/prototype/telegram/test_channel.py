@@ -1,3 +1,4 @@
+import threading
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -94,6 +95,42 @@ class Telegram(RequestCase):
         c.handle(message(5, text="/new"))
         c.handle(message(6, text="different"))
         self.assertNotEqual(tid, c.state()[0])
+
+    def test_failing_typing_and_draft_still_deliver_and_store_the_reply(self):
+        # #14098: both status calls raise; both were tried, and the exact reply still lands.
+        reply = "Exact final reply: 2**3 = 8"
+        self.say(reply)
+        real = self.bot.call
+        tried, drafted = [], threading.Event()
+
+        def call(method, **params):
+            if method in ("sendMessageDraft", "sendChatAction"):
+                tried.append(method)
+                if method == "sendMessageDraft":
+                    drafted.set()
+                raise RuntimeError("Telegram unavailable")
+            return real(method, **params)
+
+        self.bot.call = call
+        tool = {"state": "running", "name": "web_search"}
+        ask = self.chat.ask
+
+        def stepped(text, tid=None, *, progress=None):
+            if progress:  # code with no preview passes none
+                progress("inference", {"state": "running"})  # a draft has text to send
+                progress("tool", tool)
+            drafted.wait(2)  # a real turn outlasts the worker's first two ticks
+            return ask(text, tid, progress=progress)
+
+        with patch("activity.MIN_INTERVAL", 0.01), patch.object(self.chat, "ask", stepped):
+            self.c.handle(message(1, text="hello"))
+        self.assertEqual(sorted(set(tried)), ["sendChatAction", "sendMessageDraft"])
+        self.assertEqual([m["text"] for m in self.bot.messages], [reply])
+        tid = self.c.state()[0]
+        self.assertIsNotNone(tid)
+        turns = self.thread(tid)["turns"]
+        self.assertEqual(1, len(turns))
+        self.assertEqual("hello", turns[0]["text"])
 
     def test_voice_review(self):
         self.say("Thursday")
