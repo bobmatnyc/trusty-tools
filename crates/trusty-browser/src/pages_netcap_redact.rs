@@ -396,7 +396,8 @@ fn body(
 /// through [`redact_headers`], both bodies through [`redact_body`],
 /// `body_skipped`, `body_truncated`, `encoded_bytes`,
 /// `started_ms`, `duration_ms` and `failed`. A wrong type is `BrowserRefused`.
-/// #14102: [`CaptureMasks::entry`] hides the active request headers first.
+/// #14102: [`CaptureMasks::entry`] hides the active request headers
+/// before the rules here; it is the second check, after the extension's own.
 /// Test: `an_active_header_is_masked_in_every_place`,
 /// `the_broker_pass_alone_strips_a_canary_from_every_place`,
 /// `the_broker_drops_what_the_request_did_not_ask_for`, `a_redaction_error_leaves_no_file`.
@@ -419,7 +420,8 @@ pub fn entry(
     {
         return Ok(None);
     }
-    // #14102: before every other rule, so none can cut a value and keep its tail.
+    // #14102: before every other broker rule, so none here cuts a value and keeps its tail.
+    // The extension's rules ran earlier, so it must mask the values first (see `CaptureMasks`).
     let masked = limits.masks.entry(raw, counts);
     let raw = masked.as_ref().unwrap_or(raw);
     let url = raw.get("url").and_then(Json::as_str).ok_or_else(refused)?;

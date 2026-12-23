@@ -6,9 +6,17 @@
 //! names and values. `headers::ActiveHeaders` fills it, at the start and with
 //! every later set, and nothing removes from it, so a clear during the capture
 //! cannot unmask what was already recorded. [`CaptureMasks::entry`] masks one
-//! raw worker entry before any other rule runs, so no other rule can cut a
-//! value and leave its tail. The value is found as it is, percent-encoded
-//! (`+` for a space) and JSON-escaped; other encodings of it are not known.
+//! raw worker entry before any other broker rule runs.
+//!
+//! This is the second check. The extension redacts before it sends an entry,
+//! and its rules can cut a value (`token=CANARY one two` becomes
+//! `token=[REDACTED] one two`); the broker cannot recognise the rest. So the
+//! extension must mask the values first, as `headers.rs` asks of it.
+//!
+//! Found: the value as it is, percent-encoded (repeated too, `+` for a space)
+//! and JSON-escaped; after an authorization scheme such as `Bearer`, also the
+//! part that follows alone. Not found: base64, hex, a hash, HTML entities,
+//! changed letter case, and a value split over several fields.
 //! Test: `src/pages_netcap_masks_tests.rs`.
 
 use std::fmt;
@@ -20,6 +28,9 @@ use crate::pages_netcap_names::{normalize, percent_decode};
 use crate::pages_netcap_redact::{Counts, MASK, NAME_FIELDS, SCAN_CAP, STRING_DEPTH, lower_in};
 use crate::pages_netcap_scan::strip_xssi;
 use crate::pyjson::Json;
+
+/// The authorization schemes whose credential is a secret without the scheme.
+const SCHEMES: [&str; 6] = ["apikey", "basic", "bearer", "digest", "dpop", "token"];
 
 struct Mask {
     /// The name as `normalize` writes it, so `xPreviewId` is `X-Preview-Id`.
@@ -43,13 +54,26 @@ impl CaptureMasks {
     }
 
     /// Hide `name` and `value` for the rest of this capture.
+    ///
+    /// What: of a `Bearer <token>` value the token alone is hidden as well,
+    /// since a server may echo only that.
+    /// Test: `the_part_after_a_scheme_is_masked_alone`.
     pub(crate) fn add(&self, name: &str, value: &SecretValue) {
         // An empty value would match at every position.
-        if !value.is_empty() {
-            self.list().push(Mask {
-                name: normalize(name),
-                value: value.clone(),
-            });
+        if value.is_empty() {
+            return;
+        }
+        let mask = |value: SecretValue| Mask {
+            name: normalize(name),
+            value,
+        };
+        let mut list = self.list();
+        list.push(mask(value.clone()));
+        if let Some((scheme, rest)) = value.expose().split_once(' ')
+            && lower_in(scheme, &SCHEMES)
+            && !rest.trim_start().is_empty()
+        {
+            list.push(mask(SecretValue::new(rest.trim_start())));
         }
     }
 
@@ -254,9 +278,18 @@ fn match_end(text: &[u8], at: usize, value: &[u8]) -> Option<usize> {
     reached.into_iter().max()
 }
 
+/// Most backslashes read as one escape: a quote four JSON layers deep has 15.
+const MAX_ESCAPE: usize = 16;
+
 /// The positions after each spelling of the byte `want` at `at`: itself, `+`
 /// for a space, `%XX` with any number of `%25` layers, and a JSON escape
-/// behind any number of backslashes.
+/// behind at most [`MAX_ESCAPE`] backslashes.
+///
+/// Why: this runs at every byte of page-controlled text, so an unbounded run
+/// of backslashes would cost its length squared. Deeper JSON nesting is not
+/// matched: a quote past four layers, a backslash in the value past three.
+/// Test: `a_long_run_of_backslashes_is_scanned_in_bounded_time`,
+/// `a_quote_four_layers_deep_is_matched`.
 fn spellings(text: &[u8], at: usize, want: u8, out: &mut Vec<usize>) {
     let Some(first) = text.get(at) else { return };
     let hex = |i: usize| {
@@ -280,7 +313,8 @@ fn spellings(text: &[u8], at: usize, want: u8, out: &mut Vec<usize>) {
         }
     }
     if *first == b'\\' {
-        let run = text[at..].iter().take_while(|b| **b == b'\\').count();
+        let escape = text[at..].iter().take(MAX_ESCAPE);
+        let run = escape.take_while(|b| **b == b'\\').count();
         let after = at + run;
         if want == b'\\' {
             let doubled = [2, 4, 8].into_iter().filter(|n| *n <= run);

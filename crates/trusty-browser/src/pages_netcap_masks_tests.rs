@@ -184,9 +184,11 @@ fn an_active_header_is_masked_in_every_place() {
     assert_eq!((counts.headers, counts.query, counts.body_keys), (4, 2, 4));
 }
 
-/// The shared rules would mask `token=` up to the first space and keep the rest.
+/// The shared rules would mask `token=` up to the first space and keep the
+/// rest. This covers the broker's rules on a whole value only: a value the
+/// extension already cut is not recognised, so the extension must mask first.
 #[test]
-fn no_other_rule_leaves_a_tail_of_the_value() {
+fn no_other_broker_rule_leaves_a_tail_of_a_whole_value() {
     let text = r#"{"note":"token=CANARY one two"}"#;
     let raw = raw(vec![("response_body", Json::from(text))]);
     let (line, _) = written(&raw, masks(&[("X-A", "CANARY one two")]));
@@ -198,4 +200,42 @@ fn a_mask_never_shows_its_value_and_ignores_an_empty_one() {
     let shown = format!("{:?}", masks(&[("X-A", CANARY)]));
     assert!(!shown.contains("CANARY") && !shown.contains("X-A"));
     assert!(masks(&[("X-A", "")]).list().is_empty());
+}
+
+/// The scan runs on page-controlled text; squared, this body takes minutes.
+#[test]
+fn a_long_run_of_backslashes_is_scanned_in_bounded_time() {
+    let (done, waited) = std::sync::mpsc::channel();
+    // A thread, so the old scan fails this test instead of holding it.
+    std::thread::spawn(move || {
+        let text = "\\".repeat(1 << 20);
+        let _ = done.send(hide(&text, CANARY) == text);
+    });
+    let same = waited.recv_timeout(std::time::Duration::from_secs(30));
+    assert_eq!(same, Ok(true));
+}
+
+#[test]
+fn a_quote_four_layers_deep_is_matched() {
+    let mut text = r#"a"b"#.to_owned();
+    for _ in 0..4 {
+        text = Json::from(text.as_str()).dumps(false).expect("dumps");
+        text = text[1..text.len() - 1].to_owned();
+    }
+    assert_eq!(text, format!("a{}\"b", "\\".repeat(15)));
+    assert_eq!(hide(&text, r#"a"b"#), MASK);
+}
+
+#[test]
+fn the_part_after_a_scheme_is_masked_alone() {
+    for value in ["Bearer CANARY-1", "bearer  CANARY-1", "Token CANARY-1"] {
+        assert_eq!(hide("got CANARY-1.", value), format!("got {MASK}."));
+        assert_eq!(
+            hide(&format!("got {value}."), value),
+            format!("got {MASK}.")
+        );
+    }
+    // Any other first word is part of the value, and the scheme is no secret.
+    assert_eq!(hide("one two", "CANARY one"), "one two");
+    assert_eq!(hide("Bearer other", "Bearer CANARY-1"), "Bearer other");
 }
