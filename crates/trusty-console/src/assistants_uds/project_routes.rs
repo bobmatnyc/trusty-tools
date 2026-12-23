@@ -132,15 +132,16 @@ pub async fn update(State(state): State<AppState>, body: Bytes) -> Response {
     response
 }
 
+/// A `PATCH` body's `--flag value` pairs and its `roots` as JSON text.
+type PatchFlags<'a> = (Vec<(&'static str, &'a str)>, Option<String>);
+
 /// The `--flag value` pairs of a `PATCH` body, and its `roots` as JSON text.
 ///
 /// # Errors
 ///
 /// A message for a missing `action`, an unknown key, a text field that is
 /// not a string, or a `roots` that is not an array of strings.
-fn patch_flags(
-    fields: &Map<String, Value>,
-) -> Result<(Vec<(&'static str, &str)>, Option<String>), String> {
+fn patch_flags(fields: &Map<String, Value>) -> Result<PatchFlags<'_>, String> {
     if !fields.get("action").is_some_and(Value::is_string) {
         return Err("the body needs an `action` string".into());
     }
