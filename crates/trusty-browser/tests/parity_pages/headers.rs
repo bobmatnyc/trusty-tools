@@ -370,9 +370,11 @@ async fn worker_back(state: &Path) -> UnixStream {
     let mut worker = UnixStream::connect(state.join("service.sock"))
         .await
         .expect("connect");
+    let credential = format!("{{{}}}", credential());
+    let enrolled = Json::parse(credential.as_bytes()).expect("credential");
     let hello = Hello {
         profile: "0dcdaf05-6de3-4872-9ad0-186105244c23",
-        email: "alpha@example.test",
+        email: s(&enrolled, "email"),
         incarnation: "inc-1",
         nonce: &"d".repeat(64),
     };
