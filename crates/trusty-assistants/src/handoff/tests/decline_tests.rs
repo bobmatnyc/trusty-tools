@@ -27,7 +27,8 @@ async fn proposed() -> (tempfile::TempDir, tempfile::TempDir, AssistantHome) {
     let (root, home) = home();
     let project = tempfile::tempdir().expect("project");
     set_project(&home, project.path());
-    propose(&home, Target::Tc, Some("k"), "build it")
+    // See #12453: the instance home stands in for the user home.
+    propose(&home, Some(home.path()), Target::Tc, Some("k"), "build it")
         .await
         .expect("propose");
     (root, project, home)
@@ -46,7 +47,7 @@ async fn approve_k(
         tc,
         architect: &architect,
     };
-    approve(home, "k", clients, &gate.gate()).await
+    approve(home, Some(home.path()), "k", clients, &gate.gate()).await
 }
 
 /// `k` as a freshly opened store reads it, as a restarted daemon would.
@@ -135,7 +136,7 @@ async fn a_decline_survives_a_reopen_of_the_store() {
         tc: &tc,
         architect: &architect,
     };
-    let step = approve_step(&home, "k", false, clients, &gate.gate())
+    let step = approve_step(&home, Some(home.path()), "k", false, clients, &gate.gate())
         .await
         .expect("review");
     let ApproveStep::Review(text) = step else {

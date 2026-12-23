@@ -83,6 +83,7 @@ import owner_route
 import pending_action
 import request_routes
 import thread_names
+import architect_chat
 import thread_routes
 import turn_files
 import turn_stream
@@ -359,10 +360,10 @@ class ChatHandler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, ws.store_attachment(name, data, root))
             elif path == "/api/chat/turn":
                 body = self._read_json()
-                if "device_inference" in body:  # a Mac-signed device turn (device_turn.py)
-                    self._json(HTTPStatus.OK, self.server.device_turns.begin(self, assistant, body))
-                else:
-                    self._json(HTTPStatus.OK, self._post_turn(assistant, body))
+                architect_chat.check_turn(self, assistant.id, body)  # See #12453: raises WorkspaceError
+                device = "device_inference" in body  # a Mac-signed device turn (device_turn.py)
+                begin = self.server.device_turns.begin(self, assistant, body) if device else self._post_turn(assistant, body)
+                self._json(HTTPStatus.OK, begin)
             elif path == "/api/clips":
                 body = self._read_json()
                 turn_id = str(body.get("turn_id", ""))
@@ -395,6 +396,9 @@ class ChatHandler(BaseHTTPRequestHandler):
             raise BadRequest(HTTPStatus.BAD_REQUEST, "live mode needs question text; attachments are not sent")
         if "kind" in body and body["kind"] != ASK_KIND_DIGEST:  # #13525: the console takes digest alone
             raise BadRequest(HTTPStatus.BAD_REQUEST, f'kind must be "{ASK_KIND_DIGEST}" or absent')
+        # A direct coding command belongs to the normal scoped ask engine, never the fleet inbox.
+        if architect_chat.configured(assistant.id) and text.split(maxsplit=1)[0] not in ("/code", "/code-status"):
+            body = dict(body, kind="architect-direct")
         return thread_routes.start_turn(self.server, assistant, body, text, atts)  # #12617: every turn has a thread
 
     def _post_brief(self, assistant: Assistant, body: dict[str, Any]) -> dict[str, Any]:
@@ -426,6 +430,8 @@ class ChatHandler(BaseHTTPRequestHandler):
         try:
             if self.server.backend is None:  # #12617: both emitters strip the thread-name line
                 turn_stream.emit_script(self, assistant, turn_id)
+            elif architect_chat.configured(assistant.id) and assistant.kind_of(turn_id) == "architect-direct":
+                turn_stream.emit_architect(self, assistant, turn_id)
             else:  # #13070: a valid owner token picks the console's tailnet listener
                 backend = self.server.owner_route.pick(self.headers, self.server.backend, turn_id)
                 turn_stream.emit_live(self, assistant, turn_id, backend)

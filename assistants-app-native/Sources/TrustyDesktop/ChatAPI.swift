@@ -149,7 +149,9 @@ struct ChatAPI {
         }
         let (data, response) = try await session.transport.data(for: session.signed(request))
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw ChatError((try? JSONDecoder().decode(Event.self, from: data).error) ?? "TA refused the request.")
+            let reason = try? JSONDecoder().decode(Event.self, from: data).error
+            if reason == "owner_required" { throw ChatError("Couldn’t verify this Mac. Lock and unlock Trusty Assistants, then try again.") }
+            throw ChatError(reason ?? "TA refused the request.")
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -159,6 +161,12 @@ struct ChatAPI {
         let result: Readiness = try await request(["assistants", assistant, "runner", "warm"], data: Data(), type: "application/json")
         guard result.ready else { throw ChatError("Assistant runner unavailable.") }
     }
+
+    #if os(macOS)
+    func usage() async throws -> UsageReport {
+        try await json(["usage"], body: ["zone": TimeZone.current.identifier])
+    }
+    #endif
 
     func agents() async throws -> Agents { try await json(["assistants"]) }
     func directory() async throws -> Directory { try await json(["threads"]) }

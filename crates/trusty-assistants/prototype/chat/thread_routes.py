@@ -245,7 +245,11 @@ def cancel_turn(server: Any, assistant: Any, turn_id: str) -> dict[str, Any]:
         assistant.threads.finish_turn(tid, turn_id, "", None, state="interrupted")
         return {"turn_id": turn_id, "state": "interrupted"}
     if server.backend is not None:  # #13070: the loopback or the owner backend, whichever runs it
-        server.owner_route.cancel(turn_id)
+        if assistant.kind_of(turn_id) == "architect-direct":
+            import architect_chat
+            architect_chat.cancel(turn_id)
+        else:
+            server.owner_route.cancel(turn_id)
     deadline = time.monotonic() + CANCEL_WAIT
     while state == "open" and time.monotonic() < deadline:
         time.sleep(0.05)
