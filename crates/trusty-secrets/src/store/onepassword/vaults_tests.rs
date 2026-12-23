@@ -286,7 +286,7 @@ fn vault_apply_creates_only_the_selected_missing_rows() {
 fn vault_apply_stops_before_any_create_on_each_stop_reason() {
     type Setup = fn(&OpShim);
     let none: Setup = |_| {};
-    let cases: [(&str, bool, Setup, Setup, &str); 7] = [
+    let cases: [(&str, bool, Setup, Setup, &str); 10] = [
         // Stale: a vault appears between the preview and the apply.
         (
             "trusty/acme/new",
@@ -326,6 +326,34 @@ fn vault_apply_stops_before_any_create_on_each_stop_reason() {
             none,
             code::SHARED_VAULT,
         ),
+        (
+            "trusty/acme/variant",
+            true,
+            |s| s.seed_vault("v", "trusty/Acme/variant", "USER_CREATED"),
+            none,
+            code::NAME_VARIANT,
+        ),
+        (
+            "trusty/acme/coll",
+            true,
+            |s| {
+                s.seed_vault("c", "trusty/acme/coll", "USER_CREATED");
+                s.seed("i1", "DUP", "value-a-14103", "PASSWORD");
+                s.seed("i2", "DUP", "value-b-14103", "PASSWORD");
+            },
+            none,
+            code::TITLE_COLLISION,
+        ),
+        (
+            "trusty/acme/foreign",
+            true,
+            |s| {
+                s.seed_vault("f", "trusty/acme/foreign", "USER_CREATED");
+                s.seed("i1", "LOGINKEY", "value-c-14103", "LOGIN");
+            },
+            none,
+            code::FOREIGN_CATEGORY,
+        ),
         // No pinned account: which account would own the vault is unclear.
         ("trusty/acme/new", false, none, none, code::ACCESS_UNCLEAR),
         // Locked at the apply's own re-preview.
@@ -345,9 +373,12 @@ fn vault_apply_stops_before_any_create_on_each_stop_reason() {
             "trusty/acme/here",
             "trusty/acme/dup",
             "trusty/acme/shared",
+            "trusty/acme/variant",
             "trusty/acme/ok",
         ];
-        let vaults = scope(&names);
+        let mut vaults = scope(&names);
+        vaults.push((vault("trusty/acme/coll"), vec![key("DUP")]));
+        vaults.push((vault("trusty/acme/foreign"), vec![key("LOGINKEY")]));
         let preview = backend.preview("both", &vaults);
         between(&shim);
         // A valid missing row rides along and must not be created either.

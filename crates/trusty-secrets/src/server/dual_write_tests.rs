@@ -323,3 +323,143 @@ async fn server_vault_apply_is_refused_without_the_machine_flag() {
     assert!(!shim.spawned(), "a refused apply ran `op`");
     server.stop().await;
 }
+
+/// Why: AC4 — a hung `op` must not hold a vault preview or apply past the
+/// request deadline, and what was not proven stays `unknown` or uncreated.
+/// What: a 3 s deadline against calls that would sleep 30 s, over the
+/// socket: a hung vault list, a hung item list, a hung create, and an apply
+/// whose own fresh listing hangs.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_hung_op_ends_vault_preview_and_apply_at_the_deadline() {
+    const LATEST: Duration = Duration::from_secs(8);
+    for hung in ["vault-list", "list"] {
+        let fx = fixture();
+        machine(&fx, APPLY);
+        let shim = OpShim::new();
+        shim.seed_vault("v1", "trusty/acme/web", "USER_CREATED");
+        shim.delay(hung, 30);
+        let server = start_with_deadline(&fx, &shim).await;
+        let started = std::time::Instant::now();
+        let params = json!({"project": fx.project()});
+        let preview = ok(call(&fx.settings.socket, method::VAULT_PREVIEW, params).await);
+        assert!(started.elapsed() < LATEST, "{hung}: no deadline");
+        assert_eq!(preview["rows"][0]["status"], json!("unknown"), "{hung}");
+        assert_eq!(preview["rows"][0]["reason_code"], json!("access_unclear"));
+        server.stop().await;
+    }
+
+    let fx = fixture();
+    machine(&fx, APPLY);
+    let shim = OpShim::new();
+    let server = start_with_deadline(&fx, &shim).await;
+    let socket = &fx.settings.socket;
+    let params = json!({"project": fx.project()});
+    let preview = ok(call(socket, method::VAULT_PREVIEW, params).await);
+    let apply = json!({"project": fx.project(), "preview_id": preview["preview_id"],
+                       "vaults": ["trusty/acme/web", "trusty/acme"], "confirm": true});
+    shim.delay("vault-create", 30);
+    let started = std::time::Instant::now();
+    let applied = ok(call(socket, method::VAULT_APPLY, apply.clone()).await);
+    assert!(started.elapsed() < LATEST, "a hung create had no deadline");
+    assert_eq!(
+        applied["rows"],
+        json!([{"vault": "trusty/acme/web", "result": "failed", "reason": "create_failed"},
+               {"vault": "trusty/acme", "result": "not_attempted"}])
+    );
+
+    shim.delay("vault-list", 30);
+    let started = std::time::Instant::now();
+    let applied = ok(call(socket, method::VAULT_APPLY, apply).await);
+    assert!(started.elapsed() < LATEST, "a hung listing had no deadline");
+    for row in applied["rows"].as_array().unwrap() {
+        assert_eq!(row["result"], json!("not_created"), "{row}");
+    }
+    let creates = shim.calls().matches("vault create").count();
+    assert_eq!(creates, 1, "the second apply ran a create");
+    assert!(shim.vault_names().is_empty());
+    server.stop().await;
+}
+
+/// A server over `shim`, pinned to an account, with a 3 s request deadline.
+async fn start_with_deadline(fx: &Fixture, shim: &OpShim) -> Running {
+    let mut state = fx.state(over_shim(fx, shim, Some("acct14103")));
+    state.deadline_override = Some(Duration::from_secs(3));
+    fx.start_state(state).await
+}
+
+/// Set in the re-run that [`server_stderr_and_logs_never_carry_a_mirrored_value`]
+/// spawns; names the one test body that may run there.
+const CANARY_CHILD: &str = "TRUSTY_SECRETS_TEST_14103_CANARY_CHILD";
+/// The value both stores hold before an update, a synthetic canary.
+const CANARY_OLD: &str = "sk-old-canary-14103-fedcba9876543210";
+
+/// Why: AC3 — no secret value may reach the server's stderr or a log line.
+/// The fake `op` prints the value it was given, or holds, on its own stderr
+/// when it fails, so a copied `op` message would show here.
+/// What: stderr belongs to the whole process, so this re-runs the test
+/// binary on [`mirrored_canary_child`] and reads everything it printed.
+/// Test: itself.
+#[test]
+fn server_stderr_and_logs_never_carry_a_mirrored_value() {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["mirrored_canary_child", "--test-threads=1", "--nocapture"])
+        .env(CANARY_CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "child failed:\n{stdout}\n{stderr}");
+    assert!(stdout.contains("1 passed"), "child did not run:\n{stdout}");
+    assert!(stderr.contains("canary capture check"), "logs not captured");
+    for value in [VALUE, CANARY_OLD] {
+        assert!(!stderr.contains(value), "a value on stderr:\n{stderr}");
+        assert!(!stdout.contains(value), "a value on stdout:\n{stdout}");
+    }
+}
+
+/// The body of the re-run above, with every log line sent to stderr; a
+/// no-op outside that child.
+/// Test: `server_stderr_and_logs_never_carry_a_mirrored_value`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mirrored_canary_child() {
+    if std::env::var_os(CANARY_CHILD).is_none() {
+        return;
+    }
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(std::io::stderr)
+        .finish();
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+    tracing::info!("canary capture check");
+
+    type Setup = fn(&OpShim);
+    let none: Setup = |_| {};
+    // (both stores hold the old value, the fault, the 1Password outcome)
+    let cases: [(bool, Setup, &str); 6] = [
+        (false, none, "saved"),
+        (false, |s| s.fail("create", "[ERROR] refused"), "failed"),
+        (false, |s| s.answer("list", VALUE), "failed"),
+        (true, none, "updated"),
+        (true, |s| s.fail("edit", "[ERROR] refused"), "failed"),
+        (true, |s| s.fail("read", "[ERROR] refused"), "failed"),
+    ];
+    for (update, fault, want) in cases {
+        let fx = fixture();
+        machine(&fx, MIRRORED);
+        let shim = OpShim::new();
+        if update {
+            shim.seed("item1", "A", CANARY_OLD, "PASSWORD");
+            let old = SecretValue::new(CANARY_OLD);
+            let web = vault("trusty/acme/web");
+            fx.keychain.set(&web, &key("A"), &old).unwrap();
+        }
+        fault(&shim);
+        let server = fx.start_with(over_shim(&fx, &shim, None)).await;
+        let response = set(&fx, "A").await;
+        server.stop().await;
+        let sent = wire(&response);
+        assert!(!sent.contains(VALUE) && !sent.contains(CANARY_OLD));
+        assert_eq!(ok(response)["backends"][1]["outcome"], json!(want));
+    }
+}

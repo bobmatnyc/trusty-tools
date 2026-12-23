@@ -925,6 +925,42 @@ mod over_the_shim {
         assert!(keychain.is_empty());
     }
 
+    /// Why: AC4 — the cap is one total over every `op` call. Each listing
+    /// here ends within it; the second one crosses it. A cap per call would
+    /// let every call finish and both stores be written.
+    /// Test: itself.
+    #[test]
+    fn dual_set_time_cap_is_a_total_over_all_op_calls() {
+        let tmp = TempDir::new().unwrap();
+        let shim = OpShim::new();
+        shim.delay("list", 3);
+        let mirror = shim.backend(&tmp.path().join("tmp"));
+        let (keychain, store) = store(&tmp);
+        let response = dual_set(
+            &store,
+            &mirror,
+            Duration::from_secs(5),
+            &vault(),
+            &key(),
+            &v(NEW),
+            StoreWriter::Person,
+        )
+        .unwrap();
+        assert_eq!(
+            outcomes(&response),
+            (
+                StoreOutcome::Skipped,
+                None,
+                StoreOutcome::Failed,
+                Some(reason::TIMEOUT)
+            )
+        );
+        let calls = shim.calls();
+        assert_eq!(calls.lines().count(), 2, "one call used the cap: {calls}");
+        assert!(keychain.is_empty());
+        assert!(shim.items().is_empty());
+    }
+
     /// A mirrored `set` of [`NEW`] over `shim`; the response and whether
     /// the Keychain is still empty.
     fn set_over(shim: &OpShim) -> (SetResponse, bool) {
