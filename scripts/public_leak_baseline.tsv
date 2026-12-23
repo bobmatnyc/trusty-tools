@@ -1139,7 +1139,6 @@ crates/trusty-secrets/src/store/config_scope_tests.rs	RULING_DATED	1
 crates/trusty-secrets/src/store/grant_cache.rs	RULING_DATED	1
 crates/trusty-secrets/src/store/held_keychain.rs	RULING_DATED	1
 crates/trusty-secrets/src/store/onepassword/item.rs	RULING_DATED	1
-crates/trusty-secrets/src/store/onepassword/mod.rs	RULING_DATED	1
 crates/trusty-secrets/src/store/onepassword/onepassword_tests.rs	RULING_DATED	3
 crates/trusty-secrets/src/store/onepassword/settings.rs	RULING_DATED	1
 crates/trusty-secrets/src/store/store_tests.rs	RULING_DATED	1
