@@ -2,7 +2,6 @@
 
 import json
 import importlib.util
-import re
 import secrets
 import sqlite3
 import time
@@ -10,36 +9,6 @@ import time
 import voice
 from reply_text import parts, visible_reply
 from setup_bot import verify_bot
-
-
-# Only style simple inline spans. Never interpret assistant text as Telegram HTML.
-_INLINE = re.compile(r"(?<![\\`])`([^`\n]+)`(?!`)|(?<![\\*])\*\*([^*\n]+)\*\*(?!\*)")
-
-
-def telegram_text(text):
-    """Return text and explicit Telegram entities, indexed in UTF-16 units."""
-    if "```" in text:
-        return {"text": text}
-    parts, entities = [], []
-    offset = start = 0
-    for match in _INLINE.finditer(text):
-        if len(entities) >= 100:
-            break
-        content = match[1] or match[2]
-        if not content.strip() or (match[2] and "`" in content):
-            continue
-        prefix = text[start : match.start()]
-        parts.extend((prefix, content))
-        offset += len(prefix.encode("utf-16-le")) // 2
-        length = len(content.encode("utf-16-le")) // 2
-        entities.append(
-            dict(type="code" if match[1] else "bold", offset=offset, length=length)
-        )
-        offset += length
-        start = match.end()
-    if not entities:
-        return {"text": text}
-    return {"text": "".join(parts) + text[start:], "entities": entities}
 
 
 class Channel:
@@ -75,7 +44,7 @@ class Channel:
             "SELECT thread,cursor,silent FROM binding WHERE bot=?", (self.id,)
         ).fetchone()
 
-    def send(self, text, payload=None, tid=None, *, formatted=False):
+    def send(self, text, payload=None, tid=None):
         buttons, token = [], secrets.token_urlsafe(12)
         if payload and not actions(payload):
             raise ValueError("Unsupported card")
@@ -99,7 +68,7 @@ class Channel:
         msg = self.bot.call(
             "sendMessage",
             chat_id=self.owner,
-            **(telegram_text(text[:3900]) if formatted else {"text": text[:3900]}),
+            text=text[:3900],
             protect_content=True,
             disable_notification=bool(self.state()[2]),
             link_preview_options={"is_disabled": True},
@@ -136,7 +105,7 @@ class Channel:
         self.db.execute("UPDATE binding SET thread=? WHERE bot=?", (thread, self.id))
         visible = visible_reply(answer)
         for part in parts(visible):
-            self.send(part, tid=thread, formatted=True)
+            self.send(part, tid=thread)
         if visible != answer.strip() or len(answer) > 3800:
             return
         if spoken and answer:

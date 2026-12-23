@@ -1,51 +1,6 @@
 import unittest
 from unittest.mock import Mock
-
-from channel import Channel, telegram_text
-
-
-class ReplyFormatting(unittest.TestCase):
-    def test_entities(self):
-        result = telegram_text("🚂 **Train** — `A&B`\n- **Next**")
-        self.assertEqual(result["text"], "🚂 Train — A&B\n- Next")
-        self.assertEqual(
-            result["entities"],
-            [
-                dict(type="bold", offset=3, length=5),
-                dict(type="code", offset=11, length=3),
-                dict(type="bold", offset=17, length=4),
-            ],
-        )
-
-    def test_opaque(self):
-        for text in (
-            "<b>plain</b>",
-            "**unfinished",
-            "```\n**x**\n```",
-            r"\**literal**",
-        ):
-            self.assertEqual(telegram_text(text), {"text": text})
-        self.assertEqual(telegram_text("`**literal**`")["text"], "**literal**")
-
-    def test_reply_only(self):
-        channel = Mock()
-        channel.chat.ask.return_value = ("thread", "**Connected**")
-        Channel.converse(channel, "hello", None)
-        channel.send.assert_called_once_with(
-            "**Connected**", tid="thread", formatted=True
-        )
-
-    def test_transport(self):
-        channel = Mock(owner=42)
-        channel.state.return_value = (None, 0, False)
-        Channel.send(channel, "**yes**", formatted=True)
-        sent = channel.bot.call.call_args.kwargs
-        self.assertEqual(sent["text"], "yes")
-        self.assertEqual(sent["entities"], [dict(type="bold", offset=0, length=3)])
-        self.assertTrue(sent["protect_content"])
-        self.assertNotIn("parse_mode", sent)
-        Channel.send(channel, "**unchanged**")
-        self.assertEqual(channel.bot.call.call_args.kwargs["text"], "**unchanged**")
+from channel import Channel
 
 
 class FollowUpText(unittest.TestCase):
@@ -67,3 +22,29 @@ class FollowUpText(unittest.TestCase):
         text = "🚂" * 8100
         self.assertEqual(text, "".join(parts(text)))
         self.assertTrue(all(len(chunk) <= 3800 for chunk in parts(text)))
+
+    def test_prose_about_actions_is_not_an_approval(self):
+        from reply_text import visible_reply
+
+        for text in (
+            "There is no pending action today.",
+            "Pending action items are listed below.",
+        ):
+            self.assertEqual(visible_reply(text), text)
+
+    def test_suffix_and_repeated_fences(self):
+        from reply_text import visible_reply
+
+        block = "```ta-request\nprivate\n```"
+        reply = f"Before\n{block}\nAfter\n{block}\nFinal\nthread-name: hidden"
+        self.assertEqual("Before\n\nAfter\n\nFinal", visible_reply(reply))
+
+    def test_plain_text_delivery(self):
+        channel = Mock(owner=42)
+        channel.state.return_value = (None, 0, False)
+        text = "**literal** `raw` & <tag>"
+        Channel.send(channel, text)
+        sent = channel.bot.call.call_args.kwargs
+        self.assertEqual(sent["text"], text)
+        self.assertNotIn("entities", sent)
+        self.assertNotIn("parse_mode", sent)

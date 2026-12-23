@@ -257,7 +257,11 @@ class Telegram(RequestCase):
         with patch.object(
             self.chat,
             "ask",
-            return_value=("test", "x" * 4000 + "Pending action hidden"),
+            return_value=(
+                "test",
+                "x" * 4000
+                + "\nPending action wa-example (reply yes to approve):\nhidden",
+            ),
         ):
             self.c.handle(message(1, text="details"))
         self.assertEqual(1, len(self.bot.messages))
