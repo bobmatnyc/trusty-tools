@@ -81,7 +81,8 @@ impl Core {
 /// can outlast it; a set renews it, and a closed tab drops it. The op is not
 /// journaled (see `headers.rs`).
 /// Test: `a_set_reaches_the_worker_once_and_leaves_no_trace`,
-/// `a_worker_refusal_of_a_set_reaches_the_agent` in `tests/parity_pages.rs`.
+/// `a_worker_refusal_of_a_set_reaches_the_agent`,
+/// `a_lease_is_in_use_while_its_set_runs` in `tests/parity_pages.rs`.
 pub(crate) async fn run(
     core: &Arc<Core>,
     session: &Session,

@@ -274,6 +274,23 @@ async fn a_grant_that_ends_during_a_set_leaves_no_headers() {
     rig.broker.close().await;
 }
 
+/// A slow vault or worker can outlast the lease; no other session may take the
+/// tab before the set is done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lease_is_in_use_while_its_set_runs() {
+    let mut rig = rig().await;
+    let mut other = attach(rig.dir.path()).await;
+    let cmd = rig.ask().await;
+    rig.clock.set(5000.0 + 3600.0);
+    send_json(&mut other, r#"{"op":"select","tab":7}"#).await;
+    let reply = recv_json(&mut other).await;
+    assert_eq!(reply.get("error"), Some(&Json::from("TabClaimed")));
+    rig.confirm(&cmd).await;
+    let reply = recv_json(&mut rig.a).await;
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
+    rig.broker.close().await;
+}
+
 /// Point 2: an agent that dies while its set runs leaves no headers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_that_ends_during_a_set_leaves_no_headers() {

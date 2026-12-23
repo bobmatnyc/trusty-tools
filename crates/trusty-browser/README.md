@@ -197,7 +197,7 @@ The `page_capture_network` file's entry schema is in [docs/reference/trusty-brow
 
 `page_headers` is for a site, such as a preview deployment, that accepts a test identity only through a request header (#14102).
 
-- **Values.** `secret://KEY` names a key of the project the agent's MCP server runs in. The MCP server asks the secrets service for a one-shot grant that only the broker can use, so a key denied to agents is refused, and the broker reads the value. Any refusal comes before a value is read or the browser hears of the call.
+- **Values.** `secret://KEY` names a key of the project the agent's MCP server runs in. The MCP server asks the secrets service for a one-shot grant that only the broker can use, so a key denied to agents is refused, and the broker reads the value. A refused reference refuses the whole call before the browser hears of it.
 - **Order.** Set the headers before `page_navigate`, so the first load carries them, and before `page_capture_network`, which holds the debugger they need: a set during a capture answers `DebuggerBusy`. The capture masks the active names and values.
 - **End.** They end on a clear, when the tab closes, and when this session or the grant ends. They do not end with the lease. They also end when the extension's worker or its connection is lost, or when the user cancels the debugging bar; the agent gets no notice, and the call can be repeated.
 - **Delay.** When Chrome stops the extension's worker, the headers can stay up to about a minute, until it starts again. They still go to the target origin only.

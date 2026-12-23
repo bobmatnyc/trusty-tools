@@ -1,5 +1,6 @@
 //! `page_headers` on a real [`Core`] with fake worker connections (#14102).
 
+use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
@@ -42,6 +43,8 @@ fn owner() -> Owner {
 /// A broker with worker `gen`, grant `g-1` and session 1.
 fn rig() -> (tempfile::TempDir, Broker, UnixStream) {
     let dir = tempfile::tempdir().expect("tempdir");
+    let private = std::fs::Permissions::from_mode(0o700);
+    std::fs::set_permissions(dir.path(), private).expect("chmod");
     let options = BrokerOptions::new(dir.path(), Box::new(MemoryKeyStore::new()));
     let broker = Broker::start(options).expect("start");
     let (ours, worker) = UnixStream::pair().expect("pair");
