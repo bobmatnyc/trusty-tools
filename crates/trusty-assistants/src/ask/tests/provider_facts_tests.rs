@@ -719,3 +719,67 @@ async fn a_fully_routine_promo_goes_to_review() {
     let got = decide_one(promo()).await;
     assert_eq!(got, "review", "routine promo");
 }
+
+#[tokio::test]
+async fn gmail_archive_requires_manual_review_and_unchanged_inbox_mail() {
+    use crate::ask::archive_eligibility::screen_call;
+    use crate::ask::tools::gmail_archive::NAME;
+    let mailbox = Arc::new(Mailbox::default());
+    let facts = source(bound_to(ACCT_A), &mailbox);
+    let args = json!({"message_ids":["abc"]});
+    assert!(screen_call(NAME, &args, &facts).await.is_err());
+    mailbox.put(ACCT_A, "abc", promo());
+    assert_eq!(decision(&facts, "abc").await, "review");
+    let check = screen_call(NAME, &args, &facts).await.unwrap().unwrap();
+    assert!(
+        recheck_approved(
+            NAME,
+            &args,
+            Some(&check),
+            Ok(ACCT_A.into()),
+            Some(&*mailbox)
+        )
+        .await
+        .is_ok()
+    );
+    assert!(
+        recheck_approved(
+            NAME,
+            &args,
+            Some(&check),
+            Ok(ACCT_B.into()),
+            Some(&*mailbox)
+        )
+        .await
+        .is_err()
+    );
+    mailbox.put(
+        ACCT_A,
+        "abc",
+        ProviderMessage {
+            preview_complete: false,
+            ..promo()
+        },
+    );
+    assert!(
+        recheck_approved(
+            NAME,
+            &args,
+            Some(&check),
+            Ok(ACCT_A.into()),
+            Some(&*mailbox)
+        )
+        .await
+        .is_err()
+    );
+    assert!(screen_call(NAME, &args, &facts).await.is_err());
+    mailbox.put(
+        ACCT_A,
+        "abc",
+        ProviderMessage {
+            label_ids: labels(&["IMPORTANT", "INBOX"]),
+            ..promo()
+        },
+    );
+    assert!(screen_call(NAME, &args, &facts).await.is_err());
+}

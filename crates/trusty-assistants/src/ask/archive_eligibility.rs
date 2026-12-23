@@ -43,6 +43,7 @@ use serde_json::{Value, json};
 pub const MAIL_LABEL_TOOLS: &[&str] = &[
     "modify_gmail_messages",
     "mcp__gworkspace__modify_gmail_messages",
+    crate::ask::tools::gmail_archive::NAME,
 ];
 
 /// Argument keys that add or remove labels on a write call.
@@ -258,6 +259,15 @@ pub(crate) fn message_ids(args: &Value) -> Vec<String> {
     ids
 }
 
+/// A manual review is distinct from automatic eligibility. Unknowns may
+/// reach the owner only with complete evidence and a fresh provider digest.
+/// Known action items and important messages still stay put.
+pub(super) fn manual_review(facts: &MessageFacts) -> bool {
+    facts.preview == Preview::Complete
+        && facts.action != Signal::Yes
+        && facts.important != Signal::Yes
+}
+
 /// The decision for message `id` from `source`'s code-built facts, or
 /// `Review` when code holds none.
 // #13772 fix round: the call's arguments are never read here.
@@ -305,6 +315,26 @@ pub async fn screen_call(
 ) -> Result<Option<FactsCheck>, String> {
     if !is_archive_or_label(tool, args) {
         return Ok(None);
+    }
+    if tool == crate::ask::tools::gmail_archive::NAME {
+        if !crate::ask::tools::gmail_archive::valid(args) {
+            return Err("Invalid archive selection.".into());
+        }
+        let mut checked = Vec::new();
+        for id in message_ids(args) {
+            let Some((facts, Some(evidence))) = source.facts_with_digest(&id).await else {
+                return Err(
+                    "Could not verify every selected message. Nothing was proposed.".into(),
+                );
+            };
+            if !manual_review(&facts) {
+                return Err("Selection includes important, actionable or incomplete mail. Keep it for review.".into());
+            }
+            checked.push((id, Some(evidence)));
+        }
+        return facts_check(checked)
+            .map(Some)
+            .ok_or_else(|| "Archive selection spans accounts.".into());
     }
     let ids = message_ids(args);
     let mut decisions: Vec<(String, Decision)> = Vec::with_capacity(ids.len().max(1));

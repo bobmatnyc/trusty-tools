@@ -280,7 +280,16 @@ pub async fn recheck_approved(
         if preview_digest(&msg) != *was {
             return Err(refuse(&id, "the message changed since the proposal"));
         }
-        if archive_eligibility(&build_facts(&msg).facts) != Decision::ArchiveEligible {
+        let facts = build_facts(&msg).facts;
+        if tool == crate::ask::tools::gmail_archive::NAME {
+            if !super::manual_review(&facts) || !msg.label_ids.iter().any(|label| label == "INBOX")
+            {
+                return Err(refuse(
+                    &id,
+                    "the message is no longer available for manual review",
+                ));
+            }
+        } else if archive_eligibility(&facts) != Decision::ArchiveEligible {
             return Err(refuse(&id, "the message is no longer archive-eligible"));
         }
     }
