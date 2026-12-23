@@ -1,0 +1,659 @@
+//! Extra request headers for one tab and one exact origin (`page_headers`, #14102).
+//!
+//! Why: some preview sites accept a test identity only through a request
+//! header. The value is a secret, so it is named by a vault reference, and
+//! the headers must end with the session or grant that set them.
+//! What: [`tool_plan`] and [`frame_plan`] validate a call in the MCP process
+//! and again in the broker; [`tool_frame`] joins a checked call with its
+//! grants. [`ActiveHeaders::run`] resolves every value, records the set, and
+//! only then sends one command to the extension. A set that did not provably
+//! apply, or whose owner ended, is marked ending; [`ActiveHeaders::settle`]
+//! clears it. The record lives in memory only. Refusals carry fixed tokens:
+//! no input, no value and no worker text.
+//!
+//! Commands to the extension, op [`OP`]: `{tab, origin, headers:[{name,
+//! value}]}` replaces the tab's whole set; `{tab, origin:null, headers:[]}`
+//! clears it. The result is `{active: <number of headers in force>}`.
+//! Test: `headers_tests.rs`.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use trusty_secrets::{SecretKey, SecretValue};
+
+use crate::headers_grant::{Resolve, Token, VaultFault, reference};
+use crate::pyjson::Json;
+use crate::refusal::{PAGE_ERRORS, Refusal, UNFINISHED};
+
+/// The op name, on `agent.sock`, to the worker, and as the MCP tool.
+pub(crate) const OP: &str = "page_headers";
+/// Most headers one tab may carry.
+pub(crate) const MAX_HEADERS: usize = 4;
+/// Longest header name, in bytes.
+const MAX_NAME: usize = 64;
+/// Longest header value, in bytes.
+const MAX_VALUE: usize = 8 * 1024;
+/// Longest origin, in bytes: a DNS name, a scheme and a port.
+const MAX_ORIGIN: usize = 270;
+
+/// Names never set, besides every `proxy-`, `sec-` and `access-control-` name:
+/// the browser owns them, or they change how a request is framed or routed.
+const FORBIDDEN: [&str; 24] = [
+    "accept-charset",
+    "accept-encoding",
+    "connection",
+    "content-encoding",
+    "content-length",
+    "cookie",
+    "cookie2",
+    "date",
+    "dnt",
+    "expect",
+    "host",
+    "http2-settings",
+    "keep-alive",
+    "origin",
+    "permissions-policy",
+    "referer",
+    "set-cookie",
+    "set-cookie2",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "upgrade-insecure-requests",
+    "via",
+];
+
+/// Why a call was refused. `Copy`, so it can hold no input.
+///
+/// Test: `no_refusal_repeats_the_input`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum HeaderFault {
+    /// Not `https://host[:port]` or loopback `http://host[:port]` as a browser writes it.
+    #[error("origin_not_exact")]
+    Origin,
+    /// `headers` is not a list of the contract's objects.
+    #[error("headers_malformed")]
+    Shape,
+    /// More than [`MAX_HEADERS`].
+    #[error("too_many_headers")]
+    TooMany,
+    /// Not a header name of at most [`MAX_NAME`] bytes.
+    #[error("name_invalid")]
+    Name,
+    /// A name the browser owns.
+    #[error("name_forbidden")]
+    ForbiddenName,
+    /// The same name twice, in any case.
+    #[error("name_repeated")]
+    RepeatedName,
+    /// The vault's value cannot be a header value.
+    #[error("value_unusable")]
+    Value,
+    /// The reference or its grant failed.
+    #[error(transparent)]
+    Vault(#[from] VaultFault),
+}
+
+impl HeaderFault {
+    /// The refusal frame: a fixed code, field and reason.
+    pub(crate) fn refusal(self) -> Refusal {
+        let (code, field) = match self {
+            HeaderFault::Origin => ("InvalidRequest", "origin"),
+            HeaderFault::Value => ("SecretRefused", "headers"),
+            HeaderFault::Vault(VaultFault::NotAReference | VaultFault::PinnedReference) => {
+                ("InvalidRequest", "headers")
+            }
+            HeaderFault::Vault(_) => ("SecretRefused", "headers"),
+            _ => ("InvalidRequest", "headers"),
+        };
+        Refusal::new(code)
+            .with("field", field)
+            .with("reason", self.to_string())
+    }
+}
+
+/// One exact origin, in the form a browser writes it.
+///
+/// Why: the extension builds its URL filter from this text, so nothing but a
+/// host and port may be in it. What: `https`, or `http` for `127.0.0.1` and
+/// `localhost` only (the hosts Connect grants); a lowercase ASCII host of
+/// letters, digits, `-` and `.`; a port only when it is not the default.
+/// Anything else, a trailing slash included, is refused, never rewritten.
+/// Test: `only_an_exact_origin_is_accepted`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Origin(String);
+
+impl Origin {
+    fn parse(raw: &str) -> Result<Origin, HeaderFault> {
+        let (default, rest) = match (raw.strip_prefix("https://"), raw.strip_prefix("http://")) {
+            (Some(rest), _) => ("443", rest),
+            (_, Some(rest)) => ("80", rest),
+            _ => return Err(HeaderFault::Origin),
+        };
+        let (host, port) = match rest.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (rest, None),
+        };
+        let label = |l: &str| {
+            !l.is_empty()
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        };
+        let port_ok = port.is_none_or(|p| {
+            p != default
+                && !p.starts_with('0')
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && p.parse::<u16>().is_ok()
+        });
+        let secure = default == "443" || matches!(host, "127.0.0.1" | "localhost");
+        if raw.len() <= MAX_ORIGIN && host.split('.').all(label) && port_ok && secure {
+            Ok(Origin(raw.to_owned()))
+        } else {
+            Err(HeaderFault::Origin)
+        }
+    }
+
+    /// The origin text.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// `raw` as a settable header name.
+///
+/// Test: `forbidden_and_malformed_names_are_refused`.
+fn header_name(raw: &str) -> Result<String, HeaderFault> {
+    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+    if raw.len() > MAX_NAME
+        || !raw.bytes().all(token)
+        || !raw.bytes().any(|b| b.is_ascii_alphanumeric())
+    {
+        return Err(HeaderFault::Name);
+    }
+    let lower = raw.to_ascii_lowercase();
+    let family = ["proxy-", "sec-", "access-control-"];
+    if FORBIDDEN.contains(&lower.as_str()) || family.iter().any(|p| lower.starts_with(p)) {
+        return Err(HeaderFault::ForbiddenName);
+    }
+    Ok(raw.to_owned())
+}
+
+/// One header asked for: its name, its vault key, and `G`, the grant.
+#[derive(Debug, Clone)]
+pub(crate) struct Wanted<G> {
+    name: String,
+    pub(crate) key: SecretKey,
+    grant: G,
+}
+
+/// A validated call.
+#[derive(Debug, Clone)]
+pub(crate) enum Plan<G> {
+    /// `headers` was empty: clear the tab.
+    Clear,
+    /// Replace the tab's set.
+    Set {
+        /// The one origin the headers go to.
+        origin: Origin,
+        /// 1 to [`MAX_HEADERS`] headers.
+        headers: Vec<Wanted<G>>,
+    },
+}
+
+/// The MCP tool's arguments: `{name, value_ref}` per header.
+///
+/// Why: a literal is refused in the agent's own process, before any grant or
+/// frame. Test: `a_literal_value_is_refused_on_both_sides`.
+pub(crate) fn tool_plan(args: &Json) -> Result<Plan<()>, HeaderFault> {
+    plan(args, &["name", "value_ref"], |_| Ok(()))
+}
+
+/// The `agent.sock` frame: `{name, value_ref, grant}` per header.
+///
+/// Why: the broker trusts no caller to have validated.
+/// Test: `a_literal_value_is_refused_on_both_sides`, `a_frame_needs_a_grant_per_header`.
+pub(crate) fn frame_plan(request: &Json) -> Result<Plan<Token>, HeaderFault> {
+    plan(request, &["name", "value_ref", "grant"], |header| {
+        let raw = header.get("grant").and_then(Json::as_str);
+        Ok(Token::parse(raw.ok_or(HeaderFault::Shape)?)?)
+    })
+}
+
+fn plan<G>(
+    request: &Json,
+    fields: &[&str],
+    grant: impl Fn(&Json) -> Result<G, HeaderFault>,
+) -> Result<Plan<G>, HeaderFault> {
+    let Some(Json::Array(items)) = request.get("headers") else {
+        return Err(HeaderFault::Shape);
+    };
+    if items.is_empty() {
+        return Ok(Plan::Clear);
+    }
+    if items.len() > MAX_HEADERS {
+        return Err(HeaderFault::TooMany);
+    }
+    let origin = request.get("origin").and_then(Json::as_str);
+    let origin = Origin::parse(origin.ok_or(HeaderFault::Origin)?)?;
+    let mut headers: Vec<Wanted<G>> = Vec::with_capacity(items.len());
+    for item in items {
+        // An unknown field, `value` included, is refused, not ignored.
+        if !crate::pairing::key_set_is(item, fields) {
+            return Err(HeaderFault::Shape);
+        }
+        let text = |k| item.get(k).and_then(Json::as_str).ok_or(HeaderFault::Shape);
+        let name = header_name(text("name")?)?;
+        if headers.iter().any(|h| h.name.eq_ignore_ascii_case(&name)) {
+            return Err(HeaderFault::RepeatedName);
+        }
+        let key = reference(text("value_ref")?)?;
+        let grant = grant(item)?;
+        headers.push(Wanted { name, key, grant });
+    }
+    Ok(Plan::Set { origin, headers })
+}
+
+/// The `origin` and `headers` fields of the `agent.sock` frame.
+///
+/// What: pairs each header with its grant, in order; a count that differs is
+/// refused. Test: `a_tool_call_round_trips_to_the_broker`.
+pub(crate) fn tool_frame(
+    plan: &Plan<()>,
+    grants: &[Token],
+) -> Result<Vec<(&'static str, Json)>, HeaderFault> {
+    let (origin, headers) = match plan {
+        Plan::Clear => (Json::Null, &[][..]),
+        Plan::Set { origin, headers } => (Json::from(origin.as_str()), &headers[..]),
+    };
+    if headers.len() != grants.len() {
+        return Err(HeaderFault::Vault(VaultFault::GrantRefused));
+    }
+    let rows = headers.iter().zip(grants).map(|(h, grant)| {
+        Json::object([
+            ("name", Json::from(h.name.as_str())),
+            ("value_ref", Json::Str(format!("secret://{}", h.key))),
+            ("grant", Json::from(grant.expose())),
+        ])
+    });
+    Ok(vec![
+        ("origin", origin),
+        ("headers", Json::Array(rows.collect())),
+    ])
+}
+
+/// THE SITE CHECK GOES HERE (#14102): may `key`'s value be sent to `origin`?
+///
+/// Why: the owner has not yet ruled between "any site" and "a list of sites
+/// per secret". What: decides nothing. It is called once per header, before
+/// any value is read; a ruling that needs a check returns a `HeaderFault`
+/// from here. Test: none, it has no behaviour.
+fn secret_site_check(_key: &SecretKey, _origin: &Origin) {}
+
+/// One header with its value; `Debug` redacts the value.
+#[derive(Debug, Clone)]
+struct Header {
+    name: String,
+    value: SecretValue,
+}
+
+/// A vault value as a header value.
+///
+/// Why: CR, LF or NUL would forge a header, and an outer space is trimmed on
+/// the wire, so an echo would not match the exact value the capture masks.
+/// What: 1 to [`MAX_VALUE`] printable ASCII bytes, no outer space.
+/// Test: `an_unusable_value_is_refused_without_echo`.
+fn usable(value: &SecretValue) -> bool {
+    let text = value.expose();
+    (1..=MAX_VALUE).contains(&text.len())
+        && text.bytes().all(|b| (0x20..=0x7e).contains(&b))
+        && text.trim().len() == text.len()
+}
+
+/// Every value of a set, or the first fault; blocking.
+///
+/// Test: `one_failed_header_refuses_the_whole_call_and_sends_nothing`.
+fn resolve_all(
+    origin: &Origin,
+    wanted: &[Wanted<Token>],
+    vault: &dyn Resolve,
+) -> Result<Vec<Header>, HeaderFault> {
+    for want in wanted {
+        secret_site_check(&want.key, origin);
+    }
+    wanted
+        .iter()
+        .map(|want| {
+            let value = vault.resolve(&want.key, &want.grant)?;
+            if !usable(&value) {
+                return Err(HeaderFault::Value);
+            }
+            Ok(Header {
+                name: want.name.clone(),
+                value,
+            })
+        })
+        .collect()
+}
+
+/// The tab a set belongs to and who set it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Owner {
+    /// The worker connection the tab id is valid on.
+    pub generation: String,
+    /// The tab.
+    pub tab: i64,
+    /// The grant the call ran under.
+    pub grant: String,
+    /// The agent session that called.
+    pub session: u64,
+}
+
+/// One command for the worker. No `Debug`: `args` may hold the values.
+pub(crate) struct Command {
+    /// The worker, tab and grant to send it to and under.
+    pub to: Owner,
+    /// The [`OP`] arguments.
+    pub args: Vec<(&'static str, Json)>,
+}
+
+/// The worker connections, as this module uses them; the tests fake it.
+pub(crate) trait Worker {
+    /// Do the owner's grant, session and worker connection all still stand?
+    fn live(&self, owner: &Owner) -> bool;
+    /// Send one [`OP`] command and await its result.
+    async fn send(&self, command: Command) -> Result<Json, Refusal>;
+    /// Close the connection `generation` now.
+    fn drop_connection(&self, generation: &str);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Sent, or about to be, and not confirmed.
+    Sending,
+    /// The worker confirmed it.
+    Live,
+    /// Its owner ended or its command failed; the worker must clear the tab.
+    Ending,
+}
+
+/// One set in the record; `Debug` redacts the values.
+#[derive(Debug, Clone)]
+struct Entry {
+    id: u64,
+    owner: Owner,
+    headers: Vec<Header>,
+    stage: Stage,
+}
+
+#[derive(Default)]
+struct State {
+    next: u64,
+    entries: Vec<Entry>,
+}
+
+/// The headers in force, in memory only, so a broker restart leaves none.
+///
+/// Why: the values must stay known for masking until the worker has confirmed
+/// that they are gone. What: an entry has no lease, so a lease release or
+/// expiry cannot end it. [`Self::end_session`] and [`Self::end_grant`] mark
+/// entries for [`Self::settle`]; [`Self::tab_closed`] and
+/// [`Self::worker_gone`] drop them, because the extension has then removed
+/// its rules itself.
+/// Test: `headers_end_with_their_session_or_grant`,
+/// `a_closed_tab_or_lost_worker_drops_its_headers`.
+/// No `Debug`: printing it would take the lock its caller may hold.
+#[derive(Default)]
+pub(crate) struct ActiveHeaders {
+    state: Mutex<State>,
+    /// One command at a time, so a late clear cannot remove a newer set.
+    gate: tokio::sync::Mutex<()>,
+}
+
+/// The arguments of one [`OP`] command.
+fn args(tab: i64, origin: Json, headers: Vec<Json>) -> Vec<(&'static str, Json)> {
+    vec![
+        ("tab", Json::Int(tab)),
+        ("origin", origin),
+        ("headers", Json::Array(headers)),
+    ]
+}
+
+/// The agent's reply: names, never values.
+fn done(owner: &Owner, origin: Json, names: Vec<Json>) -> Json {
+    Json::object([
+        ("ok", Json::Bool(true)),
+        ("tab", Json::Int(owner.tab)),
+        ("origin", origin),
+        ("headers", Json::Array(names)),
+    ])
+}
+
+/// A worker refusal cut to its known code.
+///
+/// Why: a detail field is worker text, which could repeat a value.
+/// Test: `a_worker_refusal_keeps_only_its_code`.
+fn worker_refusal(exc: &Refusal) -> Refusal {
+    let code = exc.code.as_str();
+    if PAGE_ERRORS.contains(&code) || UNFINISHED.contains(&code) {
+        Refusal::new(code)
+    } else {
+        Refusal::new("BrowserRefused")
+    }
+}
+
+/// Does the worker report exactly `count` headers in force?
+fn confirms(result: &Json, count: usize) -> bool {
+    matches!(result.get("active"), Some(Json::Int(n)) if usize::try_from(*n) == Ok(count))
+}
+
+impl ActiveHeaders {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Record a set before it is sent.
+    fn begin(&self, owner: &Owner, headers: Vec<Header>) -> u64 {
+        let mut state = self.state();
+        state.next += 1;
+        let id = state.next;
+        state.entries.push(Entry {
+            id,
+            owner: owner.clone(),
+            headers,
+            stage: Stage::Sending,
+        });
+        id
+    }
+
+    /// The worker confirmed set `id`, which replaced the tab's older sets.
+    ///
+    /// `false` when its owner ended while the command ran: the caller must
+    /// clear the tab. Test: `a_session_that_ends_during_the_command_leaves_no_headers`.
+    fn confirm(&self, id: u64) -> bool {
+        let mut state = self.state();
+        let Some(entry) = state.entries.iter_mut().find(|e| e.id == id) else {
+            return false;
+        };
+        if entry.stage != Stage::Sending {
+            return false;
+        }
+        entry.stage = Stage::Live;
+        let owner = entry.owner.clone();
+        state
+            .entries
+            .retain(|e| e.id == id || !same_tab(&e.owner, &owner));
+        true
+    }
+
+    fn end(&self, which: impl Fn(&Owner) -> bool) {
+        for entry in self.state().entries.iter_mut() {
+            if which(&entry.owner) {
+                entry.stage = Stage::Ending;
+            }
+        }
+    }
+
+    /// The agent session ended, however it ended; follow with [`Self::settle`].
+    ///
+    /// Test: `headers_end_with_their_session_or_grant`.
+    pub(crate) fn end_session(&self, session: u64) {
+        self.end(|o| o.session == session);
+    }
+
+    /// The grant ended; follow with [`Self::settle`].
+    ///
+    /// Test: `headers_end_with_their_session_or_grant`.
+    pub(crate) fn end_grant(&self, grant: &str) {
+        self.end(|o| o.grant == grant);
+    }
+
+    /// The tab closed; the extension removes its rules on the same event.
+    ///
+    /// Test: `a_closed_tab_or_lost_worker_drops_its_headers`.
+    pub(crate) fn tab_closed(&self, generation: &str, tab: i64) {
+        let mut state = self.state();
+        state
+            .entries
+            .retain(|e| !(e.owner.generation == generation && e.owner.tab == tab));
+    }
+
+    /// The worker's connection ended; the extension removes every rule then.
+    ///
+    /// Test: `a_closed_tab_or_lost_worker_drops_its_headers`.
+    pub(crate) fn worker_gone(&self, generation: &str) {
+        let mut state = self.state();
+        state.entries.retain(|e| e.owner.generation != generation);
+    }
+
+    /// Run one unchecked `page_headers` frame.
+    ///
+    /// Why: every value must resolve before the browser hears anything, and a
+    /// set that may have applied must be recorded and cleared. What: validates;
+    /// resolves off the runtime; records; refuses `GrantEnded` when the owner
+    /// ended meanwhile; sends and confirms. A refused or unconfirmed command
+    /// clears the tab, older set included. The reply is built here:
+    /// `{ok, tab, origin, headers:[names]}`.
+    /// Test: `a_set_is_sent_once_and_replies_without_the_value`,
+    /// `a_failed_command_clears_the_tab`,
+    /// `a_grant_that_ends_during_the_read_sends_nothing`.
+    pub(crate) async fn run(
+        &self,
+        owner: &Owner,
+        request: &Json,
+        vault: Arc<dyn Resolve + Send + Sync>,
+        worker: &impl Worker,
+    ) -> Result<Json, Refusal> {
+        let (origin, wanted) = match frame_plan(request).map_err(HeaderFault::refusal)? {
+            Plan::Set { origin, headers } => (origin, headers),
+            Plan::Clear => {
+                let _gate = self.gate.lock().await;
+                self.end(|o| same_tab(o, owner));
+                self.send_clear(owner, worker).await?;
+                return Ok(done(owner, Json::Null, Vec::new()));
+            }
+        };
+        let names = wanted.iter().map(|w| Json::from(w.name.as_str())).collect();
+        let to = origin.clone();
+        let headers = tokio::task::spawn_blocking(move || resolve_all(&to, &wanted, &*vault))
+            .await
+            .map_err(|_| HeaderFault::Vault(VaultFault::Unavailable).refusal())?
+            .map_err(HeaderFault::refusal)?;
+        let _gate = self.gate.lock().await;
+        let count = headers.len();
+        let args = args(
+            owner.tab,
+            Json::from(origin.as_str()),
+            headers.iter().map(Header::wire).collect(),
+        );
+        let reply = done(owner, Json::from(origin.as_str()), names);
+        // #14102: recorded before the owner check and the send, so an owner that
+        // ends at any later point, or a lost reply, still finds the entry.
+        let id = self.begin(owner, headers);
+        if !worker.live(owner) {
+            self.state().entries.retain(|e| e.id != id);
+            return Err(Refusal::new("GrantEnded"));
+        }
+        let to = owner.clone();
+        let refused = match worker.send(Command { to, args }).await {
+            Ok(result) if confirms(&result, count) => {
+                if self.confirm(id) {
+                    return Ok(reply);
+                }
+                Refusal::new("GrantEnded")
+            }
+            Ok(_) => Refusal::new("BrowserRefused"),
+            Err(exc) => worker_refusal(&exc),
+        };
+        self.end(|o| same_tab(o, owner));
+        // A clear that fails has already dropped the connection.
+        let _ = self.send_clear(owner, worker).await;
+        Err(refused)
+    }
+
+    /// Clear one tab; a clear that is not confirmed drops the connection.
+    ///
+    /// Why: headers must not outlive their owner because a command failed, and
+    /// the extension removes every rule when its port closes.
+    /// Test: `a_refused_clear_drops_the_connection`,
+    /// `a_tab_or_op_the_worker_does_not_have_counts_as_cleared`.
+    async fn send_clear(&self, to: &Owner, worker: &impl Worker) -> Result<(), Refusal> {
+        let command = Command {
+            to: to.clone(),
+            args: args(to.tab, Json::Null, Vec::new()),
+        };
+        let refused = match worker.send(command).await {
+            Ok(result) if confirms(&result, 0) => None,
+            Ok(_) => Some(Refusal::new("BrowserRefused")),
+            // A closed tab, or an extension without the op, holds no rule.
+            Err(exc) if ["TabNotFound", "InvalidOperation"].contains(&exc.code.as_str()) => None,
+            Err(exc) => Some(worker_refusal(&exc)),
+        };
+        let Some(refused) = refused else {
+            self.tab_closed(&to.generation, to.tab);
+            return Ok(());
+        };
+        worker.drop_connection(&to.generation);
+        self.worker_gone(&to.generation);
+        Err(refused)
+    }
+
+    /// Clear every tab whose headers ended.
+    ///
+    /// Test: `headers_end_with_their_session_or_grant`.
+    pub(crate) async fn settle(&self, worker: &impl Worker) {
+        let _gate = self.gate.lock().await;
+        loop {
+            // Read again each time: a dropped connection removes entries too.
+            let due = self
+                .state()
+                .entries
+                .iter()
+                .find(|e| e.stage == Stage::Ending)
+                .map(|e| e.owner.clone());
+            let Some(owner) = due else { return };
+            // Either arm of the clear removes the tab's entries.
+            let _ = self.send_clear(&owner, worker).await;
+        }
+    }
+}
+
+impl Header {
+    /// The one place a value becomes frame text.
+    fn wire(&self) -> Json {
+        Json::object([
+            ("name", Json::from(self.name.as_str())),
+            ("value", Json::from(self.value.expose())),
+        ])
+    }
+}
+
+fn same_tab(a: &Owner, b: &Owner) -> bool {
+    a.generation == b.generation && a.tab == b.tab
+}
+
+#[cfg(test)]
+#[path = "headers_tests.rs"]
+mod tests;

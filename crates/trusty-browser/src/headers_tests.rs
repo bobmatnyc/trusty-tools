@@ -1,0 +1,568 @@
+//! `page_headers` in the broker (#14102): validation, refusals and the record.
+//!
+//! The vault and the worker are fakes; every value is invented.
+
+use std::collections::VecDeque;
+
+use super::*;
+
+/// The invented value; no reply, refusal or `Debug` text may hold it.
+const CANARY: &str = "CANARY-14102-header-c0ffee";
+const SITE: &str = "https://app.example.test";
+
+fn json(text: &str) -> Json {
+    Json::parse(text.as_bytes()).expect("json")
+}
+
+fn grant() -> String {
+    "ab".repeat(32)
+}
+
+/// A frame asking for each `(name, reference)` on `origin`.
+fn frame(origin: &str, headers: &[(&str, &str)]) -> Json {
+    let rows = headers.iter().map(|(name, value_ref)| {
+        Json::object([
+            ("name", Json::from(*name)),
+            ("value_ref", Json::from(*value_ref)),
+            ("grant", Json::Str(grant())),
+        ])
+    });
+    Json::object([
+        ("op", Json::from(OP)),
+        ("origin", Json::from(origin)),
+        ("headers", Json::Array(rows.collect())),
+    ])
+}
+
+fn one() -> Json {
+    frame(SITE, &[("X-Preview-Identity", "secret://GOOD")])
+}
+
+/// `GOOD*` keys resolve; `RAW` resolves to `raw`; any other is denied.
+struct FakeVault {
+    raw: String,
+    read: Mutex<Vec<String>>,
+}
+
+impl Resolve for FakeVault {
+    fn resolve(&self, key: &SecretKey, _token: &Token) -> Result<SecretValue, VaultFault> {
+        self.read.lock().expect("log").push(key.to_string());
+        match key.as_str() {
+            "GOOD" => Ok(SecretValue::new(CANARY)),
+            "GOOD2" => Ok(SecretValue::new(format!("{CANARY}-2"))),
+            "RAW" => Ok(SecretValue::new(self.raw.as_str())),
+            "ABSENT" => Err(VaultFault::KeyNotFound),
+            _ => Err(VaultFault::KeyDenied),
+        }
+    }
+}
+
+fn vault_with(raw: &str) -> Arc<FakeVault> {
+    Arc::new(FakeVault {
+        raw: raw.to_owned(),
+        read: Mutex::default(),
+    })
+}
+
+/// A worker that logs commands and answers from `script`, else confirms.
+#[derive(Default)]
+struct FakeWorker {
+    script: Mutex<VecDeque<Result<Json, Refusal>>>,
+    sent: Mutex<Vec<(i64, Json, usize, String)>>,
+    dropped: Mutex<Vec<String>>,
+    dead: bool,
+    /// Runs while a command is in flight.
+    during: Mutex<Option<Box<dyn Fn() + Send>>>,
+}
+
+impl FakeWorker {
+    fn scripted(answers: Vec<Result<Json, Refusal>>) -> FakeWorker {
+        FakeWorker {
+            script: Mutex::new(answers.into()),
+            ..FakeWorker::default()
+        }
+    }
+
+    /// `(tab, header count)` of every command.
+    fn log(&self) -> Vec<(i64, usize)> {
+        let sent = self.sent.lock().expect("sent");
+        sent.iter().map(|(tab, _, n, _)| (*tab, *n)).collect()
+    }
+}
+
+impl Worker for FakeWorker {
+    fn live(&self, _owner: &Owner) -> bool {
+        !self.dead
+    }
+
+    async fn send(&self, command: Command) -> Result<Json, Refusal> {
+        let field = |k: &str| {
+            let found = command.args.iter().find(|(name, _)| *name == k);
+            found.map(|(_, v)| v.clone()).expect("field")
+        };
+        let headers = field("headers");
+        let count = match &headers {
+            Json::Array(items) => items.len(),
+            _ => panic!("headers is a list"),
+        };
+        let text = headers.dumps(false).expect("dumps");
+        let row = (command.to.tab, field("origin"), count, text);
+        self.sent.lock().expect("sent").push(row);
+        if let Some(act) = self.during.lock().expect("during").take() {
+            act();
+        }
+        let scripted = self.script.lock().expect("script").pop_front();
+        scripted.unwrap_or_else(|| Ok(active(count)))
+    }
+
+    fn drop_connection(&self, generation: &str) {
+        let mut dropped = self.dropped.lock().expect("dropped");
+        dropped.push(generation.to_owned());
+    }
+}
+
+fn active(count: usize) -> Json {
+    json(&format!(r#"{{"active":{count}}}"#))
+}
+
+fn owner(tab: i64, session: u64) -> Owner {
+    Owner {
+        generation: "gen-1".to_owned(),
+        tab,
+        grant: "grant-1".to_owned(),
+        session,
+    }
+}
+
+/// The live tabs, sorted.
+fn live_tabs(record: &ActiveHeaders) -> Vec<i64> {
+    let state = record.state();
+    let live = state.entries.iter().filter(|e| e.stage == Stage::Live);
+    let mut tabs: Vec<i64> = live.map(|e| e.owner.tab).collect();
+    tabs.sort_unstable();
+    tabs
+}
+
+fn reason(refusal: &Refusal) -> String {
+    let found = refusal.details.iter().find(|(k, _)| k == "reason");
+    let text = found.and_then(|(_, v)| v.as_str());
+    text.unwrap_or_default().to_owned()
+}
+
+/// Set `one()` on `who` and require success.
+async fn set(record: &ActiveHeaders, who: &Owner, worker: &FakeWorker) {
+    let reply = record.run(who, &one(), vault_with(""), worker).await;
+    reply.expect("set");
+}
+
+#[test]
+fn only_an_exact_origin_is_accepted() {
+    for ok in [
+        "https://app.example.test",
+        "https://app.example.test:8443",
+        "https://10.0.0.1",
+        "http://127.0.0.1:8080",
+        "http://localhost",
+    ] {
+        assert_eq!(Origin::parse(ok).expect(ok).as_str(), ok);
+    }
+    // Joined at run time: the leak check reads a literal userinfo URL as an address.
+    let user = ["https://u", "app.example.test"].join("@");
+    let long = format!("https://{}.test", "a".repeat(300));
+    for bad in [
+        "",
+        "app.example.test",
+        "https://",
+        "https://app.example.test/",
+        "https://app.example.test/path",
+        "https://app.example.test?q",
+        "https://app.example.test#f",
+        "https://*.example.test",
+        "https://App.example.test",
+        "https://app..example.test",
+        "https://app.example.test.",
+        "https://app.example.test:443",
+        "https://app.example.test:",
+        "https://app.example.test:0",
+        "https://app.example.test:08",
+        "https://app.example.test:70000",
+        "https://app.example.test:+1",
+        "http://localhost:80",
+        "http://app.example.test",
+        "http://localhost.example.test",
+        "ws://localhost",
+        "https://app.example.test\n",
+        " https://app.example.test",
+        "https://ex\u{e4}mple.test",
+        "https://[::1]",
+        &user,
+        &long,
+    ] {
+        assert_eq!(Origin::parse(bad), Err(HeaderFault::Origin), "{bad:?}");
+    }
+}
+
+#[test]
+fn forbidden_and_malformed_names_are_refused() {
+    for ok in ["X-Preview-Identity", "authorization", "x_y.z~1"] {
+        assert_eq!(header_name(ok).as_deref(), Ok(ok));
+    }
+    for name in FORBIDDEN {
+        let upper = name.to_uppercase();
+        assert_eq!(header_name(&upper), Err(HeaderFault::ForbiddenName));
+    }
+    for name in ["Proxy-Authorization", "Sec-Fetch-Site", "Access-Control-X"] {
+        assert_eq!(header_name(name), Err(HeaderFault::ForbiddenName));
+    }
+    let long = "a".repeat(MAX_NAME + 1);
+    for name in ["", ":path", "a b", "a\r\nb", "a:b", "\u{e4}", "--", &long] {
+        assert_eq!(header_name(name), Err(HeaderFault::Name), "{name:?}");
+    }
+}
+
+#[test]
+fn a_literal_value_is_refused_on_both_sides() {
+    let literal = |field: &str, extra: &str| {
+        json(&format!(
+            r#"{{"origin":"{SITE}","headers":[{{"name":"X-A","{field}":"{CANARY}"{extra}}}]}}"#
+        ))
+    };
+    let vault = HeaderFault::Vault(VaultFault::NotAReference);
+    let tool = tool_plan(&literal("value_ref", "")).expect_err("literal");
+    assert_eq!(tool, vault);
+    let with_grant = format!(r#","grant":"{}""#, grant());
+    let broker = frame_plan(&literal("value_ref", &with_grant)).expect_err("literal");
+    assert_eq!(broker, vault);
+    // A literal under another field name, alone or beside a reference.
+    let beside = r#","value_ref":"secret://GOOD""#;
+    for extra in ["", beside] {
+        let fault = tool_plan(&literal("value", extra)).expect_err("value");
+        assert_eq!(fault, HeaderFault::Shape);
+    }
+}
+
+#[test]
+fn a_frame_needs_a_grant_per_header() {
+    let row = |grant: &str| {
+        json(&format!(
+            r#"{{"origin":"{SITE}","headers":[{{"name":"X-A","value_ref":"secret://GOOD"{grant}}}]}}"#
+        ))
+    };
+    let missing = frame_plan(&row("")).expect_err("missing");
+    assert_eq!(missing, HeaderFault::Shape);
+    let number = frame_plan(&row(r#","grant":1"#)).expect_err("number");
+    assert_eq!(number, HeaderFault::Shape);
+    let bad = frame_plan(&row(r#","grant":"CANARY""#)).expect_err("malformed");
+    assert_eq!(bad, HeaderFault::Vault(VaultFault::MalformedToken));
+}
+
+#[test]
+fn malformed_lists_are_refused() {
+    for (text, want) in [
+        (r#"{}"#, HeaderFault::Shape),
+        (r#"{"headers":"x"}"#, HeaderFault::Shape),
+        (r#"{"headers":[1]}"#, HeaderFault::Origin),
+        (
+            r#"{"origin":"https://a.test","headers":[1]}"#,
+            HeaderFault::Shape,
+        ),
+        (r#"{"headers":[1,2,3,4,5]}"#, HeaderFault::TooMany),
+    ] {
+        assert_eq!(tool_plan(&json(text)).expect_err(text), want, "{text}");
+    }
+    let twice = [("X-A", "secret://GOOD"), ("x-a", "secret://GOOD2")];
+    let fault = frame_plan(&frame(SITE, &twice)).expect_err("twice");
+    assert_eq!(fault, HeaderFault::RepeatedName);
+}
+
+#[test]
+fn a_tool_call_round_trips_to_the_broker() {
+    let args = json(&format!(
+        r#"{{"origin":"{SITE}","headers":[{{"name":"X-A","value_ref":"secret://GOOD"}}]}}"#
+    ));
+    let plan = tool_plan(&args).expect("plan");
+    assert!(tool_frame(&plan, &[]).is_err(), "a missing grant");
+    let grants = [Token::parse(&grant()).expect("token")];
+    let sent = Json::object(tool_frame(&plan, &grants).expect("frame"));
+    match frame_plan(&sent).expect("broker accepts") {
+        Plan::Set { origin, headers } => {
+            assert_eq!(origin.as_str(), SITE);
+            assert_eq!(headers[0].name, "X-A");
+            assert_eq!(headers[0].key.as_str(), "GOOD");
+        }
+        Plan::Clear => panic!("a set"),
+    }
+    let clear = tool_plan(&json(r#"{"headers":[]}"#)).expect("clear");
+    let sent = Json::object(tool_frame(&clear, &[]).expect("frame"));
+    assert!(matches!(frame_plan(&sent), Ok(Plan::Clear)));
+}
+
+#[test]
+fn no_refusal_repeats_the_input() {
+    let requests = [
+        frame(CANARY, &[("X-A", "secret://GOOD")]),
+        frame(SITE, &[(&format!("{CANARY} "), "secret://GOOD")]),
+        frame(SITE, &[("X-A", CANARY)]),
+        frame(SITE, &[("X-A", &format!("secret://{CANARY}/a/b/c"))]),
+    ];
+    for request in requests {
+        let fault = frame_plan(&request).expect_err("refused");
+        let refusal = fault.refusal();
+        let text = refusal.response().dumps(false).expect("dumps");
+        let all = format!("{text} {refusal:?} {refusal} {fault:?} {fault}");
+        assert!(!all.contains("CANARY"), "{all}");
+        assert_eq!(refusal.code, "InvalidRequest");
+        assert_eq!(reason(&refusal), fault.to_string());
+    }
+}
+
+#[tokio::test]
+async fn a_set_is_sent_once_and_replies_without_the_value() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    let reply = record
+        .run(&owner(7, 1), &one(), vault_with(""), &worker)
+        .await;
+    let reply = reply.expect("set");
+    let want =
+        format!(r#"{{"ok":true,"tab":7,"origin":"{SITE}","headers":["X-Preview-Identity"]}}"#);
+    assert_eq!(reply, json(&want));
+    {
+        let sent = worker.sent.lock().expect("sent");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1, Json::from(SITE));
+        let body = format!(r#"[{{"name":"X-Preview-Identity","value":"{CANARY}"}}]"#);
+        assert_eq!(json(&sent[0].3), json(&body));
+    }
+    assert_eq!(live_tabs(&record), [7]);
+    let debug = format!("{0:?} {0:#?}", record.state().entries);
+    assert!(!debug.contains(CANARY), "{debug}");
+    assert!(debug.contains("X-Preview-Identity"));
+}
+
+#[tokio::test]
+async fn one_failed_header_refuses_the_whole_call_and_sends_nothing() {
+    for (bad, code, why) in [
+        ("secret://DENIED", "SecretRefused", "key_denied"),
+        ("secret://ABSENT", "SecretRefused", "key_not_found"),
+        ("secret://RAW", "SecretRefused", "value_unusable"),
+        (CANARY, "InvalidRequest", "not_a_vault_reference"),
+        (
+            "secret://o/GOOD",
+            "InvalidRequest",
+            "pinned_reference_unsupported",
+        ),
+    ] {
+        let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+        let vault = vault_with(&format!("{CANARY}\r\nX-Forged: 1"));
+        let request = frame(SITE, &[("X-A", "secret://GOOD"), ("X-B", bad)]);
+        let refused = record
+            .run(&owner(7, 1), &request, Arc::clone(&vault) as _, &worker)
+            .await
+            .expect_err(bad);
+        assert_eq!((refused.code.as_str(), &*reason(&refused)), (code, why));
+        assert!(!format!("{refused:?}").contains("CANARY"));
+        assert!(worker.log().is_empty(), "{bad}: nothing is sent");
+        assert!(record.state().entries.is_empty(), "{bad}: nothing recorded");
+        if code == "InvalidRequest" {
+            assert!(vault.read.lock().expect("log").is_empty(), "nothing read");
+        }
+    }
+}
+
+#[test]
+fn an_unusable_value_is_refused_without_echo() {
+    let limit = "v".repeat(MAX_VALUE);
+    for ok in ["v", "Bearer a b", &limit] {
+        assert!(usable(&SecretValue::new(ok)));
+    }
+    let over = "v".repeat(MAX_VALUE + 1);
+    for bad in [
+        "", "a\r\nb", "a\nb", "a\0b", "a\tb", " a", "a ", "\u{e4}", "\u{7f}", &over,
+    ] {
+        assert!(
+            !usable(&SecretValue::new(bad)),
+            "{:?}",
+            &bad[..bad.len().min(9)]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_second_set_replaces_the_first() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    let other = frame(SITE, &[("X-B", "secret://GOOD2")]);
+    let reply = record
+        .run(&owner(7, 1), &other, vault_with(""), &worker)
+        .await;
+    reply.expect("set");
+    assert_eq!(worker.log(), [(7, 1), (7, 1)]);
+    let state = record.state();
+    assert_eq!(state.entries.len(), 1);
+    assert_eq!(state.entries[0].headers[0].name, "X-B");
+}
+
+#[tokio::test]
+async fn a_clear_ends_the_headers() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    set(&record, &owner(8, 1), &worker).await;
+    let clear = json(r#"{"op":"page_headers","origin":null,"headers":[]}"#);
+    let reply = record
+        .run(&owner(7, 1), &clear, vault_with(""), &worker)
+        .await;
+    let want = json(r#"{"ok":true,"tab":7,"origin":null,"headers":[]}"#);
+    assert_eq!(reply, Ok(want));
+    assert_eq!(live_tabs(&record), [8]);
+    assert_eq!(worker.log().last(), Some(&(7, 0)));
+}
+
+#[tokio::test]
+async fn headers_end_with_their_session_or_grant() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    set(&record, &owner(8, 2), &worker).await;
+    let mut other = owner(9, 3);
+    other.grant = "grant-2".to_owned();
+    set(&record, &other, &worker).await;
+    // Nothing ended: nothing is cleared, however often it runs.
+    record.settle(&worker).await;
+    assert_eq!(live_tabs(&record), [7, 8, 9]);
+    record.end_session(1);
+    record.settle(&worker).await;
+    assert_eq!(live_tabs(&record), [8, 9]);
+    record.end_grant("grant-1");
+    record.settle(&worker).await;
+    assert_eq!(live_tabs(&record), [9]);
+    assert_eq!(worker.log()[3..], [(7, 0), (8, 0)]);
+    assert_eq!(record.state().entries.len(), 1);
+    assert!(worker.dropped.lock().expect("dropped").is_empty());
+}
+
+#[tokio::test]
+async fn a_closed_tab_or_lost_worker_drops_its_headers() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    for tab in [7, 8] {
+        set(&record, &owner(tab, 1), &worker).await;
+    }
+    let mut elsewhere = owner(7, 1);
+    elsewhere.generation = "gen-2".to_owned();
+    set(&record, &elsewhere, &worker).await;
+    record.tab_closed("gen-1", 7);
+    assert_eq!(
+        live_tabs(&record),
+        [7, 8],
+        "the same id on another worker stays"
+    );
+    record.worker_gone("gen-1");
+    assert_eq!(live_tabs(&record), [7]);
+    assert_eq!(worker.log().len(), 3, "the extension already removed them");
+}
+
+/// Any answer but a full confirmation clears the tab, the older set included.
+#[tokio::test]
+async fn a_failed_command_clears_the_tab() {
+    for (answer, code) in [
+        (Err(Refusal::new("OutcomeUnknown")), "OutcomeUnknown"),
+        (Err(Refusal::new("PermissionNeeded")), "PermissionNeeded"),
+        (Ok(active(0)), "BrowserRefused"),
+        (Ok(active(2)), "BrowserRefused"),
+        (Ok(Json::Null), "BrowserRefused"),
+    ] {
+        let worker = FakeWorker::scripted(vec![Ok(active(1)), answer]);
+        let record = ActiveHeaders::default();
+        set(&record, &owner(7, 1), &worker).await;
+        let refused = record
+            .run(&owner(7, 1), &one(), vault_with(""), &worker)
+            .await;
+        assert_eq!(refused.expect_err(code).code, code);
+        assert_eq!(worker.log(), [(7, 1), (7, 1), (7, 0)], "{code}");
+        assert!(record.state().entries.is_empty(), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_clear_drops_the_connection() {
+    for answer in [
+        Err(Refusal::new("OutcomeUnknown")),
+        Err(Refusal::new("UnknownGrant")),
+        Ok(active(1)),
+        Ok(Json::Null),
+    ] {
+        let worker = FakeWorker::scripted(vec![Ok(active(1)), answer]);
+        let record = ActiveHeaders::default();
+        set(&record, &owner(7, 1), &worker).await;
+        record.end_session(1);
+        record.settle(&worker).await;
+        assert_eq!(*worker.dropped.lock().expect("dropped"), ["gen-1"]);
+        assert!(record.state().entries.is_empty());
+    }
+    // An explicit clear that fails is refused as well.
+    let worker = FakeWorker::scripted(vec![Err(Refusal::new("OutcomeUnknown"))]);
+    let clear = frame(SITE, &[]);
+    let record = ActiveHeaders::default();
+    let reply = record
+        .run(&owner(7, 1), &clear, vault_with(""), &worker)
+        .await;
+    assert_eq!(reply.expect_err("refused").code, "OutcomeUnknown");
+    assert_eq!(*worker.dropped.lock().expect("dropped"), ["gen-1"]);
+}
+
+#[tokio::test]
+async fn a_tab_or_op_the_worker_does_not_have_counts_as_cleared() {
+    for code in ["TabNotFound", "InvalidOperation"] {
+        let worker = FakeWorker::scripted(vec![Ok(active(1)), Err(Refusal::new(code))]);
+        let record = ActiveHeaders::default();
+        set(&record, &owner(7, 1), &worker).await;
+        record.end_session(1);
+        record.settle(&worker).await;
+        assert!(worker.dropped.lock().expect("dropped").is_empty(), "{code}");
+        assert!(record.state().entries.is_empty(), "{code}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_that_ends_during_the_command_leaves_no_headers() {
+    let record = Arc::new(ActiveHeaders::default());
+    let worker = FakeWorker::default();
+    let ender = Arc::clone(&record);
+    *worker.during.lock().expect("during") = Some(Box::new(move || ender.end_session(1)));
+    let refused = record
+        .run(&owner(7, 1), &one(), vault_with(""), &worker)
+        .await;
+    assert_eq!(refused.expect_err("ended").code, "GrantEnded");
+    assert_eq!(worker.log(), [(7, 1), (7, 0)]);
+    assert!(record.state().entries.is_empty());
+}
+
+#[tokio::test]
+async fn a_grant_that_ends_during_the_read_sends_nothing() {
+    let worker = FakeWorker {
+        dead: true,
+        ..FakeWorker::default()
+    };
+    let record = ActiveHeaders::default();
+    let refused = record
+        .run(&owner(7, 1), &one(), vault_with(""), &worker)
+        .await;
+    assert_eq!(refused.expect_err("ended").code, "GrantEnded");
+    assert!(worker.log().is_empty());
+    assert!(record.state().entries.is_empty());
+}
+
+#[tokio::test]
+async fn a_worker_refusal_keeps_only_its_code() {
+    let echo = |code: &str| Err(Refusal::new(code).with("cause", CANARY));
+    for (code, want) in [
+        ("DebuggerBusy", "DebuggerBusy"),
+        ("OutcomeUnknown", "OutcomeUnknown"),
+        (CANARY, "BrowserRefused"),
+    ] {
+        let worker = FakeWorker::scripted(vec![echo(code)]);
+        let record = ActiveHeaders::default();
+        let refused = record
+            .run(&owner(7, 1), &one(), vault_with(""), &worker)
+            .await;
+        assert_eq!(refused.expect_err(code), Refusal::new(want));
+    }
+}

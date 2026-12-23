@@ -35,7 +35,15 @@ pub mod entropy;
 pub mod frame;
 pub mod grant_store;
 pub mod grants;
-// #14102: vault values for the request headers of one tab and origin.
+// #14102: extra request headers of one tab and origin, and their vault values.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "#14102: the page_headers op is wired in a later change"
+    )
+)]
+mod headers;
 #[cfg_attr(
     not(test),
     expect(
