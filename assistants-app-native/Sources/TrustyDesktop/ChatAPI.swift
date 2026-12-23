@@ -52,6 +52,7 @@ struct TurnStep: Codable {
     var agent: String? = nil
     var text: String? = nil
     var ms: Int? = nil
+    var failed: Bool? = nil
 
     var label: String? {
         switch kind {
