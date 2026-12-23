@@ -137,3 +137,325 @@ async fn set_stopped_prints_stopped_not_stored() {
     );
     assert_eq!(fx.methods(), [method::SCOPES, method::SET]);
 }
+
+/// The mask the daemon returns for [`VALUE`].
+fn masked() -> String {
+    format!("{HEAD}…{END} [24 chars]")
+}
+
+/// A `set` answer with `outcome`, per-store `rows` and the flag.
+fn set_answer(outcome: &str, rows: Value, reconcile: bool) -> Value {
+    ok(json!({
+        "outcome": outcome,
+        "masked": masked(),
+        "backends": rows,
+        "reconciliation_needed": reconcile,
+    }))
+}
+
+/// Run a mirrored `tm secrets set K <extra>` against `answer`.
+async fn set_with(answer: Value, extra: &[&str]) -> Outcome {
+    let fx = fake(vec![(method::SET, answer)]).await;
+    let args: Vec<&str> = ["set", "K"]
+        .into_iter()
+        .chain(extra.iter().copied())
+        .collect();
+    let outcome = fx.run(VALUE, &args).await;
+    assert_eq!(fx.methods(), [method::SCOPES, method::SET]);
+    outcome
+}
+
+/// `--help` text of `tm secrets <args>`.
+fn help_of(args: &[&str]) -> String {
+    let argv: Vec<String> = ["tm", "secrets"]
+        .into_iter()
+        .chain(args.iter().copied())
+        .chain(["--help"])
+        .map(str::to_owned)
+        .collect();
+    // #11431: the full `tm` parse needs a large stack.
+    let parsed = std::thread::Builder::new()
+        .stack_size(PARSE_STACK_BYTES)
+        .spawn(move || Cli::try_parse_from(argv).map(|_| ()))
+        .expect("spawn the parse thread")
+        .join()
+        .expect("the parse thread");
+    let error = parsed.expect_err("--help ends the parse");
+    assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+    error.to_string()
+}
+
+/// Why: #14103 — success only when both stores confirm; each store has its
+/// own line before the confirmation.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_mirrored_both_confirm_exits_0_and_lists_each_store() {
+    let rows = json!([
+        { "backend": "keychain", "outcome": "saved" },
+        { "backend": "onepassword", "outcome": "saved" },
+    ]);
+    let outcome = set_with(set_answer("new", rows, false), &[]).await;
+    assert_eq!(outcome.err, None);
+    assert_eq!(outcome.exit, exit::OK);
+    assert_eq!(
+        outcome.out,
+        format!(
+            "keychain     saved\nonepassword  saved\n(new) secret set K: {}\n",
+            masked()
+        )
+    );
+}
+
+/// Why: #14103 — a value already in both stores is a success.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_mirrored_exists_same_exits_0() {
+    let rows = json!([
+        { "backend": "keychain", "outcome": "exists_same" },
+        { "backend": "onepassword", "outcome": "exists_same" },
+    ]);
+    let outcome = set_with(set_answer("updated", rows, false), &[]).await;
+    assert_eq!(outcome.exit, exit::OK, "{:?}", outcome.err);
+    assert!(
+        outcome.out.contains("keychain     exists_same\n"),
+        "{}",
+        outcome.out
+    );
+    assert!(
+        outcome
+            .out
+            .ends_with(&format!("(updated) secret set K: {}\n", masked()))
+    );
+}
+
+/// Why: #14103 — a conflict names the store and says nothing was written
+/// to it; exit 3 when the daemon does not also ask for reconciliation.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_mirrored_conflict_exits_3_names_store_and_writes_nothing_to_it() {
+    let rows = json!([
+        { "backend": "keychain", "outcome": "skipped" },
+        { "backend": "onepassword", "outcome": "conflict", "reason": "reconciliation_needed" },
+    ]);
+    let outcome = set_with(set_answer("stopped", rows, false), &[]).await;
+    assert_eq!(outcome.exit, exit::CONFLICT);
+    assert!(
+        outcome
+            .out
+            .contains("onepassword  conflict (reconciliation_needed)\n"),
+        "{}",
+        outcome.out
+    );
+    assert!(!outcome.out.contains("secret set K:"), "{}", outcome.out);
+    let err = outcome.err();
+    assert!(
+        err.contains("(stopped) secret set K: nothing written"),
+        "{err}"
+    );
+    assert!(err.contains("onepassword conflict"), "{err}");
+}
+
+/// Why: #14103 — the daemon's conflict answer carries
+/// `reconciliation_needed`, which outranks the conflict: exit 4.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_reconciliation_needed_exits_4() {
+    let rows = json!([
+        { "backend": "keychain", "outcome": "skipped" },
+        { "backend": "onepassword", "outcome": "conflict", "reason": "reconciliation_needed" },
+    ]);
+    let outcome = set_with(set_answer("stopped", rows, true), &[]).await;
+    assert_eq!(outcome.exit, exit::RECONCILIATION_NEEDED);
+    assert!(
+        outcome.err().contains("reconcile by hand"),
+        "{}",
+        outcome.err()
+    );
+}
+
+/// Why: #14103 — one store written and one failed is not a success: no
+/// confirmation line, exit 5, and the summary counts the stores.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_mirrored_partial_failure_exits_5_and_not_success_line() {
+    let rows = json!([
+        { "backend": "keychain", "outcome": "saved" },
+        { "backend": "onepassword", "outcome": "failed", "reason": "timeout" },
+    ]);
+    let outcome = set_with(set_answer("new", rows, false), &[]).await;
+    assert_eq!(outcome.exit, exit::FAILED);
+    assert_eq!(
+        outcome.out,
+        "keychain     saved\nonepassword  failed (timeout)\n"
+    );
+    let err = outcome.err();
+    assert!(
+        err.contains("secret set K: stored in 1 of 2 stores; onepassword failed (timeout)"),
+        "{err}"
+    );
+}
+
+/// Why: #14103 — a stopped set with no failed or conflicting store is
+/// exit 6, never "stored".
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_stopped_prints_stopped_not_stored_exit_6() {
+    let rows = json!([
+        { "backend": "keychain", "outcome": "skipped" },
+        { "backend": "onepassword", "outcome": "skipped" },
+    ]);
+    let outcome = set_with(set_answer("stopped", rows, false), &[]).await;
+    assert_eq!(outcome.exit, exit::STOPPED);
+    assert!(!outcome.out.contains("stored"), "{}", outcome.out);
+    assert!(
+        outcome
+            .err()
+            .contains("(stopped) secret set K: nothing written"),
+        "{}",
+        outcome.err()
+    );
+}
+
+/// Why: Architect ruling 2026-12-23 (a) — the codes and their precedence
+/// 4, 5, 3, 6, asserted on the rule and on `set --help`.
+/// Test: itself.
+#[test]
+fn set_exit_precedence_is_4_5_3_6() {
+    let row = |store: &str, outcome: &str| json!({ "backend": store, "outcome": outcome });
+    let cases = [
+        // (outcome, rows, reconciliation_needed, exit)
+        (
+            "stopped",
+            json!([row("keychain", "failed"), row("onepassword", "conflict")]),
+            true,
+            4,
+        ),
+        (
+            "stopped",
+            json!([row("keychain", "failed"), row("onepassword", "conflict")]),
+            false,
+            5,
+        ),
+        (
+            "stopped",
+            json!([row("keychain", "skipped"), row("onepassword", "conflict")]),
+            false,
+            3,
+        ),
+        (
+            "stopped",
+            json!([row("keychain", "skipped"), row("onepassword", "skipped")]),
+            false,
+            6,
+        ),
+        (
+            "new",
+            json!([row("keychain", "saved"), row("onepassword", "skipped")]),
+            false,
+            5,
+        ),
+        (
+            "new",
+            json!([row("keychain", "saved"), row("onepassword", "saved")]),
+            false,
+            0,
+        ),
+        (
+            "updated",
+            json!([
+                row("keychain", "updated"),
+                row("onepassword", "exists_same")
+            ]),
+            false,
+            0,
+        ),
+        ("new", json!([]), false, 0),
+    ];
+    for (outcome, rows, reconcile, code) in cases {
+        let answer = set_answer(outcome, rows.clone(), reconcile);
+        let response: trusty_secrets::api::methods::SetResponse =
+            serde_json::from_value(answer["result"].clone()).expect("a SetResponse");
+        assert_eq!(
+            set_render::exit_for(&response),
+            code,
+            "{outcome} {rows} {reconcile}"
+        );
+    }
+    let help = help_of(&["set"]);
+    for line in [
+        "0  every store confirmed",
+        "3  a store holds a different value",
+        "4  reconciliation_needed",
+        "5  a store failed",
+        "6  stopped",
+        "1  client or daemon error",
+        "2  usage error",
+        "the first of 4, 5, 3, 6 wins",
+    ] {
+        assert!(help.contains(line), "set --help lacks {line:?}:\n{help}");
+    }
+}
+
+/// Why: #14103 bridge contract — `--json` is one object with exactly the
+/// ruled fields, wire names, and no mask or value.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_json_shape_matches_contract() {
+    let rows = json!([
+        { "backend": "keychain", "outcome": "saved" },
+        { "backend": "onepassword", "outcome": "failed", "reason": "locked" },
+    ]);
+    let outcome = set_with(set_answer("new", rows.clone(), true), &["--json"]).await;
+    assert_eq!(outcome.exit, exit::RECONCILIATION_NEEDED);
+    let object: Value = serde_json::from_str(outcome.out.trim()).expect("one JSON object");
+    assert_eq!(
+        object,
+        json!({
+            "key": "K",
+            "ok": false,
+            "outcome": "new",
+            "reconciliation_needed": true,
+            "exit": 4,
+            "backends": rows,
+        })
+    );
+    for leak in [HEAD, END, "chars]"] {
+        assert!(!outcome.out.contains(leak), "{}", outcome.out);
+    }
+}
+
+/// Why: #14103 — a single-store daemon answer prints the pre-#14103 line.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_single_store_output_unchanged() {
+    let h = harness().await;
+    let outcome = run(&h, VALUE, &["set", "K"]).await;
+    assert_eq!(outcome.err, None);
+    assert_eq!(outcome.exit, exit::OK);
+    assert_eq!(outcome.out, format!("(new) secret set K: {}\n", masked()));
+}
+
+/// Why: #14103 — `import` over a mirrored daemon must not count a stopped
+/// set as imported.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn import_counts_a_stopped_mirrored_set_as_failed() {
+    let fx = fake(vec![(method::SET, stopped_unavailable())]).await;
+    let path = fx.tmp.path().join("a.env");
+    std::fs::write(&path, format!("A={VALUE}\n")).expect("write env file");
+    let path = path.to_str().expect("utf-8 path");
+    let outcome = fx.run("", &["import", path]).await;
+    assert_eq!(outcome.exit, exit::ERROR);
+    assert!(
+        outcome.out.contains(
+            "failed A: (stopped) secret set A: nothing written; onepassword failed (unavailable)"
+        ),
+        "{}",
+        outcome.out
+    );
+    assert!(
+        outcome.out.contains("0 imported, 0 skipped, 1 failed"),
+        "{}",
+        outcome.out
+    );
+}

@@ -43,6 +43,9 @@ mod exec_stub;
 mod exec_token;
 #[cfg(unix)]
 mod exec_wire;
+// #14103: the exit statuses a bridge script branches on.
+#[cfg(unix)]
+pub(crate) mod exit;
 // See G0b secrets JSON import.
 #[cfg(unix)]
 mod import_json;
@@ -55,6 +58,9 @@ mod paste;
 mod resolve;
 #[cfg(unix)]
 mod session;
+// #14103: a mirrored `set`'s per-store lines and exit status.
+#[cfg(unix)]
+mod set_render;
 // #10524: `tm secrets unlock` and `lock`.
 #[cfg(unix)]
 mod unlock;
@@ -73,7 +79,8 @@ pub(crate) use value::{StdinSource, SystemClipboard, ValueSource};
 /// Why: the production entry; tests call [`dispatch`] with their own [`Ctx`].
 /// What: the socket is `~/.trusty-tools/trusty-secrets/secrets.sock`; the
 /// project is the working directory. Exit status 0 on success, 1 on any
-/// error (anyhow from `main`).
+/// error (anyhow from `main`). #14103: a [`exit::VerbExit`] prints its
+/// summary on stderr and ends the process with its own status.
 /// `exec` and its stub end the process with the command's exit status.
 /// Test: `tests.rs` covers [`dispatch`]; this wrapper only builds the context.
 #[cfg(unix)]
@@ -134,7 +141,16 @@ pub(crate) async fn run(action: SecretsAction) -> anyhow::Result<()> {
         let auth = trusty_mpm::core::presence_local::LocalAuthenticator;
         return unlock::unlock(&ctx, &auth, &mut std::io::stdout()).await;
     }
-    dispatch(&ctx, action, &mut std::io::stdout()).await
+    let result = dispatch(&ctx, action, &mut std::io::stdout()).await;
+    // #14103: 2-6 are the verb's own statuses, not an anyhow error.
+    if let Err(e) = &result
+        && let Some(verb_exit) = e.downcast_ref::<exit::VerbExit>()
+    {
+        std::io::stdout().flush()?;
+        eprintln!("{verb_exit}");
+        std::process::exit(exit::code_of(&result));
+    }
+    result
 }
 
 /// `tm secrets` needs trusty-common's Unix socket stack.
@@ -172,12 +188,14 @@ pub(crate) async fn dispatch_with(
             group,
             value,
             extra,
+            json,
         } => {
             let args = verbs::SetArgs {
                 key: key.text(),
                 group: group.as_ref().map(|g| g.text()),
                 value: value.as_ref().map(|v| v.text()),
                 extra: !extra.is_empty(),
+                json,
             };
             verbs::set(ctx, args, out).await
         }

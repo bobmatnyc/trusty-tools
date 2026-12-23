@@ -225,11 +225,13 @@ impl std::io::Write for LogSink {
     }
 }
 
-/// What one verb produced: stdout, the error (`{:#}` and `{:?}`), and logs.
+/// What one verb produced: stdout, the error (`{:#}` and `{:?}`), logs,
+/// and the process exit status `run` would end with (#14103).
 struct Outcome {
     out: String,
     err: Option<String>,
     logs: String,
+    exit: i32,
 }
 
 impl Outcome {
@@ -322,10 +324,12 @@ async fn run_seam(
     let result = dispatch_with(&ctx, seam, action, &mut out).await;
     out.flush().expect("flush");
     let logs = String::from_utf8_lossy(&sink.0.lock().expect("log sink")).into_owned();
+    let exit = exit::code_of(&result);
     let outcome = Outcome {
         out: String::from_utf8(out).expect("utf-8 stdout"),
         err: result.err().map(|e| format!("{e:#}\n{e:?}")),
         logs,
+        exit,
     };
     outcome.assert_no_value();
     outcome
@@ -372,6 +376,8 @@ fn cli_parses_every_secrets_verb() {
     for args in [
         vec!["set", "K"],
         vec!["set", "K", "grp", "--value", "-"],
+        // #14103: the bridge-script object.
+        vec!["set", "K", "--json"],
         vec!["list"],
         vec!["remove", "K"],
         vec!["remove", "K", "grp"],

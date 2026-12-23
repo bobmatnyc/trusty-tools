@@ -58,6 +58,18 @@ impl fmt::Debug for ArgText {
     }
 }
 
+// #14103: Architect ruling 2026-12-23; asserted by `set_exit_precedence_is_4_5_3_6`.
+/// The exit statuses of `set`, shown under its `--help`.
+const SET_EXIT_HELP: &str = "Exit status:
+  0  every store confirmed (saved, updated, exists_same); also a single-store set
+  3  a store holds a different value (conflict); nothing was written to it
+  4  reconciliation_needed: the stores disagree; reconcile by hand
+  5  a store failed, including a partial write (one written, one failed)
+  6  stopped: nothing was written
+  1  client or daemon error
+  2  usage error
+When several apply, the first of 4, 5, 3, 6 wins.";
+
 /// Actions for the `secrets` subcommand.
 ///
 /// Every verb resolves the project from the working directory's git
@@ -73,6 +85,10 @@ pub(crate) enum SecretsAction {
     /// the first 4 and last 5 characters and the length for a value of 16
     /// characters or more, the last 5 and the length for 10 to 15, and only
     /// the length under 10.
+    ///
+    /// When the daemon mirrors the set to 1Password, one line per store
+    /// comes first, and the set succeeds only when both stores confirm.
+    #[command(after_help = SET_EXIT_HELP)]
     Set {
         /// The key name.
         key: ArgText,
@@ -84,6 +100,11 @@ pub(crate) enum SecretsAction {
         /// Refused: the value never goes on the command line.
         #[arg(hide = true)]
         extra: Vec<ArgText>,
+        // #14103: the bridge-script contract.
+        /// Print one JSON object (`key`, `ok`, `outcome`,
+        /// `reconciliation_needed`, `exit`, `backends`); never a value or mask.
+        #[arg(long)]
+        json: bool,
     },
     /// Print the key names of the project and owner scopes, never a value.
     List,
