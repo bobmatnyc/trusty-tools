@@ -260,8 +260,9 @@ pub(crate) fn set(state: &State, caller: Caller, params: Value) -> Result<Value,
         }
         // #7524: the `file` posture check every value write passes.
         let backend = project.open_for_write(state, &project.resolved_config().backend)?;
-        // #14103: decided before admission; opening runs no `op`.
-        let mirror = super::dual_write::mirror_for(state, &project);
+        // #14103: decided before admission; opening runs no `op`. A bad
+        // account config refuses the set here, before any write.
+        let mirror = super::dual_write::mirror_for(state, &project)?;
         // #11429: a late index row that cannot be written gets a record.
         let store = SecretStore::new(backend, state.index.clone())
             .with_deny_audit(gate.deny_audit())

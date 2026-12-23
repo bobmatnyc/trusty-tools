@@ -8,16 +8,20 @@
 //! What: [`mirror_for`] says whether this `set` is mirrored: the project
 //! backend is `keychain` and the account config
 //! ([`State::file_consent_config`]) has `mirror_onepassword: true` and
-//! enables `onepassword`. An unreadable or missing account file is "off",
-//! as it is for every other `set` path (#7519 ruling 74). [`set`] runs
+//! enables `onepassword`. A missing account file is "off"; one that is
+//! present but cannot be read or parsed refuses the `set` before any write
+//! (#14103), as it refuses a delete (#7519). [`set`] runs
 //! `store::dual_set` for a mirrored call; a mirror that does not open is an
 //! unknown 1Password prior, so nothing is written.
 //! Test: `server_mirrored_set_reports_both_stores_and_audits_the_codes`,
-//! `server_mirror_flag_in_a_project_file_is_refused`.
+//! `server_mirror_flag_in_a_project_file_is_refused`,
+//! `server_set_stops_when_the_account_config_does_not_parse`,
+//! `server_set_stops_when_the_account_config_is_unreadable`.
 
 use std::sync::Arc;
 
 use super::agents_flag::Writer;
+use super::errors::ErrorKind;
 use super::project::ProjectContext;
 use super::router::State;
 use crate::api::methods::{BackendResult, SetOutcome, SetRequest, SetResponse, StoreOutcome};
@@ -38,24 +42,29 @@ pub(super) enum Mirror {
 
 /// The mirror for a `set` into `project`; see the module docs.
 ///
-/// Test: `server_mirrored_set_reports_both_stores_and_audits_the_codes`.
-pub(super) fn mirror_for(state: &State, project: &ProjectContext) -> Mirror {
+/// What: an account file that is present but unreadable or unparseable is
+/// its [`ErrorKind`] (`config_invalid` or `storage_unavailable`), never
+/// [`Mirror::Off`].
+/// Test: `server_mirrored_set_reports_both_stores_and_audits_the_codes`,
+/// `server_set_stops_when_the_account_config_does_not_parse`,
+/// `server_set_stops_when_the_account_config_is_unreadable`.
+pub(super) fn mirror_for(state: &State, project: &ProjectContext) -> Result<Mirror, ErrorKind> {
     if project.resolved_config().backend.as_str() != BackendId::KEYCHAIN {
-        return Mirror::Off;
+        return Ok(Mirror::Off);
     }
-    // #14103: the account's own file only, read fresh per request.
-    let mirrors = state
-        .file_consent_config
-        .as_deref()
-        .and_then(|path| load_machine_at(path).ok().flatten())
-        .is_some_and(|machine| machine.mirrors_onepassword());
-    if !mirrors {
-        return Mirror::Off;
+    // #14103: the account's own file only, read fresh per request. A read
+    // or parse error fails closed; only an absent file is "off".
+    let machine = match state.file_consent_config.as_deref() {
+        Some(path) => load_machine_at(path)?,
+        None => None,
+    };
+    if !machine.is_some_and(|machine| machine.mirrors_onepassword()) {
+        return Ok(Mirror::Off);
     }
-    match state.open(&BackendId::onepassword()) {
+    Ok(match state.open(&BackendId::onepassword()) {
         Ok(backend) => Mirror::Open(backend),
         Err(e) => Mirror::Unavailable(e),
-    }
+    })
 }
 
 /// The store's judgement of `writer`.
