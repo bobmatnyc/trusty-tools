@@ -4,16 +4,18 @@ Why: these refusals keep the harness away from the owner's browser, broker and K
 fail. What: breaks one property of a sound sandbox at a time and expects [`check`] to name it. The binary and the
 browser are stand-in files; nothing of the product is started (`ps` and a `sleep` are).
 Run: python3 -m pytest -q crates/trusty-browser/tests/live/test_sandbox.py
-Test: `test_a_sound_sandbox_passes`, `test_an_unsafe_run_is_refused`,
+Test: `test_a_sound_sandbox_passes`, `test_the_binaries_are_copied_and_their_hashes_recorded`,
+`test_an_unsafe_run_is_refused`,
 `test_the_installed_chrome_is_refused`, `test_only_this_runs_processes_are_ended`.
 """
 
+import hashlib
 import shutil
 import subprocess
 
 import pytest
 
-from sandbox import BANNER, SEAMS, Processes, Refused, Sandbox, check
+from sandbox import BANNER, BIN_DIR, SEAMS, Processes, Refused, Sandbox, check
 
 
 @pytest.fixture
@@ -37,6 +39,21 @@ def browser(tmp_path):
 
 def test_a_sound_sandbox_passes(box, browser):
     check(box, box.broker_environment(), browser)
+
+
+def test_the_binaries_are_copied_and_their_hashes_recorded(box, tmp_path, monkeypatch):
+    monkeypatch.delenv(BIN_DIR, raising=False)
+    with pytest.raises(Refused, match="is not set"):
+        box.install_binaries()
+    monkeypatch.setenv(BIN_DIR, str(tmp_path))
+    with pytest.raises(Refused, match="is missing"):
+        box.install_binaries()
+    built = {"trusty-browser": b"broker", "trusty-browser-mcp": b"mcp"}
+    for name, data in built.items():
+        (tmp_path / name).write_bytes(data)
+    box.install_binaries()
+    assert box.hashes == {name: hashlib.sha256(data).hexdigest() for name, data in built.items()}
+    assert box.browser_bin.read_bytes() == b"broker"
 
 
 def state_elsewhere(box, _env, elsewhere):

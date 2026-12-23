@@ -10,6 +10,7 @@ Test: test_sandbox.py, which starts no broker and no browser.
 """
 
 import contextlib
+import hashlib
 import json
 import os
 import secrets
@@ -54,6 +55,7 @@ class Sandbox:
             made.mkdir(mode=0o700)
         self.browser_bin, self.mcp_bin = self.bin / "trusty-browser", self.bin / "trusty-browser-mcp"
         # A name no installed manifest can hold, so a wrong manifest lookup fails instead of finding the owner's.
+        self.hashes = {}  # {binary name: sha256}, filled by install_binaries
         self.host_name = f"com.trusty.browser.live_{secrets.token_hex(8)}"
 
     def paths(self):
@@ -73,7 +75,12 @@ class Sandbox:
         return self.environment(**{SEAMS: "1"})
 
     def install_binaries(self):
-        """Copy the two built binaries in, so what is checked is what runs, whatever a later build replaces."""
+        """Copy the two built binaries in, so what is checked is what runs, whatever a later build replaces.
+
+        Their hashes are recorded because the binaries report a crate version but no commit, so a build of other
+        Rust sources at the same version cannot be refused here. stack.py `copy_extension` refuses a broker that
+        embeds another extension than this checkout's.
+        """
         given = os.environ.get(BIN_DIR)
         if not given:
             raise Refused(f"{BIN_DIR} is not set: name the directory that holds the output of `{BUILD}`")
@@ -82,6 +89,7 @@ class Sandbox:
             if not source.is_file():
                 raise Refused(f"{source} is missing: run `{BUILD}` and set {BIN_DIR} to its output directory")
             shutil.copy2(source, target)
+            self.hashes[target.name] = hashlib.sha256(target.read_bytes()).hexdigest()
 
     def remove(self):
         shutil.rmtree(self.root)

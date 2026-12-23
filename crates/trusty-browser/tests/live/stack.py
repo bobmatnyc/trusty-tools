@@ -234,6 +234,8 @@ class Stack:
         browser = chromium()
         self.box = box = Sandbox()
         box.install_binaries()
+        for name, digest in box.hashes.items():
+            print(f"live harness: {name} sha256 {digest}")  # pytest shows it on a failure, or with -rP
         env = box.broker_environment()
         check(box, env, browser)
         self.processes = Processes(box, browser)
