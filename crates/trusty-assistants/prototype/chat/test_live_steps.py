@@ -5,7 +5,8 @@ console now streams the ask daemon's steps to a caller that sends
 ``X-TA-Progress: 1``.
 What: ``StepConsole`` is a fake console. With the header it answers
 ``application/x-ndjson``: the scripted ``activity`` lines, then, unless the
-script cuts the connection, one final ``{"status", "body"}`` line. Without
+script cuts the connection, one final ``{"status", "body"}`` line; with
+``hold`` it keeps the stream open until the caller hangs up. Without
 the header it answers the plain JSON body. ``LiveStepsTests`` checks the
 mapping alone, ``BackendStepTests`` the backend against the fake console,
 ``StreamTests`` the whole stream through the chat server.
@@ -53,6 +54,7 @@ class StepConsole(ThreadingHTTPServer):
         self.final: Optional[dict[str, Any]] = {"status": 200, "body": {"instance": "uat", "answer": ANSWER,
                                                                          "files": [], "owner": True}}
         self.headers_seen: list[Optional[str]] = []
+        self.hold = False  # True: keep the stream open after its lines until the caller hangs up
 
 
 class StepHandler(BaseHTTPRequestHandler):
@@ -79,6 +81,13 @@ class StepHandler(BaseHTTPRequestHandler):
         data = b"".join(json.dumps(line).encode() + b"\n" for line in lines)
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
+        if self.server.hold:  # a step still running: no length, no end until the cancel
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(data)
+            self.wfile.flush()
+            self.rfile.read(1)  # returns once the caller shuts its socket down
+            return
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -188,6 +197,33 @@ class StreamTests(ConsoleCase):
         events = self.events(progress=True)
         self.assertEqual(steps_of(events)[-1], ("tool", {"state": "failed", "name": "gmail_search"}))
         self.assertIn("failure", [name for name, _ in events])
+
+    def test_a_stopped_turn_settles_the_open_tool_step_before_its_interrupted_settle(self) -> None:
+        self.fake.steps, self.fake.final, self.fake.hold = [MODEL_RUN, MODEL_DONE, TOOL_RUN], None, True
+        d = self.turn("uat", "a question to stop")
+        tid, turn_id = d["thread"]["id"], d["turn_id"]
+        cancelled: list[tuple[int, Any]] = []
+
+        def stop_on_tool(names: list[str]) -> None:
+            if "tool" in names and not cancelled:  # the step is on the page; now the stop
+                cancelled.append(self.call(f"/api/assistants/uat/chat/cancel/{turn_id}", {}))
+
+        conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=WAIT)
+        self.addCleanup(conn.close)
+        conn.request("GET", f"/api/assistants/uat/chat/stream/{turn_id}", headers={"X-TA-Progress": "1"})
+        events = [(name, data) for _, name, data in read_events(conn.getresponse(), stop_on_tool)]
+        self.assertEqual(cancelled[0][0], 200, cancelled)
+        failed = ("tool", {"state": "failed", "name": "gmail_search"})
+        self.assertEqual(steps_of(events)[-1], failed)
+        names = [name for name, _ in events]
+        self.assertNotIn("failure", names)
+        self.assertLess(events.index(failed), names.index("done"))
+        self.assertEqual(self.saved_state(tid, turn_id), "interrupted")
+
+    def saved_state(self, tid: str, turn_id: str) -> str:
+        status, thread = self.call(f"/api/assistants/uat/threads/{tid}")
+        self.assertEqual(status, 200, thread)
+        return next(t for t in thread["turns"] if t["turn_id"] == turn_id)["state"]
 
 
 if __name__ == "__main__":
