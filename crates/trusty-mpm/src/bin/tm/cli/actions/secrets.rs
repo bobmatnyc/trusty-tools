@@ -26,6 +26,15 @@ pub(crate) enum ImportFormat {
     GoogleOauth,
 }
 
+/// Which of the checkout's trusty vaults a vault verb covers (#14103).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum VaultScopeArg {
+    /// The project vault, `trusty/<owner>/<repo>`.
+    Project,
+    /// The owner vault, `trusty/<owner>`.
+    Group,
+}
+
 /// A free-text argument of `set`, redacted in `Debug`.
 ///
 /// Why: a caller who types the secret on the command line by mistake —
@@ -69,6 +78,20 @@ const SET_EXIT_HELP: &str = "Exit status:
   1  client or daemon error
   2  usage error
 When several apply, the first of 4, 5, 3, 6 wins.";
+
+// #14103: asserted by `vault_cli_tests.rs`.
+/// The exit statuses of `vault-preview`.
+const PREVIEW_EXIT_HELP: &str = "Exit status:
+  0  the preview was read, whatever each row's status
+  1  client or daemon error
+  2  usage error";
+
+/// The exit statuses of `vault-apply`.
+const APPLY_EXIT_HELP: &str = "Exit status:
+  0  every selected vault was created
+  5  a selected vault was not created; each row names its reason
+  1  client or daemon error, e.g. vault_apply is off in the machine config
+  2  usage error, including a missing --yes; nothing was sent";
 
 /// Actions for the `secrets` subcommand.
 ///
@@ -203,6 +226,44 @@ pub(crate) enum SecretsAction {
         /// Backend the destination is written to.
         #[arg(long, default_value = "keychain")]
         to_backend: String,
+    },
+    // #14103: design §2.9, the vault organization preview and apply.
+    /// List, per trusty vault of this checkout, whether 1Password has it.
+    ///
+    /// Read-only. Prints a preview id for `vault-apply`. Without `--scope`
+    /// it covers the project vault and the owner vault.
+    #[command(after_help = PREVIEW_EXIT_HELP)]
+    VaultPreview {
+        /// The vaults covered.
+        #[arg(long, value_enum)]
+        scope: Option<VaultScopeArg>,
+        /// Print the preview as one JSON object (`preview_id`, `rows`).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create the selected missing 1Password vaults of one preview.
+    ///
+    /// Each `--vault` must be a `missing` row of the preview that
+    /// `--preview-id` names; there is no "all". Sends nothing without
+    /// `--yes`. The daemon refuses unless the account's machine config sets
+    /// `vault_apply: true`.
+    #[command(after_help = APPLY_EXIT_HELP)]
+    VaultApply {
+        /// The preview's id, from `vault-preview`.
+        #[arg(long)]
+        preview_id: String,
+        /// A vault to create. Repeatable; at least one.
+        #[arg(long = "vault", value_name = "NAME", required = true)]
+        vaults: Vec<String>,
+        /// The scope the preview covered.
+        #[arg(long, value_enum)]
+        scope: Option<VaultScopeArg>,
+        /// Confirm the creation.
+        #[arg(long)]
+        yes: bool,
+        /// Print the result as one JSON object (`preview_id`, `ok`, `rows`).
+        #[arg(long)]
+        json: bool,
     },
     /// Report socket and backend reachability, never a value.
     Doctor,

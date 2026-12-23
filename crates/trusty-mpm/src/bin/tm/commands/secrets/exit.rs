@@ -5,7 +5,8 @@
 //! Architect ruling 2026-12-23 fixes the values and their precedence.
 //! What: the codes, [`VerbExit`] (an error that carries one), and
 //! [`code_of`], the one mapping from a verb's result to a process status.
-//! Test: `set_exit_precedence_is_4_5_3_6`.
+//! Test: `set_exit_precedence_is_4_5_3_6`,
+//! `vault_apply_without_yes_exits_2_and_calls_nothing`.
 
 use std::fmt;
 

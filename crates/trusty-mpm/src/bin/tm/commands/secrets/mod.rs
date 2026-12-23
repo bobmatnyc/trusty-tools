@@ -13,6 +13,7 @@
 //! carry fixed text, key names and paths only. Nothing here logs. Every
 //! write — `set`, `remove`, `import`, `copy` — stays in the project scope;
 //! `assign` (#11015) writes the scope of the project it names.
+//! `vault-apply` (#14103) creates 1Password vaults of this checkout only.
 //! Test: `tests.rs` beside this file, against an in-process server over a
 //! `MemoryBackend` in a temp dir, plus a second one as the `copy` target.
 //!
@@ -66,6 +67,9 @@ mod set_render;
 mod unlock;
 #[cfg(unix)]
 mod value;
+// #14103: `vault-preview` and `vault-apply`.
+#[cfg(unix)]
+mod vault_org;
 #[cfg(unix)]
 mod verbs;
 
@@ -257,6 +261,26 @@ pub(crate) async fn dispatch_with(
                 to: &to_backend,
             };
             assign::assign(ctx, seam, args, out).await
+        }
+        // #14103: design §2.9.
+        SecretsAction::VaultPreview { scope, json } => {
+            vault_org::preview(ctx, scope, json, out).await
+        }
+        SecretsAction::VaultApply {
+            preview_id,
+            vaults,
+            scope,
+            yes,
+            json,
+        } => {
+            let args = vault_org::ApplyArgs {
+                preview_id: &preview_id,
+                vaults: &vaults,
+                scope,
+                yes,
+                json,
+            };
+            vault_org::apply(ctx, args, out).await
         }
         SecretsAction::Doctor => doctor::doctor(ctx, out).await,
         SecretsAction::Resolve { key } => resolve::run(key.text(), out).await,

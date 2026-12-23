@@ -1,9 +1,10 @@
-//! #14103: `tm secrets set` against a mirrored daemon, over a canned-JSON
-//! fake socket.
+//! #14103: `tm secrets set` against a mirrored daemon, `vault-preview` and
+//! `vault-apply`, over a canned-JSON fake socket.
 //!
 //! Why: tm builds trusty-secrets without `cli-backends`, and the public test
 //! server reads `mirror_onepassword` from the account's own machine file, so
-//! no in-process server here can answer a mirrored `set`. The fake answers
+//! no in-process server here can answer a mirrored `set` or a vault method
+//! (both reach 1Password only on a `cli-backends` build). The fake answers
 //! each method with a fixed JSON-RPC frame. It covers the CLI, its rendering
 //! and its exit codes, not the daemon method; trusty-secrets'
 //! `dual_write_tests.rs` covers that.
@@ -458,4 +459,262 @@ async fn import_counts_a_stopped_mirrored_set_as_failed() {
         "{}",
         outcome.out
     );
+}
+
+/// The preview the vault tests start from: one missing, one present row.
+fn preview_answer() -> Value {
+    ok(json!({
+        "preview_id": "abc123",
+        "rows": [
+            { "vault": PROJECT_VAULT, "status": "missing", "item_count": 0 },
+            { "vault": OWNER_VAULT, "status": "present", "item_count": 3 },
+        ],
+    }))
+}
+
+/// An apply answer with one row for the project vault.
+fn apply_answer(result: &str, reason: Option<&str>) -> Value {
+    let mut row = json!({ "vault": PROJECT_VAULT, "result": result });
+    if let Some(reason) = reason {
+        row["reason"] = json!(reason);
+    }
+    ok(json!({ "preview_id": "abc123", "rows": [row] }))
+}
+
+/// `vault-apply` of the project vault from preview `abc123`, plus `extra`.
+const APPLY: [&str; 5] = [
+    "vault-apply",
+    "--preview-id",
+    "abc123",
+    "--vault",
+    PROJECT_VAULT,
+];
+
+/// `APPLY` followed by `extra`.
+fn apply_args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
+    APPLY.into_iter().chain(extra.iter().copied()).collect()
+}
+
+/// Why: #14103 — both vault verbs parse with their flags; `vault-apply`
+/// needs a preview id and at least one `--vault`, and has no "all".
+/// Test: itself.
+#[test]
+fn cli_parses_vault_preview_and_apply() {
+    let parse = |args: Vec<&'static str>| {
+        let argv: Vec<String> = ["tm", "secrets"]
+            .into_iter()
+            .chain(args)
+            .map(str::to_owned)
+            .collect();
+        // #11431: the full `tm` parse needs a large stack.
+        std::thread::Builder::new()
+            .stack_size(PARSE_STACK_BYTES)
+            .spawn(move || {
+                Cli::try_parse_from(argv)
+                    .map(|cli| matches!(cli.command, Some(Command::Secrets { .. })))
+            })
+            .expect("spawn the parse thread")
+            .join()
+            .expect("the parse thread")
+    };
+    for args in [
+        vec!["vault-preview"],
+        vec!["vault-preview", "--scope", "group", "--json"],
+        apply_args(&["--yes"]),
+        apply_args(&[
+            "--vault",
+            OWNER_VAULT,
+            "--scope",
+            "project",
+            "--yes",
+            "--json",
+        ]),
+        // Parses; the verb refuses it with exit 2.
+        apply_args(&[]),
+    ] {
+        let secrets = parse(args.clone()).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+        assert!(secrets, "{args:?}");
+    }
+    for args in [
+        vec!["vault-apply", "--preview-id", "abc123", "--yes"],
+        vec!["vault-apply", "--vault", PROJECT_VAULT, "--yes"],
+        vec!["vault-preview", "--scope", "all"],
+    ] {
+        assert!(parse(args.clone()).is_err(), "{args:?} parsed");
+    }
+    let preview = help_of(&["vault-preview"]);
+    assert!(preview.contains("0  the preview was read"), "{preview}");
+    let apply = help_of(&["vault-apply"]);
+    for line in [
+        "0  every selected vault was created",
+        "5  a selected vault was not created",
+        "1  client or daemon error",
+        "2  usage error, including a missing --yes",
+    ] {
+        assert!(
+            apply.contains(line),
+            "vault-apply --help lacks {line:?}:\n{apply}"
+        );
+    }
+}
+
+/// Why: #14103 bridge contract — `vault-preview --json` gives the
+/// `preview_id` that `vault-apply` sends back with exactly the named vault.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vault_preview_to_apply_contract() {
+    let fx = fake(vec![
+        (method::VAULT_PREVIEW, preview_answer()),
+        (method::VAULT_APPLY, apply_answer("created", None)),
+    ])
+    .await;
+    let preview = fx.run(VALUE, &["vault-preview", "--json"]).await;
+    assert_eq!(preview.exit, exit::OK, "{:?}", preview.err);
+    let object: Value = serde_json::from_str(preview.out.trim()).expect("one JSON object");
+    assert_eq!(object, preview_answer()["result"]);
+    let id = object["preview_id"].as_str().expect("a preview_id");
+
+    let human = fx
+        .run(VALUE, &["vault-preview", "--scope", "project"])
+        .await;
+    assert_eq!(
+        human.out,
+        format!(
+            "preview abc123\n{PROJECT_VAULT}  missing  0 items\n{OWNER_VAULT}  present  3 items\n\
+             create with: tm secrets vault-apply --preview-id abc123 --vault <NAME> --yes\n"
+        )
+    );
+
+    let args = [
+        "vault-apply",
+        "--preview-id",
+        id,
+        "--vault",
+        PROJECT_VAULT,
+        "--yes",
+        "--json",
+    ];
+    let applied = fx.run(VALUE, &args).await;
+    assert_eq!(applied.exit, exit::OK, "{:?}", applied.err);
+    let object: Value = serde_json::from_str(applied.out.trim()).expect("one JSON object");
+    assert_eq!(
+        object,
+        json!({
+            "preview_id": "abc123",
+            "ok": true,
+            "rows": [{ "vault": PROJECT_VAULT, "result": "created" }],
+        })
+    );
+    assert_eq!(
+        fx.methods(),
+        [
+            method::VAULT_PREVIEW,
+            method::VAULT_PREVIEW,
+            method::VAULT_APPLY
+        ]
+    );
+    let requests = fx.requests.lock().expect("requests");
+    assert_eq!(requests[0]["params"]["scope"], Value::Null);
+    assert_eq!(requests[1]["params"]["scope"], json!("project"));
+    let sent = &requests[2]["params"];
+    assert_eq!(sent["preview_id"], json!("abc123"));
+    assert_eq!(sent["vaults"], json!([PROJECT_VAULT]));
+    assert_eq!(sent["confirm"], json!(true));
+}
+
+/// Why: #14103 — an apply whose preview went stale created nothing: exit 5
+/// with the row's `stale_preview` reason.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vault_apply_stale_preview_exits_5_with_stale_preview_reason() {
+    let answer = apply_answer("not_created", Some("stale_preview"));
+    let fx = fake(vec![(method::VAULT_APPLY, answer)]).await;
+    let outcome = fx.run(VALUE, &apply_args(&["--yes"])).await;
+    assert_eq!(outcome.exit, exit::FAILED);
+    assert_eq!(
+        outcome.out,
+        format!("{PROJECT_VAULT}  not_created (stale_preview)\n")
+    );
+    assert!(
+        outcome
+            .err()
+            .contains("1 of 1 selected vault(s) not created"),
+        "{}",
+        outcome.err()
+    );
+}
+
+/// Why: #14103 — without `--yes` nothing reaches the daemon: exit 2.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vault_apply_without_yes_exits_2_and_calls_nothing() {
+    let fx = fake(vec![(method::VAULT_APPLY, apply_answer("created", None))]).await;
+    let outcome = fx.run(VALUE, &apply_args(&[])).await;
+    assert_eq!(outcome.exit, exit::USAGE);
+    assert!(
+        outcome.err().contains("--yes is required"),
+        "{}",
+        outcome.err()
+    );
+    assert_eq!(outcome.out, "");
+    assert!(fx.methods().is_empty(), "{:?}", fx.methods());
+}
+
+/// Why: #14103 — the daemon refuses an apply while `vault_apply` is off in
+/// the machine config; that is a daemon error, exit 1.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn vault_apply_refused_without_machine_flag_exits_1() {
+    let refusal = json!({ "error": {
+        "code": -32078,
+        "message": "this backend is not enabled",
+        "data": { "kind": "backend_not_enabled" },
+    }});
+    let fx = fake(vec![(method::VAULT_APPLY, refusal)]).await;
+    let outcome = fx.run(VALUE, &apply_args(&["--yes", "--json"])).await;
+    assert_eq!(outcome.exit, exit::ERROR);
+    assert_eq!(outcome.out, "");
+    assert!(outcome.err().contains("not enabled"), "{}", outcome.err());
+    assert_eq!(fx.methods(), [method::VAULT_APPLY]);
+}
+
+/// Why: #14103 — no vault verb output, and no `set --json` object, carries
+/// any part of a value or its mask.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_vault_output_is_free_of_secret_values() {
+    let rows = json!([
+        { "backend": "keychain", "outcome": "saved" },
+        { "backend": "onepassword", "outcome": "saved" },
+    ]);
+    let fx = fake(vec![
+        (method::VAULT_PREVIEW, preview_answer()),
+        (
+            method::VAULT_APPLY,
+            apply_answer("failed", Some("create_failed")),
+        ),
+        (method::SET, set_answer("new", rows, false)),
+    ])
+    .await;
+    let runs: [&[&str]; 5] = [
+        &["vault-preview"],
+        &["vault-preview", "--json"],
+        &APPLY,
+        &[
+            "vault-apply",
+            "--preview-id",
+            "abc123",
+            "--vault",
+            PROJECT_VAULT,
+            "--yes",
+        ],
+        &["set", "K", "--json"],
+    ];
+    for args in runs {
+        let outcome = fx.run(VALUE, args).await;
+        let text = format!("{}\n{}", outcome.out, outcome.err.as_deref().unwrap_or(""));
+        for leak in [HEAD, END, MIDDLE, VALUE] {
+            assert!(!text.contains(leak), "{args:?} printed {leak:?}: {text}");
+        }
+    }
 }

@@ -27,7 +27,7 @@ use super::exit::{self, VerbExit};
 const STORE_COLUMN: usize = 12;
 
 /// `value`'s wire name, e.g. `exists_same`.
-fn wire<T: Serialize>(value: &T) -> String {
+pub(super) fn wire<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
