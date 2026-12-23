@@ -186,6 +186,10 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
     """
     work = Work()
     out = _Out(handler)
+    # Only the requesting stream gets lifecycle metadata. A console ask
+    # does not prove a model or tool ran.
+    progress = getattr(handler, "headers", {}).get("X-TA-Progress") == "1"
+
     period = getattr(handler.server, "keepalive_secs", KEEPALIVE_SECS)
     try:
         # #12617: the naming request rides on the question; no second model call.
@@ -193,6 +197,8 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #13525: a digest turn names its kind; an ordinary ask passes none, as before.
         kind = assistant.kind_of(turn_id)
         extra = {"kind": kind} if kind is not None else {}
+        if progress:
+            out._send_event("progress", {"state": "dispatched"})
         reply = _ask_with_keepalive(out, period, lambda: backend.ask(
             thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
             thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra))
@@ -205,6 +211,8 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         out._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})
     else:
         # #12617: the name line is never shown. #12453: a Pending action block is left as stored.
+        if progress:
+            out._send_event("progress", {"state": "reply_received"})
         text, found, name = pending_action.process(reply)
         assistant.set_reply(turn_id, text, found)
         work.segment.append(text)
@@ -213,6 +221,8 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
         renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **owner_requests.finished(text),
                                    **work.record())  # before any reply byte
+        if progress and not lost and assistant.thread_of(turn_id) is not None:
+            out._send_event("progress", {"state": "saved"})
         out._send_event("chunk", {"text": text})
         if found:  # after the text, never before it
             out._send_event("viz", found)

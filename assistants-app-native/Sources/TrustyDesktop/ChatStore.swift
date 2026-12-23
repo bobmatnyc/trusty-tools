@@ -122,6 +122,7 @@ final class ChatStore {
     private(set) var stopping: Set<ThreadKey> = []
     var phase: [ThreadKey: ReplyPhase] = [:]
     private(set) var started: [ThreadKey: ContinuousClock.Instant] = [:]
+    private(set) var turnActivity: [ThreadKey: TurnActivity] = [:]
     private(set) var activity: [ThreadKey: String] = [:]
     func currentTurn(in key: ThreadKey) -> String? { activeTurns[key] }
 
@@ -301,7 +302,7 @@ final class ChatStore {
             messages[key]?[user].submittedAt = Date(timeIntervalSince1970: timestamp)
         }
         if let ms = saved.worked_ms { messages[key]?[i].workedMS = ms }
-        if let work = saved.work { messages[key]?[i].steps = work }
+        if let work = saved.work, !work.isEmpty { messages[key]?[i].steps = work }
         if let result = saved.result { messages[key]?[i].text = result }
         if latestCompletedTurn[key] == turn, !busy.contains(key), messages[key]?.last?.id == turn {
             completedSpeechTurn[key] = turn
@@ -320,7 +321,7 @@ final class ChatStore {
         started[key] = .now
         activity[key] = "Sending"
         phase[key] = .sending
-        defer { started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key) }
+        defer { turnActivity[key] = nil; started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key) }
         errors[key] = nil
         do {
             var uploaded: [UploadedAttachment] = []
@@ -379,7 +380,8 @@ final class ChatStore {
             var timedSpeakable = false
             var replySoFar = ""
             #endif
-            var observedSteps: [TurnStep] = []
+            var observed = TurnActivity(status: "Waiting for a reply")
+            turnActivity[key] = observed
             var pending = ""
             var flushTask: Task<Void, Never>?
             func flush() {
@@ -387,35 +389,26 @@ final class ChatStore {
                 if let i = messages[key]?.indices.last, messages[key]?[i].id == turn {
                     messages[key]?[i].text += pending
                 } else {
-                    messages[key, default: []].append(Message(id: turn, fromUser: false, text: pending, replyTurnID: turn, steps: observedSteps))
+                    messages[key, default: []].append(Message(id: turn, fromUser: false, text: pending, replyTurnID: turn, steps: observed.steps))
                 }
                 pending = ""
             }
             defer { flushTask?.cancel(); flush() }
             try await api.stream(receipt) { kind, event in
-                if kind == "connected" { self.activity[key] = "Connected" }
-                if kind == "progress" {
-                    switch event.state {
-                    case "dispatched": self.activity[key] = "With assistant"
-                    case "reply_received":
-                        self.activity[key] = "Reply ready"
-                        self.streamingReplyText[key] = turn
-                        #if os(iOS)
-                        VoiceTiming.mark("reply_received", turn: turn) // #13694
-                        #endif
-                    case "saved": self.activity[key] = "Saved"
-                    default: break
-                    }
-                }
-                if kind == "tool", let state = event.state {
-                    if state == "running" { self.activity[key] = "Running tool" }
-                    if state == "done" { self.activity[key] = "Tool finished" }
-                }
-                if (kind == "tool" && event.state == "done") || kind == "delegation" || kind == "handoff" {
-                    observedSteps.append(TurnStep(kind: kind, name: event.name, agent: event.agent, text: event.text, ms: event.ms))
+                let count = observed.timeline.count
+                observed.receive(kind, event)
+                if self.activity[key] != observed.status { self.activity[key] = observed.status }
+                if count != observed.timeline.count {
+                    self.turnActivity[key] = observed
                     if let i = messages[key]?.lastIndex(where: { $0.id == turn }) {
-                        messages[key]?[i].steps = observedSteps
+                        messages[key]?[i].steps = observed.steps
                     }
+                }
+                if kind == "progress", event.state == "reply_received" {
+                    self.streamingReplyText[key] = turn
+                    #if os(iOS)
+                    VoiceTiming.mark("reply_received", turn: turn)
+                    #endif
                 }
                 if kind == "chunk", let chunk = event.text, !chunk.isEmpty {
                     #if os(iOS)
@@ -438,7 +431,6 @@ final class ChatStore {
                     #endif
                     let first = self.phase[key] != .receiving
                     if first { self.phase[key] = .receiving }
-                    if self.activity[key] != "Receiving" { self.activity[key] = "Receiving" }
                     pending += chunk
                     if first {
                         flush()
