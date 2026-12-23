@@ -11,7 +11,7 @@
 //   name or a value, and nothing is logged or stored.
 // Not covered: a shared worker's fetch, a WebSocket. `topDomains` and `initiatorDomains` match a host with its
 //   subdomains and every port, so a page there can make the target receive the headers.
-// Test: tests/extension/test_headers.mjs; real Chromium: tests/extension/test_headers_live.py.
+// Test: tests/extension/test_headers.mjs; real Chromium: tests/extension/test_headers_live.mjs.
 globalThis.TrustyHeaders = (() => {
   // The broker stops waiting after 8 s and then drops the whole connection, so an answer leaves before that.
   const ANSWER_MS = 7000, RETRY_MS = 1000;
