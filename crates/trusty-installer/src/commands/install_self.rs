@@ -63,6 +63,11 @@ impl SelfPin {
         }
     }
 
+    /// The running installer's version.
+    pub(super) fn running(&self) -> &str {
+        &self.running
+    }
+
     /// Whether `have` is the running installer's own build.
     fn is_running(&self, crate_name: &str, have: &InstalledBuild) -> bool {
         crate_name == SELF_CRATE && same_version(&have.version, &self.running)

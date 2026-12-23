@@ -9,6 +9,8 @@
 //! #4964 Phase 1 restart-plan and no-`upgrade_and_restart` guards.
 
 use super::upgrade_finish::{evict_result, restart_plan, upgrade_summary, RestartPlan};
+use super::upgrade_member::upgrade_via_cargo;
+use super::upgrade_verify::{placed_state_error, verify_applied};
 use super::*;
 use crate::commands::deployment_record::DeploymentAudit;
 

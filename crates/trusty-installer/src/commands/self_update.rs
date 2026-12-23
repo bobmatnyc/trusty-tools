@@ -22,6 +22,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::commands::progress_ui::narrator;
+use crate::download::installer_floor::InstallPlace;
 use crate::download::{self, Outcome};
 
 /// Outcome of probing a directory for writability.
@@ -157,43 +158,96 @@ pub fn run(json: bool) -> i32 {
         }
     }
 
-    let outcome = crate::commands::runtime::block_on(download::try_install_prebuilt(
-        "trusty-installer",
-        &install_dir,
-    ));
+    let cargo_dir = cargo_install_dir();
+    let place =
+        InstallPlace::production(&install_dir, cargo_dir.as_deref().unwrap_or(&install_dir));
+    // `None` when no Rust toolchain is on PATH.
+    let cargo_step = which::which("cargo").is_ok().then(|| async {
+        trusty_common::update::perform_upgrade("trusty-installer").await?;
+        trusty_common::update::verify_installed_binary("trusty-installer").await
+    });
+    match crate::commands::runtime::block_on(update_in(&place, json, cargo_step)) {
+        // #10607: the record must name the build just placed, or the next
+        // `stack health` reads this update as drift.
+        Updated::Placed { path, version } => record_or_report(&path, version.as_deref(), json),
+        Updated::Kept => 0,
+        Updated::Failed => 1,
+    }
+}
+
+/// How one self-update ended (#14085); the message is already narrated.
+#[derive(Debug, PartialEq, Eq)]
+enum Updated {
+    /// A verified build is at `path`; `version` is `None` when cargo placed it.
+    Placed {
+        /// The placed `trusty-installer`.
+        path: PathBuf,
+        /// The version it reported.
+        version: Option<String>,
+    },
+    /// The running installer is newer than the newest release and was kept.
+    #[allow(dead_code)] // #14085: built by the installer's floor.
+    Kept,
+    /// The update did not happen.
+    Failed,
+}
+
+/// The update itself, with its place and cargo step injected (#14085).
+///
+/// Why: [`run`] writes to the real cargo directory and shells out to cargo, so
+/// a test drives the same steps through here.
+/// What: prebuilt first, then `cargo_step` on a routine failure; `None` means
+/// no cargo is on PATH. Narrates every outcome.
+/// Test: `self_update_floor_tests.rs`.
+async fn update_in(
+    place: &InstallPlace<'_>,
+    json: bool,
+    cargo_step: Option<impl std::future::Future<Output = anyhow::Result<()>>>,
+) -> Updated {
+    let narr = narrator(json);
+    let outcome = download::try_install_prebuilt_no_downgrade(
+        &place.endpoints.for_crate(INSTALLER_BINARY),
+        INSTALLER_BINARY,
+        place.install_dir,
+        None,
+    )
+    .await;
 
     match next_step(outcome) {
         // #5807: placing the file is not the update. Probe the exact binary
         // just written and cross-check its reported version before anything
         // narrates success — the gate `install_one` has always run.
         Next::Verify { paths, version } => {
-            let bin_path =
-                super::install::select_prebuilt_bin_path(&paths, INSTALLER_BINARY, &install_dir);
+            let path = super::install::select_prebuilt_bin_path(
+                &paths,
+                INSTALLER_BINARY,
+                place.install_dir,
+            );
             // #6231: this process just wrote the file — retry an ETXTBSY exec.
-            let probed = crate::commands::runtime::block_on(
-                crate::download::fresh_exec::probe_fresh_binary(&bin_path),
-            )
-            .map_err(|e| e.to_string());
-            match health_gate_verdict(&bin_path, &version, probed) {
+            let probed = crate::download::fresh_exec::probe_fresh_binary(&path)
+                .await
+                .map_err(|e| e.to_string());
+            match health_gate_verdict(&path, &version, probed) {
                 Ok(msg) => {
                     let _ = narr.info(&msg);
-                    // #10607: the record must name the build just placed, or
-                    // the next `stack health` reads this update as drift.
-                    record_or_report(&bin_path, Some(&version), json)
+                    Updated::Placed {
+                        path,
+                        version: Some(version),
+                    }
                 }
                 Err(msg) => {
                     let _ = narr.error(&msg);
-                    1
+                    Updated::Failed
                 }
             }
         }
         Next::CargoFallback(msg) => {
             let _ = narr.info(&msg);
-            run_cargo_fallback(json, &install_dir)
+            run_cargo_fallback(place, json, cargo_step).await
         }
         Next::Abort(msg) => {
             let _ = narr.error(&msg);
-            1
+            Updated::Failed
         }
     }
 }
@@ -466,40 +520,36 @@ pub fn cargo_updated_message(cargo_dir: Option<&Path>, original_dir: &Path) -> S
 /// Why: Cargo is the universal fallback; if it is present the user always has a
 /// path to get the latest installer regardless of platform or network issues.
 ///
-/// What: Checks for `cargo` on PATH; if present runs
-/// `trusty_common::update::perform_upgrade("trusty-installer")` and
-/// `verify_installed_binary`; then prints the actual install location with a
-/// warning when it differs from `original_dir`. Prints the manual-install hint
-/// if cargo is absent.
+/// What: with a `cargo_step`, runs it (`perform_upgrade`, then
+/// `verify_installed_binary`) and prints the actual install location, warning
+/// when it differs from `place.install_dir`. `None` means cargo is absent and
+/// prints the manual-install hint.
 ///
 /// Test: `tests::no_cargo_hint_contains_install_cmd`.
-fn run_cargo_fallback(json: bool, original_dir: &Path) -> i32 {
+async fn run_cargo_fallback(
+    place: &InstallPlace<'_>,
+    json: bool,
+    cargo_step: Option<impl std::future::Future<Output = anyhow::Result<()>>>,
+) -> Updated {
     let narr = narrator(json);
-    match which::which("cargo") {
-        Ok(_) => {
-            let _ = narr.info("cargo found; running `cargo install trusty-installer --locked`");
-            let result = crate::commands::runtime::block_on(async {
-                trusty_common::update::perform_upgrade("trusty-installer").await?;
-                trusty_common::update::verify_installed_binary("trusty-installer").await
-            });
-            match result {
-                Ok(()) => {
-                    let cargo_dir = cargo_install_dir();
-                    let msg = cargo_updated_message(cargo_dir.as_deref(), original_dir);
-                    let _ = narr.info(&msg);
-                    // #10607: as in the prebuilt branch.
-                    let dir = cargo_dir.unwrap_or_else(|| original_dir.to_path_buf());
-                    record_or_report(&dir.join("trusty-installer"), None, json)
-                }
-                Err(e) => {
-                    let _ = narr.error(&format!("cargo install failed: {e}"));
-                    1
-                }
+    let Some(cargo_step) = cargo_step else {
+        let _ = narr.info(no_cargo_hint());
+        return Updated::Failed;
+    };
+    let _ = narr.info("cargo found; running `cargo install trusty-installer --locked`");
+    match cargo_step.await {
+        Ok(()) => {
+            let msg = cargo_updated_message(Some(place.cargo_bin_dir), place.install_dir);
+            let _ = narr.info(&msg);
+            // #10607: as in the prebuilt branch.
+            Updated::Placed {
+                path: place.cargo_bin_dir.join(INSTALLER_BINARY),
+                version: None,
             }
         }
-        Err(_) => {
-            let _ = narr.info(no_cargo_hint());
-            1
+        Err(e) => {
+            let _ = narr.error(&format!("cargo install failed: {e}"));
+            Updated::Failed
         }
     }
 }

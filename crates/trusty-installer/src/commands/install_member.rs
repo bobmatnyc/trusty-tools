@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::commands::stable_set::StableMember;
+use crate::download::installer_floor::InstallPlace;
 
 /// A just-installed binary's resolved location + health-gated version
 /// (#3554) — [`install_one`]'s return value.
@@ -236,16 +237,54 @@ pub(super) struct MemberPlace<'a> {
 
 /// [`install_one`] with its destinations, endpoints and installer pin injected.
 ///
+/// What: [`install_one_with`] over crates.io and the real `cargo install`.
+/// Test: `install_self_tests::an_rc_only_at_tctl_is_kept_over_an_older_stable_release`.
+pub(super) async fn install_one_in(
+    m: &StableMember,
+    place: &MemberPlace<'_>,
+    self_pin: &super::install_self::SelfPin,
+) -> anyhow::Result<InstalledBinary> {
+    let place = InstallPlace {
+        install_dir: place.install_dir,
+        cargo_bin_dir: place.cargo_bin_path.parent().unwrap_or(place.install_dir),
+        endpoints: place.endpoints,
+        crates_io_api: crate::download::version_guard::CRATES_IO_API,
+        running: self_pin.running(),
+    };
+    let cargo_step = async {
+        // Verify cargo is available before attempting the fallback.
+        which::which("cargo").map_err(|_| {
+            anyhow::anyhow!(
+                "no Rust toolchain found on PATH (cargo not available); \
+                 cannot fall back to `cargo install {}`",
+                m.crate_name
+            )
+        })?;
+        // #3830: `_captured` (never `perform_upgrade`) — this call runs
+        // inside `install_all`'s per-component loop, which may still have
+        // an interactive `LiveChecklist` actively animating other rows;
+        // `Outcome::Fallback` fires on ANY prebuilt-download failure, not
+        // just an unsupported platform, so this is reachable on a Tier-1
+        // machine too (traced by code-critic on PR #3834).
+        // #9974: --force over a standalone trusty-embedderd-py launcher record.
+        crate::commands::standalone_launcher::cargo_install(&m.crate_name, true).await
+    };
+    install_one_with(m, &place, self_pin, cargo_step).await
+}
+
+/// [`install_one_in`] with crates.io and the cargo step injected too (#14085).
+///
 /// Why (#14016): the self-member decision sits between the probe of the
 /// installed build and the guard's refusal; a test drives both through here.
 /// What: see [`install_one`]; `self_pin` keeps the running installer before
 /// any fetch when pinned, and settles a refusal to replace it.
 /// Test: `install_self_tests::an_rc_installer_keeps_itself_over_an_older_stable_release`,
 /// `install_self_tests::a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`.
-pub(super) async fn install_one_in(
+pub(super) async fn install_one_with(
     m: &StableMember,
-    place: &MemberPlace<'_>,
+    place: &InstallPlace<'_>,
     self_pin: &super::install_self::SelfPin,
+    cargo_step: impl std::future::Future<Output = anyhow::Result<()>>,
 ) -> anyhow::Result<InstalledBinary> {
     use crate::download::{self, version_guard as vg, Outcome};
     let install_dir = place.install_dir.to_owned();
@@ -255,7 +294,7 @@ pub(super) async fn install_one_in(
     // see `existed_before_at_both`'s doc for why a single fixed directory
     // guessed wrong whenever the cargo-install fallback fired.
     let preferred_bin_path = install_dir.join(&m.binary);
-    let cargo_bin_path = place.cargo_bin_path.to_owned();
+    let cargo_bin_path = place.cargo_bin_dir.join(&m.binary);
     let (existed_at_preferred, existed_at_cargo_bin) =
         existed_before_at_both(&preferred_bin_path, &cargo_bin_path);
 
@@ -328,32 +367,16 @@ pub(super) async fn install_one_in(
         Outcome::Refused(e) => Err(anyhow::Error::new(e)),
         Outcome::Fallback { ref reason, .. } => {
             tracing::info!(crate_name = %m.crate_name, %reason, "prebuilt unavailable; using cargo install");
-            let cargo_step = async {
+            let guarded_step = async {
                 // #10584: `cargo install` places crates.io's newest — same guard.
-                vg::guard_cargo_fallback(&m.crate_name, have.as_ref()).await?;
-                // Verify cargo is available before attempting the fallback.
-                which::which("cargo").map_err(|_| {
-                    anyhow::anyhow!(
-                        "no Rust toolchain found on PATH (cargo not available); \
-                         cannot fall back to `cargo install {}`",
-                        m.crate_name
-                    )
-                })?;
-                // #3830: `_captured` (never `perform_upgrade`) — this call runs
-                // inside `install_all`'s per-component loop, which may still have
-                // an interactive `LiveChecklist` actively animating other rows;
-                // `Outcome::Fallback` fires on ANY prebuilt-download failure, not
-                // just an unsupported platform, so this is reachable on a Tier-1
-                // machine too (traced by code-critic on PR #3834).
-                // #9974: --force over a standalone trusty-embedderd-py launcher record.
-                crate::commands::standalone_launcher::cargo_install(&m.crate_name, true).await?;
-                Ok::<_, anyhow::Error>(())
+                vg::guard_cargo_fallback(place.crates_io_api, &m.crate_name, have.as_ref())
+                    .await?;
+                cargo_step.await
             };
             // #3554: `cargo install` always lands in the cargo bin dir
             // (`$CARGO_HOME/bin`, falling back to `~/.cargo/bin`) — resolve
             // that CONCRETE destination directly rather than a name lookup.
-            let bin_path = cargo_fallback_bin_path(&m.binary, &install_dir);
-            install_via_cargo(&m.crate_name, bin_path, existed_at_cargo_bin, cargo_step)
+            install_via_cargo(&m.crate_name, cargo_bin_path, existed_at_cargo_bin, guarded_step)
                 .await
                 // #13675: the build installed before, for `placed_new`.
                 .map(|b| InstalledBinary {

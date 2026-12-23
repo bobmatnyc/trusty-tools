@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The crates.io API root `cargo install` resolves its newest version from.
-const CRATES_IO_API: &str = "https://crates.io/api/v1/crates";
+pub(crate) const CRATES_IO_API: &str = "https://crates.io/api/v1/crates";
 /// How long an installed binary's `--version` may run before it is killed.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the crates.io lookup may take before the guard refuses.
@@ -255,7 +255,8 @@ async fn read_version_line(path: &Path, limit: Duration) -> Result<String, Strin
 ///
 /// Why: `cargo install <crate>` places crates.io's newest version, which can
 /// be older than a dev build exactly as a GitHub release can.
-/// What: with nothing installed, `Ok`. Otherwise reads crates.io's newest
+/// What: `api_base` is [`CRATES_IO_API`], or a test's fixture. With nothing
+/// installed, `Ok`. Otherwise reads crates.io's newest
 /// stable version and applies [`check_no_downgrade`]; a failed lookup is
 /// `UnknownTarget` (fail closed). A crates.io 404 (no such crate) is
 /// `NotPublished`, so `cargo install` never runs for a crate that is absent.
@@ -265,18 +266,12 @@ async fn read_version_line(path: &Path, limit: Duration) -> Result<String, Strin
 /// `install_tests::optional_member_with_no_archive_or_crate_is_skipped_on_a_fresh_host`,
 /// `install_tests::required_member_with_no_archive_or_crate_still_fails`.
 pub(crate) async fn guard_cargo_fallback(
+    api_base: &str,
     crate_name: &str,
     installed: Option<&InstalledBuild>,
 ) -> Result<(), DowngradeRefusal> {
     let client = super::http_client();
-    guard_cargo_fallback_at(
-        &client,
-        CRATES_IO_API,
-        crate_name,
-        installed,
-        CRATES_IO_TIMEOUT,
-    )
-    .await
+    guard_cargo_fallback_at(&client, api_base, crate_name, installed, CRATES_IO_TIMEOUT).await
 }
 
 /// [`guard_cargo_fallback`] against a caller-supplied API root and per-request

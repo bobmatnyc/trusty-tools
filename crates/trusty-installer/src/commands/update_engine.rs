@@ -23,6 +23,7 @@ use std::process::Command;
 use serde::Serialize;
 
 use super::stable_set::StableMember;
+use crate::download::installer_floor::InstallPlace;
 
 /// A stable-set member that has a newer version available.
 ///
@@ -265,10 +266,27 @@ pub struct CheckOutcome {
 /// binary path by `check_with_unreachable_crates_io_exits_nonzero_and_names_members`
 /// (tests/upgrade_check_fail_closed.rs).
 pub async fn check_candidates(members: &[StableMember]) -> CheckOutcome {
-    check_candidates_with(members, installed_version, |name| async move {
+    let install_dir = crate::download::install_dir_or_fallback();
+    let place = InstallPlace::production(&install_dir, &install_dir);
+    check_candidates_in(members, &place, installed_version, |name| async move {
         crate::download::version_guard::crates_io_latest(&name).await
     })
     .await
+}
+
+/// [`check_candidates_with`] for a run that would write to `_place` (#14085).
+pub(super) async fn check_candidates_in<I, L, F>(
+    members: &[StableMember],
+    _place: &InstallPlace<'_>,
+    installed: I,
+    lookup: L,
+) -> CheckOutcome
+where
+    I: Fn(&str) -> Option<String>,
+    L: Fn(String) -> F,
+    F: std::future::Future<Output = anyhow::Result<Option<String>>>,
+{
+    check_candidates_with(members, installed, lookup).await
 }
 
 /// [`check_candidates`] with the installed-version probe and the crates.io

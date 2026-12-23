@@ -56,11 +56,13 @@ use super::update_engine::{
     check_candidates, decide_apply, ApplyDecision, ApplyInputs, CheckOutcome, LookupFailure,
     UpdateCandidate, EXIT_SKIPPED_UNPUBLISHED,
 };
+use crate::download::installer_floor::InstallPlace;
 use crate::output::render_json;
-use upgrade_verify::{placed_state_error, verify_applied};
 #[path = "upgrade_finish.rs"]
 mod upgrade_finish;
-use upgrade_finish::finish_member;
+#[path = "upgrade_member.rs"]
+mod upgrade_member;
+use upgrade_member::upgrade_one_in;
 
 /// One member's upgrade outcome for the report.
 ///
@@ -713,104 +715,26 @@ async fn upgrade_one(
     path_env: &std::ffi::OsStr,
     signer: &mut Signer,
 ) -> anyhow::Result<UpgradeDetail> {
-    use crate::download::{self, Outcome};
-
-    // #5777: `default_install_dir()` IS the shared canonical cargo bin dir
-    // now, so the old `.or_else(canonical_bin_dir)` second leg (which this
-    // selector made unreachable) is gone rather than dead.
-    let install_dir = download::default_install_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("/usr/local/bin"));
-
-    // #8642: the installed version is the floor — a prebuilt that would not
-    // advance it falls back before anything is placed.
-    let outcome = download::try_install_prebuilt_with_floor(
-        &c.crate_name,
-        &install_dir,
-        c.installed.as_deref(),
-    )
-    .await;
-
-    match outcome {
-        Outcome::Installed { paths, version } => {
-            tracing::info!(crate_name = %c.crate_name, %version, "upgraded from prebuilt");
-            // #3554: health-gate the CONCRETE just-placed binary — the
-            // exact path `download::try_install_prebuilt` reports having
-            // written — never a name re-resolved afterward (mirrors
-            // `install::install_one`'s fix for the same bug class). #4964
-            // extends this to the daemon branch, which used to health-gate by
-            // NAME inside `upgrade_and_restart`.
-            let bin_path = paths
-                .iter()
-                .find(|p| p.file_name().and_then(|f| f.to_str()) == Some(c.binary.as_str()))
-                .cloned()
-                .unwrap_or_else(|| install_dir.join(&c.binary));
-            // #6231: this process just wrote the file — retry an ETXTBSY exec.
-            let reported = crate::download::fresh_exec::probe_fresh_binary(&bin_path).await?;
-            // #8642: the placed binary must report the tag's version and advance.
-            // #4964: no `cargo install` on this branch — only activation.
-            let applied = verify_applied(c, Some(&version), &reported)
-                .map_err(|e| placed_state_error(e, &bin_path, &reported))?;
-            // #12470: the CLI alone is not a working trusty-summarizer.
-            download::verify_companions(&c.crate_name, &bin_path).await?;
-            finish_member(c, applied, bin_path, path_env, signer).await
-        }
-        // #5518: verification failed — abort this candidate instead of
-        // upgrading it from source. `apply_all`'s Err arm already renders this
-        // via `narr.error` and sets `ok: false`, so the mismatch reaches both
-        // the terminal and the exit code.
-        Outcome::ChecksumMismatch(mismatch) => Err(anyhow::Error::new(mismatch)),
-        // #9974: binaries placed, cargo's launcher record not taken over.
-        Outcome::CargoRecord(e) => Err(anyhow::Error::new(e)),
-        // #10584: only `tctl install` passes the no-downgrade guard; terminal.
-        Outcome::Refused(e) => Err(anyhow::Error::new(e)),
-        Outcome::Fallback { reason, .. } => {
-            tracing::info!(crate_name = %c.crate_name, %reason, "prebuilt unavailable; using cargo install");
-            let cargo_step = async {
-                // Verify cargo is available before attempting the fallback.
-                which::which("cargo").map_err(|_| {
-                    anyhow::anyhow!(
-                        "no Rust toolchain found on PATH (cargo not available); \
-                         cannot fall back to `cargo install {}`",
-                        c.crate_name
-                    )
-                })?;
-                // #9974: --force over a standalone trusty-embedderd-py launcher record.
-                super::standalone_launcher::cargo_install(&c.crate_name, false).await
-            };
-            // #3554: `cargo install` always lands in the cargo bin dir —
-            // resolve that CONCRETE destination directly rather than a name
-            // lookup.
-            let bin_path = trusty_common::bin_resolve::canonical_bin_dir()
-                .unwrap_or_else(|| install_dir.clone())
-                .join(&c.binary);
-            let applied = upgrade_via_cargo(c, &bin_path, cargo_step).await?;
-            finish_member(c, applied, bin_path, path_env, signer).await
-        }
-    }
-}
-
-/// The cargo-fallback branch of [`upgrade_one`]: run `cargo_step`, then check
-/// the binary it placed at `bin_path`.
-///
-/// Why (#12470): the step is injected so a test can stand in a `cargo install`
-/// that succeeds without running cargo.
-/// What: awaits `cargo_step`, probes `bin_path` with `--version`, requires
-/// that version to advance the install (#8642), then runs
-/// [`crate::download::verify_companions`]. Returns the applied version.
-/// Test: `tests::a_cli_only_cargo_fallback_fails_the_upgrade_naming_the_converter`.
-async fn upgrade_via_cargo(
-    c: &UpdateCandidate,
-    bin_path: &std::path::Path,
-    cargo_step: impl std::future::Future<Output = anyhow::Result<()>>,
-) -> anyhow::Result<String> {
-    cargo_step.await?;
-    let reported = trusty_common::update::verify_installed_binary_at_path(bin_path).await?;
-    // #8642: cargo could not advance it either → an error, not "ok".
-    let applied = verify_applied(c, None, &reported)
-        .map_err(|e| placed_state_error(e, bin_path, &reported))?;
-    // #12470: `cargo install trusty-summarizer` builds the CLI only.
-    crate::download::verify_companions(&c.crate_name, bin_path).await?;
-    Ok(applied)
+    // #5777: one canonical destination for the prebuilt and the cargo branch.
+    let install_dir = crate::download::install_dir_or_fallback();
+    // #3554: `cargo install` always lands in the cargo bin dir — resolve that
+    // CONCRETE destination directly rather than a name lookup.
+    let cargo_bin_dir =
+        trusty_common::bin_resolve::canonical_bin_dir().unwrap_or_else(|| install_dir.clone());
+    let place = InstallPlace::production(&install_dir, &cargo_bin_dir);
+    let cargo_step = async {
+        // Verify cargo is available before attempting the fallback.
+        which::which("cargo").map_err(|_| {
+            anyhow::anyhow!(
+                "no Rust toolchain found on PATH (cargo not available); \
+                 cannot fall back to `cargo install {}`",
+                c.crate_name
+            )
+        })?;
+        // #9974: --force over a standalone trusty-embedderd-py launcher record.
+        super::standalone_launcher::cargo_install(&c.crate_name, false).await
+    };
+    upgrade_one_in(c, path_env, signer, &place, cargo_step).await
 }
 
 /// Render the human-readable upgrade summary footer.
