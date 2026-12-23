@@ -36,7 +36,7 @@ async fn rig() -> Rig {
     rig_at(None).await
 }
 
-/// `socket` is a file in the server's home that the broker uses instead.
+/// `socket` is a name beside the server's socket that the broker dials instead.
 async fn rig_at(socket: Option<&str>) -> Rig {
     let dir = state_dir();
     let keys = [("OPEN_KEY", CANARY), ("SHUT_KEY", CANARY)];
@@ -44,7 +44,10 @@ async fn rig_at(socket: Option<&str>) -> Rig {
     let clock = Arc::new(Settable::default());
     clock.set(5000.0);
     let options = options(dir.path(), Arc::clone(&clock) as Arc<dyn Monotonic>);
-    let socket = socket.map_or_else(|| secrets.socket(), |name| secrets.home.join(name));
+    let socket = socket.map_or_else(
+        || secrets.socket(),
+        |name| secrets.socket().with_file_name(name),
+    );
     let broker = Broker::start_with_secrets(options, socket).expect("start");
     let mut conns = replay(dir.path(), Some("select-reply")).await;
     Rig {
@@ -396,7 +399,9 @@ async fn worker_back(state: &Path) -> UnixStream {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_worker_lost_during_the_vault_read_keeps_the_session() {
     let mut rig = rig_at(Some("slow")).await;
-    let slow = UnixListener::bind(rig.secrets.home.join("slow")).expect("bind");
+    let path = rig.secrets.socket().with_file_name("slow");
+    let slow = UnixListener::bind(&path).expect("bind");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
     let grant = rig.secrets.grant("OPEN_KEY").await;
     send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
     let asked = tokio::time::timeout(Duration::from_secs(10), slow.accept()).await;
