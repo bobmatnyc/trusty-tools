@@ -6,7 +6,7 @@ This isolated prototype uses the existing trusty-channels Telegram client and th
 
 Create one dedicated bot in BotFather. Keep it private and disable group joins. Use only a newly issued credential. For example, run `python3 setup_bot.py home-assistant ta_home_assistant_bot`. The Terminal prompt hides input and feeds tm secrets set on stdin. Rotate any disclosed credential with BotFather first.
 
-Use Python 3.12 with faster-whisper 1.2.1, cached small.en weights, FFmpeg with libopus and macOS say. Build the transport from this directory with `cargo build --release` in a complete checkout. Run `python3 -m unittest test_channel` with Node installed for local fixtures.
+For text use Python 3.12. For optional transcription use faster-whisper 1.2.1, cached small.en weights, FFmpeg with libopus and macOS say. Build the transport from this directory with `cargo build --release` in a complete checkout. Use the same CARGO_TARGET_DIR when launching the worker. Without the local transcription dependencies, send text instead. Run `python3 -m unittest test_channel` with Node installed for local fixtures.
 
 ## Pair and run after review
 

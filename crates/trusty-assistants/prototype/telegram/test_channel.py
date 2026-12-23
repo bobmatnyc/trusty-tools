@@ -95,7 +95,10 @@ class Telegram(RequestCase):
 
     def test_voice_review(self):
         self.say("Thursday")
-        with patch("voice.transcribe", return_value="When is the meeting?"):
+        with (
+            patch("channel.importlib.util.find_spec"),
+            patch("voice.transcribe", return_value="When is the meeting?"),
+        ):
             self.c.handle(message(1, voice={"duration": 1}))
             self.assertIsNone(self.c.state()[0])
             self.c.handle(click(self.bot, 1, 2, 1))
@@ -114,7 +117,10 @@ class Telegram(RequestCase):
 
     def test_stale_or_wrong_message_callback(self):
         self.say("Not sent")
-        with patch("voice.transcribe", return_value="sample"):
+        with (
+            patch("channel.importlib.util.find_spec"),
+            patch("voice.transcribe", return_value="sample"),
+        ):
             self.c.handle(message(1, voice={"duration": 1}))
         forged = click(self.bot, 1, 2)
         forged["callback_query"]["message"]["message_id"] = 1234
@@ -275,3 +281,60 @@ class Telegram(RequestCase):
         bot.proc = Mock(stdin=io.StringIO(), stdout=io.StringIO('{"conflict":true}\n'))
         with self.assertRaisesRegex(SystemExit, "already in use"):
             run.updates(bot, 0)
+
+    def test_failure_before_done_keeps_card_and_thread(self):
+        import run
+        import io
+
+        with patch("transport.http.client.HTTPConnection") as conn:
+            start = io.BytesIO(b'{"thread":{"id":"other"},"turn_id":"trial"}')
+            stream = io.BytesIO(
+                b'event: chunk\ndata: {"text":"partial"}\n\nevent: failure\ndata: {"error":"reply not saved"}\n\nevent: done\ndata: {}\n\n'
+            )
+            start.status = stream.status = 200
+            conn.return_value.getresponse.side_effect = [start, stream]
+            self.c.send("Review", {"text": "sample", "thread": None})
+            with patch.object(self.bot, "call") as call:
+                run.dispatch(self.c, click(self.bot, 1, 2))
+                self.assertEqual(1, call.call_count)
+                self.assertIn("couldn't confirm", call.call_args.kwargs["text"])
+            self.assertIsNone(self.c.state()[0])
+            self.assertEqual(
+                (-1,), self.c.db.execute("SELECT due FROM cards").fetchone()
+            )
+            self.assertEqual(2, conn.return_value.request.call_count)
+            for request in conn.return_value.request.call_args_list:
+                self.assertNotIn(
+                    "x-ta-owner-token", [k.lower() for k in request.args[3]]
+                )
+
+    def test_failure_with_no_chunks(self):
+        import io
+
+        with patch("transport.http.client.HTTPConnection") as conn:
+            stream = io.BytesIO(
+                b"event: failure\ndata: {}\n\nevent: done\ndata: {}\n\n"
+            )
+            stream.status = 200
+            conn.return_value.getresponse.return_value = stream
+            with self.assertRaises(RuntimeError):
+                self.chat.request("/stream", stream=True)
+
+    def test_target_dir(self):
+        from client import Client
+
+        with (
+            patch.dict("os.environ", {"CARGO_TARGET_DIR": "/tmp/tg-build"}),
+            patch("client.subprocess.Popen") as proc,
+        ):
+            Client("fixture")
+            self.assertEqual(
+                Path("/tmp/tg-build/release/ta-telegram-transport").resolve(),
+                proc.call_args.args[0][0],
+            )
+
+    def test_no_architect(self):
+        from setup_bot import verify_name
+
+        with self.assertRaises(ValueError):
+            verify_name("architect", "ta_architect_bot")

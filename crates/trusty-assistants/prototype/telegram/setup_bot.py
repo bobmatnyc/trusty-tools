@@ -14,6 +14,8 @@ def key(assistant):
 
 def verify_name(assistant, username):
     key(assistant)
+    if assistant == "architect":
+        raise ValueError("Architect is unavailable over Telegram")
     expected = "ta_" + assistant.replace("-", "_") + "_bot"
     if username.lower() != expected or len(expected) > 32:
         raise ValueError("Expected a dedicated TA bot for this assistant")

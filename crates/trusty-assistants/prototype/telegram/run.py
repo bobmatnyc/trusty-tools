@@ -146,7 +146,10 @@ def dispatch(c, event):
                     return
                 except Exception:
                     pass
-            c.send(warning)
+            try:
+                c.send(warning)
+            except Exception:
+                print("Could not deliver the update warning.", file=sys.stderr)
 
 
 if __name__ == "__main__":

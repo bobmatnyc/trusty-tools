@@ -51,13 +51,13 @@ class Chat:
             for line in resp:
                 if line.startswith(b"event: "):
                     event = line[7:].strip().decode()
+                    if event in ("failure", "error", "failed"):
+                        raise RuntimeError("TA could not complete the request")
                 elif line.startswith(b"data: "):
                     if event == "chunk":
                         parts.append(json.loads(line[6:])["text"])
                     elif event == "done":
                         return "".join(parts)
-                    elif event in ("error", "failed"):
-                        break
             raise RuntimeError("Incomplete TA answer")
         finally:
             conn.close()

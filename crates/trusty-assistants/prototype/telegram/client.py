@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -10,9 +11,11 @@ import voice
 
 class Client:
     def __init__(self, token):
-        binary = (
-            Path(__file__).resolve().parent / "target/release/ta-telegram-transport"
+        target = (
+            os.environ.get("CARGO_TARGET_DIR")
+            or Path(__file__).resolve().parent / "target"
         )
+        binary = Path(target).resolve() / "release" / "ta-telegram-transport"
         self.proc = subprocess.Popen(
             [binary],
             stdin=subprocess.PIPE,

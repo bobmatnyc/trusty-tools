@@ -1,6 +1,7 @@
 """One owner-only Telegram inbox per TA assistant. No owner credentials or command execution."""
 
 import json
+import importlib.util
 import secrets
 import sqlite3
 import time
@@ -18,6 +19,7 @@ class Channel:
         self.bot, self.chat, self.owner, self.clock = bot, chat, owner, clock
         self.db = sqlite3.connect(db, isolation_level=None)
         self.db.executescript("""
+            PRAGMA secure_delete=ON;
             CREATE TABLE IF NOT EXISTS binding (bot INTEGER PRIMARY KEY, assistant TEXT UNIQUE, owner INTEGER,
                 thread TEXT, cursor INTEGER DEFAULT 0, silent INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS cards (bot INTEGER, token TEXT PRIMARY KEY, message INTEGER,
@@ -138,11 +140,15 @@ class Channel:
                 return
             self.converse(payload["text"], payload["thread"], spoken=True)
         self.db.execute("DELETE FROM cards WHERE bot=? AND token=?", (self.id, token))
-        self.bot.call(
-            "answerCallbackQuery",
-            callback_query_id=cb["id"],
-            text="Submitted." if action == "send" else "Cancelled.",
-        )
+        try:
+            self.bot.call(
+                "answerCallbackQuery",
+                callback_query_id=cb["id"],
+                text="Submitted." if action == "send" else "Cancelled.",
+            )
+        except Exception:
+            # The reply was already delivered. Expired UI acknowledgements are harmless.
+            pass
 
     def handle(self, update):
         # One serial consumer per bot. Claim before side effects, even across restarts.
@@ -178,7 +184,16 @@ class Channel:
                 )
             tid = origin[0]
         if "voice" in msg:
-            transcript = voice.transcribe(self.bot.audio(msg["voice"]))
+            if importlib.util.find_spec("faster_whisper") is None:
+                return self.send(
+                    "I can’t read voice notes right now. Please send text instead."
+                )
+            try:
+                transcript = voice.transcribe(self.bot.audio(msg["voice"]))
+            except (ImportError, OSError, RuntimeError, ValueError):
+                return self.send(
+                    "I can’t read voice notes right now. Please send text instead."
+                )
             return self.send(
                 "Send this transcript to TA?\n\n" + transcript,
                 {"text": transcript, "thread": tid},
@@ -199,7 +214,7 @@ class Channel:
             return self.send("Your next message starts a new thread.")
         if text == "/start":
             return self.send(
-                f"Connected to {self.chat.assistant}. Send text or a voice note. /new /silent /normal"
+                f"Connected to {self.chat.assistant}. Send a text message. /new /silent /normal"
             )
         if text and not text.startswith("/"):
             self.converse(text, tid)
