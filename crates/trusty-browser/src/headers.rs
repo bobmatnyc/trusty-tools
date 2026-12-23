@@ -401,12 +401,15 @@ pub(crate) struct Command {
 pub(crate) trait Worker {
     /// Do the owner's grant, session and worker connection all still stand?
     ///
-    /// Teardown order: this must turn `false` first; then, under the same
+    /// `GrantEnded` ends the agent's session, so it means only that the grant
+    /// or the session is gone; a lost connection alone is `BrowserDisconnected`.
+    ///
+    /// Teardown order: this must be an error first; then, under the same
     /// broker lock, comes [`ActiveHeaders::end_session`],
     /// [`ActiveHeaders::end_grant`] or [`ActiveHeaders::worker_gone`]; then
     /// [`ActiveHeaders::settle`] is spawned. In another order a set can begin
     /// between the two steps and never be marked as ending.
-    fn live(&self, owner: &Owner) -> bool;
+    fn live(&self, owner: &Owner) -> Result<(), Refusal>;
     /// Send one [`OP`] command and await its result.
     async fn send(&self, command: Command) -> Result<Json, Refusal>;
     /// Close the connection `generation` now.
@@ -580,7 +583,7 @@ impl ActiveHeaders {
 
     /// The agent session ended, however it ended; follow with [`Self::settle`].
     ///
-    /// Call it after [`Worker::live`] turned `false` for the session.
+    /// Call it after [`Worker::live`] became an error for the session.
     /// Test: `headers_end_with_their_session_or_grant`.
     pub(crate) fn end_session(&self, session: u64) -> bool {
         self.end(|o| o.session == session)
@@ -588,7 +591,7 @@ impl ActiveHeaders {
 
     /// The grant ended; follow with [`Self::settle`].
     ///
-    /// Call it after [`Worker::live`] turned `false` for the grant.
+    /// Call it after [`Worker::live`] became an error for the grant.
     /// Test: `headers_end_with_their_session_or_grant`.
     pub(crate) fn end_grant(&self, grant: &str) -> bool {
         self.end(|o| o.grant == grant)
@@ -618,7 +621,7 @@ impl ActiveHeaders {
     /// The extension removes every rule when its port closes. When the port
     /// closed because Chrome stopped the worker, that happens at the worker's
     /// next start, up to about a minute later.
-    /// Call it after [`Worker::live`] turned `false` for the connection.
+    /// Call it after [`Worker::live`] became an error for the connection.
     /// Test: `a_closed_tab_or_lost_worker_drops_its_headers`.
     pub(crate) fn worker_gone(&self, generation: &str) {
         let mut state = self.state();
@@ -629,8 +632,8 @@ impl ActiveHeaders {
     ///
     /// Why: every value must resolve before the browser hears anything, and a
     /// set that may have applied must be recorded and cleared. What: validates;
-    /// resolves off the runtime; records; refuses `GrantEnded` when the owner
-    /// ended meanwhile; sends and confirms. A refused or unconfirmed command
+    /// resolves off the runtime; records; refuses with the error of
+    /// [`Worker::live`] when the owner ended meanwhile; sends and confirms. A refused or unconfirmed command
     /// clears the tab, older set included. A set with no answer may still
     /// apply, so its clear could be confirmed too early: it drops the
     /// connection instead, and sends no clear. The reply is built here:
@@ -673,9 +676,9 @@ impl ActiveHeaders {
         // #14102: recorded before the owner check and the send, so an owner that
         // ends at any later point, or a lost reply, still finds the entry.
         let id = self.begin(owner, headers);
-        if !worker.live(owner) {
+        if let Err(gone) = worker.live(owner) {
             self.state().entries.retain(|e| e.id != id);
-            return Err(Refusal::new("GrantEnded"));
+            return Err(gone);
         }
         let to = owner.clone();
         let refused = match worker.send(Command { to, args }).await {
@@ -683,7 +686,9 @@ impl ActiveHeaders {
                 if self.confirm(id) {
                     return Ok(reply);
                 }
-                Refusal::new("GrantEnded")
+                // An owner that still stands lost only the tab (`end_tab`).
+                let gone = worker.live(owner).err();
+                gone.unwrap_or_else(|| Refusal::new("TabNotFound"))
             }
             Ok(_) => Refusal::new("BrowserRefused"),
             Err(exc) if unanswered(&exc) => {

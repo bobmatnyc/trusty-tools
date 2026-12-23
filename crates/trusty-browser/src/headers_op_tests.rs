@@ -106,8 +106,8 @@ impl Resolve for Yes {
 }
 
 impl Worker for Yes {
-    fn live(&self, _: &Owner) -> bool {
-        true
+    fn live(&self, _: &Owner) -> Result<(), Refusal> {
+        Ok(())
     }
     async fn send(&self, _: Command) -> Result<Json, Refusal> {
         Ok(Json::object([("active", Json::Int(1))]))
@@ -137,26 +137,27 @@ async fn a_set_needs_its_grant_its_session_and_its_connection() {
     let (_dir, broker, _worker) = rig();
     let core = broker.core();
     let workers = Workers(Arc::clone(core));
-    assert!(workers.live(&owner()));
-    let others = [
-        Owner {
-            grant: "g-2".into(),
-            ..owner()
-        },
-        Owner {
-            session: 2,
-            ..owner()
-        },
-        Owner {
-            generation: "older".into(),
-            ..owner()
-        },
-    ];
-    for other in others {
-        assert!(!workers.live(&other), "{other:?}");
-    }
+    let code = |owner: &Owner| workers.live(owner).map_err(|gone| gone.code);
+    let ended = || Err("GrantEnded".to_owned());
+    assert_eq!(code(&owner()), Ok(()));
+    let grant = Owner {
+        grant: "g-2".into(),
+        ..owner()
+    };
+    let session = Owner {
+        session: 2,
+        ..owner()
+    };
+    let link = Owner {
+        generation: "older".into(),
+        ..owner()
+    };
+    assert_eq!(code(&grant), ended());
+    assert_eq!(code(&session), ended());
+    assert_eq!(code(&link), Err("BrowserDisconnected".to_owned()));
     core.retire(&mut core.lock(), "g-1", "revoked");
-    assert!(!workers.live(&owner()), "an ended grant");
+    assert_eq!(code(&owner()), ended(), "an ended grant");
+    assert_eq!(code(&link), ended(), "an ended grant, the link gone too");
     broker.close().await;
 }
 

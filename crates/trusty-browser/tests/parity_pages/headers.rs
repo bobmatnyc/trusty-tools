@@ -9,11 +9,16 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
+use tokio::net::UnixListener;
+use trusty_browser::proof::{Hello, Role, pairing_proof};
+
 use super::secrets::Secrets;
 use super::*;
 
 /// A value no redaction rule knows by its shape, so only its own mask hides it.
 const CANARY: &str = "plain canary one";
+/// The pairing key of the capture's profile, as in `broker_grants.rs`.
+const PAIRING_KEY: &str = "bc1755f18c664ce836300569acb31692fca2cbfa21aeb25edf99aa8127951418";
 const SITE: &str = "https://app.example.test:8443";
 const NAME: &str = "X-Preview-Identity";
 
@@ -28,13 +33,19 @@ struct Rig {
 }
 
 async fn rig() -> Rig {
+    rig_at(None).await
+}
+
+/// `socket` is a file in the server's home that the broker uses instead.
+async fn rig_at(socket: Option<&str>) -> Rig {
     let dir = state_dir();
     let keys = [("OPEN_KEY", CANARY), ("SHUT_KEY", CANARY)];
     let secrets = Secrets::start(&keys).await;
     let clock = Arc::new(Settable::default());
     clock.set(5000.0);
     let options = options(dir.path(), Arc::clone(&clock) as Arc<dyn Monotonic>);
-    let broker = Broker::start_with_secrets(options, secrets.socket()).expect("start");
+    let socket = socket.map_or_else(|| secrets.socket(), |name| secrets.home.join(name));
+    let broker = Broker::start_with_secrets(options, socket).expect("start");
     let mut conns = replay(dir.path(), Some("select-reply")).await;
     Rig {
         a: conns.remove("a").expect("a"),
@@ -348,6 +359,83 @@ async fn a_lost_connection_ends_the_headers_and_keeps_the_session() {
         rig.secrets.read("OPEN_KEY", &grant).await.is_ok(),
         "no value was read"
     );
+    rig.broker.close().await;
+}
+
+/// Say hello as the capture's worker, back after a restart of its own.
+async fn worker_back(state: &Path) -> UnixStream {
+    let mut worker = UnixStream::connect(state.join("service.sock"))
+        .await
+        .expect("connect");
+    let hello = Hello {
+        profile: "0dcdaf05-6de3-4872-9ad0-186105244c23",
+        email: "alpha@example.test",
+        incarnation: "inc-1",
+        nonce: &"d".repeat(64),
+    };
+    let frame = format!(
+        r#"{{"type":"hello","profile":"{}","email":"{}","incarnation":"{}","nonce":"{}"}}"#,
+        hello.profile, hello.email, hello.incarnation, hello.nonce
+    );
+    send_json(&mut worker, &frame).await;
+    let challenge = recv_json(&mut worker).await;
+    let nonce = s(&challenge, "nonce");
+    let proof = pairing_proof(PAIRING_KEY, Role::Extension, &hello, nonce).expect("proof");
+    send_json(
+        &mut worker,
+        &format!(r#"{{"type":"proof","proof":"{proof}"}}"#),
+    )
+    .await;
+    let ack = recv_json(&mut worker).await;
+    assert_eq!(ack.get("ok"), Some(&Json::Bool(true)), "{}", wire(&ack));
+    worker
+}
+
+/// R2: a worker that stops while the vault is read ends neither the grant nor
+/// the session, which goes on with the next worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_lost_during_the_vault_read_keeps_the_session() {
+    let mut rig = rig_at(Some("slow")).await;
+    let slow = UnixListener::bind(rig.secrets.home.join("slow")).expect("bind");
+    let grant = rig.secrets.grant("OPEN_KEY").await;
+    send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
+    let asked = tokio::time::timeout(Duration::from_secs(10), slow.accept()).await;
+    let (mut asked, _) = asked.expect("the broker reads the vault").expect("accept");
+
+    drop(rig.worker);
+    let core = Arc::clone(rig.broker.core());
+    for _ in 0..500 {
+        if core.lock().peers.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(core.lock().peers.is_empty(), "the worker is still there");
+
+    let socket = rig.secrets.socket();
+    tokio::spawn(async move {
+        loop {
+            let mut real = UnixStream::connect(&socket).await.expect("connect");
+            let _ = tokio::io::copy_bidirectional(&mut asked, &mut real).await;
+            asked = slow.accept().await.expect("accept").0;
+        }
+    });
+    assert_eq!(
+        wire(&recv_json(&mut rig.a).await),
+        r#"{"ok":false,"error":"BrowserDisconnected"}"#
+    );
+    let spent = rig.secrets.read("OPEN_KEY", &grant).await;
+    assert!(spent.is_err(), "the value was read before the refusal");
+
+    let mut worker = worker_back(rig.dir.path()).await;
+    let lease = select(&mut rig.a, &mut worker, 7).await;
+    let grant = rig.secrets.grant("OPEN_KEY").await;
+    let frame = set_frame("secret://OPEN_KEY", &grant).replace(A_LEASE, s(&lease, "lease"));
+    send_json(&mut rig.a, &frame).await;
+    let cmd = answer(&mut worker, r#"{"active":1}"#).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_headers")));
+    let reply = recv_json(&mut rig.a).await;
+    assert_eq!(reply.get("ok"), Some(&Json::Bool(true)), "{}", wire(&reply));
     rig.broker.close().await;
 }
 

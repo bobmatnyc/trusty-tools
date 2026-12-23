@@ -25,13 +25,20 @@ use crate::refusal::{Refusal, with_reload_next};
 pub(crate) struct Workers(pub(crate) Arc<Core>);
 
 impl Worker for Workers {
-    /// Test: `a_set_needs_its_grant_its_session_and_its_connection`.
-    fn live(&self, owner: &Owner) -> bool {
+    /// Test: `a_set_needs_its_grant_its_session_and_its_connection`,
+    /// `a_worker_lost_during_the_vault_read_keeps_the_session` in `tests/parity_pages.rs`.
+    fn live(&self, owner: &Owner) -> Result<(), Refusal> {
         let inner = self.0.lock();
         let grant = |g: &Grant| g.active && g.ident == owner.grant;
-        inner.grants.iter().any(grant)
-            && inner.sessions.iter().any(|s| s.id == owner.session)
-            && inner.peers.iter().any(|p| p.generation == owner.generation)
+        let session = inner.sessions.iter().any(|s| s.id == owner.session);
+        if !(session && inner.grants.iter().any(grant)) {
+            return Err(Refusal::new("GrantEnded"));
+        }
+        let mut peers = inner.peers.iter();
+        if !peers.any(|p| p.generation == owner.generation) {
+            return Err(Refusal::new("BrowserDisconnected"));
+        }
+        Ok(())
     }
 
     /// `Peer::page` itself: `pages_ops::send` would end the grant on an answer

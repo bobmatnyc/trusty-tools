@@ -3,6 +3,7 @@
 //! The vault and the worker are fakes; every value is invented.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
 
@@ -70,7 +71,8 @@ struct FakeWorker {
     script: Mutex<VecDeque<Result<Json, Refusal>>>,
     sent: Mutex<Vec<(i64, Json, usize, String)>>,
     dropped: Mutex<Vec<String>>,
-    dead: bool,
+    /// The owner's session ended; shared, so a hook can end it.
+    dead: Arc<AtomicBool>,
     /// Runs inside the first [`Worker::live`].
     at_live: Mutex<Option<Box<dyn Fn() + Send>>>,
     /// Runs while a command is in flight.
@@ -93,11 +95,16 @@ impl FakeWorker {
 }
 
 impl Worker for FakeWorker {
-    fn live(&self, _owner: &Owner) -> bool {
+    fn live(&self, _owner: &Owner) -> Result<(), Refusal> {
+        // Read before the hook: its end comes right after this check.
+        let dead = self.dead.load(Ordering::SeqCst);
         if let Some(act) = self.at_live.lock().expect("at_live").take() {
             act();
         }
-        !self.dead
+        if dead {
+            return Err(Refusal::new("GrantEnded"));
+        }
+        Ok(())
     }
 
     async fn send(&self, command: Command) -> Result<Json, Refusal> {
@@ -507,8 +514,9 @@ async fn a_set_with_no_answer_drops_the_connection() {
 async fn a_session_that_ends_at_the_owner_check_leaves_no_headers() {
     let record = Arc::new(ActiveHeaders::default());
     let worker = FakeWorker::default();
-    let ender = Arc::clone(&record);
+    let (ender, dead) = (Arc::clone(&record), Arc::clone(&worker.dead));
     *worker.at_live.lock().expect("at_live") = Some(Box::new(move || {
+        dead.store(true, Ordering::SeqCst);
         ender.end_session(1);
     }));
     let refused = record
@@ -527,8 +535,8 @@ struct SlowWorker {
 }
 
 impl Worker for SlowWorker {
-    fn live(&self, _owner: &Owner) -> bool {
-        true
+    fn live(&self, _owner: &Owner) -> Result<(), Refusal> {
+        Ok(())
     }
 
     async fn send(&self, _command: Command) -> Result<Json, Refusal> {
@@ -600,8 +608,9 @@ async fn a_tab_or_op_the_worker_does_not_have_counts_as_cleared() {
 async fn a_session_that_ends_during_the_command_leaves_no_headers() {
     let record = Arc::new(ActiveHeaders::default());
     let worker = FakeWorker::default();
-    let ender = Arc::clone(&record);
+    let (ender, dead) = (Arc::clone(&record), Arc::clone(&worker.dead));
     *worker.during.lock().expect("during") = Some(Box::new(move || {
+        dead.store(true, Ordering::SeqCst);
         ender.end_session(1);
     }));
     let refused = record
@@ -612,10 +621,27 @@ async fn a_session_that_ends_during_the_command_leaves_no_headers() {
     assert!(record.state().entries.is_empty());
 }
 
+/// `GrantEnded` would end the session, which still stands here.
+#[tokio::test]
+async fn a_tab_that_goes_during_the_command_is_not_an_ended_grant() {
+    let record = Arc::new(ActiveHeaders::default());
+    let worker = FakeWorker::default();
+    let ender = Arc::clone(&record);
+    *worker.during.lock().expect("during") = Some(Box::new(move || {
+        ender.end_tab("gen-1", 7);
+    }));
+    let refused = record
+        .run(&owner(7, 1), &one(), vault_with(""), &worker)
+        .await;
+    assert_eq!(refused.expect_err("gone").code, "TabNotFound");
+    assert_eq!(worker.log(), [(7, 1), (7, 0)]);
+    assert!(record.state().entries.is_empty());
+}
+
 #[tokio::test]
 async fn a_grant_that_ends_during_the_read_sends_nothing() {
     let worker = FakeWorker {
-        dead: true,
+        dead: Arc::new(AtomicBool::new(true)),
         ..FakeWorker::default()
     };
     let record = ActiveHeaders::default();
