@@ -11,17 +11,20 @@
 //! the running version; and after a `NewerInstalled` refusal whose installed
 //! build is the running one. Nothing is written in either case. Every other
 //! member, every other refusal and every other installed build keeps its
-//! existing path, so the guard still refuses everything else.
+//! existing path, so the guard still refuses everything else. The build found
+//! at the destination is `InstallerFloor::installed`, so an rc only at `tctl`
+//! is seen too (#14085).
 //! Test: `an_rc_installer_keeps_itself_over_an_older_stable_release`,
 //! `a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`,
 //! `settle_keeps_every_other_refusal` (sibling `install_self_tests.rs`).
 
+use crate::download::installer_floor::INSTALLER;
 use crate::download::version_guard::{DowngradeRefusal, InstalledBuild};
 
 use super::install_member::InstalledBinary;
 
 /// The crate whose running build this module keeps.
-pub(super) const SELF_CRATE: &str = "trusty-installer";
+pub(super) const SELF_CRATE: &str = INSTALLER;
 
 /// The variable install.sh sets to the installer version it placed.
 pub(super) const PIN_ENV: &str = "TRUSTY_VERSION";

@@ -22,7 +22,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::commands::progress_ui::narrator;
-use crate::download::installer_floor::InstallPlace;
+use crate::download::installer_floor::{InstallPlace, InstallerFloor};
+use crate::download::version_guard::{guard_cargo_fallback, DowngradeRefusal};
 use crate::download::{self, Outcome};
 
 /// Outcome of probing a directory for writability.
@@ -186,7 +187,6 @@ enum Updated {
         version: Option<String>,
     },
     /// The running installer is newer than the newest release and was kept.
-    #[allow(dead_code)] // #14085: built by the installer's floor.
     Kept,
     /// The update did not happen.
     Failed,
@@ -197,7 +197,8 @@ enum Updated {
 /// Why: [`run`] writes to the real cargo directory and shells out to cargo, so
 /// a test drives the same steps through here.
 /// What: prebuilt first, then `cargo_step` on a routine failure; `None` means
-/// no cargo is on PATH. Narrates every outcome.
+/// no cargo is on PATH. Neither may go below the [`InstallerFloor`], and an
+/// unreadable installed build fails before any request. Narrates every outcome.
 /// Test: `self_update_floor_tests.rs`.
 async fn update_in(
     place: &InstallPlace<'_>,
@@ -205,13 +206,24 @@ async fn update_in(
     cargo_step: Option<impl std::future::Future<Output = anyhow::Result<()>>>,
 ) -> Updated {
     let narr = narrator(json);
+    // #14085: read what is installed and running before anything is fetched.
+    let floor = match InstallerFloor::read(place).await {
+        Ok(floor) => floor,
+        Err(e) => {
+            let _ = narr.error(&format!("self-update aborted: {e}"));
+            return Updated::Failed;
+        }
+    };
     let outcome = download::try_install_prebuilt_no_downgrade(
         &place.endpoints.for_crate(INSTALLER_BINARY),
         INSTALLER_BINARY,
         place.install_dir,
-        None,
+        Some(&floor.build),
     )
     .await;
+    if let Outcome::Refused(refusal) = &outcome {
+        return refused(&floor, refusal, json);
+    }
 
     match next_step(outcome) {
         // #5807: placing the file is not the update. Probe the exact binary
@@ -243,10 +255,27 @@ async fn update_in(
         }
         Next::CargoFallback(msg) => {
             let _ = narr.info(&msg);
-            run_cargo_fallback(place, json, cargo_step).await
+            run_cargo_fallback(place, &floor, json, cargo_step).await
         }
         Next::Abort(msg) => {
             let _ = narr.error(&msg);
+            Updated::Failed
+        }
+    }
+}
+
+/// Narrate a floor refusal: the running build kept, or a failed update.
+///
+/// Test: `floor_tests::a_self_update_that_cannot_prove_the_version_writes_nothing`.
+fn refused(floor: &InstallerFloor, refusal: &DowngradeRefusal, json: bool) -> Updated {
+    let narr = narrator(json);
+    match floor.kept_message(refusal) {
+        Some(msg) => {
+            let _ = narr.info(&msg);
+            Updated::Kept
+        }
+        None => {
+            let _ = narr.error(&format!("self-update aborted: {refusal}"));
             Updated::Failed
         }
     }
@@ -329,7 +358,7 @@ fn next_step(outcome: Outcome) -> Next {
         Outcome::ChecksumMismatch(mismatch) => Next::Abort(mismatch.to_string()),
         // #9974: unreachable for tctl itself (it ships no launcher), but terminal.
         Outcome::CargoRecord(e) => Next::Abort(e.to_string()),
-        // #10584: only `tctl install` passes the no-downgrade guard; terminal.
+        // #14085: `update_in` settles a refusal first; terminal if one arrives.
         Outcome::Refused(e) => Next::Abort(e.to_string()),
     }
 }
@@ -520,17 +549,26 @@ pub fn cargo_updated_message(cargo_dir: Option<&Path>, original_dir: &Path) -> S
 /// Why: Cargo is the universal fallback; if it is present the user always has a
 /// path to get the latest installer regardless of platform or network issues.
 ///
-/// What: with a `cargo_step`, runs it (`perform_upgrade`, then
+/// What: #14085: first refuses a crates.io release below `floor`, or one whose
+/// version cannot be read. With a `cargo_step`, runs it (`perform_upgrade`, then
 /// `verify_installed_binary`) and prints the actual install location, warning
 /// when it differs from `place.install_dir`. `None` means cargo is absent and
 /// prints the manual-install hint.
 ///
-/// Test: `tests::no_cargo_hint_contains_install_cmd`.
+/// Test: `tests::no_cargo_hint_contains_install_cmd`,
+/// `floor_tests::a_self_update_that_cannot_prove_the_version_writes_nothing`.
 async fn run_cargo_fallback(
     place: &InstallPlace<'_>,
+    floor: &InstallerFloor,
     json: bool,
     cargo_step: Option<impl std::future::Future<Output = anyhow::Result<()>>>,
 ) -> Updated {
+    // #14085: `cargo install` places crates.io's newest — same floor.
+    let guarded =
+        guard_cargo_fallback(place.crates_io_api, INSTALLER_BINARY, Some(&floor.build)).await;
+    if let Err(refusal) = guarded {
+        return refused(floor, &refusal, json);
+    }
     let narr = narrator(json);
     let Some(cargo_step) = cargo_step else {
         let _ = narr.info(no_cargo_hint());

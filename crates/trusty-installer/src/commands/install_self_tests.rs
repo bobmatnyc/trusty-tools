@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use super::super::install_member::{install_one_in, install_one_with, MemberPlace};
+use super::super::install_member::{
+    install_one_in, install_one_with, is_integrity_failure, MemberPlace,
+};
 use super::*;
 use crate::commands::stable_set::{stable_set, StableMember};
 use crate::download::pinned::{EndpointSource, Endpoints};
@@ -346,7 +348,7 @@ async fn an_rc_at_tctl_is_kept_beside_an_older_stable_trusty_installer() {
 /// older release there; the running build is part of the floor.
 /// What: with an empty destination, and with an older stable build in it, the
 /// run writes nothing and its error names the running version, the release and
-/// that nothing was written.
+/// that nothing was written. It is a routine skip, so a bulk run still exits 0.
 /// Test: This is the test.
 #[cfg(unix)]
 #[tokio::test]
@@ -360,7 +362,9 @@ async fn a_running_rc_outside_the_destination_writes_nothing_and_says_so() {
         let before = dest.files();
         let result = dest.install(&base, RC).await;
         assert_eq!(dest.files(), before, "an older release was written");
-        let shown = format!("{:#}", result.err().expect("nothing was installed"));
+        let e = result.err().expect("nothing was installed");
+        assert!(!is_integrity_failure(&e), "{e:#}");
+        let shown = format!("{e:#}");
         for want in [RC, STABLE, "nothing was written"] {
             assert!(shown.contains(want), "{want:?} missing from {shown:?}");
         }

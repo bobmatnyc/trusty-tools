@@ -10,13 +10,17 @@
 use super::upgrade_finish::finish_member;
 use super::upgrade_verify::{placed_state_error, verify_applied};
 use super::{Signer, UpdateCandidate, UpgradeDetail};
-use crate::download::installer_floor::InstallPlace;
-use crate::download::{self, Outcome};
+use crate::download::installer_floor::{InstallPlace, InstallerFloor, INSTALLER};
+use crate::download::{self, version_guard, Outcome};
 
 /// [`super::upgrade_one`] with its place and cargo step injected (#14085).
 ///
-/// What: see [`super::upgrade_one`].
-/// Test: `upgrade_tests.rs`.
+/// What: see [`super::upgrade_one`]. #14085: for the installer, both branches
+/// are guarded by an [`InstallerFloor`] read here, whatever the listing said;
+/// an unreadable installed build is an error before any request.
+/// Test: `tests::an_upgrade_never_replaces_a_newer_installer_at_tctl`,
+/// `tests::an_upgrade_that_cannot_prove_the_version_writes_nothing`,
+/// `tests::a_final_release_still_upgrades_its_own_candidate_at_tctl`.
 pub(super) async fn upgrade_one_in(
     c: &UpdateCandidate,
     path_env: &std::ffi::OsStr,
@@ -25,6 +29,14 @@ pub(super) async fn upgrade_one_in(
     cargo_step: impl std::future::Future<Output = anyhow::Result<()>>,
 ) -> anyhow::Result<UpgradeDetail> {
     let install_dir = place.install_dir;
+    // #14085: the listing's version can come from another copy, so the floor is
+    // read at the paths this upgrade writes to.
+    let floor = if c.crate_name == INSTALLER {
+        Some(InstallerFloor::read(place).await?)
+    } else {
+        None
+    };
+    let least = floor.as_ref().map(|f| &f.build);
 
     // #8642: the installed version is the floor — a prebuilt that would not
     // advance it falls back before anything is placed.
@@ -33,8 +45,8 @@ pub(super) async fn upgrade_one_in(
         &place.endpoints.for_crate(&c.crate_name),
         &c.crate_name,
         install_dir,
-        c.installed.as_deref(),
-        None,
+        least.map_or(c.installed.as_deref(), |b| Some(b.version.as_str())),
+        least,
     )
     .await;
 
@@ -69,10 +81,23 @@ pub(super) async fn upgrade_one_in(
         Outcome::ChecksumMismatch(mismatch) => Err(anyhow::Error::new(mismatch)),
         // #9974: binaries placed, cargo's launcher record not taken over.
         Outcome::CargoRecord(e) => Err(anyhow::Error::new(e)),
-        // #10584: only `tctl install` passes the no-downgrade guard; terminal.
-        Outcome::Refused(e) => Err(anyhow::Error::new(e)),
+        // #14085: only the installer passes the no-downgrade guard; terminal.
+        Outcome::Refused(e) => Err(anyhow::Error::new(match &floor {
+            Some(floor) => floor.explain(e),
+            None => e,
+        })),
         Outcome::Fallback { reason, .. } => {
             tracing::info!(crate_name = %c.crate_name, %reason, "prebuilt unavailable; using cargo install");
+            // #14085: `cargo install` places crates.io's newest — same floor.
+            if let Some(floor) = &floor {
+                version_guard::guard_cargo_fallback(
+                    place.crates_io_api,
+                    INSTALLER,
+                    Some(&floor.build),
+                )
+                .await
+                .map_err(|e| floor.explain(e))?;
+            }
             let bin_path = place.cargo_bin_dir.join(&c.binary);
             let applied = upgrade_via_cargo(c, &bin_path, cargo_step).await?;
             finish_member(c, applied, bin_path, path_env, signer).await

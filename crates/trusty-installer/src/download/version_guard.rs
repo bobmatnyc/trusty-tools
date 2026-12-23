@@ -93,6 +93,20 @@ pub enum DowngradeRefusal {
         /// What went wrong determining the target.
         reason: String,
     },
+    /// The running installer is newer than the release, and no installed build
+    /// is (#14085). Nothing was written.
+    #[error(
+        "not installing {crate_name} {target}: the running {crate_name} is {running}, which is \
+         newer; nothing was written"
+    )]
+    RunningNewer {
+        /// The crate being installed.
+        crate_name: String,
+        /// The running build's version.
+        running: String,
+        /// The version the install would have placed.
+        target: String,
+    },
     /// No release archive was placed and crates.io has no such crate (#12341).
     ///
     /// Not an integrity failure: nothing exists that could replace the

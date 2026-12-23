@@ -23,7 +23,7 @@ use std::process::Command;
 use serde::Serialize;
 
 use super::stable_set::StableMember;
-use crate::download::installer_floor::InstallPlace;
+use crate::download::installer_floor::{InstallPlace, InstallerFloor, INSTALLER};
 
 /// A stable-set member that has a newer version available.
 ///
@@ -187,6 +187,8 @@ pub fn extract_version_from_line(line: &str) -> Option<String> {
 /// baseline so any published version registers as an available update (install
 /// candidate). Returns the members that have a strictly-newer release.
 ///
+/// #14085: the installer's version is its floor — see [`installer_version`].
+///
 /// #10130: an internal member is never looked up — see [`lookup_targets`].
 ///
 /// Test: Side-effecting (network + subprocess); the pure pieces it composes
@@ -194,8 +196,15 @@ pub fn extract_version_from_line(line: &str) -> Option<String> {
 /// `lookup_targets`) are tested independently.
 pub async fn gather_candidates(members: &[StableMember]) -> Vec<UpdateCandidate> {
     let mut candidates = Vec::new();
+    let install_dir = crate::download::install_dir_or_fallback();
+    let place = InstallPlace::production(&install_dir, &install_dir);
+    let installer = installer_version(members, &place).await;
     for m in lookup_targets(members) {
-        let installed = installed_version(&m.binary);
+        let installed = if m.crate_name == INSTALLER {
+            installer.clone()
+        } else {
+            installed_version(&m.binary)
+        };
         let baseline = installed.clone().unwrap_or_else(|| "0.0.0".to_owned());
         if let Some(info) = trusty_common::update::check_crates_io(&m.crate_name, &baseline).await {
             candidates.push(UpdateCandidate {
@@ -274,10 +283,37 @@ pub async fn check_candidates(members: &[StableMember]) -> CheckOutcome {
     .await
 }
 
-/// [`check_candidates_with`] for a run that would write to `_place` (#14085).
+/// The installer's version for a listing: its floor at `place` (#14085).
+///
+/// Why: the PATH probe of `trusty-installer` answers nothing when the build is
+/// only at `tctl`, and the listing then read it as 0.0.0.
+/// What: `None` when `members` lacks the installer, or when an installed build
+/// is unreadable. The listing then offers the installer, and
+/// `upgrade_one_in` refuses it naming the file, so the other members still
+/// upgrade.
+/// Test: `an_older_release_is_not_offered_over_the_installer_at_tctl`,
+/// `an_upgrade_that_cannot_prove_the_version_writes_nothing`.
+async fn installer_version(members: &[StableMember], place: &InstallPlace<'_>) -> Option<String> {
+    if !members.iter().any(|m| m.crate_name == INSTALLER) {
+        return None;
+    }
+    match InstallerFloor::read(place).await {
+        Ok(floor) => Some(floor.build.version),
+        Err(e) => {
+            tracing::warn!(error = %e, "the installed trusty-installer could not be read");
+            None
+        }
+    }
+}
+
+/// [`check_candidates_with`] for a run that would write to `place` (#14085).
+///
+/// What: `installed` answers for every member but the installer, whose version
+/// is [`installer_version`].
+/// Test: `an_older_release_is_not_offered_over_the_installer_at_tctl`.
 pub(super) async fn check_candidates_in<I, L, F>(
     members: &[StableMember],
-    _place: &InstallPlace<'_>,
+    place: &InstallPlace<'_>,
     installed: I,
     lookup: L,
 ) -> CheckOutcome
@@ -286,6 +322,14 @@ where
     L: Fn(String) -> F,
     F: std::future::Future<Output = anyhow::Result<Option<String>>>,
 {
+    let installer = installer_version(members, place).await;
+    let installed = |binary: &str| {
+        if binary == INSTALLER {
+            installer.clone()
+        } else {
+            installed(binary)
+        }
+    };
     check_candidates_with(members, installed, lookup).await
 }
 
