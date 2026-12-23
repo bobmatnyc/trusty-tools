@@ -321,6 +321,9 @@ pub struct AskRequest {
     /// Test: `tests::the_wire_shapes_are_pinned`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<String>,
+    /// Reply digests and helpfulness only. Never an owner decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reply_feedback: Vec<(String, bool)>,
     /// #12453: the origin, set only by `owner_origin::ask_origin`: `chat` for
     /// every ask (#13140), the owner's included (#12975). `None` (a caller
     /// of `ask_socket`) is omitted from the wire.

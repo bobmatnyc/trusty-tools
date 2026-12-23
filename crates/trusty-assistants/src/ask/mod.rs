@@ -294,6 +294,7 @@ pub struct AskEngine {
     /// #12453: the window-thread key of a plain ask; `None` is the instance
     /// thread.
     thread_key: Option<String>,
+    reply_feedback: Vec<(String, bool)>,
     /// #12453 M23: how `begin` treats an `open` turn; only the daemon,
     /// holding its ask lock, sets [`threads::OpenTurns::RecoverOrphan`].
     open_turns: threads::OpenTurns,
@@ -323,6 +324,7 @@ impl AskEngine {
             mcp_set: SharedMcp::default(),
             thread: None,
             thread_key: None,
+            reply_feedback: Vec::new(),
             open_turns: threads::OpenTurns::Refuse,
             files_session: None,
             origin: None,
@@ -406,6 +408,11 @@ impl AskEngine {
     #[must_use]
     pub fn with_kind(mut self, kind: AskKind) -> Self {
         self.kind = kind;
+        self
+    }
+
+    fn with_feedback(mut self, feedback: Vec<(String, bool)>) -> Self {
+        self.reply_feedback = feedback;
         self
     }
 
@@ -606,6 +613,9 @@ impl AskEngine {
         system.push_str(&profile_time_line());
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
+        if self.thread_key.is_some() && self.kind == AskKind::Ask {
+            turn_log::apply_reply_feedback(&mut system, window, &self.reply_feedback);
+        }
         // #12453: recall matching turns from before the window into the system
         // message, which compaction never shrinks; none match, nothing changes.
         // #12453 M2.1: its header says every replayed turn is newer than every

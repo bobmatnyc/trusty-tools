@@ -239,6 +239,7 @@ class SessionRequests(unittest.TestCase):
     def test_thread_actions_require_signed_target_and_payload(self):
         tid = "thr_0123456789abcdef"
         for method, tail, body in [("GET", "projects", b""), ("POST", f"threads/{tid}/project", b'{"project":"notes"}'),
+                                   ("POST", f"threads/{tid}/feedback", b'{"turn_id":"turn_1","feedback":"up"}'),
                                    ("POST", f"threads/{tid}/delete", b"{}")]:
             path = "/api/assistants/assistant/" + tail
             self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]

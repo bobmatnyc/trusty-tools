@@ -405,6 +405,7 @@ fn the_wire_shapes_are_pinned() {
         files_session: None,
         thread_key: None,
         client_surface: None,
+        reply_feedback: Vec::new(),
         origin: None,
         owner_channel: None,
     };
@@ -505,6 +506,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         files_session: None,
         thread_key: None,
         client_surface: None,
+        reply_feedback: Vec::new(),
         origin: None,
         owner_channel: None,
     };
@@ -538,6 +540,7 @@ fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
         files_session: Some(session),
         thread_key: None,
         client_surface: None,
+        reply_feedback: Vec::new(),
         origin: None,
         owner_channel: None,
     };
