@@ -37,6 +37,13 @@ pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(180);
 pub const HEADERS_TIMEOUT: Duration = Duration::from_secs(
     crate::headers::MAX_HEADERS as u64 * trusty_secrets::granted::RESOLVE_WAIT.as_secs() + 60,
 );
+/// #14102: the read timeout of an op that may first clear another session's
+/// headers. Each command takes at most 8 s, and a write that blocks 5 s more.
+/// `close_tab`: 20 s for its turn, the clear and the close, 36 s. `select`: the
+/// same with its probe, and 8 s per emulated tab still to be reset.
+/// `close_orphans`: 60 s, then 36 s for the last tab it began. A client that gave
+/// up first would lose its session. Test: `a_takeover_fits_the_read_timeout`.
+pub const TAKEOVER_TIMEOUT: Duration = Duration::from_secs(120);
 /// `ServiceUnavailable` message.
 pub const UNAVAILABLE: &str = "The Trusty Browser service is not reachable on agent.sock; start it, then call browser_connect again";
 /// `NotConnected` message.
@@ -86,6 +93,7 @@ fn slow_reply(op: &str) -> Option<Duration> {
         "page_timing" => Some(TIMING_TIMEOUT), // #13486: answers after its observation window.
         "page_capture_network" => Some(CAPTURE_TIMEOUT), // #13580
         crate::headers::OP => Some(HEADERS_TIMEOUT), // #14102
+        "select" | "close_tab" | "close_orphans" => Some(TAKEOVER_TIMEOUT), // #14102
         _ => None,
     }
 }

@@ -35,6 +35,11 @@ pub const MAX_TABS: usize = 100;
 const NOT_ORPHANED: &str = "NotOrphaned";
 /// Skip reason of an orphan some session leases.
 const LEASED: &str = "TabClaimed";
+/// Skip reason of an orphan the call had no time left for.
+const TIME_LIMIT: &str = "TimeLimit";
+/// Seconds after which [`close`] starts no further close, so it answers within
+/// the agent's own wait (`mcp_session::TAKEOVER_TIMEOUT`, #14102).
+pub(crate) const CLOSE_BUDGET: f64 = 60.0;
 
 /// A tab an ended session opened: worker generation and Chrome tab id.
 pub(crate) type Orphan = (String, i64);
@@ -231,12 +236,12 @@ fn wanted(core: &Core, generation: &str, request: &Json) -> Vec<i64> {
 /// drops the orphan and lists it in `closed`; any other answer leaves it listed
 /// and adds `{tab, reason}` to `skipped`. A worker that leaves mid-call ends the
 /// call `BrowserDisconnected`, and headers that would not clear end it
-/// `HeadersFailed`. The reply, and a refusal once a close was sent, is journaled under `request_id`, so a retry closes nothing twice.
+/// `HeadersFailed`. After [`CLOSE_BUDGET`] the rest is skipped. The reply, and a refusal once a close was sent, is journaled under `request_id`, so a retry closes nothing twice.
 /// Test: `close_orphans_closes_every_orphan_and_reports_them`,
 /// `close_orphans_never_closes_a_tab_another_session_leases`,
 /// `close_orphans_keeps_an_orphan_the_worker_refused`,
-/// `close_orphans_closes_only_listed_orphans`, `close_orphans_leaves_no_claim_behind`
-/// in `tests/parity_pages.rs`; `close_orphans_refuses_a_tab_scope_grant` below.
+/// `close_orphans_closes_only_listed_orphans`, `close_orphans_leaves_no_claim_behind`,
+/// `close_orphans_skips_what_it_has_no_time_for` in `tests/parity_pages.rs`; `close_orphans_refuses_a_tab_scope_grant` below.
 pub(crate) async fn close(
     core: &Arc<Core>,
     session: &mut Session,
@@ -250,9 +255,14 @@ pub(crate) async fn close(
     let peer = peer_of(core, grant)?;
     let generation = peer.generation.clone();
     let (mut closed, mut skipped, mut sent) = (Vec::new(), Vec::new(), false);
+    let started = core.lease_clock.now();
     for tab in wanted(core, &generation, request) {
         let skip =
             |reason: &str| Json::object([("tab", Json::Int(tab)), ("reason", Json::from(reason))]);
+        if core.lease_clock.now() - started >= CLOSE_BUDGET {
+            skipped.push(skip(TIME_LIMIT));
+            continue;
+        }
         if !peer_of(core, grant).is_ok_and(|p| Arc::ptr_eq(&p, &peer)) {
             // #12977: a worker gone mid-call ends the call; every unclosed orphan stays listed.
             let gone = Refusal::new("BrowserDisconnected");
@@ -271,7 +281,6 @@ pub(crate) async fn close(
         // #14102: a tab another session set headers on closes only without them.
         let taken = crate::headers_op::take_over(core, session, &generation, tab).await;
         if let Err(uncleared) = taken {
-            // The worker's connection is gone, as above.
             if sent {
                 journal(session, request, &uncleared.response())?;
             }

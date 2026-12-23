@@ -155,7 +155,8 @@ async fn two_cleared_tabs_are_both_told() {
 }
 
 /// Refused, unanswered or cut off: no probe, no lease, one fixed answer. The
-/// connection ends, so the next worker has no headers and the retry succeeds.
+/// connection ends, so the next worker has no headers and the retry succeeds;
+/// the setting session is told that the clear was not confirmed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_takeover_whose_clear_is_not_confirmed_is_refused() {
     for how in ["refused", "unanswered", "lost"] {
@@ -190,6 +191,18 @@ async fn a_takeover_whose_clear_is_not_confirmed_is_refused() {
         }
         let mut worker = worker_back(rig.dir.path()).await;
         select(&mut b, &mut worker, 7).await;
+        let read = format!(r#"{{"op":"page_read","lease":"{A_LEASE}"}}"#);
+        let row = format!(r#"{{"tab":7,"origin":"{SITE}","confirmed":false}}"#);
+        send_json(&mut rig.a, &read).await;
+        assert_eq!(
+            wire(&recv_json(&mut rig.a).await),
+            format!(r#"{{"ok":false,"error":"StaleLease","headers_cleared":[{row}]}}"#)
+        );
+        send_json(&mut rig.a, &read).await;
+        assert_eq!(
+            wire(&recv_json(&mut rig.a).await),
+            r#"{"ok":false,"error":"StaleLease"}"#
+        );
         rig.broker.close().await;
     }
 }
@@ -421,4 +434,26 @@ async fn close_orphans_clears_another_sessions_headers_first() {
         assert!(rig.broker.core().lock().claims.is_empty(), "a lease");
         rig.broker.close().await;
     }
+}
+
+/// A long list must not outlast the agent's wait: the rest is named, not begun.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_orphans_skips_what_it_has_no_time_for() {
+    let mut rig = rig().await;
+    let mut b = attach(rig.dir.path()).await;
+    for tab in [12, 13] {
+        open_tab(&mut rig.a, &mut rig.worker, tab, "https://www.example.com/").await;
+    }
+    detach(rig.a).await;
+    send_json(&mut b, r#"{"op":"close_orphans","request_id":"x1"}"#).await;
+    let cmd = close_cmd(&mut rig.worker, 12).await;
+    rig.clock.set(5000.0 + 60.0);
+    confirm_close(&mut rig.worker, &cmd).await;
+    let reply = tokio::time::timeout(Duration::from_secs(5), recv_json(&mut b)).await;
+    assert_eq!(
+        wire(&reply.expect("an answer without a second close")),
+        r#"{"ok":true,"closed":[12],"skipped":[{"tab":13,"reason":"TimeLimit"}]}"#
+    );
+    worker_quiet(&mut rig.worker, "a close was begun after the limit").await;
+    rig.broker.close().await;
 }
