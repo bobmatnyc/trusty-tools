@@ -11544,7 +11544,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-architect"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "chrono",
  "chrono-tz",
