@@ -26,7 +26,8 @@
 //!   [`UsearchStore::spawn_compact_once_quiet`], which compacts in memory
 //!   once they stop; the next save publishes the result;
 //! - M005, unconditionally, after it drops orphaned vectors;
-//! - [`UsearchStore::heal_on_load`], once per pre-#9450 snapshot.
+//! - [`UsearchStore::heal_on_load`], once per pre-#9450 snapshot. A build whose
+//!   end-of-build repair is still due is repaired in place there (#14095).
 //!
 //! Test: `super::tests_9450`.
 
@@ -115,11 +116,17 @@ pub(crate) struct CompactState {
     /// A [`UsearchStore::spawn_compact_once_quiet`] task is live (#9450), so
     /// a store has at most one. In memory only.
     quiet_retry: AtomicBool,
+    /// #14095: the graph was started empty and its build has not been
+    /// finished (`usearch_build_repair`). Persisted in the sidecar.
+    build_open: AtomicBool,
+    /// #14095: widening this build failed once; do not retry per batch. In
+    /// memory only.
+    pub(super) widen_failed: AtomicBool,
 }
 
 impl CompactState {
     /// A store built from scratch: every churn event is counted from birth,
-    /// so it needs no one-time heal.
+    /// and the build is open until `finish_build` repairs it (#14095).
     pub(super) fn fresh() -> Self {
         Self {
             churn: AtomicU64::new(0),
@@ -128,6 +135,8 @@ impl CompactState {
             last_build_ms: AtomicU64::new(0),
             replaced: AtomicU64::new(0),
             quiet_retry: AtomicBool::new(false),
+            build_open: AtomicBool::new(true),
+            widen_failed: AtomicBool::new(false),
         }
     }
 
@@ -138,6 +147,25 @@ impl CompactState {
         self.heal_epoch.store(heal_epoch, Ordering::Release);
         self.retry_at_churn.store(0, Ordering::Release);
         self.replaced.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// See the `build_open` field (#14095).
+    pub(super) fn build_open(&self) -> bool {
+        self.build_open.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set_build_open(&self, open: bool) {
+        self.build_open.store(open, Ordering::Release);
+    }
+
+    pub(super) fn set_heal_epoch(&self, epoch: u32) {
+        self.heal_epoch.store(epoch, Ordering::Release);
+    }
+
+    /// [`Self::restore`] from a sidecar, with its build state (#14095).
+    pub(super) fn restore_from(&self, key_map: &StoreKeyMap, heal_epoch: u32) {
+        self.restore(key_map.churn, heal_epoch);
+        self.set_build_open(key_map.build_open);
     }
 
     /// Count of whole-graph replacements; see `UsearchStore::graph_epoch`.
@@ -178,8 +206,9 @@ impl UsearchStore {
     pub(super) async fn compaction_due(&self) -> bool {
         let live = self.index.read().await.size();
         let churn = self.compact.churn();
-        // #9450: an unhealed graph stays due until a heal swaps.
-        let unhealed = self.compact.heal_epoch() < GRAPH_HEAL_EPOCH;
+        // #9450: an unhealed graph stays due until a heal swaps. #14095: an
+        // open build is repaired once, by `finish_build` or the load heal.
+        let unhealed = self.compact.heal_epoch() < GRAPH_HEAL_EPOCH && !self.compact.build_open();
         (unhealed || churn >= compact_threshold(live))
             && churn >= self.compact.retry_at_churn.load(Ordering::Acquire)
     }
@@ -262,6 +291,9 @@ impl UsearchStore {
         if mode == CompactMode::IfDue && !self.if_due_ready().await {
             return Ok(None);
         }
+        if mode == CompactMode::BuildEnd {
+            return self.finish_build(fault).await;
+        }
         match self.compact_with_fault(fault).await {
             Ok(report) => Ok(Some(report)),
             Err(e) => {
@@ -304,7 +336,8 @@ impl UsearchStore {
 
         // #11891: the snapshot path names the index in the re-link warnings.
         let path = self.snapshot_path_label().await;
-        let (rebuilt, missing) = build_from_snapshot(snapshot, label, path, fault).await?;
+        let (rebuilt, counts) = build_from_snapshot(snapshot, label, path, fault).await?;
+        let missing = counts.missing;
         // #9450: the next `IfDue` waits at least this long for quiet writes.
         let built_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.compact
@@ -342,9 +375,14 @@ impl UsearchStore {
         self.removed_since_save
             .fetch_add(unmapped, Ordering::AcqRel);
         self.compact.churn.fetch_sub(base_churn, Ordering::AcqRel);
-        self.compact
-            .heal_epoch
-            .store(GRAPH_HEAL_EPOCH, Ordering::Release);
+        // #14095: a graph with stranded keys is not healed. As an open build
+        // it is repaired in place at the next load, not rebuilt.
+        if counts.stranded == 0 {
+            self.compact.set_heal_epoch(GRAPH_HEAL_EPOCH);
+        } else {
+            self.compact.set_heal_epoch(0);
+            self.compact.set_build_open(true);
+        }
         self.compact.retry_at_churn.store(0, Ordering::Release);
         drop(swap_gate);
         // Free the old graph off the runtime and outside every store lock.
@@ -360,6 +398,7 @@ impl UsearchStore {
             vectors_after,
             churn_cleared: base_churn,
             missing,
+            stranded: counts.stranded,
             elapsed_ms,
         })
     }
@@ -398,7 +437,7 @@ impl UsearchStore {
         fault: RebuildFault,
     ) -> Result<Option<CompactReport>> {
         // #9450: `compaction_due` covers the unhealed graph too.
-        if !self.compaction_due().await {
+        if !self.compaction_due().await && !self.compact.build_repair_due() {
             return Ok(None);
         }
         let _permit = HEAL_GATE
@@ -406,13 +445,21 @@ impl UsearchStore {
             .await
             .map_err(|e| anyhow!("compaction gate closed: {e}"))?;
         // Re-check: another trigger may have compacted while this one waited.
-        if !self.compaction_due().await || reindexing() {
+        let rebuild = self.compaction_due().await;
+        if !(rebuild || self.compact.build_repair_due()) || reindexing() {
             return Ok(None);
         }
         let Some(path) = self.hnsw_path.read().await.clone() else {
             return Ok(None);
         };
-        let report = match self.compact_with_fault(fault).await {
+        // #14095: a build whose repair is due needs no second graph. It stays
+        // open: a resumed embed pass may still be filling it.
+        let healed = if rebuild {
+            self.compact_with_fault(fault).await
+        } else {
+            self.repair_in_place(fault).await
+        };
+        let report = match healed {
             Ok(report) => report,
             Err(e) => {
                 self.back_off_unless_abandoned(&e).await;
@@ -493,7 +540,7 @@ impl UsearchStore {
         tokio::spawn(async move {
             match self.heal_on_load(&*reindexing).await {
                 Ok(Some(r)) => tracing::info!(
-                    "load heal: compacted '{index_id}' ({} vectors, {} ms) (#9450)",
+                    "load heal: repaired '{index_id}' ({} vectors, {} ms) (#9450)",
                     r.vectors_after,
                     r.elapsed_ms
                 ),

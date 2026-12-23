@@ -11,9 +11,11 @@
 //! the tests stranded a node too. `rebuild_threads` is 1 below 10K keys and
 //! on small machines, so those builds are swept as well.
 //! What: [`relink_stranded`] searches every key with its own vector and
-//! re-inserts (remove, then add, one thread) each key that is not among the
-//! top [`SWEEP_K`] hits. It repeats up to [`MAX_PASSES`] times, because a
-//! `remove` can strand a neighbour. `add_parallel` runs it after every build.
+//! re-links each key that is not among the top [`SWEEP_K`] hits. Adding such a
+//! key again alone often changes nothing (#14095); [`repair_steps`] says what
+//! else is re-inserted, and why. It repeats up to [`MAX_PASSES`] times, because a
+//! `remove` can strand a neighbour. `add_parallel` runs it after every build;
+//! `usearch_build_repair` runs the same steps on a live graph.
 //! A key missing from its hits while one hit holds the identical stored
 //! vector is a duplicate tie, not a strand (#11891); in an f16 store, a
 //! vector within one f16 step of it counts as identical (#12235).
@@ -26,20 +28,22 @@ use std::time::Instant;
 use anyhow::{anyhow, Result};
 use usearch::{Index, ScalarKind};
 
-use super::usearch_requant::ReadItem;
+use super::hnsw_tuning::search_count;
+use super::usearch_requant::{no_fault, ReadItem, RebuildFault};
 
 /// A key is reachable when its own vector returns it among this many hits,
 /// or returns only keys holding the same stored vector (#11891, #12235).
 const SWEEP_K: usize = 10;
 
 /// Most sweep-and-repair rounds per build; a clean sweep ends the loop early.
-const MAX_PASSES: usize = 4;
+pub(super) const MAX_PASSES: usize = 4;
 
 /// One sweep's verdict: the graph-stranded `(item, key)` pairs, sorted, and
 /// how many keys were reachable only through an identical-vector tie.
-struct Sweep {
-    stranded: Vec<(usize, u64)>,
-    duplicate_ties: usize,
+#[derive(Default)]
+pub(super) struct Sweep {
+    pub(super) stranded: Vec<(usize, u64)>,
+    pub(super) duplicate_ties: usize,
 }
 
 /// Search every item `0..n` of `read` with its own vector on `threads`
@@ -130,8 +134,30 @@ fn ties_with_duplicate(
     Ok(true)
 }
 
+/// The top [`SWEEP_K`] keys for `vector`, as `UsearchStore::search` finds them.
+/// #14095: a graph from `UsearchStore::new` has a beam of 64 at any size, and
+/// a sweep at that beam flagged 6,917 keys of which production missed 1,106.
+/// What: the graph's own beam first; if `key` is absent, the wider beam
+/// production asks for at this size.
+fn self_hits(index: &Index, key: u64, vector: &[f32]) -> Result<Vec<u64>> {
+    let mut hits = Vec::new();
+    for count in [SWEEP_K, search_count(SWEEP_K, index.size())] {
+        if count > hits.len() {
+            hits = index
+                .search(vector, count)
+                .map_err(|e| anyhow!("usearch self-search of key {key} failed: {e}"))?
+                .keys;
+            hits.truncate(SWEEP_K);
+        }
+        if hits.contains(&key) {
+            break;
+        }
+    }
+    Ok(hits)
+}
+
 /// [`find_stranded`] plus the duplicate-tie count.
-fn sweep(
+pub(super) fn sweep(
     index: &Index,
     n: usize,
     dim: usize,
@@ -153,14 +179,12 @@ fn sweep(
                 for i in start..end {
                     let step = read(i, &mut buffer).and_then(|found| {
                         let Some(key) = found else { return Ok(()) };
-                        let hits = index
-                            .search(&buffer, SWEEP_K)
-                            .map_err(|e| anyhow!("usearch self-search of key {key} failed: {e}"))?;
-                        if hits.keys.contains(&key) {
+                        let hits = self_hits(index, key, &buffer)?;
+                        if hits.contains(&key) {
                             return Ok(());
                         }
                         // #11891: an identical-vector hit is a tie, not a strand.
-                        if ties_with_duplicate(index, key, &hits.keys, &mut own, &mut other)? {
+                        if ties_with_duplicate(index, key, &hits, &mut own, &mut other)? {
                             ties.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         } else {
                             mine.push((i, key));
@@ -191,7 +215,140 @@ fn sweep(
     })
 }
 
+/// One step of a repair pass: keys to re-insert, and the insert beam to use
+/// (`None` = the graph's own).
+pub(super) type RepairStep = (Vec<u64>, Option<usize>);
+
+/// How many query beams wide the insert search of the last step is.
+const BRIDGE_BEAMS: usize = 4;
+
+/// The re-insertions of repair pass `pass`, in order (#14095).
+///
+/// Why: a key misses its own query for one of three reasons, each seen on a
+/// seeded corpus:
+/// 1. every neighbour's link list is full, so none links back to it. A
+///    re-inserted neighbour starts with a short list and takes the link. Only
+///    full ones are re-inserted: that drops their out-links, which can strand
+///    another key, and two keys then took turns;
+/// 2. an insert searches wider than a query, so it links the key to nodes no
+///    query of it reaches. The key is inserted with the beam of a query;
+/// 3. the key lies between two regions, and its query settles in the one it
+///    has no links from. The nearest hits of the query are re-inserted with a
+///    beam wide enough to find the key, and link to it.
+///
+/// What: `1 << pass` nearest hits of each stranded key's own query, which are
+/// reachable by construction, stranded ones left out. Step 1: those with a
+/// full level-0 list. Step 2: the stranded keys. Step 3, on every second pass:
+/// all those hits. It drops links too, so it is not the rule.
+///
+/// Limit: at or below `LARGE_INDEX_KEYS` a query has a beam of 64, and a key of
+/// kind 3 can stay out of its reach whatever is re-inserted (about 1 key on
+/// 1 in 10 seeded builds of 40-50K keys at dim 32; a beam of 128 finds it).
+/// Test: `super::build_repair_14095_tests::every_key_finds_itself_after_a_full_build`,
+/// `super::build_repair_14095_tests::small_builds_converge_on_every_seed`.
+pub(super) fn repair_steps(
+    index: &Index,
+    stranded: Vec<u64>,
+    pass: usize,
+) -> Result<Vec<RepairStep>> {
+    let skip: std::collections::HashSet<u64> = stranded.iter().copied().collect();
+    let mut own = vec![0f32; index.dimensions()];
+    let mut near = Vec::new();
+    for &key in &stranded {
+        let got = index
+            .get(key, &mut own)
+            .map_err(|e| anyhow!("usearch read of key {key} failed: {e}"))?;
+        if got > 0 {
+            let hits = self_hits(index, key, &own)?.into_iter();
+            near.extend(hits.filter(|hit| !skip.contains(hit)).take(1 << pass));
+        }
+    }
+    near.sort_unstable();
+    near.dedup();
+    let room = 2 * index.connectivity();
+    let full = near
+        .iter()
+        .copied()
+        .filter(|&hit| index.neighbors(hit, 0).count() >= room)
+        .collect();
+    let query_beam = search_count(SWEEP_K, index.size()).max(index.expansion_search());
+    let mut steps = vec![(full, None), (stranded, Some(query_beam))];
+    if pass % 2 == 1 {
+        steps.push((near, Some(BRIDGE_BEAMS * query_beam)));
+    }
+    Ok(steps)
+}
+
+/// A removed vector could be neither re-inserted nor put back (#14095).
+#[derive(Debug, thiserror::Error)]
+#[error("usearch re-link lost the vector of key {key}: {reason} (#14095)")]
+pub(super) struct VectorLost {
+    pub(super) key: u64,
+    reason: String,
+}
+
+/// Remove `key` and add its stored vector again; a no-op for an absent key.
+///
+/// Postcondition: `Ok` means the vector is in the graph. After a failed add
+/// the vector is added once more: if that works the error is a plain one and
+/// the vector is in the graph; if not it is [`VectorLost`]. `fault` runs
+/// before each add.
+/// Test: `super::build_repair_14095_tests::a_failed_reinsert_keeps_the_vector_and_the_repair_due`,
+/// `super::build_repair_14095_tests::a_vector_that_cannot_be_put_back_is_unmapped_and_reported`.
+pub(super) fn reinsert(
+    index: &Index,
+    key: u64,
+    buffer: &mut [f32],
+    fault: &RebuildFault,
+) -> Result<()> {
+    let got = index
+        .get(key, buffer)
+        .map_err(|e| anyhow!("usearch read of key {key} failed: {e}"))?;
+    if got == 0 {
+        return Ok(());
+    }
+    index
+        .remove(key)
+        .map_err(|e| anyhow!("usearch re-link remove of key {key} failed: {e}"))?;
+    let add = || -> Result<()> {
+        fault(index.size())?;
+        index.add(key, buffer).map_err(|e| anyhow!("{e}"))
+    };
+    let Err(failed) = add() else { return Ok(()) };
+    match add() {
+        Ok(()) => Err(anyhow!(
+            "usearch re-link add of key {key} failed, vector put back: {failed:#}"
+        )),
+        Err(again) => Err(VectorLost {
+            key,
+            reason: format!("{failed:#}; {again:#}"),
+        }
+        .into()),
+    }
+}
+
+/// [`reinsert`] every key of `keys` with insert beam `beam`, stopping at the
+/// first error.
+/// Precondition: the caller has the graph to itself, because the insert beam
+/// is a setting of the whole graph; it is put back before returning.
+pub(super) fn reinsert_all(
+    index: &Index,
+    keys: &[u64],
+    beam: Option<usize>,
+    fault: &RebuildFault,
+) -> Result<()> {
+    let own_beam = index.expansion_add();
+    index.change_expansion_add(beam.unwrap_or(own_beam));
+    let mut buffer = vec![0f32; index.dimensions()];
+    let done = keys
+        .iter()
+        .try_for_each(|&key| reinsert(index, key, &mut buffer, fault));
+    index.change_expansion_add(own_beam);
+    done
+}
+
 /// What one [`relink_stranded`] call saw, for its log line.
+#[derive(Default)]
 pub(super) struct Outcome {
     /// Graph-stranded keys found by each sweep, in order; the last entry is
     /// the final sweep (0 when the loop converged).
@@ -201,14 +358,21 @@ pub(super) struct Outcome {
     pub(super) relinked: usize,
 }
 
+impl Outcome {
+    /// Keys the final sweep still found stranded.
+    pub(super) fn left(&self) -> usize {
+        self.passes.last().copied().unwrap_or(0)
+    }
+}
+
 /// Make every key of `read` reachable by its own vector; returns how many
-/// re-insertions that took, counted per pass.
+/// re-insertions of stranded keys that took and how many keys are left.
 ///
-/// Why: see the module doc. Postcondition: on `Ok`, the last sweep's strand
-/// count is logged; a key still stranded after [`MAX_PASSES`] is reported, not
-/// an error (the graph is then no worse than before the sweep).
-/// What: per pass, [`find_stranded`] on `threads` threads, then `remove` plus
-/// `add` of each stranded key on this thread. The index must be quiescent.
+/// Why: see the module doc. Postcondition: on `Ok`, the last step was a full
+/// sweep and its strand count is logged and in [`Outcome::left`]; a key still
+/// stranded after [`MAX_PASSES`] is reported, not an error.
+/// What: per pass, [`sweep`] on `threads` threads, then the [`repair_steps`]
+/// on this thread. The index must be quiescent.
 /// Test: `super::relink_9450_tests::the_sweep_relinks_forced_strandings`.
 pub(super) fn relink_stranded(
     index: &Index,
@@ -218,40 +382,26 @@ pub(super) fn relink_stranded(
     label: &str,
     path: &str,
     read: &ReadItem<'_>,
-) -> Result<usize> {
+) -> Result<Outcome> {
     let started = Instant::now();
-    let mut out = Outcome {
-        passes: Vec::with_capacity(MAX_PASSES + 1),
-        duplicate_ties: 0,
-        relinked: 0,
-    };
-    let mut buffer = vec![0f32; dim];
-    for pass in 0..MAX_PASSES {
+    let mut out = Outcome::default();
+    for pass in 0..=MAX_PASSES {
         let found = sweep(index, n, dim, threads, read)?;
         if pass == 0 {
             out.duplicate_ties = found.duplicate_ties;
         }
         out.passes.push(found.stranded.len());
-        if found.stranded.is_empty() {
-            return Ok(finish(&out, label, path, started));
+        if found.stranded.is_empty() || pass == MAX_PASSES {
+            break;
         }
-        for (i, key) in found.stranded {
-            let Some(read_key) = read(i, &mut buffer)? else {
-                continue;
-            };
-            debug_assert_eq!(read_key, key, "item {i} changed key between passes");
-            index
-                .remove(key)
-                .map_err(|e| anyhow!("usearch re-link remove of key {key} failed: {e}"))?;
-            index
-                .add(key, &buffer)
-                .map_err(|e| anyhow!("usearch re-link add of key {key} failed: {e}"))?;
-            out.relinked += 1;
+        let stranded: Vec<u64> = found.stranded.into_iter().map(|(_, key)| key).collect();
+        out.relinked += stranded.len();
+        for (keys, beam) in repair_steps(index, stranded, pass)? {
+            reinsert_all(index, &keys, beam, &no_fault())?;
         }
     }
-    out.passes
-        .push(sweep(index, n, dim, threads, read)?.stranded.len());
-    Ok(finish(&out, label, path, started))
+    finish(&out, label, path, started);
+    Ok(out)
 }
 
 /// Log the sweep's outcome (silent when nothing was stranded or tied) and
@@ -262,7 +412,7 @@ pub(super) fn relink_stranded(
 /// `super::relink_warn_11891_tests::the_relinked_warning_names_the_index_path`,
 /// `super::relink_warn_11891_tests::the_still_stranded_warning_names_the_index_path`.
 pub(super) fn finish(out: &Outcome, label: &str, path: &str, started: Instant) -> usize {
-    let (relinked, left) = (out.relinked, out.passes.last().copied().unwrap_or(0));
+    let (relinked, left) = (out.relinked, out.left());
     let graph_stranded = out.passes.first().copied().unwrap_or(0);
     // #11891: per-pass, duplicate-tie and graph-strand counts, the live data
     // that tells a removal cascade (H1) or f16 tie collapse (H3) apart.

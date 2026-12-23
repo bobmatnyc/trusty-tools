@@ -160,7 +160,11 @@ where
     if let Some(state) = &state {
         state.finish();
     }
-    if !committed_any {
+    // #14095: a pass that owes nothing more completes a full build. That holds
+    // for a pass with nothing to embed too: a restart may have come between
+    // the last wave and the repair.
+    let repaired = ended.is_ok() && !out.paused && finish_vector_build(&access).await;
+    if !committed_any && !repaired {
         return ended.map(|()| out);
     }
     // #10294: every exit after a commit makes the committed waves durable.
@@ -169,6 +173,43 @@ where
         (Ok(()), Err(save)) => Err(save),
         (Err(e), Ok(())) => Err(e),
         (Err(e), Err(save)) => Err(e.context(format!("and the final checkpoint failed: {save:#}"))),
+    }
+}
+
+/// End the wired store's full build, if one is open (#14095).
+///
+/// Why: a graph filled from empty holds keys no search reaches until its
+/// end-of-build repair runs.
+/// What: `CompactMode::BuildEnd` with no indexer guard held, so queued writers
+/// and searches are not blocked for the repair. Returns whether the store
+/// changed and must be saved. A failure logs a WARN and returns `false`: the
+/// snapshot still says the repair is due, and the next load runs it.
+/// Test: `crate::service::reindex::defer_embed::tests_10294::a_finished_pass_repairs_the_graph_and_saves_it`.
+pub(crate) async fn finish_vector_build<F, Fut, G>(access: &F) -> bool
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = G>,
+    G: Deref<Target = CodeIndexer>,
+{
+    let (store, index_id) = {
+        let indexer = access().await;
+        let Some(store) = indexer.store.clone() else {
+            return false;
+        };
+        if indexer.is_write_quarantined() {
+            return false;
+        }
+        (store, indexer.index_id.clone())
+    };
+    match store.compact_graph(CompactMode::BuildEnd).await {
+        Ok(report) => report.is_some(),
+        Err(e) => {
+            tracing::warn!(
+                "build end: could not repair the vector graph of '{index_id}' ({e:#}) — the \
+                 next load retries (#14095)"
+            );
+            false
+        }
     }
 }
 

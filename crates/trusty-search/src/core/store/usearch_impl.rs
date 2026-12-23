@@ -77,6 +77,7 @@ impl VectorStore for UsearchStore {
         // The in-memory graph now differs from the on-disk snapshot (issue
         // #2164) — the idle-demote sweep must skip this store until the next
         // `save()` flushes it.
+        self.compact.note_growth(); // #14095
         self.mark_dirty();
         Ok(())
     }
@@ -459,6 +460,8 @@ impl VectorStore for UsearchStore {
         // Promote view → mutable on first write. No-op when already mutable.
         // Done before any other work so we never half-commit against a view.
         self.ensure_mutable().await?;
+        // #14095: usearch cannot change a live graph's connectivity.
+        self.widen_open_build().await;
         // Phase 1: validate dims up front so we don't half-commit on a bad batch.
         for (_, v) in &items {
             if v.len() != self.dim {
@@ -565,6 +568,7 @@ impl VectorStore for UsearchStore {
         // `save()` flush (issue #2164). Set while still holding the write
         // lock so a racing `try_demote_to_view` re-check under the same lock
         // always observes it.
+        self.compact.note_growth(); // #14095
         self.mark_dirty();
         // Drop the HNSW write lock before touching the id maps so we don't
         // hold two write locks at once.

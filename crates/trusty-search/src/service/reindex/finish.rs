@@ -301,6 +301,11 @@ pub(super) async fn finish_reindex(
     // call for this codepath. When staging was never begun (path
     // unresolvable at reindex start), fall back to the original detached
     // forced save direct-to-live, exactly as before this fix.
+    // #14095: with no embed pass to follow, the graph is complete here; repair
+    // it before the snapshot below is written.
+    if staging_resolution.is_commit() && !defer_embed && !resumed {
+        crate::core::indexer::finish_vector_build(&|| handle.indexer.read()).await;
+    }
     if hnsw_swap_paths.is_none() {
         let indexer = handle.indexer.read().await;
         indexer.force_incremental_persist();

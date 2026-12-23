@@ -68,6 +68,10 @@ mod usearch_reconcile;
 // Issue #4707: snapshot-adoption recovery for the #1711 guard. Kept in its own
 // file so `usearch_store.rs` stays under the 500-SLOC production cap.
 mod usearch_recover;
+// #14095: end-of-build repair of the live graph.
+#[cfg(test)]
+mod build_repair_14095_tests;
+mod usearch_build_repair;
 // #9450: reachability sweep after a parallel rebuild.
 mod usearch_relink;
 // #6822: the in-place scalar-precision backfill. Its own file so

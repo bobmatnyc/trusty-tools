@@ -600,6 +600,7 @@ impl UsearchStore {
                 // #9450: captured under the same gate as the graph.
                 churn: self.compact.churn(),
                 heal_epoch: self.compact.heal_epoch(),
+                build_open: self.compact.build_open(), // #14095
                 graph: None,
             }
         };
@@ -1042,7 +1043,7 @@ impl UsearchStore {
         // #9450: a pre-#9450 sidecar reads churn 0 and heal epoch 0.
         // A marker whose graph stamp does not match `hnsw_path` reads as 0.
         let heal_epoch = super::usearch_compact::verified_heal_epoch(hnsw_path, &key_map);
-        store.compact.restore(key_map.churn, heal_epoch);
+        store.compact.restore_from(&key_map, heal_epoch);
         // QW#1 opt-out (#709): TRUSTY_HNSW_MMAP_SERVE=off promotes to heap now
         // (higher RSS, no cold-fault latency on EFS/NFS). Default = mmap, no-op.
         if MmapServeMode::from_env().promote_on_load() {
