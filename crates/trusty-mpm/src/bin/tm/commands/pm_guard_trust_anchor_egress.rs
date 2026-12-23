@@ -289,7 +289,9 @@ pub(super) fn project_settings_verdict(
                 let dir = dir.trim_end_matches('/');
                 targets.extend(SETTINGS_NAMES.iter().map(|n| (format!("{dir}/{n}"), true)));
             }
-            AnchorWrite::DirChange(_) | AnchorWrite::ProgramDir { .. } => {}
+            AnchorWrite::DirChange(_)
+            | AnchorWrite::ProgramDir { .. }
+            | AnchorWrite::Unseen(_) => {}
         }
     }
     // A wrapper's directory option leaves two bases: the hook cwd and none.

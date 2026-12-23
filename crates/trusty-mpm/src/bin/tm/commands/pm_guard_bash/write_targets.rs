@@ -375,14 +375,32 @@ fn owner_part(line: &str, op_at: usize) -> &str {
 /// Test: `shell_write_targets_reads_redirects_and_git_output`,
 /// `write_targets_reads_every_redirect_of_a_segment`.
 pub(super) fn segment_write_targets(segment: &str) -> Result<Vec<String>, UnplaceableWrite> {
+    let mut out = segment_redirect_targets(segment);
+    out.extend(segment_program_targets(segment)?);
+    Ok(out)
+}
+
+/// The redirect targets of [`segment_write_targets`]: the shell's own writes.
+/// #13972: a wrapper's directory (`env -C DIR`) does not place them.
+pub(super) fn segment_redirect_targets(segment: &str) -> Vec<String> {
     if segment.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let mut out: Vec<String> = scan_file_write_redirects(segment)
+    scan_file_write_redirects(segment)
         .into_iter()
         // #8730: `>(…)` is a process substitution, whose body is lifted.
         .filter(|target| !target.is_empty() && !target.starts_with('('))
-        .collect();
+        .collect()
+}
+
+/// The rest of [`segment_write_targets`]: the files the segment's program
+/// writes (a git write option, `tee` operands). #13972: a wrapper's
+/// directory places these.
+pub(super) fn segment_program_targets(segment: &str) -> Result<Vec<String>, UnplaceableWrite> {
+    let mut out = Vec::new();
+    if segment.is_empty() {
+        return Ok(out);
+    }
     if first_command_token(segment).as_deref() == Some("git")
         && let Some(target) = shell_lex::git_file_write_target(segment)
         && !target.is_empty()
