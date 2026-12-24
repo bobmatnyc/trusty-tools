@@ -66,6 +66,8 @@ mod daemon_no_tcp_6288_s3;
 mod daemon_sigterm_survival_10597;
 // #9121: `tm daemon --sandbox` refuses secret-carrying envs, never printing values.
 mod sandbox_daemon_9121;
+// #13351: a sandboxed `tm` stays inside the sandbox whatever env it inherits.
+mod sandbox_home_13351;
 // #9557: a sandbox daemon reaches only its own tmux server.
 mod sandbox_tmux_9557;
 mod services_integration;

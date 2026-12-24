@@ -296,6 +296,64 @@ mod tests {
         assert_eq!(got, Ok(Some(fresh.join("home"))));
     }
 
+    /// #13351: a home write that would land outside the sandbox is refused
+    /// whichever step leads out: `install.toml`, a config tree, or a dir or
+    /// file below one. The refusal names the path.
+    ///
+    /// Red before the fix: only `<root>/home` itself was checked.
+    #[cfg(unix)]
+    #[test]
+    fn a_home_write_that_would_leave_the_sandbox_is_refused_13351() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let live = base.join("live");
+        std::fs::create_dir_all(&live).expect("mkdir");
+        let framework = crate::core::paths::FRAMEWORK_DIR_NAME;
+        let config = ".trusty-tools/trusty-mpm"; // path-literal: allow (#13351 test names the layout)
+        let mut admitted = Vec::new();
+        for (n, link) in [
+            framework.to_owned(),
+            format!("{framework}/architect-launch/launch-grants"),
+            format!("{framework}/framework/skills/tm-doctor"),
+            format!("{config}/launch-specs"),
+            format!("{config}/session-settings"),
+            format!("{config}/claude-config/agents"),
+            format!("{config}/claude-config/skills/tm-doctor/refs"),
+            ".claude".to_owned(),
+            ".claude/output-styles/tm.md".to_owned(),
+            ".claude.json".to_owned(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let root = base.join(format!("sbx-{n}"));
+            let link = root.join("home").join(link);
+            std::fs::create_dir_all(link.parent().expect("parent")).expect("mkdir");
+            symlink(&live, &link).expect("symlink");
+            match SandboxScope::Root(root).launch_home(None) {
+                Err(why) if why.contains(&link.display().to_string()) => {}
+                got => admitted.push((link, got)),
+            }
+        }
+        assert!(admitted.is_empty(), "not refused by name: {admitted:#?}");
+
+        // A link that stays inside, and a broken `install.toml`.
+        let root = base.join("inside");
+        let skills = root.join("home").join(framework).join("skills");
+        std::fs::create_dir_all(root.join("mine")).expect("mkdir");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        symlink(root.join("mine"), skills.join("mine")).expect("symlink");
+        let scope = SandboxScope::Root(root.clone());
+        assert_eq!(scope.launch_home(None), Ok(Some(root.join("home"))));
+        let tools = root
+            .join("home")
+            .join(trusty_common::install_paths::TOOLS_DIR_NAME);
+        std::fs::create_dir_all(&tools).expect("mkdir");
+        std::fs::write(tools.join("install.toml"), "config_dir = 7\n").expect("write");
+        assert!(scope.launch_home(None).is_err(), "a broken install.toml");
+    }
+
     /// #13351: a link whose target does not exist (yet) names a place the check
     /// cannot prove is inside the sandbox, so nothing through it is admitted.
     ///

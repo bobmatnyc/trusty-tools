@@ -950,7 +950,53 @@ fn a_sandboxed_repair_deploys_nothing_under_the_real_home_13351() {
     // `tm validate` resolves its layout first, so an unknown sandbox dir ends it here.
     let unresolved = SandboxScope::Unresolved("no data dir".to_owned());
     let refused = super::workspace_paths_in(workspace.path(), &unresolved);
-    assert_eq!(refused.err().as_deref(), Some("no data dir"));
+    let why = refused.err().expect("an unknown sandbox dir is refused");
+    assert!(why.contains("no data dir"), "{why}");
+}
+
+/// #13351: an `install.toml` in the sandbox home whose `config_dir` is outside
+/// the sandbox repairs nothing: the refusal names that dir, and it is
+/// byte-identical.
+///
+/// Red before the fix: the config base was taken unchecked, so the repair
+/// deployed into the outside dir. No env is written.
+/// Test: itself.
+#[test]
+fn a_sandboxed_repair_refuses_a_config_dir_outside_the_sandbox_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let home = TempDir::new().unwrap();
+    let live = TempDir::new().unwrap();
+    let live = std::fs::canonicalize(live.path()).unwrap();
+    std::fs::write(live.join("operator.txt"), "operator\n").unwrap();
+    let workspace = TempDir::new().unwrap();
+    // The sources sit in the outside dir, so an unchecked repair can deploy.
+    let mut fw = FrameworkPaths::for_managed_workspace_under(&live, workspace.path());
+    fw.trusty_mpm_root = None;
+    seed_agent_source(&fw, &["engineer"]);
+    seed_skill_source(&fw, &["tm-doctor"]);
+    let before = tree_bytes_13351(&live);
+    let sandbox = TempDir::new().unwrap();
+    let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
+    let tools = sandbox
+        .join("home")
+        .join(trusty_common::install_paths::TOOLS_DIR_NAME);
+    std::fs::create_dir_all(&tools).unwrap();
+    let install = format!("config_dir = {:?}\n", live.display().to_string());
+    std::fs::write(tools.join("install.toml"), install).unwrap();
+
+    let outcome = super::repair_scoped(
+        &fw,
+        workspace.path(),
+        None,
+        Some(Path::new(crate::test_support::STABLE_HOOK_EXE)),
+        Some(home.path()),
+        None,
+        &SandboxScope::Root(sandbox),
+    );
+    assert_eq!(tree_bytes_13351(&live), before, "the outside dir changed");
+    assert!(!outcome.attempted && !outcome.repaired);
+    let why = outcome.repair_error.expect("the repair is refused");
+    assert!(why.contains(&live.display().to_string()), "{why}");
 }
 
 // ---------------------------------------------------------------------------
