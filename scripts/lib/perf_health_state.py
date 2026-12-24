@@ -105,3 +105,79 @@ def flush_alerts(folder, records):
         out.write((b"\n" if old and not old.endswith(b"\n") else b"") + text.encode())
         out.flush()
         os.fsync(out.fileno())
+
+
+def advance(entry, result, now, fail_after, known_code=None):
+    """Move one entry by one result; the kind of alert now due, or None.
+
+    States: new, ok, bad, known. `known` is a failure the data file lists with
+    this code; it is silent until it changes. A result held back (blocked,
+    ungraded) moves nothing. A warn does not clear a bad state: the value must
+    fall below the warn limit first.
+    """
+    before, status = entry["state"], result["status"]
+    due = None
+
+    def become(state, since):
+        entry.update(state=state, since=since)
+
+    if status == "ok" or (status == "warn" and before != "bad"):
+        entry.update(failures=0, target=None, streak_start=None)
+        if before != "ok":
+            become("ok", now)
+            due = {"bad": "recovered", "known": "changed"}.get(before)
+    elif status == "warn":
+        entry.update(failures=0, target=None, streak_start=None)
+    elif status == "fail":
+        target = "known" if known_code and result["code"] == known_code else "bad"
+        if entry["target"] == target:
+            entry["failures"] += 1
+        else:
+            entry.update(target=target, failures=1, streak_start=now)
+        if target != before:
+            if target == "known" and before == "new":
+                become("known", now)
+            elif entry["failures"] >= fail_after:
+                become(target, entry["streak_start"])
+                due = "changed" if "known" in (before, target) else "bad"
+    entry["known_failure"] = entry["state"] == "known"
+    if due is None and before == "bad" == entry["state"] and status != "blocked":
+        last = entry["last_alert"]
+        # A last alert in the future is a clock that went back: repeat.
+        if last is None or not 0 <= now - last < entry["repeat_s"]:
+            due = "repeat"
+    if due:
+        entry["last_alert"] = now
+    return due
+
+
+def read_pause(folder, state, now, max_s):
+    """(paused, outcome for engine.pause). An unusable pause is never honoured.
+
+    `pause_since` spans pauses set back to back, so renewing one before it ends
+    cannot silence the checks for longer than the limit.
+    """
+    path = folder / PAUSE
+    try:
+        pause = json.loads(path.read_text(encoding="utf-8"))
+        begun, until, reason = pause["since"], pause["until"], pause["reason"]
+        if not (_number(begun) and _number(until) and isinstance(reason, str)):
+            raise ValueError
+        iso(until)
+    except FileNotFoundError:
+        state["pause_since"] = None
+        return False, {"status": "ok", "code": "", "detail": "no pause"}
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return False, {"status": "fail", "code": "pause-unreadable",
+                       "detail": "pause file cannot be read, checks run; clear it with resume"}
+    if now >= until:
+        path.unlink()
+        state["pause_since"] = None
+        return False, {"status": "ok", "code": "", "detail": f"pause ended at {iso(until)}"}
+    if state["pause_since"] is None:
+        state["pause_since"] = min(begun, now)
+    if until - state["pause_since"] > max_s:
+        return False, {"status": "fail", "code": "pause-too-long",
+                       "detail": f"paused {iso(state['pause_since'])} to {iso(until)}, limit "
+                                 f"{max_s / 3600:g} h, checks run; clear it with resume"}
+    return True, {"status": "ok", "code": "", "detail": f"paused until {iso(until)}: {reason}"}
