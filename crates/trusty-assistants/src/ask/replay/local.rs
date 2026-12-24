@@ -247,7 +247,8 @@ pub(crate) trait LocalServer: Send + Sync {
 ///
 /// Why not the shared OpenAI-compatible adapter: its client follows redirects
 /// and obeys `HTTP_PROXY`, and either would send record text off the endpoint.
-/// Test: `super::super::tests::replay_local_tests::the_http_server_never_follows_a_redirect`.
+/// Test: `super::super::tests::replay_local_tests::the_http_server_never_follows_a_redirect`,
+/// `super::super::tests::replay_local_tests::the_http_server_ignores_every_proxy_variable`.
 pub(crate) struct OllamaHttp {
     endpoint: LocalEndpoint,
     http: reqwest::Client,
@@ -328,7 +329,7 @@ pub(super) struct Guard {
 impl Guard {
     /// Prove `endpoint` local, or refuse.
     /// Test: `super::super::tests::replay_local_tests::every_unproven_listener_is_refused_with_no_model_call`,
-    /// `super::super::tests::replay_local_tests::a_model_ollama_runs_remotely_is_refused`.
+    /// `super::super::tests::replay_local_tests::a_model_not_shown_to_be_local_is_refused`.
     pub(super) async fn admit(
         endpoint: &LocalEndpoint,
         lookup: Arc<dyn ListenerLookup>,
@@ -349,6 +350,14 @@ impl Guard {
                 "`{}` runs on a remote host",
                 endpoint.model
             )));
+        }
+        // #14169: Ollama 0.24.0 fills `details.format` from the stored model's
+        // own config (`server/routes.go`, `GetModelInfo`); no format, no proof.
+        let format = shown.get("details").and_then(|d| d.get("format"));
+        if format.and_then(Value::as_str).is_none_or(str::is_empty) {
+            return Err(LocalRefusal::Model(
+                "/api/show names no stored model format".into(),
+            ));
         }
         Ok(Self {
             port,
@@ -373,10 +382,6 @@ impl Guard {
 
     /// The admitted process still is the port's one listener.
     async fn recheck(&self) -> Result<(), LocalRefusal> {
-        // #14169: a refusal is final, even if the first listener comes back.
-        if let Some(Stopped::Refused(refusal)) = self.stopped() {
-            return Err(refusal);
-        }
         let found = sole_listener(self.lookup.as_ref(), self.port).await?;
         if found != self.admitted {
             return Err(LocalRefusal::Changed {
@@ -429,13 +434,18 @@ impl InferenceAdapter for Guard {
     }
 
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        // #14169: a refusal is final, even if the first listener comes back.
+        if let Some(Stopped::Refused(refusal)) = self.stopped() {
+            return Err(InferenceError::Provider(refusal.to_string()));
+        }
+        // #14169: set first, so an ask timeout in the recheck or the request
+        // counts as a failed local call.
+        self.set(Some(Stopped::CallFailed("no answer in time".into())));
         if let Err(refusal) = self.recheck().await {
             let text = refusal.to_string();
             self.set(Some(Stopped::Refused(refusal)));
             return Err(InferenceError::Provider(text));
         }
-        // #14169: set first, so a request the ask's timeout drops counts as failed.
-        self.set(Some(Stopped::CallFailed("no answer in time".into())));
         let reply = self.server.chat(request).await;
         self.set(reply.as_ref().err().map(|e| {
             Stopped::CallFailed(match e {

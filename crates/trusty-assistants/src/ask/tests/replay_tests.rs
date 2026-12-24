@@ -445,6 +445,12 @@ async fn the_sandbox_copies_only_the_allow_list() {
             "copied an unlisted file: {rel} in {files:?}"
         );
     }
+    // #14169: with no `okg/` in the sandbox, the engine never calls search.
+    assert!(home.okg_dir().is_dir(), "the real home has no OKG");
+    assert!(
+        !files.iter().any(|f| f.starts_with("okg")),
+        "the sandbox has an okg/ folder: {files:?}"
+    );
     assert!(
         files.contains(&PathBuf::from("instructions.md")),
         "{files:?}"

@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ use crate::ask::replay::{
 };
 use crate::ask::{AskOrigin, TurnLog, TurnRecord, WEB_SEARCH_TOOL_NAME};
 use crate::assistants::AssistantHome;
+use crate::channels::credentials::test_env::EnvVarGuard;
 
 const PORT: u16 = 11434;
 const RECORD_TEXT: &str = "SYNTHETIC-RECORD-TEXT";
@@ -36,6 +38,11 @@ fn process(name: &str, pid: u32) -> Listener {
 
 fn ollama() -> Found {
     Ok(vec![process("ollama", 10)])
+}
+
+/// What Ollama's `/api/show` says of a model stored on this machine.
+fn stored_model() -> Value {
+    json!({"details": {"format": "gguf"}})
 }
 
 /// Answers each lookup from a queue; the last answer repeats.
@@ -112,7 +119,7 @@ fn build(
 
 /// A harness over an accepted local server that answers from `llm`.
 pub(super) fn harness(home: &AssistantHome, llm: &Arc<Scripted>) -> ReplayHarness {
-    build(home, llm, vec![ollama()], Ok(json!({})))
+    build(home, llm, vec![ollama()], Ok(stored_model()))
 }
 
 /// A home with one recorded turn holding [`RECORD_TEXT`].
@@ -143,9 +150,9 @@ fn two_rounds() -> Arc<Scripted> {
 }
 
 /// The refusal of a run that must have stored nothing and quoted no record.
-fn refusal(ran: (Result<ReplayVerdict, ReplayError>, usize)) -> LocalRefusal {
+fn refusal(case: &str, ran: (Result<ReplayVerdict, ReplayError>, usize)) -> LocalRefusal {
     let (result, stored) = ran;
-    assert_eq!(stored, 0, "a refused replay stored a proposal");
+    assert_eq!(stored, 0, "{case}: a refused replay stored a proposal");
     let error = result.expect_err("refused");
     let shown = format!("{error} {error:?}");
     assert!(!shown.contains(RECORD_TEXT), "{shown}");
@@ -177,8 +184,8 @@ async fn every_unproven_listener_is_refused_with_no_model_call() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let home = seeded(&tmp);
         let llm = two_rounds();
-        let harness = build(&home, &llm, vec![found], Ok(json!({})));
-        let said = refusal(run(&harness).await).to_string();
+        let harness = build(&home, &llm, vec![found], Ok(stored_model()));
+        let said = refusal(named, run(&harness).await).to_string();
         assert!(said.contains(named), "{named}: {said}");
         assert_eq!(llm.requests().len(), 0, "{named}: a model call was made");
     }
@@ -191,7 +198,8 @@ fn only_a_plain_loopback_api_root_is_an_endpoint() {
     for host in ["192.168.1.9", "api.openai.com", "localhost", "0.0.0.0"] {
         assert_eq!(
             LocalEndpoint::new(&format!("http://{host}:11434"), "m"),
-            Err(LocalRefusal::NotLoopback(host.into()))
+            Err(LocalRefusal::NotLoopback(host.into())),
+            "a non-loopback host was accepted: {host}"
         );
     }
     for url in [
@@ -211,28 +219,39 @@ fn only_a_plain_loopback_api_root_is_an_endpoint() {
                 LocalEndpoint::new("http://127.0.0.1:11434", model),
                 Err(LocalRefusal::Model(_))
             ),
-            "{model}"
+            "an unproven model name was accepted: {model:?}"
         );
     }
     assert!(LocalEndpoint::new("http://[::1]:11434", "m").is_ok());
 }
 
-/// A model Ollama forwards to a remote host, or cannot describe, is refused.
+/// A model Ollama forwards to a remote host, cannot describe, or describes
+/// without a stored format is refused.
 #[tokio::test]
-async fn a_model_ollama_runs_remotely_is_refused() {
-    for shown in [
-        Ok(json!({"remote_host": "https://ollama.com:443"})),
-        Ok(json!({"remote_model": "gpt-oss:120b"})),
-        Ok(json!("not an object")),
-        Err("/api/show answered 404".into()),
+async fn a_model_not_shown_to_be_local_is_refused() {
+    let remote = |key: &str| {
+        let mut shown = stored_model();
+        shown[key] = json!("elsewhere");
+        Ok(shown)
+    };
+    for (case, shown) in [
+        ("remote_host", remote("remote_host")),
+        ("remote_model", remote("remote_model")),
+        ("empty reply", Ok(json!({}))),
+        ("empty format", Ok(json!({"details": {"format": ""}}))),
+        ("not an object", Ok(json!("text"))),
+        ("no reply", Err("/api/show answered 404".to_string())),
     ] {
         let tmp = tempfile::tempdir().expect("tempdir");
         let home = seeded(&tmp);
         let llm = two_rounds();
-        let harness = build(&home, &llm, vec![ollama()], shown.clone());
-        let refused = refusal(run(&harness).await);
-        assert!(matches!(refused, LocalRefusal::Model(_)), "{refused:?}");
-        assert_eq!(llm.requests().len(), 0, "{shown:?}");
+        let harness = build(&home, &llm, vec![ollama()], shown);
+        let refused = refusal(case, run(&harness).await);
+        assert!(
+            matches!(refused, LocalRefusal::Model(_)),
+            "{case}: {refused:?}"
+        );
+        assert_eq!(llm.requests().len(), 0, "{case}: a model call was made");
     }
 }
 
@@ -243,19 +262,31 @@ async fn a_model_ollama_runs_remotely_is_refused() {
 async fn a_listener_that_changes_mid_run_stops_before_the_next_call() {
     let ssh = || Ok(vec![process("ssh", 7)]);
     let restarted = || Ok(vec![process("ollama", 11)]);
-    for (lookups, calls) in [
-        (vec![ollama(), ssh(), ollama()], 0),
-        (vec![ollama(), ollama(), ssh(), ollama()], 1),
-        (vec![ollama(), ollama(), restarted()], 1),
-        (vec![ollama(), ollama(), Ok(vec![])], 1),
-        (vec![ollama(), ollama(), Err("failed".into())], 1),
+    for (case, lookups, calls) in [
+        ("ssh at the first call", vec![ollama(), ssh(), ollama()], 0),
+        (
+            "ssh at the second call",
+            vec![ollama(), ollama(), ssh(), ollama()],
+            1,
+        ),
+        (
+            "ollama with a new pid",
+            vec![ollama(), ollama(), restarted()],
+            1,
+        ),
+        ("listener gone", vec![ollama(), ollama(), Ok(vec![])], 1),
+        (
+            "lookup error",
+            vec![ollama(), ollama(), Err("failed".into())],
+            1,
+        ),
     ] {
         let tmp = tempfile::tempdir().expect("tempdir");
         let home = seeded(&tmp);
         let llm = two_rounds();
-        let harness = build(&home, &llm, lookups.clone(), Ok(json!({})));
-        refusal(run(&harness).await);
-        assert_eq!(llm.requests().len(), calls, "{lookups:?}");
+        let harness = build(&home, &llm, lookups, Ok(stored_model()));
+        refusal(case, run(&harness).await);
+        assert_eq!(llm.requests().len(), calls, "{case}: model calls");
     }
 }
 
@@ -267,9 +298,9 @@ async fn a_second_replay_checks_the_listener_again() {
     let home = seeded(&tmp);
     let llm = Arc::new(Scripted::new(vec![text("Done."), text("Done.")]));
     let lookups = vec![ollama(), ollama(), Ok(vec![process("ssh", 7)])];
-    let harness = build(&home, &llm, lookups, Ok(json!({})));
+    let harness = build(&home, &llm, lookups, Ok(stored_model()));
     run(&harness).await.0.expect("the first replay runs");
-    let refused = refusal(run(&harness).await);
+    let refused = refusal("second replay", run(&harness).await);
     assert!(
         matches!(refused, LocalRefusal::NotAModelServer { .. }),
         "{refused:?}"
@@ -298,11 +329,18 @@ async fn the_homes_own_provider_is_never_used() {
         );
         assert_eq!(stored, 1);
         let models: Vec<String> = llm.requests().into_iter().map(|r| r.model).collect();
-        assert_eq!(models, ["local/llama3.2:3b", "local/llama3.2:3b"]);
+        assert_eq!(
+            models,
+            ["local/llama3.2:3b", "local/llama3.2:3b"],
+            "a replay named a model other than the local one"
+        );
 
         let llm = two_rounds();
         let tunnel = vec![Ok(vec![process("ssh", 7)])];
-        refusal(run(&build(&home, &llm, tunnel, Ok(json!({})))).await);
+        refusal(
+            "tunnel",
+            run(&build(&home, &llm, tunnel, Ok(stored_model()))).await,
+        );
         assert_eq!(llm.requests().len(), 0, "{ask}");
     }
 }
@@ -318,6 +356,66 @@ async fn a_failed_local_call_is_a_failed_replay() {
     assert!(matches!(error, ReplayError::LocalCall(_)), "{error:?}");
     assert!(!format!("{error:?}").contains(RECORD_TEXT));
     assert_eq!(stored, 0);
+}
+
+/// A seeded home whose asks time out after one second.
+fn seeded_with_short_timeout(tmp: &tempfile::TempDir) -> AssistantHome {
+    let home = seeded(tmp);
+    let config = "id = \"izzie\"\n[ask]\ntimeout_secs = 1\n";
+    std::fs::write(home.config_path(), config).expect("write config");
+    home
+}
+
+/// A local request still open at the ask's timeout is a failed replay.
+#[tokio::test]
+async fn a_local_call_past_the_ask_timeout_is_a_failed_replay() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded_with_short_timeout(&tmp);
+    let slow = Scripted::new(vec![text("Too late.")]).delayed(Duration::from_secs(60));
+    let llm = Arc::new(slow);
+    let (result, stored) = run(&harness(&home, &llm)).await;
+    assert!(
+        matches!(result, Err(ReplayError::LocalCall(_))),
+        "a timed-out local call was not a LocalCall: {result:?}"
+    );
+    assert_eq!(llm.requests().len(), 1, "the local call was not made once");
+    assert_eq!(stored, 0, "a timed-out replay stored a proposal");
+}
+
+/// Answers the admission lookup, then never answers again.
+#[derive(Default)]
+struct HangsAfterAdmission(AtomicUsize);
+
+#[async_trait]
+impl ListenerLookup for HangsAfterAdmission {
+    async fn listeners(&self, _: u16) -> Found {
+        if self.0.fetch_add(1, Ordering::SeqCst) > 0 {
+            std::future::pending::<()>().await;
+        }
+        ollama()
+    }
+}
+
+/// The ask's timeout landing in the recheck is a failed replay, not a score.
+#[tokio::test]
+async fn an_ask_timeout_during_the_recheck_is_a_failed_replay() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded_with_short_timeout(&tmp);
+    let llm = two_rounds();
+    let lookup = Arc::new(HangsAfterAdmission::default());
+    let server = Server {
+        llm: Arc::clone(&llm),
+        shown: Ok(stored_model()),
+    };
+    let harness = ReplayHarness::injected(home, endpoint(), lookup.clone(), Arc::new(server));
+    let (result, stored) = run(&harness).await;
+    assert!(
+        matches!(result, Err(ReplayError::LocalCall(_))),
+        "a timeout in the recheck was not a LocalCall: {result:?}"
+    );
+    assert_eq!(lookup.0.load(Ordering::SeqCst), 2, "lookups made");
+    assert_eq!(llm.requests().len(), 0, "a model call was made");
+    assert_eq!(stored, 0, "a timed-out replay stored a proposal");
 }
 
 /// Serve `app` on an ephemeral loopback port.
@@ -374,6 +472,87 @@ async fn the_http_server_never_follows_a_redirect() {
             ("/api/show".to_string(), json!("hf/a:3b")),
         ]
     );
+}
+
+/// A loopback server that counts requests and answers each a valid chat reply.
+async fn counting_server() -> (u16, Arc<AtomicUsize>) {
+    let count = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&count);
+    let port = serve(axum::Router::new().fallback(move || {
+        hits.fetch_add(1, Ordering::SeqCst);
+        async {
+            axum::Json(json!({
+                "id": "local-1",
+                "model": "served",
+                "choices": [{
+                    "message": { "role": "assistant", "content": "Done." },
+                    "finish_reason": "stop"
+                }]
+            }))
+        }
+    }))
+    .await;
+    (port, count)
+}
+
+/// With `http_proxy` and `ALL_PROXY` naming a counting server, `chat` and
+/// `show` each reach the endpoint once and the proxy never. A default client
+/// built in the same window does reach the proxy, so the variables applied.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_http_server_ignores_every_proxy_variable() {
+    let (port, endpoint_hits) = counting_server().await;
+    let (proxy_port, proxy_hits) = counting_server().await;
+    let url = format!("http://127.0.0.1:{port}");
+    let endpoint = LocalEndpoint::new(&url, "m").expect("endpoint");
+    let proxy = format!("http://127.0.0.1:{proxy_port}");
+    let (server, control) = {
+        // reqwest reads these when a client is built, so the window ends there.
+        let _cleared = ["HTTP_PROXY", "NO_PROXY", "no_proxy"].map(EnvVarGuard::clear);
+        let _set = ["http_proxy", "ALL_PROXY"].map(|name| EnvVarGuard::set(name, &proxy));
+        let server = OllamaHttp::new(endpoint).expect("client");
+        (server, reqwest::Client::new())
+    };
+    let hits = || {
+        let load = |count: &AtomicUsize| count.load(Ordering::SeqCst);
+        (load(&endpoint_hits), load(&proxy_hits))
+    };
+    let request = ChatRequest::new("m", vec![ChatMessage::user(RECORD_TEXT)]);
+    let reply = server.chat(&request).await;
+    assert_eq!(hits(), (1, 0), "(endpoint, proxy) hits after chat");
+    let shown = server.show().await;
+    assert_eq!(hits(), (2, 0), "(endpoint, proxy) hits after show");
+    reply.expect("the endpoint answered chat");
+    shown.expect("the endpoint answered show");
+    control.get(&url).send().await.expect("control");
+    assert_eq!(hits(), (2, 1), "the control client did not use the proxy");
+}
+
+/// The production constructor and the real lookup, over a port this test
+/// process serves: macOS names this process, any other system refuses the
+/// lookup, and neither sends the port a request.
+#[tokio::test]
+async fn the_production_harness_refuses_a_port_this_process_serves() {
+    let (port, requests) = counting_server().await;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let url = format!("http://127.0.0.1:{port}");
+    let endpoint = LocalEndpoint::new(&url, "llama3.2:3b").expect("endpoint");
+    let harness = ReplayHarness::new(home, endpoint).expect("harness");
+    let refused = refusal("production harness", run(&harness).await);
+    if cfg!(target_os = "macos") {
+        assert!(
+            matches!(&refused, LocalRefusal::NotAModelServer { port: p, found }
+                if *p == port && found.pid == std::process::id()),
+            "macOS did not name this process: {refused:?}"
+        );
+    } else {
+        assert!(
+            matches!(refused, LocalRefusal::Lookup(_)),
+            "an unsupported system did not refuse the lookup: {refused:?}"
+        );
+    }
+    assert_eq!(requests.load(Ordering::SeqCst), 0, "a request was sent");
 }
 
 /// Real `netstat -anv -p tcp` row shapes: IPv4, wildcard and IPv6 listeners, a
