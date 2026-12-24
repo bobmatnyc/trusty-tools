@@ -15,7 +15,7 @@
 //! | registered but not resident (#5061) | `503 index_not_resident` | yes — `search` reloads it |
 //! | restore permanently failed (#5061) | `503 index_restore_failed` | no — operator action |
 //! | not registered anywhere | `404 unknown index` | no |
-//! | vector lane off by config (#5068) | `503 vector_unavailable` | no |
+//! | vector lane off by config (#5068, #13424) | `503 vector_unavailable` | no |
 //! | vector lane not built yet (#5068) | `503 vector_unavailable` | yes |
 //! | contribution stored, not merged (#5505) | `503 contrib_not_merged` | yes |
 //! | corpus mid-rebuild by a migration (#6581) | `503 index_migration_in_progress` | yes |
@@ -51,6 +51,7 @@ use axum::Json;
 
 use crate::core::indexer::CorpusReadUnavailable;
 use crate::core::registry::{IndexHandle, IndexId, IndexStages, StageStatus};
+use crate::core::vector_off::vector_off_remedy;
 use crate::service::lazy_loader::ColdIndexStore;
 
 /// `true` when this index's durable corpus failed to open, so any search
@@ -403,8 +404,10 @@ pub(super) fn residency_miss_response(
 /// What: `None` when the vector lane can serve the query — the caller proceeds.
 /// `Some((503, body))` otherwise, with `reason` separating the two states that
 /// look identical from outside: `skipped_by_config` is permanent for this
-/// index's current configuration (`PATCH /indexes/{id}/config` to change it),
-/// while `stage_not_ready` clears on its own once the embed pass finishes.
+/// index's current configuration (`skip_vector` or `lexical_only`; `message`
+/// names the way out of the one that applies), while `stage_not_ready` clears
+/// on its own once the embed pass finishes. The split is
+/// [`crate::core::vector_off::vector_off_remedy`].
 /// `retryable` carries the same split as a bool so a caller never has to parse
 /// the reason string.
 ///
@@ -413,23 +416,21 @@ pub(super) fn residency_miss_response(
 /// that case is reported additively via `meta.vector_unavailable`, not as an
 /// error.
 /// Test: `semantic_stage_on_skip_vector_index_is_503_not_degraded_200`,
-/// `semantic_stage_before_embed_completes_is_503_retryable`.
+/// `semantic_stage_before_embed_completes_is_503_retryable`,
+/// `a_semantic_query_on_a_lexical_only_index_is_not_retryable`,
+/// `a_lane_that_can_still_become_ready_stays_retryable`.
 pub(super) fn vector_lane_unavailable(
     index_id: &str,
-    skip_vector: bool,
+    handle: &IndexHandle,
     stages: &IndexStages,
 ) -> Option<(StatusCode, Json<serde_json::Value>)> {
-    let semantic_ready = stages.semantic.status == StageStatus::Ready;
-    if semantic_ready && !skip_vector {
+    let semantic = stages.semantic.status;
+    // #13424: `lexical_only` leaves vectors out for good, like `skip_vector`.
+    let off = vector_off_remedy(handle.lexical_only, handle.skip_vector, semantic);
+    let (reason, retryable, remedy) = if let Some(remedy) = off {
+        ("skipped_by_config", false, remedy)
+    } else if semantic == StageStatus::Ready {
         return None;
-    }
-    let (reason, retryable, remedy) = if skip_vector {
-        (
-            "skipped_by_config",
-            false,
-            "this index was built with the vector component disabled — enable it with \
-             PATCH /indexes/{id}/config {\"skip_vector\": false}, or use the lexical lane",
-        )
     } else {
         (
             "stage_not_ready",

@@ -5,6 +5,7 @@
 #   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
 #   curl -sSf <url> | sh -s -- -y        # non-interactive
 #   TRUSTY_VERSION=0.2.0 sh install.sh   # pin version
+#   TRUSTY_VERSION=0.3.0-rc.1 sh install.sh  # a prerelease, only when named
 #
 # Why: Give users a rustup-style one-liner to install the `trusty-installer`
 #      control-plane binary and bootstrap the rest of the trusty-tools platform,
@@ -22,7 +23,11 @@
 #      TRUSTY_VERSION pinned and TRUSTY_YES=1 to exercise non-interactive paths.
 #
 # Environment variables:
-#   TRUSTY_VERSION         Pin trusty-installer version (e.g. "0.2.0")
+#   TRUSTY_VERSION         Pin trusty-installer version (e.g. "0.2.0"). The
+#                          only way to install a prerelease ("0.3.0-rc.1");
+#                          unset, the newest stable X.Y.Z release is used.
+#                          Exported, normalised, to `trusty-installer install`,
+#                          which then keeps that installer (#14016).
 #   TRUSTY_INSTALL_DIR     Install dir (default: ${CARGO_HOME:-$HOME/.cargo}/bin)
 #   TRUSTY_YES             Set to 1 to skip all prompts (same as -y)
 #   TRUSTY_NO_MODIFY_PATH  Set to 1 to skip PATH modification (no shell-file
@@ -300,17 +305,26 @@ query_releases_api() {
 
 # Why: Allow pinning a version, otherwise discover the newest published
 #      trusty-installer release so the one-liner always installs latest.
-# What: Echo a bare version (e.g. "0.2.0"). Honors TRUSTY_VERSION if set.
-# Test: With TRUSTY_VERSION=0.2.0 echoes 0.2.0 (no network); unset, parses the
-#      releases API and echoes the first trusty-installer-v* tag's version.
+# What: Echo a bare version (e.g. "0.2.0"). Honors TRUSTY_VERSION if set,
+#      which may name a prerelease (X.Y.Z-rc.1). Unset, echoes the newest
+#      stable trusty-installer-vX.Y.Z tag; prerelease tags are skipped.
+# Test: tests/test-install-resolve-version.sh (cases 6-10: pin, newest tag a
+#      prerelease, named prerelease, malformed pin).
 resolve_version() {
     if [ -n "${TRUSTY_VERSION:-}" ]; then
         # Tolerate a leading tag prefix or 'v' if the user pasted a full tag.
         _v="${TRUSTY_VERSION#"${TAG_PREFIX}"}"
         _v="${_v#v}"
-        # Validate: reject pre-release suffixes like '0.3.0-rc1' which would 404.
-        printf '%s' "${_v}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' \
-            || die "TRUSTY_VERSION '${TRUSTY_VERSION}' is not a valid X.Y.Z version (got: '${_v}')"
+        # #13995: a named prerelease (X.Y.Z-rc.1) is allowed; its assets use
+        # the same name scheme. Anything else is rejected; grep matches per
+        # line, so a value holding a newline is refused first.
+        _nl='
+'
+        case "${_v}" in
+            *"${_nl}"*) die "TRUSTY_VERSION must be a single line (got: '${_v}')" ;;
+        esac
+        printf '%s' "${_v}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$' \
+            || die "TRUSTY_VERSION '${TRUSTY_VERSION}' is not a valid X.Y.Z or X.Y.Z-prerelease version (got: '${_v}')"
         printf '%s' "${_v}"
         return 0
     fi
@@ -331,9 +345,11 @@ resolve_version() {
         if [ -z "${_tags}" ]; then
             break
         fi
+        # #13995: only a strict X.Y.Z tag qualifies, so a prerelease tag
+        # (X.Y.Z-rc.1) is skipped and an older stable release is chosen.
         _ver="$(
             printf '%s\n' "${_tags}" \
-                | grep "${TAG_PREFIX}" \
+                | grep -E "\"${TAG_PREFIX}[0-9]+\.[0-9]+\.[0-9]+\"" \
                 | head -1 \
                 | sed "s/.*\"${TAG_PREFIX}\\([^\"]*\\)\".*/\\1/"
         )"
@@ -344,7 +360,7 @@ resolve_version() {
     done
 
     if [ -z "${_ver}" ]; then
-        die "no ${TAG_PREFIX}* release found at ${API_RELEASES_URL} (searched ${_page} page(s) of ${RELEASES_PER_PAGE}; set TRUSTY_VERSION=X.Y.Z to pin)"
+        die "no stable ${TAG_PREFIX}X.Y.Z release found at ${API_RELEASES_URL} (searched ${_page} page(s) of ${RELEASES_PER_PAGE}; set TRUSTY_VERSION=X.Y.Z, or X.Y.Z-rc.N for a prerelease, to pin)"
     fi
 
     # Sanity-check it looks like a strict X.Y.Z version (digits and dots only).
@@ -1110,6 +1126,12 @@ main() {
     _install_dir="${TRUSTY_INSTALL_DIR:-${DEFAULT_INSTALL_DIR}}"
 
     _version="$(resolve_version)"
+    # #14016: hand the pin, normalised, to `trusty-installer install`, so the
+    # installer placed here is kept as its own member, not refused or replaced.
+    if [ -n "${TRUSTY_VERSION:-}" ]; then
+        TRUSTY_VERSION="${_version}"
+        export TRUSTY_VERSION
+    fi
     say "Target:      ${_target}"
     say "Version:     ${_version}"
     say "Install dir: ${_install_dir}"

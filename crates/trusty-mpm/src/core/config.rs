@@ -416,8 +416,10 @@ pub const DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS: usize = 32_000;
 ///
 /// Why: the digest sent the whole portfolio snapshot to the model with no size
 /// cap, so a large portfolio could exceed the model's context.
-/// What: `digest_prompt_budget_tokens` caps the digest prompt, estimated as
-/// bytes / 4; absent → [`DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS`].
+/// What: `digest_prompt_budget_tokens` caps the digest prompt, estimated at
+/// 2.85 bytes per token; absent → [`DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS`]. At
+/// call time it is clamped, with a warning, to the digest model's context
+/// window minus the reply's `max_tokens` (#13738).
 /// Test: `config_manager_digest_budget_defaults_and_parses`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

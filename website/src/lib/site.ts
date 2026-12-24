@@ -72,13 +72,13 @@ export function currentNavHref(pathname: string): string | undefined {
 }
 
 /**
- * The flagship crates, each with a hand-authored page under `/tools/` and a
- * card on the landing page. The records live in `./tools` because those pages
- * need more per-crate detail than a landing-page card does, and a second copy
- * here would drift.
+ * The crates carded on the landing page: the `TOOLS` records with
+ * `highlighted` set. The records live in `./tools` because the `/tools/` pages
+ * need more per-crate detail than a card does, and a second copy here would
+ * drift. A record with `highlighted: false` (trusty-analyze) keeps its page.
  */
 export type Flagship = Tool;
-export const FLAGSHIPS: Flagship[] = TOOLS;
+export const FLAGSHIPS: Flagship[] = TOOLS.filter((tool) => tool.highlighted);
 
 /**
  * The flagships whose release history drives the "What's new" surfaces — the
@@ -90,8 +90,11 @@ export const FLAGSHIPS: Flagship[] = TOOLS;
  * false` crate that ships a signed binary via install script rather than
  * crates.io still joins this set (`Tool.released`) once its own CHANGELOG.md
  * carries a real release heading.
+ *
+ * Filtered from `TOOLS`, not `FLAGSHIPS`, so a tool off the landing page
+ * (trusty-analyze) keeps its `/whats-new` section.
  */
-export const RELEASED_FLAGSHIPS: Flagship[] = FLAGSHIPS.filter((f) => f.released);
+export const RELEASED_FLAGSHIPS: Flagship[] = TOOLS.filter((f) => f.released);
 
 export interface CrateGroup {
 	group: string;
@@ -126,14 +129,13 @@ export const CRATE_GROUPS: CrateGroup[] = [
 		crates: [
 			{ name: 'trusty-installer', description: 'The tctl install and upgrade control plane' },
 			{ name: 'trusty-console', description: 'Web dashboard over the trusty services you run' },
-			{ name: 'trusty-code', description: 'Per-project coding harness (tcode)' },
+			{ name: 'trusty-analyze', description: 'Code-analysis sidecar to trusty-search' },
 			{ name: 'trusty-gworkspace', description: 'Google Workspace MCP server' }
 		]
 	},
 	{
 		group: 'In development',
 		crates: [
-			{ name: 'trusty-assistants', description: 'Agentic harness with multi-model routing (ta)' },
 			{ name: 'trusty-channels', description: 'Chat-channel MCP servers, starting with Slack' },
 			{ name: 'trusty-sld-lint', description: 'Linter for spec-linked documentation' },
 			{ name: 'trusty-code-gui', description: 'Desktop shell for the tcode daemon' }
@@ -166,7 +168,7 @@ export const INSTALL_OPTIONS: InstallOption[] = [
 		// `tctl install trusty-search --dry-run` resolves and exits 0.
 		id: 'tctl',
 		title: 'Bootstrap, then tctl',
-		note: 'Recommended. No Rust toolchain needed on a supported platform. Resolves the runtime dependency graph, and keeps macOS signing grants stable across upgrades.',
+		note: 'Recommended. No Rust toolchain needed on a supported platform. Resolves the runtime dependency graph, and keeps macOS signing grants stable across upgrades. Needs git, python3 3.9 or newer and tmux; running the Architect also needs Claude Code.',
 		command:
 			'curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh\ntctl install'
 	},

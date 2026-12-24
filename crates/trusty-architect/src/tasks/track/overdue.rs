@@ -1,16 +1,15 @@
 //! #12301 wire-3c: the factory overdue check, compute only, for the poller's shadow tap.
 //!
-//! Why: `fleet-poll.factory_overdue_alerts` stays live in Python until the
-//! poller flip (#12293), so its store update and its cue stay there. A
-//! shadow cycle still needs the Rust answer to compare with it, through a
-//! path that cannot write.
+//! Why: until the poller flip (#12293) the live factory step is Python's. A
+//! shadow cycle needs the Rust answer to compare with it, through a path
+//! that cannot write; the live Rust step is `poller::steps::ledger_factory_live`.
 //! What: [`compute`] runs the factory check with `write` false (it plans
 //! no store update), builds the one batched `factory_overdue` alert as the
 //! wrapper does (display `[dashboard]: factory overdue: <detail>`), and the
 //! cue the live path would type into each overdue session, naming
-//! `<inbox>/factory-actions/<session>.md` (a session whose name is not a
-//! plain file name gets no cue, as the live path refuses it). It writes no
-//! file, sends nothing and reads only the inbox's `pm-messages.jsonl`.
+//! `<inbox>/factory-actions/<session>.md` (none where the live path refuses
+//! the cue, as for a session whose name is not a plain file name). It writes
+//! no file, sends nothing and reads only the inbox's `pm-messages.jsonl`.
 //! Test: `factory_tap_in_shadow_writes_no_store_and_types_nothing`
 //! (tests/ledger_wire3c_cycle.rs), `shadow_writers_are_unreachable_from_entry_points`.
 
@@ -35,6 +34,16 @@ pub struct OverdueOut {
     pub overdue: Vec<(String, String, String)>,
 }
 
+/// The one batched `factory_overdue` alert of the check's `rows`, as the
+/// wrapper builds it; `None` when nothing is overdue.
+// #12301 wire-3f: shared with the live step.
+pub fn overdue_alert(rows: &[(String, String, String)], now: f64) -> Option<Alert> {
+    let (fp, detail) = overdue_alert_parts(rows)?;
+    let mut a = alert("factory_overdue", &fp, &detail, "", "", now);
+    a.display = format!("[dashboard]: factory overdue: {detail}");
+    Some(a)
+}
+
 /// Why: the shadow tap's whole factory step, with no writer in reach.
 /// What: see the module docs; `items` and `sessions` are the store's
 /// collections, `inbox` the poller's inbox.
@@ -51,24 +60,23 @@ pub fn compute(
     rig: &FactoryRig,
 ) -> Result<OverdueOut, String> {
     let found = factory::check(now, items, sessions, inbox, rig, false)?;
-    let mut out = OverdueOut::default();
-    if let Some((fp, detail)) = overdue_alert_parts(&found.overdue) {
-        let mut a = alert("factory_overdue", &fp, &detail, "", "", now);
-        a.display = format!("[dashboard]: factory overdue: {detail}");
-        out.alerts.push(a);
-    }
+    let mut out = OverdueOut {
+        alerts: overdue_alert(&found.overdue, now).into_iter().collect(),
+        ..OverdueOut::default()
+    };
     let dir = inbox.join("factory-actions");
     for (id, session, _) in &found.overdue {
-        let Ok(path) = actions_path(&dir, session) else {
-            continue;
-        };
         let f = items
             .iter()
             .find(|d| d.id == *id)
             .and_then(|d| d.data.get("factory"))
             .unwrap_or(&Json::Null);
-        let cue = cue_text(&path, item_actions(f).len(), now, rig);
-        out.would_send.push((session.clone(), cue));
+        // #12301: no cue where the live path refuses one.
+        let cue = actions_path(&dir, session)
+            .and_then(|path| cue_text(&path, item_actions(f)?.len(), now, rig));
+        if let Ok(cue) = cue {
+            out.would_send.push((session.clone(), cue));
+        }
     }
     out.overdue = found.overdue;
     Ok(out)

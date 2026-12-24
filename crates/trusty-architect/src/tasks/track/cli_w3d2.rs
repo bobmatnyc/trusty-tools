@@ -8,14 +8,13 @@
 //! What: [`run`] dispatches. The dashboard store, the inbox and the IL
 //! ledgers are read only; every write goes to the trial store
 //! ([`ShadowRoot`] from [`super::cli::shadow_of`], #12293). Rig values
-//! (the factory sessions, the owner's label) come from `local/rig.json`
+//! (the factory sessions, their sender aliases, the owner's label) come from `local/rig.json`
 //! and `local/architect.json`, never constants.
 //! Departures: `factory-tasks seed` takes ids from the store snapshot
 //! without the id counter hint (a dry run names one next id for every
 //! session, as the script does), and plans its documents into the trial
-//! dashboard log; the factory sender aliases and per-session actions have
-//! no rig key yet, so every session reports under its own name and gets
-//! the common actions.
+//! dashboard log; the per-session actions have no rig key, so every
+//! session gets the common actions.
 //! Test: `cli_w3d2_verbs_write_only_under_the_shadow_dir`,
 //! `cli_w3d2_usage_errors_exit_2` (tests/tasks_w3d2_cli.rs).
 // #12293: W3d2 script entry points.
@@ -185,6 +184,8 @@ fn factory_cmd(
     let frig = FactoryRig {
         owner_label: cfg.owner_name,
         extra: rig.factory_sessions,
+        // #12301 gap 1: a run reported under an alias is a run.
+        aliases: rig.factory_sender_aliases.into_iter().collect(),
         ..FactoryRig::default()
     };
     let store = store_of(checkout, root, deps)?;

@@ -15,6 +15,8 @@
 # - no "read other apps' files" reason
 # - FDA_DOCS_URL resolves to the release-workflow FDA section, and that
 #   heading exists in docs/reference/release-workflow.md
+# #13997: INSTALL_SH_SHELL names the shell that sources install.sh (default
+# bash); CI runs this file once with bash and once with dash.
 #
 # Test: This file *is* the test. Run with: tests/test-install-fda-note.sh
 
@@ -25,6 +27,11 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 INSTALL_SH="$REPO_ROOT/install.sh"
 RELEASE_DOC="$REPO_ROOT/docs/reference/release-workflow.md"
 FDA_ANCHOR="one-time-fda-grant-after-first-signed-install"
+SH_UNDER_TEST="${INSTALL_SH_SHELL:-bash}"
+if ! command -v "$SH_UNDER_TEST" >/dev/null 2>&1; then
+    echo "error: INSTALL_SH_SHELL '$SH_UNDER_TEST' is not on PATH" >&2
+    exit 2
+fi
 
 PASS=0
 FAIL=0
@@ -65,7 +72,8 @@ cond=$(printf '%s\n' "$said" | grep -cF "only for index roots on external or net
 assert_eq "$cond" "1" "the FDA sentence states the external-volume condition"
 
 echo "test_fda_docs_url_targets_release_workflow_anchor"
-url=$(TRUSTY_INSTALL_SOURCE_ONLY=1 bash -c '. "$1" >/dev/null 2>&1; printf "%s" "$FDA_DOCS_URL"' _ "$INSTALL_SH")
+# shellcheck disable=SC2016  # $1 and $FDA_DOCS_URL expand in the child shell
+url=$(TRUSTY_INSTALL_SOURCE_ONLY=1 "$SH_UNDER_TEST" -c '. "$1" >/dev/null 2>&1; printf "%s" "$FDA_DOCS_URL"' _ "$INSTALL_SH")
 case "$url" in
     */blob/main/docs/reference/release-workflow.md#"$FDA_ANCHOR") ok=yes ;;
     *) ok=no ;;

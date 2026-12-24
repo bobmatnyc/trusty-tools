@@ -46,6 +46,8 @@ pub const DEFAULT_HTTP: &str = "127.0.0.1:7788";
 pub const DEFAULT_PORT: u16 = 7788;
 
 pub mod bind;
+// #13064: the commit `GET /health` reports.
+pub(crate) mod build_info;
 // #6285: the console's own SPA, split out of `server` at the 500-SLOC cap.
 pub mod connector;
 // #11074: the token gate on every TCP route (DOC-90 §4).

@@ -47,9 +47,9 @@ use tokio::sync::OnceCell;
 // #9035: tokio's clock, so a paused test clock can expire cache entries.
 use tokio::time::Instant;
 
-pub use loopback_origin::guard_loopback;
+pub use loopback_origin::{ServedOverHttps, guard_loopback};
 pub use own_name::{OwnMagicDns, spawn_magic_dns_lookup};
-pub use self_origin::{SelfAuthorities, check_target};
+pub use self_origin::{SelfAuthorities, check_target, check_target_with_scheme};
 pub use whois::{PeerIdentity, PeerResolver, TailscaleCliResolver, WhoisError};
 
 /// Upper bound on one identity lookup; past it the request is refused.

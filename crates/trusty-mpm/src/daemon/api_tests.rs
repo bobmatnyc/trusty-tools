@@ -1510,6 +1510,9 @@ async fn doctor_endpoint_returns_report() {
         // #8433: orphaned channel taint files; also added by
         // `run_doctor_for_manager`.
         "channel_taint",
+        // #13883: a record the reaper holds on a lost tmux server; also added
+        // by `run_doctor_for_manager`.
+        "held_lost_sessions",
     ];
     assert_eq!(names, expected);
     // Count derived from the list above, never a standalone literal:

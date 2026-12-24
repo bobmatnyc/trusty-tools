@@ -1,0 +1,3 @@
+Added
+
+- `ta status [--all] [<instance>]` prints each running ask daemon with the build it reports: `<instance> pid <pid> v<version> <commit>[-dirty] <commit date>`, the same version and commit `ta --version` prints. It reads each instance's own socket with a new status request (`{"protocol":6,"op":"status"}`), which takes no ask lock, calls no model and writes no turn. A daemon built before this change refuses the request and prints as `build unknown (older than #13064)`; restart it to get its commit. With no daemon running, the verb says so on stderr and exits 1 ([#13064](https://github.com/bobmatnyc/trusty-tools/issues/13064)).

@@ -14,7 +14,7 @@
   "reads": [
     "q/meta.jsonl"
   ],
-  "stdout": "read senior-engineer\nTECHNICAL LEVEL: senior-engineer (design trade-offs, failure modes, rollout and rollback, file:line evidence, blast radius)\n",
+  "stdout": "read senior-engineer\nTECH LEVEL: senior-engineer (design trade-offs, failure modes, rollout and rollback, file:line evidence, blast radius)\n",
   "stderr": "",
   "exit": 0,
   "writes": {}
