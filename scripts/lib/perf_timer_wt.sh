@@ -125,7 +125,8 @@ run_wt_refresh() {
 		log error "timer-checkout refresh failed rc=$wt_rc: $wt_out; routines use $after"
 	fi
 	if [ "$dirt_rc" = 5 ]; then # every day until someone repairs it
-		wt_verdict=alert
+		# A failed update stays `failed`: `alert` would stamp a new result (write_status).
+		[ "$wt_verdict" = failed ] || wt_verdict=alert
 		why="dirty checkout: $wt_dirt $why"
 	elif [ "$dirt_rc" != 0 ]; then
 		[ "$wt_verdict" = failed ] || wt_verdict=warn

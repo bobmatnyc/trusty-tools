@@ -667,6 +667,19 @@ PYSTUB
 	check "wt cwd: baseline comes from the worktree" \
 		grep -qx "baseline=$wt_p/testdata/drift/mem-search/baseline.json" "$bb/seen"
 
+	# #14231: a failed update beside a dirty checkout is not a new result.
+	bb_setup wt-dirty-fail
+	wt_repos
+	echo mine >"$bb/wt/scripts/x"
+	git -C "$bb/main" remote set-url origin "$bb/missing.git"
+	wt_run --dry-run-wt
+	check "wt dirty and update failed: the status is failed and names both" \
+		rec_has "timer-checkout --verdict failed --reason dirty checkout: wt: 1 changed paths, kept as is; .*refresh rc=3"
+	check "wt dirty and update failed: it does not count as a result" \
+		test ! -e "$bb/perf/timer-state/result-timer-checkout"
+	check "wt dirty and update failed: the dirty checkout is still an alert" \
+		grep -q '"check":"dirty-checkout","change":"bad"' "$bb/perf/timer-state/health/alerts-due.jsonl"
+
 	# #14231: the health checks, `<SUT> --dry-run-health` with a fake script in
 	# the checkout. No load or idle probe is given.
 	hc_setup() { # $1 case, $2 body of the fake perf_health_checks.py
@@ -694,8 +707,31 @@ PYSTUB
 	hc_run
 	check "health: a lost state file is not initialised again" test "$(cat "$bb/args")" = "$tick_args"
 	hc_setup missing ""
+	date >"$bb/perf/health-initialized"
 	hc_run
 	check "health: a missing script is failed, not a skip" rec_has "health-checks --verdict failed --reason missing: "
+	# The first tick after an install, on a day whose update ran before it.
+	hc_first() { # $1 case, $2 yes when origin/main has the script
+		bb_setup "$1"
+		wt_repos
+		if [ "$2" = yes ]; then
+			printf 'print("sum")\n' >"$bb/seed/scripts/perf_health_checks.py"
+			gitq -C "$bb/seed" add scripts/perf_health_checks.py
+			gitq -C "$bb/seed" commit -q -m C
+			gitq -C "$bb/seed" push -q origin HEAD:main 2>/dev/null
+		fi
+		mkdir -p "$bb/perf/timer-state"
+		echo 2033-05-18 >"$bb/perf/timer-state/wt-day"
+		for m in health wt health; do wt_run "--dry-run-$m"; done
+	}
+	# shellcheck disable=SC2329 # called through check()
+	due_checks() { jq -r '.check + " " + .change' "$bb/perf/timer-state/health/alerts-due.jsonl" 2>/dev/null | tr '\n' ';'; }
+	hc_first hc-first yes
+	check "health: the first tick after an install waits for the update, no alert" test -z "$(due_checks)"
+	check "health: that tick is recorded as skipped" rec_has "health-checks --verdict skipped --reason waiting for the first update"
+	check "health: the next tick runs the updated script" rec_has "health-checks --verdict ok --reason sum"
+	hc_first hc-stays no
+	check "health: a script still missing after the update is an alert" test "$(due_checks)" = "health-run bad;"
 	hc_setup hung "time.sleep(60)"
 	hc_run
 	check "health: a hung script is bounded and failed" rec_has "health-checks --verdict failed --reason exceeded the 3s limit"
@@ -771,6 +807,7 @@ PYSTUB
 	inbox_setup() { # $1 case, $2 health script body; sets bb, a fake inbox and command
 		hc_setup "$1" "$2"
 		mkdir -p "$bb/inbox"
+		date >"$bb/perf/health-initialized" # not a first install: a missing script alerts at once
 		cat >"$bb/inbox-cmd" <<INBOXEOF
 #!/bin/sh
 echo "\$*" >>"$bb/calls"

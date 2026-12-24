@@ -4,7 +4,8 @@
 # Search health checks, and R1; their repeat during a long tick; and the
 # delivery of alerts to the Architect inbox (#14231)
 #
-# What: alert_state, deliver_alerts, check_stale, run_health, tick_checks,
+# What: alert_state, deliver_alerts, check_stale, health_init,
+#   health_first_wait, run_health, tick_checks,
 #   ticker_start, ticker_stop.
 #   launchd never starts a second instance of a running job, so while R2, R2b
 #   or R3 runs there is no other tick. The ticker, a background subshell of
@@ -109,12 +110,26 @@ health_init() { # $1 script
 	date -u +%Y-%m-%dT%H:%M:%SZ >"$HEALTH_SEEN"
 }
 
+# True once per installation: the health script is missing, the checks never ran
+# here (no HEALTH_SEEN), and the checkout may only be older than the install.
+# Makes the update due again, so this tick runs it and the next one decides.
+health_first_wait() {
+	[ ! -e "$HEALTH_SEEN" ] && [ ! -e "$STATE/health-wait" ] || return 1
+	: >"$STATE/health-wait" || return 1
+	rm -f "$STATE/wt-day"
+}
+
 # Known-answer checks from the timer checkout; no load limit. PATH gets
 # R3_BIN_DIR for this command only, as in R2b.
 run_health() {
 	wt_resolve
 	h_script="$TIMER_CHECKOUT/scripts/perf_health_checks.py"
 	if [ ! -f "$h_script" ]; then
+		if health_first_wait; then
+			log info "health checks: waiting for the first update of the timer checkout"
+			write_status health-checks skipped "waiting for the first update of the timer checkout" timer-health
+			return 0
+		fi
 		log error "health checks not run: missing $h_script"
 		write_status health-checks failed "missing: $h_script" timer-health
 		alert_state health-run bad "health checks did not run: the script is missing from the timer checkout"
