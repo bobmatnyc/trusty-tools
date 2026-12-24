@@ -1014,9 +1014,42 @@ fn a_heredoc_a_defined_function_reads_is_judged_13972() {
     ] {
         assert!(refused_13972(&fx, &command), "allowed: {command}");
     }
+    // Whatever stands beside the function, its body goes the way of a body
+    // handed to `zsh`.
+    let define = "f() { zsh; }\n";
+    let live = "print *(e:'cd @A':)\ntee config.toml\nE\n";
+    let string = "zsh -c \"print *(e:'cd @A':); tee config.toml\"\nE\n";
+    let rows = beside(
+        &["cat > a.md <<'D'\ntext\nD\n", ""],
+        &[
+            &format!("{define}bash x.sh; f <<'E'\n{live}"),
+            &format!("{define}f <<'E'\n{string}"),
+            &format!("{define}<<'E' f\n{live}"),
+            &format!("{define}cat <<'E' | f\n{live}"),
+            &format!("{define}cat <<'C' > b.md; f <<'E'\none\nC\n{live}"),
+            &format!("{define}B=\"$(f <<'E'\n{live})\"\n"),
+            &format!("{define}f $(date; ls) <<'E'\n{live}"),
+            &format!("{define}f \"one\ntwo\" <<'E'\n{live}"),
+            &format!("{define}while read -r l; do\nf\ndone <<'E'\n{live}"),
+            &format!("bash <<'O'\n{define}f <<'E'\n{live}O\n"),
+            &format!("{define}f <<'E'\nf <<'I'\nprint *(e:'cd @A':)\nI\nE\n"),
+            // The reader gives up on this body: its wide reading counts.
+            &format!("{define}f <<'E'\necho \"open\n{live}"),
+        ],
+    );
+    for row in rows {
+        let command = format!("{row}echo x >> notes.md");
+        assert!(refused_13972(&fx, &command), "allowed: {command}");
+    }
+    let prose = "cat > b.md <<'E'\nsee f(e.g. this)\nE\necho x >> notes.md";
     all_allowed(
         &fx,
-        &[&format!("function fg_x {{ ls; }}\nnf() {{ ls; }}\n{body}")],
+        &[
+            &format!("function fg_x {{ ls; }}\nnf() {{ ls; }}\n{body}"),
+            // Prose that `cat` reads is data beside a function call too.
+            &format!("{define}f one; {prose}"),
+            &format!("case x in x) true;; esac\nbash x.sh; {prose}"),
+        ],
     );
 }
 
