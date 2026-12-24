@@ -333,6 +333,8 @@ mod pm_guard_secret_brackets_tests;
 // #10761: quoted sigils, and a `Grep` glob read by ripgrep's rules.
 #[cfg(test)]
 mod pm_guard_secret_quoting_tests;
+// #12361: Python source read as Python, not as shell text.
+pub(crate) mod pm_guard_python_text;
 // #12361: the three named false refusals and the refusals that bound them.
 #[cfg(test)]
 mod pm_guard_named_refusals_12361_tests;
