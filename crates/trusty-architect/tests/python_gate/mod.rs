@@ -4,10 +4,16 @@
 //! script or a variable is missing, so a run that compared nothing was green.
 //! What: with [`GATE`] set, [`skip`] panics naming the missing input and
 //! [`Tally::finish`] prints each writer's compared cases and panics on a zero.
-//! Without it both do nothing. Each test binary uses a subset, so unused items
-//! are allowed here.
+//! Without it `skip` prints one `SKIP: <test or verb>: <reason>` line and
+//! `finish` does nothing. Each test binary uses a subset, so unused items are
+//! allowed here.
+//! Where the lines show: `cargo test` shows them on a pass. `cargo nextest run`
+//! captures the whole process and hides a passing test's output, in CI too,
+//! unless it runs with `--success-output immediate`,
+//! `NEXTEST_SUCCESS_OUTPUT=immediate` or `success-output = "immediate"` in the
+//! profile.
 //! Test: `tests/python_gate_rules.rs` and the `the_gate_names_*` tests of the
-//! four parity binaries.
+//! five parity binaries.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -23,13 +29,18 @@ pub fn gate_on() -> bool {
     std::env::var_os(GATE).is_some_and(|v| !v.is_empty())
 }
 
-/// Called on every skip path: returns in a plain run, panics naming `missing` in a gate run.
-/// Test: `the_gate_names_a_missing_python` (dashboard_two_writers.rs).
-pub fn skip(missing: &str) {
+/// Called once per skipped case. `what` is the test, with the verb or case when only that is skipped.
+///
+/// Why: a case that did not run must leave a trace although its test passes.
+/// What: a plain run prints `SKIP: <what>: <missing>`; a gate run panics naming `missing`.
+/// Test: `the_gate_names_a_missing_python` (dashboard_two_writers.rs), through [`assert_gate_names`].
+pub fn skip(what: &str, missing: &str) {
     assert!(
         !gate_on(),
-        "parity gate: {missing}; nothing was compared against Python"
+        "parity gate: {what}: {missing}; nothing was compared against Python"
     );
+    // The process stderr, not `eprintln!`, which libtest captures on a pass; one write per line.
+    let _ = std::io::stderr().write_all(format!("SKIP: {what}: {missing}\n").as_bytes());
 }
 
 /// The cases one test compared, per Python writer.
@@ -46,6 +57,11 @@ impl Tally {
             test,
             compared: writers.iter().map(|w| (*w, 0)).collect(),
         }
+    }
+
+    /// The test's name, for a [`skip`] of one of its cases.
+    pub fn test(&self) -> &'static str {
+        self.test
     }
 
     /// Records `cases` comparisons that passed against `writer`.
@@ -86,13 +102,17 @@ impl Tally {
 
 /// Runs `test` of this binary with `unset` removed and `set` set, once plain and once as a gate run.
 ///
-/// Why: proves on the real test that a skip still passes in a plain run and fails in a gate run.
-/// What: panics unless the plain run passes, and the gate run fails with `missing` in its output.
+/// Why: proves on the real test that a skip passes with a trace in a plain run and fails in a gate run.
+/// What: panics unless the plain run passes and its stderr has a `SKIP:` line naming `test` and
+/// `missing`, and the gate run fails with `missing` in its output. Neither run gets `--nocapture`,
+/// so a line libtest captures does not count.
 pub fn assert_gate_names(test: &str, unset: &[&str], set: &[(&str, &Path)], missing: &str) {
     let exe = std::env::current_exe().expect("the test binary has a path");
     let run = |gate: bool| {
         let mut cmd = Command::new(&exe);
-        cmd.args(["--exact", test, "--nocapture"]).env_remove(GATE);
+        cmd.args(["--exact", test])
+            .env_remove(GATE)
+            .env_remove("RUST_TEST_NOCAPTURE");
         for k in unset {
             cmd.env_remove(k);
         }
@@ -103,19 +123,21 @@ pub fn assert_gate_names(test: &str, unset: &[&str], set: &[(&str, &Path)], miss
             cmd.env(GATE, "1");
         }
         let out = cmd.output().expect("the test binary runs");
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        (out.status.success(), text)
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        let text = format!("{}{err}", String::from_utf8_lossy(&out.stdout));
+        (out.status.success(), text, err)
     };
-    let (passed, text) = run(false);
+    let (passed, text, err) = run(false);
     assert!(
         passed && text.contains("1 passed"),
         "plain run of {test}:\n{text}"
     );
-    let (passed, text) = run(true);
+    assert!(
+        err.lines()
+            .any(|l| l.starts_with("SKIP: ") && l.contains(test) && l.contains(missing)),
+        "plain run of {test} shows no SKIP line naming {missing:?}:\n{text}"
+    );
+    let (passed, text, _) = run(true);
     assert!(
         !passed,
         "gate run of {test} passed with an input missing:\n{text}"

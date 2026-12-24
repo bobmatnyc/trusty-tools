@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use il_support::*;
-use python_gate::{Tally, assert_gate_names, gate_on};
+use python_gate::{Tally, assert_gate_names, gate_on, skip};
 use trusty_architect::il::{Json, Out};
 
 fn scripts() -> PathBuf {
@@ -55,18 +55,18 @@ fn made_up_ledgers() -> Vec<(&'static str, PathBuf)> {
 
 /// Why: #12298 AC2 has these tests run, not ignored; a host without the rig
 /// passes with a printed reason, but a rig that is named and broken must fail.
-/// What: `None` with a `SKIP:` line when all three variables are unset or
+/// What: `None` with a `SKIP:` line naming `test` when all three variables are unset or
 /// empty; a panic naming what is missing when any is set and python3,
 /// `datg.py` or a ledger's `state.json` is absent; else the ledgers. In a gate
 /// run (#12294) nothing skips, `ARCHITECT_SCRIPTS` alone is needed, and the
 /// ledgers are [`made_up_ledgers`].
 /// Test: `the_gate_names_an_unset_scripts_dir`.
-fn rig() -> Option<Vec<(&'static str, PathBuf)>> {
+fn rig(test: &str) -> Option<Vec<(&'static str, PathBuf)>> {
     const VARS: [&str; 3] = ["ARCHITECT_SCRIPTS", "ARCHITECT_IL_LIVE", "DOGFOOD_DATG"];
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.is_empty());
     let gate = gate_on();
     if !gate && !VARS.iter().any(|k| set(k)) {
-        println!("SKIP: none of {} is set", VARS.join(", "));
+        skip(test, &format!("{} is unset", VARS.join(" is unset, ")));
         return None;
     }
     let needed = if gate { 1 } else { VARS.len() };
@@ -284,7 +284,9 @@ fn written_epoch(s: &Side) -> i64 {
 
 #[test]
 fn digest_is_byte_equal_to_python() {
-    let Some(ledgers) = rig() else { return };
+    let Some(ledgers) = rig("il_parity::digest_is_byte_equal_to_python") else {
+        return;
+    };
     let mut tally = Tally::new("il_parity::digest_is_byte_equal_to_python", &["datg.py"]);
     let tmp = tempfile::tempdir().unwrap();
     for (name, src) in ledgers {
@@ -343,7 +345,9 @@ fn pick(s: &Side) -> (String, Option<i64>, Option<String>) {
 
 #[test]
 fn apply_blocks_write_the_same_ledger_as_python() {
-    let Some(ledgers) = rig() else { return };
+    let Some(ledgers) = rig("il_parity::apply_blocks_write_the_same_ledger_as_python") else {
+        return;
+    };
     let mut tally = Tally::new(
         "il_parity::apply_blocks_write_the_same_ledger_as_python",
         &["ilio.py"],
@@ -431,7 +435,9 @@ fn apply_blocks_write_the_same_ledger_as_python() {
 
 #[test]
 fn verb_sweep_writes_the_same_ledger_as_python() {
-    let Some(ledgers) = rig() else { return };
+    let Some(ledgers) = rig("il_parity::verb_sweep_writes_the_same_ledger_as_python") else {
+        return;
+    };
     let mut tally = Tally::new(
         "il_parity::verb_sweep_writes_the_same_ledger_as_python",
         &["datg.py"],
@@ -587,7 +593,9 @@ fn verb_sweep_writes_the_same_ledger_as_python() {
 
 #[test]
 fn python_and_rust_read_each_others_writes() {
-    let Some(ledgers) = rig() else { return };
+    let Some(ledgers) = rig("il_parity::python_and_rust_read_each_others_writes") else {
+        return;
+    };
     let mut tally = Tally::new(
         "il_parity::python_and_rust_read_each_others_writes",
         &["datg.py"],
@@ -654,7 +662,9 @@ fn python_and_rust_read_each_others_writes() {
 
 #[test]
 fn mixed_python_and_rust_writers_serialise() {
-    let Some(ledgers) = rig() else { return };
+    let Some(ledgers) = rig("il_parity::mixed_python_and_rust_writers_serialise") else {
+        return;
+    };
     let mut tally = Tally::new(
         "il_parity::mixed_python_and_rust_writers_serialise",
         &["datg.py"],

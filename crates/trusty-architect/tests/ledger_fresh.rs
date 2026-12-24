@@ -19,7 +19,6 @@
 mod python_gate;
 
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -45,15 +44,18 @@ fn datg_py() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python/trusty-architect/scripts/datg.py")
 }
 
-/// `datg.py --state-dir <dir> <verb>`: (exit code, stdout), or `None` without python3.
-fn python(dir: &Path, verb: &str) -> Option<(i32, String)> {
-    python_at(&datg_py(), dir, verb)
+/// `datg.py --state-dir <dir> <verb>`: (exit code, stdout), or `None` with a `SKIP:` line
+/// naming `case` when python3 or the script is missing.
+fn python(case: &str, dir: &Path, verb: &str) -> Option<(i32, String)> {
+    python_at(case, &datg_py(), dir, verb)
 }
 
 /// [`python`] against the script at `script`.
-fn python_at(script: &Path, dir: &Path, verb: &str) -> Option<(i32, String)> {
+fn python_at(case: &str, script: &Path, dir: &Path, verb: &str) -> Option<(i32, String)> {
+    let what = format!("{case}: datg.py {verb}");
     if !script.is_file() {
-        skip(&format!("{} is missing", script.display()));
+        skip(&what, &format!("{} is missing", script.display()));
+        return None;
     }
     let out = Command::new("python3")
         .arg(script)
@@ -64,7 +66,7 @@ fn python_at(script: &Path, dir: &Path, verb: &str) -> Option<(i32, String)> {
         .arg(verb)
         .output();
     let Some((code, out)) = out.ok().and_then(|o| Some((o.status.code()?, o))) else {
-        skip("python3 does not run");
+        skip(&what, "python3 does not run");
         return None;
     };
     Some((code, String::from_utf8_lossy(&out.stdout).trim().to_owned()))
@@ -143,32 +145,27 @@ fn cases(root: &Path) -> Result<Vec<Case>, Box<dyn std::error::Error>> {
 
 #[test]
 fn rust_verdict_equals_datg_py_on_every_case() -> R {
+    const TEST: &str = "ledger_fresh::rust_verdict_equals_datg_py_on_every_case";
     let tmp = tempfile::tempdir()?;
-    let mut ran_python = false;
-    let mut tally = Tally::new(
-        "ledger_fresh::rust_verdict_equals_datg_py_on_every_case",
-        &["datg.py fresh", "datg.py ready"],
-    );
+    let mut tally = Tally::new(TEST, &["datg.py fresh", "datg.py ready"]);
     for (name, dir, want_fresh, want_ready) in cases(tmp.path())? {
         let f = fresh(&dir, None, None, 0.0);
         let r = ready(&dir, None, None, 0.0);
         assert_eq!(f.code, want_fresh, "{name}: fresh {f:?}");
         assert_eq!(r.code, want_ready, "{name}: ready {r:?}");
-        if let Some((code, line)) = python(&dir, "fresh") {
-            ran_python = true;
+        let case = format!("{TEST} ({name})");
+        if let Some((code, line)) = python(&case, &dir, "fresh") {
             assert_eq!(code, f.code, "{name}: fresh vs datg.py");
             // A code-2 line carries the JSON parser's own error text.
             if code != 2 {
                 assert_eq!(line, f.reasons[0], "{name}: fresh line vs datg.py");
             }
             tally.add("datg.py fresh", 1);
-            let (pcode, _) = python(&dir, "ready").ok_or("python ready")?;
+        }
+        if let Some((pcode, _)) = python(&case, &dir, "ready") {
             assert_eq!(pcode, r.code, "{name}: ready vs datg.py");
             tally.add("datg.py ready", 1);
         }
-    }
-    if !ran_python {
-        eprintln!("python3 not found: expected codes checked, datg.py parity not run");
     }
     tally.finish();
     Ok(())
@@ -275,36 +272,31 @@ fn state_dir_picks_the_named_session_only_when_it_holds_a_state() -> R {
 
 /// #12294: the `datg.py` carrying the act-gap rule (Architect `82c838b8b2`,
 /// `78fc1e2888`): `$TRUSTY_ARCHITECT_DATG_PY` when set, else the bundled copy;
-/// `None` when the chosen script is missing or predates the rule; that skip prints
-/// one `SKIP python parity` line per run.
-fn post_drift_datg_py() -> Option<PathBuf> {
+/// `None` with a `SKIP:` line naming `case` when the chosen script is missing or
+/// predates the rule.
+fn post_drift_datg_py(case: &str) -> Option<PathBuf> {
     let path = std::env::var_os("TRUSTY_ARCHITECT_DATG_PY").map_or_else(datg_py, PathBuf::from);
     if fs::read_to_string(&path).is_ok_and(|t| t.contains("def newest_act(")) {
         return Some(path);
     }
-    skip(&format!(
-        "TRUSTY_ARCHITECT_DATG_PY must name a datg.py with the act-gap rule ({} is missing or has none)",
-        path.display()
-    ));
-    static SKIP: std::sync::Once = std::sync::Once::new();
-    SKIP.call_once(|| {
-        // #12294: written to the process stderr, not `eprintln!`, which libtest captures on a pass.
-        let _ = writeln!(
-            std::io::stderr(),
-            "SKIP python parity: set TRUSTY_ARCHITECT_DATG_PY to a post-drift datg.py ({} has no act-gap rule)",
+    skip(
+        case,
+        &format!(
+            "TRUSTY_ARCHITECT_DATG_PY must name a datg.py with the act-gap rule ({} is missing or has none)",
             path.display()
-        );
-    });
+        ),
+    );
     None
 }
 
 /// #12294: `f` equals post-drift `datg.py fresh` on `dir` (code and stdout line), when one runs;
 /// a compared case is counted in `tally`.
 fn gap_parity(tally: &mut Tally, name: &str, dir: &Path, f: &Verdict) {
-    let Some(script) = post_drift_datg_py() else {
+    let case = format!("{} ({name})", tally.test());
+    let Some(script) = post_drift_datg_py(&case) else {
         return;
     };
-    if let Some((code, line)) = python_at(&script, dir, "fresh") {
+    if let Some((code, line)) = python_at(&case, &script, dir, "fresh") {
         assert_eq!(code, f.code, "{name}: fresh vs {}", script.display());
         assert_eq!(line, f.reasons[0], "{name}: fresh line vs datg.py");
         tally.add(GAP_WRITER, 1);

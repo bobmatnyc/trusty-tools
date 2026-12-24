@@ -7,13 +7,20 @@
 //! `tests/support/lock_probe.py`, which records "python blocked" when the kernel
 //! refuses it the lock. The Rust holder stops inside its write on a [`GateClock`],
 //! which it first reads under the lock. A waiting Rust writer records nothing, so
-//! there a second Rust write with a short limit must be refused by the same lock
-//! while the first is unfinished, and the log must show Python's write first.
+//! there a second Rust run of the same verb with a short limit must be refused by
+//! the same lock while the first is unfinished, and the log must show Python's
+//! write first. `il-archive` has no short limit: beside it a `datg add` is
+//! refused, and its own refusal is in `a_lock_never_released_lets_no_side_write`.
 //! The archive step is `datg.py prune`, `datg.py park-archive` and
 //! `il-archive.py pm-ledger prune`.
 //! Scripts: `$ARCHITECT_SCRIPTS`, else the bundled ones, which have no
 //! `park-archive`. With `ARCHITECT_PARITY_GATE` set, a missing python3, script or
-//! verb fails the test. Every ledger is a copy of the made-up `base_datg`.
+//! verb fails the test; without it each skipped case prints a `SKIP:` line
+//! (`tests/python_gate`). Every ledger is a copy of the made-up `base_datg`.
+//! Not covered, though each takes the same kind of ledger lock: `meta_il`, and
+//! datg `init`, `rotate`, `park-restore`, the stop-hook stamp and the `ilio`
+//! writes. Not covered either: `il-archive dashboard prune`, whose lock is the
+//! dashboard store's, not the ledger's.
 //! Test: this file.
 
 mod il_support;
@@ -102,8 +109,8 @@ const PM_LEDGER: Step = Step {
 };
 const STEPS: [&Step; 3] = [&PRUNE, &PARK, &PM_LEDGER];
 
-/// The scripts directory, or `None` (a gate run fails) when python3 or a script is missing.
-fn scripts() -> Option<PathBuf> {
+/// The scripts directory, or `None` with a [`skip`] of `test` when python3 or a script is missing.
+fn scripts(test: &str) -> Option<PathBuf> {
     let dir = std::env::var_os("ARCHITECT_SCRIPTS")
         .filter(|v| !v.is_empty())
         .map_or_else(
@@ -115,23 +122,26 @@ fn scripts() -> Option<PathBuf> {
         .output()
         .is_ok_and(|o| o.status.success());
     if !runs {
-        skip("python3 does not run");
+        skip(test, "python3 does not run");
         return None;
     }
     for f in ["datg.py", "il-archive.py"] {
         if !dir.join(f).is_file() {
-            skip(&format!("{} has no {f}", dir.display()));
+            skip(test, &format!("{} has no {f}", dir.display()));
             return None;
         }
     }
     Some(dir)
 }
 
-/// Whether `datg.py` has `park-archive`; a gate run fails when it does not.
-fn has_park(scripts: &Path) -> bool {
+/// Whether `datg.py` has `park-archive`; a [`skip`] of that verb in `test` when it does not.
+fn has_park(test: &str, scripts: &Path) -> bool {
     let found = read(scripts, "datg.py").contains("park-archive");
     if !found {
-        skip("this datg.py has no park-archive (set ARCHITECT_SCRIPTS)");
+        skip(
+            &format!("{test} ({})", PARK.writer),
+            "this datg.py has no park-archive (set ARCHITECT_SCRIPTS)",
+        );
     }
     found
 }
@@ -239,6 +249,7 @@ impl World {
             .arg(script)
             .args(args)
             .envs(self.vars())
+            .env("HOME", &self.root)
             .env("DATG_NOTIFY_CMD", "/usr/bin/true")
             .env("ARCHITECT_INBOX_DIR", self.path("inbox"))
             .env("LOCK_PROBE_EVENTS", self.path("events"))
@@ -539,10 +550,12 @@ fn python_waits_for_rust(w: &World, scripts: &Path, script: &str, args: &[String
 }
 
 /// A `datg.py` write holds the lock while `rust` starts; it finishes only after the release.
+/// `refused` is the datg verb that must be refused the lock meanwhile: `rust`'s own where it is one.
 fn rust_waits_for_python(
     w: &World,
     scripts: &Path,
     py_verb: &[&str],
+    refused: &[String],
     rust: impl FnOnce() -> (i32, String) + Send,
 ) {
     let mut py = w.python(scripts, "datg.py", &w.datg_args(py_verb), true);
@@ -556,8 +569,8 @@ fn rust_waits_for_python(
         });
         started_rx.recv_timeout(BOUND).expect("the thread runs");
         // The kernel refuses this one the same lock while the patient one is on its way.
-        let (code, err) = w.rust_datg(&w.datg_args(&RUST_ADD), Some("300"));
-        assert_eq!(code, 2, "a Rust write passed Python's lock: {err}");
+        let (code, err) = w.rust_datg(refused, Some("300"));
+        assert_eq!(code, 2, "{refused:?} passed Python's lock: {err}");
         assert!(err.contains("ledger locked"), "{err}");
         assert!(!patient.is_finished(), "it ended under Python's lock");
         assert!(py.running(), "python let go too early");
@@ -575,11 +588,11 @@ fn rust_waits_for_python(
 /// Test: this test.
 #[test]
 fn python_add_waits_for_a_rust_write() {
-    let Some(scripts) = scripts() else { return };
-    let mut tally = Tally::new(
-        "ledger_lock_exclusion::python_add_waits_for_a_rust_write",
-        &["datg.py add"],
-    );
+    const TEST: &str = "ledger_lock_exclusion::python_add_waits_for_a_rust_write";
+    let Some(scripts) = scripts(TEST) else {
+        return;
+    };
+    let mut tally = Tally::new(TEST, &["datg.py add"]);
     let w = World::new();
     let (v0, log0) = (w.version(), w.logged(0).len());
     python_waits_for_rust(&w, &scripts, "datg.py", &w.datg_args(&PY_ADD), RUST_ADD_OP);
@@ -593,13 +606,13 @@ fn python_add_waits_for_a_rust_write() {
 /// Test: this test.
 #[test]
 fn python_archive_steps_wait_for_a_rust_write() {
-    let Some(scripts) = scripts() else { return };
-    let mut tally = Tally::new(
-        "ledger_lock_exclusion::python_archive_steps_wait_for_a_rust_write",
-        &STEPS.map(|s| s.writer),
-    );
+    const TEST: &str = "ledger_lock_exclusion::python_archive_steps_wait_for_a_rust_write";
+    let Some(scripts) = scripts(TEST) else {
+        return;
+    };
+    let mut tally = Tally::new(TEST, &STEPS.map(|s| s.writer));
     for step in STEPS {
-        if step.log_id == PARK.log_id && !has_park(&scripts) {
+        if step.log_id == PARK.log_id && !has_park(TEST, &scripts) {
             continue;
         }
         let w = World::new();
@@ -617,15 +630,16 @@ fn python_archive_steps_wait_for_a_rust_write() {
 /// Test: this test.
 #[test]
 fn rust_add_waits_for_a_python_write() {
-    let Some(scripts) = scripts() else { return };
-    let mut tally = Tally::new(
-        "ledger_lock_exclusion::rust_add_waits_for_a_python_write",
-        &["datg.py add"],
-    );
+    const TEST: &str = "ledger_lock_exclusion::rust_add_waits_for_a_python_write";
+    let Some(scripts) = scripts(TEST) else {
+        return;
+    };
+    let mut tally = Tally::new(TEST, &["datg.py add"]);
     let w = World::new();
     let (v0, log0) = (w.version(), w.logged(0).len());
-    rust_waits_for_python(&w, &scripts, &PY_ADD, || {
-        w.rust_datg(&w.datg_args(&RUST_ADD), Some(PATIENT_MS))
+    let add = w.datg_args(&RUST_ADD);
+    rust_waits_for_python(&w, &scripts, &PY_ADD, &add, || {
+        w.rust_datg(&add, Some(PATIENT_MS))
     });
     w.assert_both_adds(v0, log0, "Python choice", "Rust choice");
     tally.add("datg.py add", 1);
@@ -634,18 +648,23 @@ fn rust_add_waits_for_a_python_write() {
 
 /// Why: the archive step runs from the Rust port after the cutover, beside Python writers.
 /// What: each Rust archive verb waits for a held `datg.py close`, then archives; every id is in one place.
+/// `prune` and `park-archive` are also the verb refused at a short limit under that lock.
 /// Test: this test.
 #[test]
 fn rust_archive_steps_wait_for_a_python_write() {
-    let Some(scripts) = scripts() else { return };
-    let mut tally = Tally::new(
-        "ledger_lock_exclusion::rust_archive_steps_wait_for_a_python_write",
-        &["datg.py close"],
-    );
+    const TEST: &str = "ledger_lock_exclusion::rust_archive_steps_wait_for_a_python_write";
+    let Some(scripts) = scripts(TEST) else {
+        return;
+    };
+    let mut tally = Tally::new(TEST, &["datg.py close"]);
     for step in STEPS {
         let w = World::new();
         let (ids0, log0) = (w.ids(), w.logged(0).len());
-        rust_waits_for_python(&w, &scripts, &PY_CLOSE, || w.rust_step(step));
+        let refused = match w.step_args(step) {
+            ("datg.py", args) => args,
+            _ => w.datg_args(&RUST_ADD),
+        };
+        rust_waits_for_python(&w, &scripts, &PY_CLOSE, &refused, || w.rust_step(step));
         w.assert_archived(step, &ids0, log0);
         tally.add("datg.py close", 1);
     }
@@ -658,11 +677,11 @@ fn rust_archive_steps_wait_for_a_python_write() {
 /// Test: this test.
 #[test]
 fn a_lock_never_released_lets_no_side_write() {
-    let Some(scripts) = scripts() else { return };
-    let mut tally = Tally::new(
-        "ledger_lock_exclusion::a_lock_never_released_lets_no_side_write",
-        &["datg.py add"],
-    );
+    const TEST: &str = "ledger_lock_exclusion::a_lock_never_released_lets_no_side_write";
+    let Some(scripts) = scripts(TEST) else {
+        return;
+    };
+    let mut tally = Tally::new(TEST, &["datg.py add"]);
     let w = World::new();
     let before = w.bytes();
     let paths = Paths::at(w.dir());
@@ -697,11 +716,11 @@ fn a_lock_never_released_lets_no_side_write() {
 /// Test: this test.
 #[test]
 fn a_lock_that_cannot_be_opened_lets_no_side_write() {
-    let Some(scripts) = scripts() else { return };
-    let mut tally = Tally::new(
-        "ledger_lock_exclusion::a_lock_that_cannot_be_opened_lets_no_side_write",
-        &["datg.py add"],
-    );
+    const TEST: &str = "ledger_lock_exclusion::a_lock_that_cannot_be_opened_lets_no_side_write";
+    let Some(scripts) = scripts(TEST) else {
+        return;
+    };
+    let mut tally = Tally::new(TEST, &["datg.py add"]);
     let w = World::new();
     let before = w.bytes();
     fs::create_dir(w.dir().join(".lock")).expect("mkdir");
@@ -727,5 +746,34 @@ fn the_gate_names_a_missing_python() {
         &[],
         &[("PATH", empty.path())],
         "python3 does not run",
+    );
+}
+
+/// Why: with a `datg.py` that lacks `park-archive`, that archive step did not run and left no trace.
+/// What: on a copy of the scripts with that verb renamed, a plain run prints its `SKIP:` line and a
+/// gate run fails naming it.
+/// Test: this test.
+#[test]
+fn the_gate_names_a_missing_park_archive() {
+    const TEST: &str = "ledger_lock_exclusion::the_gate_names_a_missing_park_archive";
+    let Some(scripts) = scripts(TEST) else { return };
+    let old = tempfile::tempdir().expect("tempdir");
+    for e in fs::read_dir(&scripts).expect("scripts") {
+        let p = e.expect("entry").path();
+        if p.extension().is_some_and(|x| x == "py") {
+            let text = fs::read_to_string(&p).expect("script");
+            let name = p.file_name().expect("a file name");
+            fs::write(
+                old.path().join(name),
+                text.replace("park-archive", "park-gone"),
+            )
+            .expect("copy");
+        }
+    }
+    assert_gate_names(
+        "python_archive_steps_wait_for_a_rust_write",
+        &[],
+        &[("ARCHITECT_SCRIPTS", old.path())],
+        "has no park-archive",
     );
 }

@@ -57,8 +57,10 @@ fn scripts() -> Option<PathBuf> {
         .status()
         .is_ok_and(|s| s.success());
     if !runs {
-        skip("python3 does not run");
-        println!("SKIP: python3 does not run");
+        skip(
+            "ledger_factory_store::python_and_the_live_factory_step_share_a_store_copy",
+            "python3 does not run",
+        );
         return None;
     }
     let dir = std::env::var_os("ARCHITECT_SCRIPTS")
