@@ -495,12 +495,53 @@ async fn counting_server() -> (u16, Arc<AtomicUsize>) {
     (port, count)
 }
 
+/// Set in the child process that runs the proxy test's body.
+const PROXY_CHILD: &str = "TRUSTY_REPLAY_PROXY_TEST_CHILD";
+
+/// Run the test at crate path `path` alone in a child process; fail, printing
+/// the child's output, unless exactly that test passed within a minute.
+async fn run_proxy_child(path: &str) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // A file, not a pipe, so a child killed at the bound leaves its output.
+    let log = tmp.path().join("child.log");
+    let out = std::fs::File::create(&log).expect("create the child log");
+    let err = out.try_clone().expect("clone the child log");
+    let mut child = tokio::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", path])
+        .env(PROXY_CHILD, "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn the child test");
+    let ended = tokio::time::timeout(Duration::from_secs(60), child.wait()).await;
+    if ended.is_err() {
+        child.kill().await.expect("kill the child test");
+    }
+    let log = std::fs::read(&log).expect("read the child log");
+    let output = String::from_utf8_lossy(&log);
+    let succeeded = matches!(&ended, Ok(Ok(status)) if status.success());
+    assert!(
+        succeeded && output.contains("test result: ok. 1 passed;"),
+        "the proxy test child did not pass ({ended:?}):\n{output}"
+    );
+}
+
 /// With `http_proxy` and `ALL_PROXY` naming a counting server, `chat` and
 /// `show` each reach the endpoint once and the proxy never. A default client
 /// built in the same window does reach the proxy, so the variables applied.
+/// The body runs in a child process, so no other test sees the variables.
 #[tokio::test]
 #[serial_test::serial]
 async fn the_http_server_ignores_every_proxy_variable() {
+    if std::env::var_os(PROXY_CHILD).is_none() {
+        run_proxy_child(
+            "ask::tests::replay_local_tests::the_http_server_ignores_every_proxy_variable",
+        )
+        .await;
+        return;
+    }
     let (port, endpoint_hits) = counting_server().await;
     let (proxy_port, proxy_hits) = counting_server().await;
     let url = format!("http://127.0.0.1:{port}");
