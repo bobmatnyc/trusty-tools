@@ -22,6 +22,9 @@ Every publish follows this exact sequence:
 0. scripts/check-publish-ready.sh <crate>   — MANDATORY, MUST PASS
 1. Pre-flight checks (fmt, clippy, tests)
 2. cargo publish --dry-run
+2a. Full regression green at the exact candidate commit — MANDATORY
+    (#14240). A changed commit needs a new run, the release PR's squash commit
+    included: release-workflow.md, step 4a.
 2b. scripts/preflight-publish.sh --check-only <crate>  — MANDATORY, MUST PASS
     BEFORE TAGGING (#6508): decides whether tagging is allowed. Tags here are
     immutable (#6178), so a failure found only AFTER tagging strands the
@@ -867,6 +870,8 @@ Before declaring a publish complete:
 - [ ] `scripts/check-publish-ready.sh <crate>` (or `make publish-check CRATE=<crate>`) passed
 - [ ] Pre-flight checks passed (fmt, clippy, tests, check)
 - [ ] Dry-run succeeded
+- [ ] Full regression green at the exact commit being tagged and published
+      ([step 4a](../../../docs/reference/release-workflow.md#release-steps))
 - [ ] `scripts/preflight-publish.sh --check-only <crate>` passed — MANDATORY
       before tagging (#6508); tags are immutable, so this is what catches a
       semver/changelog/gate failure before it can strand one

@@ -3,7 +3,7 @@ name: tm-workflow
 description: The single trusty-mpm delivery workflow — phases and gates, the ticketing/workflow/version-control ownership boundary and handoff, worktree and branch discipline, changelog, PR body, review gate, squash-merge, cleanup, and how a project customizes the workflow via CLAUDE.md
 user-invocable: true
 metadata:
-  version: "2.5.1"
+  version: "2.6.0"
 category: pm-workflow
 tags: [workflow, delivery-chain, pr, branch-protection, worktree, changelog, customization, verification-gates, pm-required]
 effort: medium
@@ -136,7 +136,7 @@ resolves here: find the section name in the middle column.
 |---|---|---|
 | Pick the phases a task runs, brief each phase, honour an override | "The 5-Phase Model and Its Dispatch Briefs", "Sprint, then Harden — the Rest of the Doctrine", "Layout ADRs Are Defaults, Not Mandates", "Source Citations" | [references/phases.md](references/phases.md) |
 | Decide whether work is done and which findings block it; judge a non-code deliverable (quoted criteria, evidence map, no proxy targets); do deterministic work deterministically; test declared demo/POC work | "Completion Standard — the Full Text", "Demo and POC Work — Minimal Tests, Named Intentions", "Non-Code Deliverables — Quoted Criteria, Evidence Map, No Proxy Targets", "Deterministic Work" | [references/completion-standard.md](references/completion-standard.md) |
-| Choose how wide a test gate runs at each stage | "Test Scope Widens by Stage" | [references/test-scope.md](references/test-scope.md) |
+| Choose how wide a test gate runs at each stage, and when the full regression runs | "Test Scope Widens by Stage", "When the Full Regression Runs" | [references/test-scope.md](references/test-scope.md) |
 | Provision a worktree, keep the main checkout fresh, isolate a dispatch, clean up after merge | "Worktree Discipline (Mandatory Before Any Source Edit)", including "Keep the main checkout fresh"; "Task-Owned Cleanup" | [references/worktree-discipline.md](references/worktree-discipline.md) |
 | Read another session on this repo; own, check or hand off the merge queue | "Concurrent Sessions on One Repo", "Merge-Queue Ownership — the Procedure" | [references/concurrent-sessions-and-merge-queue.md](references/concurrent-sessions-and-merge-queue.md) |
 | Write the changelog entry a PR owes | "Changelog Requirement (Before Merge)" | [references/changelog.md](references/changelog.md) |
@@ -326,7 +326,9 @@ whenever `<base>` advanced after the merge.
 
 Reviewed PRs waiting for a pin reach main as ONE rollup: one PR, one CI run,
 one remote build gate, one pin (owner ruling). Review stays per PR; only delivery is
-batched.
+batched. The CI run covers the tests the batch affects plus every required merge
+check. A batch owes no full regression run; that belongs to the release
+candidate (`references/test-scope.md`, "When the Full Regression Runs").
 
 **Roles.** The Architect sends the member list in merge order: PR number,
 exact reviewed commit, crate, owner session. One integrator session builds the

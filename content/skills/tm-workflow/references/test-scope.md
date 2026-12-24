@@ -10,7 +10,7 @@ high-risk contracts, not simply for an engineer-to-QA handoff.
 |---|---|
 | Developing | tests covering the new or changed code only |
 | Merging | the full test files that changed |
-| Publishing | the full corpus |
+| Publishing | the full corpus, on the exact release candidate commit |
 
 - **Developing** is the inner loop: the targeted test that proves the change,
   re-run as you edit. Nothing wider is owed while the code is still moving.
@@ -28,7 +28,7 @@ high-risk contracts, not simply for an engineer-to-QA handoff.
     the changed file's own language tooling (`terraform validate`, `bash -n`)
     alone missed a consumer whose test asserted a fixed row count (#7750).
 - **Publishing** is the only stage that owes the whole corpus, plus whatever
-  release gates the project defines.
+  release gates the project defines. The next section says when it runs.
 
 This is the two-phase doctrine at finer grain: developing is SPRINT; merging and
 publishing are two different widths inside HARDEN, and merging is the narrower.
@@ -38,6 +38,28 @@ Stage and rigour are separate axes and both bind. The stage decides how *wide* a
 gate runs; the project's risk labels and test ladder decide how *hard* it is
 applied and which gates run at all. Pick the rung from the project's `CLAUDE.md`,
 then read the stage off where you are in the delivery chain.
+
+<!-- rule:tm-workflow/regression-at-release-only -->
+## When the Full Regression Runs
+
+A full regression run is the project's whole test corpus. These rules hold for
+every project (#14240):
+
+1. **Compatible PRs land as a batch.** The batch gets one combined CI run: the
+   tests its changes affect, plus every required merge check. `SKILL.md`,
+   "Rollup Merge", holds the procedure.
+2. **The full regression runs before a version is published.** It runs on the
+   exact release candidate commit. Publishing needs passing regression evidence
+   at that commit. A changed commit needs a new run.
+3. **No shared regression run on a single PR or an ordinary batch.** A PR still
+   runs its own tests at the merging scope above.
+
+These rules change nothing else. Branch rules, required checks, critic rounds,
+scans, pins, holds and release authorization stay as they are.
+
+**A project without versions** has no release to tie the run to. Its gate must
+name when the full regression runs. Until it does, ask the owner; do not assume
+a rule.
 
 A consequence for branch protection: a full-corpus CI job is a publish gate, so a
 project may leave it off the required pre-merge contexts. `tm pr merge` still

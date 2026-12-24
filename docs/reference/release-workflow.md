@@ -45,6 +45,15 @@ build):
 The larger class wins whenever any condition matches. The scale changes the
 gate set only, not what a release must prove.
 
+🔴 **Both scales: the full regression is green at the exact candidate commit
+before publish** (#14240). The candidate commit is the commit
+that is tagged and published. A changed commit needs a new run, and the squash
+merge of a release PR makes a new commit. Without passing evidence at that
+commit, do not publish. The run is the full `ci.yml` run in
+[step 4a](#release-steps). The rule for every project is in
+[test-scope.md](../../content/skills/tm-workflow/references/test-scope.md),
+"When the Full Regression Runs".
+
 | Release scale | Gate set |
 |---|---|
 | **SMALL**: a patch bump of ONE crate, where every change since its last tag is test ladder rung 1-4, and no other published crate changes version | Rung 4 on the crate: `fmt --check`, `check`, `clippy --all-targets -D warnings`, `test -p <crate> --no-fail-fast`, and `test --no-fail-fast` for each direct dependent. Green PR CI. The cargo-publish preflight (semver, dry run, parity). Post-publish `cargo install --locked`, then one live check against the installed binary. |

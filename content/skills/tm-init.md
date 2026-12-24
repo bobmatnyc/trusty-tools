@@ -3,7 +3,7 @@ name: tm-init
 description: Initialize or intelligently refresh a project for trusty-mpm — analyze the repo and scaffold or update CLAUDE.md (project instructions), register the project with the daemon, and offer update/context/catchup modes
 user-invocable: true
 metadata:
-  version: "1.0.1"
+  version: "1.1.0"
 category: pm-workflow
 tags: [init, setup, scaffolding, claude-md, pm-recommended]
 effort: medium
@@ -160,6 +160,12 @@ newest-first work-context digest for the current project instead;
     turn on.
   Preserve this section on smart-merge, same as the attribution section
   above.
+<!-- rule:tm-init/regression-timing -->
+- ✅ **Regression timing** — `CLAUDE.md` carries this line: "The full
+  regression runs on the exact release candidate commit before publishing, never
+  per PR or ordinary batch. See `tm-workflow`, `references/test-scope.md`." For
+  a project without versions, the line names when its regression runs; ask the
+  owner.
 - ✅ project registration under `.trusty-mpm/` (via `tm project init`)
 - ❌ never `.claude/agents/`, `.claude/skills/`, `.claude/settings.json`,
   `INSTRUCTIONS.md`, output styles, or `.mcp.json` (those are `tm install`'s job)
