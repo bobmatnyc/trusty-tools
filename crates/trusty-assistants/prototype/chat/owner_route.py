@@ -8,7 +8,8 @@ console's tailnet listener with the token; every other request stays on the
 loopback console exactly as before.
 What: ``read_token`` reads the token file under the console's own rules (a
 regular file with no group or other permission bit, 32 to 4096 visible ASCII
-bytes after trailing whitespace). ``OwnerRoute.pick`` compares the request's
+bytes after trailing whitespace), and also refuses a symlink and a file the
+caller does not own (#14092). ``OwnerRoute.pick`` compares the request's
 ``X-TA-Owner-Token`` with it in constant time; a match picks the tailnet
 backend (``<tailnet ip>:7788``, the ip from ``tailscale ip -4`` on first use,
 or ``--owner-console IP:PORT``; the CLI is found on PATH, else at fixed install
@@ -46,17 +47,40 @@ TAILNET_NET = ipaddress.IPv4Network(((100 << 24) | (64 << 16), 10))
 
 
 def read_token(path: Optional[Path]) -> Optional[str]:
-    """The token in ``path``, or None when the file is not one the console would accept."""
+    """The token in ``path``, or None when the file is not one the console would accept.
+
+    Why: a symlink or another user's file must not stand in for the owner's
+    token, and a stat-then-open pair lets the file change between the check
+    and the read (#14092).
+    What: opens ``path`` once with ``O_NOFOLLOW`` (a final-component symlink
+    fails with ELOOP) and ``O_NONBLOCK`` (a FIFO cannot hang the open), then
+    checks the open descriptor with ``fstat``: a regular file, owned by
+    ``os.geteuid()``, with no group or other bit. Any refusal or ``OSError``
+    is None; there is no fallback source and the value is never logged.
+    Test: ``test_owner_route.ReadTokenTests``.
+    """
     if path is None:
         return None
+    # #14092: one O_NOFOLLOW open, then fstat on that descriptor (no TOCTOU, no symlink).
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
     try:
-        st = os.stat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077:
-            return None
-        with open(path, "rb") as f:
-            raw = f.read(MAX_TOKEN_BYTES + 1)
+        fd = os.open(path, flags)
     except OSError:
         return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077 or st.st_uid != os.geteuid():
+            return None
+        raw = b""
+        while len(raw) <= MAX_TOKEN_BYTES:
+            chunk = os.read(fd, MAX_TOKEN_BYTES + 1 - len(raw))
+            if not chunk:
+                break
+            raw += chunk
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
     token = raw.rstrip(b" \t\r\n\f\v")
     if len(raw) > MAX_TOKEN_BYTES or len(token) < MIN_TOKEN_BYTES or not all(33 <= b <= 126 for b in token):
         return None

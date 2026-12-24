@@ -3,7 +3,7 @@
 //! Why: the contract says the Rust loader must accept every file its schema
 //! accepts, and the schema allows unknown keys; the spike also needs fields
 //! the contract lacks (job timeout, overlap, cwd, env allowlist, timezone,
-//! the poll job).
+//! the poll job, the merge-to-check job).
 //! What: [`Registry`] and [`Job`] deserialize with serde and ignore unknown
 //! keys. Extension fields are all optional with documented defaults, so the
 //! shipped 47-job registry loads unchanged: `timeout_s` (default 600 for a
@@ -21,6 +21,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::{SchedError, validate};
+use crate::merge_check::MergeCheck;
 
 /// The default script timeout (contract: 10 minutes).
 pub const DEFAULT_SCRIPT_TIMEOUT_S: u64 = 600;
@@ -36,7 +37,10 @@ pub struct Registry {
     /// The poll job (extension): how the scheduler runs the fleet-poll cycle.
     #[serde(default)]
     pub poll: PollJob,
-    /// The jobs.
+    /// The builtin merge-to-check job (#14154); off unless `mode` says so.
+    #[serde(default)]
+    pub merge_check: MergeCheck,
+    /// The jobs; the merge-to-check job is one of them when it is on.
     pub jobs: Vec<Job>,
 }
 
@@ -256,10 +260,11 @@ impl Registry {
         if text.trim().is_empty() {
             return Err(SchedError::Empty(origin.to_owned()));
         }
-        let reg: Self = serde_json::from_str(text).map_err(|e| SchedError::Parse {
+        let mut reg: Self = serde_json::from_str(text).map_err(|e| SchedError::Parse {
             what: origin.display().to_string(),
             detail: e.to_string(),
         })?;
+        reg.jobs.extend(reg.merge_check.job(origin)); // #14154
         let problems = validate::problems(&reg);
         if problems.is_empty() {
             Ok(reg)

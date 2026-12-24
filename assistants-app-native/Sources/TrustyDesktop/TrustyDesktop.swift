@@ -303,8 +303,6 @@ private struct Transcript: View {
     let speech: ReplySpeech
     let autoRead: Bool
 
-    @State private var hoveredMessage: String?
-    @FocusState private var focusedCommand: String?
 
     private func speakProgress(_ message: Message, final: Bool) {
         speech.progress(message.id, text: message.text, final: final) { text, receive in
@@ -333,16 +331,34 @@ private struct Transcript: View {
                         .background(message.fromUser ? Foundry.raised : .clear,
                                     in: RoundedRectangle(cornerRadius: 22))
                         .help(message.submissionLabel ?? "")
-                        if let turn = message.replyTurnID {
-                            Button {
-                                Task { await store.create(key.assistant, branch: (key.thread, turn)) }
-                            } label: { Label("Fork", systemImage: "arrow.triangle.branch") }
-                            .buttonStyle(.plain).font(.caption).foregroundStyle(Foundry.secondary)
-                            .help("Fork this conversation from this reply")
-                            .focused($focusedCommand, equals: message.id)
-                            .opacity(hoveredMessage == message.id || focusedCommand == message.id ? 1 : 0)
-                            .allowsHitTesting(hoveredMessage == message.id)
-                            .disabled(store.busy.contains(key) || store.creating)
+                        if let turn = message.replyTurnID, !store.isStreaming(message, in: key) {
+                            HStack(spacing: 7) {
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(message.text, forType: .string)
+                                } label: { Label("Copy reply", systemImage: "doc.on.doc") }
+                                .help("Copy reply")
+                                Button {
+                                    speech.toggle(message.id, text: message.text) { text, receive in
+                                        try await store.api.speak(text, receive: receive)
+                                    }
+                                } label: {
+                                    Label(speech.activeID == message.id ? "Stop" : "Speak reply",
+                                          systemImage: speech.activeID == message.id ? "stop.circle" : "speaker.wave.2")
+                                }
+                                .help(speech.activeID == message.id ? "Stop" : "Speak reply")
+                                if message.unfinished != true {
+                                    ReplyFeedback(store: store, key: key, turn: turn, current: message.feedback)
+                                        .id(key)
+                                }
+                                Button {
+                                    Task { await store.create(key.assistant, branch: (key.thread, turn)) }
+                                } label: { Label("Fork", systemImage: "arrow.triangle.branch") }
+                                .help("Fork this conversation from this reply")
+                                .disabled(store.busy.contains(key) || store.creating)
+                            }
+                            .buttonStyle(.plain).labelStyle(.iconOnly).font(.callout)
+                            .foregroundStyle(Foundry.secondary)
                         }
                         if speech.errorID == message.id, let problem = speech.error {
                             Text(problem).font(.caption).foregroundStyle(Foundry.secondary)
@@ -356,10 +372,6 @@ private struct Transcript: View {
                     }
                     .frame(maxWidth: .infinity, alignment: message.fromUser ? .trailing : .leading)
                     .contentShape(Rectangle())
-                    .onHover { inside in
-                        if inside { hoveredMessage = message.id }
-                        else if hoveredMessage == message.id { hoveredMessage = nil }
-                    }
                     .id(message.id)
                 }
                 LiveActivityRow(store: store, key: key)

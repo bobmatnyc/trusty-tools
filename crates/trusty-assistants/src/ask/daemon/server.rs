@@ -599,6 +599,7 @@ async fn run_ask(
         // #12832 Dc4: the UI thread's own file store, validated at the parse.
         .with_files_session(request.files_session)
         .with_thread_key(request.thread_key)
+        .with_feedback(request.reply_feedback)
         // #12453: the request's origin decides whether its turn is the owner's.
         .with_origin(origin)
         // #12945: display only; `about_me` prints it, no gate reads it.

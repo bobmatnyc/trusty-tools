@@ -65,6 +65,14 @@ final class ChatStore {
         let version = DispatchTime.now().uptimeNanoseconds
         Task { await cache.save(rows, thread: key, version: version) }
     }
+    func rate(_ key: ThreadKey, turn: String, rating: ReplyRating?) async throws {
+        try await api.rate(key, turn: turn, rating: rating)
+        guard let i = messages[key]?.firstIndex(where: { $0.replyTurnID == turn }) else { return }
+        historyGeneration[key, default: 0] += 1
+        messages[key]?[i].feedback = rating
+        saveMessages(key)
+    }
+
     var defaultAgent: String?
     var threads: [ThreadItem] = []
     var assistants: [String] = []

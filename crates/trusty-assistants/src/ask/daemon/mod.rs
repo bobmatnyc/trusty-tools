@@ -213,6 +213,9 @@ pub struct AskRequest {
     /// `tests::activity_tests::a_turn_without_progress_writes_only_its_reply_line`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<bool>,
+    /// Reply digests and helpfulness only. Never an owner decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reply_feedback: Vec<(String, bool)>,
 }
 
 impl AskRequest {

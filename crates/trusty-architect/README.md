@@ -968,6 +968,54 @@ Each shadow record in `inbox/shadow-wakes.jsonl` carries `band_load15`
 (`<load15>/<cores>`, one decimal as the band display prints it) when its
 cycle raised a `band` row, so a later window can prove band rows.
 
+## Merge-to-check job (`merge_check`, `trusty-architect-sched merge-check`)
+
+A daily builtin job (#14154). It gives every open `status:merged` issue one
+ledger task, `verify <owner>/<repo>#N`, that stays until the issue's check is
+proven. It reads GitHub and never writes to it.
+
+One key in `local/meta/registry.json` turns it on:
+
+```json
+"merge_check": {"mode": "on"}
+```
+
+| Key | Values |
+|---|---|
+| `mode` | `off` (default), `report` (print what a run would add, close and alert; write nothing), `on` |
+| `repos` | `<owner>/<repo>` slugs; empty means the `repos` of `local/architect.json` |
+
+`trusty-architect-sched merge-check --root <architect>` runs it by hand in the
+configured mode. Run `report` first: the first run lists the whole backlog.
+
+- **Tasks.** The key is the issue reference in the title. The job looks for it
+  in `state.json`, `parked.json` and every archive file before it adds a task.
+  A task goes to the session of the issue's `ws/` label, else the Architect.
+- **Closing.** The job closes a task when the issue is closed as completed and
+  the closing comments prove each acceptance criterion. End the comment with
+  one row per criterion: `- AC<N>: pass, <references>`. The row may also start
+  with the criterion's whole text, or follow a `>` quote of it. After the pass
+  word (`pass`, `passed`, `met` or `verified`) only references may stand:
+  `#12`, `PR 12`, `run 991`, a commit or an `https` link. Put limits and other
+  prose before the rows. Any other text in or after the rows keeps
+  the task, listed as "closed without evidence". A later comment with any other
+  text withdraws the passes of earlier comments, so it must carry every row.
+- **Criteria.** The issue body needs one flat `Acceptance criteria` list of
+  items with four words or more. A list that may go on in another form (a
+  subheading, a table, prose, a nested list) goes to a person.
+- **Reopening.** An issue reopened after its task closed gets a live task
+  again under the same key. Evidence from before the reopening does not count.
+  A task that a person closed under an open issue is named once, not added.
+- **Alert.** At most one list alert a day, kind `meta_miss`, fingerprint
+  `merge-check`. It names new issues, tasks open 7 days (30 with a named
+  blocker) and issues closed without evidence. The whole list is in
+  `local/meta/merge-check-list.md`. A blocker is named in the task field
+  `blocker` or `waiting_on`, or as `blocked by <what>` in its notes.
+- **Failure.** A failed or partial read changes nothing for that repository.
+  Any failure exits 1 and raises one `merge-check-failed` alert a day. The next
+  daily run tries again.
+- **Requests.** At most 165 a run; an unchanged backlog of 180 issues costs 3.
+
 ## License
 
 MIT

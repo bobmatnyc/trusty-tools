@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -26,11 +27,13 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.path.insert(0, HERE)
 import dashboard_fleet as fl  # noqa: E402
 import dashboard_harness as dh  # noqa: E402
+import dashboard_harness_base as dh_base  # noqa: E402
 import dashboard_store as ds  # noqa: E402
 from test_dashboard_store import serve  # noqa: E402
 
 LIVE = os.path.join(ROOT, "templates", "dashboard", "live.html")
 INDEX = os.path.join(ROOT, "templates", "dashboard", "index.html")
+ARCH = os.environ.get("ARCHITECT_SESSION") or "tm-architect"   # the Architect's own tmux session, never a fleet row
 
 PORCELAIN = """worktree /srv/user/projects/app
 HEAD 1111111111111111111111111111111111111111
@@ -53,6 +56,15 @@ branch refs/heads/old-work
 locked in use by another tool
 prunable gitdir file points to non-existent location
 """
+
+
+def setUpModule():
+    """No test here asks the host's tmux: with an empty socket directory and no TMUX_SOCKET, server discovery finds nothing (#13273)."""
+    tmp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    env = mock.patch.dict(os.environ, {"TMUX_TMPDIR": tmp.name, "TMUX_SOCKET": ""})
+    env.start()
+    unittest.addModuleCleanup(env.stop)
 
 
 class Res:
@@ -404,6 +416,216 @@ class TestHarnessCollectsOnlyShownSessions(unittest.TestCase):
         snap = self.harness(0)
         self.assertEqual(snap["sessions"][0]["worktrees"], [])
         self.assertTrue(snap["worktrees_partial"])
+
+
+class TestShownNamesFallback(unittest.TestCase):
+    """#13273: with dashboard-live.json and dashboard-feed.json both absent, GET /api/harness and build() still list the fleet and its worktrees."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        t = os.path.realpath(self._tmp.name)
+        self.inbox, self.proj = os.path.join(t, "inbox"), os.path.join(t, "projects")
+        os.makedirs(self.inbox)
+        os.makedirs(self.proj)
+        self.dirs = {n: os.path.join(t, n) for n in ("tm-a", "tm-b", ARCH, fl.POLLER)}
+        for d in self.dirs.values():
+            os.makedirs(d)
+        page = os.path.join(t, "index.html")
+        open(page, "w").write("<html><head></head><body></body></html>")
+        self.srv = serve.DashboardServer(0, ds.Store(os.path.join(t, "q")), page, projects={}, inbox=self.inbox, claude_projects=self.proj)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+
+    def test_http_snapshot_lists_tmux_sessions_and_their_worktrees_without_live_or_feed(self):
+        real, asked = fl.collect_worktrees, []
+
+        def run(cmd, **k):
+            asked.append(cmd[2])
+            return Res(0, PORCELAIN)
+        with mock.patch.object(dh, "pane_cwds", lambda *a, **k: dict(self.dirs)), mock.patch.object(dh, "tmux_sessions", lambda *a, **k: set(self.dirs)), \
+                mock.patch.object(dh, "collect_worktrees", lambda names, pane, rec: real(names, pane, rec, run, budget_s=5)):
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.server_address[1]}/api/harness", timeout=5) as r:
+                snap = json.loads(r.read())
+        self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-a", "tm-b"])   # the Architect and its poller are not fleet sessions
+        self.assertEqual(sorted(asked), sorted([self.dirs["tm-a"], self.dirs["tm-b"]]))
+        for s in snap["sessions"]:
+            self.assertEqual(len(s["worktrees"]), 5)
+            self.assertEqual(s["status"], "waiting")
+        self.assertEqual(snap["sources"]["fleet"], "ok")
+        self.assertEqual(snap["sources"]["live"], "missing")
+
+    def test_build_uses_poll_state_when_tmux_cannot_be_asked(self):
+        json.dump({"sessions": {"tm-a": "%1", ARCH: "%0"}}, open(os.path.join(self.inbox, "poll-state.json"), "w"))
+        snap = dh.build(self.inbox, self.proj, [], [], now=1792576800, tmux=None, worktrees={"tm-a": fl.parse_worktrees(PORCELAIN)})
+        self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-a"])
+        self.assertEqual(len(snap["sessions"][0]["worktrees"]), 5)
+        self.assertEqual(snap["sources"]["fleet"], "missing")   # the names are shown, but no tmux server was read
+
+    def test_an_unreadable_fallback_is_reported_not_shown_as_a_healthy_empty_fleet(self):
+        snap = dh.build(self.inbox, self.proj, [], [], now=1792576800, tmux=None)
+        self.assertEqual(snap["sessions"], [])
+        self.assertEqual(snap["sources"]["fleet"], "missing")
+
+    def test_present_files_stay_authoritative(self):
+        self.assertEqual(dh.shown_names({"tm-x": {}}, None, ["tm-a"]), ["tm-x"])
+        self.assertEqual(dh.shown_names(None, {"sessions": {"tm-y": {}}}, ["tm-a"]), ["tm-y"])
+        self.assertEqual(dh.shown_names({}, {"sessions": {}}, ["tm-a"]), ["tm-a"])
+        json.dump({"tm-x": {"state": "idle", "idle_min": 1}}, open(os.path.join(self.inbox, "dashboard-live.json"), "w"))
+        snap = dh.build(self.inbox, self.proj, [], [], now=1792576800, tmux={"tm-a", "tm-x"})
+        self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-x"])
+        self.assertNotIn("fleet", snap["sources"])
+
+
+FAKE_TMUX = """#!/bin/sh
+server=default
+case "$1" in -L|-S) server=$(basename "$2"); shift 2 ;; esac
+echo "$server $1" >> "$FAKE_TMUX/asked"
+[ -e "$FAKE_TMUX/$server.stuck" ] && exec sleep 30
+[ -e "$FAKE_TMUX/$server.error" ] && { cat "$FAKE_TMUX/$server.error" >&2; exit 1; }
+[ -e "$FAKE_TMUX/$server.$1" ] || { echo "no server running on /x/$server" >&2; exit 1; }
+cat "$FAKE_TMUX/$server.$1"
+"""
+WS, WS2 = "tm-ws-api-0123456789ab", "tm-ws-web-ba9876543210"
+
+
+class TestEveryTmuxServer(unittest.TestCase):
+    """#13273: GET /api/harness lists a PM on a `tm-ws-*` server like one on the default server. `tmux` on PATH is a script that answers from
+    files; the workspace servers are plain listening sockets in a scratch directory, so no real tmux server is contacted."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")   # a unix socket path holds 104 bytes on macOS
+        self.addCleanup(tmp.cleanup)
+        self.t = os.path.realpath(tmp.name)
+        self.inbox, self.fake, self.socks = (os.path.join(self.t, d) for d in ("inbox", "fake", f"tmux-{os.getuid()}"))
+        for d in (self.inbox, self.fake, self.socks, os.path.join(self.t, "projects"), os.path.join(self.t, "bin")):
+            os.makedirs(d)
+        exe = os.path.join(self.t, "bin", "tmux")
+        with open(exe, "w") as f:
+            f.write(FAKE_TMUX)
+        os.chmod(exe, 0o755)
+        env = mock.patch.dict(os.environ, {"PATH": os.path.join(self.t, "bin") + os.pathsep + os.environ["PATH"], "FAKE_TMUX": self.fake, "TMUX_TMPDIR": self.t})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def put(self, name, text=""):
+        with open(os.path.join(self.fake, name), "w") as f:
+            f.write(text)
+
+    def listen(self, server):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(s.close)
+        s.bind(os.path.join(self.socks, server))
+        s.listen(16)
+        return s
+
+    def server(self, server, *sessions):
+        if server != "default":
+            self.listen(server)
+        for n in sessions:
+            os.makedirs(os.path.join(self.t, n), exist_ok=True)
+        self.put(f"{server}.list-sessions", "".join(n + "\n" for n in sessions))
+        self.put(f"{server}.list-panes", "".join(f"{n}\t11\t{os.path.join(self.t, n)}\n" for n in sessions))
+
+    def asked(self):
+        with open(os.path.join(self.fake, "asked")) as f:
+            return {line.split()[0] for line in f}
+
+    def harness(self):
+        page = os.path.join(self.t, "index.html")
+        with open(page, "w") as f:
+            f.write("<html><head></head><body></body></html>")
+        srv = serve.DashboardServer(0, ds.Store(os.path.join(self.t, "q")), page, projects={}, inbox=self.inbox, claude_projects=os.path.join(self.t, "projects"))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        real = fl.collect_worktrees
+        with mock.patch.object(dh, "collect_worktrees", lambda names, pane, rec: real(names, pane, rec, lambda *a, **k: Res(0, PORCELAIN))):
+            with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/api/harness", timeout=20) as r:
+                snap = json.loads(r.read())
+        return {s["name"]: (s["status"], len(s["worktrees"])) for s in snap["sessions"]}, snap["sources"]["fleet"]
+
+    def test_a_pm_only_on_a_workspace_server_is_listed_active_with_its_worktrees(self):
+        self.server("default", ARCH)
+        self.server(WS, "tm-pm")
+        self.assertEqual(self.harness(), ({"tm-pm": ("waiting", 5)}, "ok"))
+
+    def test_sessions_of_both_kinds_of_server_are_merged(self):
+        self.server("default", "tm-a", "tm-both")
+        self.server(WS, "tm-pm", "tm-both")
+        self.server(WS2, "tm-web")
+        self.assertEqual(self.harness(), ({n: ("waiting", 5) for n in ("tm-a", "tm-both", "tm-pm", "tm-web")}, "ok"))
+
+    def test_a_server_that_is_gone_or_has_no_sessions_is_not_a_failure(self):
+        for err in ("no server running on /x/default", "error connecting to /x/default (No such file or directory)"):
+            self.put("default.error", err + "\n")
+            if not os.path.exists(os.path.join(self.socks, WS)):
+                self.server(WS)                 # alive, no sessions
+                self.server(WS2, "tm-web")
+                self.listen("tm-ws-old-000000000000").close()   # the socket file stays, nothing answers
+            self.assertEqual(self.harness(), ({"tm-web": ("waiting", 5)}, "ok"), err)
+        self.assertEqual(self.asked(), {"default", WS, WS2})
+
+    def test_one_unreadable_server_is_reported_and_hides_no_other(self):
+        self.server("default", "tm-a")
+        self.server(WS, "tm-pm")
+        self.server(WS2, "tm-web")
+        self.put(f"{WS2}.error", "server exited unexpectedly\n")
+        with open(os.path.join(self.inbox, "poll-state.json"), "w") as f:
+            json.dump({"sessions": {"tm-web": "%1", "tm-a": "%0"}}, f)
+        rows, fleet = self.harness()
+        self.assertEqual(fleet, "missing")
+        self.assertEqual({n: rows[n] for n in ("tm-a", "tm-pm")}, {n: ("waiting", 5) for n in ("tm-a", "tm-pm")})
+        self.assertIn("tm-web", rows)   # the poller saw it: still listed
+
+    def test_an_unreadable_default_server_is_reported_beside_a_readable_workspace_one(self):
+        self.server("default", "tm-a")
+        self.put("default.error", "protocol version mismatch\n")
+        self.server(WS, "tm-pm")
+        self.assertEqual(self.harness(), ({"tm-pm": ("waiting", 5)}, "missing"))
+
+    def test_a_workspace_socket_that_refuses_us_or_a_hidden_directory_is_unread_not_gone(self):
+        self.server("default", "tm-a")
+        found, fleet_poll_io = [], dh_base.fleet_poll_io
+
+        class Denied(socket.socket):
+            def connect(self, path):
+                raise PermissionError(13, "Permission denied")
+        self.listen(WS)
+        with mock.patch.object(fleet_poll_io.socket, "socket", Denied):
+            self.assertEqual(fleet_poll_io.workspace_servers(self.socks, found), [])
+            self.assertTrue(fl.tmux_sessions().partial)
+        self.assertEqual(found, [WS])
+        with mock.patch.object(fleet_poll_io.os, "listdir", side_effect=PermissionError(13, "Permission denied")):
+            names = fl.tmux_sessions()
+        self.assertEqual((names, names.partial), ({"tm-a"}, True))
+
+    def test_several_stuck_servers_share_one_time_limit(self):
+        self.server("default", "tm-a")
+        for s in (WS, WS2, "tm-ws-c-000000000000"):
+            self.server(s, "tm-stuck")
+            self.put(f"{s}.stuck")
+        t = time.monotonic()
+        names = fl.tmux_sessions()
+        took = time.monotonic() - t
+        self.assertEqual((names, names.partial), ({"tm-a"}, True))
+        self.assertLess(took, 2 * dh_base.TMUX_TIMEOUT_S)   # one after another, they would take three limits
+
+    def test_tmux_socket_pins_one_server(self):
+        self.server("default", "tm-a")
+        self.server(WS, "tm-pm")
+        self.put("own.sock.list-sessions", "tm-own\n")
+        with mock.patch.dict(os.environ, {"TMUX_SOCKET": "/x/own.sock"}):
+            names = fl.tmux_sessions()
+        self.assertEqual((names, names.partial, self.asked()), ({"tm-own"}, False, {"own.sock"}))
+
+    def test_a_partial_answer_keeps_the_live_file_s_word_for_the_unread_server(self):
+        tmux = dh_base.TmuxSessions({"tm-pm"})
+        live = {"tm-a": {"state": "idle"}}
+        self.assertEqual(set(fl.fleet_status([], None, tmux, live)["sessions"]), {"tm-pm"})   # a complete answer wins over the live file
+        tmux.partial = True
+        self.assertEqual({n: v["status"] for n, v in fl.fleet_status([], None, tmux, live)["sessions"].items()}, {"tm-a": "waiting", "tm-pm": "waiting"})
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")

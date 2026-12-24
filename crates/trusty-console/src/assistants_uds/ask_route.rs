@@ -155,6 +155,8 @@ struct AskBody {
     /// [`valid_client_surface`] and refused, never forwarded, when it fails.
     #[serde(default)]
     client_surface: Option<String>,
+    #[serde(default)]
+    reply_feedback: Vec<(String, bool)>,
     /// #13525: `"digest"` or absent; any other value is refused, never forwarded.
     #[serde(default)]
     kind: Option<String>,
@@ -383,6 +385,7 @@ async fn ask(
         files_session,
         thread_key: parsed.thread_key,
         client_surface: parsed.client_surface,
+        reply_feedback: parsed.reply_feedback,
         // #13525: checked by `parse_question`; only `digest` gets this far.
         kind: parsed.kind.as_ref().map(|_| super::AskKind::Digest),
         identity,
@@ -467,6 +470,21 @@ fn parse_question(
             StatusCode::PAYLOAD_TOO_LARGE,
             "question_too_large",
             format!("a question is at most {MAX_QUESTION_BYTES} bytes"),
+        ));
+    }
+    if !parsed.reply_feedback.is_empty()
+        && (parsed.thread_key.is_none()
+            || parsed.thread_id != parsed.thread_key
+            || parsed.kind.is_some()
+            || parsed.reply_feedback.len() > 8
+            || parsed.reply_feedback.iter().any(|(digest, _)| {
+                digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_reply_feedback",
+            "expected up to eight ratings for this conversation".into(),
         ));
     }
     // #12832 Dc4: refused here, never sent, so a bad id saves nothing anywhere.

@@ -168,6 +168,7 @@ pub async fn ask_socket(
         files_session,
         thread_key,
         None,
+        Vec::new(),
         None,
         AskIdentity::UNNAMED,
         limits,
@@ -195,6 +196,7 @@ pub(crate) async fn ask_socket_with_surface(
     files_session: Option<&FilesSession>,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
+    reply_feedback: Vec<(String, bool)>,
     kind: Option<AskKind>,
     identity: AskIdentity,
     limits: AskLimits,
@@ -212,6 +214,7 @@ pub(crate) async fn ask_socket_with_surface(
             files_session,
             thread_key,
             client_surface,
+            reply_feedback,
             kind,
             identity,
             max_reply,
@@ -265,6 +268,7 @@ async fn exchange(
     files_session: Option<&FilesSession>,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
+    reply_feedback: Vec<(String, bool)>,
     kind: Option<AskKind>,
     identity: AskIdentity,
     max_reply: usize,
@@ -288,6 +292,7 @@ async fn exchange(
         thread_key: thread_key.map(str::to_owned),
         // #12945: display only; absent keeps the old bytes.
         client_surface: client_surface.map(str::to_owned),
+        reply_feedback,
         // #12453: the route's decision, never a client value; absent keeps the old bytes.
         origin: identity.origin(),
         // #12975: only the verified owner's; absent keeps the old bytes.

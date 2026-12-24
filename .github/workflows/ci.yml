@@ -9,10 +9,10 @@
 #   clippy   – cargo clippy --workspace --all-targets -D warnings (1.98.1, SKIP_UI_BUILD=1)
 #   test-shard – cargo nextest run --workspace, split 8 ways (stable,
 #              SKIP_UI_BUILD=1, full clone for git tests, .NET SDK installed
-#              for trusty-analyze's C# Roslyn adapter tests, #1008). PUSH TO
-#              MAIN AND workflow_dispatch ONLY — it does not run on pull
-#              requests; see that job's `if:` for why and for how to run it
-#              on a branch.
+#              for trusty-analyze's C# Roslyn adapter tests, #1008). NIGHTLY
+#              AND workflow_dispatch ONLY (#14170) — it runs neither on pull
+#              requests nor on a push to main; see that job's `if:` for why
+#              and for how to run it on a branch or a release commit.
 #   test-doc – cargo test --doc, on its own runner (nextest has no doctest
 #              harness, so the shards cannot run them). Same trigger scope as
 #              test-shard.
@@ -44,9 +44,9 @@
 #   ci-gate  – "CI gate": one context that fails when any context it stands in
 #              for fails, or a job skipped without the classifier's say-so
 #              (#8378; scripts/ci-gate-verdict.sh holds the covered list)
-#   notify-main-failure – file/refresh a tracking issue when `push: main` CI
-#                         goes red (post-merge breakage was detected but never
-#                         alerted)
+#   notify-main-failure – file/refresh a tracking issue when a `push: main` or
+#                         nightly run goes red (post-merge breakage was
+#                         detected but never alerted)
 #
 # trusty-code-gui is
 # excluded from the headless workspace jobs (clippy/test/msrv): it is a Tauri desktop app
@@ -157,10 +157,17 @@ on:
   # or as the `before` SHA where a step already diffs a push range.
   merge_group:
     types: [checks_requested]
+  # #14170: the nightly full run of main, the only automatic run of the
+  # workspace shards and doctests. As on a dispatch, `github.event.before` is
+  # empty, so every classifier takes its fail-closed arm and each job runs in
+  # full. `Rust tests (affected crates)` plans zero legs (the shards cover the
+  # workspace) and `Per-PR changelog fragment` has no base to diff on main.
+  schedule:
+    - cron: "17 8 * * *" # 08:17 UTC
   # On-demand run of the whole workflow, including the `test-shard` matrix that
-  # no longer runs on `pull_request` (see that job's `if:`). Without this there
-  # is no way at all to get the workspace suite to run against a branch before
-  # it merges, and "deferred to main" would mean "unreachable until merged".
+  # runs on no `pull_request` and no push (see that job's `if:`). This is how
+  # the workspace suite runs against a branch before it merges, and against a
+  # release commit before it is published (release-workflow.md, step 4a).
   # `github.event.before` is empty on a dispatch, so the `changes` job's push
   # arm falls through to its fail-closed default and the full suite runs.
   workflow_dispatch:
@@ -176,6 +183,10 @@ on:
 # (32%) concluded `cancelled`. A cancelled run is the only signal that commit
 # will ever get — the commit is already on main, so there is nothing to
 # supersede and nothing to save by cancelling.
+#
+# NIGHTLY AND DISPATCH: keyed to the run (#14170). On `github.ref` they would
+# share `ci-refs/heads/main`, and GitHub cancels the pending run of a group when
+# a third arrives, so a release dispatch could cancel a waiting nightly.
 #
 # `edited` is excluded from cancel-in-progress: a title/body edit shares the PR
 # group with the real run, so cancelling on it would discard up to ~16 min of
@@ -202,7 +213,7 @@ on:
 # report without testing rewrites the PR's visible verdict. Do not reintroduce
 # a skip keyed on `github.event.action` in the `changes` job below; see #5407.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && github.event.action != 'ready_for_review' }}
 
 # SKIP_UI_BUILD=1 prevents the four build.rs Svelte pipelines from invoking pnpm.
@@ -225,9 +236,9 @@ jobs:
   #   gh api repos/bobmatnyc/trusty-tools/branches/main/protection \
   #     --jq '.required_status_checks.contexts'
   # "Rust tests (pre-publish gate)" (the `test` aggregate below) is NOT
-  # required, and does not run on pull requests at all.
-  # #10631: `CI gate` covers it instead — red on push when it is not green,
-  # and a skip passes only on pull_request. GitHub does
+  # required, and runs only nightly and on a dispatch (#14170).
+  # #10631: `CI gate` covers it instead — red on those runs when it is not
+  # green; a skip passes only on pull_request, merge_group and push. GitHub does
   # not create check runs for a workflow its path/branch filters skipped, so a
   # required context would sit pending forever and a docs-only PR would become
   # unmergeable instead of fast — the trap #4468 calls out and the one
@@ -938,33 +949,32 @@ jobs:
     # '' and every gated step runs, i.e. a broken classifier costs a FULL
     # build, never a silent skip.
     #
-    # NOT ON PULL REQUESTS. This matrix runs ~9.6 minutes per leg — roughly
-    # 3x the entire required-check set, which settles in ~4 minutes — while
-    # gating nothing: it is not a required context and `docs/reference/
-    # test-ladder-baseline.md` already places `cargo test --workspace` at the
-    # publish boundary rather than at merge. Every merge to `main` still runs
-    # it in full, and `preflight-publish.sh` CHECK 1 refuses to publish any
-    # commit that is not `origin/main`, so the tree that gets published is
-    # always a tree this matrix has run against. A tag trigger would re-run the
-    # same suite over the same tree.
+    # NOT ON PULL REQUESTS, NOT ON A PUSH TO MAIN (#14170). A PR runs the
+    # tests of the crates it affects (`affected-test`), and `docs/reference/
+    # test-ladder-baseline.md` places `cargo test --workspace` at the publish
+    # boundary rather than at merge. The nightly run executes it on main, so a
+    # regression the PR selection missed is found within a day. A release
+    # commit needs its own full run: scripts/check-ci-parity.sh (pre-publish.yml)
+    # rejects a commit whose only run skipped this job. Every other event, an
+    # unknown one included, runs it.
     #
     # SKIPPED, NOT STEP-GATED. The `docs_only` pattern used elsewhere in this
     # file keeps the job running and no-ops its steps, which reports SUCCESS —
     # correct for a REQUIRED check that must always report, and wrong here,
-    # because a green "Rust tests (pre-publish gate)" on a PR that ran no test
+    # because a green "Rust tests (pre-publish gate)" on a run that ran no test
     # is the fail-open shape #5407 closed. Skipping is the honest signal: the
-    # PR check list says the gate did not run. That is only safe because this
+    # check list says the gate did not run. That is only safe because this
     # job is not required; the reasoning in the `changes` job comment above
     # (a `paths:`-filtered required check hangs forever) is untouched, and no
     # required job gains a filter here.
     #
     # WHAT A PR STILL PROVES. `Clippy` is required and runs
     # `--workspace --all-targets`, so every test target still COMPILES on every
-    # PR. What moves to `main` is test EXECUTION, not compilation.
+    # PR. What moves to the nightly run is test EXECUTION, not compilation.
     #
     # TO RUN IT ON A BRANCH: Actions → CI → "Run workflow" against that branch
     # (the `workflow_dispatch` trigger at the top of this file).
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push' }}
     runs-on: ubuntu-latest
     # #10618: 60, not 45 — the nextest `ci` profile's 35 m HNSW bound must fire
     # (and name the test) before this job cap does.
@@ -1056,8 +1066,8 @@ jobs:
       # tests/csharp_roslyn_integration.rs's real-build path — the only test
       # that exercises that spawn rather than a captured SARIF fixture — was
       # never covered. This is the only job in this workflow that actually
-      # EXECUTES trusty-analyze's tests (`test-shard` runs on push to `main` /
-      # `workflow_dispatch`, not on pull requests — see this job's own `if:`
+      # EXECUTES the whole workspace (`test-shard` runs nightly and on
+      # `workflow_dispatch` — see this job's own `if:`
       # above); the PR-time `clippy` job only compiles `--all-targets` and
       # needs no dotnet SDK to do that. 8.0.x matches the fixture project's
       # `net8.0` TargetFramework in testdata/csharp/Fixture.csproj.
@@ -1094,6 +1104,10 @@ jobs:
       # what made ~half of all Test runs recompile the entire 864-crate
       # dependency graph from scratch (~+350s). Saving only from main keeps the
       # shared copy alive and stops PRs from evicting it.
+      #
+      # #14170: the nightly run, or a dispatch on main, is what saves it. After
+      # a Cargo.lock or stable-toolchain change the PR legs rebuild the
+      # difference until the next one.
       - name: Cache cargo artifacts
         if: needs.changes.outputs.docs_only != 'true'
         uses: Swatinem/rust-cache@v2
@@ -1571,7 +1585,7 @@ jobs:
     # Identical to `test-shard`'s condition — see the reasoning there. The two
     # must stay in lockstep: `test` requires BOTH, so a divergence would make
     # the roll-up unsatisfiable on whichever trigger they disagree about.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -1630,19 +1644,20 @@ jobs:
   #
   # It is NOT a required branch-protection context (see the `changes` job
   # comment above for the live list).
-  # #10631: `ci-gate` needs it, so a red shard turns `CI gate` red on push;
-  # the verdict's `pr_skip` row accepts its skip on pull_request only.
+  # #10631: `ci-gate` needs it, so a red shard turns `CI gate` red on a nightly
+  # or dispatched run; the verdict's `event_skip` row accepts its skip on
+  # pull_request, merge_group and push only (#14170).
   # It can no longer become required by
   # editing branch protection alone: it inherits `test-shard`'s
-  # `github.event_name != 'pull_request'` condition, so on a PR it is skipped
+  # event condition, so on a PR it is skipped
   # rather than green. Making it required would need that condition dropped
   # here and in `test-shard` first — i.e. reverting the deferral, which is the
   # honest way to undo it.
   #
   # The condition must match `test-shard`'s exactly. Without it this job would
-  # run on PRs, read the skipped matrix as `needs.test-shard.result` ==
-  # 'skipped', and fail the "must equal success" check below on every single
-  # pull request.
+  # run on PRs and pushes, read the skipped matrix as
+  # `needs.test-shard.result` == 'skipped', and fail the "must equal success"
+  # check below on every one of them.
   #
   # `needs.test-shard.result` is the AGGREGATE of the matrix: it is 'success'
   # only when every leg succeeded, and 'failure' / 'cancelled' / 'skipped'
@@ -1654,7 +1669,7 @@ jobs:
   test:
     name: Rust tests (pre-publish gate)
     needs: [changes, test-shard, test-doc]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1684,7 +1699,7 @@ jobs:
 
   # --------------------------------------------------------------------------
   # Rust tests (affected crates): the PR-time test run (owner ruling
-  # 2026-09-23). The shards above stay post-merge; this runs `cargo test
+  # 2026-09-23). The shards above run nightly (#14170); this runs `cargo test
   # --no-fail-fast` for the crates a PR touches plus their dependents.
   #
   # Three jobs, one context. `affected-plan` computes the crate set with
@@ -3020,8 +3035,11 @@ jobs:
   # branch with its base, so every step runs on a `pull_request`, on a
   # `merge_group` (diffing the queue commit against base_sha) and on a
   # `workflow_dispatch` from a ref other than main (diffing against main), and
-  # nothing else: a push to main, or a dispatch on main, reports success without
-  # work. A dispatch on a PR branch must not report a green row for no work.
+  # nothing else: a push to main, the nightly run (#14170) and a dispatch on main
+  # have no base to compare with and report success without work. A dispatch on
+  # a PR branch must not report a green row for no work. A dispatch on another
+  # ref whose commit main already contains (release-workflow.md, step 4a) skips
+  # only the two gates that need a diff.
   #
   # Every step after the checkout carries `!cancelled()`, so a failed step does
   # not hide the steps behind it. The job still fails if any one step failed.
@@ -3136,8 +3154,18 @@ jobs:
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
 
-      - name: Enforce per-PR changelog fragment
+      # #14170: a release dispatch on a commit main already contains has no diff,
+      # and the two gates that carry a scan floor would refuse it. Only a proven
+      # containment writes 'false'; a failed step writes nothing, so they run.
+      - name: Is this dispatch on a commit main already contains?
+        id: diff-scope
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: ./scripts/ci-changelog-diff-scope.sh
+
+      - name: Enforce per-PR changelog fragment
+        if: ${{ !cancelled() && steps.diff-scope.outputs.run_diff_gates != 'false' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
         env:
           CHANGELOG_GATE_BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
         run: bash scripts/check_changelog_fragment.sh
@@ -3157,7 +3185,7 @@ jobs:
       # #8388: a content member change must land under a bundle version no
       # content-v* tag has used, and the version never goes down.
       - name: Enforce content bundle version bump (#8388)
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
+        if: ${{ !cancelled() && steps.diff-scope.outputs.run_diff_gates != 'false' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
         env:
           CONTENT_GATE_BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
         run: python3 scripts/check_content.py bump
@@ -3259,7 +3287,8 @@ jobs:
 
   # --------------------------------------------------------------------------
   # notify-main-failure: file/refresh a tracking GitHub issue when CI goes red
-  # on a `push` to `main` (post-merge breakage). ci.yml already re-runs on
+  # on a `push` to `main` (post-merge breakage) or on the nightly full run
+  # (#14170). ci.yml already re-runs on
   # push: branches: [main], so breakage IS detected — but nothing alerted
   # anyone. Confirmed instance: main went red on 2026-07-20 and was cleared
   # incidentally ~42 minutes later by an unrelated merge, not by anyone
@@ -3280,7 +3309,8 @@ jobs:
   # issue when main goes green again — a later unrelated merge clearing the
   # symptom (exactly what happened on 2026-07-20) is not the same as the
   # breakage having been diagnosed and handled, so closing stays a human
-  # call.
+  # call. So a green push run never clears a red nightly, nor the reverse
+  # (#14170): each red run adds its own comment and no run removes one.
   #
   # NOT-SUCCESS IS NOT SUCCESS (#4179). This job used to ask
   # `contains(needs.*.result, 'failure')`. `cancelled` is not `failure`, so a
@@ -3322,10 +3352,14 @@ jobs:
   # `failure` from either job still lands in red unchanged. `test=` is kept, not
   # replaced, so the aggregator breaking on its own (green shards, red `test`)
   # is still caught.
+  #
+  # A PUSH SKIPS THE FULL TESTS BY DESIGN (#14170). The raw `skipped` results
+  # still go to the classifier, with the event name; it passes that skip for
+  # those three jobs on `push` alone. On `schedule` it stays inconclusive.
   # --------------------------------------------------------------------------
   notify-main-failure:
     name: Notify on red main
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: always() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
     needs:
       [
         changes,
@@ -3358,6 +3392,7 @@ jobs:
       - name: Classify job conclusions
         id: verdict
         env:
+          EVENT_NAME: ${{ github.event_name }}
           CI_JOB_RESULTS: >-
             fmt=${{ needs.fmt.result }}
             clippy=${{ needs.clippy.result }}
@@ -3385,15 +3420,17 @@ jobs:
         env:
           CI_VERDICT: ${{ steps.verdict.outputs.verdict }}
           CI_SUMMARY: ${{ steps.verdict.outputs.summary }}
+          RUN_KIND: ${{ github.event_name == 'schedule' && 'the nightly full run of' || 'a push to' }}
         with:
           script: |
             const label = 'ci-red-main';
             const title = 'CI red on main';
             const verdict = process.env.CI_VERDICT;
+            const kind = process.env.RUN_KIND;
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const headline = verdict === 'red'
-              ? `CI FAILED on a push to \`main\` at ${context.sha}.`
-              : `CI did NOT conclude successfully on a push to \`main\` at ${context.sha} (verdict: ${verdict}).`;
+              ? `CI FAILED on ${kind} \`main\` at ${context.sha}.`
+              : `CI did NOT conclude successfully on ${kind} \`main\` at ${context.sha} (verdict: ${verdict}).`;
             const body = [
               headline,
               '',

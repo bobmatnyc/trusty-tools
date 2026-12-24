@@ -338,6 +338,10 @@ fn reason_class_names_every_producer() {
         ), // #10782
         (DUPLICATE_REASON, "duplicate"),
         (OVER_MAX_FINDINGS_REASON, "over_max_findings"),
+        (
+            crate::pipeline::mapreduce::reduce::INCOMPLETE_REPLY_REASON,
+            "incomplete_reply",
+        ), // #14133
         (REFUTED_REASON, "refuted"),
         (UNJUDGED_REASON, "unjudged"),
         (OVER_CAP_REASON, "over_cap"),

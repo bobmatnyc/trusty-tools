@@ -221,7 +221,9 @@ fn the_wire_structs_match_the_source() {
             // #12945: display only; the console checks it before forwarding.
             "client_surface: Option<ClientSurface>",
             // #14098: the step lines, asked only with `X-TA-Progress: 1`.
-            "progress: Option<bool>"
+            "progress: Option<bool>",
+            // Reply ratings: digests and helpfulness only, omitted when empty.
+            "reply_feedback: Vec<(String, bool)>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
@@ -407,6 +409,7 @@ fn the_wire_shapes_are_pinned() {
         files_session: None,
         thread_key: None,
         client_surface: None,
+        reply_feedback: Vec::new(),
         origin: None,
         owner_channel: None,
         progress: None,
@@ -508,6 +511,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         files_session: None,
         thread_key: None,
         client_surface: None,
+        reply_feedback: Vec::new(),
         origin: None,
         owner_channel: None,
         progress: None,
@@ -542,6 +546,7 @@ fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
         files_session: Some(session),
         thread_key: None,
         client_surface: None,
+        reply_feedback: Vec::new(),
         origin: None,
         owner_channel: None,
         progress: None,

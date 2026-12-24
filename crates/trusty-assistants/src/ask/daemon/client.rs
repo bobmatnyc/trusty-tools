@@ -405,6 +405,7 @@ pub(super) fn thread_request_line(
         client_surface: None,
         // #14098: `ta ask` reads one reply line, so it asks for no step lines.
         progress: None,
+        reply_feedback: Vec::new(),
     };
     let mut line =
         serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;

@@ -864,6 +864,67 @@ live_has "live: trusty-memory transport/uds.rs -> trusty-mcp" \
   trusty-mcp crates/trusty-memory/src/transport/uds.rs
 live_has "live: trusty-events src/** (directory read) -> trusty-console" \
   trusty-console crates/trusty-events/src/lib.rs
+# #14170: trusty-installer's `architect_binaries_match_src_bin_and_release_yml`
+# lists trusty-architect's autodiscovered binaries through `cargo metadata`, so
+# any change to a file under src/bin selects trusty-installer. Real ranges in a
+# two-crate fixture, so a deleted file and a rename's old side are covered.
+AB="${WORK}/archbins"
+for c in trusty-architect trusty-installer bystander; do
+  mkdir -p "${AB}/crates/${c}/src"
+  : >"${AB}/crates/${c}/src/lib.rs"
+  printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$c" >"${AB}/crates/${c}/Cargo.toml"
+done
+mkdir -p "${AB}/crates/trusty-architect/src/bin"
+echo 'fn main() {}' >"${AB}/crates/trusty-architect/src/bin/old.rs"
+printf '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n' >"${AB}/Cargo.toml"
+printf 'Cargo.lock\ntarget/\n' >"${AB}/.gitignore"
+ab() { (cd "${AB}" && "$@") >/dev/null 2>&1; }
+ab git init -q .
+ab git config user.email selftest
+ab git config user.name selftest
+ab git add .
+ab git commit -qm base
+AB_BASE="$(cd "${AB}" && git rev-parse HEAD)"
+# ab_range <shell command> — run it in the fixture, commit, print the selection
+# for base..head, and rewind.
+ab_range() {
+  ab bash -c "$1"
+  ab git add -A
+  ab git commit -qm change
+  (cd "${AB}" && bash "${SCRIPT}" --range "${AB_BASE}..HEAD" 2>/dev/null)
+  ab git reset -q --hard "${AB_BASE}"
+}
+AB_WANT="trusty-architect
+trusty-installer"
+AB_BIN="crates/trusty-architect/src/bin"
+assert_eq "architect src/bin: a file added -> + trusty-installer" \
+  "${AB_WANT}" "$(ab_range "echo 'fn main() {}' >${AB_BIN}/new.rs")"
+assert_eq "architect src/bin: a file added in a subdirectory" \
+  "${AB_WANT}" "$(ab_range "mkdir ${AB_BIN}/sub && echo 'fn main() {}' >${AB_BIN}/sub/main.rs")"
+assert_eq "architect src/bin: a file edited" \
+  "${AB_WANT}" "$(ab_range "echo '// edit' >>${AB_BIN}/old.rs")"
+assert_eq "architect src/bin: a file deleted" \
+  "${AB_WANT}" "$(ab_range "git rm -q ${AB_BIN}/old.rs")"
+assert_eq "architect src/bin: a file renamed" \
+  "${AB_WANT}" "$(ab_range "git mv ${AB_BIN}/old.rs ${AB_BIN}/renamed.rs")"
+assert_eq "architect src/bin: a file moved out, only the old side is under it" \
+  "${AB_WANT}" "$(ab_range "git mv ${AB_BIN}/old.rs crates/trusty-architect/src/old.rs")"
+assert_eq "architect src outside bin/ -> no trusty-installer" \
+  "trusty-architect" "$(ab_range "echo '// edit' >crates/trusty-architect/src/bin_util.rs")"
+# #14170: the documents that crate tests read at run time. The class of
+# every other docs/** and root *.md path stays "nothing" (cases above).
+assert_eq "live: docs/reference/guard-policies.md -> trusty-mpm" \
+  "trusty-mpm" "$(live_run docs/reference/guard-policies.md)"
+assert_eq "live: root CLAUDE.md -> trusty-mpm" \
+  "trusty-mpm" "$(live_run CLAUDE.md)"
+assert_eq "live: SPEC-PMINSTR-01 -> trusty-mpm" \
+  "trusty-mpm" "$(live_run docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md)"
+assert_eq "live: DOC-82 -> trusty-architect" \
+  "trusty-architect" "$(live_run docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md)"
+assert_eq "live: DOC-74 -> trusty-secrets" \
+  "trusty-secrets" "$(live_run docs/specs/DOC-74-secrets-integration.md)"
+assert_eq "live: a sibling doc and docs/CLAUDE.md -> nothing" \
+  "" "$(live_run docs/reference/guard-policies-x.md docs/CLAUDE.md)"
 # Drift guard: the derived lines are exactly what the planner's own
 # source-readers-scan comment prints today. A new source-reading test fails
 # here until its line is added; a stale line fails until it is removed.

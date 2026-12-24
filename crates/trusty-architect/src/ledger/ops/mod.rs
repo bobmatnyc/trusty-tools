@@ -251,7 +251,7 @@ fn check_goal(st: &State, goal: &str) -> Result<(), LedgerError> {
 }
 
 /// A status enum's text.
-fn name<T: serde::Serialize>(v: &T) -> String {
+pub(crate) fn name<T: serde::Serialize>(v: &T) -> String {
     serde_json::to_value(v)
         .ok()
         .and_then(|v| v.as_str().map(str::to_owned))
