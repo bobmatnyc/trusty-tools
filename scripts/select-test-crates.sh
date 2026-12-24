@@ -135,7 +135,9 @@
 #                                       selftest's drift guard checks that.
 #                                       The launchd rule above still applies.
 #   6. anything else                -> ALL crates (fail open on an
-#                                       unclassified path).
+#                                       unclassified path). Checked before
+#                                       rule 1: an absolute path, or one with
+#                                       an empty, `.` or `..` segment.
 #   Rules 2-4: owner ruling 2026-09-23 on #7777. A literal scan that cannot
 #   run (git grep error) fails open to ALL, and so does a canary crate or the
 #   codesign crate that is not a workspace member.
@@ -791,6 +793,14 @@ PY
 
 classify_path() {
   local path="$1" owner
+  # #14170: an absolute path, or an empty, `.` or `..` segment, defeats the
+  # prefix rules below: the path can name a file outside its apparent directory.
+  case "/${path}/" in
+    *//* | */./* | */../*)
+      echo "UNKNOWN"
+      return
+      ;;
+  esac
   owner="$(owning_crate "$path")"
   if [ -n "$owner" ]; then
     printf '%s\n' "$owner"

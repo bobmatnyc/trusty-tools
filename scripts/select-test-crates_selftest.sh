@@ -941,6 +941,16 @@ for look in assistants-app-native-x/a.swift assistants-app/a.swift assistants-ap
   assert_eq "native app: look-alike ${look} -> all" "${LK_ALL}" "$(lk_sel --files "${look}")"
   lk_said "native app: look-alike ${look}" "${look}: a path no rule knows"
 done
+# A path that is not in git's own form can hide the file it names.
+for odd in assistants-app-native/../crates/m1/src/lib.rs docs/../crates/m1/src/lib.rs \
+  crates/lone/../m1/src/lib.rs ../x docs/.. .. \
+  scripts/./go.sh docs/. ./docs/a.md scripts//go.sh scripts/ /docs/a.md; do
+  assert_eq "odd path ${odd} -> all" "${LK_ALL}" "$(lk_sel --files "${odd}")"
+  lk_said "odd path ${odd}" "${odd}: a path no rule knows"
+done
+assert_eq "dots inside a name are no parent segment -> nothing" "" \
+  "$(lk_sel --files docs/a..b/x docs/.../x docs/..a docs/a.. docs/.a .github/x assistants-app-native/a..b/x)"
+assert_eq "dots inside a name under a crate -> that crate" "lone" "$(lk_sel --files crates/lone/a..b/.../x)"
 lk_case "native app beside an unknown path -> all" \
   "${LK_ALL}" "strange/file.xyz: a path no rule knows" "${LK_APP}; mkdir strange; echo x >strange/file.xyz"
 lk_case "native app beside a member bump -> the member + dependents" \
