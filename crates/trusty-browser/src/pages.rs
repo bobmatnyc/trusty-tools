@@ -32,6 +32,11 @@ pub const OPS: &[(&str, &[&str])] = &[
     ("page_click", &["op", "lease", "request_id", "ref"]),
     ("page_hover", &["op", "lease", "request_id", "ref"]),
     ("page_type", &["op", "lease", "request_id", "ref", "text"]),
+    // #14053: replace one text range inside a rich-text editor.
+    (
+        "page_replace_text",
+        &["op", "lease", "request_id", "ref", "find", "replace"],
+    ),
     (
         "page_scroll",
         &["op", "lease", "request_id", "to", "ref", "wait_ms"],
@@ -77,6 +82,8 @@ pub const OPS: &[(&str, &[&str])] = &[
     ("page_screenshot", &["op", "lease"]),
     // #13486: read-only rendering timings; every setting is optional data.
     ("page_timing", &["op", "lease"]),
+    // #13580: a leased tab's network traffic to a private JSONL file; settings are data only.
+    ("page_capture_network", &["op", "lease"]),
     (
         "page_click_at",
         &["op", "lease", "request_id", "capture_id", "x", "y"],
@@ -130,8 +137,10 @@ fn defaults(op: &str) -> Vec<(&'static str, Json)> {
             ("limit", Json::Int(10)),
         ],
         "page_click" => vec![("dialog", Json::from("dismiss"))],
+        "page_replace_text" => vec![("occurrence", Json::Null)], // #14053
         "close_orphans" => vec![("tabs", Json::Null)],
         "page_timing" => crate::pages_timing::defaults(), // #13486
+        "page_capture_network" => crate::pages_netcap::defaults(), // #13580
         _ => Vec::new(),
     }
 }
@@ -207,7 +216,29 @@ pub fn controls(request: &Json) -> Result<Vec<(&'static str, Json)>, Refusal> {
     {
         return Err(invalid());
     }
+    if let Some(n) = get(&fields, "occurrence")
+        && !matches!(n, Json::Null | Json::Int(1..=10_000))
+    {
+        return Err(invalid().with("field", "occurrence"));
+    }
     Ok(fields)
+}
+
+/// `find` is 1 to [`MAX_STRING`] code points; `replace` is at most that many, with no
+/// control character, which would press a key or split the block (#14053).
+fn replace_ok(request: &Json) -> Result<(), Refusal> {
+    let line = |s: &str| s.chars().count() <= MAX_STRING && !s.chars().any(char::is_control);
+    if !request
+        .get("find")
+        .is_some_and(|f| str_within(f, MAX_STRING))
+    {
+        return Err(invalid().with("field", "find"));
+    }
+    let replace = request.get("replace").and_then(Json::as_str);
+    if !replace.is_some_and(line) {
+        return Err(invalid().with("field", "replace"));
+    }
+    Ok(())
 }
 
 fn keycat() -> &'static [(u32, u32)] {
@@ -371,9 +402,13 @@ pub fn validate(request: &Json) -> Result<&'static str, Refusal> {
     {
         return Err(invalid());
     }
+    if op == "page_replace_text" {
+        replace_ok(request)?; // #14053
+    }
     crate::pages_capture::validate(op, request)?;
     crate::pages_orphans::validate(request)?; // #12977
     crate::pages_timing::validate(op, request)?; // #13486: settings as data only.
+    crate::pages_netcap::validate(op, request)?; // #13580
     if let Some(tab) = request.get("tab")
         && !matches!(tab, Json::Int(t) if *t >= 0)
     {

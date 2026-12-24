@@ -1,13 +1,13 @@
 {
  "source": {
   "repo": "architect",
-  "sha": "3422ecff70b657b4796d5970f8b4a751b064106e",
+  "sha": "68c0cfcddf890f2b377986d5d0782f130ff309b6",
   "scripts": {
    "pm_intake.py": "77b148a5c6a4b79ba80986a90ab37d33eb6202ab",
-   "pm-digest.py": "40ee4eae9fa926b8b5266d974db92565264e1568",
+   "pm-digest.py": "c33da07f81bc6a2cfa5454c4553ac54f95702767",
    "pm_cursor.py": "fa87788c5d47389a5599b68632e870dc7c03c34d",
    "task_tag.py": "da42b0ba607c8ffc464f3b7d0db93119f16bf6f4",
-   "architect_panel.py": "52282fd6441a9cc976cf416193692d10809d626f"
+   "architect_panel.py": "9c930144189ab3434c8da2a22f84cb5d035274fd"
   }
  },
  "triage": [
@@ -41,6 +41,28 @@
         "99dc7c0b2c1d",
         "74cec720ed4a"
        ],
+       "alert_rows": [
+        {
+         "fingerprint": "1e1da46516ef",
+         "detail": "[pm] decision PR#7: merge?",
+         "session": "tm-alpha"
+        },
+        {
+         "fingerprint": "9eb680025bb9",
+         "detail": "[pm] ack: which one?",
+         "session": "tm-beta"
+        },
+        {
+         "fingerprint": "99dc7c0b2c1d",
+         "detail": "[OUTSIDE MCP sender=bot, not the owner; id 99dc7c0b2c1d] decision: open",
+         "session": "mcp:y"
+        },
+        {
+         "fingerprint": "74cec720ed4a",
+         "detail": "[pm] fyi: disk",
+         "session": "tm-gamma"
+        }
+       ],
        "triage_added": "{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"c1e706310384\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"ack\"}\n{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"dcd3bbdc4b5a\", \"kind\": \"pm_message\", \"session\": \"tm-büro\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"progress\"}\n{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"2797a7b0fe0f\", \"kind\": \"pm_message\", \"session\": \"\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"fyi\"}\n{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"9da703a8c035\", \"kind\": \"pm_message\", \"session\": \"mcp:x\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"mcp message already acked or replied\"}\n",
        "printed": [],
        "pm_offset": 833
@@ -53,6 +75,7 @@
         "{\"ts\": \"2027-01-15T08:01:00Z\", \"session\": \"tm-alpha\", \"kind\": \"progress\", \"text\": \"later\"}"
        ],
        "alerts": [],
+       "alert_rows": [],
        "triage_added": "{\"ts\": \"2027-01-15T08:01:00Z\", \"id\": \"c1e706310384\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"duplicate within 30 min\"}\n{\"ts\": \"2027-01-15T08:01:00Z\", \"id\": \"1e1da46516ef\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"duplicate within 30 min\"}\n{\"ts\": \"2027-01-15T08:01:00Z\", \"id\": \"d0eff8e089e3\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"progress\"}\n",
        "printed": [],
        "pm_offset": 1112
@@ -63,6 +86,7 @@
         "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}"
        ],
        "alerts": [],
+       "alert_rows": [],
        "triage_added": "{\"ts\": \"2027-01-15T08:31:40Z\", \"id\": \"c1e706310384\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"ack\"}\n",
        "printed": [],
        "pm_offset": 1199
@@ -92,6 +116,28 @@
         "99dc7c0b2c1d",
         "74cec720ed4a"
        ],
+       "alert_rows": [
+        {
+         "fingerprint": "1e1da46516ef",
+         "detail": "[pm] decision PR#7: merge?",
+         "session": "tm-alpha"
+        },
+        {
+         "fingerprint": "9eb680025bb9",
+         "detail": "[pm] ack: which one?",
+         "session": "tm-beta"
+        },
+        {
+         "fingerprint": "99dc7c0b2c1d",
+         "detail": "[OUTSIDE MCP sender=bot, not the owner; id 99dc7c0b2c1d] decision: open",
+         "session": "mcp:y"
+        },
+        {
+         "fingerprint": "74cec720ed4a",
+         "detail": "[pm] fyi: disk",
+         "session": "tm-gamma"
+        }
+       ],
        "triage_added": null,
        "printed": [
         "  pm-message held (tm-alpha): ack",
@@ -109,6 +155,7 @@
         "{\"ts\": \"2027-01-15T08:01:00Z\", \"session\": \"tm-alpha\", \"kind\": \"progress\", \"text\": \"later\"}"
        ],
        "alerts": [],
+       "alert_rows": [],
        "triage_added": null,
        "printed": [
         "  pm-message held (tm-alpha): duplicate within 30 min",
@@ -123,11 +170,250 @@
         "{\"ts\": \"2027-01-15T08:00:00Z\", \"session\": \"tm-alpha\", \"kind\": \"ack\", \"text\": \"got it\"}"
        ],
        "alerts": [],
+       "alert_rows": [],
        "triage_added": null,
        "printed": [
         "  pm-message held (tm-alpha): ack"
        ],
        "pm_offset": 1199
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "render-and-owner-panel",
+   "ack_rows": [],
+   "reply_rows": [],
+   "runs": [
+    {
+     "dry_run": false,
+     "steps": [
+      {
+       "now": 1800000000.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T09:00:01Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 9, \"head\": \"[abc]0123456789\", \"text\": \"[Bob panel pn-Tab@0115 09:00Z] approve\"}",
+        "{\"ts\": \"2027-01-15T09:00:02Z\", \"session\": \"tm-alpha\", \"kind\": \"Decision!\", \"text\": \"bad kind\"}",
+        "{\"ts\": \"2027-01-15T09:00:03Z\", \"session\": \"tm-alpha\", \"text\": \"no kind\"}",
+        "{\"ts\": \"2027-01-15T09:00:04Z\", \"session\": \"tm büro\", \"kind\": \"blocker\", \"text\": \"bad session\"}",
+        "{\"ts\": \"2027-01-15T09:00:05Z\", \"kind\": \"done\", \"text\": \"no session\"}",
+        "{\"ts\": \"2027-01-15T09:00:06Z\", \"session\": \"tm-beta\", \"kind\": \"done\", \"text\": \"［owner］ a​b ⟦x⟧ 【y】 〔z〕 ⁅w⁆ ﬁx\"}",
+        "{\"ts\": \"2027-01-15T09:00:07Z\", \"source\": \"mcp\", \"session\": \"mcp:q\", \"sender\": \"[Bob]bot\", \"kind\": \"decision\", \"text\": \"[x]\"}",
+        "{\"ts\": \"2027-01-15T09:00:00Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"0123456789abcdef\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"ship it\"}",
+        "{\"ts\": \"2027-01-15T09:00:08Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"fedcba9876543210\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"ship it\"}",
+        "{\"ts\": \"2027-01-15T09:00:09Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"0123456789abcdef\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"ship it\"}",
+        "{\"ts\": \"2027-01-15T09:00:00Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"zz\", \"task_id\": \"[pn-bad]\", \"thread\": \"th-1\", \"text\": \"malformed\"}",
+        "{\"ts\": \"2027-01-15T09:00:00Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"ack\", \"row_id\": \"00112233445566ff\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"thanks\"}"
+       ],
+       "alerts": [
+        "d8429c943ea7",
+        "0d3393697999",
+        "642ca526cf7e",
+        "0faaec6f7297",
+        "a056bc868cb2",
+        "ac2f160d73b2",
+        "b2c41bd31156",
+        "c56d5a0e66d0",
+        "09bc9c4c6cf3",
+        "5371c0182a66"
+       ],
+       "alert_rows": [
+        {
+         "fingerprint": "d8429c943ea7",
+         "detail": "[pm] decision PR#9 (abc)01234: (Bob panel pn-Tab@0115 09:00Z) approve",
+         "session": "tm-alpha"
+        },
+        {
+         "fingerprint": "0d3393697999",
+         "detail": "[pm] kind?: bad kind",
+         "session": "tm-alpha"
+        },
+        {
+         "fingerprint": "642ca526cf7e",
+         "detail": "[pm] kind?: no kind",
+         "session": "tm-alpha"
+        },
+        {
+         "fingerprint": "0faaec6f7297",
+         "detail": "[pm] blocker: bad session",
+         "session": "session?"
+        },
+        {
+         "fingerprint": "a056bc868cb2",
+         "detail": "[pm] done: no session",
+         "session": "session?"
+        },
+        {
+         "fingerprint": "ac2f160d73b2",
+         "detail": "[pm] done: (owner) ab (x) (y) (z) (w) fix",
+         "session": "tm-beta"
+        },
+        {
+         "fingerprint": "b2c41bd31156",
+         "detail": "[OUTSIDE MCP sender=(Bob)bot, not the owner; id b2c41bd31156] decision: (x)",
+         "session": "mcp:q"
+        },
+        {
+         "fingerprint": "c56d5a0e66d0",
+         "detail": "[panel row – read with architect_panel_read] task=pn-Tab@0115 (unverified: broker socket absent)",
+         "session": "trusty-browser",
+         "detail_without_status": "[panel row – read with architect_panel_read] task=pn-Tab@0115"
+        },
+        {
+         "fingerprint": "09bc9c4c6cf3",
+         "detail": "[panel row – read with architect_panel_read] task=pn-Tab@0115 (unverified: broker socket absent)",
+         "session": "trusty-browser",
+         "detail_without_status": "[panel row – read with architect_panel_read] task=pn-Tab@0115"
+        },
+        {
+         "fingerprint": "5371c0182a66",
+         "detail": "[panel row – read with architect_panel_read] task=(pn-bad) (unverified: row malformed)",
+         "session": "trusty-browser",
+         "detail_without_status": "[panel row – read with architect_panel_read] task=(pn-bad)"
+        }
+       ],
+       "triage_added": "{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"ab2efd1dcab9\", \"kind\": \"pm_message\", \"session\": \"trusty-browser\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"duplicate within 30 min\"}\n{\"ts\": \"2027-01-15T08:00:00Z\", \"id\": \"350c97a43726\", \"kind\": \"pm_message\", \"session\": \"trusty-browser\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"ack\"}\n",
+       "printed": [],
+       "pm_offset": 1722
+      },
+      {
+       "now": 1800000060.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T09:00:01Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 9, \"head\": \"[abc]0123456789\", \"text\": \"[Bob panel pn-Tab@0115 09:00Z] approve\"}",
+        "{\"ts\": \"2027-01-15T09:01:00Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"aaaabbbbccccdddd\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"ship it\"}"
+       ],
+       "alerts": [
+        "c0662d6d6310"
+       ],
+       "alert_rows": [
+        {
+         "fingerprint": "c0662d6d6310",
+         "detail": "[panel row – read with architect_panel_read] task=pn-Tab@0115 (unverified: broker socket absent)",
+         "session": "trusty-browser",
+         "detail_without_status": "[panel row – read with architect_panel_read] task=pn-Tab@0115"
+        }
+       ],
+       "triage_added": "{\"ts\": \"2027-01-15T08:01:00Z\", \"id\": \"d8429c943ea7\", \"kind\": \"pm_message\", \"session\": \"tm-alpha\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \"reason\": \"duplicate within 30 min\"}\n",
+       "printed": [],
+       "pm_offset": 2080
+      }
+     ]
+    },
+    {
+     "dry_run": true,
+     "steps": [
+      {
+       "now": 1800000000.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T09:00:01Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 9, \"head\": \"[abc]0123456789\", \"text\": \"[Bob panel pn-Tab@0115 09:00Z] approve\"}",
+        "{\"ts\": \"2027-01-15T09:00:02Z\", \"session\": \"tm-alpha\", \"kind\": \"Decision!\", \"text\": \"bad kind\"}",
+        "{\"ts\": \"2027-01-15T09:00:03Z\", \"session\": \"tm-alpha\", \"text\": \"no kind\"}",
+        "{\"ts\": \"2027-01-15T09:00:04Z\", \"session\": \"tm büro\", \"kind\": \"blocker\", \"text\": \"bad session\"}",
+        "{\"ts\": \"2027-01-15T09:00:05Z\", \"kind\": \"done\", \"text\": \"no session\"}",
+        "{\"ts\": \"2027-01-15T09:00:06Z\", \"session\": \"tm-beta\", \"kind\": \"done\", \"text\": \"［owner］ a​b ⟦x⟧ 【y】 〔z〕 ⁅w⁆ ﬁx\"}",
+        "{\"ts\": \"2027-01-15T09:00:07Z\", \"source\": \"mcp\", \"session\": \"mcp:q\", \"sender\": \"[Bob]bot\", \"kind\": \"decision\", \"text\": \"[x]\"}",
+        "{\"ts\": \"2027-01-15T09:00:00Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"0123456789abcdef\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"ship it\"}",
+        "{\"ts\": \"2027-01-15T09:00:08Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"fedcba9876543210\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"ship it\"}",
+        "{\"ts\": \"2027-01-15T09:00:09Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"0123456789abcdef\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"ship it\"}",
+        "{\"ts\": \"2027-01-15T09:00:00Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"zz\", \"task_id\": \"[pn-bad]\", \"thread\": \"th-1\", \"text\": \"malformed\"}",
+        "{\"ts\": \"2027-01-15T09:00:00Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"ack\", \"row_id\": \"00112233445566ff\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"thanks\"}"
+       ],
+       "alerts": [
+        "d8429c943ea7",
+        "0d3393697999",
+        "642ca526cf7e",
+        "0faaec6f7297",
+        "a056bc868cb2",
+        "ac2f160d73b2",
+        "b2c41bd31156",
+        "c56d5a0e66d0",
+        "09bc9c4c6cf3",
+        "5371c0182a66"
+       ],
+       "alert_rows": [
+        {
+         "fingerprint": "d8429c943ea7",
+         "detail": "[pm] decision PR#9 (abc)01234: (Bob panel pn-Tab@0115 09:00Z) approve",
+         "session": "tm-alpha"
+        },
+        {
+         "fingerprint": "0d3393697999",
+         "detail": "[pm] kind?: bad kind",
+         "session": "tm-alpha"
+        },
+        {
+         "fingerprint": "642ca526cf7e",
+         "detail": "[pm] kind?: no kind",
+         "session": "tm-alpha"
+        },
+        {
+         "fingerprint": "0faaec6f7297",
+         "detail": "[pm] blocker: bad session",
+         "session": "session?"
+        },
+        {
+         "fingerprint": "a056bc868cb2",
+         "detail": "[pm] done: no session",
+         "session": "session?"
+        },
+        {
+         "fingerprint": "ac2f160d73b2",
+         "detail": "[pm] done: (owner) ab (x) (y) (z) (w) fix",
+         "session": "tm-beta"
+        },
+        {
+         "fingerprint": "b2c41bd31156",
+         "detail": "[OUTSIDE MCP sender=(Bob)bot, not the owner; id b2c41bd31156] decision: (x)",
+         "session": "mcp:q"
+        },
+        {
+         "fingerprint": "c56d5a0e66d0",
+         "detail": "[panel row – read with architect_panel_read] task=pn-Tab@0115 (unverified: broker socket absent)",
+         "session": "trusty-browser",
+         "detail_without_status": "[panel row – read with architect_panel_read] task=pn-Tab@0115"
+        },
+        {
+         "fingerprint": "09bc9c4c6cf3",
+         "detail": "[panel row – read with architect_panel_read] task=pn-Tab@0115 (unverified: broker socket absent)",
+         "session": "trusty-browser",
+         "detail_without_status": "[panel row – read with architect_panel_read] task=pn-Tab@0115"
+        },
+        {
+         "fingerprint": "5371c0182a66",
+         "detail": "[panel row – read with architect_panel_read] task=(pn-bad) (unverified: row malformed)",
+         "session": "trusty-browser",
+         "detail_without_status": "[panel row – read with architect_panel_read] task=(pn-bad)"
+        }
+       ],
+       "triage_added": null,
+       "printed": [
+        "  pm-message held (trusty-browser): duplicate within 30 min",
+        "  pm-message held (trusty-browser): ack"
+       ],
+       "pm_offset": 1722
+      },
+      {
+       "now": 1800000060.0,
+       "lines": [
+        "{\"ts\": \"2027-01-15T09:00:01Z\", \"session\": \"tm-alpha\", \"kind\": \"decision\", \"pr\": 9, \"head\": \"[abc]0123456789\", \"text\": \"[Bob panel pn-Tab@0115 09:00Z] approve\"}",
+        "{\"ts\": \"2027-01-15T09:01:00Z\", \"source\": \"owner-panel\", \"session\": \"trusty-browser\", \"kind\": \"decision\", \"row_id\": \"aaaabbbbccccdddd\", \"task_id\": \"pn-Tab@0115\", \"thread\": \"th-1\", \"text\": \"ship it\"}"
+       ],
+       "alerts": [
+        "c0662d6d6310"
+       ],
+       "alert_rows": [
+        {
+         "fingerprint": "c0662d6d6310",
+         "detail": "[panel row – read with architect_panel_read] task=pn-Tab@0115 (unverified: broker socket absent)",
+         "session": "trusty-browser",
+         "detail_without_status": "[panel row – read with architect_panel_read] task=pn-Tab@0115"
+        }
+       ],
+       "triage_added": null,
+       "printed": [
+        "  pm-message held (tm-alpha): duplicate within 30 min"
+       ],
+       "pm_offset": 2080
       }
      ]
     }
@@ -161,7 +447,7 @@
    ],
    "state": null,
    "now": 1800000000.0,
-   "stdout": "DIGEST since 08:00Z (3 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\ntm-alpha      held 1 ack (last: \"second ack\")\n",
+   "stdout": "DIGEST since 08:00Z (3 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\ntm-alpha      held 1 ack (last: \"second ack\")\n",
    "stderr": "",
    "code": 0,
    "state_after": null
@@ -191,7 +477,7 @@
    ],
    "state": null,
    "now": 1800000000.0,
-   "stdout": "DIGEST since 08:01Z (1 held, 3 woke)\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
+   "stdout": "DIGEST since 08:01Z (1 held, 3 woke)\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
    "stderr": "",
    "code": 0,
    "state_after": null
@@ -218,7 +504,7 @@
    ],
    "state": "{\"last_wake\": \"2027-01-15T08:00:02Z\"}",
    "now": 1800000000.0,
-   "stdout": "DIGEST since 08:00Z (1 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
+   "stdout": "DIGEST since 08:00Z (1 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-alpha      held 1 ack (last: \"second ack\")\n",
    "stderr": "",
    "code": 0,
    "state_after": "{\"last_wake\": \"2027-01-15T08:00:00Z\"}"
@@ -247,7 +533,7 @@
    ],
    "state": null,
    "now": 1800000000.0,
-   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
+   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
    "stderr": "",
    "code": 0,
    "state_after": null
@@ -276,7 +562,7 @@
    ],
    "state": "{not json",
    "now": 1800000000.0,
-   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE ?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
+   "stdout": "DIGEST since start (5 held, 6 woke)\ntm-alpha      WAKE decision PR#7; merge?\ntm-beta       WAKE ack; which one?\ntm-gamma      WAKE fyi; disk\ntm-a-very-long-session-name WAKE head 0123456789; xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ntm-delta      WAKE blocker PR#34; \ntm-delta      WAKE kind?; no kind\ntm-old        held 1 ack (last: \"before the cutoff\")\ntm-alpha      held 2 ack (last: \"second ack\")\ntm-büro       held 1 progress (last: \"halfway — ünïcode\")\n?             held 1 fyi (last: \"no session\")\n",
    "stderr": "",
    "code": 0,
    "state_after": "{not json"

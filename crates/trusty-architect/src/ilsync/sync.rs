@@ -187,6 +187,18 @@ pub fn sync(cx: &Cx<'_>, a: &Args, out: &mut String, err: &mut String) -> Result
             "B"
         };
         let iid = i.get("id").map_or_else(String::new, Json::py_str);
+        // #12294: the plan's snapshot is stale; ilio may have made and linked this item since (05bfbca1fc).
+        let twin = if dry { None } else { cx.open_item_for(&iid)? };
+        if let Some(twin) = twin.filter(Json::truthy) {
+            line(
+                out,
+                &format!(
+                    "skip create {iid}: open dashboard item {} already carries it",
+                    twin.py_str()
+                ),
+            );
+            continue;
+        }
         if body.get("task").is_none() {
             line(
                 out,

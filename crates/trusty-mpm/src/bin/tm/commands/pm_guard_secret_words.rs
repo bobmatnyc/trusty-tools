@@ -451,6 +451,7 @@ fn alternation_group(text: &str) -> Option<(usize, usize, Vec<&str>)> {
         if *byte != b'{' || (open > 0 && bytes[open - 1] == b'$') {
             continue;
         }
+        crate::commands::pm_guard_work_budget::spend(bytes.len() - open);
         let Some(close) = matching_brace_byte(bytes, open) else {
             continue;
         };

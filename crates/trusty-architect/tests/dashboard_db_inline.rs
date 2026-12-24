@@ -1,6 +1,7 @@
-//! #12294 C3: `dashboard-db.py`'s owner-item check (`check_inline_command`,
-//! freeze 2b2096bf06) on create, set, update and batch, against goldens
-//! recorded by running the frozen script (`tests/fixtures/dashboard-db-inline/gen.py`).
+//! #12294 C3: `dashboard-db.py`'s owner-item check (`check_inline_command`)
+//! and title and description rule (`check_item_text`, the `item-text-*` cases)
+//! on create, set, update and batch, against goldens recorded by running the
+//! script at freeze 8f07e79e0f (`tests/fixtures/dashboard-db-inline/gen.py`).
 
 use std::path::Path;
 use std::sync::Arc;

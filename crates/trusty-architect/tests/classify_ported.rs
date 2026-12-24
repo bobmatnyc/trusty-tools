@@ -550,8 +550,8 @@ fn test_account_field_parsed_and_truncation_ignored() {
         ))
         .account
     };
-    assert_eq!(acct("a@x.com").as_deref(), Some("a@x.com"));
-    let cut = parse_pane(&format!("{} · TM 1 ● | p | ✻a@x.co…\n", rc_base()));
+    assert_eq!(acct("a@example.com").as_deref(), Some("a@example.com"));
+    let cut = parse_pane(&format!("{} · TM 1 ● | p | ✻a@example.c…\n", rc_base()));
     assert_eq!(cut.account, None);
 }
 

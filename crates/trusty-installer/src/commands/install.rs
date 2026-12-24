@@ -66,6 +66,9 @@ use install_report::{
 mod install_member;
 #[path = "install_start.rs"]
 mod install_start;
+// #14016: the running installer keeps itself in a bulk install.
+#[path = "install_self.rs"]
+mod install_self;
 pub(super) use install_member::{binary_size, select_prebuilt_bin_path};
 use install_member::{install_one, is_integrity_failure};
 
@@ -287,6 +290,17 @@ pub fn run(
                 return 3;
             }
         }
+        // #14000: `tm fleet init` runs `git init`; refuse before placement if
+        // git is still missing after the phase (it has no auto-install command).
+        let git_required = super::python_prereq::required(mpm_selected, service_enabled);
+        if let Some(msg) = super::git_prereq::refusal(git_required, &phase_result.still_missing) {
+            if json {
+                let _ = render_json(&serde_json::json!({"command": "install", "error": msg}));
+            } else {
+                eprintln!("{msg}");
+            }
+            return 3;
+        }
     }
 
     // Confirm the blast radius (#1316 default-safe, hardened by #2112): probe
@@ -487,9 +501,12 @@ async fn install_all(
                     service_enabled,
                     force,
                 };
+                // #13675: the attested gate, so the browser broker restarts
+                // only over attested binaries, or unsigned ones on a host with
+                // no identity; never after a failed sign.
                 let (service_ok, service_detail) = signer
-                    .sign_then_start(&installed.path, &m.binaries(), || {
-                        install_start::start_member(m, &installed.path, &ctx)
+                    .sign_then_start_attested(&installed.path, &m.binaries(), |signing| {
+                        install_start::start_member(m, &installed, signing, &ctx)
                     })
                     .unwrap_or_else(|why| {
                         // The sign failure itself gates the exit via `with_signing`.
@@ -646,3 +663,8 @@ async fn install_all(
 #[cfg(test)]
 #[path = "install_tests.rs"]
 mod tests;
+
+// #13727: install runs outside a project folder.
+#[cfg(test)]
+#[path = "install_no_project_tests.rs"]
+mod no_project_tests;

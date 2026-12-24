@@ -286,6 +286,9 @@ mod tests {
             "track::reconcile",
             "drive_io",
         ];
+        // #12301 wire-3f: the live factory step is the one poller file that may
+        // name the cue writers, and only these of the list.
+        let live = src.join("poller/steps/ledger_factory_live.rs");
         let offenders: Vec<String> = files
             .iter()
             .filter(|p| !p.starts_with(&track))
@@ -294,13 +297,32 @@ mod tests {
                 // #12292: an unreadable source fails the guard, never passes it.
                 let t = std::fs::read_to_string(p)
                     .unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
-                writers.iter().any(|w| t.contains(w))
+                writers
+                    .iter()
+                    .filter(|w| **p != live || !LIVE_FACTORY_MAY_NAME.contains(w))
+                    .any(|w| t.contains(w))
                     || (t.contains("tasks::track::cli") && **p != tasks_bin)
             })
             .map(|p| p.display().to_string())
             .collect();
         assert!(files.len() > 50, "the walk found the sources");
         assert!(offenders.is_empty(), "live callers: {offenders:?}");
+        // #12301 wire-3c: the poller reaches `track` only through `overdue`,
+        // which names no cue writer and runs the factory check with write=false.
+        let overdue = std::fs::read_to_string(track.join("overdue.rs")).expect("overdue.rs");
+        for w in ["send_text", "auto_send", "record_dash_writes", "CuePorts"] {
+            assert!(!overdue.contains(w), "overdue.rs names the writer {w}");
+        }
+        let calls: Vec<&str> = overdue.split("factory::check(").skip(1).collect();
+        assert!(!calls.is_empty(), "overdue.rs runs the factory check");
+        for call in calls {
+            let args = call.split(')').next().unwrap_or_default();
+            let last = args.trim_end().trim_end_matches(',').trim_end();
+            assert!(
+                last.ends_with("false"),
+                "factory::check is called with write=false: {args:?}"
+            );
+        }
         let bin = std::fs::read_to_string(&tasks_bin).expect("the tasks binary");
         assert!(
             bin.contains("tasks::track::cli::{Deps, run}"),
@@ -312,6 +334,50 @@ mod tests {
             vec![(track.join("cli.rs"), 1)],
             "one trial root, in shadow_of"
         );
+    }
+
+    /// What the live factory step names besides `send_text`'s caller.
+    const LIVE_FACTORY_MAY_NAME: [&str; 5] = [
+        "track::factory",
+        "factory_send::",
+        "auto_send",
+        "CuePorts",
+        "drive_io",
+    ];
+
+    /// #12301 wire-3f: no second file can type a cue, the exception is in use
+    /// (a stale one would hide a new caller), and only the ledger steps build
+    /// the step.
+    #[test]
+    fn factory_live_is_the_only_poller_file_naming_the_cue_writers() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_files(&src, &mut files);
+        let naming = |words: &[&str], skip: &Path| -> Vec<PathBuf> {
+            let mut v: Vec<PathBuf> = files
+                .iter()
+                .filter(|p| !p.starts_with(skip))
+                .filter(|p| {
+                    let t = std::fs::read_to_string(p)
+                        .unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
+                    words.iter().any(|w| t.contains(w))
+                })
+                .cloned()
+                .collect();
+            v.sort();
+            v
+        };
+        let steps = src.join("poller/steps");
+        let live = steps.join("ledger_factory_live.rs");
+        for w in LIVE_FACTORY_MAY_NAME {
+            let got = naming(&[w], &src.join("tasks/track"));
+            assert_eq!(got, std::slice::from_ref(&live), "{w}");
+        }
+        // Split, so that this file does not hold the text it looks for.
+        let users = naming(&[concat!("factory_live", "(live,")], &live);
+        assert_eq!(users, [steps.join("ledger_fleet.rs")]);
+        let makers = naming(&[concat!("FactoryLive", "::new(")], &live);
+        assert_eq!(makers, [steps.join("ledger_cycle.rs")]);
     }
 
     /// Every file under `track` whose non-test code constructs a

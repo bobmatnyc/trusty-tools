@@ -10,6 +10,7 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Map, Value};
+use trusty_architect::classify::{Alert, alert};
 use trusty_architect::inbox::cursor::Inbox;
 use trusty_architect::inbox::digest;
 use trusty_architect::poller::pm_intake::pm_intake_step;
@@ -95,6 +96,67 @@ fn triage_records_match_python_goldens() -> TestResult {
             }
         }
     }
+    Ok(())
+}
+
+/// #13300: every wake alert, detail and session, equals the alert
+/// `fleet-poll.py`'s `alert()` builds from what `pm_intake.step` passed it
+/// at the pin: the `[pm]` tag, the bracket map, `kind?`, `session?`, the
+/// owner-panel tag and the row_id dedupe. An owner-panel row's status (the
+/// broker verifier's output, not ported) is compared without its suffix,
+/// `detail_without_status`. Red on origin/main 108e78d6a8: no `[pm]` tag, raw
+/// brackets, and a repeated owner text with a new row_id held as a duplicate.
+#[test]
+fn wake_alerts_match_python_render_goldens() -> TestResult {
+    let g = golden()?;
+    let mut checked = 0;
+    for case in arr(&g["triage"]) {
+        let name = text(&case["name"]);
+        for run in arr(&case["runs"]) {
+            let dry = run["dry_run"].as_bool().unwrap_or_default();
+            let dir = tempfile::tempdir()?;
+            let inbox = Inbox {
+                dir: dir.path().to_path_buf(),
+            };
+            append(&inbox.path("pm-acks.jsonl"), arr(&case["ack_rows"]))?;
+            append(&inbox.path("mcp-replies.jsonl"), arr(&case["reply_rows"]))?;
+            let (queue, triage) = (inbox.path("pm-messages.jsonl"), inbox.path("triage.jsonl"));
+            let mut state = Map::new();
+            for (i, step) in arr(&run["steps"]).iter().enumerate() {
+                let at = format!("{name} dry={dry} step {i}");
+                let now = step["now"].as_f64().unwrap_or_default();
+                append(&queue, arr(&step["lines"]))?;
+                let mut log = Vec::new();
+                let got = pm_intake_step(
+                    &mut state,
+                    &queue,
+                    &inbox,
+                    &triage,
+                    "tm-architect",
+                    now,
+                    dry,
+                    &mut log,
+                );
+                let want: Vec<Alert> = arr(&step["alert_rows"])
+                    .iter()
+                    .map(|r| {
+                        let detail = r.get("detail_without_status").unwrap_or(&r["detail"]);
+                        alert(
+                            "pm_message",
+                            text(&r["fingerprint"]),
+                            text(detail),
+                            text(&r["session"]),
+                            "",
+                            now,
+                        )
+                    })
+                    .collect();
+                assert_eq!(got.alerts, want, "{at}: wake alerts");
+                checked += want.len();
+            }
+        }
+    }
+    assert!(checked > 0, "the golden carries no alert_rows");
     Ok(())
 }
 

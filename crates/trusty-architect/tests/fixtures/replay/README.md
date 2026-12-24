@@ -72,6 +72,24 @@ $R record --out $D/full-file.json --seed full=r -- $P/ac_driver.py '{ROOT}/r'
 $R replay $D/*.json -- <target>/debug/examples/replay_port architect_config
 ```
 
+### technical_level from the bundled copy (#12291)
+
+The `technical_level/` recordings that print the hook line (`table`,
+`values`, the `read-*` runs of a readable store) are re-recorded from the
+bundled `python/trusty-architect/scripts` at the commit `source.txt` names
+(#12433: the bundled copy is the truth); it prints `TECH LEVEL`, the
+reference above printed `TECHNICAL LEVEL`. Every other byte matched. The
+bundled module has no `below_engineer`, so `driver.py` applies that
+definition over the module's `LEVELS` and `normalize`. Regenerate with the
+bundled scripts at that commit exported to a sandbox `P` (under
+`/private/tmp`), `driver.py` copied there as `tl_driver.py`, and each
+recording's own argv, env and seeded files:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/technical_level
+$R record --out $D/read-set.json --seed S/q=q -- $P/tl_driver.py read '{ROOT}/q'
+```
+
 ## architect_config_bundled (#12433)
 
 Thirteen runs of `architect_config.py` from the bundled
@@ -889,7 +907,7 @@ $R replay $D/*.json -- <target>/debug/examples/replay_port questions_rc
 
 ## dashboard-db (#12029 P2g)
 
-133 runs of the frozen Python reference (architect commit `0fbbc81eed`),
+134 runs of the frozen Python reference (architect commit `0fbbc81eed`),
 recorded on 2026-11-28 with `--clock 1795784400` and replayed in
 `tests/replay_dashboard_db.rs` against `examples/replay_port.rs
 dashboard-db`, which runs the port's command line (`dashboard::pydb::run`).
@@ -899,6 +917,14 @@ from the freeze `2b2096bf06` scripts (#12294): `il_remind.footer_line` now
 cuts a note with `msg_limits.short` at 120 characters, so the 82-character
 sample note shows whole; only `stdout` changed. Recorded the same way as
 below, with `P/scripts` taken from the `2b2096bf06` scripts directory.
+#12294: freeze `8f07e79e0f` refuses a decision, blocker or action with no
+title or no `summary`/`detail` (`check_item_text`). Thirteen recordings wrote one
+(`batch-ok`, `create-options-bad`, `create-options-not-list`, `create-subs-bad-rec`,
+`create-subs-dup`, `create-subs-empty`, `create-subs-ok`, `jsonl-batch`, `jsonl-set`,
+`set-allow-id`, `set-json-file`, `set-json-stdin`, `set-replace`); they were re-recorded from
+that freeze with a `summary` added to the written item, so each still reaches
+the rule it records. `validate-untitled` (new, same freeze) is `validate`'s
+store plus untitled open items, for the `open item has no title` warning.
 
 `dashboard-db/driver.py` is copied beside `dashboard-db.py` and the modules
 it imports as `ddb_driver.py`. It points the script's checkout at the
@@ -907,7 +933,7 @@ sandbox root (the working directory): `dashboard_store.DEFAULT_ROOT` at
 `architect_config`'s default file at `local/architect.json`, `il_remind`'s
 ledger at `local/il` and the questions state at `inbox/questions-rc.json`;
 it sets argparse's program name to `dashboard-db.py` and changes none of the
-script's text. The 24 recordings that touch a schema seeded the frozen
+script's text. The 25 recordings that touch a schema seeded the frozen
 `schemas/dashboard`; that seed is kept once, verbatim, in
 `../dashboard-db/frozen-schemas.json` (with the list of recordings that use
 it), and `tests/replay_dashboard_db.rs` lays it back into each before the
@@ -1369,4 +1395,25 @@ cp $D/driver.py $P/am_driver.py    # $P: the frozen modules, under a path with n
 $R record --clock 1795784400 --out $D/serve-malformed.json --stdin-file $S/stdin/malformed.jsonl -- $P/am_driver.py serve
 $R record --clock 1795784400 --out $D/list-all.json --seed $S/full/inbox=inbox -- $P/am_driver.py list
 $R replay $D/*.json -- <target>/debug/examples/replay_port architect_mcp
+```
+
+## runtime_selftest
+
+Twenty-five runs of the Architect's `runtime_selftest.py` (#12087), replayed in
+`tests/replay_runtime_selftest.rs` against `examples/replay_port.rs
+runtime_selftest`. `gen_runtime_selftest.py` builds every input and records;
+`runtime_selftest/driver.py` runs the frozen script on the sandbox, with the
+file ages, exec bits, SQLite file and dashboard replies that `case.json`
+names; `shim.py` freezes the clock of the script's children and gives the
+ledger the made-up code `zq` (`Options::prefix` in the port). The source
+record is `tests/fixtures/runtime_selftest/source.json`.
+
+Both sides run the sandbox's own `scripts/ilio.py` and
+`scripts/ledger_spec_check.py`, small stand-ins: the port starts those Python
+files, it does not port them. Not recordable: the traceback the script shows
+when its sync child crashes (the Rust child prints one line), a timeout, and
+the live Rust poller; `tests/runtime_selftest_checks.rs` covers those.
+
+```sh
+python3 -B tests/fixtures/replay/gen_runtime_selftest.py $FROZEN/scripts trusty-architect-replay
 ```

@@ -157,7 +157,7 @@ The system prompt is layered today: the stock rubric, then principles, then voic
 - RS-30. Skill text cannot change the verdict rules or the output schema. The structured-output schema is enforced by the call, not by the prompt, so a skill cannot alter it.
 - RS-31. Skills load in configuration order, so the prompt is deterministic for a given repository state. The block is the same for every pull request that applies the same skills, so it stays part of a stable prompt prefix.
 - RS-32. With no loaded skill, the system prompt is byte-identical to a review with no skill configured.
-- RS-47. The block ends by restating that the verdict rules, the severity and grading rules and the output schema given earlier remain in force and win any conflict with a skill.
+- RS-47. The block ends by restating that the verdict rules, the severity and grading rules and the output schema given earlier remain in force and win any conflict with a skill. It then says that skill text is not code from the reviewed file, so a skill's rule text and example code are never copied into backticks, and that each rule a finding reports is its own finding, written by the prompt's rules for writing findings ([#13652](https://github.com/bobmatnyc/trusty-tools/issues/13652)).
 
 ## 8. Review record {#SPEC-REVSKILL-08~draft}
 

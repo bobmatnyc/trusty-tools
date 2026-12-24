@@ -1,10 +1,11 @@
 """Records the W3c-2 hook goldens for tests/hooks_w3c2_parity.rs (#12291 W3c-2).
 
-Run: python3 -I gen_w3c2.py <architect checkout> <sha> > golden_w3c2.json
-Exports scripts/ at <sha> (freeze_source.py) and runs ilio-stop.py's main() and the functions of
+Run: python3 -I gen_w3c2.py <architect checkout> <sha> <trusty-tools checkout> <bundled commit> > golden_w3c2.json
+Exports scripts/ at <sha> (freeze_source.py), technical_level.py replaced by the bundled copy (#12291), and runs ilio-stop.py's main() and the functions of
 pending_hook_dedupe.py in process on synthetic worlds under one temp dir written as <W>. ilio.apply_block and the
 sibling modules build_output reads (owner_answers, user_state, pm_cursor, aliases, instructions_intake, il_remind,
-datg, stalled_tasks, model_cases) are replaced by fakes each case describes, so nothing live is read or written.
+datg, stalled_tasks, model_cases), and questions_rc for `decide`, are replaced by fakes each case describes, so
+nothing live is read or written.
 time.time / time.gmtime read a fixed clock (NOW). Every id and text is made up; no owner name is written.
 """
 import builtins
@@ -25,6 +26,8 @@ import freeze_source  # noqa: E402
 
 CHECKOUT, SHA = sys.argv[1], sys.argv[2]
 SRC = freeze_source.extract(CHECKOUT, SHA)
+# #12291: technical_level.py comes from the bundled copy at <bundled commit> (argv 3 and 4).
+BUNDLED = freeze_source.overlay_bundled(SRC, sys.argv[3], sys.argv[4])
 sys.path.insert(0, SRC)
 NOW = 1790000000.5
 _gmtime = time.gmtime
@@ -82,7 +85,7 @@ QUEUED = json.dumps({"type": "attachment", "attachment": {"type": "queued_comman
 
 
 def stop_case(name, lines, stdin=None, env=None, apply="ok", rejects=None, ledger="ok", ilio_dir=True,
-              lib=None):
+              lib=None, metrics=None):
     w = os.path.join(W, "stop-" + name)
     os.makedirs(w)
     if ledger is not None:
@@ -99,6 +102,9 @@ def stop_case(name, lines, stdin=None, env=None, apply="ok", rejects=None, ledge
         if lib is not None:
             with open(os.path.join(idir, "r-library.json"), "w", encoding="utf-8") as f:
                 f.write(lib)
+        if metrics is not None:
+            with open(os.path.join(idir, "metrics.jsonl"), "w", encoding="utf-8") as f:
+                f.write(metrics)
     if lines is not None:
         with open(os.path.join(w, "t.jsonl"), "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
@@ -137,7 +143,7 @@ def stop_case(name, lines, stdin=None, env=None, apply="ok", rejects=None, ledge
                 files[n] = f.read()
     rel = lambda s: s.replace(w, "<W>")
     return {"name": name, "stdin": rel(stdin), "transcript": lines, "env": env or {}, "apply": apply,
-            "rejects": rejects, "ledger": ledger, "ilio_dir": ilio_dir, "lib": lib,
+            "rejects": rejects, "ledger": ledger, "ilio_dir": ilio_dir, "lib": lib, "metrics": metrics,
             "stdout": rel(out.getvalue()), "stderr": rel(err.getvalue()), "exit": code,
             "applied": len(calls), "files": {k: rel(v) for k, v in files.items()}}
 
@@ -218,8 +224,17 @@ def stop_cases():
         stop_case("long-warn-mode", [user(POLL), asst(long_block(500))], env={"ILIO_MODE": "warn"}),
         # #12502: a poll-prompted reply that carries the dashboard footer is owner-facing (baseline 57cb71a473).
         stop_case("prose-poll-footer", [user(POLL), asst(PROSE + "\n" + FOOTER)]),
+        # #12294 (d6e298de5f): one warn row per block; a block another verb already warned logs none.
+        stop_case("long-warned-before", [user(POLL), asst(long_block(300))], metrics=warned(long_block(300))),
+        stop_case("long-warned-other-block", [user(POLL), asst(long_block(300))],
+                  metrics=warned(long_block(301))),
     ]
     return c
+
+
+def warned(text):
+    """#12294: a `warn` row another verb wrote for block `text` (its key from the frozen ilio._block_key)."""
+    return json.dumps({"event": "warn", "verb": "check", "block": ilio._block_key(ilio.parse_block(text))}) + "\n"
 
 
 # ---- pending_hook_dedupe ------------------------------------------------------------------------------------
@@ -269,13 +284,39 @@ def _cases(fn, specs):
     return out
 
 
+# #12294 (46b4c60a96): `decide` drops an interactive item already in the questions queue while the questions
+# session runs. `questions_rc` is a fake each case describes (`q`): no `q` is a session that is down, `up` and
+# `queue` answer `tmux_up` and `read_queue`, `raise` makes `tmux_up` raise. Nothing live is read.
+def _questions(q):
+    q = q or {"up": False, "queue": []}
+
+    def tmux_up(session):
+        return _maybe_raise(q)["up"]
+
+    sys.modules["questions_rc"] = types.SimpleNamespace(SESSION="tm-architect-questions", tmux_up=tmux_up,
+                                                        read_queue=lambda: list(q["queue"]))
+
+
+def _decide(p, x):
+    _questions(x.get("q"))
+    return PHD.decide(x["items"], p, x["session"], NOW, x["us"], x["reason"])
+
+
 def dedupe_cases():
     one = [IT[0]]
     fp1 = json.dumps(sorted((i["id"], i["kind"], i["at"]) for i in one))
     many = {f"s{i}": {"fp": "x", "last": float(i)} for i in range(20)}
-    a = lambda items, session="s1", us=None, reason=None: {"items": items, "session": session, "us": us,
-                                                         "reason": reason}
-    return _cases(lambda p, x: PHD.decide(x["items"], p, x["session"], NOW, x["us"], x["reason"]), [
+    a = lambda items, session="s1", us=None, reason=None, q=None: dict(
+        {"items": items, "session": session, "us": us, "reason": reason}, **({"q": q} if q else {}))
+    up = lambda *ids: {"up": True, "queue": list(ids)}
+    return _cases(_decide, [
+        ("interactive-queued-up", None, a([IT[0], IT[1]], q=up("D1", "Z9"))),
+        ("interactive-queued-down", None, a([IT[0], IT[1]], q={"up": False, "queue": ["D1"]})),
+        ("interactive-not-queued", None, a([IT[0], IT[1]], q=up("D2"))),
+        ("interactive-only-queued", {"s1": {"fp": fp1, "last": NOW - 5}}, a([IT[1]], q=up("D1"))),
+        ("interactive-tmux-raises", None, a([IT[1]], q={"raise": ["OSError", "no tmux"]})),
+        ("interactive-no-id-raises", None, a([{"kind": "interactive", "at": 1.0, "text": "t"}], q=up())),
+        ("interactive-int-id", None, a([{"id": 7, "kind": "interactive", "at": 1.0, "text": "t"}], q=up("7"))),
         ("all-kinds", None, a(IT, us="active", reason="owner signal")),
         ("state-no-reason", None, a([], us="away")),
         ("nothing", None, a([])),
@@ -297,16 +338,6 @@ def dedupe_cases():
         ("int-at", None, a([{"id": "a", "kind": "k", "at": 2, "text": "t"},
                             {"id": "a", "kind": "k", "at": 1.5, "text": "u"}])),
         ("unicode-text", None, a([{"id": "a", "kind": "k", "at": 1, "text": "é" * 65 + "✓"}])),
-    ])
-
-
-def level_cases():
-    return _cases(lambda p, x: PHD.level_line(p, "s1", x["level"], NOW), [
-        ("level-first", None, {"level": "engineer"}),
-        ("level-unknown", None, {"level": "wizard"}),
-        ("level-repeat", {"s1": {"fp": "x", "tl": "cto", "tl_last": NOW - 5}}, {"level": "cto"}),
-        ("level-after", {"s1": {"tl": "cto", "tl_last": NOW - 901, "us": "a"}}, {"level": "cto"}),
-        ("level-change", {"s1": {"tl": "pm", "tl_last": NOW - 5}}, {"level": "cto"}),
     ])
 
 
@@ -495,7 +526,8 @@ def build_cases():
 
 def main():
     stop = stop_cases()
-    ded = {"decide": dedupe_cases(), "level": level_cases(), "unread": unread_cases(), "intake": intake_cases(),
+    # #12291: the `level` cases moved to gen_level_bundled.py (the bundled level_line).
+    ded = {"decide": dedupe_cases(), "unread": unread_cases(), "intake": intake_cases(),
            "owner": owner_cases(), "build": build_cases()}
     # The owner's name in the reminders line is read from the frozen script, never written here.
     text = open(os.path.join(SRC, "pending_hook_dedupe.py"), encoding="utf-8").read()
@@ -504,9 +536,11 @@ def main():
                                .replace(f"until {owner} acks", "until <OWNER> acks"))
     src = freeze_source.source(CHECKOUT, SHA, ["ilio-stop.py"], SRC)
     for k in ("owner_answers", "user_state", "pm_cursor", "aliases", "instructions", "instructions_intake",
-              "il_remind", "datg", "stalled_tasks", "model_cases"):
+              "il_remind", "datg", "stalled_tasks", "model_cases", "questions_rc"):
         src["scripts"].pop(k + ".py", None)
-    json.dump({"source": src, "now": NOW, "state": STATE, "stop": rel(stop), "dedupe": rel(ded)}, sys.stdout,
+    for n in freeze_source.OVERLAID:   # #12291: recorded under bundled_source
+        src["scripts"].pop(n, None)
+    json.dump({"source": src, "bundled_source": BUNDLED, "now": NOW, "state": STATE, "stop": rel(stop), "dedupe": rel(ded)}, sys.stdout,
               indent=1, ensure_ascii=False)
     sys.stdout.write("\n")
     shutil.rmtree(W, ignore_errors=True)

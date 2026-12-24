@@ -108,8 +108,8 @@ fn send(ex: &mut dyn Exchange, route: &str, reply: Reply) -> io::Result<()> {
 /// Why: `dashboard_add.handle`: the Add task and Add goal forms.
 /// What: [`admitted`], [`body`], then `pyadd::post` over the server's store,
 /// the IL, `datg` and the in-process `dashboard-db`. The caller's dispatch
-/// invalidates the media cache after the write, a failed one too (the
-/// Python's `finally: store.invalidate()`; this store keeps no memo).
+/// invalidates the media cache and the server store's list memo after the
+/// write, a failed one too (the Python's `finally: store.invalidate()`, #13585).
 /// Test: `add_reproduces_the_status_table`, `an_uncaught_add_is_a_500_with_a_json_body`.
 ///
 /// # Errors
@@ -168,32 +168,37 @@ pub(super) fn remind(v: &LiveViews, parts: &[String], ex: &mut dyn Exchange) -> 
 
 /// Why: `dashboard_lifecycle.handle`: the session token and the project
 /// lifecycle verbs.
-/// What: the body is read first (the request is already in memory; a length
-/// the guard refuses reads nothing), then `lifecycle::dashboard::handle`
-/// runs the mode check, the guard ([`refusal`]), and the verb. The token
-/// passed is reached only for `session`, which the guard refuses when no
-/// token was made.
+/// What: `lifecycle::dashboard::admit` runs the mode check and the guard
+/// ([`refusal`]); only an admitted request has its body read, then
+/// `lifecycle::dashboard::answer` runs the verb. The token passed is reached
+/// only for `session`, which the guard refuses when no token was made.
 /// Test: `session_token_is_stable_per_instance`, `lifecycle_run_updates_state_and_ledger`,
-/// `lifecycle_second_run_is_409`.
+/// `lifecycle_second_run_is_409`, `a_refused_lifecycle_write_reads_no_body`.
 ///
 /// # Errors
 /// The response write failed.
 pub(super) fn projects(v: &LiveViews, parts: &[String], ex: &mut dyn Exchange) -> io::Result<()> {
-    let n = {
-        let header = |h: &str| ex.header(h).map(str::to_owned);
-        content_length(&header)
-    };
-    let raw = match n {
-        Some(n) => ex.read_body(n)?,
-        None => Vec::new(),
-    };
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
     let mode = if v.architect { "architect" } else { "session" };
-    let reply = {
+    // #14001: the guard runs before the body is read.
+    let admitted = {
         let view: &dyn Exchange = &*ex;
-        let guard = |kind: &str| refusal(v, view, kind);
-        let token = v.csrf.token().unwrap_or_default();
-        lifecycle::handle(mode, &parts, guard, &raw, token, &v.lifecycle)
+        lifecycle::admit(mode, &parts, |kind: &str| refusal(v, view, kind))
+    };
+    let reply = match admitted {
+        Err(reply) => reply,
+        Ok(verb) => {
+            let n = {
+                let header = |h: &str| ex.header(h).map(str::to_owned);
+                content_length(&header)
+            };
+            let raw = match n {
+                Some(n) => ex.read_body(n)?,
+                None => Vec::new(),
+            };
+            let token = v.csrf.token().unwrap_or_default();
+            lifecycle::answer(verb, &raw, token, &v.lifecycle)
+        }
     };
     if let Some(line) = &reply.log {
         tracing::warn!("{}", line.trim_end());

@@ -120,7 +120,7 @@ pub(crate) fn has_ctrl(s: &str) -> bool {
     )
 }
 
-/// The live status commands: `DATG_CMD` (else the il port in `bin_dir`) with
+/// The live status commands: `DATG_CMD` (else the il port in `bin_dir` with `datg`) with
 /// `--project local/il digest`, and `DASHBOARD_DB_CMD` (else the dashboard-db
 /// port) with `summary`; each variable replaces the script's `python3 <script>`.
 ///
@@ -134,12 +134,10 @@ pub fn live_status(
         let p = bin_dir.map_or_else(|| PathBuf::from(name), |d| d.join(name));
         vec![p.to_string_lossy().into_owned()]
     };
-    let mut datg = crate::bootstrap::command_var(
-        env,
-        "trusty-architect-mcp",
-        "DATG_CMD",
-        &sibling("trusty-architect-il"),
-    )?;
+    // #13693: the il port takes the program name (`datg`) first, as in il-jobs (#12294).
+    let mut il = sibling("trusty-architect-il");
+    il.push("datg".to_owned());
+    let mut datg = crate::bootstrap::command_var(env, "trusty-architect-mcp", "DATG_CMD", &il)?;
     datg.extend(["--project", "local/il", "digest"].map(String::from));
     let mut db = crate::bootstrap::command_var(
         env,

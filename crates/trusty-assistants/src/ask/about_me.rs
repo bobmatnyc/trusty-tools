@@ -20,9 +20,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::agenda_tool::AGENDA_TOOL_NAME;
+use super::archive_eligibility::MAIL_LABEL_TOOLS;
+use super::availability_tool::AVAILABILITY_TOOL_NAME;
 use super::calendar::CALENDAR_TOOL_NAME;
 use super::config::{
     AskKind, AskLimits, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS, DEFAULT_MAX_TURNS,
@@ -39,11 +41,13 @@ use super::okg_search::OKG_SEARCH_TOOL_NAME;
 use super::owner_turns::{AskOrigin, AskTurn};
 use super::propose_handoff::PROPOSE_HANDOFF_TOOL_NAME;
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
+use super::shared_mcp::LoadedMcp;
 use super::skills::catalog::NATIVE_TOOLS;
 use super::tasks::TASKS_TOOL_NAME;
 use super::threads::Origin;
 use super::tools::google_create::{DRIVE_CREATE_TOOL_NAME, GMAIL_DRAFT_TOOL_NAME};
-use super::tools::{AskTools, build_registry_bound, is_read_only};
+use super::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
+use super::tools::{AskTools, build_registry_with, is_read_only};
 use super::workspace_edit::WORKSPACE_EDIT_TOOL_NAME;
 use crate::agents::FALLBACK_MODEL;
 use crate::assistants::AssistantHome;
@@ -466,6 +470,8 @@ fn over_cap_body() -> String {
 fn listed_class(name: &str) -> Option<&'static str> {
     match name {
         PROPOSE_HANDOFF_TOOL_NAME => Some("proposes"),
+        // #12797: reads only, but the owner's handoffs; a read-only turn never holds it.
+        HANDOFF_STATUS_TOOL_NAME => Some("owner_read"),
         SEND_EMAIL_TOOL_NAME => Some("sends_after_approval"),
         // #12974: the private invite copy writes only after the owner's yes.
         COPY_TOOL_NAME => Some("writes_after_approval"),
@@ -474,11 +480,17 @@ fn listed_class(name: &str) -> Option<&'static str> {
         GMAIL_DRAFT_TOOL_NAME | DRIVE_CREATE_TOOL_NAME | WORKSPACE_EDIT_TOOL_NAME => Some("write"),
         // #12453 M47: own-palace memory, owner-channel turns only.
         MEMORY_REMEMBER_TOOL_NAME | MEMORY_FORGET_TOOL_NAME => Some("write"),
+        // #13772: mail archive and label writes, wrapped and screened for eligibility.
+        _ if MAIL_LABEL_TOOLS.contains(&name) => Some("write"),
         // #12453 F1: every read is named; the default below is deny.
         ABOUT_ME_TOOL_NAME
         | SERVICE_DIRECTORY_TOOL_NAME
         | OKG_SEARCH_TOOL_NAME
         | CONFLICTS_TOOL_NAME
+        // #13773: free slots, read-only.
+        | AVAILABILITY_TOOL_NAME
+        // #13783: the joined agenda, read-only.
+        | AGENDA_TOOL_NAME
         | MEMORY_LIST_TOOL_NAME
         // #13437: the native task lists, read-only.
         | TASK_LISTS_TOOL_NAME => Some("read"),
@@ -552,6 +564,8 @@ pub(super) fn origin_name(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::Chat) => "chat",
         // #12975: the console's verified owner.
         Some(AskOrigin::ChatOwner) => "chat_owner",
+        // #12797: the plan runner's finished-handoff turn.
+        Some(AskOrigin::HandoffFinished) => "handoff_finished",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }
@@ -568,10 +582,11 @@ impl super::AskEngine {
 
     /// This ask's registry, built through the gate with this ask's facts.
     ///
-    /// What: [`build_registry_bound`] over the engine's binding, else the
-    /// home's own [`ConfigAccountBinding`], as `build_registry` does.
+    /// What: `build_registry_bound`'s registry over the engine's binding, else
+    /// the home's own [`ConfigAccountBinding`], as `build_registry` does.
+    /// #13633: its trusty-search reads are held to `mcp`'s spawn pin.
     /// Test: `super::tests::about_me_tests::about_me_reports_the_asks_model_and_turn`.
-    pub(super) fn ask_tools(&self, mcp: &McpToolSet, limits: &AskLimits) -> AskTools {
+    pub(super) fn ask_tools(&self, mcp: &LoadedMcp, limits: &AskLimits) -> AskTools {
         let binding: SharedBinding = match &self.account_binding {
             Some(binding) => Arc::clone(binding),
             None => Arc::new(ConfigAccountBinding::for_home(&self.home)),
@@ -585,6 +600,16 @@ impl super::AskEngine {
             thread_origin: self.thread.as_ref().map(|t| t.origin),
         };
         // #12832: `save_markdown` writes into this ask's own file store.
-        build_registry_bound(&self.home, mcp, binding, turn, &self.file_session())
+        // #13633: trusty-search held to the pin the set was spawned with.
+        let pin = mcp.search_pin().map(str::to_string);
+        build_registry_with(
+            &self.home,
+            mcp,
+            binding,
+            turn,
+            &self.file_session(),
+            true,
+            pin,
+        )
     }
 }

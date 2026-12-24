@@ -21,7 +21,7 @@ from test_dashboard_store import serve  # noqa: E402
 
 PAGES = [os.path.join(os.path.dirname(HERE), p) for p in
          ("templates/dashboard/index.html",)]
-ABS = "/srv/architect/local/briefs/"
+ABS = "/srv/repo/local/briefs/"
 
 
 class TestFilesRoute(unittest.TestCase):
@@ -94,7 +94,7 @@ class TestLinkSplit(unittest.TestCase):
 
     def test_path_outside_briefs_is_not_linked(self):
         for page in PAGES:
-            parts = self.split(page, "/srv/architect/local/state.md and " + ABS)
+            parts = self.split(page, "/srv/repo/local/state.md and " + ABS)
             self.assertEqual([p for p in parts if "href" in p], [])
 
 

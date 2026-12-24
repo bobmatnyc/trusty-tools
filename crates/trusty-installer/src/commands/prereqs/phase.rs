@@ -307,12 +307,14 @@ fn real_exec(cmd: &str) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::commands::prereqs::hints::{Os, PkgMgr, PlatformInfo};
+    use crate::commands::prereqs::privilege::Privilege;
 
     fn linux_apt() -> PlatformInfo {
         PlatformInfo {
             os: Os::Linux,
             pkg_mgr: Some(PkgMgr::Apt),
             npm_available: false,
+            privilege: Privilege::Sudo,
         }
     }
 
@@ -321,6 +323,7 @@ mod tests {
             os: Os::Unknown,
             pkg_mgr: None,
             npm_available: false,
+            privilege: Privilege::Sudo,
         }
     }
 

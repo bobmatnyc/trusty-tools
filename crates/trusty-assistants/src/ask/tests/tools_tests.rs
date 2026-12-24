@@ -11,6 +11,8 @@ use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
+use crate::ask::agenda_tool::AGENDA_TOOL_NAME;
+use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
 use crate::ask::memory_write::MEMORY_WRITE_TOOLS;
@@ -186,15 +188,21 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
 const ASK_NATIVE_TOOLS: &[&str] = &[
     // #12945: the read-only `about_me`, registered inside the gate.
     ABOUT_ME_TOOL_NAME,
+    // #13773: the free-slot read, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,
     FIND_TOOL_NAME,
+    // #12797: the owner's read of a keyed handoff's state.
+    crate::ask::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
     // #12832 crit 7: the read of a saved file, offered beside `save_markdown`.
     "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
+    // #13783: the agenda read, registered with no grant.
+    AGENDA_TOOL_NAME,
     // #12453: the read-only `service_directory`, registered inside the gate.
     "service_directory",
     // #13437: the read-only native task lists.
@@ -272,6 +280,8 @@ fn with_project(home: &AssistantHome) -> tempfile::TempDir {
 /// Test: itself.
 #[tokio::test]
 async fn propose_handoff_writes_only_a_pending_proposal() {
+    // #12453: the ask path reads $HOME through isolation::user_home; hold the lock.
+    let _home_lock = crate::test_env::lock_home();
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let _project = with_project(&home);
@@ -325,7 +335,8 @@ async fn propose_handoff_writes_only_a_pending_proposal() {
 async fn propose_handoff_refuses_an_unset_project_dir() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let tool = ProposeHandoffTool::new(home.clone());
+    // See #12453: a temp user home, never `$HOME`.
+    let tool = ProposeHandoffTool::new(home.clone(), Some(tmp.path().to_path_buf()));
     match tool
         .execute(json!({ "task": "do it", "target": "tm" }))
         .await
@@ -348,7 +359,7 @@ async fn propose_handoff_refuses_an_unset_project_dir() {
 async fn propose_handoff_refuses_an_approved_run() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let tool = ProposeHandoffTool::new(home.clone());
+    let tool = ProposeHandoffTool::new(home.clone(), None);
     let args = json!({ "task": "add a retry", "target": "architect", "key": "a-1" });
     let turn = engine_turn(&format!("ta-ask:{}", home.id()), None)
         .with_origin(Some(AskOrigin::Cli))
@@ -371,7 +382,7 @@ async fn propose_handoff_refuses_an_approved_run() {
 async fn propose_handoff_to_the_architect_needs_no_project_dir() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let tool = ProposeHandoffTool::new(home.clone());
+    let tool = ProposeHandoffTool::new(home.clone(), None);
     let args = json!({ "task": "add a retry", "target": "architect", "key": "a-1" });
     let body = |result: ToolResult| match result {
         ToolResult::Success { text, .. } => serde_json::from_str::<Value>(&text).unwrap(),
@@ -403,13 +414,14 @@ async fn propose_handoff_to_the_architect_needs_no_project_dir() {
 
 /// Why: #12453 M22 item 4 — the assistant says it did not do the work
 /// (#12832: the request is proposed, awaiting approval, not handed off),
-/// coding requests go to the Architect, and the shipped templates
+/// coding requests default to Trusty Code, and the shipped templates
 /// still say the assistant is not a coder.
 /// Test: itself.
 #[test]
 fn the_system_prompt_says_a_handoff_is_not_doing_the_work() {
     let tmp = tempfile::tempdir().unwrap();
     let prompt = crate::ask::system_prompt(&instance(&tmp), "be brief");
+    assert!(prompt.contains("target `tc` for Trusty Code"), "{prompt}");
     assert!(prompt.contains("target `architect`"), "{prompt}");
     // #12832: proposed and awaiting approval, never "handed off".
     assert!(
@@ -523,10 +535,12 @@ async fn okg_search_reports_unreadable_paths() {
     }
 }
 
-/// #11650 item 5: the walk reads at most `MAX_FILES_SCANNED` files and says
-/// it stopped.
+/// #11650 item 5: the search reads at most `MAX_FILES_SCANNED` files and
+/// says it stopped. #13620: the files are the index's hits, here an index
+/// that returns every file whatever `top_k` asks.
 #[tokio::test]
 async fn okg_search_stops_at_the_scan_budget() {
+    use crate::ask::okg_index::seam;
     use crate::ask::okg_search::MAX_FILES_SCANNED;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -535,8 +549,20 @@ async fn okg_search_stops_at_the_scan_budget() {
     for i in 0..MAX_FILES_SCANNED {
         std::fs::write(okg.join(format!("a{i:05}.md")), "filler\n").unwrap();
     }
-    // Sorted last, so only a walk past the budget would find it.
+    // Sorted last, so only a read past the budget would find it.
     std::fs::write(okg.join("z-last.md"), "CFO is Jane.\n").unwrap();
+    let all: Vec<Value> = seam::indexed(&okg)
+        .into_iter()
+        .map(|rel| json!({ "file": rel }))
+        .collect();
+    let root = okg.clone();
+    let answer: seam::Answer = Arc::new(move |method: &str, _: &Value| -> Result<Value, String> {
+        match method {
+            "search.index.status" => Ok(json!({ "root_path": &root, "status": "ready" })),
+            _ => Ok(json!({ "results": &all })),
+        }
+    });
+    seam::bind(&okg, seam::Backend::Custom(answer));
 
     match OkgSearchTool::new(&okg)
         .execute(json!({ "query": "cfo" }))
@@ -551,4 +577,91 @@ async fn okg_search_stops_at_the_scan_budget() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn code_command_proposes_once_and_status_only_reads() {
+    use crate::ask::owner_turns::{WINDOW_FORMAT_NOTE, WINDOW_NAME_REQUEST};
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let _project = with_project(&home);
+    let llm = Arc::new(Scripted::new(vec![]));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::ChatOwner));
+    let question = format!("/code add retry\nwith tests{WINDOW_FORMAT_NOTE}{WINDOW_NAME_REQUEST}");
+    let answer = engine.ask(&question).await.unwrap();
+    let path = Approvals::path_for(&home);
+    let proposals = Approvals::open(&path).await.unwrap().proposals();
+    assert_eq!(proposals.len(), 1);
+    let (key, proposal) = proposals.iter().next().unwrap();
+    assert_eq!(proposal.target, crate::handoff::Target::Tc);
+    assert_eq!(proposal.task, "add retry\nwith tests");
+    assert_eq!(proposal.decision, None);
+    assert!(
+        answer.contains(&format!("ta approve {} {key}", home.id())),
+        "{answer}"
+    );
+    let before = std::fs::read(&path).unwrap();
+    let status = engine.ask(&format!("/code-status {key}")).await.unwrap();
+    assert!(status.contains("awaiting your approval"), "{status}");
+    assert_eq!(before, std::fs::read(&path).unwrap());
+    assert!(llm.requests().is_empty());
+    assert!(!Ledger::path_for(&home).exists());
+}
+
+#[tokio::test]
+async fn code_command_refuses_indirect_or_unverified_turns() {
+    use crate::ask::AskKind;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let _project = with_project(&home);
+    let llm = Arc::new(Scripted::new(vec![]));
+    // See #12453: every origin but the owner's two channels, and no origin at all.
+    for (origin, kind) in [
+        (Some(AskOrigin::Chat), AskKind::Ask),
+        (Some(AskOrigin::Event), AskKind::Ask),
+        (Some(AskOrigin::Plan), AskKind::Ask),
+        (Some(AskOrigin::Mcp), AskKind::Ask),
+        (Some(AskOrigin::HandoffFinished), AskKind::Ask),
+        (Some(AskOrigin::Unknown), AskKind::Ask),
+        (None, AskKind::Ask),
+        (Some(AskOrigin::ChatOwner), AskKind::Digest),
+    ] {
+        let engine = AskEngine::new(home.clone(), llm.clone())
+            .with_mcp_config(empty_servers(&tmp))
+            .with_origin(origin)
+            .with_kind(kind);
+        for command in ["/code fix this", "/code-status test"] {
+            let answer = engine.ask(command).await.unwrap();
+            assert!(answer.contains("verified owner"), "{answer}");
+        }
+    }
+    assert!(llm.requests().is_empty());
+    assert!(!Approvals::path_for(&home).exists());
+    assert!(!Ledger::path_for(&home).exists());
+}
+
+/// Why: #12453 — `/code` from the owner names why a project_dir that is not
+/// an isolated coding directory gets no proposal.
+/// Test: itself.
+#[tokio::test]
+async fn code_command_names_a_project_dir_that_is_not_isolated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let gone = tmp.path().join("gone");
+    std::fs::write(
+        home.config_path(),
+        format!("id = \"assistant\"\nproject_dir = \"{}\"\n", gone.display()),
+    )
+    .unwrap();
+    let llm = Arc::new(Scripted::new(vec![]));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::ChatOwner));
+    let answer = engine.ask("/code fix this").await.unwrap();
+    assert!(answer.contains("Nothing was proposed"), "{answer}");
+    assert!(answer.contains("is not usable"), "{answer}");
+    assert!(llm.requests().is_empty());
+    assert!(!Approvals::path_for(&home).exists());
 }

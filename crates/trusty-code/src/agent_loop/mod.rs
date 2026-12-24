@@ -46,8 +46,12 @@ mod cadence;
 mod compaction;
 #[path = "compaction_control.rs"]
 mod compaction_control;
+// #13775: the request file that drops old turns in micro mode.
+mod drop_file;
 mod error;
 mod goals;
+// #13775: the meter, dropped turns, overflow and endings of micro mode.
+mod micro;
 // #12738: a reply cut off at max_tokens is retried once, then an error.
 mod output_cap;
 mod sink;
@@ -73,8 +77,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::llm::{
-    CacheControl, ChatMessage, ChatRequest, ChatResponse, InferenceAdapter, RequestUsageConfig,
-    ToolCall, ToolCallExtractError, ToolCallExtractor, ToolDefinition,
+    ChatRequest, ChatResponse, InferenceAdapter, RequestUsageConfig, ToolCall,
+    ToolCallExtractError, ToolCallExtractor, ToolDefinition,
 };
 use crate::mode::HarnessMode;
 use crate::perf::PerfCollector;
@@ -88,8 +92,10 @@ pub use compaction::CompactionConfig;
 // instead of duplicating it.
 pub use boundary::SteerInbox;
 pub(crate) use compaction::estimate_tokens;
+pub(crate) use drop_file::DropFile;
 pub use error::AgentLoopError;
 pub use goals::{GOAL_SLOT_COUNT, GoalSlot, GoalSlotError, GoalSlots, GoalSource};
+pub use micro::RunMeter;
 pub use sink::{ContextBudgetSnapshot, ToolEventSink};
 pub use transcript::Transcript;
 
@@ -310,6 +316,8 @@ pub struct AgentLoop {
     /// #12707: messages `session.send` queued while this loop runs; see
     /// [`Self::with_steer_inbox`].
     steer: Option<SteerInbox>,
+    /// #13775: where a micro run asks to drop turns. `None` in every other mode.
+    drop_file: Option<DropFile>,
 }
 
 impl AgentLoop {
@@ -345,6 +353,7 @@ impl AgentLoop {
             suppress_redundant_reruns: false,
             permissions: None,
             steer: None,
+            drop_file: None,
         }
     }
 
@@ -607,6 +616,8 @@ impl AgentLoop {
         perf: &mut PerfCollector,
     ) -> Result<AgentOutput, AgentLoopError> {
         let schemas = self.tool_definitions();
+        // #13698: the compaction note names only tools this run registered.
+        transcript.sync_registered_tools(&self.registry);
         // #8238: latched by `final_message::nudge_once` — see its docs for why
         // the ask for a closing message is one-shot.
         let mut nudged = false;
@@ -651,9 +662,12 @@ impl AgentLoop {
             // #2070: compaction check, same turn boundary as the cancellation
             // check above — never mid-tool-call. Runs AFTER cadence so it
             // only ever sees a transcript cadence already kept under budget.
+            // #13775: a micro agent's drop request comes first, so the compactor
+            // never folds a turn the agent has just asked to drop.
+            let notice = self.apply_drop_request(transcript);
             self.maybe_compact_transcript(transcript);
+            self.show_meter(transcript, perf, turns_left, notice);
 
-            let request = self.build_request(transcript, &schemas);
             // TODO(#2265 follow-up): add in-loop retry-with-backoff for
             // AgentLoopError::Llm before aborting to re-delegation — a single
             // retryable Bedrock/transport hiccup here currently propagates
@@ -676,7 +690,9 @@ impl AgentLoop {
             // `AgentLoop` instance would NOT guarantee.
             let turn_id = uuid::Uuid::new_v4().to_string();
             // #12738: a reply cut off at max_tokens is retried once, then an error.
-            let response = self.chat_turn_capped(request, &turn_id, perf).await?;
+            let response = self
+                .chat_turn_fitting(transcript, &schemas, &turn_id, perf, turns_left)
+                .await?;
             transcript.push_response(&response);
 
             let tool_calls = response.first_tool_calls().to_vec();
@@ -690,6 +706,8 @@ impl AgentLoop {
             // or those calls would be silently dropped and the run would end with
             // an unanswered tool request.
             if tool_calls.is_empty() {
+                // #13775: in micro mode only a normal stop is a finish.
+                self.check_ending(&response)?;
                 // #8238: a turn with neither tool calls NOR text is the run
                 // going idle with nothing said, not a completion.
                 // #12707: a message sent during this turn earns one more turn.
@@ -952,7 +970,7 @@ impl AgentLoop {
     /// prompt-cache breakpoint — the byte-stable prefix this turn resends
     /// unchanged from the last — AND (rolling-history follow-up to #2260)
     /// marks the last two non-system messages via
-    /// [`mark_cache_breakpoint_on_history`], rolling the cached prefix
+    /// `cache_placement::mark_cache_breakpoint_on_history`, rolling the cached prefix
     /// forward to cover the growing transcript, the dominant token cost.
     /// When `false` (Parity mode, or a
     /// provider/model that hasn't verified the passthrough), the request is
@@ -1058,7 +1076,7 @@ impl AgentLoop {
             HarnessMode::Parity => self.registry.schemas(),
             // P1B hooks in here: a deferred/metadata-only schema set. Full
             // schemas until then (#2059 M1 scope).
-            HarnessMode::DailyDriver => self.registry.schemas(),
+            HarnessMode::DailyDriver | HarnessMode::Micro => self.registry.schemas(),
         };
         schemas
             .into_iter()
@@ -1075,80 +1093,6 @@ impl AgentLoop {
                 },
             )
             .collect()
-    }
-}
-
-/// Mark the LAST tool definition with an ephemeral prompt-cache breakpoint
-/// (#2156).
-///
-/// Why: Anthropic caches everything up to and including a `cache_control`
-/// breakpoint as one prefix; tools render first on the wire, so marking only
-/// the last tool caches the entire (byte-stable) tools array as a unit —
-/// matching `block/goose`'s verified OpenRouter provider.
-/// What: No-op on an empty slice; otherwise sets
-/// `schemas.last_mut().function.cache_control = Some(CacheControl::ephemeral())`.
-/// Test: `agent_loop::tests::daily_driver_anthropic_model_marks_cache_breakpoints`.
-fn mark_cache_breakpoint_on_tools(schemas: &mut [ToolDefinition]) {
-    if let Some(last) = schemas.last_mut() {
-        last.function.cache_control = Some(CacheControl::ephemeral());
-    }
-}
-
-/// Mark the system-role message with an ephemeral prompt-cache breakpoint
-/// (#2156).
-///
-/// Why: The system prompt is the second (and, combined with the tools
-/// breakpoint, final) segment of the byte-stable prefix `build_request`
-/// resends every turn; marking it caches tools+system together as OpenRouter
-/// renders tools before the system message on the wire.
-/// What: Finds the first `role == "system"` entry (there is always exactly
-/// one, from `Transcript::seed`) and sets its `cache_control`; no-op if none
-/// is found.
-/// Test: `agent_loop::tests::daily_driver_anthropic_model_marks_cache_breakpoints`.
-fn mark_cache_breakpoint_on_system(messages: &mut [ChatMessage]) {
-    if let Some(system) = messages.iter_mut().find(|m| m.role == "system") {
-        system.cache_control = Some(CacheControl::ephemeral());
-    }
-}
-
-/// Mark the last two non-system messages with an ephemeral prompt-cache
-/// breakpoint, rolling the cached prefix forward each turn (Bedrock
-/// history-cache follow-up to #2260).
-///
-/// Why: The tools+system prefix `mark_cache_breakpoint_on_tools`/
-/// `mark_cache_breakpoint_on_system` mark is small and static — the growing
-/// transcript is the dominant token cost. A live cost-proof of #2260
-/// as-merged showed cache_read staying 0 and ~452K fresh tokens/run on L1
-/// because nothing ever marked the history: every turn re-sent the full
-/// conversation as fresh input. Marking the LAST TWO non-system messages
-/// (rather than just the last one) mirrors opencode's verified
-/// `final.slice(-2)` pattern and guards against a single turn appending more
-/// content blocks than Bedrock's ~20-block cache lookback window covers — if
-/// only the very last message were marked and it alone exceeded that window,
-/// the previous turn's cache write would fall outside it and never hit.
-/// Uses breakpoint slots 3+4 of Bedrock's 4-per-request cachePoint budget
-/// (slots 1+2 are tools + system).
-/// Caveat: the OpenRouter/Anthropic-passthrough serializer
-/// (`llm::message::ChatMessage::serialize`) drops `cache_control` when a
-/// message has `content: None` (e.g. an assistant turn that is only
-/// `tool_calls`). Marking the last two messages already mitigates this in
-/// practice (at least one of the two usually carries text content); the
-/// Bedrock Converse path (`llm::bedrock::convert`) does not go through that
-/// serializer and is unaffected.
-/// What: Collects the indices of all non-system messages, then sets
-/// `cache_control` on the last (up to) two of them, in original order.
-/// No-op when there are zero or one non-system messages (the loop still
-/// marks whatever is present).
-/// Test: `agent_loop::tests::daily_driver_bedrock_model_marks_cache_breakpoints`.
-fn mark_cache_breakpoint_on_history(messages: &mut [ChatMessage]) {
-    let idxs: Vec<usize> = messages
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.role != "system")
-        .map(|(i, _)| i)
-        .collect();
-    for &i in idxs.iter().rev().take(2) {
-        messages[i].cache_control = Some(CacheControl::ephemeral());
     }
 }
 

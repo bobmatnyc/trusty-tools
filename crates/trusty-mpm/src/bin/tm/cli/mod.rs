@@ -555,6 +555,11 @@ pub(crate) enum Command {
         /// a skill whose name matches nothing bundled.
         #[arg(long)]
         reconcile_skills: bool,
+        /// Build a missing trusty-browser MCP server with `cargo install`
+        /// (#13504). Without it `tm install` builds nothing and says so; it
+        /// still registers a server binary that is already installed.
+        #[arg(long)]
+        install_mcp_servers: bool,
     },
     /// Redeploy the bundled agents and skills to EVERY deploy destination,
     /// and optionally reinstall the binary.
@@ -696,8 +701,9 @@ pub(crate) enum Command {
     /// Tool-output savings read side (#11033).
     ///
     /// Why: compress and opportunity rows were written but never shown.
-    /// What: `tm savings status [--by tool|subagent] [--days N] [--json]`.
-    /// Test: `cli_parses_savings_status`.
+    /// What: `tm savings status [--by tool|subagent] [--days N] [--json]`;
+    /// `tm savings record read|build`, the summarizer reader's writer (#13629).
+    /// Test: `cli_parses_savings_status`, `cli_parses_savings_record_read_and_build`.
     Savings {
         /// Action to run.
         #[command(subcommand)]

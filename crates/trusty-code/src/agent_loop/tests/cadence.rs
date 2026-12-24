@@ -397,3 +397,134 @@ async fn cadence_none_threshold_fire_does_not_log_error() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// ── #13698: the compaction note names only registered tools ────────────────
+
+/// Drive a cadence-compacting DailyDriver run against `registry` and return
+/// the scripted client, so a test can read every request the loop sent.
+async fn run_cadence_compacting(registry: Arc<ToolRegistry>, label: &str) -> Arc<ScriptedLlm> {
+    let mut fixtures: Vec<Value> = (0..6)
+        .map(|i| tool_call_response(&format!("call_{i}"), &format!("turn-{i}")))
+        .collect();
+    fixtures.push(stop_response("all done"));
+    let llm = Arc::new(ScriptedLlm::from_json(&fixtures));
+
+    let dir = telemetry::test_temp_dir(label);
+    let agent = make_loop(
+        Arc::clone(&llm),
+        registry,
+        AgentLoopConfig {
+            max_turns: 10,
+            mode: crate::mode::HarnessMode::DailyDriver,
+            compaction: CompactionConfig {
+                token_threshold: 1_000_000, // keep the THRESHOLD backstop inert
+                keep_last_messages: 1,
+            },
+            cadence: Some(CadenceConfig {
+                cadence_turns: 1,
+                max_overhead_fraction_pct: 99,
+            }),
+            telemetry_data_dir: Some(dir.clone()),
+            ..AgentLoopConfig::default()
+        },
+    );
+    let mut transcript = Transcript::seed("system prompt", "the task");
+    agent
+        .run_with_transcript(&mut transcript, "the task")
+        .await
+        .expect("run completes");
+    std::fs::remove_dir_all(&dir).ok();
+    llm
+}
+
+/// Every cadence compaction note the loop sent, across all requests.
+fn compaction_notes(llm: &ScriptedLlm) -> Vec<String> {
+    llm.requests()
+        .into_iter()
+        .flatten()
+        .filter(|m| m.role == "system")
+        .filter_map(|m| m.content)
+        .filter(|text| text.contains("[compacted") && text.contains("session memory (turns"))
+        .collect()
+}
+
+/// A run that does not register `recall_session` is never told to call it
+/// (#13698).
+///
+/// Why: a run whose registry held no recall tool was told, after each
+/// compaction, to "use recall_session"; every call failed with "no schema
+/// registered".
+/// What: runs the loop with the echo-only registry and cadence firing every
+/// turn, then asserts the first request advertised exactly the configured
+/// tool, at least one compaction note was sent, and no note names
+/// `recall_session` or any tool other than the registered `echo`.
+/// Test: this test.
+#[tokio::test]
+async fn compaction_note_omits_unregistered_recall_tool() {
+    let registry = registry_with_echo(false);
+    let llm = run_cadence_compacting(Arc::clone(&registry), "note-omits-recall-13698").await;
+
+    let first_tools: Vec<String> = llm
+        .tools_seen()
+        .first()
+        .cloned()
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|def| def.function.name)
+        .collect();
+    assert_eq!(
+        first_tools,
+        vec!["echo".to_string()],
+        "the first request must advertise exactly the configured tool set"
+    );
+
+    let notes = compaction_notes(&llm);
+    assert!(
+        !notes.is_empty(),
+        "cadence must have sent a compaction note"
+    );
+    for note in &notes {
+        assert!(
+            !note.contains(crate::tools::RECALL_SESSION_TOOL_NAME),
+            "the note names an unregistered tool: {note}"
+        );
+        assert!(
+            note.contains("(echo)") && registry.contains("echo"),
+            "the only tool the note names must be a registered one: {note}"
+        );
+    }
+}
+
+/// A run that registers `recall_session` keeps the pointer that names it
+/// (#13698).
+///
+/// Why: the companion to `compaction_note_omits_unregistered_recall_tool` —
+/// where the tool exists, the note is how the model learns to recall the
+/// compacted detail.
+/// What: same run with `recall_session` added to the registry (never called),
+/// then asserts every compaction note carries the recall pointer.
+/// Test: this test.
+#[tokio::test]
+async fn compaction_note_names_registered_recall_tool() {
+    let mut reg = ToolRegistry::new();
+    reg.register(Arc::new(EchoTool { fail: false }));
+    reg.register(Arc::new(crate::tools::RecallSessionTool::new(
+        "s-13698",
+        "/nonexistent/13698.sock",
+        "p",
+    )));
+    let llm = run_cadence_compacting(Arc::new(reg), "note-names-recall-13698").await;
+
+    let notes = compaction_notes(&llm);
+    assert!(
+        !notes.is_empty(),
+        "cadence must have sent a compaction note"
+    );
+    for note in &notes {
+        assert!(
+            note.contains("; use recall_session to retrieve"),
+            "a run holding the recall tool must be pointed at it: {note}"
+        );
+    }
+}

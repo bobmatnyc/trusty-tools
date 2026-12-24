@@ -459,7 +459,11 @@ async fn labels(assistant: &str, own: &str, ids: &[String]) -> Vec<Option<String
         trusty_agents_common::ToolResult::Success(text) => {
             serde_json::from_str::<Value>(&text).unwrap_or_default()
         }
-        trusty_agents_common::ToolResult::Error { .. } => Value::Null,
+        trusty_agents_common::ToolResult::Error { message, .. } => {
+            // #13432: a refused list (no hide_retired echo) is logged, never shown.
+            tracing::warn!(detail = %message, "ask: memory forget labels unread");
+            Value::Null
+        }
     };
     let result = &listed["result"];
     let rows: Vec<&Value> = ["drawers", "results"]
@@ -478,7 +482,7 @@ async fn labels(assistant: &str, own: &str, ids: &[String]) -> Vec<Option<String
 }
 
 /// The label of a memory whose text could not be read (#13439).
-const UNREADABLE: &str = "(one I couldn't read back)";
+pub(crate) const UNREADABLE: &str = "(one I couldn't read back)";
 
 #[cfg(test)]
 mod tests {

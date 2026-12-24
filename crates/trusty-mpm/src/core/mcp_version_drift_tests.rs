@@ -766,3 +766,125 @@ fn a_launch_timeout_then_an_upgrade_reports_an_unknown_launch_version() {
     assert!(check.is_empty() && changed, "{check:?}");
     assert_eq!(record.servers[0].version, "0.7.0");
 }
+
+/// #13377: a probe whose `waitid` failed. The arm cannot be provoked on a
+/// real child (see `run_bounded`), so it is fed through `probe_outcome`.
+fn wait_failed(_: &Path) -> Probe {
+    use crate::core::bounded_proc::BoundedError;
+    use crate::core::mcp_version_drift_probe::{DEFAULT_BUDGET, probe_outcome};
+    let err = std::io::Error::other("waitid: no child");
+    probe_outcome(Err(BoundedError::Wait(err)), DEFAULT_BUDGET)
+}
+
+/// #13377: on drop, pass or panic, SIGKILLs every pipe holder whose pid the
+/// fake server appended to its file. The bounded run normally kills the
+/// holder first; init reaps it either way, since its parent shell has exited.
+struct PipeHolderGuard(PathBuf);
+
+impl Drop for PipeHolderGuard {
+    fn drop(&mut self) {
+        let pids = std::fs::read_to_string(&self.0).unwrap_or_default();
+        for pid in pids.lines().filter_map(|l| l.trim().parse::<u32>().ok()) {
+            let pid = pid.to_string();
+            // An already-killed pid may be recycled: kill only a `sleep`.
+            let comm = std::process::Command::new("ps")
+                .args(["-o", "comm=", "-p", &pid])
+                .output();
+            if comm.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim().ends_with("sleep")) {
+                let _ = std::process::Command::new("kill")
+                    .args(["-9", &pid])
+                    .status();
+            }
+        }
+    }
+}
+
+/// #13377: a `trusty-x` whose `--version`, once `held` exists beside it,
+/// leaves a grandchild holding its stdout open past the drain wait. The
+/// returned guard kills that grandchild.
+fn install_pipe_holder(bin_dir: &Path) -> (PathBuf, PipeHolderGuard) {
+    let bin = install(
+        bin_dir,
+        "d=\"$(dirname \"$0\")\"\n[ -e \"$d/held\" ] && (sleep 10 & echo $! >>\"$d/holder.pids\")\n\
+         echo 'trusty-x 0.7.0'",
+    );
+    (bin, PipeHolderGuard(bin_dir.join("holder.pids")))
+}
+
+/// #13377: assert `text` reports `trusty-x` as unverified, naming `arm`.
+fn assert_names_arm(text: &str, arm: &str) {
+    for needle in ["`trusty-x`", "could not verify", arm] {
+        assert!(text.contains(needle), "lacks {needle}: {text}");
+    }
+}
+
+// #13377: a `Wait` error at launch and at the next prompt raises the hook
+// notice, and the launch probe is kept unverified, never dropped as checked.
+#[test]
+fn a_probe_wait_error_is_reported_in_the_hook_notice() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bin = install(tmp.path(), "echo 'trusty-x 0.7.0'");
+    let servers = vec![("trusty-x".to_owned(), bin)];
+    let dir = records_dir_at(tmp.path());
+    let launch = on_prompt(
+        &dir,
+        "s-w",
+        None,
+        claude(),
+        || servers.clone(),
+        wait_failed,
+        never,
+    )
+    .expect("launch");
+    let json = notice_json(EVENT, &launch).expect("the launch Wait error is reported");
+    assert_names_arm(json["systemMessage"].as_str().expect("text"), "Wait");
+    let saved = load_record(&dir, "s-w", claude().as_ref())
+        .expect("read")
+        .expect("present");
+    assert!(saved.servers.is_empty(), "{saved:?}");
+    assert_eq!(saved.unverified.len(), 1, "kept, not dropped: {saved:?}");
+    let (_tmp2, dir2, servers2) = stale_fixture(claude());
+    let next = on_prompt(
+        &dir2,
+        "s-a",
+        None,
+        claude(),
+        || servers2,
+        wait_failed,
+        never,
+    )
+    .expect("next prompt");
+    let json = notice_json(EVENT, &next).expect("a Wait error is not a silent pass");
+    assert_names_arm(json["systemMessage"].as_str().expect("text"), "Wait");
+}
+
+// #13377: a `Wait` error raises a `tm doctor` row.
+#[test]
+fn a_probe_wait_error_is_reported_in_the_doctor_row() {
+    let (_tmp, dir, _servers) = stale_fixture(claude());
+    let found = live_drifts(&dir, |_| true, wait_failed, never);
+    let rows = doctor_rows(&found);
+    assert_eq!(rows.len(), 1, "{found:?}");
+    assert_eq!(rows[0].status, CheckStatus::Warn);
+    assert_names_arm(&rows[0].message, "Wait");
+}
+
+// #13377: a probe whose output pipe a grandchild held open raises a
+// `tm doctor` row; a real script drives the real bounded run.
+#[test]
+fn a_pipe_held_open_probe_is_reported_in_the_doctor_row() {
+    use crate::core::mcp_version_drift_probe::probe_with_budget;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (bin, _holder) = install_pipe_holder(tmp.path());
+    let dir = records_dir_at(tmp.path());
+    let servers = vec![("trusty-x".to_owned(), bin)];
+    let roomy = std::time::Duration::from_secs(30);
+    let probe = |p: &Path| probe_with_budget(p, roomy);
+    write_launch_record(&dir, "s-p", None, claude(), &servers, probe).expect("launch");
+    std::fs::write(tmp.path().join("held"), "").expect("marker");
+    let found = live_drifts(&dir, |_| true, probe, never);
+    let rows = doctor_rows(&found);
+    assert_eq!(rows.len(), 1, "{found:?}");
+    assert_eq!(rows[0].status, CheckStatus::Warn);
+    assert_names_arm(&rows[0].message, "PipeHeldOpen");
+}

@@ -51,7 +51,7 @@ use super::deployment_record::{finish, Finisher, Placement};
 use super::progress_ui::{is_tty, narrator, prompt_yes_no};
 use super::runtime::with_runtime;
 use super::shadow_check;
-use super::stable_set::select_members;
+use super::stable_set::{default_scope, select_members};
 use super::update_engine::{
     check_candidates, decide_apply, ApplyDecision, ApplyInputs, CheckOutcome, LookupFailure,
     UpdateCandidate, EXIT_SKIPPED_UNPUBLISHED,
@@ -71,9 +71,12 @@ use upgrade_finish::finish_member;
 /// just-upgraded binary is provably shadowed on `$PATH` by a different,
 /// stale copy (checked for the non-daemon branches of `upgrade_one`; the
 /// daemon-restart path is deliberately out of scope — see `upgrade_one`'s
-/// doc) — never a silent success.
+/// doc) — never a silent success. `service_ok` / `service_detail` (#13675)
+/// mirror `InstallOutcome`'s: `false` ONLY when the trusty-browser broker
+/// should run the new binary and does not.
 /// Test: `tests::report_serialises`, `tests::applied_report_all_ok`,
-/// `tests::applied_report_all_ok_reflects_shadow_failure`.
+/// `tests::applied_report_all_ok_reflects_shadow_failure`,
+/// `tests::a_broker_left_on_the_old_binary_is_not_clean_13675`.
 #[derive(Clone, Debug, Serialize)]
 pub struct UpgradeOutcome {
     /// Crate name upgraded.
@@ -88,6 +91,11 @@ pub struct UpgradeOutcome {
     pub shadow_ok: bool,
     /// Human note for the shadow-detection outcome (empty when `shadow_ok`).
     pub shadow_detail: String,
+    /// #13675: `false` ONLY when a post-upgrade service step left the old
+    /// binary running (the trusty-browser broker).
+    pub service_ok: bool,
+    /// #13675: that step's line, a next-step hint, or empty.
+    pub service_detail: String,
     /// #8642: the version installed before this run (`None` if absent).
     pub installed: Option<String>,
     /// #8642: the version the placed binary reports (`None` on failure).
@@ -176,11 +184,12 @@ impl UpgradeReport {
     /// invocation, mirroring `install::InstallReport::build`'s treatment of
     /// `shadow_ok`.
     /// What: Sets `status = "applied"`, `all_ok = every outcome ok AND
-    /// shadow_ok`.
+    /// shadow_ok AND service_ok` (#13675).
     /// Test: `tests::applied_report_all_ok`,
-    /// `tests::applied_report_all_ok_reflects_shadow_failure`.
+    /// `tests::applied_report_all_ok_reflects_shadow_failure`,
+    /// `tests::a_broker_left_on_the_old_binary_is_not_clean_13675`.
     fn applied(candidates: Vec<UpdateCandidate>, members: Vec<UpgradeOutcome>) -> Self {
-        let all_ok = members.iter().all(|m| m.ok && m.shadow_ok);
+        let all_ok = members.iter().all(|m| m.ok && m.shadow_ok && m.service_ok);
         Self {
             command: "upgrade",
             status: "applied",
@@ -289,6 +298,10 @@ pub fn run(
     }
 
     let (mut selected, unknown) = select_members(members);
+    // #13770: a bare run skips an absent opt-in member; a named one keeps it.
+    if members.is_empty() {
+        selected = default_scope(selected);
+    }
     if !unknown.is_empty() {
         let msg = format!("unknown member(s): {}", unknown.join(", "));
         if json {
@@ -497,6 +510,9 @@ struct UpgradeDetail {
     detail: String,
     shadow_ok: bool,
     shadow_detail: String,
+    /// #13675: `UpgradeOutcome::service_ok` / `service_detail`.
+    service_ok: bool,
+    service_detail: String,
     /// #8642: the version the placed binary reported.
     applied: String,
     /// #8642: the concrete path health-gated, for the size column.
@@ -512,8 +528,19 @@ impl UpgradeDetail {
             detail,
             shadow_ok: true,
             shadow_detail: String::new(),
+            service_ok: true,
+            service_detail: String::new(),
             applied,
             bin_path,
+        }
+    }
+
+    /// #13675: fold a post-upgrade service step into the detail.
+    fn with_service(self, step: crate::commands::browser_service::Step) -> Self {
+        Self {
+            service_ok: step.ok,
+            service_detail: step.line,
+            ..self
         }
     }
 
@@ -583,6 +610,12 @@ async fn apply_all(
                 if !d.shadow_ok {
                     let _ = narr.error(&format!("{}: {}", c.crate_name, d.shadow_detail));
                 }
+                // #13675: a broker left on the old binary warns; a hint informs.
+                if !d.service_ok {
+                    let _ = narr.warn(&d.service_detail);
+                } else if !d.service_detail.is_empty() {
+                    let _ = narr.info(&d.service_detail);
+                }
                 // #8642: the real size of the binary just placed, via the
                 // same helper `tctl install` uses — not a hardcoded 0.
                 let size_bytes = super::install::binary_size(&d.bin_path);
@@ -593,6 +626,8 @@ async fn apply_all(
                     detail: d.detail,
                     shadow_ok: d.shadow_ok,
                     shadow_detail: d.shadow_detail,
+                    service_ok: d.service_ok,
+                    service_detail: d.service_detail,
                     installed: c.installed.clone(),
                     applied: Some(d.applied),
                     size_bytes,
@@ -607,6 +642,8 @@ async fn apply_all(
                     detail: e.to_string(),
                     shadow_ok: true,
                     shadow_detail: String::new(),
+                    service_ok: true,
+                    service_detail: String::new(),
                     installed: c.installed.clone(),
                     applied: None,
                     size_bytes: 0,
@@ -810,6 +847,10 @@ fn print_human(report: &UpgradeReport) {
             // into the exit code.
             for m in report.members.iter().filter(|m| m.ok && !m.shadow_ok) {
                 eprintln!("  {} — {}", m.member, m.shadow_detail);
+            }
+            // #13675: the exit code gates on `service_ok`, so name it.
+            for m in report.members.iter().filter(|m| m.ok && !m.service_ok) {
+                eprintln!("  warning: {}", m.service_detail);
             }
             // #9396: the content step gates the exit code, so name it.
             if let Some(c) = report.content.as_ref().filter(|c| !c.ok) {

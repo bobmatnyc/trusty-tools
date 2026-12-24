@@ -16,7 +16,7 @@
 //! stamps its wall clock. No `python3` is needed.
 //! Test: `ledger_steps_replay_the_frozen_wrappers`,
 //! `ledger_steps_golden_records_its_source`,
-//! `rust_fleet_poll_raises_for_the_python_steps`.
+//! `rust_fleet_poll_raises_without_its_seams`.
 #![cfg(unix)]
 
 mod golden_source;
@@ -29,7 +29,7 @@ use serde_json::Value;
 use trusty_architect::FakeClock;
 use trusty_architect::ctxwatch::cli::live_pid;
 use trusty_architect::il::Json;
-use trusty_architect::poller::steps::ledger_cycle::{RUST_STEPS, python_steps};
+use trusty_architect::poller::steps::ledger_cycle::RUST_STEPS;
 use trusty_architect::poller::steps::ledger_fleet::{LedgerDeps, RustFleetPoll};
 use trusty_architect::poller::steps::ledger_run::{FleetPoll, run_steps};
 
@@ -102,7 +102,8 @@ fn ledger_steps_golden_records_its_source() -> R {
         .filter_map(|c| c["name"].as_str())
         .collect();
     assert_eq!(names, CASES);
-    for step in RUST_STEPS {
+    // #12301 wire-3b: the wire-3 steps; `ledger_dash_parity.rs` covers the rest of RUST_STEPS.
+    for &step in &RUST_STEPS[..4] {
         assert!(
             g["cases"]
                 .as_array()
@@ -196,10 +197,10 @@ fn no_env(_: &str) -> Option<String> {
     None
 }
 
-/// The steps still in Python raise through the Rust seam, so a wiring slip
-/// that asked Rust for them fails the step loud instead of skipping it.
+/// #12301: a step whose store, tmux or live factory seam is not wired raises
+/// `RuntimeError`, live and dry, so a wiring slip fails the step loud.
 #[test]
-fn rust_fleet_poll_raises_for_the_python_steps() -> R {
+fn rust_fleet_poll_raises_without_its_seams() -> R {
     let tmp = tempfile::tempdir()?;
     let clock = FakeClock::new(1_796_126_400.0);
     let deps = LedgerDeps {
@@ -213,7 +214,7 @@ fn rust_fleet_poll_raises_for_the_python_steps() -> R {
         archive: Vec::new(),
     };
     let mut fp = RustFleetPoll::new(deps);
-    let names = python_steps();
+    let names = ["factory_overdue", "exited_step"];
     let mut state = Json::Obj(Vec::new());
     let ran = run_steps(&mut fp, 1_796_126_400.0, &mut state, None, &names)?;
     let failed: Vec<&str> = ran.failures.iter().map(|(n, _)| n.as_str()).collect();
@@ -221,7 +222,7 @@ fn rust_fleet_poll_raises_for_the_python_steps() -> R {
     assert!(
         ran.failures
             .iter()
-            .all(|(_, m)| m.contains("NotImplementedError")),
+            .all(|(_, m)| m.contains("RuntimeError: no")),
         "{:?}",
         ran.failures
     );

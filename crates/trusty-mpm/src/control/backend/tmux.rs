@@ -5,8 +5,9 @@
 //! behind `SessionBackend` makes the `SessionActor` backend-agnostic and
 //! preserves the #1452 RAII reaping discipline without regressing any tmux
 //! behavior operators depend on today.
-//! What: [`TmuxBackend`] owns a named tmux session (named per §5.2:
-//! `tm:<project-id>:<sessionNo>`) and implements `send` via `tmux send-keys`,
+//! What: [`TmuxBackend`] owns a named tmux session (§5.2's
+//! `tm:<project-id>:<sessionNo>`, spelled `tm_<project-id>_<sessionNo>` since
+//! #13643) and implements `send` via `tmux send-keys`,
 //! `recv` via periodic `tmux capture-pane -p`, and `stop` via
 //! `tmux kill-session`. Output is unstructured pane text wrapped in
 //! `SessionEvent::Output { structured: None }`.
@@ -43,19 +44,23 @@ const _: () = assert!(TMUX_POLL_INTERVAL_MS > 0, "poll interval must be > 0ms");
 
 /// Derive the tmux session name for a control-plane session.
 ///
-/// Why: §5.2 mandates `tm:<project-id>:<sessionNo>` so operators can run
-/// `tmux attach -t tm:trusty-tools:0` without consulting a registry.
-/// What: formats `tm:<project_id>:<n>` from a `ControlSessionId`.
-/// Test: `tmux_backend_session_name`.
+/// Why: §5.2 names the session after its project and number so operators can
+/// run `tmux attach -t tm_trusty-tools_0` without consulting a registry. The
+/// name must hold no `:` or `.`: tmux 3.6 rewrites them to `_`, tmux 3.7
+/// stores them and then splits every `-t` target at the first `:` (#13643).
+/// What: formats `tm_<project_id>_<n>` from a `ControlSessionId`, with any
+/// `:` or `.` mapped to `_`. This is the one name `TmuxBackend` creates,
+/// sends to and kills.
+/// Test: `tmux_backend_session_name`,
+/// `create_send_and_kill_share_one_colon_free_name_13643`.
 pub fn tmux_session_name(session_id: &ControlSessionId) -> String {
-    // session_id format: "<project-id>-<n>"; map to "tm:<project-id>:<n>"
-    if let Some((proj, n)) = session_id.parse_parts() {
-        format!("tm:{proj}:{n}")
-    } else {
-        // Fallback: use the raw ID with a tm: prefix (should not happen in
-        // practice since SessionCounter always produces valid IDs).
-        format!("tm:{}", session_id.as_str())
-    }
+    // #13643: build the stored form once; tmux 3.7 keeps a `:` it is given.
+    let name = match session_id.parse_parts() {
+        Some((proj, n)) => format!("tm_{proj}_{n}"),
+        // Not reached in practice: SessionCounter always produces valid IDs.
+        None => format!("tm_{}", session_id.as_str()),
+    };
+    name.replace([':', '.'], "_")
 }
 
 /// Build the shell command line that launches Claude Code in the tmux pane.
@@ -164,11 +169,15 @@ impl TmuxBackend {
     /// Why: session creation is kept in `new()` so the `SessionActor` can
     /// detect spawn failure immediately rather than deferring to the first
     /// `recv()` call.
-    /// What: discovers the `tmux` binary; creates a detached tmux session named
-    /// `tm:<project-id>:<n>` in `workdir`; sends the `claude` command with the
-    /// system prompt file if provided. Returns `Err` if `tmux` is unavailable
-    /// or session creation fails.
-    /// Test: `tmux_backend_constructs_without_spawning` (driver discovery only).
+    /// What: discovers the `tmux` binary; builds the `claude` line; creates a
+    /// detached tmux session named [`tmux_session_name`] in `workdir`; sends
+    /// the line. Returns `Err` if `tmux` is unavailable, the line cannot be
+    /// built, or session creation or the send fails. A failed send kills the
+    /// session only when `has-session` said it was absent before the create
+    /// (#13643).
+    /// Test: `tmux_backend_constructs_without_spawning`,
+    /// `a_failed_spawn_leaves_no_session_13643` (both need tmux, `#[ignore]`),
+    /// `a_failed_start_keeps_a_session_that_was_there_13643` (stub tmux).
     pub fn new(
         session_id: ControlSessionId,
         workdir: impl Into<std::path::PathBuf>,
@@ -182,6 +191,24 @@ impl TmuxBackend {
         let driver = TmuxDriver::discover()
             .with_context(|| format!("tmux unavailable for session {session_id}"))?;
 
+        // Build the `claude` start command. #6197: `cmd_str` is typed into the
+        // pane's shell as literal keystrokes (`send_line`), so both interpolated
+        // fields are shell-quoted at the sink — see `build_claude_command`.
+        // #8405: the operator's config decides the renderer.
+        // #13643: built before the session exists, so its failure leaves none.
+        let cmd_str = pane_claude_line(
+            crate::core::alt_screen::operator_config_root().as_deref(),
+            &claude_cmd,
+            prompt_file.as_deref(),
+            settings.as_deref(),
+        )
+        .with_context(|| format!("building claude command for session {session_id}"))?;
+
+        // #13643: `create_session` renders `-A`, so it adopts a live session of
+        // this name; one that was there before is never ours to kill. "Cannot
+        // answer" counts as there. Two ids can share a name (`a.b`, `a_b`).
+        let absent_before = driver.session_absent(&tmux_name);
+
         // Create a new detached tmux session in the project directory.
         let workdir_str = workdir.to_string_lossy().to_string();
         driver
@@ -190,26 +217,25 @@ impl TmuxBackend {
                 format!("failed to create tmux session {tmux_name} in {workdir_str}")
             })?;
 
-        // Build the `claude` start command. #6197: `cmd_str` is typed into the
-        // pane's shell as literal keystrokes (`send_line`), so both interpolated
-        // fields are shell-quoted at the sink — see `build_claude_command`.
-        // #8405: the operator's config decides the renderer.
-        let cmd_str = pane_claude_line(
-            crate::core::alt_screen::operator_config_root().as_deref(),
-            &claude_cmd,
-            prompt_file.as_deref(),
-            settings.as_deref(),
-        )
-        .with_context(|| format!("building claude command for session {session_id}"))?;
         let target = TmuxTarget::session(&tmux_name);
         // #8233 review round 2 (finding 5): `send_line` types straight into the
         // pane's canonical-mode tty with no length guard, so a long `claude_cmd`
         // or prompt-file path silently lost its tail here exactly as it did on
         // the managed path. `send_command_line` refuses an over-length line
         // instead of letting the kernel truncate it.
-        driver
-            .send_command_line(&target, &cmd_str)
-            .with_context(|| format!("failed to start claude in tmux session {tmux_name}"))?;
+        let started = driver.send_command_line(&target, &cmd_str);
+        // #13643: no `Self` exists yet, so `Drop` cannot reap a failed start.
+        if started.is_err()
+            && absent_before
+            && let Err(e) = driver.kill_session(&tmux_name)
+        {
+            warn!(
+                session_id = %session_id,
+                tmux_name = %tmux_name,
+                "kill_session after a failed start failed: {e}"
+            );
+        }
+        started.with_context(|| format!("failed to start claude in tmux session {tmux_name}"))?;
 
         debug!(
             session_id = %session_id,
@@ -358,16 +384,47 @@ mod tests {
     #[test]
     fn tmux_backend_session_name() {
         let id = ControlSessionId::new("trusty-tools", 0);
-        assert_eq!(tmux_session_name(&id), "tm:trusty-tools:0");
+        assert_eq!(tmux_session_name(&id), "tm_trusty-tools_0");
 
         let id2 = ControlSessionId::new("my-proj", 3);
-        assert_eq!(tmux_session_name(&id2), "tm:my-proj:3");
+        assert_eq!(tmux_session_name(&id2), "tm_my-proj_3");
     }
 
     #[test]
     fn tmux_backend_session_name_hyphenated_project() {
         let id = ControlSessionId::new("some-long-project", 7);
-        assert_eq!(tmux_session_name(&id), "tm:some-long-project:7");
+        assert_eq!(tmux_session_name(&id), "tm_some-long-project_7");
+    }
+
+    /// #13643: `new-session -s`, `send-keys -t` and `kill-session -t` all name
+    /// the one value `tmux_session_name` built, and it holds no `:` or `.`,
+    /// so tmux 3.6 and 3.7 store and resolve the same session.
+    #[test]
+    fn create_send_and_kill_share_one_colon_free_name_13643() {
+        use crate::core::tmux::{TmuxCommand, tmux_argv};
+
+        for (proj, n) in [("proj", 0), ("my.proj", 3)] {
+            let name = tmux_session_name(&ControlSessionId::new(proj, n));
+            assert!(!name.contains([':', '.']), "stored name: {name}");
+
+            let create = tmux_argv(&TmuxCommand::NewSession {
+                name: name.clone(),
+                workdir: None,
+                idempotent: true,
+                command: None,
+            });
+            let created = create
+                .iter()
+                .position(|a| a == "-s")
+                .and_then(|i| create.get(i + 1));
+            assert_eq!(created, Some(&name), "new-session -s: {create:?}");
+
+            let send = TmuxTarget::session(&name).as_target();
+            assert_eq!(send, format!("={name}:"), "send-keys -t");
+
+            let kill = tmux_argv(&TmuxCommand::KillSession { name: name.clone() });
+            assert_eq!(kill.last(), Some(&format!("={name}")), "kill-session -t");
+        }
     }
 
     /// `TmuxBackend::new` returns an error, never a panic, when tmux cannot
@@ -412,7 +469,7 @@ mod tests {
         }
         let server = PrivateTmuxServer::new(&tmux_bin, "backend");
         let shim = std::path::PathBuf::from(server.shim_bin());
-        // tmux stores `tm:proj:0` as `tm_proj_0`: `:` is not legal in a name.
+        // #13643: the backend passes `tm_proj_0` itself, on tmux 3.6 and 3.7.
         let live = || server.query(&["has-session", "-t", "=tm_proj_0"]).is_some();
         rt.block_on(with_tmux_binary(shim, async {
             let backend = new_backend().expect("new spawns on the private server");
@@ -420,6 +477,90 @@ mod tests {
             drop(backend);
             assert!(!live(), "Drop must kill the session it spawned (#1452)");
         }));
+    }
+
+    /// #13643: when the start line cannot be sent, `new` returns `Err` and
+    /// kills the session it created, because no `Drop` runs for it. A
+    /// `claude_cmd` past `MAX_PANE_COMMAND_BYTES` makes the send refuse after
+    /// `new-session` succeeded.
+    #[test]
+    #[ignore = "spawns a session on a private tmux server when tmux is on PATH"]
+    #[serial_test::serial]
+    fn a_failed_spawn_leaves_no_session_13643() {
+        use crate::core::tmux::with_tmux_binary;
+        use crate::test_support::tmux_session::{PrivateTmuxServer, ScratchTmuxSession};
+
+        let tmux_bin = crate::core::tmux::resolve_tmux_binary_or_bare();
+        if !ScratchTmuxSession::tmux_available(&tmux_bin) {
+            eprintln!("tmux not available; skipping");
+            return;
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let server = PrivateTmuxServer::new(&tmux_bin, "backend-fail");
+        let shim = std::path::PathBuf::from(server.shim_bin());
+        let oversized = "x".repeat(crate::core::tmux::MAX_PANE_COMMAND_BYTES + 1);
+        rt.block_on(with_tmux_binary(shim, async {
+            let result = TmuxBackend::new(
+                ControlSessionId::new("proj", 1),
+                "/tmp",
+                None,
+                None,
+                oversized,
+                100,
+            );
+            assert!(result.is_err(), "an over-length start line must be an Err");
+        }));
+        let live = server.query(&["has-session", "-t", "=tm_proj_1"]).is_some();
+        assert!(!live, "a failed spawn must leave no session behind");
+    }
+
+    /// #13643: `-A` adopts a session that already has this name, so a failed
+    /// start must not kill it. A stub `tmux` answers `has-session` with exit 0
+    /// (the session is there) and logs every argv; an over-length `claude_cmd`
+    /// makes the start line fail after `new-session`. No real tmux runs.
+    // #10748: the spawn guard reads process-global `$HOME`; serial with the
+    // tests that redirect it.
+    #[serial_test::serial]
+    #[test]
+    fn a_failed_start_keeps_a_session_that_was_there_13643() {
+        use crate::core::tmux::with_tmux_binary;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let log = dir.path().join("argv.log");
+        let bin = dir.path().join("tmux");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+            log.display()
+        );
+        trusty_common::exec_stub::write_executable(&bin, script).expect("stub tmux");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let oversized = "x".repeat(crate::core::tmux::MAX_PANE_COMMAND_BYTES + 1);
+        let result = rt.block_on(with_tmux_binary(bin, async {
+            TmuxBackend::new(
+                ControlSessionId::new("proj", 2),
+                "/tmp",
+                None,
+                None,
+                oversized,
+                100,
+            )
+        }));
+        assert!(result.is_err(), "an over-length start line must be an Err");
+
+        let argv = std::fs::read_to_string(&log).expect("argv log");
+        assert!(
+            argv.contains("has-session -t =tm_proj_2"),
+            "probe ran: {argv}"
+        );
+        assert!(argv.contains("new-session"), "create ran: {argv}");
+        assert!(
+            !argv.contains("kill-session"),
+            "a session that was there must survive a failed start: {argv}"
+        );
     }
 
     /// A `prompt_file` with shell metacharacters is rendered inert (quoted) at

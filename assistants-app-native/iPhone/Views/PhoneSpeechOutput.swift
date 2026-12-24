@@ -30,10 +30,13 @@ final class PhoneSpeechOutput {
         engine.connect(player, to: engine.mainMixerNode, format: format)
     }
 
-    func speak(_ text: String, api: ChatAPI, beforePlay: @escaping @MainActor () -> Void, onSpeechPlayed: @escaping @MainActor (ContinuousClock.Instant) -> Void) async throws {
+    /// Plays each passage `next` hands out, in order, in one playback generation (#13694).
+    /// The next passage's synthesis starts while earlier audio is still playing.
+    func speak(next: @escaping @MainActor () async -> String?, api: ChatAPI,
+               onRequest: @escaping @MainActor () -> Void = {},
+               beforePlay: @escaping @MainActor () -> Void, onSpeechPlayed: @escaping @MainActor (ContinuousClock.Instant) -> Void) async throws {
         stop()
         try Task.checkCancellation()
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let id = UUID()
         generation = id
         let (events, writer) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -41,25 +44,31 @@ final class PhoneSpeechOutput {
         var playbackStarted = false
         var foundSpeech = false
         let stream = Task {
-            try await api.speak(text) { [self] data in
-                // Backpressure keeps only about two seconds of PCM in AVAudioEngine.
-                if scheduledFrames >= 48_000 {
-                    for await _ in events where scheduledFrames < 48_000 { break }
-                }
+            while let text = await next() {
                 try Task.checkCancellation()
                 guard generation == id else { throw CancellationError() }
-                if !playbackStarted { beforePlay(); playbackStarted = true }
-                guard data.count <= 8192, data.count.isMultiple(of: 2) else {
-                    throw ChatError("Marin sent an invalid audio frame.")
-                }
-                if !foundSpeech, let end = Self.signalPrefixBytes(data) {
-                    foundSpeech = true
-                    try enqueue(Data(data.prefix(end)), id: id, playedSpeech: onSpeechPlayed)
-                    if end < data.count {
-                        try enqueue(Data(data.dropFirst(end)), id: id, playedSpeech: nil)
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                onRequest()
+                try await api.speak(text) { [self] data in
+                    // Backpressure keeps only about two seconds of PCM in AVAudioEngine.
+                    if scheduledFrames >= 48_000 {
+                        for await _ in events where scheduledFrames < 48_000 { break }
                     }
-                } else {
-                    try enqueue(data, id: id, playedSpeech: nil)
+                    try Task.checkCancellation()
+                    guard generation == id else { throw CancellationError() }
+                    if !playbackStarted { beforePlay(); playbackStarted = true }
+                    guard data.count <= 8192, data.count.isMultiple(of: 2) else {
+                        throw ChatError("Marin sent an invalid audio frame.")
+                    }
+                    if !foundSpeech, let end = Self.signalPrefixBytes(data) {
+                        foundSpeech = true
+                        try enqueue(Data(data.prefix(end)), id: id, playedSpeech: onSpeechPlayed)
+                        if end < data.count {
+                            try enqueue(Data(data.dropFirst(end)), id: id, playedSpeech: nil)
+                        }
+                    } else {
+                        try enqueue(data, id: id, playedSpeech: nil)
+                    }
                 }
             }
             if scheduledFrames > 0 {

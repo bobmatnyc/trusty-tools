@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use trusty_code::tui_client::EngineError;
 use trusty_common::uds::rpc::UdsRpcError;
 
-use super::super::clients::{ToolAnswer, classify_tc_error, decode_session_state};
+use super::super::clients::{ToolAnswer, classify_tc_call, decode_session_state};
 use super::super::{CallError, TcClient, TmSessionState, UdsTc};
 use crate::uds_mock::{self, RpcError, tools_call_envelope};
 
@@ -75,7 +75,10 @@ fn tc_errors_classify() {
         message: "task_description must not be empty".into(),
         data: None,
     };
-    assert!(matches!(classify_tc_error(rpc), CallError::NotSent(_)));
+    assert!(matches!(
+        classify_tc_call("task.run", rpc),
+        CallError::NotSent(_)
+    ));
     let read = EngineError::Transport {
         socket: "/s".into(),
         source: Box::new(UdsRpcError::Read {
@@ -83,11 +86,18 @@ fn tc_errors_classify() {
             source: std::io::Error::other("reset"),
         }),
     };
-    assert!(matches!(classify_tc_error(read), CallError::Unknown(_)));
+    assert!(matches!(
+        classify_tc_call("task.run", read),
+        CallError::Unknown(_)
+    ));
 }
 
-/// Why: item 3 — the real tc client calls `task.run` with the task and the
-/// project, and returns the `session_id` it answers with.
+/// A managed session id, as a tc handoff mints one (#13648).
+const MANAGED: &str = "6f1c2d3e-4a5b-4c6d-8e7f-8091a2b3c4d5";
+
+/// Why: item 3 — the real tc client calls `task.run` with the task, the
+/// project and (#13648) the managed session id, and returns the
+/// `session_id` it answers with.
 /// Test: itself.
 #[tokio::test]
 async fn uds_tc_calls_task_run_and_returns_its_session_id() {
@@ -104,7 +114,11 @@ async fn uds_tc_calls_task_run_and_returns_its_session_id() {
     .await;
     let tc = UdsTc::new(daemon.socket());
     let handle = tc
-        .task_run("ship it\nnow", Some(std::path::Path::new("/p")))
+        .task_run(
+            "ship it\nnow",
+            Some(std::path::Path::new("/p")),
+            Some(MANAGED),
+        )
         .await
         .expect("task.run");
     assert_eq!(handle, "sess-42");
@@ -113,7 +127,8 @@ async fn uds_tc_calls_task_run_and_returns_its_session_id() {
     assert_eq!(seen[0].0, "task.run");
     assert_eq!(
         seen[0].1,
-        json!({"task_description": "ship it\nnow", "project": "/p"})
+        json!({"task_description": "ship it\nnow", "project": "/p",
+               "managed_session_id": MANAGED})
     );
 }
 
@@ -127,22 +142,73 @@ async fn uds_tc_failures_are_never_a_handle() {
     })
     .await;
     let err = UdsTc::new(refusing.socket())
-        .task_run("x", None)
+        .task_run("x", None, None)
         .await
         .expect_err("refused");
     assert!(matches!(err, CallError::NotSent(_)), "{err:?}");
 
     let handleless = uds_mock::spawn(uds_mock::always(json!({"status": "running"}))).await;
     let err = UdsTc::new(handleless.socket())
-        .task_run("x", None)
+        .task_run("x", None, None)
         .await
         .expect_err("no handle");
     assert!(matches!(err, CallError::Unknown(_)), "{err:?}");
 
     let dir = tempfile::tempdir().expect("dir");
     let err = UdsTc::new(dir.path().join("none.sock"))
-        .task_run("x", None)
+        .task_run("x", None, None)
         .await
         .expect_err("no daemon");
     assert!(matches!(err, CallError::NotSent(_)), "{err:?}");
+}
+
+/// Why: #13648 — before a replay the real tc client reads `session.status`
+/// by the managed id: an answer is a session; on `-32007`, `session.create`
+/// in the handoff's project tells a just-minted `running` session (no run)
+/// from a restored one; and tcode's
+/// retryable `-32011` (trusty-memory down) is a clear `NotSent` refusal, as
+/// it is from `task.run`.
+/// Test: itself.
+#[tokio::test]
+async fn uds_tc_reads_a_managed_session_and_names_a_memory_refusal() {
+    let found = uds_mock::spawn(uds_mock::always(json!({"status": "finished"}))).await;
+    let tc = UdsTc::new(found.socket());
+    assert_eq!(tc.session_exists(MANAGED, None, "x").await, Ok(true));
+    // #13648: on the replay, `-32007` is followed by `session.create`. Real
+    // tcode's mint answers `running`, which is no run; a restored `finished`
+    // session is one.
+    for (create_status, held) in [("running", false), ("finished", true)] {
+        let missing = uds_mock::spawn(move |method, _| {
+            let answer = match method {
+                "session.create" => Ok(json!({"id": MANAGED, "status": create_status})),
+                _ => Err(RpcError::new(-32007, "session_not_found")),
+            };
+            Box::pin(async move { answer })
+        })
+        .await;
+        let tc = UdsTc::new(missing.socket());
+        let read = tc.session_exists(MANAGED, None, "x").await;
+        assert_eq!(read, Ok(held), "{create_status}");
+    }
+    let down = uds_mock::spawn(|_, _| {
+        Box::pin(async { Err(RpcError::new(-32011, "memory unreachable")) })
+    })
+    .await;
+    let tc = UdsTc::new(down.socket());
+    for err in [
+        tc.session_exists(MANAGED, None, "x")
+            .await
+            .expect_err("read refused"),
+        tc.task_run("x", None, Some(MANAGED))
+            .await
+            .expect_err("run refused"),
+    ] {
+        let text = match err {
+            CallError::NotSent(text) => text,
+            other => panic!("a refusal is NotSent: {other:?}"),
+        };
+        assert!(text.starts_with("not dispatched:"), "{text}");
+        assert!(text.contains("trusty-memory is unavailable"), "{text}");
+        assert!(text.contains("retry with the same key"), "{text}");
+    }
 }

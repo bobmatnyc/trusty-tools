@@ -22,6 +22,8 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_names, unbound, without_turn_lines};
 use crate::ask::about_me::{AboutTurn, is_read_class};
+use crate::ask::agenda_tool::AGENDA_TOOL_NAME;
+use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
@@ -30,6 +32,7 @@ use crate::ask::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use crate::ask::skills::catalog::{TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL};
 use crate::ask::skills::{INSTRUCTIONS_FILE, MANIFEST_FILE, SKILLS_DIR};
 use crate::ask::tasks::TASKS_TOOL_NAME;
+use crate::ask::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
 use crate::ask::tools::{ToolScope, build_registry_bound, reads_only, scope_for, scope_for_turn};
 use crate::ask::{
     ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin,
@@ -40,17 +43,23 @@ use crate::assistants::AssistantHome;
 use crate::tasks::TASK_LISTS_TOOL_NAME;
 
 /// The tools a full registry holds with no `[grants]` row.
-const UNGRANTED: &[&str] = &[
+pub(super) const UNGRANTED: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13773: read class, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,
     FIND_TOOL_NAME,
+    // #12797: the owner's read of a keyed handoff's state.
+    HANDOFF_STATUS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
     // #12832 crit 7: the saved-file read, offered beside `save_markdown`.
     "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
+    // #13783: read class, registered with no grant.
+    AGENDA_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: the read-only native task lists.
     TASK_LISTS_TOOL_NAME,
@@ -59,7 +68,8 @@ const UNGRANTED: &[&str] = &[
 
 /// The tools a `[grants]` row adds: the two own-write tools, and (#12453)
 /// `send_email`, absent without its `approve` row.
-const GRANTED_EXTRA: &[&str] = &[CALENDAR_TOOL_NAME, TASKS_TOOL_NAME, SEND_EMAIL_TOOL_NAME];
+pub(super) const GRANTED_EXTRA: &[&str] =
+    &[CALENDAR_TOOL_NAME, TASKS_TOOL_NAME, SEND_EMAIL_TOOL_NAME];
 
 /// The tools an event or unknown-origin turn must never hold.
 const NEVER_ON_EVENT: &[&str] = &[
@@ -68,28 +78,34 @@ const NEVER_ON_EVENT: &[&str] = &[
     SAVE_MARKDOWN_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
+    // #12797: an owner-only read of the owner's handoffs.
+    HANDOFF_STATUS_TOOL_NAME,
 ];
 
 /// The read tools a granted `Cli` registry holds over an empty tool set.
 /// #12453 F2: `web_search` is not one; its query text leaves the machine.
-const READS: &[&str] = &[
+pub(super) const READS: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13773: read class, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
+    // #13783: read class, registered with no grant.
+    AGENDA_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: read class, so an event turn keeps it.
     TASK_LISTS_TOOL_NAME,
 ];
 
 /// `names`, owned and sorted.
-fn sorted(names: &[&str]) -> Vec<String> {
+pub(super) fn sorted(names: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = names.iter().map(|n| n.to_string()).collect();
     out.sort();
     out
 }
 
 /// Grant both own-write tools and `send_email` in `home`'s seeded `config.toml`.
-fn grant_all(home: &AssistantHome) {
+pub(super) fn grant_all(home: &AssistantHome) {
     let path = home.config_path();
     let seeded = std::fs::read_to_string(&path).expect("seeded config.toml");
     let rows = "[grants]\nown_tasks = \"free\"\nown_calendar = \"free\"\nsend_email = \"approve\"";
@@ -711,12 +727,14 @@ async fn a_home_without_trusty_memory_shows_no_palace_passage() {
 /// tools are read-only" line is now "You cannot run commands.", #12795's:
 /// "you cannot edit an existing file" became the `replace` revise sentence,
 /// and #13439's: the memory-wording rule follows the Primary OKG line and
-/// `about_me` is for "memory settings", not "palace";
+/// `about_me` is for "memory settings", not "palace", and #12797's
+/// `handoff_status` passage after the proposal passage, and #12453 M66's: the
+/// shared rules come first and the local instructions stand under a heading;
 /// the pin for `a_full_turn_prompt_is_unchanged`.
 fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
     format!(
-        "{instructions}\n\n---\n\
+        "{shared}\n## Local assistant instructions\n\n{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
          {memory_words}\
@@ -737,12 +755,15 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          next message is that yes, call `{SEND_EMAIL_TOOL_NAME}` again with the same draft and the \
          approval id. Never say it was sent until a call with the approval id returns status \
          `sent`.\n\
-         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
-         Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
+         For coding tasks call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `tc` for Trusty Code. \
+         Use target `architect` only when asked to route through the Architect. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
          the call, tell the user the request is proposed and awaiting their approval, give the \
          `approve_command` it returned, and say you did not do the work yourself. Never say it \
          was handed off.\n\
+         When asked how a proposed or handed-off task stands, call `{HANDOFF_STATUS_TOOL_NAME}` \
+         with its key and give the state and result it returns. It only reads: never propose \
+         the task again to check on it, and never suggest a command for it.\n\
          Earlier turns are a record of what was said then, not current state. To report anything \
          a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
          only what it returns; if you cannot call it, say you cannot read live state.\n\
@@ -771,13 +792,16 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          time; never add a time zone. A weekly rule takes one weekday; for several days, say \
          that is not supported yet and write no block. The block only proposes the task: say \
          it is scheduled only once the owner confirms it. Write no block unless the owner \
-         asked to schedule something, and never more than one.\n",
+         asked to schedule something, and never more than one. You cannot change a scheduled \
+         task. To edit one, propose a new one and ask the owner to delete the old one.\n",
         // #13439: describe memory in plain words only.
         memory_words = "In your reply, describe your memory in plain words: never name a \
          palace, drawer, OKG, internal id or tool name. When a memory tool fails, say so in the \
          plain words of its result.\n",
         // #12981: the instructions of this home's own skills; empty when none.
         skills = crate::ask::skills::skills_prompt(home),
+        // #12453 M66: the rules every assistant gets from the package.
+        shared = super::shared_rules_tests::shared_rules(),
         instructions = instructions.trim_end(),
         // #12832 (Dc4 UAT at 553b75d7e3): two short saves, a save before a claim.
         two_saves = crate::ask::save_markdown::TWO_SAVES,

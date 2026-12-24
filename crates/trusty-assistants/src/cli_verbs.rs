@@ -48,6 +48,16 @@ Omitted, a new key is minted and printed\n  \
 --resolve <key> [--note <text…>]\n               \
 Instead of a handoff: mark the key's delegation dealt with, so it\n               \
 is no longer listed as open. Nothing is sent or undone\n  \
+--status <key>  Instead of a handoff: one JSON line with the key's ledger\n               \
+record and, once dispatched, the target's live state\n  \
+--result <key>  Instead of a handoff: the target's output when finished,\n               \
+else `not finished` and the state. Neither sends anything or\n               \
+writes a ledger. `--session <id> --to tm|tc` in place of <key>\n               \
+reads an existing tm or tc session\n  \
+--cancel <key>  Instead of a handoff: stop the key's dispatched work at its\n               \
+target once (tm `session_stop`, which leaves the session\n               \
+resumable; tc `session.cancel`) and record it. A cancelled key\n               \
+never dispatches again\n  \
 --           End of options; every later word is task text\n  \
 -h, --help   Print this help\n",
 );
@@ -145,6 +155,8 @@ pub(crate) enum Verb {
     // #13350
     Decline,
     List,
+    /// #13064.
+    Status,
     McpServe,
     /// #12453.
     Stop,
@@ -163,6 +175,7 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
         Verb::Approve => APPROVE_USAGE,
         Verb::Decline => DECLINE_USAGE,
         Verb::List => LIST_USAGE,
+        Verb::Status => crate::cli_status::STATUS_USAGE,
         Verb::McpServe => MCP_SERVE_USAGE,
         Verb::Stop => crate::cli_lifecycle::STOP_USAGE,
         Verb::Agenda => crate::cli_lifecycle::AGENDA_USAGE,
@@ -211,6 +224,7 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
         | Verb::Approve
         | Verb::Decline
         | Verb::List
+        | Verb::Status
         | Verb::McpServe
         | Verb::Tui => tail.iter().take_while(|w| w.as_str() != "--").any(is_help),
     }
@@ -244,4 +258,33 @@ pub(crate) fn run_list() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The message and exit status of a refused `ta plan|tasks|contacts|settings`
+/// request, or `None` for any other error.
+///
+/// Why: each of these verbs exits 2 on a refusal so the console can tell it
+/// from a failure (#12835, #13437, #13436); #14063 adds `settings` and moved
+/// the checks here so `cli.rs` does not grow.
+/// What: the first refusal `e` downcasts to, with that verb's exit status.
+/// Test: `an_invalid_rule_exits_2_with_a_message` (`tests/plan_cli.rs`).
+pub(crate) fn refusal_exit(e: &anyhow::Error) -> Option<(String, u8)> {
+    if let Some(r) = e.downcast_ref::<crate::plan::PlanError>() {
+        return r
+            .is_refusal()
+            .then(|| (r.to_string(), crate::plan::EXIT_REFUSED));
+    }
+    if let Some(r) = e.downcast_ref::<crate::tasks::TaskError>() {
+        return r
+            .is_refusal()
+            .then(|| (r.to_string(), crate::tasks::EXIT_REFUSED));
+    }
+    if let Some(r) = e.downcast_ref::<crate::contacts::ContactError>() {
+        return r
+            .is_refusal()
+            .then(|| (r.to_string(), crate::contacts::EXIT_REFUSED));
+    }
+    let r = e.downcast_ref::<crate::settings::SettingsError>()?;
+    r.is_refusal()
+        .then(|| (r.to_string(), crate::settings::EXIT_REFUSED))
 }

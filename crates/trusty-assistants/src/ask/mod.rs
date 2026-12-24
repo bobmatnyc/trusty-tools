@@ -75,14 +75,24 @@
 // #12945: the read-only `about_me` tool.
 pub mod about_me;
 pub mod approval;
+// #13772: the shared archive-eligibility rule for archive and label proposals.
+pub mod archive_eligibility;
+// #13783: one agenda over calendar, due tasks and plan runs; reads only.
+pub mod agenda;
+pub mod agenda_tool;
 // #12841: no unbacked "I created" and no link into the OKG's `sources/`.
 pub mod artifact_claims;
 // #12453 M48: timing spans for cold-start measurement.
 pub mod ask_timing;
+// #13773: deterministic free slots with buffers; reads only.
+pub mod availability;
+// #13773: the free-slot read as a tool, registered with no `[grants]` row.
+pub mod availability_tool;
 pub mod bound_account;
 pub mod calendar;
 // #12831: a cited file that does not exist is not presented as a source.
 pub mod cited_sources;
+mod code_command;
 pub mod config;
 pub mod conflicts;
 // #12881: a coverage total ("3 of 3 sources") stands only when a source states it.
@@ -109,6 +119,8 @@ pub mod invite;
 pub mod mcp_scope;
 // #12832: query terms and document titles over the OKG.
 pub mod okg_docs;
+// #13620: documents come from the assistant's own trusty-search index.
+pub mod okg_index;
 pub mod okg_search;
 // #12453: gated owner-event reschedule; unwired until the owner names the scope.
 pub mod owner_event;
@@ -126,7 +138,7 @@ pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
 // #13523: a recall keeps only own-palace hits.
-mod own_hits;
+pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
 // #13152: forget queued per turn; several drawers ask first.
@@ -147,6 +159,8 @@ mod save_claims;
 pub mod save_markdown;
 // #13178: no save claim stands without a successful write call.
 mod store_claims;
+// #13309: no match or count claim stands without a successful read.
+mod count_claims;
 // #12453: what a local Trusty service is, its live health, what this assistant may do.
 mod service_directory;
 // #12453: Slack read tools without direct messages.
@@ -582,9 +596,9 @@ impl AskEngine {
             self.kind,
             &loaded,
         );
-        if let Some(state) = state {
+        if let Some(state) = &state {
             system.push_str("\n---\n");
-            system.push_str(&state);
+            system.push_str(state);
         }
         // #12453: the model gets the date and time every turn, after the state
         // block and before recall. #13138: in the profile zone, else host-local.
@@ -630,8 +644,10 @@ impl AskEngine {
         );
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
         // #13419: the settle chain, moved out for the SLOC cap; each is a step.
+        // #13309: a count the state block states needs no tool call.
+        let state = state.as_deref().unwrap_or_default();
         let (answer, slack) = self
-            .settle_plain(&answer, &turn, question, &instructions, pending_turn)
+            .settle_plain(&answer, &turn, question, state, &instructions, pending_turn)
             .await?;
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
         let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack);
@@ -682,22 +698,38 @@ impl AskEngine {
         // #12832: `save_markdown` writes into this thread's own file store.
         let tools = self.ask_tools(&mcp, &limits);
         // #11650: a dead or broken MCP server must not be silent.
-        tools.diagnostics.log();
-        if !tools.excluded.is_empty() {
-            tracing::debug!(
-                instance = %self.home.id(),
-                excluded = tools.excluded.len(),
-                "ask: MCP tools off the read-only allowlist were not registered",
-            );
-        }
+        // See #12453: moved into `AskTools::log` for the SLOC cap.
+        tools.log(self.home.id());
         // #13178: the write tools named from the registry the model is given.
         let system = format!(
             "{system}\n{}",
             store_claims::write_tools_line(&tools.registry)
         );
+        // #12832 crit 7: the record `save_markdown` already holds.
+        let calls = tools.calls;
+        // #13526: whether the turn offered a Slack tool, for the no-Slack line.
+        let slack_offered = store_claims::slack_offered(&tools.registry);
+        // #13322: fenced outside the call log, so recorded call text stays raw.
+        let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
+        // See #12453: `/code` and `/code-status` answer without the model.
+        if let Some(done) =
+            code_command::turn(self, question, &registry, &calls, slack_offered).await
+        {
+            return Ok(done);
+        }
         let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
         let llm = self.llm_for(&limits)?;
+        // One ledger per assistant. A window key is the chat UI's thread ID.
+        let thread = match &self.thread {
+            Some(t) => threads::thread_id(t.origin, &t.key),
+            None => self
+                .thread_key
+                .clone()
+                .unwrap_or_else(|| self.file_session()),
+        };
+        let llm =
+            request_usage::metered(llm, self.home.stores_dir().join("ask-usage.jsonl"), thread);
         // #12453 M48: each model request marks request_sent, first_byte, first_token.
         let llm = ask_timing::wrap(llm, Arc::clone(clock));
         let loop_config = AgentLoopConfig {
@@ -709,12 +741,6 @@ impl AskEngine {
             model: limits.model,
             ..AgentLoopConfig::default()
         };
-        // #12832 crit 7: the record `save_markdown` already holds.
-        let calls = tools.calls;
-        // #13526: whether the turn offered a Slack tool, for the no-Slack line.
-        let slack_offered = store_claims::slack_offered(&tools.registry);
-        // #13322: fenced outside the call log, so recorded call text stays raw.
-        let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #12830: the engine reads a named connector itself, before the model.
         let bound = std::time::Duration::from_secs(loop_config.timeout_secs);
         let engine_read =

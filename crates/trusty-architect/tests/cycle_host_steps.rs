@@ -394,7 +394,20 @@ fn live_cycle_raises_svc_error() -> TestResult {
 /// id_headroom: a store with 99 free `D` ids raises the golden `ids_low`.
 #[test]
 fn live_cycle_raises_ids_low() -> TestResult {
-    let env = Env::new(&[])?;
+    ids_low_cycle(false)
+}
+
+/// #11826 (d): `fleet-poll.py:859` runs `id_headroom_alerts` in a dry run
+/// too, so a shadow cycle raises the same golden `ids_low` (read-only).
+#[test]
+fn shadow_cycle_raises_ids_low() -> TestResult {
+    ids_low_cycle(true)
+}
+
+/// One cycle over a store with 99 free `D` ids, live or shadow.
+fn ids_low_cycle(shadow: bool) -> TestResult {
+    let mut env = Env::new(&[])?;
+    env.config.shadow = shadow;
     let g = golden("headroom");
     let c = case(&g["cases"], "margin-99-free");
     let sub = FakeSub::default();

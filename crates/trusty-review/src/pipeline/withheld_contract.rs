@@ -35,7 +35,7 @@ use crate::pipeline::{
     absence_claim::ABSENCE_REASON,
     author_intent::AS_IS_CARRYOVER_REASON,
     citation_check::CITATION_REASON,
-    citation_gate::{LineIndex, resolves_at_head, verdict::settle_withheld},
+    citation_gate::{LineIndex, resolves_at_head, unresolved_at_head, verdict::settle_withheld},
     diff_analyzer::models::FilteredDiff,
     finding_hygiene::SELF_NEGATED_REASON,
     grade::derive_verdict,
@@ -191,9 +191,10 @@ pub fn sync_withheld_counts(result: &mut ReviewResult) {
 ///
 /// Why: CONFIRMED is an LLM's judgment of the claim, not a check that the
 /// citation resolves; a survivor must pass the deterministic check too.
-/// What: runs `citation_gate::resolves_at_head` on each finding; a failure,
+/// What: runs `citation_gate::unresolved_at_head` on each finding; a failure,
 /// including an error reading the file, moves the finding to
-/// `withheld_findings` (fail closed). When any was withheld, settles the
+/// `withheld_findings` with the fragment that failed (fail closed, #13652).
+/// When any was withheld, settles the
 /// verdict with `settle_withheld`, and on `Unknown` clears the grade and
 /// records a note as the error (the body headline is written once, #9310).
 /// Returns the number withheld.
@@ -203,20 +204,22 @@ pub fn sync_withheld_counts(result: &mut ReviewResult) {
 /// ranged `[code: …]` locator that the gate rewrote short; L withholds it.
 /// Test: `withhold_unresolved_withholds_a_survivor_off_its_line`,
 /// `withhold_unresolved_withholds_a_range_the_gate_rewrote_short`,
-/// `withhold_unresolved_fails_closed_on_a_file_outside_the_diff`.
+/// `withhold_unresolved_fails_closed_on_a_file_outside_the_diff`,
+/// `withhold_unresolved_names_the_missing_fragment`.
 pub(crate) fn withhold_unresolved(result: &mut ReviewResult, index: &LineIndex) -> usize {
     let mut kept = Vec::with_capacity(result.findings.len());
     let mut withheld = 0usize;
     for f in std::mem::take(&mut result.findings) {
-        match resolves_at_head(&f, index) {
-            Ok(()) => kept.push(f),
-            Err(why) => {
+        match unresolved_at_head(&f, index) {
+            None => kept.push(f),
+            Some((why, fragment)) => {
                 warn!(file = %f.file, line = ?f.line, kind = %f.kind, %why, "withheld-contract: survivor does not resolve at the head (#9188)");
                 withheld += 1;
                 result.withheld_findings.push(WithheldFinding {
                     finding: f,
                     reason: format!("{UNRESOLVED_AT_HEAD_REASON}: {why}"),
-                    missing_fragment: None,
+                    // #13652: name the span that failed, as the gate's own withholds do.
+                    missing_fragment: fragment,
                 });
             }
         }

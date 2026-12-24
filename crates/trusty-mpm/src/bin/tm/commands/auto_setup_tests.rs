@@ -18,6 +18,7 @@ fn env_in(tmp: &Path, cargo: Option<PathBuf>) -> Env {
         config_dir: tmp.join("claude-config"),
         install_cwd,
         tctl: None,
+        cargo_install: CargoInstall::Allowed,
     }
 }
 
@@ -70,6 +71,84 @@ fn fake_cargo_install_then_register() {
         "--root is CARGO_HOME: {log}"
     );
     assert!(log.contains("cwd="), "{log}");
+}
+
+/// #13504: `tm fleet init --no-launch` spawns no `cargo install` even with
+/// cargo present and says so; a launching `tm fleet init` still installs.
+#[test]
+fn fleet_init_runs_cargo_install_only_when_it_launches_13504() {
+    // `--no-launch`: a toolchain is present and the browser is absent.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.cargo_install = CargoInstall::for_fleet_init(false);
+    let out = ensure(&env);
+    let log = tmp.path().join("cargo.log");
+    assert!(
+        !log.exists(),
+        "--no-launch ran cargo: {}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
+    assert!(!env.cargo_bin.join("trusty-browser-mcp").exists());
+    let Install::Missing(why) = &out[0].install else {
+        panic!("want Missing, got {:?}", out[0].install);
+    };
+    assert!(why.contains("--no-launch"), "{why}");
+    // The skip names the flag that does build it.
+    assert!(why.contains(&format!("tm install {OPT_IN_FLAG}")), "{why}");
+    assert_eq!(out[0].register, Register::Skipped);
+    // Fail-Open Check: the report line names the skipped install.
+    let lines = report_lines(&out);
+    assert!(
+        lines[0].contains("skipped") && lines[0].contains("--no-launch"),
+        "{lines:?}"
+    );
+
+    // A launching init: cargo runs and the browser is installed and registered.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.cargo_install = CargoInstall::for_fleet_init(true);
+    let out = ensure(&env);
+    assert_eq!(out[0].install, Install::Installed);
+    assert_eq!(out[0].register, Register::Added);
+    let log = std::fs::read_to_string(tmp.path().join("cargo.log")).unwrap();
+    assert!(log.contains("install trusty-browser --locked"), "{log}");
+}
+
+/// #13504: `tm install` with a scratch HOME (every path a tempdir, cargo a
+/// stub) runs no `cargo install` without [`OPT_IN_FLAG`] and says how to opt
+/// in; with the flag it installs.
+#[test]
+fn tm_install_runs_cargo_install_only_with_the_flag_13504() {
+    // No flag: a toolchain is present and the browser is absent.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.cargo_install = CargoInstall::for_install(false);
+    let out = ensure(&env);
+    let log = tmp.path().join("cargo.log");
+    assert!(
+        !log.exists(),
+        "tm install ran cargo without {OPT_IN_FLAG}: {}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
+    assert!(!env.cargo_bin.join("trusty-browser-mcp").exists());
+    assert_eq!(out[0].register, Register::Skipped);
+    // Fail-Open Check: the line says what was skipped and how to opt in.
+    let lines = report_lines(&out);
+    assert!(
+        lines[0].starts_with("trusty-browser-mcp: skipped: cargo install not run")
+            && lines[0].contains(&format!("tm install {OPT_IN_FLAG}")),
+        "{lines:?}"
+    );
+
+    // With the flag: cargo runs and the browser is installed and registered.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.cargo_install = CargoInstall::for_install(true);
+    let out = ensure(&env);
+    assert_eq!(out[0].install, Install::Installed);
+    assert_eq!(out[0].register, Register::Added);
+    let log = std::fs::read_to_string(tmp.path().join("cargo.log")).unwrap();
+    assert!(log.contains("install trusty-browser --locked"), "{log}");
 }
 
 #[test]

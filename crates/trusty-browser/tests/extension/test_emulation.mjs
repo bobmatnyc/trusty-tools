@@ -10,8 +10,8 @@ import vm from "node:vm";
 const dir = new URL("../../extension/", import.meta.url);
 // #13486: timing.js holds page_timing, which pages.js wires in.
 const names = ["pages_read.js", "emulation.js", "pages.js", "worker.js", "codes.js", "pages_frames.js", "panel_link.js",
-  "timing.js"];
-const [readJs, emulationJs, pagesJs, workerJs, codesJs, framesJs, panelJs, timingJs] =
+  "timing.js", "netcapture.js", "pages_text.js"]; // #13580, #14053
+const [readJs, emulationJs, pagesJs, workerJs, codesJs, framesJs, panelJs, timingJs, netcapJs, textJs] =
   await Promise.all(names.map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const DARK = {javascript:false, color_scheme:"dark", width:1440, height:900};
@@ -413,7 +413,8 @@ async function worker({attached = [], slow = false} = {}) {
     alarms:{onAlarm:event(), create(){}}, tabs:{get:async id => ({id})}};
   const scripts = {"pages.js":pagesJs, "pages_read.js":readJs, "codes.js":codesJs, "emulation.js":emulationJs,
     "pages_frames.js":framesJs, "panel_link.js":panelJs, "timing.js":timingJs, // #13300, #13486
-    "indicator.js":""};
+    "netcapture.js":netcapJs, // #13580
+    "pages_text.js":textJs, "indicator.js":""};
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL,
     TrustyControlIndicator:{clear(){}, clearAll(){}, grants:async () => {}}, setTimeout:() => 0, clearTimeout(){}});
   ctx.importScripts = (...files) => { for (const f of files) vm.runInContext(scripts[f], ctx); };

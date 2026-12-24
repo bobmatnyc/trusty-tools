@@ -346,24 +346,6 @@ cases!(
     probe_skip_turn_running_below_box,
 );
 
-/// The Python calls with `rc_send_cmd`'s re-read dropped: before its first
-/// key it captures the box (`-e`) and the turn state (`-J`) a second time, so
-/// four captures precede the first `send-keys`; the Rust probe makes two.
-fn without_pre_key_rereads(mut calls: Vec<Vec<String>>) -> Vec<Vec<String>> {
-    let first_key = calls
-        .iter()
-        .position(|c| c.first().map(String::as_str) == Some("send-keys"));
-    if first_key == Some(4) {
-        let reread: Vec<_> = calls.drain(2..4).collect();
-        assert_eq!(
-            reread.as_slice(),
-            &calls[..2],
-            "the dropped pair repeats the first two"
-        );
-    }
-    calls
-}
-
 /// The stale `/usage` screen case: Python and Rust disagree on purpose.
 #[test]
 fn probe_gap_stale_usage_screen_in_scrollback() -> TestResult {
@@ -399,7 +381,8 @@ fn probe_gap_stale_usage_screen_in_scrollback() -> TestResult {
     );
     // Python stops at the stale `Resets` line; Rust waits every
     // USAGE_WAIT_TRIES (2) for a fresh one: one more capture before Escape.
-    let mut want = without_pre_key_rereads(golden_calls(&py["calls"]));
+    // Before the first key the calls match, `rc_send_cmd`'s re-read included.
+    let mut want = golden_calls(&py["calls"]);
     let escape = want.len() - 1;
     let wait_capture = want[escape - 1].clone();
     want.insert(escape, wait_capture);
@@ -407,8 +390,8 @@ fn probe_gap_stale_usage_screen_in_scrollback() -> TestResult {
     Ok(())
 }
 
-/// Every probe case makes the Python's tmux calls, in order, once the
-/// `rc_send_cmd` re-read is dropped (`without_pre_key_rereads`). The stale
+/// Every probe case makes exactly the Python's tmux calls, in order,
+/// `rc_send_cmd`'s re-read before the first key included (#12301). The stale
 /// screen case has its own call check above.
 #[test]
 fn probe_tmux_capture_calls_match_python() -> TestResult {
@@ -419,8 +402,7 @@ fn probe_tmux_capture_calls_match_python() -> TestResult {
     {
         let g = golden(name)?;
         let got = run_probe(&g["input"])?;
-        // #12301: Python re-reads the box before its first key; Rust does not.
-        let want = without_pre_key_rereads(golden_calls(&g["python"]["calls"]));
+        let want = golden_calls(&g["python"]["calls"]);
         assert_eq!(got.calls, want, "{name}: tmux calls");
     }
     Ok(())

@@ -7,15 +7,17 @@
 //! What:
 //! - [`terms`] and [`has_term`]: a query's words, and whether a lower-cased
 //!   text holds one at the start of a word.
-//! - [`Document`] and [`documents`]: each OKG file with front matter, its
-//!   titles (first `# ` heading, then the front matter `title`) and its
-//!   source file: the registered doc store's file named by `source_path`
-//!   when it exists, else the OKG file itself ([`Sources`]).
+//! - [`Document`] and [`documents_of`]: each given OKG file with front
+//!   matter, its titles (first `# ` heading, then the front matter `title`)
+//!   and its source file: the registered doc store's file named by
+//!   `source_path` when it exists, else the OKG file itself ([`Sources`]).
+//!   #13620: the files come from a search of the assistant's own index
+//!   (`super::okg_index`), never from a walk.
 //! - [`closest_titles`], [`named_title`] and [`editor_link`].
 //! - [`requested_title`] and [`title_match`]: an explicit by-title request
 //!   and the document with exactly that title (#12832 item 11).
 //!
-//! It reads only; it never writes, spawns or connects.
+//! It reads only; it never writes, spawns, connects or walks a folder.
 //! Test: `super::tests::writing_unit_tests`.
 
 use std::path::{Component, Path, PathBuf};
@@ -209,42 +211,38 @@ fn read_head(path: &Path) -> std::io::Result<String> {
     })
 }
 
-/// Every document under `okg`, in file-name order, reading at most `budget`
-/// files. Unreadable files are skipped and counted in a debug line.
-/// Test: `super::tests::writing_unit_tests::a_document_points_at_its_source_file`.
-pub fn documents(okg: &Path, budget: usize) -> Vec<Document> {
-    documents_with_skips(okg, budget).0
-}
-
-// #12860: `source_labels` turns its check off when a title may be missing.
-/// [`documents`], and the number of markdown files it could not read.
-/// Test: `super::tests::source_labels_tests::an_unreadable_markdown_file_leaves_the_answer_alone`.
-pub fn documents_with_skips(okg: &Path, budget: usize) -> (Vec<Document>, usize) {
+/// The documents among `files`, absolute paths under `okg`, in that order,
+/// and how many could not be read.
+///
+/// Why: #13620 — a walk over every OKG file cost 27-111 s per ask; the files
+/// now come from search hits.
+/// What: one head read ([`HEAD_BYTES`]) per markdown file; a file gone from
+/// disk is dropped, any other unreadable file is skipped and counted (a
+/// title may be missing, so `source_labels` leaves the answer alone), and a
+/// file with no front matter or title is no document.
+/// Test: `super::tests::writing_unit_tests::a_document_points_at_its_source_file`,
+/// `super::tests::okg_index_tests::an_ordinary_ask_and_a_title_ask_walk_nothing`.
+pub fn documents_of(okg: &Path, files: &[PathBuf]) -> (Vec<Document>, usize) {
     let sources = Sources::load(okg);
     let mut out = Vec::new();
-    let mut read = 0;
     let mut skipped = 0;
-    for entry in walkdir::WalkDir::new(okg)
-        .follow_links(false)
-        .sort_by_file_name()
-        .into_iter()
-        .flatten()
-    {
-        let path = entry.path();
+    for path in files {
         let markdown = path
             .extension()
             .and_then(|x| x.to_str())
             .is_some_and(|x| x == "md" || x == "markdown");
-        if !entry.file_type().is_file() || !markdown {
+        if !markdown {
             continue;
         }
-        if read == budget {
-            break;
-        }
-        read += 1;
-        let Ok(text) = read_head(path) else {
-            skipped += 1;
-            continue;
+        super::okg_index::note(okg, super::okg_index::Probe::HeadRead);
+        let text = match read_head(path) {
+            Ok(text) => text,
+            // #13620 condition A: an index can outlive a deleted file.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
         };
         let Some(head) = parse_head(&text).filter(|h| !h.titles.is_empty()) else {
             continue;

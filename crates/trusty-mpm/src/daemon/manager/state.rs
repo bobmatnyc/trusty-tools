@@ -54,6 +54,8 @@ pub struct ManagerState {
     /// suite installs a double via [`ManagerState::set_actuator`], mirroring how
     /// [`ManagerInference::set_adapter`] swaps the inference seam.
     actuator: Mutex<Option<Arc<dyn ManagerActuator>>>,
+    /// `[manager] digest_prompt_budget_tokens`, read once at provision (#13624).
+    digest_prompt_budget_tokens: usize,
 }
 
 impl std::fmt::Debug for ManagerState {
@@ -89,7 +91,17 @@ impl ManagerState {
             conversations: ChatStore::default(),
             proposals: ProposalStore::new(),
             actuator: Mutex::new(None),
+            // #13624: absent `[manager]` key → the 32,000-token default.
+            digest_prompt_budget_tokens: crate::core::config::MpmConfig::load(framework_root)
+                .manager
+                .digest_prompt_budget_tokens,
         }
+    }
+
+    /// The digest prompt token budget from `[manager]` (#13624).
+    /// Test: `config_manager_digest_budget_defaults_and_parses`.
+    pub fn digest_prompt_budget_tokens(&self) -> usize {
+        self.digest_prompt_budget_tokens
     }
 
     /// The portfolio palace handle.

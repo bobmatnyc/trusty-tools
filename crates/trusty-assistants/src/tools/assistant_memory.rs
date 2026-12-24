@@ -8,7 +8,10 @@ use std::sync::Arc;
 // #12453 M47: the argument contract, split out for the SLOC cap.
 #[path = "assistant_memory_args.rs"]
 pub(crate) mod args;
-use args::{NOT_IN_PALACE, arguments};
+use args::{NOT_IN_PALACE, arguments, hid_retired};
+// #14051: the daemon calls, split out for the SLOC cap; holds the prompts-room guard.
+#[path = "assistant_memory_daemon.rs"]
+pub(crate) mod daemon;
 
 fn operation(name: &str) -> &str {
     name.rsplit("__").next().unwrap_or(name)
@@ -228,7 +231,7 @@ impl ToolExecutor for BoundMemory {
             json!({"query":{"type":"string"},"top_k":{"type":"integer","minimum":1,"maximum":50},"room":{"type":"string"},"wing":{"type":"string"},"across_palaces":{"type":"boolean","description":"Query all palaces when Settings enables cross-palace reads."}})
         };
         if !write {
-            properties["palace"] = json!({"type":"string","description":"Defaults to this assistant; other palaces require cross-palace reads enabled."});
+            properties["palace"] = json!({"type":"string","description":"Defaults to this assistant's own palace, returning only its own memories. With cross-palace reads enabled in Settings, a read may name another palace, and memory_recall_all or across_palaces reads several."});
         }
         json!({"type":"function","function":{"name":self.name,"description":if write {"Persist a fact in this assistant's durable memory. A plain write adds a fact beside any earlier version; to correct one, use its fact_key or name its drawers in replaces. The result states what was replaced and whether an expiry was set; report only that, in plain words, with no drawer, id, slot or palace unless the owner asks for details. A skipped or failed write is not saved."}else{"Recall durable memory in the assistant namespace; cross-palace reads require Settings opt-in."},"parameters":{"type":"object","additionalProperties":false,"properties":properties,"required":if write {vec!["text"]}else if list {vec![]}else{vec!["query"]}}}})
     }
@@ -378,11 +381,19 @@ async fn run_prepared(
     replaces: Replaces,
 ) -> ToolResult {
     let Prepared { method, args, plan } = prepared;
+    // #14051: the write-only prompts room is never listed; no daemon call.
+    if method == "memory_list" && daemon::names_prompts_room(&args) {
+        return ToolResult::ok(daemon::PROMPTS_NOT_LISTED);
+    }
     let mut result = match call(socket, policy, &method, args).await {
         Ok(result) => result,
         // #13235: removed, but its audit record was lost; never a plain failure.
         Err(e) if method == "memory_forget" && unaudited_removal(&e) => {
             return ToolResult::err(format!("{UNAUDITED_REMOVAL}: {e}"));
+        }
+        // #14052: no own palace until the first save, so a read finds nothing.
+        Err(e) if daemon::own_palace_missing(policy, &method, &e) => {
+            return ToolResult::ok(crate::ask::memory_read::NO_MEMORIES_YET);
         }
         Err(e) => return ToolResult::err(format!("Durable memory operation failed: {e}")),
     };
@@ -469,6 +480,9 @@ pub(crate) async fn try_in_palace(
         namespace: palace.into(),
         revision: String::new(),
         cross_palace_query: false,
+        // #13550: the ask's write tools run no recall; one would be held to
+        // `palace` itself.
+        reached: None,
     };
     let args = if args.is_null() { json!({}) } else { args };
     // #13138: the ask path registers `memory_forget` beside `memory_remember`
@@ -501,10 +515,9 @@ async fn call(
     method: &str,
     args: Value,
 ) -> anyhow::Result<Value> {
-    use crate::memory::checked_rpc::call_with_timeout as rpc;
     let timeout = std::time::Duration::from_secs(30);
     if method == "memory_remember" {
-        ensure_palace(socket, policy).await?;
+        daemon::ensure_palace(socket, policy).await?;
     }
     let namespace = if method == "memory_recall_all" {
         json!("multiple; each result identifies palace_id")
@@ -514,7 +527,8 @@ async fn call(
             .unwrap_or(json!(policy.namespace))
     };
     let slot = args.get("fact_key").is_some();
-    let result = rpc(socket, method, args, timeout).await?;
+    // #14051: a list leaves out, and a forget refuses, the prompts room's drawers.
+    let result = daemon::rpc_outside_prompts(socket, method, args, timeout).await?;
     if method == "memory_remember" {
         anyhow::ensure!(
             result.get("status").and_then(Value::as_str) == Some("stored"),
@@ -531,6 +545,10 @@ async fn call(
                 .unwrap_or("unknown")
         );
     }
+    if method == "memory_list" {
+        // #13432: fail closed; a daemon that did not hide retired drawers is never shown.
+        hid_retired(&result).map_err(anyhow::Error::msg)?;
+    }
     if method == "memory_forget" {
         // #12453 M47: the palace is forced to the own one, so a drawer of
         // another assistant answers `not_found` and nothing is deleted.
@@ -539,28 +557,10 @@ async fn call(
             "{NOT_IN_PALACE}: {result}"
         );
     }
+    // #13549: only an explicit cross-palace read returns another palace's hits.
+    let held = args::held_palace(policy, method, &namespace);
+    let result = crate::ask::own_hits::held_page(method, held, result)?;
     Ok(json!({"namespace":namespace,"assistant":policy.assistant_id,"result":result}))
-}
-
-pub(crate) async fn ensure_palace(
-    socket: &std::path::Path,
-    policy: &MemoryPolicy,
-) -> anyhow::Result<()> {
-    use crate::memory::checked_rpc::call_with_timeout as rpc;
-    let timeout = std::time::Duration::from_secs(30);
-    // Serialize first-write provision within this assistant, without resetting existing metadata.
-    let list = rpc(socket, "palace_list", json!({}), timeout).await?;
-    let palaces = list
-        .get("palaces")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow::anyhow!("Invalid memory palace catalogue"))?;
-    if !palaces
-        .iter()
-        .any(|p| p.as_str() == Some(&policy.namespace))
-    {
-        rpc(socket,"palace_create",json!({"name":policy.namespace,"description":format!("Durable memory for assistant {}",policy.assistant_id),"force":true}),timeout).await?;
-    }
-    Ok(())
 }
 
 /// Automatic recall shares the explicit tool namespace; unavailable ownership disables only memory.
@@ -704,6 +704,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let (_,args)=arguments(&policy,"memory_write",json!({"text":"Blue","allow_secret_like":true,"force":false,"admin":true,"context":"preference"})).unwrap();
         assert_eq!(args["force"], true);
@@ -729,6 +730,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         for _ in 0..2 {
             let error = call(
@@ -785,6 +787,7 @@ mod tests {
             namespace: "own".into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let (method, args) =
             arguments(&policy, "memory_write", json!({"content":"A durable fact"})).unwrap();
@@ -874,7 +877,8 @@ mod tests {
                     assistant_id: "one".into(),
                     namespace: "own".into(),
                     revision: "r".into(),
-                    cross_palace_query: true
+                    cross_palace_query: true,
+                    reached: None,
                 },
                 "kg_assert",
                 json!({})
@@ -940,6 +944,7 @@ mod tests {
             namespace: namespace.into(),
             revision: "r".into(),
             cross_palace_query: false,
+            reached: None,
         };
         let one = policy("one", "alpha");
         let two = policy("two", "beta");
@@ -987,6 +992,7 @@ mod tests {
                 namespace: "cto".into(),
                 revision: "r".into(),
                 cross_palace_query: cross,
+                reached: None,
             };
             for tool in [
                 "memory_remember",

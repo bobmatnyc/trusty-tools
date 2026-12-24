@@ -131,6 +131,10 @@ class GuardTests(TreeCase):
         by = {e["name"]: e for e in listed}
         self.assertEqual(by["notes"], {"name": "notes", "dir": True, "size": None})
         self.assertEqual(by["a.md"], {"name": "a.md", "dir": False, "size": 5})
+        dated = {e["name"]: e for e in self.roots.listdir("0", dates=True)}
+        self.assertEqual(dated.keys(), by.keys())
+        self.assertGreater(dated["a.md"]["modified"], 0)
+        self.assertNotIn("created", dated["notes"])
 
     def test_lists_a_nested_folder(self) -> None:
         self.assertEqual(
@@ -402,6 +406,26 @@ class LocateTests(ServedTree):
         status, raw = self.docs("blocks", body["root"], body["path"])
         self.assertEqual(status, 200, raw)
         self.assertEqual(json.loads(raw)["blocks"][0]["text"], "# The Copper Bell Ferry")
+
+    def test_a_file_titled_unlike_its_name_opens_from_its_editor_link(self) -> None:
+        # #12832: the by-title answer links the original file, whose front matter title differs from its name.
+        source = self.tree["a"] / "sources" / "zebra-notes.md"
+        source.parent.mkdir()
+        source.write_text("---\ntitle: Quarterly Ocean Report\n---\n\n# Tide Tables\n\nThe harbour log lists twelve tides.\n")
+        link = "/docs?file=" + urllib.parse.quote(os.path.realpath(source), safe="/-._~")
+        file = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)["file"][0]
+        status, raw = self.get("/api/docs/locate?" + urllib.parse.urlencode({"file": file}))
+        self.assertEqual(status, 200, raw)
+        body = json.loads(raw)
+        self.assertEqual(body, {"root": "0", "path": "sources/zebra-notes.md"})
+        status, raw = self.docs("read", body["root"], body["path"])
+        self.assertEqual(status, 200, raw)
+        self.assertIn("title: Quarterly Ocean Report", raw.decode())
+        self.assertIn("The harbour log lists twelve tides.", raw.decode())
+        status, raw = self.docs("blocks", body["root"], body["path"])
+        self.assertEqual(status, 200, raw)
+        texts = [b["text"] for b in json.loads(raw)["blocks"]]
+        self.assertIn("# Tide Tables", texts)
 
     def test_a_path_outside_every_root_or_hidden_is_refused_without_naming_it(self) -> None:
         a = self.tree["a"]

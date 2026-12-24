@@ -12,17 +12,29 @@ mod approval_tests;
 // #12453 M22: the Architect target.
 mod architect_tests;
 mod args_tests;
+// #12797: `--cancel`, once, recorded before and after the call.
+mod cancel_tests;
 mod client_tests;
 // #13350: declining a pending proposal.
 mod decline_tests;
 mod flow_tests;
+// See #12453: a tm or tc proposal binds only an isolated project_dir.
+mod isolation_tests;
 mod ledger_tests;
+// #12797: the finished-handoff turn, once, recorded before and after the post.
+mod notify_tests;
 // #13004: the approval proof and the presence gate.
 mod proof_tests;
 // #13006: proof v2 — the binding, the transport and the published vectors.
 mod proof_v2_tests;
+// #12797: `--status` / `--result`, read-only.
+mod status_tests;
 // #13006: `ta handoff verify` and its nonce store.
 mod verify_cmd_tests;
+// #13648: the tc managed session id, stored before dispatch.
+mod managed_tests;
+// #13648: a tc handoff across a tcode restart with another boot project.
+mod restart_tests;
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
@@ -244,11 +256,23 @@ impl TmClient for FakeTm {
 
 /// A tc whose `task.run` answers `tc-<n>`, after an optional delay, or a
 /// queued failure.
+///
+/// #13648: `echo` answers the managed id instead, as tcode does. A run under
+/// a managed id is held in `sessions` unless its queued failure is
+/// `NotSent` (refused), so an `Unknown` failure is an accepted run whose
+/// reply was lost. `log` keeps `run:<id>` and `lookup:<id>` in call order.
 #[derive(Default)]
 pub(crate) struct FakeTc {
     pub seen: Mutex<Vec<Seen>>,
     pub fail: Mutex<VecDeque<CallError>>,
     pub delay: Option<Duration>,
+    pub echo: bool,
+    pub sessions: Mutex<std::collections::HashSet<String>>,
+    pub lookup_fail: Mutex<VecDeque<CallError>>,
+    pub log: Mutex<Vec<String>>,
+    /// #13648: a file read at each `task.run`, to see what was on disk then.
+    pub peek: Option<PathBuf>,
+    pub peeked: Mutex<Vec<String>>,
 }
 
 impl FakeTc {
@@ -259,11 +283,21 @@ impl FakeTc {
     pub fn fail_next(&self, e: CallError) {
         self.fail.lock().expect("fail").push_back(e);
     }
+
+    /// #13648: every `run:<managed id or ->` and `lookup:<id>`, in order.
+    pub fn log(&self) -> Vec<String> {
+        self.log.lock().expect("log").clone()
+    }
 }
 
 #[async_trait]
 impl TcClient for FakeTc {
-    async fn task_run(&self, task: &str, project: Option<&Path>) -> Result<String, CallError> {
+    async fn task_run(
+        &self,
+        task: &str,
+        project: Option<&Path>,
+        managed_session_id: Option<&str>,
+    ) -> Result<String, CallError> {
         let n = {
             let mut seen = self.seen.lock().expect("seen");
             seen.push(Seen::Run {
@@ -272,13 +306,44 @@ impl TcClient for FakeTc {
             });
             seen.len()
         };
+        self.log
+            .lock()
+            .expect("log")
+            .push(format!("run:{}", managed_session_id.unwrap_or("-")));
+        if let Some(path) = &self.peek {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            self.peeked.lock().expect("peeked").push(text);
+        }
         if let Some(delay) = self.delay {
             tokio::time::sleep(delay).await;
         }
-        match self.fail.lock().expect("fail").pop_front() {
-            Some(e) => Err(e),
-            None => Ok(format!("tc-{n}")),
+        let fail = self.fail.lock().expect("fail").pop_front();
+        if let Some(id) = managed_session_id
+            && !matches!(fail, Some(CallError::NotSent(_)))
+        {
+            self.sessions
+                .lock()
+                .expect("sessions")
+                .insert(id.to_string());
         }
+        match (fail, managed_session_id) {
+            (Some(e), _) => Err(e),
+            (None, Some(id)) if self.echo => Ok(id.to_string()),
+            (None, _) => Ok(format!("tc-{n}")),
+        }
+    }
+
+    async fn session_exists(
+        &self,
+        id: &str,
+        _project: Option<&Path>,
+        _task: &str,
+    ) -> Result<bool, CallError> {
+        self.log.lock().expect("log").push(format!("lookup:{id}"));
+        if let Some(e) = self.lookup_fail.lock().expect("fail").pop_front() {
+            return Err(e);
+        }
+        Ok(self.sessions.lock().expect("sessions").contains(id))
     }
 }
 
@@ -286,7 +351,7 @@ impl TcClient for FakeTc {
 /// every `(sender, text)` it was sent, failed or not, and (#13006) the
 /// `proof` argument of each send in the same order.
 #[derive(Default)]
-pub(super) struct FakeArchitect {
+pub(crate) struct FakeArchitect {
     pub seen: Mutex<Vec<(String, String)>>,
     pub proofs: Mutex<Vec<Option<String>>>,
     pub fail: Mutex<VecDeque<CallError>>,
@@ -338,4 +403,17 @@ pub(super) fn home() -> (tempfile::TempDir, AssistantHome) {
     let home = AssistantHome::under(root.path(), id);
     std::fs::create_dir_all(home.path()).expect("home dir");
     (root, home)
+}
+
+/// [`home`] with its `project_dir` at a fresh directory, never tcode's boot
+/// one (#13648).
+pub(super) fn project_home() -> (tempfile::TempDir, tempfile::TempDir, AssistantHome) {
+    let (root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    let body = format!(
+        "id = \"assistant\"\nproject_dir = \"{}\"\n",
+        project.path().display()
+    );
+    std::fs::write(home.config_path(), body).expect("config");
+    (root, project, home)
 }

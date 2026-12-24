@@ -119,6 +119,7 @@ pub fn record(slot: i64, alerts: Vec<EventKey>, woken: Vec<EventKey>) -> ShadowR
         digest_sha: "d".into(),
         band_load15: None,
         pm_intake: None,
+        ledger: None,
         error: None,
         haiku_woken: Some(0),
         alert_keys: Some(alerts),
@@ -129,6 +130,24 @@ pub fn record(slot: i64, alerts: Vec<EventKey>, woken: Vec<EventKey>) -> ShadowR
                 .collect(),
         ),
     }
+}
+
+/// Shadow lap-log records (#11826) for the T0+60 and T0+120 shadow cycles of
+/// a 60 s fixture at 2023-11-15T00:00:00Z: each ended in second +10 after
+/// 8 s, its `events_pm_intake` lap after 2 s of laps and before 2 s, so the
+/// PM-intake read is bounded to +3.990 s .. +9.010 s after the cycle start.
+pub const SHADOW_LAPS_60_120: [&str; 2] = [
+    r#"{"ts": "2023-11-15T00:01:10Z", "phases": {"panes": 1.0, "pane_scan": 1.0, "events_pm_intake": 0.5, "host": 1.0, "wake": 1.0}, "total": 8.0}"#,
+    r#"{"ts": "2023-11-15T00:02:10Z", "phases": {"panes": 1.0, "pane_scan": 1.0, "events_pm_intake": 0.5, "host": 1.0, "wake": 1.0}, "total": 8.0}"#,
+];
+
+/// Writes `lines` as the shadow lap log `<root>/local/meta/shadow/poll-phases.jsonl`.
+/// Test: `poller_only_ack_race_reads_the_shadow_side`.
+pub fn write_shadow_laps(root: &Path, lines: &[&str]) -> std::io::Result<()> {
+    let dir = root.join("local/meta/shadow");
+    fs::create_dir_all(&dir)?;
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    fs::write(dir.join("poll-phases.jsonl"), text)
 }
 
 /// Writes `path` (parents created) and sets its mtime to `mtime` epoch seconds.

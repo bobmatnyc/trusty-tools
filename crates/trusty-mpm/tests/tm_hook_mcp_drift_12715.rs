@@ -403,3 +403,80 @@ fn a_probe_timeout_at_launch_is_reported_and_not_recorded_as_a_pass() {
         assert!(next.contains(needle), "next notice lacks {needle}: {next}");
     }
 }
+
+/// #13377: a fake server whose `--version` answers, then leaves a grandchild
+/// holding its stdout open past the bounded run's drain wait. The grandchild's
+/// pid is appended to `holder.pids` beside the script, for [`PipeHolderGuard`].
+fn pipe_holder_script(version: &str) -> String {
+    format!(
+        "#!/bin/sh\n(sleep 10 & echo $! >>\"$(dirname \"$0\")/holder.pids\")\n\
+         echo 'trusty-browser-mcp {version}'\n"
+    )
+}
+
+/// #13377: on drop, pass or panic, SIGKILLs every pipe holder listed in the
+/// fixture's `holder.pids`. The hook's bounded run normally kills it first;
+/// init reaps it either way, since its parent shell has exited.
+struct PipeHolderGuard(PathBuf);
+
+impl PipeHolderGuard {
+    fn new(f: &Fixture) -> Self {
+        Self(f.bin.join("holder.pids"))
+    }
+}
+
+impl Drop for PipeHolderGuard {
+    fn drop(&mut self) {
+        let pids = std::fs::read_to_string(&self.0).unwrap_or_default();
+        for pid in pids.lines().filter_map(|l| l.trim().parse::<u32>().ok()) {
+            let pid = pid.to_string();
+            // An already-killed pid may be recycled: kill only a `sleep`.
+            let comm = Command::new("ps")
+                .args(["-o", "comm=", "-p", &pid])
+                .output();
+            if comm.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim().ends_with("sleep")) {
+                let _ = Command::new("kill").args(["-9", &pid]).status();
+            }
+        }
+    }
+}
+
+/// #13377: assert the notice in `stdout` reports `trusty-browser` as
+/// unverified and names the `PipeHeldOpen` arm.
+fn assert_pipe_held_open_notice(stdout: &str) {
+    let text = notice(stdout).expect("a could-not-verify notice, not a silent pass");
+    for needle in ["`trusty-browser`", "could not verify", "PipeHeldOpen"] {
+        assert!(text.contains(needle), "notice lacks {needle}: {text}");
+    }
+}
+
+// #13377: a probe whose stdout stays held open at the next prompt is reported
+// as "could not verify", never passed as "no drift".
+#[test]
+fn a_pipe_held_open_probe_at_the_next_prompt_raises_a_could_not_verify_notice() {
+    let f = fixture();
+    let _holder = PipeHolderGuard::new(&f);
+    install(&f.bin, "0.7.0");
+    assert_eq!(prompt_with(&f, "s-13377a", true).trim(), "", "launch");
+    install_body(&f.bin, &pipe_holder_script("0.11.0"));
+    assert_pipe_held_open_notice(&prompt_with(&f, "s-13377a", true));
+}
+
+// #13377: a probe whose stdout stays held open at launch is reported, and the
+// server is kept unverified rather than dropped from the record.
+#[test]
+fn a_pipe_held_open_probe_at_launch_is_reported_and_not_recorded_as_a_pass() {
+    let f = fixture();
+    let _holder = PipeHolderGuard::new(&f);
+    install_body(&f.bin, &pipe_holder_script("0.7.0"));
+    assert_pipe_held_open_notice(&prompt_with(&f, "s-13377b", true));
+    install(&f.bin, "0.11.0");
+    let next = notice(&prompt_with(&f, "s-13377b", true)).expect("still unverified, not cached");
+    for needle in [
+        "`trusty-browser`",
+        "could not read the version it launched with",
+        "0.11.0 is installed",
+    ] {
+        assert!(next.contains(needle), "next notice lacks {needle}: {next}");
+    }
+}

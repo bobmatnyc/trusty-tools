@@ -8,7 +8,7 @@ mod sched_support;
 use std::fs;
 use std::path::Path;
 
-use common::{key, record};
+use common::{SHADOW_LAPS_60_120, key, record, write_shadow_laps};
 use sched_support::{T0, layout};
 use trusty_architect::inbox::cursor::Inbox;
 use trusty_architect::sched::cutover::Thresholds;
@@ -141,6 +141,8 @@ fn fixture(dir: &Path, evidence: bool, poller: bool) -> TestResult<parity::Repor
     fs::write(dir.join("inbox/triage.jsonl"), triage)?;
     fs::write(dir.join("inbox/pm-acks.jsonl"), acks)?;
     fs::write(dir.join("inbox/mcp-replies.jsonl"), replies)?;
+    // #11826: the shadow's recorded PM-intake reads (lap log).
+    write_shadow_laps(dir, &SHADOW_LAPS_60_120)?;
     Ok(parity::load(&l, T0)?)
 }
 
@@ -273,9 +275,9 @@ fn poller_only_ack_race_reads_the_shadow_side() -> TestResult {
         "P left out, Q and R kept: {rep:?}"
     );
     let record = proof(&rep);
-    // #11826: the ack predates the start of the first ok
-    // shadow cycle after the message arrived, so the times prove the hold.
-    let line = "  alerts poller-only 74ad1434c1c9@2023-11-15T00:01:30Z mcp:p: proven: message arrived 2023-11-15T00:01:20Z; earliest ack or reply 2023-11-15T00:01:50Z, before the start 2023-11-15T00:02:00Z of the first ok shadow cycle after the arrival, so that cycle's intake held it as answered\n";
+    // #11826: the ack predates the recorded PM-intake read (lap log) of
+    // the first ok shadow cycle after the message arrived.
+    let line = "  alerts poller-only 74ad1434c1c9@2023-11-15T00:01:30Z mcp:p: proven: message arrived 2023-11-15T00:01:20Z; earliest ack or reply 2023-11-15T00:01:50Z, before the PM-intake read 2023-11-15T00:02:03.990Z-2023-11-15T00:02:09.010Z of the shadow cycle starting 2023-11-15T00:02:00Z, the first to read the queue after the arrival, so that read held it as answered\n";
     assert!(record.contains(line), "{record}");
     for l in record.lines().filter(|l| l.contains(" poller-only ")) {
         assert!(l.contains(": proven: ") && !l.contains("observed"), "{l}");

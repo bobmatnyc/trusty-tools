@@ -116,7 +116,7 @@ fn local_review() -> ReviewResult {
     r.grade = Some("C+".to_owned());
     r.review_body = "One overflow risk.".to_owned();
     r.model = "fake-model".to_owned();
-    r.cost_estimate_usd = 0.01;
+    r.cost_estimate_usd = Some(0.01);
     r.timestamp = "2026-10-05T00:00:00Z".to_owned();
     r.review_version = "tr-test".to_owned();
     let mut f = crate::models::Finding::new(

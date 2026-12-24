@@ -10,8 +10,10 @@
 //!   for that title before the model, through the logged registry, and puts
 //!   the call and its result in the transcript after the question.
 //!   A by-title lookup request ([`lookup_title`], #12832 item 11) is read
-//!   only for the document with exactly that title, over every OKG file's
-//!   head, past the [`MAX_FILES_SCANNED`] budget.
+//!   only for the document with exactly that title.
+//!   #13620: the documents are those a search of the assistant's own index
+//!   returns for the question (or the asked title), one head read each;
+//!   no folder is walked. A refused search skips the title steps.
 //! - [`settle`]: an editor link the model put under a host
 //!   (`http://localhost:8080/docs?file=…`) loses the host, so only the
 //!   relative `/docs?file=…` link shows. A question naming a title gets that
@@ -28,7 +30,10 @@
 //!   duplicate save (#12831) or the
 //!   question holds as a whole path, and that does not exist (#12869:
 //!   `unmatched_path`), is replaced by [`no_match_reply`]. Then
-//!   [`handoff_claims::guard`] runs.
+//!   [`handoff_claims::guard`] runs. #13620: when the search was refused,
+//!   the title steps are skipped and a turn that needed documents (a by-title
+//!   lookup, an `okg_search` call, or an answer naming a text file) gets one
+//!   [`NOT_SEARCHED_NOTE`].
 //!   Any other answer is returned byte for byte.
 //!
 //! Test: `super::tests::writing_tests`.
@@ -46,13 +51,16 @@ use trusty_code::tools::{ToolRegistry, ToolResult};
 use super::handoff_claims;
 use super::live_state::ToolCallRecord;
 use super::okg_docs::{self, Document};
-use super::okg_search::{
-    CLOSEST_TITLES, FEWER_TERMS, MAX_FILES_SCANNED, NO_MATCHES, OKG_SEARCH_TOOL_NAME,
-};
+use super::okg_index::{OkgIndex, Refused};
+use super::okg_search::{CLOSEST_TITLES, FEWER_TERMS, NO_MATCHES, OKG_SEARCH_TOOL_NAME};
 use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
 use super::save_markdown::gated::already_saved;
 use super::source_lookup;
 use crate::assistants::AssistantHome;
+
+/// #13620: the one note a turn gets when its documents could not be searched.
+pub const NOT_SEARCHED_NOTE: &str =
+    "Note: documents could not be searched, so no document title was checked.";
 
 /// The tool call id the title read carries in the transcript.
 const TITLE_READ_CALL_ID: &str = "engine-read-title";
@@ -115,28 +123,15 @@ static HOSTED_LINK: LazyLock<Regex> = LazyLock::new(|| {
         .expect("static regex")
 });
 
-/// The documents under `home`'s OKG, read off the async runtime.
+/// The documents a search of `home`'s own index returns for `query`.
 ///
-/// Why: #12832 item 11 — a by-title lookup said "not found" for a draft
-/// whose file sorted after the first [`MAX_FILES_SCANNED`] files.
-/// What: for a by-title lookup (`lookup`) every markdown file's head is
-/// read, so "not found" means no file has the title; any other question
-/// keeps the [`MAX_FILES_SCANNED`] budget.
-/// Test: `super::tests::writing_tests::a_by_title_request_finds_a_draft_past_the_scan_budget`.
-async fn documents(home: &AssistantHome, lookup: bool) -> Vec<Document> {
-    let okg = home.okg_dir();
-    // #12832: a lookup reads only front matter and heading, so no budget.
-    let budget = if lookup {
-        usize::MAX
-    } else {
-        MAX_FILES_SCANNED
-    };
-    tokio::task::spawn_blocking(move || okg_docs::documents(&okg, budget))
-        .await
-        .unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "ask: OKG document titles not read");
-            Vec::new()
-        })
+/// Why: #13620 — a walk over every OKG file's head cost 27-111 s per ask.
+/// What: [`OkgIndex::documents_for`]: the bound index only, one head read
+/// per hit file, never a walk; a refusal is returned, never read as "no
+/// documents".
+/// Test: `super::tests::okg_index_tests::an_ordinary_ask_and_a_title_ask_walk_nothing`.
+async fn documents(home: &AssistantHome, query: &str) -> Result<Vec<Document>, Refused> {
+    OkgIndex::for_home(home).documents_for(query).await
 }
 
 /// The engine's own title search, before the model runs.
@@ -158,7 +153,14 @@ pub async fn read_titled(
 ) -> Option<String> {
     // #12832 item 11: a by-title lookup is read by its whole title.
     let asked = lookup_title(question);
-    let docs = documents(home, asked.is_some()).await;
+    // #13620: a refused search skips the title read; `settle` adds the note.
+    let docs = match documents(home, asked.as_deref().unwrap_or(question)).await {
+        Ok(docs) => docs,
+        Err(e) => {
+            tracing::warn!(error = %e, "ask: title read skipped");
+            return None;
+        }
+    };
     let (_, title) = match &asked {
         Some(asked) => okg_docs::title_match(asked, &docs),
         None => okg_docs::named_title(question, &docs),
@@ -328,7 +330,10 @@ pub async fn settle(
     let mut out = relative_links(answer);
     // #12832 item 11: only a lookup by title may replace the answer.
     let asked = lookup_title(question);
-    let docs = documents(home, asked.is_some()).await;
+    let docs = match documents(home, asked.as_deref().unwrap_or(question)).await {
+        Ok(docs) => docs,
+        Err(e) => return unsearched(out, &e, asked.is_some(), question, calls, home),
+    };
     let named = match &asked {
         Some(asked) => okg_docs::title_match(asked, &docs),
         None => okg_docs::named_title(question, &docs),
@@ -360,6 +365,35 @@ pub async fn settle(
                 out = reply;
             }
         }
+    }
+    handoff_claims::guard(&out, calls, home)
+}
+
+/// [`settle`] after a refused search: no title step runs.
+///
+/// Why: #13620 step 6 — with the index unreachable or not ready, the ask
+/// still answers, never walks a folder, and says once that documents could
+/// not be searched.
+/// What: [`unmatched_path`] (it reads only this turn's tool results), then
+/// [`NOT_SEARCHED_NOTE`] when the turn needed documents: a by-title lookup
+/// (`asked`), an `okg_search` call, or an answer naming a text file; then
+/// [`handoff_claims::guard`].
+/// Test: `super::tests::okg_index_tests::an_unreachable_daemon_is_refused_with_no_walk`.
+fn unsearched(
+    mut out: String,
+    refused: &Refused,
+    asked: bool,
+    question: &str,
+    calls: &[ToolCallRecord],
+    home: &AssistantHome,
+) -> String {
+    tracing::warn!(error = %refused, "ask: title checks skipped");
+    if let Some(reply) = unmatched_path(&out, question, calls, home) {
+        out = reply;
+    }
+    let searched = calls.iter().any(|c| c.name == OKG_SEARCH_TOOL_NAME);
+    if asked || searched || PATH.is_match(&out) {
+        append_note(&mut out, NOT_SEARCHED_NOTE);
     }
     handoff_claims::guard(&out, calls, home)
 }

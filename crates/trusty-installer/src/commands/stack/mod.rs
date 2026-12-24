@@ -13,6 +13,8 @@
 //!
 //! Test: each submodule carries its own tests; this facade has none.
 
+// #13675: the trusty-browser broker row of `stack doctor`.
+pub mod broker;
 pub mod doctor;
 pub mod health;
 

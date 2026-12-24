@@ -70,7 +70,8 @@ pub struct EnsureOutcome {
 /// for both the human render and the `--json` consumer, and keeps idempotency
 /// observable (`changed = false` means "already there").
 /// What: `stage` name; `ok` whether it succeeded (or was a no-op); `changed`
-/// whether it created something new; `detail` human note / error.
+/// whether it created something new; `detail` human note / error; `skipped`
+/// the reason a stage did not run.
 /// Test: `tests::report_serialises`, `tests::stage_failure_sets_exit_2`.
 #[derive(Clone, Debug, Serialize)]
 pub struct StageOutcome {
@@ -83,6 +84,27 @@ pub struct StageOutcome {
     pub changed: bool,
     /// Human detail / error.
     pub detail: String,
+    /// #13727: why the stage did not run (`"no project folder"`); absent for
+    /// every stage that ran. A skipped stage keeps `ok: true`, because a skip
+    /// is not a failure, so read this field before reading `ok` as "done".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<&'static str>,
+}
+
+impl StageOutcome {
+    /// The stage's row in the human output, its name padded to `width`.
+    ///
+    /// Test: `tests::skipped_stage_is_reported_as_skipped_13727`.
+    pub fn human_line(&self, width: usize) -> String {
+        match self.skipped {
+            // #13727: a skipped stage never prints as "ok".
+            Some(why) => format!("{:<width$} skipped, {why}; {}", self.stage, self.detail),
+            None => {
+                let mark = if self.ok { "ok" } else { "FAILED" };
+                format!("{:<width$} {mark:<8} {}", self.stage, self.detail)
+            }
+        }
+    }
 }
 
 /// The aggregate ensure report.
@@ -173,6 +195,7 @@ mod tests {
             ok: true,
             changed: false,
             detail: "already provisioned".to_owned(),
+            skipped: None,
         }
     }
 
@@ -196,6 +219,34 @@ mod tests {
         assert_eq!(v["members"][0]["changed"], true);
         assert_eq!(v["stages"][0]["stage"], "index-register");
         assert_eq!(v["stages"][1]["stage"], "palace-create");
+    }
+
+    /// Why (#13727): a JSON reader must be able to tell a skipped stage from a
+    /// finished one, and a stage that ran must keep its old JSON shape.
+    /// What: one skipped and one finished stage; asserts the `skipped` key, the
+    /// human row and exit 0.
+    /// Test: This is the test.
+    #[test]
+    fn skipped_stage_is_reported_as_skipped_13727() {
+        let skipped = StageOutcome {
+            detail: "run it later".to_owned(),
+            skipped: Some("no project folder"),
+            ..ok_stage("palace-create")
+        };
+        let r = EnsureReport::build(
+            vec![ok_member()],
+            vec![ok_stage("index-register"), skipped],
+            false,
+            false,
+        );
+        let v = serde_json::to_value(&r).expect("serialises");
+        assert!(v["stages"][0].get("skipped").is_none());
+        assert_eq!(v["stages"][1]["skipped"], "no project folder");
+        assert_eq!(
+            r.stages[1].human_line(18),
+            "palace-create      skipped, no project folder; run it later"
+        );
+        assert_eq!(r.exit_code(), EXIT_OK);
     }
 
     /// Why: the happy path — everything ok, no wait — must be exit 0.
@@ -240,6 +291,7 @@ mod tests {
             ok: false,
             changed: false,
             detail: "daemon down".to_owned(),
+            skipped: None,
         };
         let r = EnsureReport::build(vec![ok_member()], vec![bad_stage], true, false);
         assert!(!r.all_ok);

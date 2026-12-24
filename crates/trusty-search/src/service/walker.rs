@@ -820,11 +820,15 @@ fn is_hashed_bundle_stem(stem: &str) -> bool {
     hash_part.len() >= 8 && hash_part.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-/// Result of a walk. `skipped_dirs` reports how many entries were pruned by
-/// [`SKIP_DIRS`] — useful for surfacing skipped paths in CLI output later.
+/// Result of a walk.
 pub struct WalkResult {
     pub files: Vec<PathBuf>,
+    /// Entries the walk answered with an error, dangling symlinks and symlink
+    /// loops included. Ignore rules and [`SKIP_DIRS`] are not counted.
     pub skipped_dirs: usize,
+    /// #13768: the `skipped_dirs` errors that hide content which may still
+    /// exist (no permission, I/O error); see `hides_content`.
+    pub unreadable: usize,
     /// #11651: files refused only for size, with their length in bytes.
     pub oversized: Vec<(PathBuf, u64)>,
     /// #13137: cloud-only (dataless) files skipped without being read.
@@ -832,6 +836,17 @@ pub struct WalkResult {
     pub cloud_only: Vec<(PathBuf, u64)>,
     /// #13170: files refused by the extension allow-list (counted only).
     pub unsupported_ext: usize,
+}
+
+/// #13768: whether a walk error may hide files that still exist.
+///
+/// What: true for an I/O error other than "not found". A dangling symlink or an
+/// entry deleted during the walk is "not found"; a symlink loop is no I/O error.
+/// Test: `an_incremental_reindex_still_prunes_beside_a_dangling_symlink`.
+fn hides_content(error: &ignore::Error) -> bool {
+    error
+        .io_error()
+        .is_some_and(|e| e.kind() != std::io::ErrorKind::NotFound)
 }
 
 /// Walk `root` recursively and return every source file under it.
@@ -901,7 +916,7 @@ pub fn walk_source_files(root: &Path) -> WalkResult {
 /// `test_walker_still_skips_hardcoded_dirs`.
 pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkResult {
     let mut files = Vec::new();
-    let mut skipped_dirs = 0usize;
+    let (mut skipped_dirs, mut unreadable) = (0usize, 0usize);
     let (mut oversized, mut cloud_only, mut unsupported_ext) = (Vec::new(), Vec::new(), 0usize);
 
     // Resolve any symlink components so emitted file paths never carry a
@@ -927,8 +942,9 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
     for entry in builder.build() {
         let entry = match entry {
             Ok(e) => e,
-            Err(_) => {
+            Err(e) => {
                 skipped_dirs += 1;
+                unreadable += usize::from(hides_content(&e));
                 continue;
             }
         };
@@ -954,6 +970,7 @@ pub fn walk_source_files_with_options(root: &Path, opts: &WalkOptions) -> WalkRe
     WalkResult {
         files,
         skipped_dirs,
+        unreadable,
         oversized,
         cloud_only,
         unsupported_ext,

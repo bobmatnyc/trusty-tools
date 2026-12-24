@@ -28,6 +28,7 @@ use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use trusty_common::inference::{ChatMessage, ChatRequest};
 
+use super::digest_budget::{effective_budget, estimate_tokens, fit_user_message};
 use super::inference::MANAGER_TEMPERATURE;
 use super::status::{PortfolioStatusResponse, load_portfolio_status, rollup_of};
 use crate::daemon::error::DaemonError;
@@ -207,11 +208,15 @@ pub fn deterministic_narrative(scope: &str, status: &PortfolioStatusResponse) ->
 /// Keeping this a pure function makes the prompt testable without a live model and
 /// keeps the handler thin.
 /// What: returns a two-message history — a system instruction and a user message
-/// embedding the scope label plus the pretty-printed [`PortfolioStatusResponse`].
-/// Test: `build_digest_messages_grounds_on_snapshot`.
-pub fn build_digest_messages(scope: &str, status: &PortfolioStatusResponse) -> Vec<ChatMessage> {
-    let snapshot = serde_json::to_string_pretty(status)
-        .unwrap_or_else(|_| "{\"error\":\"snapshot serialization failed\"}".to_string());
+/// embedding the scope label plus the compact-JSON [`PortfolioStatusResponse`],
+/// trimmed by [`fit_user_message`] so the whole prompt fits `budget_tokens`.
+/// Test: `build_digest_messages_grounds_on_snapshot`,
+/// `an_oversize_portfolio_fits_the_budget_with_a_dropped_line_13624`.
+pub fn build_digest_messages(
+    scope: &str,
+    status: &PortfolioStatusResponse,
+    budget_tokens: usize,
+) -> Vec<ChatMessage> {
     let system = "You are the read-only portfolio manager for a software developer running \
          many coding sessions across multiple projects. Given a deterministic status \
          snapshot, write a concise (3-6 sentence) plain-prose narrative of what is going \
@@ -219,7 +224,8 @@ pub fn build_digest_messages(scope: &str, status: &PortfolioStatusResponse) -> V
          activity is concentrated. Use ONLY the numbers in the snapshot — never invent \
          projects, sessions, or counts. Do not use bullet lists or headings; write flowing \
          prose. Do not suggest mutating actions.";
-    let user = format!("Scope: {scope}\n\nDeterministic status snapshot (JSON):\n{snapshot}");
+    // #13624: cap the prompt; the snapshot was uncapped pretty JSON.
+    let user = fit_user_message(scope, status, system.len(), budget_tokens);
     vec![ChatMessage::system(system), ChatMessage::user(user)]
 }
 
@@ -302,7 +308,10 @@ impl DigestOutcome {
 ///
 /// Test: `parity_manager_digest_agrees_across_transports`,
 /// `rpc_manager_digest_rejects_a_malformed_scope`,
-/// `rpc_manager_digest_unknown_project_is_not_found`.
+/// `rpc_manager_digest_unknown_project_is_not_found`,
+/// `a_200_project_portfolio_gets_an_llm_digest_13624`,
+/// `a_failed_digest_call_logs_the_prompt_size_13624`,
+/// `a_32k_context_clamps_the_budget_and_trims_the_prompt_13738`.
 pub async fn digest_op(
     state: &Arc<DaemonState>,
     query: DigestQuery,
@@ -345,7 +354,19 @@ pub async fn digest_op(
     };
 
     // Issue exactly ONE chat call; any failure degrades to the fallback (502).
-    let mut request = ChatRequest::new(model.clone(), build_digest_messages(&scope_label, &scoped));
+    // #13738: never above the digest model's context minus the reply's max_tokens.
+    let budget = effective_budget(
+        state.manager_state().digest_prompt_budget_tokens(),
+        adapter.context_window(&model),
+        DIGEST_MAX_TOKENS as usize,
+    );
+    let messages = build_digest_messages(&scope_label, &scoped, budget);
+    // #13624 AC4: measured once so a failed call can log the size it sent.
+    let prompt_bytes: usize = messages
+        .iter()
+        .map(|m| m.content.as_deref().unwrap_or_default().len())
+        .sum();
+    let mut request = ChatRequest::new(model.clone(), messages);
     request.max_tokens = Some(DIGEST_MAX_TOKENS);
     request.temperature = Some(MANAGER_TEMPERATURE);
 
@@ -380,7 +401,14 @@ pub async fn digest_op(
             }
         },
         Ok(Err(e)) => {
-            tracing::warn!("manager digest inference call failed: {e}");
+            // #13624 AC4: the prompt size and budget tell a context overflow
+            // apart from a transport or provider failure.
+            tracing::warn!(
+                prompt_bytes,
+                prompt_tokens_est = estimate_tokens(prompt_bytes),
+                budget_tokens = budget,
+                "manager digest inference call failed: {e}"
+            );
             Ok(digest_call_failed(
                 scope_label,
                 scoped,

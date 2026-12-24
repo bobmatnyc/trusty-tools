@@ -132,18 +132,21 @@ def normalize_timestamps(value, key=None):
     return value
 
 
-def _stamp_write(data, old, now):
+def _stamp_write(data, old, now, coll=None):
     """Return data with the store's own write times in created/updated (#10678).
     Why: a client clock or a hand-typed value must not decide when a document was written.
     What: a document that carries "updated" gets now; one that carries "created" keeps the stored document's
     created, else gets now. A field the document lacks is not added (several schemas forbid it). Event fields
     (at, done_at, answered_at, ...) are the client's: they record when something happened, not when it was stored.
-    Test: tests/test_dashboard_store_guards.py::test_store_stamps_created_and_updated_and_ignores_client_values"""
+    An items document always gets created: the stored one, else now on its first write; one stored without it stays so.
+    Test: tests/test_dashboard_store_guards.py::test_store_stamps_created_and_updated_and_ignores_client_values,
+    test_new_item_gets_created_once_and_later_writes_keep_it, test_item_stored_without_created_is_not_backfilled"""
     out = dict(data)
     if "updated" in out:
         out["updated"] = now
-    if "created" in out:
-        prior = (old or {}).get("created")
+    prior = (old or {}).get("created")
+    # #13565: items.schema.json requires created and the dashboard shows it as "raised"; writers omit it.
+    if "created" in out or (coll == "items" and (old is None or prior is not None)):
         out["created"] = prior if prior is not None else now
     return out
 
@@ -407,7 +410,7 @@ class Store:
             data = {**cur["data"], **data}
         if coll == "items" and cur["exists"] and (cur["data"] or {}).get("status") == "brief_pending":
             data = _restore_on_brief(data)
-        data = _stamp_write(data, cur["data"] if cur["exists"] else None, now)   # #10678: the store owns write times
+        data = _stamp_write(data, cur["data"] if cur["exists"] else None, now, coll)   # #10678: the store owns write times
         cur.update(exists=True, data=data, dirty=True, version=cur["version"] + 1)
         return {"collection": coll, "id": doc_id, "version": cur["version"]}
 

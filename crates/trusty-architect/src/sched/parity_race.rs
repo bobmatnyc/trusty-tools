@@ -23,7 +23,7 @@
 //! `intake_record_unreadable_keeps_the_row_listed_and_counted`,
 //! `race_rules_count_and_list_an_ack_inside_the_shadow_cycle`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -31,6 +31,7 @@ use serde_json::Value;
 use super::engine_run::POLL_JOB;
 use super::parity::{LiveAlert, LiveWake};
 use super::parity_ack::{AckRace, Evidence};
+use super::parity_intake::ShadowLaps;
 use super::parity_kind::{ByKind, Unmatched};
 use super::shadow::ShadowRecord;
 use super::slot::parse_iso;
@@ -115,6 +116,14 @@ pub struct Timeline {
     pub dropped_phases: u64,
     /// Ok shadow records whose `ts` did not parse to a whole second.
     pub dropped_starts: u64,
+    /// Each ok shadow cycle's read bounds from its own lap log, by slot
+    /// (#11826; filled by [`super::parity_intake::fill`]).
+    pub shadow_laps: BTreeMap<i64, ShadowLaps>,
+    /// Shadow lap-log lines that did not parse, plus unreadable files.
+    pub shadow_laps_unreadable: u64,
+    /// The owner-queue `items` directory, for an item's `relayed_at`
+    /// (#11826; set by the caller, empty reads nothing).
+    pub items_dir: PathBuf,
 }
 
 impl Timeline {
@@ -339,6 +348,7 @@ pub fn timeline(records: &[ShadowRecord], runs: &Path, phases: &[PathBuf]) -> Ti
         live_idle: Vec::new(),
         dropped_phases,
         dropped_starts,
+        ..Timeline::default()
     }
 }
 
@@ -525,7 +535,7 @@ pub fn summary(owner: &[AckRace], listed: &[Listed], unreadable: (u64, u64)) -> 
     let n = |section: &str| owner.iter().filter(|r| r.section == section).count();
     let c = |class: &str| listed.iter().filter(|l| l.class == class).count();
     format!(
-        "proof inputs unreadable (#11826): poll-phases.jsonl {}, shadow start times {}\nowner_answer raced rows excluded (#11826): alerts {}, wakes {}\nowner_answer race rule: scheduler-only, `answered_at` later than the latest owner read of the last live cycle that may have started by the shadow cycle start (`poll-phases.jsonl` end + 1 s - the laps after `owner_alerts`) and no later than the shadow cycle's logged end; that live cycle must have ended within one poll interval of the shadow start; no phases record, a gap, or any unreadable proof input lists the row and keeps it counted\nlisted, still counted (#11826): {POSSIBLE} {}, {NOT_A_RACE} {}, {EDGE} {}\nlisted, not counted (#13397): {FAILED_RUN} {}\n",
+        "proof inputs unreadable (#11826): poll-phases.jsonl {}, shadow start times {}\nowner_answer raced rows excluded (#11826): alerts {}, wakes {}\nowner_answer race rule: scheduler-only, `answered_at` later than the latest owner read of the last live cycle that may have started by the shadow cycle start (`poll-phases.jsonl` end + 1 s - the laps after `owner_alerts`) and no later than the shadow cycle's logged end; that live cycle must have ended within one poll interval of the shadow start; no phases record, a gap, or any unreadable proof input lists the row and keeps it counted; poller-only (#11826), when the shadow's last owner read before `answered_at` (its lap-log bound) precedes it and the next shadow owner read follows the item's `relayed_at`, both recorded to the second; anything less is listed and counted\nlisted, still counted (#11826): {POSSIBLE} {}, {NOT_A_RACE} {}, {EDGE} {}\nlisted, not counted (#13397): {FAILED_RUN} {}\n",
         unreadable.0,
         unreadable.1,
         n("alerts"),

@@ -26,7 +26,8 @@ use axum::Json;
 use crate::core::indexer::query_timings;
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::lazy_loader::{
-    cold_reload_timeout, get_or_load_index, LazyLoadError, LazyRestoreOutcome,
+    cold_reload_timeout, get_or_load_index_with_gate_wait, GateWait, LazyLoadError,
+    LazyRestoreOutcome,
 };
 use crate::service::lazy_restore::restore_index_on_demand;
 use crate::service::warm_boot::reprobe::root_answers;
@@ -69,7 +70,8 @@ use super::state::SearchAppState;
 /// `concurrent_writes_on_a_cold_index_both_land_in_one_loaded_index`,
 /// `probe_skipped_index_waits_for_its_volume_then_loads`,
 /// `restore_outlasting_the_deadline_answers_loading_then_serves`,
-/// `concurrent_caller_waits_on_gate_while_restore_in_flight_12827`.
+/// `concurrent_caller_waits_on_gate_while_restore_in_flight_12827`,
+/// `query_behind_a_gate_holding_write_answers_loading_not_timeout_13392`.
 pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
@@ -132,12 +134,20 @@ pub(super) async fn resolve_or_load_index(
         }
     }
     let s = Arc::clone(state);
-    let load_result = get_or_load_index(
+    // #13392: inside a query the gate wait shares that budget; a write or
+    // reload (no query deadline) keeps the unbounded gate wait.
+    let gate_wait = if query_timings::remaining().is_some() {
+        GateWait::SharesTimeout
+    } else {
+        GateWait::Unbounded
+    };
+    let load_result = get_or_load_index_with_gate_wait(
         index_id,
         &state.registry,
         &state.cold_store,
         // #13387: answer `index_loading` before the query deadline fires.
         lazy_load_wait(),
+        gate_wait,
         move |entry| async move {
             #[cfg(test)]
             test_cold_load_delay(&entry.id).await;

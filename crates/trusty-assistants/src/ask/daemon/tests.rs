@@ -36,6 +36,10 @@ mod turn_timing_tests;
 #[path = "turn_steps_tests.rs"]
 mod turn_steps_tests;
 
+// #13064: the status request on the instance socket.
+#[path = "status_tests.rs"]
+mod status_tests;
+
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -1602,7 +1606,8 @@ async fn a_hang_up_mid_tool_call_replaces_the_shared_mcp_set() {
     std::fs::write(
         &servers,
         format!(
-            "[[servers]]\nname = \"trusty-search\"\n[servers.transport]\ntype = \"stdio\"\ncommand = {:?}\n",
+            // #13633: an ask forwards no search to a server spawned with no `--index`.
+            "[[servers]]\nname = \"trusty-search\"\n[servers.transport]\ntype = \"stdio\"\ncommand = {:?}\nargs = [\"serve\", \"--index\", \"trusty-tools\"]\n",
             script.display().to_string()
         ),
     )

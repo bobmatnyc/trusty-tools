@@ -30,7 +30,8 @@ pub(crate) use crate::pipeline::pr_index::PrIndex;
 
 use super::{
     MCP_REVIEW_ALLOW_POSTING, MCP_REVIEW_TRIGGER, ToolError, context_args::parse_review_pr_context,
-    deps_from_state, mcp_run_mode, require_str, wrap_outcome, wrap_tool_error,
+    deps_from_state, mcp_run_mode, require_str, reviewer_model_for_call, wrap_outcome,
+    wrap_tool_error,
 };
 
 /// Resolve the index `review_pr` uses for `owner/repo`, or the degrade.
@@ -86,7 +87,8 @@ async fn run_resolved(
 /// Why: the original #8649 bug was the review running under the server's
 /// config; taking the runner as a parameter lets a test see exactly the
 /// config and deps the review receives.
-/// What: parses the optional PR-context parameters (#9192), resolves the
+/// What: parses the optional PR-context parameters (#9192), picks the reviewer
+/// model or refuses it ([`reviewer_model_for_call`], #13701), resolves the
 /// [`PrIndex`] — an unresolvable one is an in-band error naming the repo and
 /// index id, returned before any GitHub call; a missing index with search not
 /// required is `DiffOnly` (#11409) — then resolves the GitHub
@@ -94,7 +96,8 @@ async fn run_resolved(
 /// both, and passes them with the parsed request to `run`.
 /// Test: `resolved_config_reaches_the_review_for_each_repo`,
 /// `unreadable_registry_degrades_to_diff_only_when_search_is_not_required`,
-/// `review_pr_passes_the_parsed_context_to_the_review`.
+/// `review_pr_passes_the_parsed_context_to_the_review`,
+/// `review_pr_refuses_a_bedrock_override_under_another_connector`.
 pub(crate) async fn review_pr_with<R, F>(
     args: &Value,
     state: &AppState,
@@ -116,17 +119,14 @@ where
         warn!("{warning}");
     }
 
+    // #13701: refuses a Bedrock-routed override before any search or GitHub call.
+    let reviewer_model = reviewer_model_for_call(args, &state.config)?;
+
     // #8649: the PR repo's own index, never the server-startup one.
     let index = match resolve_pr_index(state, owner, repo).await {
         Ok(index) => index,
         Err(e) => return Ok(wrap_tool_error(&e.to_string())),
     };
-
-    let reviewer_model = args
-        .get("reviewer_model")
-        .and_then(Value::as_str)
-        .unwrap_or(&state.config.role_models.reviewer.model)
-        .to_string();
 
     // Resolve GitHub token.
     let client = GithubClient::new()

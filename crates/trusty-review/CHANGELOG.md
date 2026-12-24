@@ -6,7 +6,53 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.44.0] — 2026-12-23
+
+### Breaking
+
+- A model with no price entry now reports `cost_estimate_usd: null` and `cost_unpriced: true` instead of `0.0`, for Bedrock, OpenRouter and Fireworks. `ReviewResult::cost_estimate_usd`, `LlmResponse::cost_usd`, `TokenUsage::cost_usd`, `estimate_bedrock_cost_usd` and both providers' `estimate_cost_usd` change from `f64` to `Option<f64>`, and `format_review_footer` takes `Option<f64>`. The footer, text output and `compare` table say `unpriced` instead of `$0`. A Converse, OpenRouter or Fireworks reply with no usage block, cache tokens on a model with no cache rate, or a cache write at a non-default TTL is also unpriced. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- The review's cost and token counts cover the single-pass reviewer reply or, in a map-reduce review, every per-file reply plus the synthesis reply. A reply that cannot be parsed still counts. If any counted reply is unpriced, the review is unpriced. Verifier calls and calls that end in an error are not counted, so an unpriced verifier model does not set `cost_unpriced`. A review with no successful reviewer call reports `0.0`. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- Two public config fields are renamed and change type. `RoleModels::reviewer_max_tokens_configured: Option<u32>` is now `RoleModels::reviewer_output_caps: ReviewerOutputCaps`. `MapContext::reviewer_max_tokens: Option<u32>` is now `MapContext::reviewer_caps: &ReviewerOutputCaps`. The old value is in `ReviewerOutputCaps::configured`. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- Public structs gain fields, so code that builds them with a full struct literal must set the new fields. `RoleModels`: `reviewer_reasoning`. `RoleConfigOverride`: `max_tokens_by_model`, `reasoning_by_model`. `MapContext` and `LlmRequest`: `reasoning`. `LlmResponse` and `TokenUsage`: `cache_read_input_tokens`, `cache_write_input_tokens`. `ReviewResult`: `cache_read_input_tokens`, `cache_write_input_tokens`, `cost_unpriced`. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+
+### Added
+
+- Bedrock prices `amazon.ergo-1.0` (geo `us.` and `global.` profiles) and reads Converse cache-read and cache-write token counts. They are reported as `cache_read_input_tokens` and `cache_write_input_tokens` (omitted when 0) and priced at each model's cache rates, from the AWS us-east-1 offer files. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- The reviewer output cap can be set per model id in `[models.reviewer.max_tokens_by_model]`. An entry for the reviewer model wins over `[models.reviewer].max_tokens` and reaches the single-pass and map-reduce per-file calls; it also raises the map-reduce synthesis call to `max(512, cap)` and the `report` synthesis ceiling to `max(16384, cap)`. A model with no entry keeps its current requests (refs [#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+- A Bedrock reviewer model can be given a reasoning setting in `[models.reviewer.reasoning_by_model."<model id>"]`: `budget_tokens = N` for Claude Sonnet 4.5, Haiku 4.5 and Sonnet 4.6, or `effort = "low" | "medium" | "high"` for the Claude 5.5 models, Opus 4.8 and Sonnet 4.6. The setting reaches the single-pass, map-reduce per-file and map-reduce synthesis calls; while it is on, the request omits `temperature` and sends `toolChoice = auto`. A setting the model cannot take (Amazon Ergo, Nova, Claude 3.x, a non-Bedrock provider, a malformed entry, or a budget outside 1024 to below `max_tokens`) fails the review with an error naming the model. A model with no entry sends the same request as before (refs [#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+
+### Documentation
+
+- Known limit for large reviews: in a map-reduce review, a file whose model reply is cut off or cannot be parsed is counted as reviewed. The review is not marked partial, and the final verdict can still be `APPROVE`. The log has a warning, `chunk review not parsed`, that names the file. Earlier releases have the same limit. ([#13849](https://github.com/bobmatnyc/trusty-tools/issues/13849))
+
+## [0.43.0] — 2026-12-19
+
+### Fixed
+
+- `review_pr` resolves a parked index whose id differs from the repository name, such as `trusty-tools-4e2cf878` for `bobmatnyc/trusty-tools`, instead of returning a DEGRADED diff-only review. Only parked indexes the daemon files under the repository's identity count; with several, the session's pinned index wins, then the one named after the repository, then the smallest id. A miss now names the repository identity and the registered and parked index ids it compared, and an unreadable parked listing is still a miss (Refs #13736).
+
+### Changed
+
+- trusty-review is off until the user configures a model connector: a non-empty `OPENROUTER_API_KEY`, or the explicit Bedrock opt-in `TRUSTY_REVIEW_PROVIDER=bedrock` (also `--provider bedrock`, a report manifest's `[inference].provider`, or `provider = "bedrock"` in `[models.*]` of a file passed with `--config`). Only the first provider value trusty-review reads decides, in the order `--provider`, manifest, `TRUSTY_REVIEW_PROVIDER`, `[models.reviewer]`, `[models.verifier]`, `[models.summarizer]`: `[models.reviewer] provider = "openrouter"` with no `OPENROUTER_API_KEY` keeps review off even when `[models.verifier]` names `bedrock`. With no connector, `run`, `compare`, `calibrate`, `report` and `webhook-listen` exit 1 before any search, GitHub or model call, and print how to configure one; `serve --stdio` still answers `initialize`, skips the verifier liveness call, and `review_pr`, `review_diff` and `review_health` return the same "not configured" error. A new `trusty-review status` command prints the configured connector, or how to configure one (Refs #13701).
+- Hosts that embed the review tools get the same refusal: with no connector, trusty-analyze's `tr_review_pr`, `tr_review_diff`, `tr_review_health` and `tr_report` fail with the "not configured" text and call no model (Refs #13701).
+- With a connector configured, every role's default provider is that connector's provider. A host with only `OPENROUTER_API_KEY` set now runs every role on OpenRouter instead of Bedrock, which changes cost: the reviewer moves from `us.anthropic.claude-sonnet-5-5` on Bedrock to `anthropic/claude-opus-4.8`, the verifier from `us.amazon.nova-pro-v1:0` to `google/gemini-2.5-flash`, and the summarizer from `us.anthropic.claude-haiku-4-5-20251001-v1:0` to `anthropic/claude-haiku-4.5`. Set `TRUSTY_REVIEW_REVIEWER_MODEL` (or `[models.reviewer] model`) to keep a cheaper reviewer (Refs #13701).
+- Under a connector other than Bedrock, a run in which any role's model id would run on Bedrock (a `us.` or `bedrock/` id) is refused before any search, GitHub or model call, with the same exit 1 as the not-configured refusal and a message naming each such role, its model id, and the two ways to proceed: name a model the connector serves (`TRUSTY_REVIEW_REVIEWER_MODEL`, `TRUSTY_REVIEW_VERIFIER_MODEL`, `TRUSTY_REVIEW_SUMMARIZER_MODEL`, `--reviewer-model`, or `model` under `[models.<role>]`), or set `TRUSTY_REVIEW_PROVIDER=bedrock`. `run`, `compare`, `calibrate`, `report`, `webhook-listen` and `status` exit 1 with it; the `serve --stdio` tools and embedded hosts return it as their error, and refuse a `review_pr` or `review_diff` call whose own `reviewer_model` would run on Bedrock. An explicit `fireworks` provider with `FIREWORKS_API_KEY` set is a connector, but no built-in role model is a Fireworks model, so it runs only once a Fireworks model is named for each role. A role whose own `[models.<role>]` table sets `provider = "bedrock"`, with no `--provider`, manifest or `TRUSTY_REVIEW_PROVIDER` naming another provider, still runs on Bedrock. `compare` checks its model set too: with no `--models` and no `[models] authorized`, its built-in set is Bedrock ids, so an OpenRouter or Fireworks connector refuses it (Refs #13701).
+- UPGRADE NOTE: deployments that reach Bedrock only through ambient AWS credentials (`AWS_*` variables, `~/.aws`, SSO or an instance role) turn off on upgrade until they set `TRUSTY_REVIEW_PROVIDER=bedrock` (Refs #13701).
+- UPGRADE NOTE: a non-Bedrock connector whose roles ran on the Bedrock default model ids through AWS credentials (for example `[models.reviewer] provider = "fireworks"` with `FIREWORKS_API_KEY` and no role model named, which 0.42.5 ran entirely on Bedrock) now refuses until a model the connector serves is named for each role, or `TRUSTY_REVIEW_PROVIDER=bedrock` is set (Refs #13701).
+
+## [0.42.5] — 2026-12-17
+
+### Fixed
+
+- The line-citation gate no longer withholds a finding for fix code it backticks after a clause-opening fix verb ("…; use `toHaveCount(n)`", "Add `lock: SHARED_ADMIN_LOCK`.", also "prefer", "switch to", "wrap in") or for the `new` span of "replace `old` with `new`" when "replace" opens its clause. A fix verb in mid-clause ("the handlers use `x`", "these lines replace `a` with `b`") cues nothing, so a span after it is still checked against the file (Refs #13652).
+- A finding withheld after the verifier because it does not resolve at the head now names the fragment that failed in `missing_fragment` (Refs #13652).
+- The `body` schema description and the repository-skills closing block say that backticks hold only code from the cited file: fix code goes in `suggested_replacement` or plain words, skill rule text and example code are never backticked, and each rule a finding reports is its own finding (Refs #13652).
+
 ## [0.42.4] — 2026-12-15
+
+### Breaking
+
+- trusty-review 0.42.4 ships a public-API break under the internal numbering policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-review-0.42.4.txt` ([#8699](https://github.com/bobmatnyc/trusty-tools/issues/8699))
 
 ### Added
 

@@ -6,7 +6,8 @@
 //! `/api/build/cancel` falls through to the store API and answers 404
 //! `build/cancel not found`, as the Python does, pinned by the golden
 //! `api-build-sub-get`; `/api/projects/key-names` beats the lifecycle verbs).
-//! What: the Origin guard on writes, the chat mount, then one branch per
+//! What: the Origin guard on writes (every write needs an allowed
+//! `Origin`, #14001), the chat mount, then one branch per
 //! path family; architect-only paths answer 404 in session mode and a write
 //! to a read-only path 405. A write invalidates the media cache before and
 //! after it runs. [`super::ctx::RouteError`] maps to the Python
@@ -26,6 +27,10 @@ pub(crate) fn dispatch(st: &State, conn: Conn) -> Conn {
     let write = !matches!(conn.req.method.as_str(), "GET" | "HEAD");
     if write {
         st.media.invalidate();
+        // #13585: a live-view write (add, attach, media archive) goes through
+        // another `PyStore`; drop the memo `GET /api/<coll>` reads.
+        st.store.invalidate();
+        st.view_memo.invalidate();
     }
     let (path, query) = url::split_target(&conn.req.target);
     let (path, raw_query) = (path.to_owned(), query.to_owned());
@@ -59,21 +64,38 @@ pub(crate) fn dispatch(st: &State, conn: Conn) -> Conn {
     }
     if write {
         st.media.invalidate();
+        // #13585: after the write and before the buffered response leaves.
+        st.store.invalidate();
+        st.view_memo.invalidate();
     }
     cx.conn
 }
 
+/// Why: a write changes the store, a document or a checkout, so it must come
+/// from this dashboard's own page; a client that sends no `Origin` proves
+/// nothing (#14001).
+/// What: `GET`/`HEAD` pass. Any other method needs an `Origin` that
+/// [`origin_allowed`] admits: none or an empty one is 403 `same-origin Origin
+/// required`, a foreign one 403 `cross-origin write refused`. Departure: the
+/// Python `_guard` checks `Origin` only when the header is present.
+/// Test: the per-route no-Origin tests and
+/// `an_empty_origin_is_refused_as_a_missing_one`,
+/// `every_write_route_refuses_a_foreign_origin`,
+/// `every_write_route_admits_its_own_origin` (`tests/dashboard_origin_required.rs`).
 fn guard(cx: &mut Ctx) -> Result<bool, RouteError> {
-    let (port, names) = (cx.st.opts.port, &cx.st.opts.tailnet_names);
-    let write = !matches!(cx.method(), "GET" | "HEAD");
-    if write
-        && let Some(o) = cx.header("Origin")
-        && !origin_allowed(o, port, names)
-    {
-        cx.err(403, "permission_denied", "cross-origin write refused")?;
-        return Ok(false);
+    if matches!(cx.method(), "GET" | "HEAD") {
+        return Ok(true);
     }
-    Ok(true)
+    let st = cx.st;
+    let (port, names) = (st.opts.port, &st.opts.tailnet_names);
+    // #14001: a write with no Origin was admitted; every write now needs one.
+    let refused = match cx.header("Origin").filter(|o| !o.is_empty()) {
+        None => "same-origin Origin required",
+        Some(o) if origin_allowed(o, port, names) => return Ok(true),
+        Some(_) => "cross-origin write refused",
+    };
+    cx.err(403, "permission_denied", refused)?;
+    Ok(false)
 }
 
 /// `GET`/`HEAD` only, else 405 `GET only`; `true` when the route may go on.

@@ -10,6 +10,7 @@ import {
 	GITHUB_URL,
 	INSTALL_OPTIONS,
 	NAV_LINKS,
+	RELEASED_FLAGSHIPS,
 	STABLE_SET
 } from './site';
 
@@ -61,7 +62,7 @@ describe('install commands are grounded in the repository', () => {
 		const body = source.match(/pub fn stable_set\(\) -> Vec<StableMember> \{([\s\S]*?)\n\}/);
 		expect(body, 'stable_set() not found in stable_set.rs').not.toBeNull();
 		const declared = [...body![1].matchAll(/StableMember::new\("([^"]+)"/g)].map((m) => m[1]);
-		expect(declared.length).toBe(11);
+		expect(declared.length).toBe(12);
 		expect(STABLE_SET).toEqual(declared);
 	});
 
@@ -114,6 +115,21 @@ describe('landing-page content', () => {
 		for (const banned of ['lorem', 'ipsum', 'TODO', 'TBD', 'coming soon', 'placeholder']) {
 			expect(prose.toLowerCase()).not.toContain(banned.toLowerCase());
 		}
+	});
+
+	// Six highlighted tools. trusty-analyze leaves the cards but keeps its
+	// /whats-new section.
+	it('cards exactly the six highlighted tools, and keeps trusty-analyze released', () => {
+		expect(FLAGSHIPS.map((f) => f.name)).toEqual([
+			'trusty-search',
+			'trusty-memory',
+			'trusty-mpm',
+			'trusty-review',
+			'trusty-code',
+			'trusty-assistants'
+		]);
+		expect(RELEASED_FLAGSHIPS.map((f) => f.name)).toContain('trusty-analyze');
+		expect(RELEASED_FLAGSHIPS.map((f) => f.name)).not.toContain('trusty-assistants');
 	});
 
 	it('points at the canonical repository', () => {

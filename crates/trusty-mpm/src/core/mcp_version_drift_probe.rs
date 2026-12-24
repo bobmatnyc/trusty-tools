@@ -10,6 +10,9 @@
 //! hook and `tm doctor` report. A server whose launch probe timed out is kept
 //! in the record as an [`UnverifiedServer`] until `resolve_unverified` can
 //! prove its launch version; it is never recorded as checked.
+//! #13377: a probe that could not be waited on (`Wait`) or whose output pipe
+//! stayed held open (`PipeHeldOpen`) is a [`ProbeFailure`], handled the same
+//! way: reported, never passed.
 //! Test: `mcp_version_drift_tests.rs`, `tests/tm_hook_mcp_drift_12715.rs`.
 
 use std::ffi::OsString;
@@ -19,7 +22,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::bounded_proc::{BoundedError, run_bounded};
+use crate::core::bounded_proc::{BoundedError, BoundedOutput, run_bounded};
 use crate::core::mcp_version_drift::{
     ClaudeIdentity, Drift, LaunchRecord, LaunchedServer, install_time, parse_version_output,
 };
@@ -39,6 +42,30 @@ pub enum Probe {
     Unreadable,
     /// The binary did not answer within this budget.
     TimedOut(Duration),
+    /// #13377: the bounded run failed after the spawn; the answer is unknown.
+    Failed(ProbeFailure),
+}
+
+/// Why a probe that ran gave no trustworthy answer (#13377).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProbeFailure {
+    /// `waitid` on the probe failed, with this error; its fate is unknown.
+    Wait(String),
+    /// The probe exited but this pipe stayed held open; its output is incomplete.
+    PipeHeldOpen(String),
+}
+
+impl std::fmt::Display for ProbeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Wait(e) => write!(f, "could not be waited on (Wait: {e})"),
+            Self::PipeHeldOpen(pipe) => write!(
+                f,
+                "exited but left its {pipe} pipe held open, so its output is incomplete \
+                 (PipeHeldOpen)"
+            ),
+        }
+    }
 }
 
 impl From<Option<String>> for Probe {
@@ -58,6 +85,9 @@ pub struct UnverifiedServer {
     pub attempted_at: u64,
     /// The budget the probe ran out of, in milliseconds.
     pub budget_ms: u64,
+    /// #13377: set when the probe failed rather than timed out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<ProbeFailure>,
 }
 
 /// Why a server's drift could not be decided.
@@ -65,6 +95,8 @@ pub struct UnverifiedServer {
 pub enum UnverifiedReason {
     /// The probe of the installed binary timed out.
     TimedOut(Duration),
+    /// #13377: the probe of the installed binary failed after the spawn.
+    ProbeFailed(ProbeFailure),
     /// The launch version is unknown and the binary was replaced since, so
     /// the server may run an older version than this installed one.
     LaunchUnknown(String),
@@ -137,16 +169,34 @@ pub fn probe_installed_version(binary: &Path) -> Probe {
 
 /// Run `<binary> --version`, bounded by `budget`, and parse it.
 ///
-/// What: [`Probe::TimedOut`] when the budget ran out; [`Probe::Unreadable`]
-/// on a spawn failure, a non-zero exit or output with no version.
-/// Test: `a_probe_timeout_is_a_timeout_not_an_unreadable_version`.
+/// Test: `a_probe_timeout_is_a_timeout_not_an_unreadable_version`,
+/// `a_pipe_held_open_probe_is_reported_in_the_doctor_row`.
 pub fn probe_with_budget(binary: &Path, budget: Duration) -> Probe {
     let mut cmd = Command::new(binary);
     cmd.arg("--version");
-    match run_bounded(cmd, budget) {
+    probe_outcome(run_bounded(cmd, budget), budget)
+}
+
+/// What one bounded `--version` run under `budget` read.
+///
+/// What: [`Probe::TimedOut`] when the budget ran out; [`Probe::Failed`] when
+/// the child could not be waited on or left a pipe held open; else
+/// [`Probe::Unreadable`] on a spawn failure, a missing pipe, a non-zero exit
+/// or output with no version. The match names every [`BoundedError`] arm, so
+/// a new one needs a decision here.
+/// Test: `a_probe_wait_error_is_reported_in_the_hook_notice`,
+/// `a_pipe_held_open_probe_is_reported_in_the_doctor_row`.
+// #13377: the seam that feeds a `Wait` error, which no real child can provoke.
+pub(crate) fn probe_outcome(run: Result<BoundedOutput, BoundedError>, budget: Duration) -> Probe {
+    match run {
         // #13370: a timeout is "could not verify", never "no version".
         Err(BoundedError::TimedOut) => Probe::TimedOut(budget),
-        Err(_) => Probe::Unreadable,
+        // #13377: an unknown fate or incomplete output is "could not verify" too.
+        Err(BoundedError::Wait(e)) => Probe::Failed(ProbeFailure::Wait(e.to_string())),
+        Err(BoundedError::PipeHeldOpen(pipe)) => {
+            Probe::Failed(ProbeFailure::PipeHeldOpen(pipe.to_owned()))
+        }
+        Err(BoundedError::Spawn(_) | BoundedError::NoPipe(_)) => Probe::Unreadable,
         Ok(out) if !out.status.success() => Probe::Unreadable,
         Ok(out) => parse_version_output(&out.stdout).into(),
     }
@@ -160,28 +210,27 @@ pub(crate) fn now_secs() -> u64 {
 }
 
 /// The findings of a record written just now: one per launch probe that
-/// timed out.
+/// timed out or failed.
 pub(crate) fn launch_check(record: &LaunchRecord) -> Check {
     let mut check = Check::default();
     for u in &record.unverified {
-        let budget = Duration::from_millis(u.budget_ms);
-        check.push_unverified(
-            record,
-            &u.name,
-            &u.binary,
-            UnverifiedReason::TimedOut(budget),
-        );
+        // #13377: a failed launch probe is reported by its own reason.
+        let reason = match &u.failure {
+            Some(failure) => UnverifiedReason::ProbeFailed(failure.clone()),
+            None => UnverifiedReason::TimedOut(Duration::from_millis(u.budget_ms)),
+        };
+        check.push_unverified(record, &u.name, &u.binary, reason);
     }
     check
 }
 
-/// Re-probe each server of `record` whose launch probe timed out.
+/// Re-probe each server of `record` whose launch probe timed out or failed.
 ///
 /// What: a version is adopted as the launch version only when the binary was
 /// installed before the launch probe started, or the server's process
 /// provably runs it (`refreshed`); else the server stays unverified and is
-/// reported as [`UnverifiedReason::LaunchUnknown`]. A timeout again is
-/// reported; an unreadable version keeps the entry and reports nothing
+/// reported as [`UnverifiedReason::LaunchUnknown`]. A timeout or a failure
+/// again is reported; an unreadable version keeps the entry and reports nothing
 /// (#12715: no false notice). Returns whether `record` changed.
 /// Test: `a_launch_timeout_is_adopted_once_the_unchanged_binary_answers`,
 /// `a_launch_timeout_then_an_upgrade_reports_an_unknown_launch_version`.
@@ -197,6 +246,8 @@ pub(crate) fn resolve_unverified(
         let reason = match probe(&entry.binary) {
             Probe::Unreadable => None,
             Probe::TimedOut(budget) => Some(UnverifiedReason::TimedOut(budget)),
+            // #13377: the entry stays unverified and is reported again.
+            Probe::Failed(failure) => Some(UnverifiedReason::ProbeFailed(failure)),
             Probe::Version(version) => {
                 let server = LaunchedServer {
                     name: entry.name.clone(),

@@ -443,6 +443,8 @@ pub mod savings_opportunity_reason;
 pub mod savings_repair;
 // #11033: read side for `tm savings status` and the doctor rows/day check.
 pub mod savings_status;
+// #13629: Trusty Summarizer read/build rows and their signed net fold.
+pub mod savings_summarizer;
 // #7245: the side files that carry an instruction-compression row from the
 // compiling process to the hook that learns the session id, and that keep the
 // "nothing folded" decline to one warning per project.
@@ -583,6 +585,8 @@ pub mod presence_key;
 pub mod presence_local;
 // #8878 PR2b-1a: device store, tickets, pending requests, approval verify.
 pub mod presence_config;
+// #13963: the `computer_grant` request kind (off by default).
+pub mod presence_computer;
 pub mod presence_device;
 pub mod presence_enrol;
 pub mod presence_request;

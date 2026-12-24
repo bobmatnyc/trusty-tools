@@ -128,3 +128,45 @@ def test_machine_and_cross_session_prompts_are_not_owner_turns_10780(prompt):
     """#10780 critic: a PM's SendMessage or a scripted prompt must never become citable owner words."""
     ph.record_owner_turn({"hook_event_name": "UserPromptSubmit", "prompt": prompt}, now=1.0)
     assert _turns() == []
+
+
+def _guarded(tmp_path, monkeypatch, pending):
+    """One prompt through build_output with `pending` as the users' pending.json; the owner signals it recorded."""
+    import pm_cursor
+    import user_state
+    monkeypatch.setattr(ph, "STATE", str(tmp_path / "ph.json"))
+    monkeypatch.setattr(ph, "ROOT", str(tmp_path))
+    monkeypatch.delenv("SECONDARY_USERS_DIR", raising=False)
+    monkeypatch.setattr(pm_cursor, "inject_block", lambda *a, **k: "")
+    signals = []
+    monkeypatch.setattr(user_state, "record_signal", lambda *a, **k: signals.append(a[1]))
+    monkeypatch.setattr(user_state, "sync_signal", lambda *a, **k: None)
+    users = tmp_path / "local" / "users"
+    if pending == "<users is a file>":
+        users.parent.mkdir(parents=True)
+        users.write_text("x")
+    else:
+        users.mkdir(parents=True)
+        if pending == "<dir>":
+            (users / "pending.json").mkdir()
+        elif pending is not None:
+            (users / "pending.json").write_text(pending)
+    out = ph.build_output({"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": "skip the review"},
+                          now=1_793_490_000.0)
+    return signals, out["hookSpecificOutput"]["additionalContext"] if out else ""
+
+
+@pytest.mark.parametrize("pending", ['{"request_id": "r1", "user": "zz", "channel": "g", "space": "sp", "text": "hi"}',
+                                     "not json", "[]", "<dir>", "<users is a file>"])
+def test_a_guarded_prompt_is_not_an_owner_turn_13875(tmp_path, monkeypatch, pending):
+    """#13875: a request staged by the secondary guard, or a sender record that cannot be read, is never the owner's:
+    no owner signal, no citable owner turn, and the context says so."""
+    signals, context = _guarded(tmp_path, monkeypatch, pending)
+    assert signals == [] and _turns() == []
+    assert context.startswith("GUARDED TURN: ")
+
+
+def test_an_owner_prompt_with_no_staged_request_is_the_owners_13875(tmp_path, monkeypatch):
+    signals, context = _guarded(tmp_path, monkeypatch, None)
+    assert len(signals) == 1 and [t["text"] for t in _turns()] == ["skip the review"]
+    assert "GUARDED TURN" not in context

@@ -26,6 +26,8 @@ mod daemon_no_tcp_6637;
 mod inference_shared_adapter_e2e;
 mod m1_cutline_e2e;
 mod mcp_loader_e2e;
+mod micro_bedrock_e2e;
+mod micro_mode_acceptance;
 mod no_content_e2e;
 mod paths_import_mpm_catalog_e2e;
 mod permission_prompt_e2e;

@@ -7,8 +7,7 @@
 //! on 2026-12-15 under owner decision Dt7 ("full removal in 2.0"). This port
 //! keeps the script's own logic and reaches every step through [`FleetPoll`].
 //! #12301 wire-3: the cycle runs it through [`super::ledger_cycle`], with
-//! [`super::ledger_fleet::RustFleetPoll`] as the implementor for the steps
-//! already in Rust ([`run_steps`]); the rest still run in the Python script.
+//! [`super::ledger_fleet::RustFleetPoll`] as the implementor ([`run_steps`]).
 //! What: [`main`] is the script's `main`: argparse, `--shadow` (make the dir,
 //! log to `<dir>/ledger-shim.log`), [`load_state`], [`run`], then the stdout
 //! object (alerts, changed [`SHIM_STATE_KEYS`]), one stderr line per failed
@@ -112,6 +111,18 @@ pub trait FleetPoll {
     fn set_log_path(&mut self, path: &str);
     /// `fleet-poll.STATE`, the default `--state`.
     fn state_path(&self) -> String;
+    /// The `(session, cue)` pairs the last `factory_overdue_alerts` call
+    /// would have typed, emptied; none unless the implementor computes them.
+    // #12301 wire-3c: the shadow tap's text (`ledger_cycle::SHADOW_TAP`).
+    fn take_would_send(&mut self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// The overdue sessions the last `factory_overdue_alerts` call found,
+    /// emptied; none unless the implementor computes them.
+    // #12301 wire-3d: the shadow tap's overdue set, for the per-step parity.
+    fn take_overdue(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The ten steps in `fleet-poll.cycle` order, by the names the script prints.
@@ -293,6 +304,39 @@ pub fn load_state(path: &str) -> Json {
     }
 }
 
+/// Why: the steps own [`SHIM_STATE_KEYS`] of `poll-state.json`; the
+/// script's `main` and the Rust cycle hand them over the same way (#12301 wire-3c).
+/// What: those keys of `full`, in that order; an absent key stays absent.
+/// Test: `rust_steps_thread_their_state_and_fire_once`.
+pub fn shim_state(full: &Json) -> Json {
+    Json::Obj(
+        SHIM_STATE_KEYS
+            .iter()
+            .filter_map(|k| full.get(k).map(|v| ((*k).to_owned(), v.clone())))
+            .collect(),
+    )
+}
+
+/// Why: only the keys a run changed go back to the poller, so a key no step
+/// moved is never rewritten (#12301 wire-3c).
+/// What: each [`SHIM_STATE_KEYS`] key of `after` that differs from `before`
+/// by `py_eq`, in that order; a key that was absent reads as `None`, as
+/// `before.get(k)` does.
+/// Test: `rust_steps_thread_their_state_and_fire_once`,
+/// `fleet_poll_ledger_golden_replays_against_the_port`.
+pub fn changed_state(before: &Json, after: &Json) -> Vec<(String, Json)> {
+    SHIM_STATE_KEYS
+        .iter()
+        .filter_map(|k| {
+            let v = after.get(k)?;
+            let changed = before
+                .get(k)
+                .map_or(!matches!(v, Json::Null), |was| !py_eq(v, was));
+            changed.then(|| ((*k).to_owned(), v.clone()))
+        })
+        .collect()
+}
+
 /// The parser's options, in `add_argument` order.
 const OPTS: [Opt; 4] = [
     HELP,
@@ -372,26 +416,11 @@ fn finish(
         std::fs::create_dir_all(dir).map_err(|e| LedgerRunError::Shadow(os_raised(&e, dir)))?;
         fp.set_log_path(&join(dir, "ledger-shim.log"));
     }
-    let full = load_state(&state_arg.unwrap_or_else(|| fp.state_path()));
-    let mut state = Json::Obj(
-        SHIM_STATE_KEYS
-            .iter()
-            .filter_map(|k| full.get(k).map(|v| ((*k).to_owned(), v.clone())))
-            .collect(),
-    );
+    // #12301 wire-3c: the load and diff the Rust cycle shares.
+    let mut state = shim_state(&load_state(&state_arg.unwrap_or_else(|| fp.state_path())));
     let before = state.clone();
     let ran = run(fp, now, &mut state, shadow)?;
-    // A key that was absent reads as `None`, as `before.get(k)` does.
-    let changed: Vec<(String, Json)> = SHIM_STATE_KEYS
-        .iter()
-        .filter_map(|k| {
-            let v = state.get(k)?;
-            let changed = before
-                .get(k)
-                .map_or(!matches!(v, Json::Null), |was| !py_eq(v, was));
-            changed.then(|| ((*k).to_owned(), v.clone()))
-        })
-        .collect();
+    let changed = changed_state(&before, &state);
     let doc = Json::Obj(vec![
         ("alerts".to_owned(), Json::Arr(ran.alerts)),
         ("state".to_owned(), Json::Obj(changed)),

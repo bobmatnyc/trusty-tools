@@ -15,7 +15,7 @@
 use serde::Serialize;
 
 use super::probe::spawn_member_json;
-use super::stable_set::{select_members, StableMember};
+use super::stable_set::{default_scope_with, is_on_host, select_members, StableMember};
 use crate::output::render_json;
 
 /// Split a resolved selection into the members `tctl` may spawn and the names
@@ -114,11 +114,30 @@ impl ConfigAggregate {
     }
 }
 
+/// Resolve `tctl config`'s member names (#13770).
+///
+/// Why: a bare `tctl config` spawned an absent trusty-review and exited 2.
+/// What: [`select_members`]; a bare request is then narrowed by
+/// [`default_scope_with`], so an absent opt-in member is not spawned. A named
+/// one is kept and reports its own error.
+/// Test: `tests::bare_config_skips_an_absent_opt_in_member_13770`.
+fn resolve(
+    members: &[String],
+    present: impl Fn(&StableMember) -> bool,
+) -> (Vec<StableMember>, Vec<String>) {
+    let (selected, unknown) = select_members(members);
+    if members.is_empty() {
+        return (default_scope_with(selected, present), unknown);
+    }
+    (selected, unknown)
+}
+
 /// Handle `tctl config [<members>…]`.
 ///
 /// Why: Phase-2 entry point — show each selected member's effective config.
-/// What: resolves members (empty = all; unknown → exit 3), drops the control
-/// plane from the spawn list ([`partition_forwardable`], #5805), fetches each
+/// What: resolves members through [`resolve`] (empty = the bare scope, #13770;
+/// unknown → exit 3), drops the control plane from the spawn list
+/// ([`partition_forwardable`], #5805), fetches each
 /// remaining member's `config --json`, builds + renders the aggregate, returns
 /// the exit code. A selection that names ONLY the control plane is exit 3: it
 /// resolves to a real member, but that member has no config envelope to
@@ -127,7 +146,7 @@ impl ConfigAggregate {
 /// Test: `tests::run_naming_only_the_installer_is_a_usage_error`; the spawn
 /// itself is side-effecting and the aggregation is tested via `ConfigAggregate`.
 pub fn run(members: &[String], json: bool) -> i32 {
-    let (selected, unknown) = select_members(members);
+    let (selected, unknown) = resolve(members, is_on_host);
     if !unknown.is_empty() {
         let msg = format!("unknown member(s): {}", unknown.join(", "));
         if json {
@@ -309,8 +328,8 @@ mod tests {
     /// real daemon from the fan-out would silently stop reporting its config,
     /// which reads as "that member has no config" rather than as a bug.
     /// What: asserts the whole stable set partitions into every member except
-    /// trusty-installer, trusty-architect (#12265) and trusty-summarizer
-    /// (#12262), plus exactly those three skipped.
+    /// trusty-installer, trusty-architect (#12265), trusty-summarizer
+    /// (#12262) and trusty-browser (#13675), plus exactly those four skipped.
     /// Test: This is the test.
     #[test]
     fn fan_out_over_the_whole_set_skips_only_the_installer() {
@@ -319,15 +338,17 @@ mod tests {
         // #12265: trusty-architect's sched CLI rejects `config`, so it is
         // skipped too and never reaches the spawn list.
         // #12262: the summarizer CLI has no `config` verb, same treatment.
+        // #13675: trusty-browser has no `config` verb either.
         assert_eq!(
             skipped,
             vec![
                 "trusty-architect".to_owned(),
                 "trusty-summarizer".to_owned(),
+                "trusty-browser".to_owned(),
                 "trusty-installer".to_owned()
             ]
         );
-        assert_eq!(forward.len(), all.len() - 3);
+        assert_eq!(forward.len(), all.len() - 4);
         let names: Vec<&str> = forward.iter().map(|m| m.crate_name.as_str()).collect();
         assert_eq!(
             names,
@@ -341,8 +362,31 @@ mod tests {
                 "trusty-console",
                 "trusty-mpm",
             ],
-            "the fan-out must lose the control plane, trusty-architect and trusty-summarizer, nothing else"
+            "the fan-out must lose the control plane, trusty-architect, trusty-summarizer and trusty-browser, nothing else"
         );
+    }
+
+    /// Why (#13770): bare `tctl config` spawned an absent trusty-review and
+    /// failed on it.
+    /// What: a bare resolve without review's binary forwards to no review; a
+    /// named `trusty-review` still resolves; with the binary present a bare
+    /// resolve keeps it.
+    /// Test: This is the test.
+    #[test]
+    fn bare_config_skips_an_absent_opt_in_member_13770() {
+        let absent = |m: &StableMember| !m.is_opt_in();
+        let (bare, unknown) = resolve(&[], absent);
+        assert!(unknown.is_empty());
+        let (forward, _) = partition_forwardable(&bare);
+        assert!(
+            forward.iter().all(|m| m.crate_name != "trusty-review"),
+            "{forward:?}"
+        );
+        let (named, _) = resolve(&["trusty-review".to_owned()], absent);
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].crate_name, "trusty-review");
+        let (present, _) = resolve(&[], |_| true);
+        assert!(present.iter().any(|m| m.crate_name == "trusty-review"));
     }
 
     /// Why (#5805): `tctl config trusty-installer` resolves to a real member

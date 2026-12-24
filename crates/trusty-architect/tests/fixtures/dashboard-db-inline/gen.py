@@ -34,18 +34,30 @@ CASES = [
     {"name": "create-detail-inline", "steps": [["create", "items", "D", "--json", j({"title": "Ship it", "detail": LONG + " To ship, run: git push --force now.", "task": "T01"})]]},
     {"name": "create-title-ellipsis", "steps": [["create", "items", "D", "--json", j({"title": "Choose the (--dir...", "detail": LONG, "task": "T01"})]]},
     {"name": "create-summary-unicode-ellipsis", "steps": [["create", "items", "B", "--json", j({"title": "Renew", "summary": "Renew the key …"})]]},
-    {"name": "create-step-detail", "steps": [["create", "items", "B", "--json", j({"title": "Fix it", "steps": [{"title": "one"}, {"title": "two", "detail": "Run: tm doctor --fix"}]})]]},
+    {"name": "create-step-detail", "steps": [["create", "items", "B", "--json", j({"title": "Fix it", "summary": "The build is red", "steps": [{"title": "one"}, {"title": "two", "detail": "Run: tm doctor --fix"}]})]]},
     {"name": "create-option-desc", "steps": [["create", "items", "D", "--json", j({"title": "Clean up", "detail": LONG, "task": "T01", "options": [{"label": "A (Recommended)", "desc": "use sudo rm -rf /tmp/x first"}, {"label": "B", "desc": "leave it"}]})]]},
     {"name": "create-fenced-ok", "steps": [["create", "items", "D", "--json", j({"title": "Push", "detail": LONG + " Run this:\n```\ngit push origin main\n```", "task": "T01", "options": [{"label": "Go (Recommended)"}, {"label": "Wait"}]})]]},
     {"name": "create-backtick-ok", "steps": [["create", "items", "B", "--json", j({"title": "Check", "detail": "Run `tm doctor --fix` once."})]]},
-    {"name": "create-non-string-fields-pass", "steps": [["create", "items", "B", "--json", j({"title": "Check", "detail": 5, "steps": [{"title": "a", "detail": ["git push --force"]}], "options": [{"label": "L", "desc": 7}]})]]},
+    {"name": "create-non-string-fields-pass", "steps": [["create", "items", "B", "--json", j({"title": "Check", "summary": "Check the build", "detail": 5, "steps": [{"title": "a", "detail": ["git push --force"]}], "options": [{"label": "L", "desc": 7}]})]]},
     {"name": "update-stored-kind", "steps": [["create", "items", "D", "--json", CLEAN_D], ["update", "items", "D01", "--json", j({"detail": "Merge it. gh pr merge 5 --squash when green."})]]},
     {"name": "update-null-kind-reads-stored", "steps": [["create", "items", "D", "--json", CLEAN_D], ["update", "items", "D01", "--json", j({"kind": None, "summary": "Wait for it..."})]]},
     {"name": "update-other-kind-passes", "steps": [["create", "items", "D", "--json", CLEAN_D], ["update", "items", "D01", "--json", j({"kind": "info", "detail": "Merge it. gh pr merge 5 --squash when green."})]]},
     {"name": "update-checks-only-written-fields", "steps": [["create", "items", "D", "--json", CLEAN_D], ["update", "items", "D01", "--json", j({"title": "Pick a database now"})]]},
     {"name": "set-question-kind", "steps": [["set", "items", "Q01", "--allow-id", "--json", j({"kind": "question", "title": "Which one?", "detail": "cd ~/src && make"})]]},
     {"name": "batch-update-refused", "steps": [["create", "items", "D", "--json", CLEAN_D], {"argv": ["batch", "-"], "stdin": j([{"op": "update", "collection": "items", "id": "D01", "data": {"options": [{"label": "A (Recommended)", "desc": "Then fix. bash ./fix.sh --all when ready"}]}}])}]},
-    {"name": "batch-set-blocker-refused", "steps": [{"argv": ["batch", "-"], "stdin": j({"ops": [{"op": "set", "collection": "items", "id": "B07", "data": {"kind": "blocker", "title": "Blocked..."}}]})}]},
+    {"name": "batch-set-blocker-refused", "steps": [{"argv": ["batch", "-"], "stdin": j({"ops": [{"op": "set", "collection": "items", "id": "B07", "data": {"kind": "blocker", "title": "Blocked...", "summary": "The build is blocked"}}]})}]},
+    # #12294: check_item_text (Architect b06f75973c): a decision, blocker or action needs a title and a description;
+    # the three cases above carry a summary so they still reach the owner-item check.
+    {"name": "item-text-create-blocker-bare", "steps": [["create", "items", "B", "--json", j({"steps": [{"title": "one"}]})]]},
+    {"name": "item-text-create-blocker-no-description", "steps": [["create", "items", "B", "--json", j({"title": "Renew the key", "detail": "  "})]]},
+    {"name": "item-text-create-blocker-summary-ok", "steps": [["create", "items", "B", "--json", j({"title": "Renew the key", "summary": "The key ends on Friday"})]]},
+    {"name": "item-text-set-action-blank-title", "steps": [["set", "items", "A05", "--allow-id", "--json", j({"kind": "action", "title": " ", "detail": "Sign the form"})]]},
+    {"name": "item-text-set-question-passes", "steps": [["set", "items", "Q05", "--allow-id", "--json", j({"kind": "question", "title": ""})]]},
+    {"name": "item-text-update-legacy-untitled", "steps": [["set", "items", "X01", "--allow-id", "--json", j({"kind": "info", "status": "open"})], ["update", "items", "X01", "--json", j({"kind": "blocker"})], ["update", "items", "X01", "--json", j({"status": "done"})], ["update", "items", "X01", "--json", j({"title": ""})]]},
+    {"name": "item-text-update-description-from-store", "steps": [["create", "items", "B", "--json", j({"title": "Renew", "detail": "The key ends on Friday"})], ["update", "items", "B01", "--json", j({"summary": ""})], ["update", "items", "B01", "--json", j({"detail": "", "summary": " "})]]},
+    # A batch update of a missing item skips the rule (no stored kind); the store then refuses it as not found.
+    {"name": "item-text-batch-update-missing", "steps": [{"argv": ["batch", "-"], "stdin": j([{"op": "update", "collection": "items", "id": "B09", "data": {"kind": "blocker", "title": ""}}])}]},
+    {"name": "item-text-batch-refused", "steps": [{"argv": ["batch", "-"], "stdin": j([{"op": "set", "collection": "items", "id": "B08", "data": {"kind": "blocker", "title": "Blocked"}}])}]},
 ]
 
 

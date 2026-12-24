@@ -57,7 +57,7 @@ pub(crate) fn bind(
 ) -> anyhow::Result<String> {
     // #12430: a Bash tool call has no `CLAUDE_PROJECT_DIR`; resolve it first.
     let config = config();
-    let env = &with_project_dir(env, &config)?;
+    let env = &with_project_dir(env, &config, "tm fleet bind")?;
     match session_binding(env, || config) {
         Ok(()) => return Ok("This session's `claude` is already bound; nothing changed.".into()),
         Err(NotArchitect::Launch(
@@ -100,13 +100,19 @@ pub(crate) fn bind(
 /// bind` run from the Architect's Bash tool had no project and was refused.
 /// What: a non-empty `CLAUDE_PROJECT_DIR` is kept as is. Otherwise the one
 /// Architect `config` records ([`recorded_architects`]) is the project. None
-/// or several recorded is an error naming how to supply the directory; there
-/// is no default directory, so the bind never targets a guessed project. The
-/// result still passes every [`session_binding`] check.
+/// or several recorded is an error naming how to supply the directory to
+/// `verb`; there is no default directory, so the caller never targets a
+/// guessed project. The result still passes every [`session_binding`] check.
+/// #13682: `tm presence local` shares it.
 /// Test: `fleet_bind_without_claude_project_dir_binds_the_recorded_architect_12430`,
 /// `fleet_bind_refuses_when_no_project_resolves_12430`,
-/// `claude_project_dir_wins_over_the_recorded_architect_12430`.
-pub(crate) fn with_project_dir(env: &HookEnv, config: &MpmConfig) -> anyhow::Result<HookEnv> {
+/// `claude_project_dir_wins_over_the_recorded_architect_12430`,
+/// `presence_local_without_claude_project_dir_resolves_the_bound_project_13682`.
+pub(crate) fn with_project_dir(
+    env: &HookEnv,
+    config: &MpmConfig,
+    verb: &str,
+) -> anyhow::Result<HookEnv> {
     if hook_project_dir(env.project_dir.clone()).is_some() {
         return Ok(env.clone());
     }
@@ -114,11 +120,11 @@ pub(crate) fn with_project_dir(env: &HookEnv, config: &MpmConfig) -> anyhow::Res
         [one] => one.clone(),
         [] => bail!(
             "refused: `CLAUDE_PROJECT_DIR` is unset and no Architect is recorded in \
-             `[architect] projects`; run `CLAUDE_PROJECT_DIR=<architect dir> tm fleet bind`"
+             `[architect] projects`; run `CLAUDE_PROJECT_DIR=<architect dir> {verb}`"
         ),
         many => bail!(
             "refused: `CLAUDE_PROJECT_DIR` is unset and more than one Architect is recorded \
-             ({}); run `CLAUDE_PROJECT_DIR=<architect dir> tm fleet bind`",
+             ({}); run `CLAUDE_PROJECT_DIR=<architect dir> {verb}`",
             many.iter()
                 .map(|p| p.display().to_string())
                 .collect::<Vec<_>>()

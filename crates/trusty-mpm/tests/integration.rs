@@ -126,6 +126,8 @@ mod tm_hook_pm_guard_binary_operands_10672;
 mod tm_hook_pm_guard_build_lease;
 // #10574: the stale-copy guard, fixture F2.
 mod tm_hook_pm_guard_credential_print;
+// #13599: an agent's read of `credentials.toml` on every tool path.
+mod tm_hook_pm_guard_credential_store_13599;
 mod tm_hook_pm_guard_deny_capture;
 mod tm_hook_pm_guard_false_positives;
 mod tm_hook_pm_guard_stale_copy_10574;
@@ -149,6 +151,8 @@ mod tm_hook_pm_guard_live_root_12224;
 // #9720: a `<<`-dense command is judged inside the hook timeout.
 mod tm_hook_pm_guard_architect_8453;
 mod tm_hook_pm_guard_heredoc_density_9720;
+// #13775: the payload of a Trusty Code micro-mode command through the real hook.
+mod tm_hook_pm_guard_micro_13775;
 mod tm_hook_pm_guard_operator_checkouts;
 mod tm_hook_pm_guard_pem_consumers;
 // #8928 step 7: the Write/Edit protected-path check.
@@ -161,12 +165,17 @@ mod tm_hook_pm_guard_secret_batch;
 mod tm_hook_pm_guard_secret_file_list_9791;
 // #10599: the fleet-init Architect's seeded scripts through the real hook.
 mod tm_hook_pm_guard_seed_scripts_10599;
+// #13814: a wildcard delete under a shared temp root is refused.
+mod tm_hook_pm_guard_shared_temp_13814;
 mod tm_hook_pm_guard_stdin_7975;
 // #10665: a whole-server tmux kill needs an explicit scratch `-S` socket.
 mod tm_hook_pm_guard_tmux_kill_server_10665;
 mod tm_hook_pm_guard_tmux_target_9001;
 mod tm_hook_pm_guard_trust_anchor_8878;
 mod tm_hook_pm_guard_unquoted_heredoc_expansion;
+// #13758: a PM or agent session's unreadable payload runs, logged.
+mod tm_hook_pm_guard_unreadable_allow_13758;
+mod tm_hook_work_budget;
 // #10973: a compression-opportunity row per tool result.
 mod tm_hook_opportunity_10973;
 mod tm_hook_pretooluse_rewrite;
