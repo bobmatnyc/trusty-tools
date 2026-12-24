@@ -15,11 +15,13 @@
 //! `an_unquoted_qualifier_before_a_protected_write_is_refused_13972`,
 //! `a_qualifier_in_text_a_shell_runs_is_unseen_code_13972`.
 
+use std::collections::HashSet;
+
 use super::super::super::qualifier;
 use crate::commands::pm_guard_bash::heredoc::{DataBody, HeredocBodies, blank_spans};
 use crate::commands::pm_guard_bash::heredoc_cut::cut_heredocs;
 use crate::commands::pm_guard_bash::heredoc_line::line_runs_a_shell;
-use crate::commands::pm_guard_bash::shell_lex::QuoteScan;
+use crate::commands::pm_guard_bash::shell_lex::{Nest, QuoteScan};
 use crate::commands::pm_guard_bash::substitutions::{
     blank_shell_comments, expanding_heredoc_substitutions,
 };
@@ -37,13 +39,128 @@ pub(super) fn runs_live_qualifier(command: &str) -> bool {
     if !command.contains('(') {
         return false;
     }
-    let Some(texts) = read_texts(command) else {
-        return qualifier::runs_qualifier_code(command);
+    let texts = read_texts(command);
+    let holds = match &texts {
+        Some(texts) => texts.iter().any(|text| holds_live_qualifier(text)),
+        None => qualifier::runs_qualifier_code(command),
     };
-    texts.iter().any(|text| match live_text(text) {
+    holds || a_function_body_holds_qualifier(command, texts.unwrap_or_default())
+}
+
+/// Whether one text holds qualifier code: read live, else quote-blind.
+fn holds_live_qualifier(text: &str) -> bool {
+    match live_text(text) {
         Some(live) => qualifier::holds_qualifier_code(&live),
         None => qualifier::runs_qualifier_code(text),
-    })
+    }
+}
+
+/// Whether a here-document body that a function or alias defined in
+/// `command` reads holds qualifier code; `texts` are the texts of `command`.
+///
+/// Why: such a function may hand the body to a shell, and the write readers
+/// lift only a body whose operator line names a shell.
+/// What: each body [`function_bodies`] finds in `command`, in `texts` and in
+/// the bodies themselves is read as the body of `zsh <<E` is
+/// ([`write_texts`]). A body that reader gives up on is read quote-blind.
+/// Test: `a_heredoc_a_defined_function_reads_is_judged_13972`.
+fn a_function_body_holds_qualifier(command: &str, texts: Vec<String>) -> bool {
+    let mut queue = texts;
+    queue.push(command.to_owned());
+    let mut judged = HashSet::new();
+    while let Some(text) = queue.pop() {
+        for body in function_bodies(command, &text) {
+            // Each body is judged once, so the walk ends.
+            if !judged.insert(body.to_owned()) {
+                continue;
+            }
+            let Some(inner) = write_texts(body) else {
+                if qualifier::holds_qualifier_code(body) {
+                    return true;
+                }
+                queue.push(body.to_owned());
+                continue;
+            };
+            if inner.iter().any(|text| holds_live_qualifier(text)) {
+                return true;
+            }
+            queue.extend(inner);
+        }
+    }
+    false
+}
+
+/// Each here-document body of `text` whose reader is a function or alias
+/// that `text` or the whole `command` defines.
+///
+/// What: a body counts when a word of [`reader_part`] is defined; when the
+/// quotes of `text` cannot be read, a word of the whole operator line.
+fn function_bodies<'a>(command: &str, text: &'a str) -> Vec<&'a str> {
+    let heredocs = HeredocBodies::scan(text);
+    if heredocs.bodies().is_empty() {
+        return Vec::new();
+    }
+    let live = live_text(text);
+    let mut names = defined_names(command);
+    names.extend(defined_names(text));
+    let read_by_function = |body: &&DataBody| {
+        let part = match &live {
+            Some(live) => reader_part(live, body.operator_line),
+            None => &text[body.operator_line.0..body.operator_line.1],
+        };
+        part.split(|c: char| !in_name(c))
+            .any(|word| names.contains(word))
+    };
+    let bodies = heredocs.bodies().iter().filter(read_by_function);
+    bodies.map(|b| &text[b.span.0..b.span.1]).collect()
+}
+
+/// The part of `live` that can name the program reading the here-document
+/// opened on the operator line `(start, end)`.
+///
+/// What: from the last separator before the `<<` to the line's end, in the
+/// statement that holds the line, which starts earlier when a quote or a
+/// substitution runs over lines. The whole statement when that separator sits
+/// in an open quote, substitution or `(`, or when the line opens several
+/// here-documents; all text up to the line's end when a compound command
+/// (`done`, `}`) reads the body. A `NAME()` that opens a definition before
+/// the `<<` names no reader.
+fn reader_part(live: &str, (start, end): (usize, usize)) -> &str {
+    let (mut nest, mut at, mut from) = (Nest::default(), 0, 0);
+    for line in live[..start].split_inclusive('\n') {
+        at += line.len();
+        nest = QuoteScan::nested_from(line, nest).1;
+        if nest == Nest::default() && !line.ends_with("\\\n") {
+            from = at;
+        }
+    }
+    let statement = &live[from..end];
+    let line = &live[start..end];
+    let Some(op) = line.find("<<") else {
+        return statement;
+    };
+    let before = &live[from..start + op];
+    let cut = after_last_separator(before);
+    if before[cut..].split_whitespace().any(ends_a_compound) {
+        return &live[..end];
+    }
+    if line.matches("<<").count() > 1 || !is_closed(&before[..cut]) {
+        return statement;
+    }
+    let define = before[cut..]
+        .rfind("()")
+        .filter(|&at| before[cut..cut + at].trim_end().ends_with(in_name));
+    &statement[cut + define.map_or(0, |at| at + 2)..]
+}
+
+/// Whether `head` leaves no quote, substitution or `(` open.
+fn is_closed(head: &str) -> bool {
+    QuoteScan::nested(head).balanced && head.matches('(').count() == head.matches(')').count()
+}
+
+/// Whether `word` ends a compound command.
+fn ends_a_compound(word: &str) -> bool {
+    matches!(word, "}" | "done" | "fi" | "esac")
 }
 
 /// Every text of `command` a shell runs, as the write readers find them;
@@ -51,10 +168,8 @@ pub(super) fn runs_live_qualifier(command: &str) -> bool {
 ///
 /// What: a here-document its own command does not hand to a shell is cut
 /// first ([`body_is_run`], [`cut_heredocs`]); the substitutions an unquoted
-/// one expands are read as texts, and so is the body a function or alias the
-/// command defines may hand to a shell.
-/// Test: `a_quoted_list_beside_a_closed_heredoc_is_data_13972`,
-/// `a_heredoc_a_defined_function_reads_is_judged_13972`.
+/// one expands are read as texts.
+/// Test: `a_quoted_list_beside_a_closed_heredoc_is_data_13972`.
 fn read_texts(command: &str) -> Option<Vec<String>> {
     let heredocs = HeredocBodies::scan(command);
     if heredocs.bodies().is_empty() {
@@ -64,9 +179,6 @@ fn read_texts(command: &str) -> Option<Vec<String>> {
     let run = |body: &&DataBody| body_is_run(command, &live, body);
     let data: Vec<&DataBody> = heredocs.bodies().iter().filter(|b| !run(b)).collect();
     let mut texts = write_texts(&cut_heredocs(command, data))?;
-    // The write readers lift a named shell's body, and not a function's.
-    let defined = heredocs.data().iter().filter(run);
-    texts.extend(defined.map(|b| command[b.span.0..b.span.1].to_owned()));
     for substitution in expanding_heredoc_substitutions(command, &heredocs) {
         texts.extend(write_texts(substitution.text())?);
     }
@@ -134,13 +246,12 @@ fn body_is_run(command: &str, live: &str, body: &DataBody) -> bool {
     let cut = after_last_separator(&shown[..op]);
     let owner = &line[cut..op];
     let words = || owner.split_whitespace();
-    if words().any(|word| is_defined(command, word.trim_start_matches(['(', '{']))) {
+    let names = defined_names(command);
+    if words().any(|word| names.contains(word.trim_start_matches(['(', '{']))) {
         return true;
     }
     let head = &live[..start + cut];
-    let placed = QuoteScan::nested(head).balanced
-        && head.matches('(').count() == head.matches(')').count()
-        && !words().any(|word| matches!(word, "}" | "done" | "fi" | "esac"));
+    let placed = is_closed(head) && !words().any(ends_a_compound);
     line_runs_a_shell(if placed { &line[cut..] } else { line })
 }
 
@@ -161,22 +272,39 @@ fn after_last_separator(shown: &str) -> usize {
         .map_or(0, |at| at + 1)
 }
 
-/// Whether `command` defines `word` itself, not a longer name that holds it,
-/// as a function or an alias.
-fn is_defined(command: &str, word: &str) -> bool {
-    let in_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
-    let name = word
-        .chars()
-        .next()
-        .is_some_and(|c| c == '_' || c.is_ascii_alphabetic());
-    name && command.match_indices(word).any(|(at, _)| {
-        let (before, after) = (&command[..at], &command[at + word.len()..]);
-        !before.ends_with(in_name)
-            && (after.starts_with("()")
-                || after.starts_with(" ()")
-                || (before.ends_with("function ") && !after.starts_with(in_name))
-                || (before.ends_with("alias ") && after.starts_with('=')))
-    })
+/// Whether `c` may stand in a function's name.
+fn in_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.')
+}
+
+/// The names `text` defines as a function (`NAME()`, `function NAME`) or an
+/// alias (`alias NAME=`), whole names only.
+fn defined_names(text: &str) -> HashSet<&str> {
+    let blank = [' ', '\t'];
+    let first = |rest: &str| rest.find(|c: char| !in_name(c)).unwrap_or(rest.len());
+    let mut names = HashSet::new();
+    for (at, _) in text.match_indices('(') {
+        if text[at + 1..].trim_start_matches(blank).starts_with(')') {
+            let before = text[..at].trim_end_matches(blank);
+            names.insert(&before[before.trim_end_matches(in_name).len()..]);
+        }
+    }
+    for (at, word) in text.match_indices("function") {
+        let after = &text[at + word.len()..];
+        let rest = after.trim_start_matches(blank);
+        if rest.len() < after.len() {
+            names.insert(&rest[..first(rest)]);
+        }
+    }
+    for (at, word) in text.match_indices("alias ") {
+        let rest = &text[at + word.len()..];
+        let end = first(rest);
+        if rest[end..].starts_with('=') {
+            names.insert(&rest[..end]);
+        }
+    }
+    names.retain(|name| name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic()));
+    names
 }
 
 /// `line`'s `words`, each reading `\u{1}` for the [`OPERATORS`] the shell
