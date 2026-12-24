@@ -1,23 +1,27 @@
 //! The bound on a listener's graceful shutdown (#13508), on real sockets.
 //!
-//! The stalled peer asks for a body larger than any socket buffer and reads
-//! only its first bytes, so the server's write stays blocked while it lives.
+//! The stalled peer asks for a body with no end and reads only its first
+//! bytes, so the server's response stays open while the peer lives, whatever
+//! the host's socket buffers hold.
 
+use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Body;
 use axum::routing::get;
 use futures_util::future::BoxFuture;
+use futures_util::stream;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, watch};
 
 use super::*;
 
-/// More than the kernel buffers for one loopback connection.
-const BIG: usize = 64 << 20;
+/// One frame of the `/endless` body; every frame borrows these bytes.
+static CHUNK: [u8; 16 << 10] = [b'x'; 16 << 10];
 /// The 5 s the console states, and room for a slow host.
 const LIMIT: Duration = Duration::from_secs(15);
 
@@ -36,11 +40,19 @@ impl PeerResolver for Owner {
     }
 }
 
-/// `/big`, and `/slow`, which says when it runs and answers when released.
+/// `/endless`, and `/slow`, which says when it runs and answers when released.
 struct Routes {
     entered: Arc<Notify>,
     release: Arc<Notify>,
     router: Router,
+}
+
+/// A body that never ends; the server holds only the frames not yet sent.
+///
+/// #13508: a finite body proves nothing. hyper counts its last frame as written
+/// once queued, and a graceful shutdown then closes the connection at once.
+fn endless() -> Body {
+    Body::from_stream(stream::repeat(Ok::<&'static [u8], Infallible>(&CHUNK)))
 }
 
 fn routes() -> Routes {
@@ -55,7 +67,7 @@ fn routes() -> Routes {
         }
     };
     let router = Router::new()
-        .route("/big", get(|| async { vec![b'x'; BIG] }))
+        .route("/endless", get(|| async { endless() }))
         .route("/slow", get(slow));
     Routes {
         entered,
@@ -76,20 +88,23 @@ async fn stopped(mut stop: watch::Receiver<bool>) {
 }
 
 /// Stops the server at `addr` while one peer is stalled and one response is
-/// in progress: the response finishes and `served` ends within [`LIMIT`].
+/// in progress: the response finishes and `served` ends within [`LIMIT`], but
+/// not before the drain bound, which would mean that no peer was stalled.
 async fn stalled_shutdown(
     addr: SocketAddr,
     routes: &Routes,
     stop: &watch::Sender<bool>,
     served: impl Future<Output = anyhow::Result<()>>,
 ) {
-    let mut stalled = request(addr, "/big").await;
+    let mut stalled = request(addr, "/endless").await;
     let mut head = [0_u8; 12];
     stalled.read_exact(&mut head).await.expect("a response");
     assert_eq!(&head, b"HTTP/1.1 200");
     let mut slow = request(addr, "/slow").await;
     routes.entered.notified().await;
 
+    // Read before the signal, so a slow host can only add to the elapsed time.
+    let signalled = tokio::time::Instant::now();
     stop.send(true).expect("the server runs");
     let refused = async { while TcpStream::connect(addr).await.is_ok() {} };
     tokio::time::timeout(LIMIT, refused)
@@ -104,11 +119,16 @@ async fn stalled_shutdown(
         .await
         .expect("a stalled peer held the shutdown")
         .expect("the bound is no server error");
+    let elapsed = signalled.elapsed();
+    assert!(
+        elapsed >= drain::SHUTDOWN_DRAIN,
+        "the peer was not stalled: the server drained in {elapsed:?}"
+    );
     // Until here the peer was connected and had read nothing more.
     drop(stalled);
 }
 
-/// Fails before the bound: `wait_primary` then waits for the stalled peer.
+/// Fails without the bound: `wait_primary` then waits for the stalled peer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stalled_peer_cannot_hold_the_loopback_shutdown() {
     let routes = routes();
