@@ -543,12 +543,18 @@ pub fn classify(
     (out, listed)
 }
 
-/// Takes `races` out of `counts`, `identity` and `by_kind`.
+/// Takes `races` out of `counts`, `identity`, `by_kind` and `strict`.
 ///
-/// Every race is an unmatched row of the identity-plus-fallback join, and
-/// the identity pass is the same in both joins, so it is unmatched in the
-/// identity-only counts too; the subtraction saturates all the same.
-fn exclude(counts: &mut Counts, identity: &mut Counts, by_kind: &mut ByKind, races: &[AckRace]) {
+/// Every race is an unmatched row of the strict identity-plus-fallback join
+/// (`by_kind`), so it is unmatched in the identity-only counts too; a row a
+/// relaxed rule matched (`relaxed`, #11826) leaves only the strict counts.
+/// The subtraction saturates all the same.
+fn exclude(
+    [counts, identity, strict]: [&mut Counts; 3],
+    by_kind: &mut ByKind,
+    relaxed: &mut Vec<Unmatched>,
+    races: &[AckRace],
+) {
     for r in races {
         let one = |c: &mut Counts| {
             let n = if r.row.poller {
@@ -558,8 +564,14 @@ fn exclude(counts: &mut Counts, identity: &mut Counts, by_kind: &mut ByKind, rac
             };
             *n = n.saturating_sub(1);
         };
-        one(counts);
+        match relaxed.iter().position(|u| *u == r.row) {
+            Some(i) => {
+                relaxed.swap_remove(i);
+            }
+            None => one(counts),
+        }
         one(identity);
+        one(strict);
         if let Some(c) = by_kind.kinds.get_mut(&r.row.kind) {
             one(c);
         }
@@ -611,16 +623,19 @@ pub fn apply(
     let all = |a: &[AckRace], o: &[AckRace], l: &[AckRace]| -> Vec<AckRace> {
         a.iter().chain(o).chain(l).cloned().collect()
     };
+    // #11826 critic: a relaxed-only row is one-sided in the strict counts only.
+    let mut relaxed = rep.relaxed.rows.clone();
+    let r = &mut rep.relaxed;
     exclude(
-        &mut rep.alerts,
-        &mut rep.alerts_identity,
+        [&mut rep.alerts, &mut rep.alerts_identity, &mut r.alerts],
         &mut rep.alerts_by_kind,
+        &mut relaxed,
         &all(&alerts, &owner_a, &state_a),
     );
     exclude(
-        &mut rep.wakes,
-        &mut rep.wakes_identity,
+        [&mut rep.wakes, &mut rep.wakes_identity, &mut r.wakes],
         &mut rep.wakes_by_kind,
+        &mut relaxed,
         &all(&wakes, &owner_w, &state_w),
     );
     rep.ack_races = alerts.into_iter().chain(wakes).collect();

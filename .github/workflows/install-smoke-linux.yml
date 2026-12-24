@@ -10,16 +10,14 @@
 #   not exercised.
 #
 # RELEASE LAG: install.sh downloads RELEASED binaries, not the checkout's
-#   crates. Until a trusty-installer release carries the #12875 fix, this job
-#   tests the last release and is expected to fail with exit 2. That is a real
-#   red, not a flake. It is NOT `continue-on-error` and exit 2 is NOT accepted.
-#   This job is deliberately NOT a required check: do not add it to branch
-#   protection until the first release that carries the #12875 fix has shipped
-#   and this job has gone green on main. Why not build trusty-installer from
-#   the checkout: install.sh has no supported hook for that, and a local build
-#   newer than the fetched release trips the installer's self-install guard
-#   ("refusing to install trusty-installer X ... Y is newer"), which is a
-#   different exit 2.
+#   crates. Released trusty-installer 0.18.0 carries the #12875 fix, so the job
+#   is expected green. A red run is a real failure: the job is NOT
+#   `continue-on-error` and exit 2 is NOT accepted. This job is deliberately
+#   NOT a required check: do not add it to branch protection without a
+#   separate decision. Why not build trusty-installer from the checkout:
+#   install.sh has no supported hook for that, and a local build newer than the
+#   fetched release trips the installer's self-install guard ("refusing to
+#   install trusty-installer X ... Y is newer"), which is a different exit 2.
 #
 # KNOWN GAP #13045: `tm fleet init` needs python3, which a clean Debian image
 #   lacks. The job installs python3 up front so that gap does not mask other
@@ -29,26 +27,73 @@
 #   git lets actions/checkout clone instead of using its tarball fallback.
 #   Missing claude, rtk and cargo are expected warnings, not failures.
 #
-# No secrets are used. GITHUB_TOKEN is not passed into the install step, and
-#   the checkout step sets persist-credentials: false so the token is not left
-#   in .git/config either. install.sh uses the unauthenticated release API
-#   (60/hr per runner IP).
+# TOKEN (#12875): no repository secret is used. On push and workflow_dispatch
+#   runs the job's own `github.token` is passed to the install step, and to that
+#   step only, as GITHUB_TOKEN. install.sh then sends it to the release API
+#   (1000/hr per repository, not 60/hr per runner IP). Without it main went red when the
+#   shared hosted-runner IP had used its unauthenticated quota: run 50521852186
+#   got HTTP 403 three times and install.sh stopped with its own rate-limit
+#   message. Pull request runs get NO token (the expression below yields an
+#   empty string, which install.sh treats as unset), because they test the path
+#   a real user takes: the unauthenticated one. Any event type added later also
+#   gets no token until someone decides otherwise. The checkout step sets
+#   persist-credentials: false so the token is not left in .git/config.
+#   Consequences: (1) a PR run can go red with install.sh's own rate-limit
+#   message; re-run it once for that reason only, any other red is real. (2)
+#   main no longer tests the tokenless path; only PR runs do.
 #
-# TRIGGER: workflow_dispatch only, until a trusty-installer release carrying
-#   the #12875 fix is green under a manual dispatch. A follow-up then adds
-#   pull_request and push-to-main triggers on paths install.sh,
-#   crates/trusty-installer/** and this file. See #12875.
+# TRIGGER: pull_request (to main) and push to main, only for changes to
+#   install.sh, crates/trusty-installer/** and this file; plus manual
+#   workflow_dispatch (no inputs). The triggers were added once a released
+#   installer was green under dispatch: run 50493960171 on main used released
+#   trusty-installer 0.18.0, which carries the #12875 fix. See #12875.
+#
+# WHAT A PR TESTS: the job runs the PR's own install.sh (actions/checkout on a
+#   pull_request event checks out the merge of the PR into main), but that
+#   script downloads the LATEST RELEASED trusty-installer binary. So a PR that
+#   changes install.sh is tested here; a PR that changes only
+#   crates/trusty-installer/** source is NOT: the job still runs the released
+#   binary, and the change is first exercised by the push-to-main run after a
+#   release carries it. The crates/trusty-installer/** path filter exists so
+#   the job re-checks the released installer against the current install.sh
+#   whenever the installer changes, not because it builds that source.
+#
+# FORKS: a pull_request from a fork runs with a read-only token and no secrets,
+#   and this job passes no token to the install step on any pull_request run.
+#   permissions below are contents: read. The workflow does not use
+#   pull_request_target and interpolates no event text into any shell step.
+#
+# CONCURRENCY: one run per PR ref; a new push to the PR cancels the previous
+#   run, but a `ready_for_review` event never cancels one (#9189; this trigger
+#   lists only the default types, so the exclusion is a guard, not a live
+#   path). A push to main has a per-commit group and is never cancelled. A
+#   manual dispatch is not cancelled either.
+#
+# RED MAIN: a red push-to-main run is reported by red-main-notify.yml, which
+#   watches this workflow by its `name:` (#5657). Renaming `name:` drops that.
 name: Install smoke (Linux)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "install.sh"
+      - "crates/trusty-installer/**"
+      - ".github/workflows/install-smoke-linux.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "install.sh"
+      - "crates/trusty-installer/**"
+      - ".github/workflows/install-smoke-linux.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: install-smoke-linux-${{ github.ref }}
-  cancel-in-progress: true
+  group: install-smoke-linux-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'ready_for_review' }}
 
 jobs:
   public-install-debian:
@@ -74,6 +119,9 @@ jobs:
       - name: Run public install.sh and assert exit 0
         env:
           TRUSTY_YES: "1"
+          # Allow-list, fail closed: only push and workflow_dispatch get the
+          # token; pull_request and any later event type get "" (= unset).
+          GITHUB_TOKEN: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.token || '' }}
         run: |
           set +e
           sh ./install.sh

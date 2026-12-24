@@ -101,7 +101,7 @@
     "scripts/owner_answers.py": "c313e55d7aeac162d2ad2fe98a027389e3e3fe2b41ecb2e915e421930fba0165",
     "scripts/pending-answers-hook.sh": "2841e94bad642662c9b81054bc085cace6da3bfa0c30ffb1de231106256a82b2",
     "scripts/pending-answers.py": "724db9666ba2d53074bef2e383207c46a0961091b24e392bddd2965f4b639027",
-    "scripts/pending_hook_dedupe.py": "6c6cb8166fd3ee1a430dc0dfbd4bf14807347b719cc3bb765c1eba26866b300a",
+    "scripts/pending_hook_dedupe.py": "50d8b45ae32fb030dc6496294139f151309230f755c308e54e3be51fe05c9311",
     "scripts/pm-digest.py": "41a639bda169a8fec181c909652a6061ff92cd4c6fdf073a02996e47ead31fe4",
     "scripts/pm-notify.sh": "73f7e5436638f8751bf74c9837ce2b24559357750f9bc3ded807b42d896d34a4",
     "scripts/pm_cursor.py": "be769481080986d79157ec737bef2f895b5f718659e0ca2cd0d5e50704502439",

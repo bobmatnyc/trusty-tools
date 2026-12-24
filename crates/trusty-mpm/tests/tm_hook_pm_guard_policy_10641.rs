@@ -71,6 +71,11 @@ fn session(role: Role) -> Session {
 
 /// Run the guard on raw `stdin` for `s`, returning stdout.
 fn run_raw(s: &Session, stdin: &[u8]) -> String {
+    run_raw_stamped(s, stdin, None)
+}
+
+/// [`run_raw`] with an explicit profile `stamp` for a PM or agent session.
+fn run_raw_stamped(s: &Session, stdin: &[u8], stamp: Option<&str>) -> String {
     let mut cmd = common::tm_command_in(s.home.path());
     cmd.args(["--url", UNREACHABLE, "hook", "--pm-guard"])
         .current_dir(s.work.path())
@@ -80,6 +85,9 @@ fn run_raw(s: &Session, stdin: &[u8]) -> String {
         .env_remove("CLAUDE_MPM_SUB_AGENT")
         .env_remove("TRUSTY_MPM_PM_UNRESTRICTED")
         .env_remove("TRUSTY_MPM_PM_DENY_BY_DEFAULT");
+    if let Some(stamp) = stamp {
+        cmd.env("TRUSTY_MPM_SESSION_PROFILE", stamp);
+    }
     if let Role::ArchitectProfile = s.role {
         cmd.env("TRUSTY_MPM_SESSION_PROFILE", "supervisor")
             .env("CLAUDE_PROJECT_DIR", s.work.path());
@@ -227,11 +235,23 @@ fn the_delegation_budget_binds_a_pm_only() {
 #[test]
 fn a_malformed_payload_denies_naming_its_policy() {
     // #7975 arms, fail-closed before #10641; the deny now names GP-001 / GP-002.
+    // #13758: GP-001 refuses in the Architect's session and an unstamped one.
+    let architect = session(Role::ArchitectProfile);
+    assert_verdict(
+        verdict(&run_raw(&architect, b"not json")),
+        Some(guard_policy::UNREADABLE_PAYLOAD.rule),
+        "unreadable payload",
+    );
     let s = session(Role::Pm);
+    assert_verdict(
+        verdict(&run_raw_stamped(&s, b"not json", Some("pm"))),
+        None,
+        "unreadable payload in a PM session (#13758)",
+    );
     assert_verdict(
         verdict(&run_raw(&s, b"not json")),
         Some(guard_policy::UNREADABLE_PAYLOAD.rule),
-        "unreadable payload",
+        "unreadable payload with no profile stamp (#13758)",
     );
     assert_verdict(
         verdict(&run_raw(

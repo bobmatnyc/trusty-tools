@@ -21,7 +21,8 @@ Test: `test_granted_child_is_read_and_found_with_attribution`,
 `test_click_is_not_redirected_by_a_page_relaying_messages`,
 `test_click_lands_in_a_transformed_child_frame`,
 `test_click_the_child_misses_names_where_it_landed`,
-`test_press_without_a_ref_never_lands_on_the_iframe_element`.
+`test_press_without_a_ref_never_lands_on_the_iframe_element`,
+`test_replace_text_through_the_worker_in_the_top_page_and_a_child_frame`.
 """
 
 import json
@@ -68,6 +69,9 @@ def pages(port):
         ("a.test", "/inert"): '<title>Top</title><p id="log"></p><iframe src="https://b.test:%d/form" '
         'style="width:520px;height:320px;border:0;pointer-events:none"></iframe><script>addEventListener('
         '"click", e => { log.textContent = "top clicked " + e.isTrusted; }, true);</script>' % port,
+        # #14053: a rich-text editor in the top page and one in a cross-origin child.
+        ("a.test", "/editor"): EDITOR.replace("Child", "Top") + f'<iframe src="https://b.test:{port}/editor"></iframe>',
+        ("b.test", "/editor"): EDITOR,
         ("a.test", "/spoof"): SPOOF % port,
         ("a.test", "/sibling"): SIBLING,
     }
@@ -98,6 +102,10 @@ FORM = """<title>Child form</title><div style="height:60px"></div>
 f.addEventListener("submit", e => { e.preventDefault(); reply.textContent = "Echo: " + f.q.value; });
 probe.addEventListener("click", e => { trust.textContent = "clicked trusted=" + e.isTrusted; });
 </script>"""
+
+EDITOR = """<title>Child</title><button>B</button><div contenteditable="true" aria-label="Child editor">\
+<p>See <a href="https://example.test/docs">the project handbook</a> today.</p><p>Last.</p></div>\
+<script>addEventListener("paste", e => { pasted = e.clipboardData.getData("text/html"); });</script>"""
 
 
 @pytest.fixture(scope="module")
@@ -351,3 +359,25 @@ def test_press_without_a_ref_never_lands_on_the_iframe_element(site, tmp_path):
         assert refused == {"error": "NotTypable", "tab": refused.get("tab")}, refused
         assert child.evaluate("document.querySelector('input').value") == ""
     browse(tmp_path, site, ["a.test", "b.test"], body, "/form")
+
+
+# #14053: page_replace_text through the shipped worker, in the top document and in a cross-origin child.
+def test_replace_text_through_the_worker_in_the_top_page_and_a_child_frame(site, tmp_path):
+    def body(ask, child):
+        editor = "document.querySelector('[contenteditable]').innerHTML"
+        after = '<p>See <a href="https://example.test/docs">the project wiki</a> today.</p>'
+        for name, frame in (("Top editor", child.page.main_frame), ("Child editor", child)):
+            top, box = find(ask, name)
+            fields = {"document": top, "ref": box["ref"], "find": "handbook", "replace": "wiki", "occurrence": None}
+            where = {"frame": {"id": box["frame"], "origin": f"https://b.test:{site}"}} if frame is child else {}
+            held = frame.evaluate(editor)
+            many = ask("page_replace_text", {**fields, "find": "t"})
+            assert many == {"error": "AmbiguousText", "tab": many.get("tab"), "matches": 4, **where}, many
+            assert frame.evaluate(editor) == held
+            done = ask("page_replace_text", fields)
+            assert done.get("result") == {"document": top, "matches": 1, "after": after,
+                                          "before": after.replace("wiki", "handbook"), **where}, done
+            assert frame.evaluate(editor) == after + "<p>Last.</p>"
+            # The page's own paste handler reads what the isolated world sent.
+            assert frame.evaluate("pasted") == '<a href="https://example.test/docs">the project wiki</a>'
+    browse(tmp_path, site, ["a.test", "b.test"], body, "/editor")

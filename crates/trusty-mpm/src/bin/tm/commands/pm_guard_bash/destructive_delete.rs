@@ -109,7 +109,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use trusty_mpm::core::project_aliases::main_checkout_root;
+use crate::commands::pm_guard_bash::io_islands::main_checkout_root; // #13887: off the text clock.
 
 use super::continuation;
 use super::heredoc::{HeredocBodies, blank_spans, data_bodies};
@@ -441,6 +441,9 @@ fn classify_at_depth(
             worst = worst.max(inner);
             judged.insert(body.text().to_string());
         }
+        // Each `cd` compares its path with every directory seen before.
+        let path = 64 + effective_cwd.as_os_str().len();
+        crate::commands::pm_guard_work_budget::spend(path * cwds_seen.len());
         // Same `cd`-tracking shape as `evaluate_worktree_add_command_in`: a
         // deliberate, partial closing of `cd /tmp && rm -rf x` — see that
         // function's doc for the residual (shell-variable / substitution

@@ -6,8 +6,7 @@
 //! must reach the parity as an error, never as an empty value.
 //! What: `live_trace` over tempdir files (good, missing, bad shapes), the
 //! trace parser's count of unreadable lines, and one shadow `ledger_step`
-//! with a fake runner standing in for `fleet-poll-ledger.py` that writes
-//! Python's `factory-check.json` where `--shadow` points.
+//! over a read inbox that holds the live Python poller's `factory-check.json`.
 //! Test: this file.
 #![cfg(unix)]
 
@@ -40,13 +39,12 @@ const LIVE: &str = r#"{"band": "open", "dream": {"last": "2026-11-30"}, "exited"
 #[test]
 fn live_trace_reads_the_live_state_and_the_factory_check() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let (inbox, shadow) = (dir.path().join("inbox"), dir.path().join("shadow"));
+    let inbox = dir.path().join("inbox");
     fs::create_dir_all(&inbox)?;
-    fs::create_dir_all(&shadow)?;
     fs::write(inbox.join(LIVE_STATE), LIVE)?;
     let stamp = json!({"ts": NOW, "overdue": ["pm-beta", "pm-gamma"], "sends": {}});
-    fs::write(shadow.join(FACTORY_CHECK), stamp.to_string())?;
-    let t = live_trace(&inbox, &shadow, NOW);
+    fs::write(inbox.join(FACTORY_CHECK), stamp.to_string())?;
+    let t = live_trace(&inbox, NOW);
     assert_eq!(t.state_error, None);
     // #12301: the file was just written, so its mtime is a real recent time.
     assert!(
@@ -69,7 +67,7 @@ fn live_trace_reads_the_live_state_and_the_factory_check() -> TestResult {
 #[test]
 fn live_trace_missing_files_are_errors() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let t = live_trace(&dir.path().join("inbox"), &dir.path().join("shadow"), NOW);
+    let t = live_trace(&dir.path().join("inbox"), NOW);
     assert_eq!(t.state, None);
     assert_eq!(t.state_mtime_ms, None, "no file, no mtime");
     assert!(
@@ -93,17 +91,16 @@ fn live_trace_missing_files_are_errors() -> TestResult {
 #[test]
 fn live_trace_bad_shapes_are_errors() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let (inbox, shadow) = (dir.path().join("inbox"), dir.path().join("shadow"));
+    let inbox = dir.path().join("inbox");
     fs::create_dir_all(&inbox)?;
-    fs::create_dir_all(&shadow)?;
     let cases = [
         ("{not json", "[]", "not JSON"),
         ("[]", r#"{"overdue": []}"#, "not a JSON object"),
     ];
     for (state, check, want) in cases {
         fs::write(inbox.join(LIVE_STATE), state)?;
-        fs::write(shadow.join(FACTORY_CHECK), check)?;
-        let t = live_trace(&inbox, &shadow, NOW);
+        fs::write(inbox.join(FACTORY_CHECK), check)?;
+        let t = live_trace(&inbox, NOW);
         assert_eq!(t.state, None);
         let e = t.state_error.ok_or("no state error")?;
         assert!(e.contains(want), "{e}");
@@ -116,8 +113,8 @@ fn live_trace_bad_shapes_are_errors() -> TestResult {
         (r#"{"ts": 1.0, "overdue": [3]}"#, "not a string"),
     ];
     for (check, want) in checks {
-        fs::write(shadow.join(FACTORY_CHECK), check)?;
-        let t = live_trace(&inbox, &shadow, NOW);
+        fs::write(inbox.join(FACTORY_CHECK), check)?;
+        let t = live_trace(&inbox, NOW);
         let e = t.factory_error.ok_or("no factory error")?;
         assert!(e.contains(want), "{e}");
         assert_eq!(t.factory, None);
@@ -142,50 +139,31 @@ fn ledger_trace_counts_unreadable_lines() -> TestResult {
     Ok(())
 }
 
-/// Answers `fleet-poll-ledger.py` with no alert and no state and, given
-/// `--shadow <dir>`, writes Python's stamp there for `--now`.
-struct StampShim;
+/// Every child exits 0 with no output.
+struct Quiet;
 
-fn arg_after<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
-    let at = argv.iter().position(|a| a == flag)?;
-    argv.get(at + 1).map(String::as_str)
-}
-
-impl Subprocess for StampShim {
+impl Subprocess for Quiet {
     fn spawn_detached(&self, _: &[String], _: Option<&Path>) -> io::Result<u32> {
         Ok(1)
     }
-    fn output(&self, argv: &[String], _: Duration) -> io::Result<ChildOutput> {
-        let shim = argv.iter().any(|a| a.ends_with("fleet-poll-ledger.py"));
-        if let (true, Some(dir), Some(now)) =
-            (shim, arg_after(argv, "--shadow"), arg_after(argv, "--now"))
-        {
-            let ts: f64 = now.parse().map_err(io::Error::other)?;
-            fs::create_dir_all(dir)?;
-            let stamp = json!({"ts": ts, "overdue": ["pm-beta"], "sends": {}});
-            fs::write(Path::new(dir).join(FACTORY_CHECK), stamp.to_string())?;
-        }
+    fn output(&self, _: &[String], _: Duration) -> io::Result<ChildOutput> {
         Ok(ChildOutput {
             code: Some(0),
-            stdout: if shim {
-                "{\"alerts\": [], \"state\": {}}\n".to_owned()
-            } else {
-                String::new()
-            },
-            stderr: String::new(),
+            ..ChildOutput::default()
         })
     }
 }
 
-/// A shadow `ledger_step` logs one state line and, after the remainder, one
-/// live line with the live poll state and Python's fresh stamp; a live
-/// `ledger_step` logs neither.
+/// A shadow `ledger_step` logs one state line and one live line with the live
+/// poll state and the live Python poller's stamp (#12301 ruling E: from the
+/// read inbox, not the shadow dir); a live `ledger_step` logs neither.
 #[test]
 fn shadow_cycle_logs_the_state_and_live_lines() -> TestResult {
     let env = Env::new(&[])?;
     let root = env.root();
-    fs::create_dir_all(root.join("scripts"))?;
-    fs::write(root.join("scripts/fleet-poll-ledger.py"), "")?;
+    let stamp = json!({"ts": NOW - 20.0, "overdue": ["pm-beta"], "sends": {}});
+    let stamp = stamp.to_string();
+    fs::write(env.config.read_inbox.join(FACTORY_CHECK), &stamp)?;
     fs::write(env.config.read_inbox.join(LIVE_STATE), LIVE)?;
     let mut cfg = env.config.clone();
     cfg.shadow = true;
@@ -194,7 +172,7 @@ fn shadow_cycle_logs_the_state_and_live_lines() -> TestResult {
     fs::write(&own, LIVE)?;
     cfg.dry_run_state = Some(own);
     let tmux = ScriptedTmux::new().fallback("list-panes", "");
-    let fake = StampShim;
+    let fake = Quiet;
     let steps = ScriptSteps::new(&fake, &cfg);
     let run = ledger_step(&steps, &cfg, NOW, &tmux);
     let lines = |p: &str| -> Vec<String> {
@@ -210,11 +188,16 @@ fn shadow_cycle_logs_the_state_and_live_lines() -> TestResult {
     let state = live.state.ok_or("no live state")?;
     assert_eq!(state["morning_brief"], json!({"last": "2026-11-29"}));
     let f = live.factory.ok_or("no factory stamp")?;
-    assert_eq!(f.ts_ms, live.now_ms, "the stamp is this cycle's");
+    assert_eq!(f.ts_ms, live.now_ms - 20_000, "the live poller's stamp");
+    assert_eq!(
+        fs::read_to_string(env.config.read_inbox.join(FACTORY_CHECK))?,
+        stamp,
+        "a shadow cycle stamps nothing"
+    );
     assert_eq!(f.overdue, ["pm-beta"]);
     assert_eq!(lines(TAP_PREFIX).len(), 1, "{:?}", run.log);
     // A live cycle reads nothing for the parity.
-    let fake = StampShim;
+    let fake = Quiet;
     let live_steps = ScriptSteps::new(&fake, &env.config);
     let run = ledger_step(&live_steps, &env.config, NOW, &tmux);
     assert!(

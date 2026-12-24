@@ -55,8 +55,8 @@
 
 use std::path::Path;
 
-use trusty_mpm::core::project_aliases::main_checkout_root;
-use trusty_mpm::core::uncommitted_changes::has_uncommitted_changes;
+// #13887: both read git, off the text clock.
+use crate::commands::pm_guard_bash::io_islands::{has_uncommitted_changes, main_checkout_root};
 
 use super::main_checkout::git_verb_targets_with_tail;
 use super::{PathEnv, shell_groups, unresolved_target};
@@ -75,6 +75,8 @@ pub(crate) fn evaluate_main_checkout_head_switch(
     cwd: &Path,
     caller_is_subagent: bool,
 ) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     if !caller_is_subagent {
         return None;
     }

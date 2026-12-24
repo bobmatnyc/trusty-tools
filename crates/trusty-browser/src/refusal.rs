@@ -57,6 +57,7 @@ pub const MUTATING: &[&str] = &[
     "page_click",
     "page_hover",
     "page_type",
+    "page_replace_text",
     "page_press",
     "page_select",
     "page_scroll",
@@ -78,9 +79,10 @@ pub const MUTATING: &[&str] = &[
 // #12244: `holder`, `cause` and `next` name who refused the debugger and the next step.
 // #12438: `stage` names the click step a refusal was reached at.
 // #12446: `fallback` says why the script click did not run after a refused attach.
+// #14053: `matches` counts what page_replace_text found; `before` and `after` are the damaged blocks.
 pub const REFUSAL_FIELDS: &[&str] = &[
     "tab", "origin", "access", "document", "typed", "accepted", "entered", "holder", "cause",
-    "next", "stage", "fallback",
+    "next", "stage", "fallback", "matches", "before", "after",
 ];
 
 /// The `next` step of a tab without access, the same text as `pages.js` `ACCESS_NEXT`.
@@ -135,6 +137,21 @@ pub fn with_url_policy(refusal: Refusal) -> Refusal {
     }
 }
 
+/// The `next` step when the extension predates an op the broker sends.
+pub const RELOAD_NEXT: &str = "The loaded Trusty Browser extension is older than this operation and changed nothing. Reload the extension in chrome://extensions, then browser_select the tab and try again";
+
+/// Add `next` = [`RELOAD_NEXT`] to an `InvalidOperation` answer to `page_replace_text`.
+///
+/// Why: an extension without the op answers a bare `InvalidOperation`, which names no remedy (#14053).
+/// Test: `page_replace_text_on_an_older_extension_names_the_reload` in `tests/parity_pages.rs`.
+pub fn with_reload_next(op: &str, refusal: Refusal) -> Refusal {
+    if op == "page_replace_text" && refusal.code == "InvalidOperation" {
+        refusal.with("next", RELOAD_NEXT)
+    } else {
+        refusal
+    }
+}
+
 /// Add `next` = [`ACCESS_NEXT`] to a tab result that reports `access: false` (#12639).
 /// Test: `no_access_names_the_reload_and_connect_remedy`.
 pub fn name_access_next(result: &mut Json) {
@@ -164,7 +181,9 @@ pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
 // #12255: `reason` and `site` name the check that could not confirm the outcome;
 // `landed` says where the top document saw a click a child frame missed.
 // #12438: `stage` names the click step reached when the outcome was lost.
-pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage"];
+// #14034: `exception` names a `worker_exception`'s class (`type_error`), never its message.
+// Test: `a_worker_exception_names_its_class_and_drops_free_text` in `tests/parity_pages.rs`.
+pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage", "exception"];
 
 /// #12660: the `reason` of a command whose reply the broker stopped waiting for (`PAGE_WAIT`).
 pub const REPLY_TIMEOUT: &str = "reply_timeout";
@@ -299,6 +318,12 @@ pub const PAGE_ERRORS: &[&str] = &[
     "CaptureTooLarge",
     // #12246, #12437: focus no key can reach (an unreadable frame owner, or not the clicked element).
     "NotTypable",
+    // #14053: page_replace_text found no match, several, or a link or icon it would remove (nothing changed), or damaged the editor.
+    "TextNotFound",
+    "AmbiguousText",
+    "LinkInRange",
+    "EmbeddedContent",
+    "TextDamaged",
     // #13486: a document page_timing's observer cannot read.
     crate::pages_timing::OBSERVE_UNSUPPORTED,
     // #13580: a capture whose file could not be written; no file is left.

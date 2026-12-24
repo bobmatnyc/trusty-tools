@@ -1,52 +1,34 @@
-//! #11540: the ledger shim (`scripts/fleet-poll-ledger.py`) run by the
-//! poller every 60 s (#9779 review: not every `serve` cycle). A fake runner stands in for the child; every path is a
-//! tempdir. Each failure test is red against a shim runner that only logs.
+//! #11540, #12301: the ledger step's cadence and its failures in the cycle.
+//!
+//! Every path is a tempdir. A corrupt Intent Ledger makes the `reminder` step
+//! fail in each run; the live factory step stamps `factory-check.json` with
+//! the cycle's time, which counts the runs.
 
 mod cycle_support;
 
-use std::cell::RefCell;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cycle_support::{Env, QuietHost, TestResult, fleet, screen};
-use serde_json::json;
-use trusty_architect::poller::steps::ledger_shim::{SHIM_ALERT, SHIM_TIMEOUT, run_ledger_shim};
+use serde_json::{Value, json};
+use trusty_architect::poller::steps::ledger_shim::SHIM_ALERT;
 use trusty_architect::poller::steps::scripts::{ChildOutput, ScriptSteps, Subprocess};
 use trusty_architect::poller::{Config, PollSession, Runner, load_state};
 use trusty_architect::{Clock, FakeClock};
 
-/// Answers the shim with `shim`; every other child exits 0 with no output.
-struct FakeShim {
-    shim: Box<dyn Fn() -> io::Result<ChildOutput>>,
-    calls: RefCell<Vec<(Vec<String>, Duration)>>,
-}
+/// 2026-12-01T12:00:00Z.
+const NOW: f64 = 1_796_126_400.0;
 
-impl FakeShim {
-    fn new(shim: impl Fn() -> io::Result<ChildOutput> + 'static) -> Self {
-        Self {
-            shim: Box::new(shim),
-            calls: RefCell::new(Vec::new()),
-        }
-    }
+/// Every child exits 0 with no output.
+struct Quiet;
 
-    fn shim_calls(&self) -> Vec<(Vec<String>, Duration)> {
-        let calls = self.calls.borrow();
-        let is_shim = |a: &Vec<String>| a.iter().any(|s| s.ends_with("fleet-poll-ledger.py"));
-        calls.iter().filter(|(a, _)| is_shim(a)).cloned().collect()
-    }
-}
-
-impl Subprocess for FakeShim {
+impl Subprocess for Quiet {
     fn spawn_detached(&self, _: &[String], _: Option<&Path>) -> io::Result<u32> {
         Ok(1)
     }
-    fn output(&self, argv: &[String], timeout: Duration) -> io::Result<ChildOutput> {
-        self.calls.borrow_mut().push((argv.to_vec(), timeout));
-        if argv.iter().any(|a| a.ends_with("fleet-poll-ledger.py")) {
-            return (self.shim)();
-        }
+    fn output(&self, _: &[String], _: Duration) -> io::Result<ChildOutput> {
         Ok(ChildOutput {
             code: Some(0),
             ..ChildOutput::default()
@@ -54,242 +36,128 @@ impl Subprocess for FakeShim {
     }
 }
 
-fn exits(code: Option<i32>, stdout: &str, stderr: &str) -> io::Result<ChildOutput> {
-    Ok(ChildOutput {
-        code,
-        stdout: stdout.to_owned(),
-        stderr: stderr.to_owned(),
-    })
-}
-
-const OK_OUT: &str = r#"{"alerts": [{"ts": "2026-11-16T12:00:00Z", "session": "", "pane": "", "kind": "dream", "fingerprint": "dream|2026-11-16", "detail": "d", "display": "[dashboard]: dream pass due"}], "state": {"dream": {"last": "2026-11-16"}, "alerts": {"x": 1}}}"#;
-
-/// Writes `<root>/scripts/fleet-poll-ledger.py` (the fake runs nothing).
-fn with_script(env: &Env) -> io::Result<()> {
-    fs::create_dir_all(env.root().join("scripts"))?;
-    fs::write(env.root().join("scripts/fleet-poll-ledger.py"), "")
-}
-
+/// #9779 review: ten cycles 15 s apart (a busy `serve`) run the ledger step
+/// once per 60 s, and a failing step's alert stays in the `push` book (the
+/// failing set) across the cycles that skip it. Red against a cycle that runs
+/// the steps every time, or one that drops the carried failures.
 #[test]
-fn ledger_shim_success_raises_no_alert() -> TestResult {
+fn ledger_step_runs_once_per_cadence_across_fast_cycles() -> TestResult {
     let env = Env::new(&[])?;
-    with_script(&env)?;
-    let fake = FakeShim::new(|| exits(Some(0), OK_OUT, ""));
-    let run = run_ledger_shim(&ScriptSteps::new(&fake, &env.config), &env.config, 1000.0);
-    assert!(run.failing.is_empty(), "{:?}", run.failing);
-    assert_eq!(run.alerts.len(), 1);
-    assert_eq!(run.alerts[0].display, "[dashboard]: dream pass due");
-    // Only the shim's own keys merge; a typed key is never overwritten.
-    assert_eq!(
-        serde_json::Value::Object(run.state),
-        json!({"dream": {"last": "2026-11-16"}})
-    );
-    let calls = fake.shim_calls();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].1, SHIM_TIMEOUT);
-    assert!(!calls[0].0.contains(&"--shadow".to_owned()));
-    Ok(())
-}
-
-/// Each kind: missing script, cannot start, timeout (killed), non-zero exit,
-/// unreadable output. Each is one `ledger_shim` alert with its fingerprint.
-#[test]
-fn ledger_shim_each_failure_kind_raises_an_alert() -> TestResult {
-    let env = Env::new(&[])?;
-    let cases: Vec<(&str, bool, FakeShim)> = vec![
-        (
-            "missing",
-            false,
-            FakeShim::new(|| exits(Some(0), OK_OUT, "")),
-        ),
-        (
-            "start",
-            true,
-            FakeShim::new(|| Err(io::Error::new(io::ErrorKind::NotFound, "no python3"))),
-        ),
-        (
-            "timeout",
-            true,
-            FakeShim::new(|| {
-                Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "timed out after 240 seconds",
-                ))
-            }),
-        ),
-        (
-            "exit",
-            true,
-            FakeShim::new(|| {
-                exits(
-                    Some(1),
-                    OK_OUT,
-                    "fleet-poll-ledger: reminder failed: reminders ERROR x\n",
-                )
-            }),
-        ),
-        (
-            "output",
-            true,
-            FakeShim::new(|| exits(Some(0), "not json\n", "")),
-        ),
-    ];
-    for (kind, script, fake) in cases {
-        let _ = fs::remove_dir_all(env.root().join("scripts"));
-        if script {
-            with_script(&env)?;
-        }
-        let run = run_ledger_shim(&ScriptSteps::new(&fake, &env.config), &env.config, 1000.0);
-        let got: Vec<(&str, &str)> = run
-            .failing
-            .iter()
-            .map(|a| (a.kind.as_str(), a.fingerprint.as_str()))
-            .collect();
-        assert_eq!(got, [(SHIM_ALERT, kind)], "{kind}: {:?}", run.failing);
-        assert_eq!(run.failing[0].session, env.config.supervisor, "{kind}");
-        assert!(
-            run.log.iter().any(|l| l.contains("ledger shim ERROR")),
-            "{kind}"
-        );
-        if kind == "exit" {
-            assert!(
-                run.failing[0].detail.contains("reminder failed"),
-                "{:?}",
-                run.failing
-            );
-            assert_eq!(run.alerts.len(), 1, "the steps that ran still alert");
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn ledger_shim_shadow_passes_the_shadow_flag() -> TestResult {
-    let env = Env::new(&[])?;
-    with_script(&env)?;
-    let mut cfg: Config = env.config.clone();
-    cfg.shadow = true;
-    let fake = FakeShim::new(|| exits(Some(0), OK_OUT, ""));
-    run_ledger_shim(&ScriptSteps::new(&fake, &cfg), &cfg, 1000.0);
-    let argv = fake.shim_calls().remove(0).0;
-    let shadow = cfg.shadow_dir().to_string_lossy().into_owned();
-    let state = cfg
-        .shadow_dir()
-        .join("poll-state.json")
-        .to_string_lossy()
-        .into_owned();
-    let at = |flag: &str| {
-        argv.iter()
-            .position(|a| a == flag)
-            .map(|i| argv[i + 1].clone())
-    };
-    assert_eq!(at("--shadow"), Some(shadow));
-    assert_eq!(at("--state"), Some(state));
-    Ok(())
-}
-
-fn runner_cycle(env: &Env, fake: &FakeShim) -> TestResult<Vec<String>> {
+    let il = env.root().join("local/il/.trusty-mpm/datg");
+    fs::create_dir_all(&il)?;
+    fs::write(il.join("state.json"), "{\"code\": \"ab\"}")?;
     let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
-    let clock = FakeClock::new(1_763_294_400.0);
-    let steps = ScriptSteps::new(fake, &env.config);
+    let clock = FakeClock::new(NOW);
+    let steps = ScriptSteps::new(&Quiet, &env.config);
     let runner = Runner {
         steps: Some(&steps),
         ..env.runner(&tmux, &clock, &QuietHost)
     };
-    let (mut session, _) = PollSession::load(&env.config, false, clock.now_unix());
-    let summary = runner.run_once(&mut session)?;
-    Ok(summary.new.iter().map(|a| a.kind.clone()).collect())
-}
-
-/// A non-zero exit reaches alerts.jsonl and the `push_due` book (the
-/// `failing` set), and the shim's state key is saved.
-#[test]
-fn ledger_shim_failure_reaches_the_cycle_failing_set() -> TestResult {
-    let env = Env::new(&[])?;
-    with_script(&env)?;
-    let fake = FakeShim::new(|| exits(Some(1), OK_OUT, "fleet-poll-ledger: dream failed: x\n"));
-    let kinds = runner_cycle(&env, &fake)?;
-    assert!(kinds.contains(&SHIM_ALERT.to_owned()), "{kinds:?}");
-    assert!(kinds.contains(&"dream".to_owned()), "{kinds:?}");
-    let (state, err) = load_state(&env.state_path());
-    assert!(err.is_none(), "{err:?}");
-    assert!(
-        state.other["push"].get("ledger_shim:exit").is_some(),
-        "{:?}",
-        state.other.get("push")
-    );
-    assert_eq!(state.other["dream"], json!({"last": "2026-11-16"}));
-    assert_eq!(fake.shim_calls().len(), 1, "once per cycle");
-    Ok(())
-}
-
-/// #9779 review: ten cycles 15 s apart (a busy `serve`) run the shim once per
-/// 60 s, and a failing shim's alert stays in the `push` book across the
-/// cycles that skip it. Red against a cycle that runs the shim every time.
-#[test]
-fn ledger_shim_runs_once_per_cadence_across_fast_cycles() -> TestResult {
-    let env = Env::new(&[])?;
-    with_script(&env)?;
-    let fake = FakeShim::new(|| exits(Some(1), OK_OUT, "fleet-poll-ledger: x\n"));
-    let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
-    let clock = FakeClock::new(1_763_294_400.0);
-    let steps = ScriptSteps::new(&fake, &env.config);
-    let runner = Runner {
-        steps: Some(&steps),
-        ..env.runner(&tmux, &clock, &QuietHost)
-    };
-    let (mut session, _) = PollSession::load(&env.config, false, clock.now_unix());
+    let (mut session, _) = PollSession::load(&env.config, false, NOW);
+    let mut ran = Vec::new();
     for _ in 0..10 {
-        runner.run_once(&mut session)?;
+        let summary = runner.run_once(&mut session)?;
+        let raised = summary.new.iter().any(|a| a.kind == SHIM_ALERT);
+        assert_eq!(raised, ran.is_empty(), "raised once, in the first cycle");
+        let stamp = fs::read_to_string(env.config.inbox.join("factory-check.json"))?;
+        let stamp: Value = serde_json::from_str(&stamp)?;
+        if stamp["ts"] == json!(clock.now_unix()) {
+            ran.push(clock.now_unix() - NOW);
+        }
         let (state, _) = load_state(&env.state_path());
         assert!(
-            state.other["push"].get("ledger_shim:exit").is_some(),
+            state.other["push"]
+                .get("ledger_shim:step-reminder")
+                .is_some(),
             "open across skipped cycles: {:?}",
             state.other.get("push")
         );
         clock.sleep(Duration::from_secs(15));
     }
-    // t = 0, 15, ..., 135 s: due at 0, 60 and 120 only.
-    assert_eq!(fake.shim_calls().len(), 3);
+    assert_eq!(ran, [0.0, 60.0, 120.0]);
     Ok(())
 }
 
 /// MB1595 fix round (criterion 5): the scheduler's shadow argv
-/// `poll --dry-run --shadow` runs the ledger shim in its cycle, reading the
-/// dry run's own state; a plain `--dry-run` runs none. New test: the shim
-/// already ran under `--shadow` at base; the `--state` path is the change.
+/// `poll --dry-run --shadow` runs the ledger step over the dry run's own
+/// state (its `dream` mark keeps the dream quiet); a plain `--dry-run` runs
+/// none.
 #[test]
-fn dry_run_shadow_cycle_runs_the_ledger_shim() -> TestResult {
+fn dry_run_shadow_cycle_runs_the_ledger_step() -> TestResult {
     let env = Env::new(&[])?;
-    with_script(&env)?;
-    let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
-    let clock = FakeClock::new(1_763_294_400.0);
+    let root = env.root();
+    let meta = root.join("local/owner-queue/meta");
+    fs::create_dir_all(&meta)?;
+    fs::write(meta.join("settings.json"), r#"{"version": 1, "tz": "UTC"}"#)?;
+    let queue = "{\"id\": \"sr-1\", \"target\": \"slack\", \"mb_id\": \"MB0001\", \
+                 \"title\": \"First brief\", \"status\": \"queued\"}\n";
+    fs::write(env.config.inbox.join("share-requests.jsonl"), queue)?;
     let dry_state = env.config.inbox.join("shadow-own/dry-run-state.json");
-    let run = |shadow: bool| -> TestResult<Vec<(Vec<String>, Duration)>> {
+    fs::create_dir_all(env.config.inbox.join("shadow-own"))?;
+    let run = |shadow: bool, own: &str| -> TestResult<Vec<String>> {
+        fs::write(&dry_state, own)?;
+        let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
+        let clock = FakeClock::new(NOW);
         let mut cfg: Config = env.config.clone();
         cfg.shadow = shadow;
         cfg.dry_run_state = Some(dry_state.clone());
-        let fake = FakeShim::new(|| exits(Some(0), OK_OUT, ""));
-        let steps = ScriptSteps::new(&fake, &cfg);
+        let steps = ScriptSteps::new(&Quiet, &cfg);
         let runner = Runner {
             steps: Some(&steps),
             config: &cfg,
             dry_run: true,
             ..env.runner(&tmux, &clock, &QuietHost)
         };
-        let (mut session, _) = PollSession::load(&cfg, true, clock.now_unix());
-        runner.run_once(&mut session)?;
-        Ok(fake.shim_calls())
+        let (mut session, _) = PollSession::load(&cfg, true, NOW);
+        let summary = runner.run_once(&mut session)?;
+        Ok(summary
+            .new
+            .iter()
+            .map(|a| a.kind.clone())
+            .filter(|k| k == "share_request" || k == "dream")
+            .collect())
     };
-    let calls = run(true)?;
-    assert_eq!(calls.len(), 1, "a shadow dry run runs the shim");
-    let argv = &calls[0].0;
-    let at = argv
-        .iter()
-        .position(|a| a == "--state")
-        .map(|i| argv[i + 1].clone());
-    assert_eq!(at, Some(dry_state.to_string_lossy().into_owned()));
-    assert!(argv.iter().any(|a| a == "--shadow"));
-    assert!(run(false)?.is_empty(), "a plain dry run runs no shim");
+    let marked = r#"{"dream": {"last": "2026-12-01"}}"#;
+    assert_eq!(run(true, "{}")?, ["share_request", "dream"]);
+    assert_eq!(run(true, marked)?, ["share_request"]);
+    assert!(run(false, "{}")?.is_empty(), "a plain dry run runs no step");
+    Ok(())
+}
+
+/// Every `.rs` file under `dir`.
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    for e in fs::read_dir(dir)? {
+        let p = e?.path();
+        if p.is_dir() {
+            sources(&p, out)?;
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+/// #12301 wire-3f: no code names the ledger script (which types factory cues
+/// when run live) but its port's argparse `prog`. Red on d377b0ad16, where
+/// `ledger_shim` started it.
+#[test]
+fn no_source_starts_the_ledger_script() -> TestResult {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&src, &mut files)?;
+    assert!(files.len() > 50, "the walk found the sources");
+    let mut named = Vec::new();
+    for p in files {
+        let text = fs::read_to_string(&p)?;
+        let code = |l: &&str| !l.trim_start().starts_with("//");
+        for l in text.lines().filter(code) {
+            if l.contains("fleet-poll-ledger.py") {
+                named.push((p.clone(), l.trim().to_owned()));
+            }
+        }
+    }
+    let prog = r#"pub const PROG: &str = "fleet-poll-ledger.py";"#;
+    let port = src.join("poller/steps/ledger_run.rs");
+    assert_eq!(named, [(port, prog.to_owned())]);
     Ok(())
 }

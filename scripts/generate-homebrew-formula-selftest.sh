@@ -202,6 +202,21 @@ run_case "bad-digest" 1 "not lowercase hex" \
   --crate "$B_CRATE" --version "$B_VERSION" --tag "$B_TAG" --binaries "$B_BINS" \
   --macos-sha256 "NOTAHASH" --linux-sha256 "$B_LIN" --formula-dir "$WORK/B-digestfail"
 
+# See #13578: a pre-release must never reach the tap. The generator refuses it
+# (exit 1, nothing written), and the next stable version still renders.
+run_case "prerelease-refused" 1 "is a pre-release" \
+  --crate "trusty-mpm" --version "2.0.0-rc.2" --tag "trusty-mpm-v2.0.0-rc.2" \
+  --binaries "tm trusty-mpm" --macos-sha256 "$B_MAC" --linux-sha256 "$B_LIN" \
+  --formula-dir "$WORK/B-prerelease"
+if [ -e "$WORK/B-prerelease/trusty-mpm.rb" ]; then
+  echo "FAIL: prerelease-refused -> a formula was written anyway" >&2
+  fail=1
+fi
+run_case "stable-renders" 0 "1 formula(e) updated" \
+  --crate "trusty-mpm" --version "1.16.3" --tag "trusty-mpm-v1.16.3" \
+  --binaries "tm trusty-mpm" --macos-sha256 "$B_MAC" --linux-sha256 "$B_LIN" \
+  --formula-dir "$WORK/B-stable"
+
 # Empty binary list: a formula that installs nothing.
 run_case "no-binaries" 2 "-" \
   --crate "$B_CRATE" --version "$B_VERSION" --tag "$B_TAG" --binaries "" \
@@ -244,6 +259,34 @@ if [ -f "$C_DIR/$B_CRATE.rb" ] && [ -f "$EXPECTED_DIR/$B_CRATE.rb" ]; then
 else
   echo "FAIL: sidecar-digests -> no formula written" >&2
   fail=1
+fi
+
+# ---------------------------------------------------------------------------
+# PASS D — release.yml's homebrew-bump job skips a pre-release (#13578). The
+# generator refusal above is the backstop; this guard keeps the job from
+# running at all. Reads the job's folded `if:` block up to the next key.
+# ---------------------------------------------------------------------------
+echo "--- pass D: release.yml homebrew-bump pre-release guard ---"
+
+RELEASE_YML="$SCRIPT_DIR/../.github/workflows/release.yml"
+GUARD="!contains(needs.setup.outputs.version, '-')"
+bump_if="$(awk '
+  /^  homebrew-bump:[[:space:]]*$/ { in_job = 1; next }
+  in_job && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { exit }
+  in_job && /^    if:/ { in_if = 1; print; next }
+  in_if && /^    [A-Za-z0-9_-]+:/ { exit }
+  in_if { print }
+' "$RELEASE_YML" 2>/dev/null)"
+
+if [ -z "$bump_if" ]; then
+  echo "FAIL: homebrew-guard -> no 'if:' found for the homebrew-bump job in $RELEASE_YML" >&2
+  fail=1
+elif ! printf '%s\n' "$bump_if" | grep -qF -- "$GUARD"; then
+  echo "FAIL: homebrew-guard -> homebrew-bump 'if:' lacks $GUARD:" >&2
+  printf '%s\n' "$bump_if" | sed 's/^/       /' >&2
+  fail=1
+else
+  echo "PASS: homebrew-guard -> homebrew-bump 'if:' carries $GUARD"
 fi
 
 # ---------------------------------------------------------------------------

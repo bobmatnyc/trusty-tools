@@ -34,7 +34,8 @@ pub const PLAN_HIGH: u64 = 90;
 pub const DETAIL_MAX: usize = 200;
 
 /// One alert, in the key order `alerts.jsonl` rows carry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+// #12301: Deserialize so the script clock file's carried failures read back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Alert {
     /// UTC `YYYY-MM-DDTHH:MM:SSZ`.
     pub ts: String,

@@ -98,16 +98,13 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(project_registry.entries(["notes"], [("notes", str(self.notes))], None),
                          [{"name": "notes", "title": "notes", "path": None}])
 
-    def test_every_adds_each_unjoined_registry_project(self) -> None:
-        # #12453: the Projects tab lists registry projects with no thread; removed ones stay out.
-        got = project_registry.entries(["notes", "Unsorted", "dup"], [("notes", str(self.notes))], self.home, every=True)
-        self.assertEqual(got[:3], project_registry.entries(["notes", "Unsorted", "dup"], [("notes", str(self.notes))], self.home))
-        self.assertEqual([(e["name"], e["title"], e["path"]) for e in got[3:]], [
-            ("~/a/dup", "Dup A", "~/a/dup"), ("~/b/dup", "Dup B", "~/b/dup"),
-            ("~/Unsorted", "Never Joined", "~/Unsorted"), ("report", "Quarterly Report", "~/elsewhere/report"),
-            ("tools", "Shared Tools", str(self.outside))])
-        self.assertEqual(project_registry.entries(["notes"], [], None, every=True),
-                         [{"name": "notes", "title": "notes", "path": None}])
+    def test_an_unjoined_registry_project_is_not_listed(self) -> None:
+        # #14069: only the labels are listed; no registry project a label does not join is added (no discovery).
+        got = project_registry.entries(["notes", "Unsorted", "dup"], [("notes", str(self.notes))], self.home)
+        self.assertEqual([e["name"] for e in got], ["notes", "Unsorted", "dup"])
+        titles = {e["title"] for e in got}
+        for unjoined in ("Dup A", "Dup B", "Never Joined", "Quarterly Report", "Shared Tools"):
+            self.assertNotIn(unjoined, titles, unjoined)
 
     def test_the_registry_is_never_written(self) -> None:
         reg = self.home / project_registry.REGISTRY
@@ -133,9 +130,8 @@ class ProjectRouteTests(ChatCase):
         status, d = self.call("/api/threads")
         self.assertEqual(status, 200)
         by = {e["name"]: e for e in d["projects"]}
-        self.assertEqual(set(by), {"notes", "Unsorted", "garden"})  # #12453: garden has no thread; removed stays out
+        self.assertEqual(set(by), {"notes", "Unsorted"})  # #14069: garden is only in the registry, so it is not listed
         self.assertEqual(by["notes"]["path"], "~/notes")
-        self.assertEqual(by["garden"], {"name": "garden", "title": "Fixture Garden Project", "path": "~/work/garden"})
         self.assertNotIn("garden", self.call("/api/assistants/mock-a/projects")[1]["projects"])  # the move dialog is unchanged
 
     def test_without_a_registry_home_a_project_is_its_label(self) -> None:
@@ -170,11 +166,11 @@ global.fetch = async (url, opts) => {
   return { ok: true, status: 200, json: async () => body };
 };
 const tick = () => new Promise((r) => setTimeout(r, 30));
-// #12453 (MB183c): the switch is a tab strip in bar 1; the selected tab is the one with aria-selected.
+// #12453 (MB183c): the switch is a menu in bar 1; the selected item is the one with aria-checked.
 const sel = document.getElementById("assistant");
 const tabOf = (aid) => sel.children.find((t) => t.dataset.aid === aid);
 const pick = async (aid) => { sel.onclick({ target: { closest: () => tabOf(aid) } }); await tick(); await tick(); };
-const selected = () => (sel.children.find((t) => t.attrs["aria-selected"] === "true") || { dataset: {} }).dataset.aid;
+const selected = () => (sel.children.find((t) => t.attrs["aria-checked"] === "true") || { dataset: {} }).dataset.aid;
 const snap = () => ({ value: selected(), title: byId["thread-title"].textContent });
 const threadOf = (aid) => byId.events.children.find((t) => t.dataset.assistant === aid);
 const out = {};
@@ -211,10 +207,10 @@ const out = {};
 
 class HeaderMarkupTests(unittest.TestCase):
     def test_the_assistant_switch_heads_the_page_outside_the_thread_header(self) -> None:
-        # #12453 (MB183c): the switch is a tablist in bar 1, above the thread header, not in it or in More.
+        # #12453 (MB183c): the switch is a menu in bar 1, above the thread header, not in it or in More.
         page = PAGE.read_text(encoding="utf-8")
         bar = re.search(r'<div id="assistant-bar">.*?</div>\s*</div>', page, re.S).group(0)
-        self.assertIn('<div id="assistant" role="tablist"', bar)
+        self.assertIn('<div id="assistant" role="menu"', bar)
         self.assertLess(page.index('id="assistant-bar"'), page.index("<header>"))
         header = re.search(r"<header>.*?</header>", page, re.S).group(0)
         self.assertNotIn('id="assistant"', header)

@@ -24,7 +24,7 @@ use aws_sdk_bedrockruntime::operation::converse::ConverseOutput;
 use serde_json::{Value, json};
 use tracing::{debug, warn};
 
-use super::{arn, extract_converse_text, extract_token_usage, tool_use};
+use super::{ConverseUsage, arn, extract_converse_text, tool_use};
 use crate::llm::LlmRequest;
 
 /// The environment variable naming the capture directory.
@@ -88,7 +88,7 @@ pub(crate) fn capture_reply(
 /// (the joined text blocks, or null) and `reply` (what the parser read). No
 /// credential is read from config or env.
 fn capture_record(id: &str, model: &str, resp: &ConverseOutput, reply: &str) -> Value {
-    let (input_tokens, output_tokens) = extract_token_usage(resp);
+    let usage = ConverseUsage::from_output(resp);
     let block_kinds = tool_use::reply_block_kinds(resp);
     let tool_use_input = tool_use::extract_tool_use_json(resp)
         .map(|raw| serde_json::from_str(&raw).unwrap_or(Value::String(raw)));
@@ -98,8 +98,8 @@ fn capture_record(id: &str, model: &str, resp: &ConverseOutput, reply: &str) -> 
         "schema": REVIEWER_SCHEMA,
         "model": arn::mask_account_ids(model),
         "stop_reason": resp.stop_reason().as_str(),
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
         "tool_use": block_kinds.contains(&"tool_use"),
         "block_kinds": block_kinds,
         "tool_use_input": tool_use_input,

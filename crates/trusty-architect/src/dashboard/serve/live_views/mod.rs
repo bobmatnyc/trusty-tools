@@ -46,6 +46,7 @@ mod media_write; // #12717: PR3c-1, `POST /api/media-archive/<id>`
 mod own;
 mod reads;
 mod share; // #12717: PR3c-1, `/api/share`
+mod shares; // #13676: the token shares and session names of `Movement`
 pub mod tailnet; // #12717: PR3a-1, the tailnet guard names
 #[cfg(test)]
 mod tests;
@@ -75,6 +76,7 @@ use crate::lifecycle::Row;
 use crate::lifecycle::dashboard::{CtxFactory, Lifecycle};
 use crate::tasks::track::annotate::{Movement, MovementInputs};
 use crate::tasks::track::event_store::{EventStore, Ledgers};
+use crate::tasks::track::token_ledger::TokenLedger;
 
 pub use build_inputs::{BuildInputError, BuildSources, RunFn};
 pub use checkout::{StoreDocs, load_projects};
@@ -435,9 +437,12 @@ impl Views for LiveViews {
 /// `dashboard_il.discover` (`task_movement.ledger_dirs`), `tasks.db` and tm's
 /// root from `src`, and the token ledger [`load_ledger`] opens over
 /// `src.env`, refreshed by a [`Refresher`] the views own (stopped and
-/// joined when they drop). `shares`, `names` and `on_adjust` stay empty.
+/// joined when they drop). `names` is the session registry under
+/// `src.env`, `shares` its 60 s cached fold of the ledger's 7-day
+/// session share (`shares.rs`); `on_adjust` stays empty.
 /// Test: `dashboard_serve_fd_count_stays_flat`,
-/// `production_views_annotate_with_the_token_ledger`.
+/// `production_views_annotate_with_the_token_ledger`,
+/// `production_views_fill_unattr_pct_from_the_registry`.
 ///
 /// # Errors
 /// The store `opts` names cannot open.
@@ -463,22 +468,23 @@ pub fn production_views(
             })
             .collect()
     });
+    // #13508: `movement.tokens` from the transcript ledger the Python server
+    // builds; only an unresolvable transcript base leaves `tokens: null`.
+    let tokens = load_ledger(&*src.env, Arc::clone(&src.clock));
+    // #13676: `token_shares` and `token_watch.session_names`, from the registry.
+    let cache = Arc::new(shares::ShareCache::new(shares::registry_dir(&*src.env)));
+    let (for_shares, for_names) = (Arc::clone(&cache), Arc::clone(&cache));
     let movement = Movement::new(
         EventStore::new(&opts.inbox, ledgers, tick()),
         MovementInputs {
             events_db: src.tasks_db.clone(),
-            // #12717: deferred to PR3 (cutover): token shares and session names
-            // belong to the token ledger wiring.
-            shares: Box::new(BTreeMap::new),
-            names: Box::new(BTreeMap::new),
+            shares: Box::new(move || for_shares.shares()),
+            names: Box::new(move || for_names.names()),
             on_adjust: None,
         },
         tick(),
     );
     let (tasks_db, mpm_root) = (src.tasks_db.clone(), src.mpm_root.clone());
-    // #13508: `movement.tokens` from the transcript ledger the Python server
-    // builds; only an unresolvable transcript base leaves `tokens: null`.
-    let tokens = load_ledger(&*src.env, Arc::clone(&src.clock));
     let live: Arc<dyn Views> = Arc::new(LiveViews::new(opts, src)?);
     let views = AnnotatingViews::open(live, opts, tasks_db, movement, mpm_root)?;
     let views = match tokens {
@@ -490,7 +496,12 @@ pub fn production_views(
                     tracing::warn!("dashboard-serve: token ledger refresher did not start: {e}");
                 })
                 .ok();
-            views.with_tokens(Some(led)).with_refresher(refresher)
+            views
+                .with_tokens(Some(led))
+                .with_refresher(refresher)
+                .with_ledger_hook(Box::new(move |l: &TokenLedger, now: f64| {
+                    cache.offer(l, now)
+                }))
         }
     };
     Ok(Arc::new(views))

@@ -7,8 +7,7 @@
 //! on 2026-12-15 under owner decision Dt7 ("full removal in 2.0"). This port
 //! keeps the script's own logic and reaches every step through [`FleetPoll`].
 //! #12301 wire-3: the cycle runs it through [`super::ledger_cycle`], with
-//! [`super::ledger_fleet::RustFleetPoll`] as the implementor for the steps
-//! already in Rust ([`run_steps`]); the rest still run in the Python script.
+//! [`super::ledger_fleet::RustFleetPoll`] as the implementor ([`run_steps`]).
 //! What: [`main`] is the script's `main`: argparse, `--shadow` (make the dir,
 //! log to `<dir>/ledger-shim.log`), [`load_state`], [`run`], then the stdout
 //! object (alerts, changed [`SHIM_STATE_KEYS`]), one stderr line per failed

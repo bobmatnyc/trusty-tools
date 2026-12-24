@@ -1,0 +1,49 @@
+{
+  "version": 3,
+  "argv": [
+    "--only",
+    "canary"
+  ],
+  "stdin": "",
+  "env": {
+    "QUESTIONS_RC_KICK": "off",
+    "TZ": "UTC"
+  },
+  "files": {
+    ".git/hooks/commit-msg": "#!/bin/sh\n",
+    ".git/hooks/post-commit": "#!/bin/sh\n",
+    "case.json": "{\"http\": {\"/\": \"HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\n\\r\\n\", \"/api/chat/threads\": \"HTTP/1.1 200 OK\\r\\nContent-Length: 0\\r\\n\\r\\n\"}, \"exec\": [\".git/hooks/commit-msg\", \".git/hooks/post-commit\"], \"ages\": {\"inbox/poll-state.json\": 30, \"inbox/factory-check.json\": 30}}\n",
+    "inbox/factory-check.json": "{\"overdue\": []}\n",
+    "inbox/poll-state.json": "{}\n",
+    "local/cache/tasks.sql": "CREATE TABLE msgs (ts REAL);\nINSERT INTO msgs VALUES (1795784340.5);\nCREATE TABLE events (eid INTEGER PRIMARY KEY, ts REAL, real INTEGER, src TEXT, task TEXT);\nINSERT INTO events (ts, real, src, task) VALUES (1795780800, 1, 'stamp', 'zq-T01');\n",
+    "scripts/ilio.py": "def apply_block(text, project):\n    print(\"ilio stand-in: nothing applied\")\n",
+    "scripts/ledger_spec_check.py": "import sys\nsys.stdout.write('L-1 ok\\nL-2 ok\\n')\nsys.stderr.write('')\nsys.exit(0)\n"
+  },
+  "reads": [
+    "case.json",
+    "local/cache/tasks.sql",
+    "scripts/ilio.py",
+    "scripts/ledger_spec_check.py"
+  ],
+  "stdout": "ilio stand-in: nothing applied\ncanary: RuntimeError: datg show: datg: state.json missing; run init\n",
+  "stderr": "",
+  "exit": 1,
+  "writes": {},
+  "fakes": {
+    "stubs": {
+      "ps": [
+        {
+          "argv": [
+            "-axo",
+            "command"
+          ],
+          "stdout": "COMMAND\n/usr/bin/python3 /opt/example/scripts/fleet-poll.py --interval 60\n",
+          "stderr": "",
+          "exit": 0
+        }
+      ]
+    },
+    "calls": []
+  },
+  "clock": 1795784400
+}

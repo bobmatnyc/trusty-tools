@@ -65,7 +65,31 @@ drops an interactive item already queued while the questions session runs.
 `interactive-*` cases, plus `long-warned-before` and `long-warned-other-block`
 (a seeded `metrics.jsonl`). `golden.json` stays at `57cb71a473`.
 
-Regenerate: `python3 -I gen_w3c2.py <architect checkout> 8f07e79e0f > golden_w3c2.json`.
+Regenerate: `python3 -I gen_w3c2.py <architect checkout> 8f07e79e0f <trusty-tools checkout> 6ef3c3d5ad > golden_w3c2.json`.
+
+## #12291: `technical_level.py` from the bundled copy
+
+The bundled `python/trusty-architect/scripts` is the truth (#12433). Its
+`technical_level.py` prints `TECH LEVEL`; the Architect checkout's printed
+`TECHNICAL LEVEL`, and the port had copied it.
+
+- `gen_level_bundled.py` exports the bundled scripts at a `BUNDLED` commit
+  and records `technical_level.line()` per level (`line`) and the
+  `level_line()` throttle cases (`level`, moved here from `gen_w3c2.py`) into
+  `golden_level_bundled.json`, with a `bundled_source` record.
+- `gen_w3c2.py`, `gen_w3c5.py` and `gen_route.py` take two more arguments,
+  `<trusty-tools checkout> <bundled commit>`, right after the freeze commit
+  (`gen_route.py` takes its `--` options after them), and copy the bundled
+  `technical_level.py` over the freeze export (`freeze_source.overlay_bundled`);
+  the golden names it under `bundled_source`, not `source`
+  (`golden_route.json` keeps `source.overlay` beside it). Re-recorded at the
+  same freezes with bundled `6ef3c3d5ad`, each golden differs from the last
+  recording only in the label, those records and the moved `level` cases.
+
+Regenerate:
+`python3 -I gen_level_bundled.py <trusty-tools checkout> 6ef3c3d5ad > golden_level_bundled.json`;
+the `gen_w3c2.py`, `gen_w3c5.py` and `gen_route.py` commands stand in their own
+sections of this file.
 
 ## W3c-4 (#12291): hook latency, AC3 of #12034
 
@@ -153,7 +177,7 @@ Goldens for `tests/hooks_live_sources.rs`, the parity test of
 - Ids are synthetic `aq-` ids. Error arms are the `e-*` cases.
 
 Regenerate (a clean environment, a temp home):
-`env -i HOME=<tmp> TZ=UTC PATH=<path with git and python3> TMPDIR=/tmp python3 -I gen_w3c5.py <architect checkout> 703709e56f > golden_w3c5.json`.
+`env -i HOME=<tmp> TZ=UTC PATH=<path with git and python3> TMPDIR=/tmp python3 -I gen_w3c5.py <architect checkout> 703709e56f <trusty-tools checkout> 6ef3c3d5ad > golden_w3c5.json`.
 
 ## #12599 PR 3: `datg-hook.sh` SessionStart (baseline `46b4c60a96`)
 
@@ -232,4 +256,4 @@ output, proved by a before-and-after comparison on recorded inputs."
 
 Regenerate, from a scratch clone of the Architect repo (`--live-path` is only
 the text the wrappers carry; it is never opened):
-`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <scratch clone> 46b4c60a96 --live-path <live checkout root> --base-datg <dir> > golden_route.json`.
+`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <scratch clone> 46b4c60a96 <trusty-tools checkout> 6ef3c3d5ad --live-path <live checkout root> --base-datg <dir> > golden_route.json`.

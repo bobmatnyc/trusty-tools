@@ -97,7 +97,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::commands::pm_guard_bash::build_lease_cwd::{BuildDir, build_dir};
+use crate::commands::pm_guard_bash::build_lease_cwd::{BuildDir, DirChanges};
 use crate::commands::pm_guard_bash::evaluate_credential_print_command;
 use crate::commands::pm_guard_secret_env_files::evaluate_env_plist_read;
 use crate::commands::pm_guard_secret_nested::evaluate_nested_secret_read_rules;
@@ -373,7 +373,9 @@ fn judge_script(
     checks: Checks,
     seen: &mut Vec<PathBuf>,
 ) -> Option<(Rule, Option<String>)> {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // #13887: a disk read, off the text clock.
+    let key = crate::commands::pm_guard_text_clock::outside(|| std::fs::canonicalize(path))
+        .unwrap_or_else(|_| path.to_path_buf());
     if seen.contains(&key) {
         return None;
     }
@@ -503,7 +505,11 @@ fn unplaced_body_scripts(
                 return None;
             }
             // A directory runs nothing (`crates/` cut from prose by a `<`).
-            scripts.extend(locate(&found, bases).into_iter().filter(|s| !s.1.is_dir()));
+            // #13887: a disk read, off the text clock.
+            let located = locate(&found, bases).into_iter();
+            scripts.extend(
+                located.filter(|s| !crate::commands::pm_guard_text_clock::outside(|| s.1.is_dir())),
+            );
         }
     }
     Some(scripts)
@@ -650,22 +656,26 @@ fn existing_paths(word: &str, bases: &[PathBuf]) -> Vec<PathBuf> {
         paths.extend(bases.iter().map(|b| b.join(word)));
     }
     // #8879: any existing entry is a candidate; `read_script` refuses what it cannot judge.
-    paths.retain(|p| std::fs::symlink_metadata(p).is_ok());
+    // #13887: a disk read, off the text clock.
+    paths.retain(|p| {
+        crate::commands::pm_guard_text_clock::outside(|| std::fs::symlink_metadata(p)).is_ok()
+    });
     paths.dedup();
     paths
 }
 
 /// The hook's base directories plus every directory a `cd` before this
-/// segment resolves to (`build_dir`); an unresolvable `cd` adds none.
+/// segment resolves to (`DirChanges::dir_at`); an unresolvable `cd` adds none.
 fn segment_bases(command: &str, segment: &str, bases: &[PathBuf]) -> Vec<PathBuf> {
     let home = dirs::home_dir();
     let mut out = bases.to_vec();
     let mut offsets: Vec<usize> = command.match_indices(segment).map(|(i, _)| i).collect();
     offsets.push(command.len());
+    let changes = DirChanges::of(command);
     for base in bases {
         for &at in &offsets {
             if let BuildDir::Pinned(dir) | BuildDir::Expected(dir) =
-                build_dir(command, at, Some(base), home.as_deref())
+                changes.dir_at(at, Some(base), home.as_deref())
                 && !out.contains(&dir)
             {
                 out.push(dir);

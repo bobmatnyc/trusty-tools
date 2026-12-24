@@ -7,7 +7,8 @@
 //! What: scripted asks through [`AskEngine`], and the two notice guards
 //! ([`checked_for`], [`guard_answer`]) on their own. Each notice has one test
 //! where it is suppressed and one where it is shown in its place: the last
-//! paragraph, before a closing `thread-name:` line.
+//! paragraph, before a closing `thread-name:` line, or for the no-Slack line
+//! the whole answer (#13309).
 //! Test: this module IS the test surface.
 
 use std::sync::Arc;
@@ -106,15 +107,14 @@ async fn the_no_slack_line_needs_a_slack_tool_offered_or_called() {
 }
 
 /// Why: #13526 criterion 3 — in a turn that offered Slack, the same count is
-/// still a Slack claim; its line is the last paragraph, before the name line.
+/// still a Slack claim. #13309: the answer is replaced by the no-Slack line,
+/// and the name line written beside the count goes with it.
 #[test]
-fn a_slack_turn_count_gets_the_no_slack_line_before_the_name_line() {
+fn a_slack_turn_count_is_replaced_name_line_and_all() {
     let reply = "I have 25 messages from each account.\n\nthread-name: Weekly digest";
     let answer = checked_for(reply, SLACK_Q, &[]);
-    let want = format!(
-        "I have 25 messages from each account.\n\n{NO_SLACK_CALL}\n\nthread-name: Weekly digest"
-    );
-    assert_eq!(answer, want);
+    assert!(!answer.contains("25 messages"), "{answer}");
+    assert_eq!(answer, NO_SLACK_CALL);
 }
 
 /// A stand-in tool that only has a name.

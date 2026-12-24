@@ -1,2 +1,0 @@
-Fixed
-- One dashboard item per ledger id, as the Architect's Python at 05bfbca1fc does. A `datg` `update` op now takes `dash` on a D or A item (stripped, one line, 1-30 characters), so ilio can point the ledger item at the surviving dashboard twin; on any other item it is refused with `dash applies to D/A`. The `il_dashboard_sync` port re-reads the dashboard items before it creates a D/B item and prints `skip create <id>: open dashboard item <twin> already carries it` when another writer opened one since the plan's read (#12294).

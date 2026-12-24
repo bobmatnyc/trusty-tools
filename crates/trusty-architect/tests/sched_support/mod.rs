@@ -110,6 +110,20 @@ pub fn script(id: &str, every: &str, fields: &str) -> String {
     )
 }
 
+/// Writes `registry.json` with one job and the top-level `extra`, so a
+/// rollback of this root knows the timeout of a cycle (#13852).
+pub fn put_registry(root: &Path, extra: &str) -> std::io::Result<()> {
+    let path = layout(root).registry();
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    let job = script("job1", "1h", "");
+    std::fs::write(path, format!(r#"{{"version":1,{extra},"jobs":[{job}]}}"#))
+}
+
+/// [`put_registry`] with the default poll job.
+pub fn put_default_registry(root: &Path) -> std::io::Result<()> {
+    put_registry(root, r#""poll":{}"#)
+}
+
 pub fn engine<'a>(
     dir: &Path,
     clock: &'a FakeClock,

@@ -83,6 +83,11 @@ path = "tests/logging_e2e.rs"
 name = "mcp_search_index_env_12813"
 path = "tests/mcp_search_index_env_12813.rs"
 
+# #13775: re-execs its own binary with `--exact <test>`.
+[[test]]
+name = "bash_sandbox_acceptance"
+path = "tests/bash_sandbox_acceptance.rs"
+
 [dependencies]
 # Core error handling and async runtime
 anyhow = { workspace = true }
@@ -221,6 +226,11 @@ tempfile = { workspace = true }
 # tcode no longer depends on the AWS SDK directly — `llm::bedrock` is a thin
 # bridge onto that adapter. The AWS stack is pulled in transitively by
 # `bedrock-client`.
+
+# #13775: the Linux sandbox of `tools::bash::sandbox`. Part of it runs between
+# `fork` and `exec`: read `linux.rs::enforce` before changing the version.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "=0.4.8"
 
 [dev-dependencies]
 # Async test runtime (events, build_info, perf async tests, tools tests).

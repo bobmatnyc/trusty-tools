@@ -681,6 +681,43 @@ impl GitWorktreeFixture {
         git_ok(wt, &["add", "unpushed.txt"]);
         git_ok(wt, &["commit", "-m", "local only"]);
     }
+
+    /// Add `<repo>/.claude/worktrees/<name>`, detached at `origin/main`'s tip,
+    /// with no sentinel (#13959).
+    ///
+    /// Why: the shape the 2026-12-21 sweep removed minutes after creation —
+    /// `git worktree add --detach <path> <sha>` at a just-merged main tip.
+    /// What: fetches, then `git worktree add --detach` at `origin/main`.
+    /// Test: `worktree_13959_a_fresh_detached_tree_at_origin_main_survives_the_remove_sweep`.
+    pub(crate) fn add_detached_at_origin_main(&self, name: &str) -> PathBuf {
+        let wt = self.repo.join(".claude").join("worktrees").join(name);
+        git_ok(&self.repo, &["fetch", "-q", "origin"]);
+        let shown = wt.to_str().expect("utf8 worktree path");
+        git_ok(
+            &self.repo,
+            &["worktree", "add", "-q", "--detach", shown, "origin/main"],
+        );
+        wt
+    }
+
+    /// Backdate `wt`'s git-dir `HEAD` and `index` mtimes by `by` (#13959).
+    ///
+    /// Why: the reclaim's idle-window gate dates a detached tree by those two
+    /// files, and a test cannot wait a day.
+    /// What: sets each file's mtime to now minus `by`.
+    /// Test: `worktree_13959_an_idle_detached_tree_at_origin_main_is_still_reclaimed`.
+    pub(crate) fn age_git_dir(wt: &Path, by: std::time::Duration) {
+        let git_dir = git_stdout_ok(wt, &["rev-parse", "--absolute-git-dir"]);
+        let then = std::time::SystemTime::now() - by;
+        for leaf in ["HEAD", "index"] {
+            let file = Path::new(git_dir.trim()).join(leaf);
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .and_then(|f| f.set_modified(then))
+                .unwrap_or_else(|e| panic!("fixture: backdate {}: {e}", file.display()));
+        }
+    }
 }
 
 /// A live `sleep` whose cwd is a directory under test, killed and reaped on

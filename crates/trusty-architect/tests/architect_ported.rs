@@ -12,40 +12,48 @@ use trusty_architect::{PaneId, ScriptedTmux};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn owned(rows: &[(&str, &str, &str)]) -> Vec<(String, String, String)> {
+fn owned(rows: &[(&str, &str, &str, &str)]) -> Vec<(String, String, String, String)> {
     rows.iter()
-        .map(|(a, b, c)| ((*a).to_owned(), (*b).to_owned(), (*c).to_owned()))
+        .map(|(a, b, c, d)| {
+            let o = |v: &str| v.to_owned();
+            (o(a), o(b), o(c), o(d))
+        })
         .collect()
 }
 
 // Python: test_mismatch_is_planned_and_match_is_left_alone
 #[test]
 fn test_mismatch_is_planned_and_match_is_left_alone() {
-    let listing = "tm-a\t0\t2.1.287\ntm-b\t0\ttm-b\ntm-a\t1\ttm-a\n";
+    // #13643: each row carries its `#{window_id}`.
+    let listing = "tm-a\t0\t2.1.287\t@1\ntm-b\t0\ttm-b\t@2\ntm-a\t1\ttm-a\t@3\n";
     assert_eq!(
         plan_window_renames(listing),
-        owned(&[("tm-a", "0", "2.1.287")])
+        owned(&[("tm-a", "0", "2.1.287", "@1")])
     );
 }
 
 // Python: test_non_tm_sessions_are_ignored
 #[test]
 fn test_non_tm_sessions_are_ignored() {
-    assert!(plan_window_renames("work\t0\tzsh\nmain\t1\t2.1.287\n").is_empty());
+    assert!(plan_window_renames("work\t0\tzsh\t@1\nmain\t1\t2.1.287\t@2\n").is_empty());
 }
 
 // Python: test_runner_renames_with_exact_target_and_no_send_keys
 #[test]
 fn test_runner_renames_with_exact_target_and_no_send_keys() {
     let tmux = ScriptedTmux::new()
-        .script("list-windows", "tm-architect\t0\t2.1.287\nother\t0\tzsh\n")
+        .script(
+            "list-windows",
+            "tm-architect\t0\t2.1.287\t@4\nother\t0\tzsh\t@5\n",
+        )
         .fallback("rename-window", "");
     let (done, _log) = rename_windows(&tmux, false);
     assert_eq!(done, 1);
     let calls = tmux.calls();
     assert_eq!(
         calls[1],
-        ["rename-window", "-t", "=tm-architect:0", "tm-architect"]
+        // #13643: the window id, not `=tm-architect:0`.
+        ["rename-window", "-t", "@4", "tm-architect"]
     );
     assert!(
         calls
@@ -69,7 +77,7 @@ fn windows_list_failure_is_logged_not_raised() {
     );
 
     let tmux = ScriptedTmux::new()
-        .script("list-windows", "tm-a\t0\tx\ntm-b\t2\ty\n")
+        .script("list-windows", "tm-a\t0\tx\t@1\ntm-b\t2\ty\t@2\n")
         .fail("rename-window", "can't find window")
         .fallback("rename-window", "");
     let (done, log) = rename_windows(&tmux, false);
@@ -81,11 +89,37 @@ fn windows_list_failure_is_logged_not_raised() {
 /// A dry run lists what it would rename and calls nothing but `list-windows`.
 #[test]
 fn windows_dry_run_renames_nothing() {
-    let tmux = ScriptedTmux::new().script("list-windows", "tm-a\t0\tx\n");
+    let tmux = ScriptedTmux::new().script("list-windows", "tm-a\t0\tx\t@1\n");
     let (done, log) = rename_windows(&tmux, true);
     assert_eq!(done, 0);
     assert_eq!(log, ["  would rename window tm-a:0 'x' -> 'tm-a'"]);
     assert_eq!(tmux.calls().len(), 1);
+}
+
+/// #13643: tmux 3.7 keeps a `:` in a session name and splits `-t =S:IDX` at
+/// the first colon, so the rename targets the window by its `@N` id. A row
+/// whose id is not `@N` is logged and never sent.
+#[test]
+fn rename_targets_the_window_id_not_the_session_name_13643() {
+    let tmux = ScriptedTmux::new()
+        .script(
+            "list-windows",
+            "tm-a:b.c\t0\t2.1.287\t@7\ntm-d\t1\tx\tnot-an-id\n",
+        )
+        .fallback("rename-window", "");
+    let (done, log) = rename_windows(&tmux, false);
+    assert_eq!(done, 1, "{log:?}");
+    let calls = tmux.calls();
+    let renames: Vec<_> = calls.iter().filter(|c| c[0] == "rename-window").collect();
+    let want: Vec<String> = ["rename-window", "-t", "@7", "tm-a:b.c"]
+        .map(String::from)
+        .into();
+    assert_eq!(renames, [&want], "{calls:?}");
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("window-rename tm-d:1 ERROR")),
+        "{log:?}"
+    );
 }
 
 const SPIN: &str = "✻ Running PreToolUse hook… (2m 20s)";

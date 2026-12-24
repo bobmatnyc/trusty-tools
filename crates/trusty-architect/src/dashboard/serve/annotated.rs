@@ -45,6 +45,9 @@ use crate::tasks::track::token_ledger::TokenLedger;
 /// The token ledger, shared by the views and its refresher thread.
 pub type SharedLedger = Arc<Mutex<TokenLedger>>;
 
+/// Called with the locked ledger and `now` before each annotate (#13676).
+pub(crate) type LedgerHook = Box<dyn Fn(&TokenLedger, f64) + Send + Sync>;
+
 /// `task_tokens.TRANSCRIPT_BASE` under the config dir.
 const TRANSCRIPT_REL: [&str; 4] = [".trusty-tools", "trusty-mpm", "claude-config", "projects"];
 /// The longest one refresh holds the ledger lock (a request waits at most this).
@@ -336,6 +339,8 @@ pub struct AnnotatingViews<S, M> {
     tokens: Option<SharedLedger>,
     /// #13508: the ledger's thread; dropped (stopped, joined) with the views.
     refresher: Option<Refresher>,
+    /// #13676: the token shares' feed, run while the ledger lock is held.
+    ledger_hook: Option<LedgerHook>,
 }
 
 impl AnnotatingViews<StoreSteps, MsgsDb> {
@@ -379,6 +384,7 @@ impl<S: StepReader, M: MessageReader> AnnotatingViews<S, M> {
             clock,
             tokens: None,
             refresher: None,
+            ledger_hook: None,
         }
     }
 
@@ -399,6 +405,17 @@ impl<S: StepReader, M: MessageReader> AnnotatingViews<S, M> {
         self.refresher = refresher;
         self
     }
+
+    /// Why: `Movement` asks for token shares while these views hold the
+    /// ledger lock, so the shares cannot lock it themselves (#13676).
+    /// What: the views calling `hook` with the locked ledger and the
+    /// annotate's `now` before each annotate that has a ledger.
+    /// Test: `production_views_fill_unattr_pct_from_the_registry`.
+    #[must_use]
+    pub(crate) fn with_ledger_hook(mut self, hook: LedgerHook) -> Self {
+        self.ledger_hook = Some(hook);
+        self
+    }
 }
 
 /// An annotate failure as the route's 500.
@@ -417,6 +434,10 @@ impl<S: StepReader, M: MessageReader> Views for AnnotatingViews<S, M> {
             .tokens
             .as_ref()
             .map(|l| l.lock().unwrap_or_else(PoisonError::into_inner));
+        // #13676: the shares are folded here, under the lock `Movement` runs in.
+        if let (Some(hook), Some(led)) = (&self.ledger_hook, tokens.as_deref()) {
+            hook(led, now);
+        }
         self.annotator
             .annotate_items(&mut movement, &docs, now, tokens.as_deref())
             .map_err(failed)

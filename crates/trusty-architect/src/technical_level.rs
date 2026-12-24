@@ -72,9 +72,12 @@ pub fn rule(level: &str) -> &'static str {
     index(normalize(level)).map_or("", |i| RULES[i])
 }
 
-/// `line(level)`: `TECHNICAL LEVEL: <level> (<rule>)` after [`normalize`].
+/// `line(level)`: `TECH LEVEL: <level> (<rule>)` after [`normalize`].
+///
+/// Test: `hook_level_label_matches_the_bundled_python`.
 pub fn line(level: &str) -> String {
-    format!("TECHNICAL LEVEL: {} ({})", normalize(level), rule(level))
+    // #12291: the bundled technical_level.py label, not the Architect checkout's `TECHNICAL LEVEL`.
+    format!("TECH LEVEL: {} ({})", normalize(level), rule(level))
 }
 
 /// `dashboard_store.default_format()` for a `DASHBOARD_FORMAT` value.

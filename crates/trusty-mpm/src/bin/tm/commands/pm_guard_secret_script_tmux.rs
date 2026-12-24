@@ -61,7 +61,9 @@ fn judge(
     env: &ServerEnv,
     seen: &mut Vec<PathBuf>,
 ) -> Option<String> {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // #13887: a disk read, off the text clock.
+    let key = crate::commands::pm_guard_text_clock::outside(|| std::fs::canonicalize(path))
+        .unwrap_or_else(|_| path.to_path_buf());
     if seen.contains(&key) {
         return None;
     }
@@ -126,10 +128,13 @@ fn trusted_sandbox_script(path: &Path, body: &str) -> bool {
         return false;
     };
     // Both sides canonical: a symlinked workspace path must still match.
-    let at_top = std::fs::canonicalize(top)
-        .ok()
-        .zip(std::fs::canonicalize(root).ok())
-        .is_some_and(|(t, r)| t == r);
+    // #13887: disk reads, off the text clock.
+    let at_top = crate::commands::pm_guard_text_clock::outside(|| {
+        std::fs::canonicalize(top)
+            .ok()
+            .zip(std::fs::canonicalize(root).ok())
+            .is_some_and(|(t, r)| t == r)
+    });
     let origin = git(root, &["config", "--get", "remote.origin.url"], None);
     let ours = origin.is_some_and(|url| {
         let url = url.trim().trim_end_matches('/').to_ascii_lowercase();
@@ -150,6 +155,12 @@ fn trusted_sandbox_script(path: &Path, body: &str) -> bool {
 /// `git -C <dir> <args>` with `input` on stdin: its stdout, or `None` when it
 /// fails. The hook's `GIT_DIR`-family variables are dropped so `-C` decides.
 fn git(dir: &Path, args: &[&str], input: Option<&str>) -> Option<String> {
+    // #13887: a process read, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| git_run(dir, args, input))
+}
+
+/// [`git`], running the process.
+fn git_run(dir: &Path, args: &[&str], input: Option<&str>) -> Option<String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let mut child = Command::new("git")

@@ -66,10 +66,10 @@ impl ProbeMode {
 pub fn probe_mode(crate_name: &str) -> Option<ProbeMode> {
     match crate_name {
         "trusty-analyze" | "trusty-review" => Some(ProbeMode::Contract),
+        // #13675: trusty-browser answers clap's `--version` only.
         "trusty-search" | "trusty-memory" | "tga" | "trusty-events" | "trusty-console"
-        | "trusty-architect" | "trusty-summarizer" | "trusty-mpm" | "trusty-installer" => {
-            Some(ProbeMode::VersionOnly)
-        }
+        | "trusty-architect" | "trusty-summarizer" | "trusty-browser" | "trusty-mpm"
+        | "trusty-installer" => Some(ProbeMode::VersionOnly),
         _ => None,
     }
 }

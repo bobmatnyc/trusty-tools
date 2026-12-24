@@ -17,14 +17,16 @@
 //! are within [`IDLE_EPOCH_TOLERANCE_S`]; pass 2, when asked, pairs what
 //! is left by session and kind, only when at least one side has no identity
 //! (two keyed events never pair, except one `token` event under the Python
-//! `project:sid` label, #11826) within [`FALLBACK_CYCLES`] cycles. Each pass
+//! `project:sid` label, #11826) within [`FALLBACK_CYCLES`] cycles; then the
+//! [`Relax`] rules switched on, each counted apart ([`super::parity_relax`],
+//! #11826 read B). Each pass
 //! takes the nearest unused live event. A shadow event left over is
 //! `scheduler_only`; a live event left over counts as `poller_only` only when
 //! it falls inside some joined record's own window. The excluded kinds are
 //! dropped before the join, in `parity::compute_full`.
 //! Test: `join_pairs_identity_across_phase_skew`,
 //! `idle_pairs_on_screen_hash_across_epoch_skew`,
-//! `idle_with_different_screen_hashes_never_pairs`,
+//! `idle_with_different_screen_hashes_pairs_only_when_relaxed`,
 //! `idle_episodes_beyond_the_epoch_tolerance_never_pair`,
 //! `join_falls_back_to_two_cycles_without_identity`,
 //! `fallback_never_pairs_two_keyed_events_with_different_fingerprints`,
@@ -34,6 +36,7 @@ use std::collections::BTreeSet;
 
 use super::parity::Counts;
 use super::parity_pair::{idle_episodes, same_identity, token_label_pair};
+use super::parity_relax::{self, Relax, Relaxed, Side};
 use super::shadow::EventKey;
 
 /// Identity pairs within this many cycles of the record: below the shortest
@@ -96,6 +99,9 @@ pub enum Fate {
     Absorbed,
 }
 
+/// One relaxed pairing rule over (shadow, live) events (#11826).
+type Rule<'a> = dyn Fn(&Event, &Event) -> bool + 'a;
+
 /// What [`join`] found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Joined {
@@ -107,6 +113,8 @@ pub struct Joined {
     pub by_fallback: u64,
     /// Of `by_identity`, the `idle` episode pairs whose first keys differ.
     pub by_relaxed: u64,
+    /// The [`Relax`] rules' own counts and their strict delta (#11826).
+    pub relaxed: Relaxed,
     /// Per shadow event, in input order.
     pub shadow: Vec<Fate>,
     /// Per live event, in input order.
@@ -117,7 +125,7 @@ pub struct Joined {
 
 /// An `idle` key's (session, kind, screen hash) and its since-epoch;
 /// `None` for any other kind or fingerprint shape.
-/// Test: `idle_with_different_screen_hashes_never_pairs`,
+/// Test: `idle_with_different_screen_hashes_pairs_only_when_relaxed`,
 /// `idle_episodes_beyond_the_epoch_tolerance_never_pair`.
 pub fn idle_screen(k: &EventKey) -> Option<((&str, &str, &str), i64)> {
     let rest = k.fingerprint.strip_prefix("since-")?;
@@ -207,11 +215,33 @@ fn same_episode(
 
 /// Pairs `shadow` with `live`; `in_scope(t)` says a live time falls inside a
 /// joined record's window. `fallback` false gives the identity-only numbers.
+/// Every [`Relax`] rule is on, with no Architect transcript known (so
+/// `token_bucket` never pairs): see [`join_with`].
 pub fn join(
     shadow: &[Event],
     live: &[Event],
     in_scope: &dyn Fn(i64) -> bool,
     fallback: bool,
+) -> Joined {
+    join_with(
+        shadow,
+        live,
+        in_scope,
+        fallback,
+        Relax::ALL,
+        &BTreeSet::new(),
+    )
+}
+
+/// [`join`] with the relaxed rules `relax` (#11826: [`Relax::NONE`] is
+/// strict); `sids` are the Architect's transcript ids (`token_bucket`).
+pub fn join_with(
+    shadow: &[Event],
+    live: &[Event],
+    in_scope: &dyn Fn(i64) -> bool,
+    fallback: bool,
+    relax: Relax,
+    sids: &BTreeSet<String>,
 ) -> Joined {
     // #11826: an idle episode counts once per side, at its first event.
     let (es, el) = (idle_episodes(shadow), idle_episodes(live));
@@ -255,6 +285,38 @@ pub fn join(
             }
         }
     }
+    // #11826 read B: each relaxed rule after every strict pass, one-to-one,
+    // counted apart.
+    let token = |a: &Event, b: &Event| parity_relax::token_bucket(a, b, sids);
+    let rules: [(bool, &Rule<'_>); 2] = [
+        (relax.idle_adjacent, &parity_relax::idle_adjacent),
+        (relax.token_bucket, &token),
+    ];
+    let (mut st, mut lt) = (vec![false; shadow.len()], vec![false; live.len()]);
+    for (k, (on, rule)) in rules.into_iter().enumerate() {
+        if !on {
+            continue;
+        }
+        let (sa, la) = (|n: usize| es.absorbed(n), |i: usize| el.absorbed(i));
+        let mut s = Side {
+            events: shadow,
+            done: &mut paired[..],
+            absorbed: &sa,
+            taken: &mut st[..],
+        };
+        let mut l = Side {
+            events: live,
+            done: &mut used[..],
+            absorbed: &la,
+            taken: &mut lt[..],
+        };
+        let made = parity_relax::pass(&mut s, &mut l, rule, in_scope);
+        if k == 0 {
+            out.relaxed.idle_adjacent += made;
+        } else {
+            out.relaxed.token_bucket += made;
+        }
+    }
     let fate = |absorbed: bool, hit: bool| match (absorbed, hit) {
         (true, _) => Fate::Absorbed,
         (false, true) => Fate::Matched,
@@ -275,7 +337,10 @@ pub fn join(
             .count() as u64,
     );
     out.counts = Counts {
-        matched: out.by_identity + out.by_fallback,
+        matched: out.by_identity
+            + out.by_fallback
+            + out.relaxed.idle_adjacent
+            + out.relaxed.token_bucket,
         scheduler_only: out.shadow.iter().filter(|f| **f == Fate::Unmatched).count() as u64,
         poller_only: live
             .iter()
@@ -399,14 +464,22 @@ mod tests {
         assert_eq!((j.counts.scheduler_only, j.counts.poller_only), (1, 1));
     }
 
+    /// #11826 read B: strict, two idle heads on different screens never
+    /// pair; relaxed, adjacent heads of one session pair by `idle_adjacent`
+    /// alone, counted apart from the screen-hash pairs.
     #[test]
-    fn idle_with_different_screen_hashes_never_pairs() {
+    fn idle_with_different_screen_hashes_pairs_only_when_relaxed() {
         let ev = |ts, iv, kind: &str, fp: &str| Event::keyed(ts, iv, key("tm-a", kind, fp));
         let shadow = [ev(1000, 60, "idle", "since-900-aaaa")];
         let live = [ev(1030, 0, "idle", "since-998-bbbb")];
-        let j = join(&shadow, &live, &|_| true, true);
+        let none = BTreeSet::new();
+        let j = join_with(&shadow, &live, &|_| true, true, Relax::NONE, &none);
         assert_eq!((j.counts.matched, j.by_relaxed), (0, 0));
         assert_eq!((j.counts.scheduler_only, j.counts.poller_only), (1, 1));
+        let j = join(&shadow, &live, &|_| true, true);
+        assert_eq!((j.counts.matched, j.by_relaxed), (1, 0));
+        assert_eq!((j.relaxed.idle_adjacent, j.relaxed.token_bucket), (1, 0));
+        assert_eq!((j.counts.scheduler_only, j.counts.poller_only), (0, 0));
         // A non-idle kind with the same shape keeps exact identity.
         let shadow = [ev(1000, 60, "token", "since-900-aaaa")];
         let live = [ev(1030, 0, "token", "since-998-aaaa")];

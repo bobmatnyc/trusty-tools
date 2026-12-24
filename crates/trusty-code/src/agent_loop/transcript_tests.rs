@@ -341,6 +341,28 @@ fn maybe_compact_never_compacts_pinned_skill_output() {
     );
 }
 
+/// Micro mode has no `use_skill` tool, so the result of an invented call with
+/// that name is compacted with its call (#13775).
+///
+/// Test: this test.
+#[test]
+fn micro_compaction_keeps_no_result_without_its_call() {
+    let mut t = Transcript::seed("s", "task");
+    t.summarize_as_user();
+    for i in 0..5 {
+        let id = format!("c{i}");
+        t.push_assistant(None, &[sample_call(&id, USE_SKILL_TOOL_NAME)]);
+        t.push_tool_result(&id, USE_SKILL_TOOL_NAME, "unknown tool");
+    }
+    let cfg = CompactionConfig {
+        token_threshold: 1,
+        keep_last_messages: 2,
+    };
+    assert!(t.maybe_compact(&cfg));
+    assert_eq!(t.compacted_count(), 8);
+    assert_view_pairing_intact(&t.to_messages());
+}
+
 /// Non-skill tool results (e.g. `bash`, `read_file`) remain
 /// compaction-eligible — pinning must not accidentally exempt everything
 /// and defeat compaction (#2070).

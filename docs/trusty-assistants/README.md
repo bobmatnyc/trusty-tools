@@ -41,6 +41,7 @@ with the crate README and current workspace behavior contracts.
 
 - **New to trusty-assistants?** Start with the [crate README](../../crates/trusty-assistants/README.md) and [current product spec](../specs/trusty-agents-product-spec.md).
 - **Installing / using it?** [`user/quickstart.md`](user/quickstart.md).
+- **Changing what an assistant is told?** [`instruction-layers.md`](instruction-layers.md).
 - **Contributing?** [`developer/contributing.md`](developer/contributing.md) and [`developer/building.md`](developer/building.md).
 - **Understanding a past decision?** [`decisions/`](decisions/) (crate-specific) or [`docs/adr/`](../adr/) (workspace-wide).
 

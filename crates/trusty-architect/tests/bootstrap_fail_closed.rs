@@ -273,6 +273,74 @@ fn start_follows_architect_session_and_tmux_socket() {
     );
 }
 
+/// Why: #13643: tmux 3.7 keeps a `.` in a session name and reads `=tm-x.y`
+/// as pane `y` of `tm-x`; only `=tm-x.y:` reaches the session.
+/// What: the tmux stub answers `has-session` only for `=tm-x.y:` and logs
+/// its argv: a dotted `ARCHITECT_SESSION` reads as running.
+/// Test: this test.
+#[test]
+fn start_probes_a_dotted_architect_session_exactly_13643() {
+    let wd = World::new();
+    let log = wd.root.join("tmux.log");
+    wd.script(
+        "bin/tmux",
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> {}\n[ \"$3\" = '=tm-x.y:' ] && exit 0\nexit 1\n",
+            log.display()
+        ),
+    );
+    let mut env = wd.env.clone();
+    env.push(("ARCHITECT_SESSION".to_owned(), "tm-x.y".to_owned()));
+    let lookup = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let out = start::run(&[], &wd.deps(&lookup, Some(&wd.root)));
+    assert_eq!(
+        out.stdout,
+        "poll\npoll interval: 60s (poll_interval_s)\nrunning: tm-x.y\n"
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(
+        std::fs::read_to_string(&log).expect("log"),
+        "has-session -t =tm-x.y:\n"
+    );
+}
+
+/// Why: #13643: init lists a watch-set session's pane through the same
+/// exact target, so a dotted name must reach its own session.
+/// What: the stub answers `list-panes` only for `=tm-x.y:` (a project with
+/// `.claude/`); init then reaches the missing notify-hook script (exit 127)
+/// instead of skipping the session.
+/// Test: this test.
+#[test]
+fn init_lists_a_dotted_watch_set_session_exactly_13643() {
+    let wd = World::new();
+    let proj = wd.root.join("proj");
+    std::fs::create_dir_all(proj.join(".claude")).expect("mkdir proj/.claude");
+    wd.script(
+        "bin/tmux",
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = list-panes ] && [ \"$3\" = '=tm-x.y:' ] && {{ echo {}; exit 0; }}\nexit 1\n",
+            proj.display()
+        ),
+    );
+    wd.write(
+        "local/state.md",
+        "# State\n\n## Watch set\n- tm-x.y  project\n",
+    );
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let out = init::run(&[], &wd.deps(&lookup, Some(&wd.root)));
+    assert!(
+        !out.stdout.contains("skipped  hook for tm-x.y"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stderr.contains("scripts/install-notify-hook.sh"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(out.code, 127);
+}
+
 /// Why: #12290: an IL reader that cannot start must read as a failed check, not as readable.
 /// What: `DATG_CMD` names a binary that does not exist: the acts line is
 /// `FAIL` (it is `OK` with `/usr/bin/true`) and doctor exits 1.

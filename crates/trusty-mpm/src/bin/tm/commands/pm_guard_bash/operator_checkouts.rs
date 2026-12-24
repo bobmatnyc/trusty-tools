@@ -21,8 +21,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use trusty_mpm::core::config::MpmConfig;
-use trusty_mpm::core::project_aliases::main_checkout_root;
+use crate::commands::pm_guard_bash::io_islands::{main_checkout_root, user_config};
+use trusty_mpm::core::config::MpmConfig; // #13887: off the text clock.
 
 use super::shell_lex;
 use super::split_shell_segments;
@@ -49,7 +49,10 @@ fn listed(root: &Path, list: &[PathBuf]) -> bool {
 ///
 /// Test: `listed_matches_by_canonical_path_only`.
 pub(crate) fn is_documents_repo(root: &Path) -> bool {
-    listed(root, &MpmConfig::load_default().pm_guard.documents_repos)
+    // #13887: the config read and the path lookups are disk reads.
+    crate::commands::pm_guard_text_clock::outside(|| {
+        listed(root, &MpmConfig::load_default().pm_guard.documents_repos)
+    })
 }
 
 /// Lift the destructive rule for one `git reset --keep` segment (#8524).
@@ -65,7 +68,7 @@ pub(super) fn reset_keep_is_exempt(
 ) -> bool {
     reset_keep_exempt_with(
         (command, verb, tail, target),
-        || MpmConfig::load_default().pm_guard.runtime_checkouts,
+        || user_config().pm_guard.runtime_checkouts,
         content_matches,
     )
 }
@@ -95,7 +98,11 @@ fn reset_keep_exempt_with(
         return false;
     };
     // #8524: no blanket bypass — only allowlisted runtime checkouts.
-    listed(&root, &list()) && probe(&root, rev) == Some(true)
+    // #13887: path lookups and a `git diff` run, off the text clock.
+    let list = list();
+    crate::commands::pm_guard_text_clock::outside(|| {
+        listed(&root, &list) && probe(&root, rev) == Some(true)
+    })
 }
 
 /// The revision of a `reset --keep` tail, `HEAD` when none is named.

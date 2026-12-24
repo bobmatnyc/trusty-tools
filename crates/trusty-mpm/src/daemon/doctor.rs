@@ -365,6 +365,8 @@ pub(crate) mod doctor_session_names;
 // #8433 P0: orphaned channel taint files and failed re-applies.
 #[path = "doctor_channel_taint.rs"]
 pub(crate) mod doctor_channel_taint;
+#[path = "doctor_held_lost.rs"]
+pub(crate) mod doctor_held_lost; // #13883
 // Claude Code finds `.mcp.json` by walking UP from a session's cwd, so one
 // written above real projects configures every session beneath it with nothing
 // in the project to point at. Read-only; the quarantine is opt-in.
@@ -996,7 +998,7 @@ pub async fn run_doctor_for_manager(
     let progress = std::sync::Arc::new(ScanProgress::default());
     let inventory = gather_worktree_counts(mgr, &repos_root, &adopted, deadline, &progress);
     // #12403: the two manager rows run beside the battery, not after it.
-    let (mut checks, session_names, channel_taint) = tokio::join!(
+    let (mut checks, session_names, channel_taint, held_lost) = tokio::join!(
         battery_with_inventory(
             project_dir,
             &repos_root,
@@ -1010,10 +1012,11 @@ pub async fn run_doctor_for_manager(
             doctor_session_names::check_session_names(mgr)
         ),
         doctor_channel_taint::check_channel_taint(mgr),
+        // #13883: a record the reaper holds on a lost tmux server.
+        doctor_held_lost::bounded_row(mgr),
     );
     // #9238: needs the manager's records and tmux driver, so it is added here.
-    checks.push(session_names);
-    checks.push(channel_taint);
+    checks.extend([session_names, channel_taint, held_lost]);
     DoctorReport::from_checks(checks)
 }
 

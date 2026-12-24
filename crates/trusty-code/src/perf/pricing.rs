@@ -132,6 +132,36 @@ fn pricing_for(model: &str) -> (f64, f64, f64, f64) {
     )
 }
 
+/// Whether the table has a row for this very model (#13775).
+///
+/// Why: [`pricing_for`] answers for every name, with a relative's price or a
+/// default, and the meter must not show such a guess as the cost.
+/// What: `true` for the models the rows above name. A later minor version, such
+/// as Sonnet 5.5 beside the Sonnet 5 row, has no row.
+/// Test: `task::micro_tests::context::an_unknown_figure_is_shown_as_unknown`.
+pub(super) fn is_listed(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    if m.ends_with("amazon.ergo-1.0") {
+        return true;
+    }
+    if ["sonnet-4", "haiku-4.5", "haiku-4-5"]
+        .iter()
+        .any(|name| m.contains(name))
+    {
+        return true;
+    }
+    // `-5` or `.5` is a minor version, `-20260101` a release date.
+    let minor_version = |rest: &str| {
+        let mut chars = rest.strip_prefix(['-', '.']).unwrap_or_default().chars();
+        chars.next().is_some_and(|c| c.is_ascii_digit())
+            && !chars.next().is_some_and(|c| c.is_ascii_digit())
+    };
+    ["opus-5", "sonnet-5", "opus-4"].iter().any(|name| {
+        m.split_once(name)
+            .is_some_and(|(_, rest)| !minor_version(rest))
+    })
+}
+
 fn per_million(usd: f64) -> f64 {
     usd / 1_000_000.0
 }

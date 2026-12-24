@@ -340,3 +340,49 @@ fn journal_copy_and_equality_follow_python() {
     assert!(!py_eq(&parse(r#"{"a":"1"}"#), &parse(r#"{"a":1}"#)));
     assert!(!py_eq(&parse(r#"{"a":1}"#), &parse(r#"{"a":1,"b":null}"#)));
 }
+
+/// #14053: `page_replace_text` needs a non-empty `find`, a one-line `replace`
+/// that may be empty, and an `occurrence` of 1 or more; a refusal names the field.
+#[test]
+fn page_replace_text_names_the_field_it_refuses() {
+    let frame = |rest: &str| {
+        format!(r#"{{"op":"page_replace_text","lease":"L","request_id":"r","ref":"e"{rest}}}"#)
+    };
+    let x8193 = "x".repeat(8193);
+    let named =
+        |field: &str| format!(r#"{{"ok":false,"error":"InvalidRequest","field":"{field}"}}"#);
+    let ok = "page_replace_text".to_owned();
+    let cases = [
+        (r#","find":"a","replace":"b""#.to_owned(), ok.clone()),
+        (
+            r#","find":"a","replace":"","occurrence":null"#.into(),
+            ok.clone(),
+        ),
+        (r#","find":"a","replace":"b","occurrence":2"#.into(), ok),
+        (r#","find":"","replace":"b""#.into(), named("find")),
+        (r#","find":7,"replace":"b""#.into(), named("find")),
+        (format!(r#","find":"{x8193}","replace":"b""#), named("find")),
+        (r#","find":"a","replace":"b\nc""#.into(), named("replace")),
+        (r#","find":"a","replace":null"#.into(), named("replace")),
+        (
+            format!(r#","find":"a","replace":"{x8193}""#),
+            named("replace"),
+        ),
+        (
+            r#","find":"a","replace":"b","occurrence":0"#.into(),
+            named("occurrence"),
+        ),
+        (
+            r#","find":"a","replace":"b","occurrence":"1""#.into(),
+            named("occurrence"),
+        ),
+        (
+            r#","find":"a","replace":"b","text":"c""#.into(),
+            BARE.to_owned(),
+        ),
+        (r#","find":"a""#.into(), BARE.to_owned()),
+    ];
+    for (rest, want) in cases {
+        assert_eq!(outcome(&frame(&rest)), want, "{rest}");
+    }
+}

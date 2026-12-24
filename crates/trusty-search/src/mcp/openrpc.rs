@@ -56,7 +56,9 @@ pub fn scopes_for_tool(name: &str) -> Vec<String> {
         // `typeahead` (lexical/blended autocomplete, read-only).
         "search_all" | "search" | "search_lexical" | "search_semantic" | "search_kg"
         | "search_similar" | "search_health" | "list_indexes" | "index_status" | "list_chunks"
-        | "chat" | "get_call_chain" | "grep" | "console_metrics" | "typeahead" => &[SEARCH_READ],
+        | "chat" | "get_call_chain" | "grep" | "console_metrics" | "typeahead"
+        // #13630: reads one document; mutates no index.
+        | "document_read" => &[SEARCH_READ],
 
         // Mutating
         "index_file" | "remove_file" | "remove_files" | "create_index" | "delete_index"

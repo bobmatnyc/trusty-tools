@@ -259,7 +259,7 @@ impl EventStore {
         }
         self.tails.retain(|t| {
             let base = t.path.file_name().map(|n| n.to_string_lossy().into_owned());
-            !base.is_some_and(|b| log_name(&b).is_some()) || want.contains(&t.path)
+            base.is_none_or(|b| log_name(&b).is_none()) || want.contains(&t.path)
         });
     }
 

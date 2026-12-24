@@ -75,7 +75,7 @@ async fn approve_with(
         tc: &tc,
         architect,
     };
-    approve(home, key, clients, &gate.gate()).await
+    approve(home, None, key, clients, &gate.gate()).await
 }
 
 /// Every proof on a `decided` line of `home`'s approvals ledger.
@@ -105,7 +105,7 @@ fn parse(wire: &str) -> ApprovalProof {
 #[tokio::test]
 async fn the_seal_covers_the_envelope_handed_to_the_client() {
     let (_root, home) = home();
-    propose(&home, Target::Architect, Some("k"), BODY)
+    propose(&home, None, Target::Architect, Some("k"), BODY)
         .await
         .expect("propose");
     let (architect, gate) = (FakeArchitect::default(), TestGate::granted());
@@ -226,7 +226,7 @@ fn the_wire_form_is_the_compact_proof() {
 #[tokio::test]
 async fn a_retry_carries_a_fresh_proof_and_no_key_conflict() {
     let (_root, home) = home();
-    propose(&home, Target::Architect, Some("k"), BODY)
+    propose(&home, None, Target::Architect, Some("k"), BODY)
         .await
         .expect("propose");
     let architect = FakeArchitect::default();
@@ -562,7 +562,7 @@ async fn every_refusal_sends_nothing_and_records_nothing() {
     ];
     for (proposal_key, gate) in cases {
         let (_root, home) = home();
-        propose(&home, Target::Architect, Some(proposal_key), BODY)
+        propose(&home, None, Target::Architect, Some(proposal_key), BODY)
             .await
             .expect("propose");
         let architect = FakeArchitect::default();

@@ -79,6 +79,9 @@ where
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .start_paused(true)
+            // #13864: one blocking thread, so `blocking_task_ended` can queue
+            // behind the group's task.
+            .max_blocking_threads(1)
             .build()
             .expect("paused runtime");
         rt.block_on(body());
@@ -131,6 +134,23 @@ fn until(done: impl Fn() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(5));
     }
     done()
+}
+
+/// Wait (in real time) until every blocking task spawned so far has returned.
+///
+/// Why (#13864): an op leaves `oldest_op` before its blocking task settles its
+/// slot. Advancing the clock between the two trips the breaker on a finished
+/// group.
+/// What: queues a probe on the [`paused`] runtime's only blocking thread, so
+/// the probe runs after the group's task has ended. Blocks without yielding:
+/// the watcher is not polled, so its first poll after the group ends still
+/// happens past the deadline.
+fn blocking_task_ended() {
+    let (ended, probe) = std::sync::mpsc::channel();
+    tokio::task::spawn_blocking(move || ended.send(()));
+    probe
+        .recv_timeout(WATCHDOG / 2)
+        .unwrap_or_else(|e| panic!("the group's blocking task never ended ({e})"));
 }
 
 /// Why (#9728): the defect. A group that ticks every `GAP` keeps making
@@ -435,6 +455,8 @@ fn a_dropped_caller_of_a_slow_group_leaves_every_chunk_indexed() {
             graph_points(&store),
             breaker.is_tripped()
         );
+        // #13864: the op has ended, but its task may not have settled yet.
+        blocking_task_ended();
         tokio::time::advance(SMALL * 2).await;
         settle().await;
         assert!(!breaker.is_tripped(), "a progressing group must not trip");

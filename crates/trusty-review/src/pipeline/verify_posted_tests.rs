@@ -92,8 +92,9 @@ fn reply(req: &LlmRequest, text: String) -> LlmResponse {
         input_tokens: 5,
         output_tokens: 3,
         latency_ms: 1,
-        cost_usd: 0.0,
+        cost_usd: Some(0.0),
         finish_reason: None,
+        ..Default::default()
     }
 }
 

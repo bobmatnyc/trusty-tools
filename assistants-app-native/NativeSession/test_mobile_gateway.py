@@ -268,7 +268,10 @@ class MobilePairing(GatewayHarness):
         self.enroll()
         session = self.unlock()
         self.store.set_workspace(self.store.devices()[0]["id"], True)
-        for method, path in (("GET", "/api/console/assistants/settings/profile"),
+        for method, path in (("GET", "/api/console/assistants/settings/projects"),
+                             ("POST", "/api/console/assistants/settings/projects"),
+                             ("PATCH", "/api/console/assistants/settings/projects"),
+                             ("GET", "/api/console/assistants/settings/profile"),
                              ("PATCH", "/api/console/assistants/settings/profile"),
                              ("PUT", "/api/console/assistants/writer/project")):
             with self.subTest(method=method, path=path):

@@ -128,7 +128,11 @@ pub const VERDICT_BOUND: Duration = Duration::from_secs(2);
 /// Test: `a_slow_lookup_delays_no_accept_and_no_other_route`,
 /// `a_lookup_slower_than_the_bound_is_unreadable`.
 #[derive(Clone)]
-pub struct PeerLookup(Shared<BoxFuture<'static, Option<AcceptedPeer>>>);
+pub struct PeerLookup(
+    Shared<BoxFuture<'static, Option<AcceptedPeer>>>,
+    // #13963: the connection's (console, client) ends, for the presence routes.
+    Option<(SocketAddr, SocketAddr)>,
+);
 
 impl PeerLookup {
     /// Start resolving the connection `peer` -> `local` now, off the async
@@ -141,21 +145,34 @@ impl PeerLookup {
     ) -> Self {
         // #9066 F1: never resolve inline; no runtime is a failed lookup.
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return Self(future::ready(None).boxed().shared());
+            return Self(future::ready(None).boxed().shared(), Some((local, peer)));
         };
         let task = runtime
             .spawn_blocking(move || AcceptedPeer::resolve(&resolver, table.as_ref(), local, peer));
-        Self(task.map(Result::ok).boxed().shared())
+        Self(task.map(Result::ok).boxed().shared(), Some((local, peer)))
     }
 
     /// A lookup that could not run, judged `unreadable` (#9066).
     pub fn failed() -> Self {
-        Self(future::ready(None).boxed().shared())
+        Self(future::ready(None).boxed().shared(), None)
     }
 
     /// A lookup that already found `peer`.
     pub fn ready(peer: AcceptedPeer) -> Self {
-        Self(future::ready(Some(peer)).boxed().shared())
+        Self(future::ready(Some(peer)).boxed().shared(), None)
+    }
+
+    /// The connection's ends: the console's address and the client's, as
+    /// accepted; `None` for a lookup built without a connection (#13963).
+    pub fn ends(&self) -> Option<(SocketAddr, SocketAddr)> {
+        self.1
+    }
+
+    /// This lookup for the connection `peer` -> `local` (tests, #13963).
+    #[cfg(test)]
+    pub(crate) fn with_ends(mut self, local: SocketAddr, peer: SocketAddr) -> Self {
+        self.1 = Some((local, peer));
+        self
     }
 }
 

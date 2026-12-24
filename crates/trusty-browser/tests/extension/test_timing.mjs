@@ -16,13 +16,14 @@ import {OPEN, withChromium} from "./lib/chromium.mjs";
 const FIXTURE = fileURLToPath(new URL("../fixtures/timing/neutral.html", import.meta.url));
 const ALL = ["navigation", "paint", "lcp", "interaction", "layout_shift"];
 
-// Opens `url` in a foreground tab and waits for it to load and sit a second (the layout shift lands at 300 ms).
+// Opens `url` in a foreground tab and waits for it to load and sit two seconds (the layout shift lands
+// 1200 ms after load, #14118).
 const FRONT = `async url => {
   const tab = await chrome.tabs.create({url, active:true});
   for (let i = 0; i < 100 && (await chrome.tabs.get(tab.id)).status !== "complete"; i++) {
     await new Promise(done => setTimeout(done, 100));
   }
-  await new Promise(done => setTimeout(done, 1000));
+  await new Promise(done => setTimeout(done, 2000));
   return {tab:tab.id};
 }`;
 

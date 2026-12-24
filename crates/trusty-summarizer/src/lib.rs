@@ -35,8 +35,11 @@ pub mod error;
 pub mod excerpt;
 pub mod extractive;
 pub mod find;
+// #13630: the second evidence lookup when the first cited passage lacks the answer.
+pub mod followup;
 pub mod labeler;
 pub mod logfile;
+pub mod open;
 pub mod openai;
 pub mod output;
 pub mod pipeline;
@@ -45,6 +48,7 @@ pub mod segment;
 pub mod server;
 pub mod terms;
 pub mod text;
+pub mod tokens;
 pub mod trial;
 pub mod usage;
 pub mod walk;
@@ -54,7 +58,9 @@ pub use backend::{
     BackendRegistry, ClassifierBackend, ClassifyResponse, Cost, Credentials, InferenceBackend,
     InferenceRequest, InferenceResponse, KeySource, Usage,
 };
-pub use config::{Config, ConvertConfig, FindConfig, Label, OutlineConfig, default_labels};
+pub use config::{
+    Config, ConvertConfig, FindConfig, Label, OutlineConfig, ReadConfig, default_labels,
+};
 pub use convert::{ConvertInput, Converter, Converters, DirectReader};
 pub use embed::{Embedder, EmbeddingClassifier, LocalEmbedder, ModelSpec};
 pub use error::{Error, Result, WorkerFailure};

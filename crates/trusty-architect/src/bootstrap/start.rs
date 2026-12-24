@@ -82,6 +82,7 @@ pub(crate) fn report(
         .unwrap_or_else(|| "tm-architect".to_owned());
     let socket = (d.env)("TMUX_SOCKET").filter(|s| !s.is_empty());
     // #12433: the probe target is exact (`=<session>`, #8443), built by ExactTarget.
+    // #13643: a dotted ARCHITECT_SESSION probes as `=<session>:` (tmux 3.7).
     let target = ExactTarget::session(&session);
     let mut probe_args: Vec<&str> = Vec::new();
     if let Some(s) = socket.as_deref() {

@@ -242,11 +242,22 @@ globalThis.TrustyNetCapture = (() => {
   //   `an unexpected exception in a read op names worker_exception and its site, never a bare BrowserDisconnected`,
   //   `a teardown command Chrome throws on synchronously still ends the tab's turn and removes the listeners`,
   //   `the detach watch is removed once no capture runs, after a refusal too`.
+  // #14034: the class of an unexpected exception as a short token from a fixed list ("other" else), so a
+  //   worker_exception reply says what kind of fault it was without relaying Chrome's text.
+  // Test: tests/js/netcapture.test.mjs `a worker_exception reply names the exception class only`.
+  const CLASSES = {Error:"error", TypeError:"type_error", RangeError:"range_error", ReferenceError:"reference_error",
+    SyntaxError:"syntax_error", EvalError:"eval_error", URIError:"uri_error", AggregateError:"aggregate_error",
+    DOMException:"dom_exception"};
+  const exceptionClass = error => {
+    const name = error !== null && typeof error === "object" ? error.name : undefined;
+    return typeof name === "string" && Object.hasOwn(CLASSES, name) ? CLASSES[name] : "other";
+  };
   async function capture(req, deps) {
     let step = "probe";
     try { return await record(req, deps, now => { step = now; }); } catch (error) {
       if (error?.fields) throw error;
-      throw refuse("BrowserDisconnected", {tab:req.tab, reason:"worker_exception", site:`netcapture.${step}`});
+      throw refuse("BrowserDisconnected", {tab:req.tab, reason:"worker_exception", site:`netcapture.${step}`,
+        exception:exceptionClass(error)}); // #14034: the class token only, never the message.
     }
   }
   async function record(req, deps, at) {
@@ -273,7 +284,8 @@ globalThis.TrustyNetCapture = (() => {
     };
     const filtered = url => req.url_filter !== null && !url.split(/[?#]/)[0].includes(req.url_filter);
     const since = t => (state.base === null ? 0 : (t - state.base) * 1000);
-    const inFlight = () => [...byKey.values()].some(e => !e.done);
+    // #14034: a filtered or over-cap request is stored as null; only a recorded entry can be in flight.
+    const inFlight = () => [...byKey.values()].some(e => e !== null && typeof e === "object" && !e.done);
     function body(e, sid, requestId) {
       if (!req.include_bodies) { e.body_skipped = "not_requested"; return; }
       if (!jsonMime(e.mime_type)) { e.body_skipped = "not_json"; return; } // #13580 R1: nothing else is read.
@@ -454,6 +466,7 @@ globalThis.TrustyNetCapture = (() => {
   }
   return {
     spec, fetchSpec, capture, fetch, maskUrl, maskHeaders, maskBody, headerDenied, nameClass, jsonMime, scrubText,
+    exceptionClass, // #14034: pages.js names a read op's worker_exception class with it.
     // #13580: a capture, and any buffer it left, ends with its grant and with the native link (worker.js).
     async cancelGrant(grant) { drop(r => r.grant === grant); },
     async cancelAll() { drop(() => true); },

@@ -83,6 +83,29 @@ fn config_session_refs_can_be_disabled() {
     );
 }
 
+/// #13624: `[manager] digest_prompt_budget_tokens` is absent → 32,000 and a
+/// non-default value is honoured.
+#[test]
+fn config_manager_digest_budget_defaults_and_parses() {
+    let dir = tempfile::TempDir::new().unwrap();
+    assert_eq!(
+        MpmConfig::load(dir.path())
+            .manager
+            .digest_prompt_budget_tokens,
+        DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS
+    );
+    assert_eq!(DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS, 32_000);
+    assert_eq!(
+        load_from_str(
+            dir.path(),
+            "[manager]\ndigest_prompt_budget_tokens = 8000\n"
+        )
+        .manager
+        .digest_prompt_budget_tokens,
+        8000
+    );
+}
+
 /// #9018: a host that never mentions `[pm_guard]` keeps the guard — an absent
 /// file, an empty section, and an unrelated section all mean enabled.
 #[test]

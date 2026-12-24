@@ -974,3 +974,94 @@ fn a_running_daemon_logs_usage_only_for_asks_that_ask_for_it() {
     drop(hold);
     assert!(wait_exit(&mut daemon).success());
 }
+
+// ─── #13064: `ta status`, the build each running daemon reports ─────────────
+
+/// `<version> <commit mark> <commit date>` from `ta --version`'s banner,
+/// `trusty-assistants v<version> (<mark>, <date>)`.
+fn banner_build(env: &Env) -> String {
+    let out = env.run(&["--version"]);
+    let banner = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let (_, rest) = banner.split_once(" v").expect("version in banner");
+    let (version, inner) = rest.split_once(" (").expect("provenance in banner");
+    let (mark, date) = inner
+        .trim_end_matches(')')
+        .split_once(", ")
+        .expect("mark and date");
+    format!("v{version} {mark} {date}")
+}
+
+/// Why: #13064 AC1 and AC3 — each running daemon reports the build that
+/// `ta --version` of the same binary prints; an instance not running is left
+/// out, or shown as `-` with `--all`.
+#[test]
+fn status_lists_running_daemons_with_their_build() {
+    let env = Env::with_instances(&["e2e", "idle", "other"]);
+    let mut first = env.held_daemon("e2e");
+    let mut second = env.held_daemon("other");
+    let build = banner_build(&env);
+
+    let out = env.run(&["status"]);
+    assert!(out.status.success(), "{out:?}");
+    let expected = format!(
+        "e2e pid {} {build}\nother pid {} {build}\n",
+        first.id(),
+        second.id()
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    let all = env.run(&["status", "--all"]);
+    assert!(all.status.success(), "{all:?}");
+    let expected_all = format!(
+        "e2e pid {} {build}\nidle -\nother pid {} {build}\n",
+        first.id(),
+        second.id()
+    );
+    assert_eq!(String::from_utf8_lossy(&all.stdout), expected_all);
+    let one = env.run(&["status", "other"]);
+    assert_eq!(
+        String::from_utf8_lossy(&one.stdout),
+        format!("other pid {} {build}\n", second.id())
+    );
+
+    // Releasing each daemon lets it exit idle; no ask ran.
+    drop(first.stdin.take());
+    drop(second.stdin.take());
+    assert!(wait_exit(&mut first).success());
+    assert!(wait_exit(&mut second).success());
+    assert_eq!(env.turn_log_of("e2e"), "");
+    assert_eq!(env.turn_log_of("other"), "");
+}
+
+/// Why: #13064 — with no daemon running, `ta status` says so on stderr and
+/// exits 1; it starts no daemon. An unknown instance is refused by name.
+#[test]
+fn status_without_a_running_daemon_fails_with_a_message() {
+    let env = Env::new();
+    let one = env.run(&["status", "e2e"]);
+    assert_eq!(one.status.code(), Some(1), "{one:?}");
+    assert!(one.stdout.is_empty(), "{one:?}");
+    let stderr = String::from_utf8_lossy(&one.stderr);
+    assert!(
+        stderr.contains("no ask daemon is running for `e2e`"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("trusty-agents-e2e.sock"), "{stderr}");
+
+    let all = env.run(&["status"]);
+    assert_eq!(all.status.code(), Some(1), "{all:?}");
+    let stderr = String::from_utf8_lossy(&all.stderr);
+    assert!(
+        stderr.contains("no ask daemon is running for any of 1 instance(s)"),
+        "{stderr}"
+    );
+
+    let unknown = env.run(&["status", "nosuch"]);
+    assert_eq!(unknown.status.code(), Some(1), "{unknown:?}");
+    let stderr = String::from_utf8_lossy(&unknown.stderr);
+    assert!(
+        stderr.contains("unknown assistant instance `nosuch`"),
+        "{stderr}"
+    );
+    assert!(!env.socket().exists(), "no daemon was started");
+    assert!(env.log().is_empty(), "no daemon log: {}", env.log());
+}

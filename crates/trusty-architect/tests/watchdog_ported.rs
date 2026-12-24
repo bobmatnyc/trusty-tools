@@ -453,6 +453,26 @@ fn test_relaunch_creates_missing_session() -> TestResult {
     Ok(())
 }
 
+/// #13643: a session name holding `:` is refused before any tmux call or
+/// script run: no `new-session`, no `list-panes`, and the caller gets
+/// `Failed`. `test_relaunch_creates_missing_session` is the accepted name.
+#[test]
+fn test_relaunch_refuses_a_colon_session_name_13643() -> TestResult {
+    let (_d, script) = installed()?;
+    let tmux = tmux_listing(&[&[]]);
+    let runner = Runner(Ok(ScriptExit::Code(0)), RefCell::default());
+    let mut r = relauncher(&tmux, &runner, &script);
+    r.session = "tm-a:b".to_owned();
+    let out = r.relaunch();
+    assert_eq!(
+        out,
+        Relaunch::Failed("\"tm-a:b\" is not a tmux session name".to_owned())
+    );
+    assert!(tmux.calls().is_empty(), "{:?}", tmux.calls());
+    assert!(runner.1.borrow().is_empty());
+    Ok(())
+}
+
 #[test]
 fn test_relaunch_fails_on_script_error() -> TestResult {
     let (_d, script) = installed()?;

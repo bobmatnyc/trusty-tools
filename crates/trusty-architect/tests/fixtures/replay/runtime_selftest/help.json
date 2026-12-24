@@ -1,0 +1,38 @@
+{
+  "version": 3,
+  "argv": [
+    "-h"
+  ],
+  "stdin": "",
+  "env": {
+    "QUESTIONS_RC_KICK": "off",
+    "TZ": "UTC"
+  },
+  "files": {
+    "case.json": "{}\n"
+  },
+  "reads": [
+    "case.json"
+  ],
+  "stdout": "usage: runtime_selftest.py [-h] [--only ONLY] [--no-state]\n\nruntime_selftest.py: deterministic checks of the LIVE Architect system (<task-\nid>); one line per failure, exit 1 on any failure.\n\noptions:\n  -h, --help   show this help message and exit\n  --only ONLY\n  --no-state\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "fakes": {
+    "stubs": {
+      "ps": [
+        {
+          "argv": [
+            "-axo",
+            "command"
+          ],
+          "stdout": "COMMAND\n/usr/bin/python3 /opt/example/scripts/fleet-poll.py --interval 60\n",
+          "stderr": "",
+          "exit": 0
+        }
+      ]
+    },
+    "calls": []
+  },
+  "clock": 1795784400
+}

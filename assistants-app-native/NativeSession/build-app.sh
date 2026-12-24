@@ -17,15 +17,15 @@ trap 'rm -rf "$staging"' EXIT
 candidate="$staging/$app"
 contents="$candidate/Contents"
 /opt/homebrew/bin/python3 -I -c 'import cryptography; from websockets.sync.client import connect'
-swift build -c release
+swift build -c release -j 3
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>TrustyAssistants</string>
 <key>CFBundleIconFile</key><string>TrustyAssistants.icns</string>
-<key>CFBundleDisplayName</key><string>Trusty Assistants</string>
-<key>CFBundleName</key><string>Trusty Assistants</string>
+<key>CFBundleDisplayName</key><string>Trusty Native</string>
+<key>CFBundleName</key><string>Trusty Native</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSMicrophoneUsageDescription</key><string>Dictate messages and listen locally for Hey Trusty while wake-word standby is on.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your speech into an editable chat draft. Audio may be processed by Apple when on-device recognition is unavailable.</string>

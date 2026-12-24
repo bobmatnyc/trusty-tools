@@ -200,6 +200,8 @@ pub(crate) fn evaluate_worktree_remove_command(
     identity: DispatchIdentity<'_>,
     cwd: &Path,
 ) -> WorktreeRemoveVerdict {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     if !caller_is_subagent {
         return WorktreeRemoveVerdict::Allow;
     }
@@ -256,7 +258,9 @@ pub(crate) fn evaluate_worktree_remove_command(
     // #8413: the `<repo>-worktrees/<tree>` sibling layout is in scope too, but
     // only for a LINKED worktree (`.git` is a file) — a main checkout that
     // merely sits under a `*-worktrees` directory stays out of reach.
-    let sibling = is_sibling_worktree_path(&target) && target.join(".git").is_file();
+    // #13887: a disk read, off the text clock.
+    let sibling = is_sibling_worktree_path(&target)
+        && crate::commands::pm_guard_text_clock::outside(|| target.join(".git").is_file());
     if !is_worktree_path(&target) && !sibling {
         return WorktreeRemoveVerdict::Deny(recheck_deny(
             CHECK_WORKTREE_SCOPE,

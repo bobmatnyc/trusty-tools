@@ -156,7 +156,8 @@ fn parse(path: &Path, content: &str) -> Vec<SkillManifest> {
 /// pulling in a YAML parser — the frontmatter dialect is flat keys plus inline
 /// or dashed lists, and a third dependency for three keys is not worth it.
 /// Test: `authored_file_without_frontmatter_is_ignored`.
-fn frontmatter(content: &str) -> Option<&str> {
+// #14063: also read by `settings::skills`.
+pub(crate) fn frontmatter(content: &str) -> Option<&str> {
     let rest = content.strip_prefix("---")?;
     let rest = rest
         .strip_prefix('\n')
@@ -166,7 +167,8 @@ fn frontmatter(content: &str) -> Option<&str> {
 }
 
 /// Read a scalar frontmatter key, trimming surrounding quotes.
-fn value(fm: &str, key: &str) -> Option<String> {
+// #14063: also read by `settings::skills`.
+pub(crate) fn value(fm: &str, key: &str) -> Option<String> {
     for line in fm.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix(key)

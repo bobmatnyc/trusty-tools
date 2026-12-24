@@ -109,6 +109,66 @@ describe('body hardening', () => {
 		]);
 	});
 
+	it('drops a tutorial-exit marker comment and still refuses other HTML', () => {
+		const html = render('Text\n\n<!-- tutorial-exit: 1 -->\n```bash\nfalse\n```');
+		expect(html).not.toContain('tutorial-exit');
+		expect(html).toContain('false');
+		expect(problemsOf(() => render('<!-- other -->'))).toEqual([
+			'raw HTML is not allowed: `<!-- other -->`'
+		]);
+	});
+
+	it('drops a tutorial-skip marker comment but refuses one with no reason', () => {
+		const html = render(
+			'Text\n\n<!-- tutorial-skip: hand-run on macOS, transcript below -->\n```bash\ntm run x\n```'
+		);
+		expect(html).not.toContain('tutorial-skip');
+		expect(html).not.toContain('hand-run on macOS');
+		expect(html).toContain('tm run x');
+		expect(problemsOf(() => render('<!-- tutorial-skip: -->'))).toEqual([
+			'raw HTML is not allowed: `<!-- tutorial-skip: -->`'
+		]);
+	});
+
+	it('drops a tutorial-setup marker with its whole fence', () => {
+		const html = render(
+			[
+				'Before',
+				'',
+				'<!-- tutorial-setup: sandbox stand-in -->',
+				'```bash',
+				'gh repo clone "$TUTORIAL_REPO" setup-only-command',
+				'```',
+				'',
+				'On macOS:',
+				'',
+				'<!-- tutorial-exit: 1 -->',
+				'<!-- tutorial-setup: stand-in with an exit -->',
+				'```bash',
+				'setup-with-exit-command',
+				'```',
+				'',
+				'After',
+				'',
+				'```bash',
+				'reader-command',
+				'```'
+			].join('\n')
+		);
+		expect(html).not.toContain('tutorial-setup');
+		expect(html).not.toContain('sandbox stand-in');
+		expect(html).not.toContain('setup-only-command');
+		expect(html).not.toContain('setup-with-exit-command');
+		expect(html).not.toContain('On macOS:');
+		expect(html).toContain('Before');
+		expect(html).toContain('After');
+		expect(html).toContain('reader-command');
+		expect(problemsOf(() => render('<!-- tutorial-setup: x -->\n\nprose'))).toEqual([
+			'a `tutorial-setup` marker is not directly above a ```bash fence',
+			'raw HTML is not allowed: `<!-- tutorial-setup: x -->`'
+		]);
+	});
+
 	it('gives headings ids and renders GFM tables', () => {
 		const html = render('## Why It Matters\n\n| a | b |\n| - | - |\n| 1 | 2 |');
 		expect(html).toContain('<h2 id="why-it-matters">Why It Matters</h2>');

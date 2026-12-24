@@ -245,7 +245,8 @@ pub fn select_and_apply(
 pub fn format_order_for_mode(mode: HarnessMode, model_slug: &str) -> [EditFormat; 3] {
     match mode {
         HarnessMode::Parity => [EditFormat::UnifiedDiff; 3],
-        HarnessMode::DailyDriver => format_order_for(model_slug),
+        // Micro has no edit tool; the arm keeps the match complete.
+        HarnessMode::DailyDriver | HarnessMode::Micro => format_order_for(model_slug),
     }
 }
 
@@ -274,7 +275,7 @@ pub fn select_and_apply_for_mode(
 ) -> Result<(String, EditFormat), FsError> {
     match mode {
         HarnessMode::Parity => apply_parity_diff_only(content, path, payloads),
-        HarnessMode::DailyDriver => {
+        HarnessMode::DailyDriver | HarnessMode::Micro => {
             apply_in_order(format_order_for(model_slug), content, path, payloads)
         }
     }

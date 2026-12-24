@@ -310,6 +310,7 @@ fn empty_walk() -> WalkResult {
     WalkResult {
         files: Vec::new(),
         skipped_dirs: 0,
+        unreadable: 0,
         oversized: Vec::new(),
         cloud_only: Vec::new(),
         unsupported_ext: 0,

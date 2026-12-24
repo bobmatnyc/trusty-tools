@@ -617,3 +617,76 @@ fn a_real_browser_failure_beside_a_no_cargo_row_still_fails_the_step_12894() {
     assert!(browser.line.contains("exit status: 101"), "{browser:?}");
     assert!(log.contains(&format!("Error {}", browser.line)), "{log:#?}");
 }
+
+// #13504: tm builds trusty-browser only under `tm install --install-mcp-servers`.
+// These tests name only items that exist before the tctl fix, so they compile
+// there and fail by assertion.
+
+/// The opt-in flag tm names in its skip row (#13504).
+const OPT_IN: &str = "tm install --install-mcp-servers";
+
+/// `tm install` with no flag: tm's opt-in skip row (`auto_setup::ensure_binary`).
+fn install_opt_in_skip() -> std::io::Result<RunOutput> {
+    ok(
+        "  trusty-browser-mcp: skipped: cargo install not run (it is opt-in); \
+        `tm install --install-mcp-servers` installs it; not registered (binary missing)\n\
+        Framework installed.\n",
+    )
+}
+
+/// `tm fleet init --no-launch`: its steps, then tm's `--no-launch` skip row.
+fn init_opt_in_skip() -> std::io::Result<RunOutput> {
+    ok(&format!(
+        "{}  trusty-browser-mcp: skipped: cargo install not run (--no-launch builds \
+         nothing); `tm install --install-mcp-servers` installs it; not registered (binary \
+         missing)\n",
+        fresh_init_steps()
+    ))
+}
+
+/// Why (#13504): tm no longer builds trusty-browser unless asked, so a fresh
+/// `tctl install` must not report that skip as a failed browser part.
+/// What: both commands print tm's opt-in skip row; the step is `ok` with no
+/// retry, its browser line is an optional `Skipped` info line naming
+/// [`OPT_IN`], with no "install Rust" advice, and nothing is narrated as an error.
+/// Test: This is the test.
+#[test]
+fn an_opt_in_browser_skip_keeps_the_step_ok_and_names_the_flag_13504() {
+    let (out, log) = ordered_log(install_opt_in_skip, init_opt_in_skip);
+    assert!(out.ok, "{out:?}");
+    assert_eq!(out.retry, None, "{out:?}");
+    assert_eq!(out.lines.len(), 3, "{out:?}");
+    let browser = &out.lines[2];
+    assert_eq!(browser.status, SetupStatus::Skipped, "{browser:?}");
+    assert!(browser.line.contains("optional"), "{browser:?}");
+    assert!(
+        browser.line.contains(&format!("run `{OPT_IN}`")),
+        "{browser:?}"
+    );
+    assert!(!browser.line.contains("install Rust"), "{browser:?}");
+    assert!(log.contains(&format!("Info {}", browser.line)), "{log:#?}");
+    assert!(!log.iter().any(|l| l.starts_with("Error ")), "{log:#?}");
+}
+
+/// Why (#13504): every browser retry tctl prints must name a command that
+/// builds; a bare `tm install` no longer does.
+/// What: the build retry is [`OPT_IN`]; the no-cargo skip names it; and a
+/// real build failure (what an opted-in or older tm prints) still fails the
+/// step with that retry, so the opt-in skip match swallows no failure.
+/// Test: This is the test.
+#[test]
+fn browser_retries_name_the_opt_in_flag_and_a_build_failure_still_fails_13504() {
+    assert_eq!(RETRY_BROWSER_BUILD, OPT_IN);
+    let (out, _) = ordered_log(install_no_cargo, init_no_cargo);
+    assert!(
+        out.lines[2].line.contains(&format!("`{OPT_IN}`")),
+        "{out:?}"
+    );
+    let (out, log) = ordered_log(install_browser_unbuilt, init_opt_in_skip);
+    assert!(!out.ok, "{out:?}");
+    assert_eq!(out.retry.as_deref(), Some(OPT_IN));
+    let browser = &out.lines[2];
+    assert_eq!(browser.status, SetupStatus::Failed, "{browser:?}");
+    assert!(browser.line.contains("exit status: 101"), "{browser:?}");
+    assert!(log.contains(&format!("Error {}", browser.line)), "{log:#?}");
+}

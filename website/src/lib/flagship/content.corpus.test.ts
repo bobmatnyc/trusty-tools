@@ -17,9 +17,11 @@ import { clearDocSiteCache } from '../docs/site';
 import { TOOLS } from '../tools';
 import { buildFlagshipContent, clearFlagshipContentCache } from './content';
 
-/** The five slugs that render from markdown. */
+/** The seven slugs that render from markdown. */
 const MARKDOWN_SLUGS = [
 	'trusty-analyze',
+	'trusty-assistants',
+	'trusty-code',
 	'trusty-memory',
 	'trusty-mpm',
 	'trusty-review',

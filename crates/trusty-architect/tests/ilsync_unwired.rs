@@ -13,18 +13,57 @@
 //! dispatch in `bin/`, the daemon in `sched/` and `poller/`, `hooks/`) and
 //! fails on any file outside `src/ilsync/` and the il-jobs binary whose
 //! non-test text (before its first `#[cfg(test)]`) names `ilsync` or the
-//! verb `il-dashboard-sync`; `lib.rs` may only declare the module. In the two
-//! sanctioned files exactly one [`SANCTIONED_CALL`] is removed first (and must be
+//! verb `il-dashboard-sync`; `lib.rs` may only declare the module. In each
+//! file of [`SANCTIONED`] exactly one of its own text is removed first (and must be
 //! there), so any other mention of ilsync in them, `run` or `sync` included, still fails.
 //! Remove this test with the guard's allow entry at the full cutover.
-//! Test: `ilsync_is_unreachable_from_live_entry_points`.
+//! Test: `ilsync_is_unreachable_from_live_entry_points`,
+//! `a_sanctioned_file_may_not_name_ilsync_again`.
 
 use std::path::{Path, PathBuf};
 
 /// The one ilsync entry W3e (#12294) let live code call: the dashboard close.
 const SANCTIONED_CALL: &str = "crate::ilsync::close::close_from_env(";
-/// The files holding it, relative to `src/`: `ilio apply` and the `datg` close verbs.
-const SANCTIONED_FILES: [&str; 2] = ["il/ilio/cli.rs", "il/cli_verbs.rs"];
+/// The files that may name ilsync, relative to `src/`, each with its one allowed text.
+const SANCTIONED: [(&str, &str); 4] = [
+    // `ilio apply` and the `datg` close verbs.
+    ("il/ilio/cli.rs", SANCTIONED_CALL),
+    ("il/cli_verbs.rs", SANCTIONED_CALL),
+    // #12087: the canary, behind its named root, locks an existing lock file; neither opens a store.
+    (
+        "runtime_selftest/canary.rs",
+        "use crate::ilsync::{lock_path, lock_within};",
+    ),
+    // #12087: pure functions over JSON the inbox check has already read; they open no store.
+    (
+        "runtime_selftest/checks.rs",
+        "use crate::ilsync::{id_of, plan::plan_items};",
+    ),
+];
+
+/// Whether `text` names ilsync or its verb once `own`, its sanctioned text, is removed.
+fn names_ilsync(text: &str, own: Option<&str>) -> bool {
+    let t = own.map_or_else(|| text.to_owned(), |o| text.replacen(o, "", 1));
+    t.contains("ilsync") || t.contains("il-dashboard-sync")
+}
+
+#[test]
+fn a_sanctioned_file_may_not_name_ilsync_again() {
+    for (file, own) in SANCTIONED {
+        assert!(!names_ilsync(own, Some(own)), "{file}: its own text");
+        assert!(names_ilsync(own, None), "{own}: in any other file");
+        for more in [
+            own,
+            "crate::ilsync::cli::run(&args, &deps);",
+            "use crate::ilsync::sync::sync;",
+            "use crate::{ilsync as s};",
+            "argv(me, &[\"il-dashboard-sync\"]);",
+        ] {
+            let text = format!("{own}\n{more}");
+            assert!(names_ilsync(&text, Some(own)), "{file}: {more}");
+        }
+    }
+}
 
 /// Every file under `dir`, recursively.
 fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -47,7 +86,6 @@ fn ilsync_is_unreachable_from_live_entry_points() {
     let port = src.join("ilsync");
     let port_bin = src.join("bin").join("trusty-architect-il-jobs.rs");
     let lib = src.join("lib.rs");
-    let sanctioned: Vec<PathBuf> = SANCTIONED_FILES.iter().map(|f| src.join(f)).collect();
     for live in ["bin", "sched", "poller", "hooks"] {
         assert!(src.join(live).is_dir(), "the walk covers src/{live}");
     }
@@ -70,22 +108,22 @@ fn ilsync_is_unreachable_from_live_entry_points() {
             if **p == lib {
                 t = t.replacen("pub mod ilsync;", "", 1);
             }
-            // #12294: W3e sanctioned exactly one close call per file; nothing else of ilsync.
-            if sanctioned.contains(*p) {
+            // #12294, #12087: exactly one sanctioned text per file; nothing else of ilsync.
+            let own = SANCTIONED.iter().find(|(f, _)| **p == src.join(f));
+            if let Some((_, text)) = own {
                 assert_eq!(
-                    t.matches(SANCTIONED_CALL).count(),
+                    t.matches(text).count(),
                     1,
-                    "{} holds the one sanctioned W3e dashboard-close call",
+                    "{} holds `{text}` once",
                     p.display()
                 );
-                t = t.replacen(SANCTIONED_CALL, "", 1);
             }
-            t.contains("ilsync") || t.contains("il-dashboard-sync")
+            names_ilsync(&t, own.map(|(_, text)| *text))
         })
         .map(|p| p.display().to_string())
         .collect();
     assert!(
         offenders.is_empty(),
-        "live callers of ilsync beyond the W3e dashboard close (#12294 sanctions only `{SANCTIONED_CALL}` in {SANCTIONED_FILES:?}): {offenders:?}"
+        "live callers of ilsync beyond the sanctioned texts {SANCTIONED:?}: {offenders:?}"
     );
 }

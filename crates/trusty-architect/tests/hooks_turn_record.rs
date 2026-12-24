@@ -10,7 +10,8 @@
 //! cases come from the Architect's `scripts/test_turn_record.py`.
 //! Test: `the_embedded_rules_route_stop_to_the_turn_record`,
 //! `a_routed_stop_appends_the_turn_record_line`,
-//! `an_owner_turn_records_only_its_own_tasks`, `a_subagent_stop_records_nothing`.
+//! `an_owner_turn_records_only_its_own_tasks`, `a_subagent_stop_records_nothing`,
+//! `a_secondary_user_turn_is_no_owner_turn`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -199,6 +200,36 @@ fn an_owner_turn_records_only_its_own_tasks() {
     assert_eq!(r["tasks"], json!(["T93"]));
     assert_eq!(r["primary"], "T93");
     assert_eq!(r["owner_turn"], true);
+}
+
+/// Why: #13871: a secondary user's message was recorded as an owner turn.
+/// What: a prompt that starts with the marker `secondary::intake::on_prompt`
+/// writes, leading whitespace or not, records `owner_turn` false; one that
+/// names the marker later in its text stays an owner turn.
+/// Test: this test.
+#[test]
+fn a_secondary_user_turn_is_no_owner_turn() {
+    for (prompt, owner) in [
+        ("[SECONDARY USER zz via slack req r1]\nstatus?", false),
+        (" \n[SECONDARY USER zz via slack req r1]\nstatus?", false),
+        ("what does [SECONDARY USER zz via slack req r1] mean?", true),
+    ] {
+        let (_d, w) = checkout();
+        let records = [
+            user(prompt),
+            asst("a1", "m1", json!([{"type": "text", "text": "ok"}]), 10),
+        ];
+        let out = routed(&stop_payload(&w, &records, json!({})), &w);
+        let lines = turn_lines(&w);
+        assert_eq!(
+            lines.len(),
+            1,
+            "{prompt:?}: stderr {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let r: Value = serde_json::from_str(&lines[0]).expect("a JSON line");
+        assert_eq!(r["owner_turn"], owner, "{prompt:?}");
+    }
 }
 
 /// Why: `turn_record.py` records the Architect's own turns, not a

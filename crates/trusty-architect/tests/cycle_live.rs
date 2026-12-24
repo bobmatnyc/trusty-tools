@@ -1,7 +1,7 @@
 //! #9171 A3b-2 live check: one poll cycle against a scratch tmux server.
 //!
 //! Why: the scripted tests prove the argv; this proves real tmux accepts the
-//! exact window target (`rename-window -t =S:IDX`) and that a cycle with no
+//! window-id target (`rename-window -t @N`, #13643) and that a cycle with no
 //! Architect pane sends no keys. It never reaches the fleet: it runs only
 //! under `--include-ignored`, on its own `/tmp` socket (`tmux -S`, started
 //! with `-f /dev/null`), with `TMUX` removed, and kills that server on drop.

@@ -129,6 +129,15 @@ pub enum Error {
     /// A line range is malformed or out of bounds.
     #[error("invalid line range: {0}")]
     InvalidRange(String),
+    /// #13630: the document's real path lies outside every allowed root,
+    /// symlinks resolved.
+    #[error("{} is outside the allowed root(s): {roots}", path.display())]
+    OutsideRoot {
+        /// The resolved (real) path.
+        path: PathBuf,
+        /// The allowed roots, comma-separated.
+        roots: String,
+    },
     /// The cache could not be prepared or read.
     #[error("cache error at {}: {message}", path.display())]
     Cache {
@@ -155,6 +164,7 @@ impl Error {
             Error::Config(_) => "config",
             Error::UnknownBackend { .. } => "unknown_backend",
             Error::InvalidRange(_) => "invalid_range",
+            Error::OutsideRoot { .. } => "outside_root",
             Error::Cache { .. } => "cache",
         }
     }

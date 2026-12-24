@@ -15,6 +15,9 @@
 //! deadline — its only denied target is its LAST argument, so only a read that
 //! consumed the whole payload reaches it — and a parsed payload naming no
 //! guarded operation still allows.
+//! #13758: the unreadable-payload cases run in the Architect's session,
+//! which still refuses them; the PM and agent allow is pinned in
+//! `tm_hook_pm_guard_unreadable_allow_13758.rs`.
 //! Test: `cargo test -p trusty-mpm --test integration tm_hook_pm_guard_stdin_7975::`.
 
 use crate::common;
@@ -52,10 +55,24 @@ fn guard_command_against(cwd: &std::path::Path, url: &str) -> Command {
     command
 }
 
-/// Run the guard with `stdin` as its standard input and return stdout.
+/// The Architect's launch stamp (#13758: it still refuses GP-001 input).
+const ARCHITECT_STAMP: &str = "architect";
+
+/// [`guard_command`] stamped with the Architect's profile.
+///
+/// Why (#13758): a PM or agent session now allows an unreadable payload with a
+/// log line, so the GP-001 deny these tests pin needs the Architect's stamp.
+fn architect_guard_command(cwd: &std::path::Path) -> Command {
+    let mut command = guard_command(cwd);
+    command.env("TRUSTY_MPM_SESSION_PROFILE", ARCHITECT_STAMP);
+    command
+}
+
+/// Run the Architect-stamped guard with `stdin` as its standard input and
+/// return stdout.
 fn run_with_stdin(stdin: Stdio) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
-    let output = guard_command(dir.path())
+    let output = architect_guard_command(dir.path())
         .stdin(stdin)
         .output()
         .expect("run tm hook --pm-guard");
@@ -106,8 +123,18 @@ fn audit_record_for(bytes: &[u8]) -> serde_json::Value {
 
 /// Run the guard with `bytes` written to a piped stdin that is then closed.
 fn run_with_bytes(bytes: &[u8]) -> String {
+    run_with_bytes_from(guard_command, bytes)
+}
+
+/// [`run_with_bytes`] in the Architect's session (#13758).
+fn run_with_bytes_as_architect(bytes: &[u8]) -> String {
+    run_with_bytes_from(architect_guard_command, bytes)
+}
+
+/// Run the command `make` builds with `bytes` on a piped stdin, then closed.
+fn run_with_bytes_from(make: fn(&std::path::Path) -> Command, bytes: &[u8]) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut child = guard_command(dir.path())
+    let mut child = make(dir.path())
         .stdin(Stdio::piped())
         .spawn()
         .expect("spawn tm hook --pm-guard");
@@ -165,8 +192,12 @@ fn assert_payload_failure_denied(stdout: &str, case: &str) {
 
 #[test]
 fn pm_guard_denies_an_empty_stdin_payload() {
-    assert_payload_failure_denied(&run_with_bytes(b""), "empty stdin");
-    assert_payload_failure_denied(&run_with_bytes(b" \n\t"), "whitespace-only stdin");
+    // #13758: a PM or agent session allows and logs these.
+    assert_payload_failure_denied(&run_with_bytes_as_architect(b""), "empty stdin");
+    assert_payload_failure_denied(
+        &run_with_bytes_as_architect(b" \n\t"),
+        "whitespace-only stdin",
+    );
     assert_payload_failure_denied(&run_with_stdin(Stdio::null()), "stdin at /dev/null");
 }
 
@@ -174,7 +205,9 @@ fn pm_guard_denies_an_empty_stdin_payload() {
 fn pm_guard_denies_a_stdin_read_error() {
     // Invalid UTF-8 makes the string read itself return `Err(InvalidData)`.
     assert_payload_failure_denied(
-        &run_with_bytes(b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf /\xff\"}}"),
+        &run_with_bytes_as_architect(
+            b"{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf /\xff\"}}",
+        ),
         "non-UTF-8 stdin",
     );
     // A directory as fd 0: `read(2)` returns `EISDIR`.
@@ -195,7 +228,7 @@ fn pm_guard_denies_truncated_or_non_object_json() {
         ("a JSON array", b"[]".as_slice()),
         ("a JSON string", br#""PreToolUse""#.as_slice()),
     ] {
-        assert_payload_failure_denied(&run_with_bytes(bytes), case);
+        assert_payload_failure_denied(&run_with_bytes_as_architect(bytes), case);
     }
 }
 
@@ -207,7 +240,7 @@ fn pm_guard_denies_a_stdin_that_stays_open_past_the_read_timeout() {
     // discards the output of a hook it cancels at its timeout, and a cancelled
     // `PreToolUse` command hook does not block the call.
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut child = guard_command(dir.path())
+    let mut child = architect_guard_command(dir.path())
         .stdin(Stdio::piped())
         .spawn()
         .expect("spawn tm hook --pm-guard");

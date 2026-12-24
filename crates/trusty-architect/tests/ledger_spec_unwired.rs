@@ -7,10 +7,14 @@
 //! What: walks every file under `src/` (binaries in `bin/`, the daemon in
 //! `sched/` and `poller/`, `hooks/`, embedded assets) and fails on any file
 //! outside `src/ledger_spec/` whose non-test text (before its first
-//! `#[cfg(test)]`, full-line `//` comments dropped) names `ledger_spec`;
+//! `#[cfg(test)]`, full-line `//` comments dropped) names `ledger_spec`.
+//! `src/runtime_selftest/` has a check of that name, which runs the Python
+//! script: its files are read whole and may hold the texts of
+//! [`SELFTEST_CHECK`] and no other use of the name (#12087).
 //! `lib.rs`, read whole, may only declare the module, once. No caller is allowed, the
 //! binary the plan names included. Remove this test when the port is wired.
-//! Test: `ledger_spec_is_unreachable_from_live_entry_points`.
+//! Test: `ledger_spec_is_unreachable_from_live_entry_points`,
+//! `the_selftest_rule_refuses_every_way_to_the_port`.
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +30,59 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
         } else {
             out.push(p);
         }
+    }
+}
+
+/// Every use of the name in the runtime selftest's own check of that name.
+const SELFTEST_CHECK: [&str; 7] = [
+    "(\"ledger_spec\", checks::ledger_spec),",
+    "pub(super) fn ledger_spec(cx: &Cx<'_>) -> Verdict {",
+    "\"ledger_spec_check.py\"",
+    "\"ledger_spec: guards did not finish in {} s\"",
+    "\"ledger_spec: {}\"",
+    "\"ledger_spec: {err}\"",
+    "\"ledger_spec: check failed\"",
+];
+
+/// `text` without its full-line `//` comments.
+fn code_of(text: &str) -> String {
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whether a file of the runtime selftest uses the name beyond its own check.
+/// A path, an import or a `#[path]` to the port must spell it.
+fn selftest_names_the_port(text: &str) -> bool {
+    SELFTEST_CHECK
+        .iter()
+        .fold(code_of(text), |t, own| t.replace(own, ""))
+        .contains("ledger_spec")
+}
+
+#[test]
+fn the_selftest_rule_refuses_every_way_to_the_port() {
+    let own = SELFTEST_CHECK.join("\n");
+    assert!(!selftest_names_the_port(&own), "the check's own name");
+    assert!(!selftest_names_the_port("// crate::ledger_spec\nfn a() {}"));
+    for bad in [
+        "use crate::ledger_spec;",
+        "use crate::{ilsync, ledger_spec as ls};",
+        "use crate::{\n    ilsync,\n    ledger_spec,\n};",
+        "use super::super::ledger_spec as x;",
+        "use crate::ledger_spec::run;",
+        "let r = crate :: ledger_spec :: run(&a);",
+        "use crate::*;\nfn a() { ledger_spec::run(); }",
+        "use crate::r#ledger_spec as x;",
+        "use trusty_architect::ledger_spec as x;",
+        "#[path = \"../ledger_spec/mod.rs\"]\nmod port;",
+        "#[cfg(test)]\nmod t {}\nuse crate::{ledger_spec as ls};",
+        "(\"ledger_spec\", crate::ledger_spec::check),",
+    ] {
+        assert!(selftest_names_the_port(bad), "{bad}");
+        let hidden = format!("{own}\n{bad}");
+        assert!(selftest_names_the_port(&hidden), "beside the check: {bad}");
     }
 }
 
@@ -63,11 +120,10 @@ fn ledger_spec_is_unreachable_from_live_entry_points() {
             } else {
                 text.split("#[cfg(test)]").next().unwrap_or_default()
             };
-            let mut t: String = code
-                .lines()
-                .filter(|l| !l.trim_start().starts_with("//"))
-                .collect::<Vec<_>>()
-                .join("\n");
+            if p.starts_with(src.join("runtime_selftest")) {
+                return selftest_names_the_port(&text);
+            }
+            let mut t = code_of(code);
             if **p == decl {
                 assert_eq!(
                     t.matches("pub mod ledger_spec;").count(),

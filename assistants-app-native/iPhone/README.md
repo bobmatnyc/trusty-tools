@@ -11,7 +11,7 @@ The paired device can reconnect over cellular or Wi-Fi while the Mac is awake, o
 
 ### Voice in the chat composer
 
-Tap the microphone to dictate one message. Pause when finished or tap the microphone again to send. The completed text appears in the conversation, and an existing typed draft stays in the composer.
+Tap the microphone to dictate one message. Pause when finished or tap the microphone again to send. While you speak, the words appear in the composer after any typed draft. The completed text appears in the conversation, and an existing typed draft stays in the composer.
 
 Tap the waveform button to enable two-way voice while Trusty is open. Say “Hey Trusty” or tap the microphone to start a conversation. Replies appear in the transcript and play in Marin’s voice. Tap the stop square to interrupt playback. The pause control mutes listening, the active microphone returns to wake-word standby, and the waveform button turns voice conversation off. Hands-free mode uses on-device English speech recognition.
 

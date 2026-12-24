@@ -196,6 +196,22 @@ async fn missing_and_wrong_token_get_the_same_401_11074() {
     assert_eq!(seen[0].1, UNAUTHORIZED_BODY.as_bytes());
 }
 
+/// #13064: `/health` gained the build's commit, and with the token file set
+/// it still needs the bearer: the refusal is the same 401 every route gives,
+/// and it carries no build provenance.
+#[tokio::test]
+async fn health_with_commit_still_needs_the_bearer_13064() {
+    let router = guard(console().await, Some(gate()));
+    let resp = send(
+        &router,
+        request("GET", "/health").body(Body::empty()).expect("req"),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(resp.headers()[header::WWW_AUTHENTICATE], "Bearer");
+    assert_eq!(body_bytes(resp).await, UNAUTHORIZED_BODY.as_bytes());
+}
+
 #[tokio::test]
 async fn browser_navigation_redirects_to_login_11074() {
     let router = guard(console().await, Some(gate()));

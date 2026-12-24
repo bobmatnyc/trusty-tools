@@ -326,9 +326,12 @@ pub fn eval_config(verifier_model: &str) -> ReviewConfig {
             verifier: role(verifier_model, 1.0, 128),
             summarizer: role(DEFAULT_SUMMARIZER_MODEL, 0.0, 4096),
             verifier_from_builtin_default: false,
-            reviewer_max_tokens_configured: None,
+            reviewer_output_caps: Default::default(),
+            reviewer_reasoning: Default::default(),
             authorized_models: Vec::new(),
             authorized_models_error: None,
+            // #13701: the eval harness selects Bedrock explicitly.
+            explicit_provider: Some(Provider::Bedrock),
         },
         github_app_id: None,
         github_app_private_key: None,

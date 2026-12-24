@@ -47,13 +47,17 @@ It is probably not for a one-off script or a repository where you keep work in y
 
 Factory mode is not a command or a setting. No `tm` flag or config key turns it on. A factory session is a designation: the Architect asks you whether a new session should be one, and it records your answer before it gives the session any work. So the first step is to get an Architect running.
 
-1. Run the installer. It does not start a session. You need Claude Code, git and tmux.
+1. Run the installer. It does not start a session. Before you run it, install Claude Code, git, curl, tmux and python3 3.9 or newer. On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
 
    ```bash
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
 
-2. Set up the Architect with `tm fleet init`. It creates a local-only project and starts the session. After that, `tm architect` starts the Architect or reattaches to it. Installing the Architect by default is still being finished for 2.0.0 (see What Is Coming).
+   Then open a new terminal, or run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`. On Linux, `trusty-search start` may print Terminated and exit with status 143; the service still starts, and `trusty-search health` confirms it.
+
+2. Set up the Architect with `tm fleet init`. It creates a local-only project and starts the session. After that, `tm architect` starts the Architect or reattaches to it.
 
    ```bash
    tm fleet init
@@ -73,7 +77,7 @@ Factory mode is not a command or a setting. No `tm` flag or config key turns it 
    tm issue next --repo OWNER/REPO --goal G01 --limit 5
    ```
 
-   Add `--json` for a list a script can read, and `--refresh` to skip the cache. `--repo` defaults to the repository in your current directory, and `--limit` defaults to 10. `tm issue next` first shipped in trusty-mpm 1.14.10 and is in 1.15.0, the current release on crates.io.
+   Add `--json` for a list a script can read, and `--refresh` to skip the cache. `--repo` defaults to the repository in your current directory, and `--limit` defaults to 10. `tm issue next` first shipped in trusty-mpm 1.14.10.
 
 If your repository uses different labels, a per-repository override file, `issue-next.yaml`, maps your ready labels, not-ready labels and priority labels to the command's rules.
 
@@ -83,8 +87,7 @@ Start small. Mark three well-specified issues ready and watch what the session d
 
 These are planned or proposed, not shipped:
 
-- **The Architect release, coming in 2.0.0.** Still being finished for it: installing the Architect by default, and moving its helper scripts to Rust.
-- **A dashboard view in 2.1.0,** after 2.0.0.
+- **A dashboard view for the Architect in 2.4.0.** The Architect itself is released with trusty-mpm 2.0.0.
 - **Shared intent between factories,** so work can move across several of them while staying tied to what you want. This is a design direction and has no implementation yet.
 
 ## Where to Go Next

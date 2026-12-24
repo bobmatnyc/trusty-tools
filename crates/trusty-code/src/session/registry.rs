@@ -100,6 +100,12 @@ struct SessionEntry {
     /// `run_task::RunReport::cost_usd`). (#2344) CUMULATIVE, same rule as
     /// `usage`.
     cost_usd: Option<f64>,
+    /// #13775: some call of a micro run left the token totals open.
+    tokens_unknown: bool,
+    /// #13775: some call of a micro run left the cost open.
+    cost_unknown: bool,
+    /// #13793: see `TranscriptRecord::uncertain_calls`.
+    uncertain_calls: u32,
     /// (#2344) The PM's persistent, cumulative conversation `Transcript` —
     /// distinct from `transcript` above (which is the flat `TurnRecord`
     /// accounting view). `None` until the session's first `task.run` seeds

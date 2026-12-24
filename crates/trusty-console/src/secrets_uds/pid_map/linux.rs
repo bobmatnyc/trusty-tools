@@ -19,11 +19,11 @@ use super::same_endpoint;
 
 /// One `/proc/net/tcp{,6}` row: the two ends, the owner uid and the inode.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Row {
-    pub(super) local: SocketAddr,
-    pub(super) remote: SocketAddr,
-    pub(super) uid: u32,
-    pub(super) inode: u64,
+pub(crate) struct Row {
+    pub(crate) local: SocketAddr,
+    pub(crate) remote: SocketAddr,
+    pub(crate) uid: u32,
+    pub(crate) inode: u64,
 }
 
 /// The pid holding the socket `peer` -> `local`.
@@ -69,7 +69,7 @@ fn owner(inode: u64, uid: u32) -> Option<u32> {
 ///
 /// What: fields 1 and 2 are `ADDR:PORT` in hex, the address as 32-bit words
 /// in host byte order; field 7 is the uid, field 9 the inode.
-pub(super) fn parse_row(line: &str) -> Option<Row> {
+pub(crate) fn parse_row(line: &str) -> Option<Row> {
     let fields: Vec<&str> = line.split_whitespace().collect();
     Some(Row {
         local: parse_endpoint(fields.get(1)?)?,

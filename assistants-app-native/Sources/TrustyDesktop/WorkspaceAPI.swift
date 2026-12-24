@@ -91,14 +91,16 @@ extension ChatAPI {
     }
 
     func workspaceFiles(root: String, path: String) async throws -> [WorkspaceFile] {
-        struct Item: Decodable { let name: String; let dir: Bool; let size: Int? }
+        struct Item: Decodable { let name: String; let dir: Bool; let size: Int?; let created: Double?; let modified: Double? }
         struct Listing: Decodable { let root: String; let path: String; let entries: [Item] }
-        let data = try await workspaceRequest("files", ["root": root, "path": path])
+        let data = try await workspaceRequest("files", ["root": root, "path": path, "dates": true])
         let directory = try JSONDecoder().decode(Listing.self, from: data)
         guard directory.root == root, directory.path == path else { throw ChatError("Unexpected workspace folder.") }
         return directory.entries.map { item in
             WorkspaceFile(root: root, path: path.isEmpty ? item.name : path + "/" + item.name,
-                          name: item.name, isDirectory: item.dir, size: item.size)
+                          name: item.name, isDirectory: item.dir, size: item.size,
+                          createdAt: item.created.map { Date(timeIntervalSince1970: $0) },
+                          modifiedAt: item.modified.map { Date(timeIntervalSince1970: $0) })
         }
     }
 
@@ -145,6 +147,7 @@ extension ChatAPI {
 }
 
 struct TAProfile: Decodable, Equatable {
+    var revision: String? = nil
     let name: String
     let email: String?
     let timezone: String?
@@ -184,6 +187,7 @@ struct TAProfile: Decodable, Equatable {
 }
 
 struct TAProjectRoot: Decodable {
+    var revision: String? = nil
     let instance: String
     let project_dir: String?
     let state: String
@@ -227,7 +231,7 @@ struct TASignIns: Decodable {
 }
 
 extension ChatAPI {
-    private func configuration<T: Decodable>(_ suffix: [String], method: String = "GET",
+    func configuration<T: Decodable>(_ suffix: [String], method: String = "GET",
                                               body: [String: String]? = nil) async throws -> T {
         let url = (["console", "assistants"] + suffix).reduce(session.base) { $0.appendingPathComponent($1) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -250,10 +254,14 @@ extension ChatAPI {
         let (data, response) = try await session.transport.data(for: session.signed(request))
         guard let http = response as? HTTPURLResponse else { throw ChatError("The service did not respond.") }
         guard http.statusCode == 200 else {
+            if let message = Self.settingsIssue(suffix, status: http.statusCode, data: data) {
+                throw ChatError(message)
+            }
             let fallback = switch http.statusCode {
+            case 400: "This service couldn’t open the setting. Check that configuration is supported."
             case 403: "This session does not have permission for this setting."
             case 404: "This service does not provide the requested configuration."
-            case 409: "This configuration conflicts with another project."
+            case 409: "This setting changed or conflicts with another project. Reload and review it."
             case 429: "The service is busy. Try again shortly."
             case 503: "The configuration service is unavailable."
             default: "Configuration request failed (\(http.statusCode))."
@@ -263,12 +271,37 @@ extension ChatAPI {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    static func settingsIssue(_ path: [String], status: Int, data: Data) -> String? {
+        struct Failure: Decodable { let kind: String? }
+        let kind = (try? JSONDecoder().decode(Failure.self, from: data))?.kind
+        let missingRoute = status == 400 && String(decoding: data, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "reserved service key"
+        if missingRoute {
+            switch path.last {
+            case "profile": return "Your profile is unavailable until the Trusty service is updated."
+            case "sign-ins": return "Trusty needs a service update to check linked accounts for " + (path.first ?? "this assistant") + "."
+            default: return "This setting needs a Trusty service update."
+            }
+        }
+        if kind == "stale_revision" { return "These settings changed. Reload them before saving." }
+        guard path.last == "profile" || path.last == "sign-ins" else { return nil }
+        if kind == "not_found" {
+            return path.last == "profile" ? "Your Trusty profile hasn’t been set up yet." : "Trusty couldn’t find the selected assistant’s account settings."
+        }
+        if status == 403 { return "This session doesn’t have access to these settings." }
+        if status == 404 { return "These settings aren’t available on this service." }
+        if status >= 500 {
+            return path.last == "profile" ? "Your profile is temporarily unavailable. Try again shortly." : "Trusty couldn’t check linked accounts. Try again shortly."
+        }
+        return nil
+    }
+
     func readProfile() async throws -> TAProfile {
         try await configuration(["settings", "profile"])
     }
 
     func saveProfile(_ original: TAProfile, fields: [TAProfile.Field: String]) async throws -> TAProfile {
-        let patch = try original.patch(fields)
+        var patch = try original.patch(fields)
         // PATCH only the fields being changed. Catch concurrent edits already visible before saving.
         let current = try await readProfile()
         for field in TAProfile.Field.allCases where patch[field.rawValue] != nil {
@@ -276,10 +309,17 @@ extension ChatAPI {
                 throw ChatError("\(field.title) has changed. Reload the profile before saving.")
             }
         }
-        return try await configuration(["settings", "profile"], method: "PATCH", body: patch)
+        guard let revision = original.revision, !revision.isEmpty else {
+            throw ChatError("Your service needs an update before you can save profile changes.")
+        }
+        guard current.revision == revision else { throw ChatError("Your profile has changed. Reload before saving.") }
+        patch["revision"] = revision
+        let saved: TAProfile = try await configuration(["settings", "profile"], method: "PATCH", body: patch)
+        guard saved.revision?.isEmpty == false else { throw ChatError("Reload to check your profile changes.") }
+        return saved
     }
 
-    private func scope(_ assistant: String) throws -> String {
+    func scope(_ assistant: String) throws -> String {
         let pattern = #"^[A-Za-z0-9_-]{1,64}$"#
         guard assistant != "settings", assistant.range(of: pattern, options: .regularExpression) != nil
         else { throw ChatError("Invalid assistant identifier.") }
@@ -300,7 +340,12 @@ extension ChatAPI {
         guard path.hasPrefix("/"), !path.contains("\0") else { throw ChatError("Enter an absolute folder path on the service host.") }
         let current = try await projectRoot(original.instance)
         guard original.project_dir == current.project_dir else { throw ChatError("The root folder has changed. Reload before saving.") }
-        let root: TAProjectRoot = try await configuration([scope(original.instance), "project"], method: "PUT", body: ["project_dir": path])
+        guard let revision = original.revision, !revision.isEmpty, current.revision == revision else {
+            throw ChatError("Reload the project before saving the root folder.")
+        }
+        let root: TAProjectRoot = try await configuration([scope(original.instance), "project"], method: "PUT",
+                                                         body: ["project_dir": path, "revision": revision])
+        guard root.revision?.isEmpty == false else { throw ChatError("Reload to check the root folder.") }
         try verify(root.instance, original.instance)
         return root
     }

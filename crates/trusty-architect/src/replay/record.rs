@@ -61,7 +61,7 @@ def _hook(ev, args):
 sys.addaudithook(_hook)
 _script = os.path.abspath(sys.argv[1])
 sys.argv = sys.argv[1:]
-sys.path[0] = os.path.dirname(_script)
+sys.path[0] = os.path.dirname(_script); sys.excepthook = sys.__excepthook__  # #13841: no host crash hook; same line keeps traceback line numbers
 runpy.run_path(_script, run_name="__main__")
 "#;
 

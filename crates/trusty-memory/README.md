@@ -280,7 +280,7 @@ this table is generated from it, not maintained by hand.
 | `kg_retract_triple` | `palace`, `subject`, `predicate`, `object` | Retract one fact from the temporal knowledge graph — the inverse of kg_assert. |
 | `list_prompt_facts` | `full?`, `max_bytes?` | List every active prompt-fact triple (aliases, conventions, facts, shorthands) across all palaces. |
 | `memory_forget` | `palace`, `drawer_id` | Delete a drawer from a palace by its UUID. |
-| `memory_list` | `full?`, `limit?`, `max_bytes?`, `palace?`, `room?`, `tag?`, `wing?` | List drawers in a palace, optionally filtered by wing, room type, or tag. |
+| `memory_list` | `full?`, `hide_retired?`, `limit?`, `max_bytes?`, `palace?`, `room?`, `tag?`, `wing?` | List drawers in a palace, optionally filtered by wing, room type, or tag. |
 | `memory_note` | `palace`, `content?`, `context?`, `cwd?`, `expires_at?`, `fact_key?`, `room?`, `tags?`, `text?`, `verify?`, `workstream?` | Curated shortcut for short, high-signal facts ("User prefers snake_case", "Deploy target is prod-east"). |
 | `memory_recall` | `query`, `full?`, `include_creator_tags?`, `include_superseded?`, `max_bytes?`, `min_score?`, `palace?`, `room?`, `top_k?`, `wing?` | Recall memories using L0+L1+L2 progressive retrieval. |
 | `memory_recall_all` | `q`, `deep?`, `full?`, `include_creator_tags?`, `include_superseded?`, `max_bytes?`, `scope?`, `top_k?` | Semantic search across palaces: by default (`scope: "resident"`) only the palaces already loaded in memory, opening none; with `scope:… |

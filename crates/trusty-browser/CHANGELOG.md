@@ -8,6 +8,24 @@ Unreleased changes live as fragments in `changelog.d/`.
 
 ---
 
+## [0.13.1] — 2026-12-18
+
+### Fixed
+
+- The Linux glibc 2.17 release builds link again: OS randomness now comes from `getrandom` instead of `getentropy`, which glibc has only from 2.25. An entropy error still fails closed and mints no token (#13675).
+- The `trusty-browser-v0.13.0` tag is dead: it has no crates.io publish and no GitHub release. 0.13.1 supersedes it (#13675).
+
+## [0.13.0] — 2026-12-17
+
+### Added
+
+- `page_capture_network` captures a leased tab's network requests and responses, child and cross-origin iframes included, to an owner-only JSONL file and returns only a summary (path, entries, bytes, truncated, redaction counts). Only JSON bodies (`application/json`, `*/*+json`) are kept; every other body is skipped as `not_json`. Secrets are stripped in the extension and again in the broker before the write: credential and secret-named headers, secret-named query values and path parameters, JWTs and opaque tokens anywhere, JSON values under secret names (compared without case or separators; short names only as whole segments; `key`, `code` and `access` only over a non-plain value), name/value pairs, `[name, value]` arrays and JSON inside strings. IDs, dates, numbers and slugs are kept, and a body with nothing masked is kept byte-for-byte. A body is masked whole, then dropped as `too_large` past `max_body_bytes` (up to 2 MiB) rather than cut; an entry over the 1 MiB native frame crosses in parts. A JSON body that does not parse is dropped as `unparsed`, a body read that never settles is marked truncated, a capture whose debugger attachment was replaced is an error, and any error leaves no file; bodies need a `url_filter` (#13580).
+
+### Fixed
+
+- An unexpected exception in a read op is now `BrowserDisconnected` with reason `worker_exception` and the op as `site`, never a bare `BrowserDisconnected`; in `page_capture_network` the site names the capture step (`netcapture.auto_attach`, `netcapture.teardown`, …). Chrome's error text is still never relayed. A capture now ends the tab's debugger turn even when a teardown command throws, so later commands on that tab no longer wait on a turn that never ends, and it puts back Chrome's own `chrome.debugger.detach` once no capture runs (#13580).
+- An emulation reset answered `TabNotFound` now drops the closed tab's record instead of retrying it every second; other refused resets retry with a backoff capped at 60 s and log only their first failure (closes [#13605](https://github.com/bobmatnyc/trusty-tools/issues/13605))
+
 ## [0.12.0] — 2026-12-14
 
 ### Added

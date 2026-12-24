@@ -376,6 +376,7 @@ trusty-mpm scripts/lib/sandbox_sweep.sh
 # read); their literals are exemption lists. A line ending in `# <why>` is a
 # read the scan cannot see, kept by hand.
 SOURCE_READERS="
+trusty-architect crates/trusty-mpm/src/assets/architect/scripts
 trusty-common crates/trusty-analyze/help.yaml
 trusty-common crates/trusty-memory/help.yaml
 trusty-common crates/trusty-mpm/help.yaml
@@ -419,6 +420,7 @@ trusty-mcp crates/trusty-search/src/service/socket.rs
 trusty-mpm crates/trusty-architect/src/ledger/limits.rs
 trusty-mpm crates/trusty-architect/tests/fixtures/a4
 trusty-mpm crates/trusty-architect/tests/fixtures/ledger/pm-small
+trusty-mpm crates/trusty-code/tests/fixtures/micro_pm_guard_payload.json
 trusty-mpm crates/trusty-memory/src/engine/filter.rs
 trusty-console crates/trusty-analyze/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-memory/src # linux_lifecycle/tests.rs joins a bare crate name

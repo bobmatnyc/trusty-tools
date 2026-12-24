@@ -106,6 +106,38 @@ async fn a_failed_call_or_a_slack_qualified_answer_is_not_logged() {
     }
 }
 
+/// Why: #13309 — a turn whose unbacked Slack result the guard replaced is
+/// still left out of the turn log, and the daemon still says so.
+/// What: the 09:57Z ask under a captured `info` subscriber: the answer is the
+/// no-Slack line alone, nothing is logged, and the not-logged line names
+/// `slack=true`. See `live_state_tests::each_tool_call_is_logged_with_name_server_and_outcome`
+/// for why a second dispatcher is held.
+#[tokio::test]
+async fn a_replaced_slack_claim_is_not_logged_and_says_why() {
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let answer = plain_ask(&home, &tmp, GUARDED_Q, vec![text(GUARDED_A)]).await;
+    assert!(!answer.contains("0 messages"), "{answer}");
+    assert_eq!(answer, NO_SLACK);
+    assert!(logged(&home).is_empty(), "{:?}", logged(&home));
+    let out = capture.contents();
+    let line = out
+        .lines()
+        .find(|l| l.contains("ask: turn not logged"))
+        .unwrap_or_else(|| panic!("no not-logged line in: {out}"));
+    assert!(line.contains("slack=true"), "{line}");
+}
+
 /// Why: #13309 — only a failed or qualified turn is left out: a successful
 /// call and an answer the guard leaves alone are logged and replayed.
 #[tokio::test]
@@ -185,8 +217,8 @@ async fn a_failure_recovered_by_the_same_tool_is_logged() {
 /// Why: #13309 criterion 2 — a log written before this fix still holds the
 /// 08:43Z failed turn and the 09:57Z qualified turn, and replay feeds both
 /// to the next ask. An answer that copies the replayed failure with no call
-/// gets the no-Slack line and is not logged, so the history does not grow;
-/// a tool the model calls after the same replay is offered and runs.
+/// is replaced by the no-Slack line and is not logged, so the history does
+/// not grow; a tool the model calls after the same replay is offered and runs.
 /// What: a fixture history of both archived turns, then two plain asks.
 #[tokio::test]
 async fn a_replayed_failed_turn_adds_no_turn_and_suppresses_no_call() {
@@ -200,8 +232,8 @@ async fn a_replayed_failed_turn_adds_no_turn_and_suppresses_no_call() {
 
     // The model copies the replayed failure and makes no call.
     let copied = plain_ask(&home, &tmp, GUARDED_Q, vec![text(FAILED_A)]).await;
-    assert!(copied.contains("invalid_arguments"), "{copied}");
-    assert!(copied.ends_with(NO_SLACK), "{copied}");
+    assert!(!copied.contains("invalid_arguments"), "{copied}");
+    assert_eq!(copied, NO_SLACK);
     assert_eq!(logged(&home), [FAILED_Q, GUARDED_Q]);
 
     // After the same replay the model calls an offered tool, and it runs.

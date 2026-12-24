@@ -132,6 +132,27 @@ pub const CONNECT: &[Tool] = &[
         "page_type",
         &["lease", "ref", "text", "request_id"],
     ),
+    // #14053: one edit of a named text range in a rich-text editor.
+    tool(
+        "page_replace_text",
+        &[
+            LEASE,
+            REF,
+            field("find", K::Str, D::Required),
+            field("replace", K::Str, D::Required),
+            field("occurrence", K::OptInt, D::Null),
+            RID,
+        ],
+        "page_replace_text",
+        &[
+            "lease",
+            "ref",
+            "find",
+            "replace",
+            "occurrence",
+            "request_id",
+        ],
+    ),
     tool(
         "page_scroll",
         &[

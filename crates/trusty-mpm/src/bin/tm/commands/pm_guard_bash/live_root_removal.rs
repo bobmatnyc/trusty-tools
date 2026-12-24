@@ -30,10 +30,13 @@
 mod rm_targets;
 #[path = "live_root_removal_vars.rs"]
 mod vars;
+// #13814: a wildcard delete under a shared temp root.
+#[path = "shared_temp_wildcard.rs"]
+mod shared_temp_wildcard;
 
 use std::path::{Path, PathBuf};
 
-use trusty_mpm::session_manager::live_roots::{Census, live_roots, removal_refusal};
+use trusty_mpm::session_manager::live_roots::{Census, removal_refusal};
 
 use super::super::main_checkout::cd_tracking::cd_destination;
 use super::super::main_checkout::git_verb_targets_with_tail;
@@ -49,27 +52,40 @@ use trusty_mpm::core::guard_policy::{self, GuardPolicy};
 ///
 /// Test: `pm_guard_refuses_removing_a_live_sessions_root_12224`.
 fn live_root_removal_deny(command: &str, cwd: &Path) -> Option<String> {
-    let framework_root = trusty_mpm::core::config_base::framework_root_dir();
-    evaluate_live_root_removal(command, cwd, &|| live_roots(framework_root.as_deref()))
+    // #13887: the census reads the session store and tmux, off the text clock.
+    evaluate_live_root_removal(
+        command,
+        cwd,
+        &crate::commands::pm_guard_bash::io_islands::live_roots,
+    )
 }
 
-/// The guard's two delete rules, in order (#12224, #4031).
+/// The guard's delete rules, in order (#12224, #13814, #4031).
 ///
 /// Why: the live-root rule must run before the destructive-root denylist, or
 /// an `rm -rf` of a live `.worktrees/` entry is refused without naming who
 /// holds it. One call site in `pm_guard` keeps that file under its SLOC cap.
 /// What: the live-root refusal under [`guard_policy::LIVE_ROOT_REMOVAL`]; else
-/// the denylist's class under [`guard_policy::DESTRUCTIVE_DELETE`], with the
-/// worktree class waived for the Architect (#8878 D5), unchanged.
+/// a shared-temp wildcard delete (#13814); else the denylist's class. Both
+/// deny under [`guard_policy::DESTRUCTIVE_DELETE`], with the worktree class
+/// waived for the Architect (#8878 D5), unchanged.
 /// Test: `pm_guard_refuses_removing_a_live_sessions_root_12224`,
-/// `pm_guard_denies_destructive_delete_of_a_worktree_root`.
+/// `pm_guard_denies_destructive_delete_of_a_worktree_root`,
+/// `pm_guard_refuses_a_wildcard_delete_under_a_shared_temp_root_13814`.
 pub(crate) fn delete_refusal(
     command: &str,
     cwd: &Path,
     is_architect: bool,
 ) -> Option<(&'static GuardPolicy, String)> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     if let Some(reason) = live_root_removal_deny(command, cwd) {
         return Some((&guard_policy::LIVE_ROOT_REMOVAL, reason));
+    }
+    // #13814: a wildcard under `/tmp` or `/var/folders/*/*/T/` reaches other
+    // sessions' files; refused for every caller, after the live-root rule.
+    if let Some(reason) = shared_temp_wildcard::shared_temp_wildcard_refusal(command, cwd) {
+        return Some((&guard_policy::DESTRUCTIVE_DELETE, reason));
     }
     let class = evaluate_destructive_delete_command(command, cwd)?;
     if class == DeleteTarget::Worktree && is_architect {
@@ -199,7 +215,11 @@ fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<Pat
     // #12231: every directory a `cd` branch may leave, and a recursive delete
     // through an unresolved expansion refuses.
     for target in rm_targets::delete_verb_targets(command, cwd, env)? {
-        if target.is_dir() && target.join(".git").exists() && !out.contains(&target) {
+        // #13887: disk reads, off the text clock.
+        let checkout = crate::commands::pm_guard_text_clock::outside(|| {
+            target.is_dir() && target.join(".git").exists()
+        });
+        if checkout && !out.contains(&target) {
             out.push(target);
         }
     }

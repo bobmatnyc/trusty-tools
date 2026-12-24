@@ -46,9 +46,10 @@ pub static POLICY_LOOKUP_MISS: GuardPolicy = policy(
 pub static UNREADABLE_PAYLOAD: GuardPolicy = policy(
     "GP-001",
     "unreadable-payload",
-    "A PreToolUse payload that is empty, unreadable or not a JSON object is denied.",
-    "#7975",
-    ALL,
+    "A PreToolUse payload that is empty, unreadable, truncated or not a JSON object is denied in the Architect's session and in one with no profile stamp; in a stamped PM or agent session the call runs once the guard has logged the reason on stderr, and is denied when that line cannot be written.",
+    "#7975, #13758",
+    // #13758: a PM or agent session allows and logs an unreadable payload.
+    ARCHITECT,
     true,
     GUARD_STAYS_ON,
 );
@@ -76,7 +77,7 @@ pub static GUARD_FAILURE: GuardPolicy = policy(
 pub static UNCLASSIFIABLE_COMMAND: GuardPolicy = policy(
     "GP-004",
     "unclassifiable-command",
-    "A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes) is denied.",
+    "A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes), or that takes more work to read than one call may spend, is denied, and so is one whose counted text reading runs at the 8 s deadline and took at least half of that time.",
     "#6660, #9001",
     ALL,
     true,

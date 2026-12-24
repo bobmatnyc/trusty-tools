@@ -15,8 +15,9 @@
 //! `accept_time_lookup_stays_bounded`.
 //! Test: `pid_map/tests.rs` (T23); `mount_tests.rs` drives the real accept.
 
+// #13963: the presence routes read the row parser too.
 #[cfg(any(target_os = "linux", test))]
-mod linux;
+pub(crate) mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(test)]

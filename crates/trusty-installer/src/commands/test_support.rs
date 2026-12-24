@@ -480,6 +480,20 @@ pub(crate) fn set_env(var: &str, path: &std::path::Path) {
     }
 }
 
+/// The `.trusty-tools` state folder of a scratch `home`, as the install-path
+/// resolver names it (#13727).
+///
+/// Why: a test that fakes the post-`tm install` home must create the folder
+/// the installer would, not a hand-typed copy of its name (#11821).
+/// What: `try_config_dir_under(home)` joined with `TOOLS_DIR_NAME`. A scratch
+/// home carries no `install.toml` and is not the process home, so this is
+/// `<home>/.trusty-tools`; it reads no process-wide env.
+pub(crate) fn tools_state_dir(home: &std::path::Path) -> std::path::PathBuf {
+    trusty_common::install_paths::try_config_dir_under(home)
+        .expect("resolve config dir of a scratch home")
+        .join(trusty_common::install_paths::TOOLS_DIR_NAME)
+}
+
 /// Remove each env var in `vars`. The caller is still holding [`ENV_TEST_LOCK`].
 pub(crate) fn clear_env(vars: &[&str]) {
     for var in vars {

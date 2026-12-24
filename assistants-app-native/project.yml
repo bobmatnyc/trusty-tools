@@ -11,6 +11,7 @@ targets:
       - iPhone/Assets.xcassets
       - Sources/TrustyDesktop/TranscriptScroll.swift
       - Sources/TrustyDesktop/Foundry.swift
+      - Sources/TrustyDesktop/TurnActivity.swift
       - Sources/TrustyDesktop/ChatAPI.swift
       - Sources/TrustyDesktop/ConversationCache.swift
       - Sources/TrustyDesktop/LocalIdentifiers.swift
@@ -18,10 +19,16 @@ targets:
       - Sources/TrustyDesktop/RequestSigning.swift
       - Sources/TrustyDesktop/WorkspaceShell.swift
       - Sources/TrustyDesktop/WorkspaceAPI.swift
+      - Sources/TrustyDesktop/WorkspaceFilters.swift
       - Sources/TrustyDesktop/AssetsWorkspace.swift
       - Sources/TrustyDesktop/WorkspaceEditors.swift
       - Sources/TrustyDesktop/WorkspaceSettings.swift
       - Sources/TrustyDesktop/WorkspaceMedia.swift
+      - Sources/TrustyDesktop/AssistantPane.swift
+      - Sources/TrustyDesktop/ConfigurationAPI.swift
+      - Sources/TrustyDesktop/ProjectPane.swift
+      - Sources/TrustyDesktop/MediaSharePane.swift
+      - Sources/TrustyDesktop/InlineMediaPreview.swift
     info:
       path: iPhone/Info.plist
       properties:
@@ -52,7 +59,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(TA_APP_ID_PREFIX).iphoneprototype
         CODE_SIGN_STYLE: Automatic
         MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: 24
+        CURRENT_PROJECT_VERSION: 25
         PRODUCT_NAME: Trusty
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"

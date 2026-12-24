@@ -51,10 +51,17 @@ extension ChatAPI {
               let expiry = receipt.expires_at, let deadline = try? Date(expiry, strategy: .iso8601),
               deadline > Date() else { throw ChatError("The Bedrock request has expired or names an unexpected model.") }
         try Task.checkCancellation()
-        let (data, response) = try await provider.data(for: first.request())
+        let request = try first.request()
+        let start = ContinuousClock.now
+        await update("inference", Event(text: nil, error: nil, name: nil, state: "running"))
+        let (data, response) = try await provider.data(for: request)
+        let elapsed = start.duration(to: .now).components
         guard let http = response as? HTTPURLResponse, data.count <= 1024 * 1024 else {
             throw ChatError("Invalid Bedrock response.")
         }
+        let ms = Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
+        await update("inference", Event(text: nil, error: nil, name: nil,
+                                        state: (200..<300).contains(http.statusCode) ? "done" : "failed", ms: ms))
         let resultURL = session.base.appending(components: "assistants", receipt.thread.assistant, "chat", "turn", receipt.turn_id, "bedrock-result")
         var result = URLRequest(url: resultURL, timeoutInterval: 90)
         result.httpMethod = "POST"

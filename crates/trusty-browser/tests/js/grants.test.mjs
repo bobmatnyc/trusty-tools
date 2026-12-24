@@ -105,7 +105,7 @@ test("the loopback reach outlives a worker start and ends with the last grant", 
 //   its row too. A missing row answered UnknownGrant, the broker then ended the grant and the host reach left
 //   every tab, so an agent's next tab, in any window, had access:false.
 // `live` overrides the broker's list at the new worker's acknowledgement (the grant ended meanwhile).
-const reloaded = async ({age = 0, live = null} = {}) => {
+const reloaded = async ({age = 0, live = null, tabs, origins} = {}) => {
   const before = await codeFixture();
   const {grant} = await connectGrant(before);
   // The broker restarts on the new assets and reports their stamp; the worker reloads once.
@@ -115,7 +115,7 @@ const reloaded = async ({age = 0, live = null} = {}) => {
   const local = structuredClone(before.localStore);
   local.reload_incarnation.at -= age;
   // The new worker run: storage.session is empty; the host reach and the broker's grant remain.
-  const f = await codeFixture({local, incarnation:null, held:true, live:live ?? before.live.grants});
+  const f = await codeFixture({local, incarnation:null, held:true, live:live ?? before.live.grants, tabs, origins});
   f.chrome.tabs.create = async ({url, active}) => {
     f.tabs.set(12, {doc:"doc-12", origin:new URL(url).origin, title:"New", active});
     return {id:12, windowId:1};
@@ -139,6 +139,24 @@ test("a self-reload keeps the grant, so existing and new tabs keep their access"
   assert.deepEqual([f.perms.held, Object.keys(f.table())], [true, [grant]]);
   // The handoff is spent: a later start finds nothing to restore.
   assert.equal(f.localStore.reload_incarnation, undefined);
+});
+
+// #12639 AC1: the owner's tab on a loopback origin has access; a tab an agent opens on that origin in the same
+//   window has it too, and neither the owner nor the agent clicks Connect again after the reload.
+test("a tab opened on the owner's loopback origin after a self-reload has the owner's access", async () => {
+  const origin = "http://127.0.0.1:7890";
+  const {f, grant} = await reloaded({tabs:{7:{origin, title:"Console", active:true}},
+    origins:["http://127.0.0.1/*", "http://localhost/*"]});
+  const before = await asBroker(f, grant, await f.command("page_tabs", {grant}));
+  assert.deepEqual(before.result.tabs.map(t => [t.tab, t.access, t.origin]), [[7, true, origin]], JSON.stringify(before));
+  const opened = await asBroker(f, grant, await f.command("page_open_tab", {grant, url:origin + "/app"}));
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  assert.deepEqual([opened.result.access, opened.result.origin], [true, origin], JSON.stringify(opened.result));
+  const after = await f.command("page_tabs", {grant});
+  assert.deepEqual(after.result.tabs.map(t => [t.tab, t.window, t.access, t.origin]),
+    [[7, 1, true, origin], [12, 1, true, origin]], JSON.stringify(after));
+  // No second Connect: the new worker asked Chrome for nothing, and the grant is the one the broker listed.
+  assert.deepEqual([f.perms.requested, Object.keys(f.table())], [0, [grant]]);
 });
 
 test("a stale reload handoff restores no grant row", async () => {

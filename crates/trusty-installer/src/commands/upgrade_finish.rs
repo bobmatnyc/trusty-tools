@@ -10,7 +10,7 @@
 //! `evict_result_*`).
 
 use super::{shadow_check, Signer, UpdateCandidate, UpgradeDetail};
-use crate::commands::{lifecycle, service_bootstrap, stable_set};
+use crate::commands::{browser_service, lifecycle, service_bootstrap, stable_set};
 
 /// Activate (daemon) or shadow-check (non-daemon) a verified upgrade.
 ///
@@ -22,7 +22,9 @@ use crate::commands::{lifecycle, service_bootstrap, stable_set};
 /// restart is new on the cargo branch too; it used to be a manual hint
 /// reported as success); a non-daemon runs `shadow_check::detect_all` (#3554).
 /// The detail names installed → applied and, when they differ, crates.io's
-/// latest (#8642).
+/// latest (#8642). #13675: trusty-browser signs through the attested gate and
+/// restarts its broker there (`browser_service::restart_broker`); the step's
+/// result folds into the detail and never fails the upgrade itself.
 /// Test: `tests::upgrade_summary_names_installed_applied_and_latest`; the
 /// restart and shadow probes are side-effecting.
 pub(super) async fn finish_member(
@@ -43,11 +45,22 @@ pub(super) async fn finish_member(
         let detail = format!("{summary}; {restarted}");
         return Ok(UpgradeDetail::ok(detail, applied, bin_path));
     }
-    signer
-        .sign_member(&bin_path, &binaries)
-        .map_err(anyhow::Error::msg)?;
+    let service = if c.crate_name == browser_service::MEMBER {
+        // #13675: "Restart on change" — the broker runs the new binary.
+        let placed_new = c.installed.as_deref() != Some(applied.as_str());
+        signer
+            .sign_then_start_attested(&bin_path, &binaries, |signing| {
+                browser_service::restart_broker(&bin_path, placed_new, signing)
+            })
+            .map_err(not_signed)?
+    } else {
+        signer
+            .sign_member(&bin_path, &binaries)
+            .map_err(anyhow::Error::msg)?;
+        browser_service::Step::quiet()
+    };
     let shadows = shadow_check::detect_all(&binaries, &bin_path, Some(&applied), path_env).await;
-    let ok = UpgradeDetail::ok(summary, applied, bin_path);
+    let ok = UpgradeDetail::ok(summary, applied, bin_path).with_service(service);
     Ok(UpgradeDetail::from_shadows(ok, shadows))
 }
 

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { dev } from '$app/env';
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { injectAnalytics } from '@vercel/analytics/sveltekit';
+	import { inject, pageview } from '@vercel/analytics';
 	import '../app.css';
 	import SiteHeader from '$lib/components/SiteHeader.svelte';
 	import SiteFooter from '$lib/components/SiteFooter.svelte';
@@ -27,9 +28,16 @@
 	 * third-party origin — in `production` mode the script is served first-party
 	 * from `/_vercel/insights/script.js`, so the self-contained property the
 	 * build smoke test guards survives (`tests/build-smoke.test.ts`).
-	 * What: registers the client-side pageview beacon. `injectAnalytics` returns
-	 * early unless `$app/environment`'s `browser` is true, so prerendering emits
-	 * no script tag and the beacon attaches at hydration instead.
+	 * What: loads the beacon through the framework-neutral `inject` and sends
+	 * one pageview per navigation from `afterNavigate`, which fires on the first
+	 * hydration and on every client-side navigation. `inject` returns early
+	 * outside a browser, so prerendering emits no script tag.
+	 *
+	 * #14150: not `@vercel/analytics/sveltekit`. Its `injectAnalytics`
+	 * subscribes to `$app/stores`, which SvelteKit 3 replaced with a stub that
+	 * throws, and that throw stopped the whole client app. No published
+	 * release of the package reads `$app/state` yet. The two `VITE_VERCEL_*`
+	 * values are the ones that entry read; Vercel sets them at build time.
 	 *
 	 * `mode` picks WHICH script loads, not whether one loads. A dev server still
 	 * gets a tag: `development` selects Vercel's debug script on
@@ -39,9 +47,21 @@
 	 * `mode` at its default `auto` would instead infer the environment from
 	 * `process.env.NODE_ENV` inside the browser bundle — do not.
 	 * Test: `tests/build-smoke.test.ts`, "wires analytics to a first-party path,
-	 * never the third-party debug script".
+	 * never the third-party debug script"; `tests/mobile-overflow.test.ts`,
+	 * "navigates client-side and queues a pageview for each navigation".
 	 */
-	injectAnalytics({ mode: dev ? 'development' : 'production' });
+	inject(
+		{
+			mode: dev ? 'development' : 'production',
+			basePath: import.meta.env.VITE_VERCEL_OBSERVABILITY_BASEPATH,
+			disableAutoTrack: true,
+			framework: 'sveltekit'
+		},
+		import.meta.env.VITE_VERCEL_OBSERVABILITY_CLIENT_CONFIG
+	);
+	afterNavigate(({ to }) => {
+		if (to?.route.id) pageview({ route: to.route.id, path: to.url.pathname });
+	});
 </script>
 
 <svelte:head>

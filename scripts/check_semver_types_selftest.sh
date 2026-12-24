@@ -50,6 +50,20 @@
 #         not mistaken for a second baseline. Without the filter, case 11's
 #         layout would trip case 13's ambiguity refusal.
 #
+#   PRE-RELEASE AND REDIRECTED OUTPUT (cases 16-19, #13958). A stub `cargo`
+#   answers `metadata` with a fixture package and target_directory, so these
+#   cost no cargo run.
+#     16. a pre-release version (2.0.0-rc.3) is found under the slug
+#         cargo-semver-checks writes, `2_0_0_rc_3`, both via --cache-root and
+#         via the default <target_directory>/semver-checks.
+#     17. with no per-version document, the flat <target_directory>/doc/<pkg>.json
+#         is read when its crate_version matches and it is newer than the
+#         baseline; 17b. one that is older than the baseline is NO VERDICT.
+#     18. a flat document with another crate_version, or one that does not
+#         parse, is NO VERDICT, never compared.
+#     19. a stable version with the nested layout reads the nested document
+#         even when a flat one exists.
+#
 #   Cases 11-14 drive discovery through --cache-root against a synthesised
 #   layout, so they cost no rustdoc build. The documents in it are the probe
 #   crate's, filed under a workspace crate's name — discovery keys on the path,
@@ -65,7 +79,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
-DIFFER="${REPO_ROOT}/scripts/check_semver_types.sh"
+# #13958: SEMVER_TYPES_DIFFER runs these cases against another copy of the
+# differ, so a regression case can be shown red against the pre-fix script.
+DIFFER="${SEMVER_TYPES_DIFFER:-${REPO_ROOT}/scripts/check_semver_types.sh}"
 FIXTURES="${REPO_ROOT}/scripts/test-data/semver-types"
 MUTATE="${FIXTURES}/mutate.py"
 
@@ -356,6 +372,166 @@ elif [[ -n "$uncovered" ]]; then
     "Add a fixture pair at that version; see ${FIXTURES}/README.md."
 else
   pass_case "every declared format version has a fixture pair behind it (${covered})"
+fi
+
+# ===========================================================================
+# 16-19. Pre-release versions and redirected rustdoc output (#13958).
+#
+# A stub `cargo` answers `metadata` with one package, `rcprobe`, at a version
+# the case chooses, and a target_directory inside $WORK. Nothing real is built
+# or run; the documents are the probe pair again.
+# ===========================================================================
+STUB_BIN="${WORK}/stub-bin"
+mkdir -p "$STUB_BIN"
+# The stub's body is written literally; it expands its own variables when run.
+# shellcheck disable=SC2016
+printf '%s\n' '#!/usr/bin/env bash' \
+  '[[ "${1:-}" == metadata ]] || { echo "stub cargo: only metadata is stubbed" >&2; exit 97; }' \
+  'cat "$STUB_CARGO_METADATA"' > "${STUB_BIN}/cargo"
+chmod +x "${STUB_BIN}/cargo"
+
+# stub_layout <version> <target-dir> — write the stub's metadata answer and a
+# cache with the baseline only. Callers add the current document.
+stub_layout() {
+  STUB_META="${WORK}/meta-$(printf '%s' "$1" | tr -c 'A-Za-z0-9' '_').json"
+  python3 - "$1" "$2" "$STUB_META" <<'PY'
+import json, sys
+version, target, out = sys.argv[1:]
+json.dump({"packages": [{"name": "rcprobe", "version": version,
+                         "manifest_path": "/nonexistent/rcprobe/Cargo.toml"}],
+           "target_directory": target}, open(out, "w"))
+PY
+  mkdir -p "${2}/semver-checks/cache"
+  cp "$BASE" "${2}/semver-checks/cache/rcprobe-0_9_9-fake-hash.json"
+}
+
+# with_version <src> <dst> <crate_version> — a copy of a document claiming
+# another crate_version.
+with_version() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import json, sys
+src, dst, version = sys.argv[1:]
+doc = json.load(open(src))
+doc["crate_version"] = version
+json.dump(doc, open(dst, "w"))
+PY
+}
+
+run_stubbed() {
+  RC=0
+  OUT="$(cd "$REPO_ROOT" && PATH="${STUB_BIN}:${PATH}" STUB_CARGO_METADATA="$STUB_META" \
+    bash "$DIFFER" "$@" 2>&1)" || RC=$?
+}
+
+# --- 16. A pre-release is found under cargo-semver-checks' slug.
+RC_TARGET="${WORK}/rc-target"
+stub_layout 2.0.0-rc.3 "$RC_TARGET"
+mkdir -p "${RC_TARGET}/semver-checks/local-rcprobe-2_0_0_rc_3-fake-hash/target/doc"
+cp "$CUR" "${RC_TARGET}/semver-checks/local-rcprobe-2_0_0_rc_3-fake-hash/target/doc/rcprobe.json"
+
+for how in "--cache-root" "default cache root"; do
+  if [[ "$how" == "--cache-root" ]]; then
+    run_stubbed --crate rcprobe --cache-root "${RC_TARGET}/semver-checks"
+  else
+    run_stubbed --crate rcprobe
+  fi
+  if [[ "$RC" -ne 1 ]]; then
+    fail_case "pre-release/${how}: expected exit 1 from the probe pair for 2.0.0-rc.3, got ${RC}" "$OUT"
+  elif [[ "$OUT" != *"local-rcprobe-2_0_0_rc_3-fake-hash/target/doc/rcprobe.json"* ]]; then
+    fail_case "pre-release/${how}: the run did not read the 2_0_0_rc_3 document" "$OUT"
+  elif [[ "$OUT" != *"7 changed"* ]]; then
+    fail_case "pre-release/${how}: the pair did not produce the 7 known changes" "$OUT"
+  else
+    pass_case "pre-release 2.0.0-rc.3 is found under 2_0_0_rc_3 (${how}, exit 1)"
+  fi
+done
+
+# --- 17. No per-version document: the flat one is read when its version matches.
+FLAT_TARGET="${WORK}/flat-target"
+stub_layout 2.0.0-rc.3 "$FLAT_TARGET"
+# What a redirected build leaves: the per-version directory, with no target/doc.
+mkdir -p "${FLAT_TARGET}/semver-checks/local-rcprobe-2_0_0_rc_3-fake-hash" "${FLAT_TARGET}/doc"
+: > "${FLAT_TARGET}/semver-checks/local-rcprobe-2_0_0_rc_3-fake-hash/Cargo.toml"
+with_version "$CUR" "${FLAT_TARGET}/doc/rcprobe.json" 2.0.0-rc.3
+# #13958: fixed times, so the flat document is newer than the baseline on
+# every filesystem, whatever its timestamp resolution.
+FLAT_BASE="${FLAT_TARGET}/semver-checks/cache/rcprobe-0_9_9-fake-hash.json"
+touch -t 202001010000 "$FLAT_BASE"
+touch -t 202001010100 "${FLAT_TARGET}/doc/rcprobe.json"
+
+run_stubbed --crate rcprobe
+if [[ "$RC" -ne 1 ]]; then
+  fail_case "flat/match: expected exit 1 from the flat document, got ${RC}" "$OUT"
+elif [[ "$OUT" != *"current:  ${FLAT_TARGET}/doc/rcprobe.json"* ]]; then
+  fail_case "flat/match: the run did not name the flat document as current" "$OUT"
+elif [[ "$OUT" != *"crate_version 2.0.0-rc.3 checked"* ]]; then
+  fail_case "flat/match: the flat document was read without saying its version was checked" "$OUT"
+elif [[ "$OUT" != *"7 changed"* ]]; then
+  fail_case "flat/match: the pair did not produce the 7 known changes" "$OUT"
+else
+  pass_case "a flat document whose crate_version matches is compared (exit 1)"
+fi
+
+# --- 17b. #13958: a flat document whose crate_version matches but which is
+#          older than the baseline is left from an earlier build of the same
+#          version, so it is never compared.
+touch -t 201901010000 "${FLAT_TARGET}/doc/rcprobe.json"
+run_stubbed --crate rcprobe
+if [[ "$RC" -eq 0 ]]; then
+  fail_case "flat/stale: exited 0 over a document older than the baseline" "$OUT"
+elif [[ "$RC" -ne 3 ]]; then
+  fail_case "flat/stale: expected exit 3 (no verdict), got ${RC}" "$OUT"
+elif [[ "$OUT" != *"is not newer than the baseline"* ]]; then
+  fail_case "flat/stale: refused without naming the stale-document reason" "$OUT"
+elif [[ "$OUT" == *"CHANGED"* || "$OUT" == *"TYPES "* ]]; then
+  fail_case "flat/stale: refused, but only after comparing the document" "$OUT"
+else
+  pass_case "a flat document older than the baseline is NO VERDICT (exit 3)"
+fi
+
+# --- 18. A flat document from another build, or one that does not parse, is
+#         never compared.
+for row in "mismatch" "malformed"; do
+  if [[ "$row" == "mismatch" ]]; then
+    with_version "$CUR" "${FLAT_TARGET}/doc/rcprobe.json" 2.0.0-rc.2
+    want="'2.0.0-rc.2', not '2.0.0-rc.3'"
+  else
+    cp "${FIXTURES}/malformed.json" "${FLAT_TARGET}/doc/rcprobe.json"
+    want="'<unreadable>', not '2.0.0-rc.3'"
+  fi
+  run_stubbed --crate rcprobe
+  if [[ "$RC" -eq 0 ]]; then
+    fail_case "flat/${row}: exited 0 over a document from another build" "$OUT"
+  elif [[ "$RC" -ne 3 ]]; then
+    fail_case "flat/${row}: expected exit 3 (no verdict), got ${RC}" "$OUT"
+  elif [[ "$OUT" != *"$want"* ]]; then
+    fail_case "flat/${row}: refused without naming both versions (${want})" "$OUT"
+  elif [[ "$OUT" == *"CHANGED"* || "$OUT" == *"TYPES "* ]]; then
+    fail_case "flat/${row}: refused, but only after comparing the document" "$OUT"
+  else
+    pass_case "a flat document that is ${row} is NO VERDICT (exit 3)"
+  fi
+done
+
+# --- 19. A stable version with the nested layout is read as before, even when
+#         a flat document of the same version sits beside it.
+STABLE_TARGET="${WORK}/stable-target"
+stub_layout 1.4.2 "$STABLE_TARGET"
+mkdir -p "${STABLE_TARGET}/semver-checks/local-rcprobe-1_4_2-fake-hash/target/doc" "${STABLE_TARGET}/doc"
+cp "$CUR" "${STABLE_TARGET}/semver-checks/local-rcprobe-1_4_2-fake-hash/target/doc/rcprobe.json"
+with_version "$BASE" "${STABLE_TARGET}/doc/rcprobe.json" 1.4.2
+
+run_stubbed --crate rcprobe
+if [[ "$RC" -ne 1 ]]; then
+  fail_case "stable/nested: expected exit 1 from the nested pair, got ${RC}" "$OUT"
+elif [[ "$OUT" != *"current:  ${STABLE_TARGET}/semver-checks/local-rcprobe-1_4_2-fake-hash/target/doc/rcprobe.json"* ]]; then
+  fail_case "stable/nested: the nested document was not the one compared" "$OUT"
+elif [[ "$OUT" == *"flat rustdoc output"* ]]; then
+  fail_case "stable/nested: the flat document was consulted although a nested one exists" "$OUT"
+elif [[ "$OUT" != *"7 changed"* ]]; then
+  fail_case "stable/nested: the pair did not produce the 7 known changes" "$OUT"
+else
+  pass_case "a stable version reads the nested document, not the flat one (exit 1)"
 fi
 
 echo

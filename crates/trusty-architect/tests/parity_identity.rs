@@ -41,7 +41,8 @@ fn parity_reports_identity_and_fallback_numbers() -> TestResult {
     let t = parse_iso("2026-11-21T14:00:00Z").ok_or("ts")?;
     let pm = key("mcp:tm-a", "pm_message", "f1");
     let idle_shadow = key("tm-b", "idle", "since-1-aaa");
-    let idle_live = key("tm-b", "idle", "since-1-bbb");
+    // #11826: epochs 899 s apart, so no relaxed idle rule pairs them either.
+    let idle_live = key("tm-b", "idle", "since-900-bbb");
     let mut recs = String::new();
     for n in 0..8 {
         let rec = if n == 0 {

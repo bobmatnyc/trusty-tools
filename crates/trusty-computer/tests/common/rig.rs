@@ -284,6 +284,16 @@ impl Rig {
 
     /// As [`Rig::with`], the grant carrying `max_actions` when given (#12941).
     pub fn with_cap(extra: &[&str], window: u64, max_actions: Option<u64>) -> Rig {
+        Rig::build(extra, window, max_actions, Duration::from_millis(500))
+    }
+
+    /// As [`Rig::new`], the broker's dialog timeout set to `timeout`.
+    // #13718: a test that holds the dialog open must not race the 500 ms timeout.
+    pub fn with_dialog_timeout(timeout: Duration) -> Rig {
+        Rig::build(&["type_text", "set_value"], WINDOW, None, timeout)
+    }
+
+    fn build(extra: &[&str], window: u64, max_actions: Option<u64>, timeout: Duration) -> Rig {
         let dir = short_tmp();
         let state = dir.path().join("s");
         let readback = dir.path().join("fixture.json");
@@ -305,7 +315,7 @@ impl Rig {
         let host = Arc::new(FakeHost::default());
         let broker = Broker::new(sup, &state, clock, dialog.clone()).expect("broker");
         let broker = broker
-            .with_dialog_timeout(Duration::from_millis(500))
+            .with_dialog_timeout(timeout)
             .with_app_resolver(resolver.clone())
             .with_pasteboard(pasteboard.clone())
             .with_quitter(quitter.clone())

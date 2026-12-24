@@ -29,6 +29,7 @@ use super::daemon::{
     SEARCH_CALL_TIMEOUT,
 };
 use super::identity;
+use super::project_folder;
 use super::report::StageOutcome;
 
 /// Stage name for the trusty-search index registration.
@@ -46,6 +47,9 @@ pub const STAGE_INDEX: &str = "index-register";
 /// Test: asserted in `tests`.
 pub const STAGE_PALACE: &str = "palace-create";
 
+/// Stage name the install tail reports for a skipped `.mcp.json` patch (#13454).
+pub const STAGE_MCP: &str = "mcp-json";
+
 /// A failed [`StageOutcome`] helper.
 ///
 /// Why: the failure-construction boilerplate repeats across both stages;
@@ -58,6 +62,7 @@ fn fail(stage: &str, detail: impl Into<String>) -> StageOutcome {
         ok: false,
         changed: false,
         detail: detail.into(),
+        skipped: None,
     }
 }
 
@@ -73,6 +78,17 @@ fn noop(stage: &str, detail: impl Into<String>) -> StageOutcome {
         ok: true,
         changed: false,
         detail: detail.into(),
+        skipped: None,
+    }
+}
+
+/// A project-bound stage that did not run because there is no project folder.
+///
+/// Test: `no_project_folder_skips_both_stages_without_a_daemon_call`.
+pub(crate) fn skip_no_project(stage: &str) -> StageOutcome {
+    StageOutcome {
+        skipped: Some(project_folder::REASON),
+        ..noop(stage, project_folder::HINT)
     }
 }
 
@@ -128,6 +144,7 @@ pub async fn register_index(
             ok: true,
             changed: true,
             detail: format!("registered index '{id}'"),
+            skipped: None,
         })
     } else {
         Ok(noop(
@@ -213,6 +230,7 @@ pub async fn create_palace(
             ok: true,
             changed: true,
             detail: format!("created palace '{name}'"),
+            skipped: None,
         }),
         Err(e) => Ok(fail(STAGE_PALACE, format!("palace_create: {e:#}"))),
     }
@@ -249,13 +267,45 @@ fn is_not_found(e: &anyhow::Error) -> bool {
 ///
 /// Why: the caller wants a single entry point that provisions the index then the
 /// palace; resolving each stage's transport here keeps `mod.rs` thin.
-/// What: resolves trusty-search's and trusty-memory's sockets, runs
+/// What: first asks [`project_folder::find`] whether there is a project to set
+/// up (#13727). Both stages need one: the palace is named after the project, and
+/// the index would otherwise register whatever folder the user is in, such as
+/// the home folder. `home` itself never counts as a project. No project skips
+/// both; a test that fails, fails both.
+/// Then resolves trusty-search's and trusty-memory's sockets, runs
 /// [`register_index`] then [`create_palace`], and collects the two
 /// [`StageOutcome`]s. Each transport's own init failure fails only the stage it
 /// serves — an unresolvable data directory has nothing to do with whether the
 /// index registered — so the report still renders either way.
-/// Test: side-effecting (network); the individual stages are unit-tested.
-pub async fn run_stages(project_root: &std::path::Path) -> Vec<StageOutcome> {
+/// Test: `no_project_folder_skips_both_stages_without_a_daemon_call`,
+/// `an_empty_git_repository_still_runs_both_stages`,
+/// `an_unanswerable_folder_test_fails_the_stages`.
+pub async fn run_stages(
+    project_root: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> Vec<StageOutcome> {
+    run_stages_for(project_root, project_folder::find(project_root, home)).await
+}
+
+/// [`run_stages`] with the [`project_folder::find`] answer already taken.
+///
+/// Why (#13454): the install tail asks once and also gates the `.mcp.json`
+/// patch on that one answer.
+/// Test: `install::no_project_tests::a_read_only_non_project_cwd_installs_with_exit_0_13454`.
+pub(crate) async fn run_stages_for(
+    project_root: &std::path::Path,
+    folder: anyhow::Result<Option<std::path::PathBuf>>,
+) -> Vec<StageOutcome> {
+    // #13727: decided before any stage runs, never from a stage's error.
+    match folder {
+        Ok(Some(_)) => {}
+        Ok(None) => return vec![skip_no_project(STAGE_INDEX), skip_no_project(STAGE_PALACE)],
+        Err(e) => {
+            let why = format!("cannot tell whether this is a project folder: {e:#}");
+            return vec![fail(STAGE_INDEX, &why), fail(STAGE_PALACE, &why)];
+        }
+    }
+
     let mut out = Vec::with_capacity(2);
 
     out.push(match search_socket() {

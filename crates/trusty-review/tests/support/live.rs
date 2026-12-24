@@ -142,7 +142,8 @@ pub fn live_settings(env: Env<'_>) -> Result<Option<LiveSettings>, String> {
 /// Whether `model` has a Bedrock price; an unpriced model would meter as $0
 /// and slip past the cap.
 pub fn is_priced(model: &str) -> bool {
-    estimate_bedrock_cost_usd(strip_provider_prefix(model), 1_000_000, 1_000_000) > 0.0
+    estimate_bedrock_cost_usd(strip_provider_prefix(model), 1_000_000, 1_000_000)
+        .is_some_and(|cost| cost > 0.0)
 }
 
 /// How a live run ended.

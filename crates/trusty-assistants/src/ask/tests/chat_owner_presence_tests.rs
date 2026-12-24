@@ -675,6 +675,7 @@ async fn run_approved_cannot_grant_or_propose_through_permission() {
         thread_id: ask_thread_id(home.id()),
         session: "thr_00000000000012e5".into(),
         account: None,
+        facts_check: None,
         state: ActionState::Pending,
     };
     let result = LiveRunner.run(&home, &action).await;
@@ -764,6 +765,7 @@ fn stored_save(home: &AssistantHome, args: Value) -> StoredAction {
         thread_id: ask_thread_id(home.id()),
         session: "thr_00000000000012e5".into(),
         account: None,
+        facts_check: None,
         state: ActionState::Pending,
     }
 }

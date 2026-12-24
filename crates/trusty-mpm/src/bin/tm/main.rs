@@ -33,7 +33,6 @@ use commands::{
     daemon::{restart, run_daemon, start, stop_daemon},
     generate::generate,
     hooks::clean as hooks_clean,
-    install::install,
     launch::{connect, launch},
     launch_home::launch_home,
     managed_workspace::LaunchDir,
@@ -528,20 +527,8 @@ async fn main() -> anyhow::Result<()> {
         Some(tui @ Command::Tui { .. }) => commands::projects::run_tui(tui).await,
         Some(Command::Telegram { cmd }) => telegram(&url, cmd).await,
         Some(Command::Slack { cmd }) => slack(cmd).await,
-        Some(Command::Install {
-            force,
-            reset_agents,
-            reset_agents_workspaces,
-            reconcile_skills,
-        }) => {
-            install(
-                force,
-                reset_agents,
-                reset_agents_workspaces,
-                reconcile_skills,
-            )
-            .await
-        }
+        // #13504: the whole variant, so a new flag never grows `main.rs` (SLOC cap).
+        Some(cmd @ Command::Install { .. }) => commands::install::run_cli(cmd).await,
         Some(Command::Reinstall(args)) => commands::reinstall::run(args).await,
         // #8454: the mode dispatch lives in `hook_mode` (500-SLOC cap).
         Some(hook @ Command::Hook { .. }) => {

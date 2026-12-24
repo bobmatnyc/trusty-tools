@@ -72,6 +72,24 @@ $R record --out $D/full-file.json --seed full=r -- $P/ac_driver.py '{ROOT}/r'
 $R replay $D/*.json -- <target>/debug/examples/replay_port architect_config
 ```
 
+### technical_level from the bundled copy (#12291)
+
+The `technical_level/` recordings that print the hook line (`table`,
+`values`, the `read-*` runs of a readable store) are re-recorded from the
+bundled `python/trusty-architect/scripts` at the commit `source.txt` names
+(#12433: the bundled copy is the truth); it prints `TECH LEVEL`, the
+reference above printed `TECHNICAL LEVEL`. Every other byte matched. The
+bundled module has no `below_engineer`, so `driver.py` applies that
+definition over the module's `LEVELS` and `normalize`. Regenerate with the
+bundled scripts at that commit exported to a sandbox `P` (under
+`/private/tmp`), `driver.py` copied there as `tl_driver.py`, and each
+recording's own argv, env and seeded files:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/technical_level
+$R record --out $D/read-set.json --seed S/q=q -- $P/tl_driver.py read '{ROOT}/q'
+```
+
 ## architect_config_bundled (#12433)
 
 Thirteen runs of `architect_config.py` from the bundled
@@ -1377,4 +1395,25 @@ cp $D/driver.py $P/am_driver.py    # $P: the frozen modules, under a path with n
 $R record --clock 1795784400 --out $D/serve-malformed.json --stdin-file $S/stdin/malformed.jsonl -- $P/am_driver.py serve
 $R record --clock 1795784400 --out $D/list-all.json --seed $S/full/inbox=inbox -- $P/am_driver.py list
 $R replay $D/*.json -- <target>/debug/examples/replay_port architect_mcp
+```
+
+## runtime_selftest
+
+Twenty-five runs of the Architect's `runtime_selftest.py` (#12087), replayed in
+`tests/replay_runtime_selftest.rs` against `examples/replay_port.rs
+runtime_selftest`. `gen_runtime_selftest.py` builds every input and records;
+`runtime_selftest/driver.py` runs the frozen script on the sandbox, with the
+file ages, exec bits, SQLite file and dashboard replies that `case.json`
+names; `shim.py` freezes the clock of the script's children and gives the
+ledger the made-up code `zq` (`Options::prefix` in the port). The source
+record is `tests/fixtures/runtime_selftest/source.json`.
+
+Both sides run the sandbox's own `scripts/ilio.py` and
+`scripts/ledger_spec_check.py`, small stand-ins: the port starts those Python
+files, it does not port them. Not recordable: the traceback the script shows
+when its sync child crashes (the Rust child prints one line), a timeout, and
+the live Rust poller; `tests/runtime_selftest_checks.rs` covers those.
+
+```sh
+python3 -B tests/fixtures/replay/gen_runtime_selftest.py $FROZEN/scripts trusty-architect-replay
 ```

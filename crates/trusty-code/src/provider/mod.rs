@@ -86,5 +86,7 @@ pub use routing::{
 // #12707: assets tests set `TCODE_PM_MODEL` under the same lock.
 #[cfg(test)]
 pub(crate) use routing::TOP_LEVEL_OVERRIDE_ENV_LOCK;
+// #13775: the meter shows an unlisted window as unknown.
+pub(crate) use routing::known_context_window;
 pub use together::TogetherProvider;
 pub use traits::{Provider, ToolChoice};

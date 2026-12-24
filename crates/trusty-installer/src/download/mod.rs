@@ -30,7 +30,8 @@ mod archive_unavailable;
 // #12262: the typed fault behind a fallback that must not read as "no release".
 mod prebuilt_failure;
 // #9974: a prebuilt that places the launcher takes cargo's record of it over.
-mod cargo_record;
+// #13842: crate-visible for `tctl uninstall`'s cargo-metadata read.
+pub(crate) mod cargo_record;
 // #12470: a CLI that needs its companion binary beside it.
 mod companions;
 // Tools released outside this workspace (tga, trusty-audit) — ruling 2026-09-28.
@@ -39,6 +40,7 @@ pub mod fetch;
 // #6231: the `--version` probe of a just-written binary, retried on ETXTBSY.
 pub(crate) mod fresh_exec;
 pub mod glibc;
+mod glibc_need;
 // #5491: pinned-version, fail-closed install path for consumers that pin exact
 // versions — additive; `try_install_prebuilt` below keeps its latest+fallback
 // semantics for its existing callers.
@@ -287,18 +289,19 @@ pub(crate) async fn try_install_prebuilt_at(
 ///
 /// Why (#10584): `tctl install` must never replace a newer dev build with an
 /// older `latest`.
-/// What: production endpoints; `installed` is the build already at the
-/// destination (`None` when nothing is installed).
+/// What: `endpoints` (#14016: injected so a test drives `install_one_in`);
+/// `installed` is the build already at the destination (`None` when nothing
+/// is installed).
 /// Test: `mod_tests::a_release_older_than_the_installed_build_is_refused_before_download`.
 pub(crate) async fn try_install_prebuilt_no_downgrade(
+    endpoints: &pinned::Endpoints<'_>,
     crate_name: &str,
     install_dir: &std::path::Path,
     installed: Option<&version_guard::InstalledBuild>,
 ) -> Outcome {
-    let endpoints = pinned::Endpoints::for_crate(crate_name);
     try_install_prebuilt_guarded_at(
         &http_client(),
-        &endpoints,
+        endpoints,
         crate_name,
         install_dir,
         None,
@@ -607,6 +610,14 @@ async fn install_from_urls(
              its CLI; refusing a partial install"
         )
         .into());
+    }
+
+    // #13712: refuse a binary this host's glibc cannot run, before it is placed
+    // and before the health gate; the caller falls back to a source build.
+    let host_glibc = glibc::host_glibc_version();
+    for name in &binary_names {
+        glibc_need::check_binary(crate_name, &extract_dir.join(name), host_glibc)
+            .map_err(anyhow::Error::from)?;
     }
 
     // Atomically place into the install directory.
@@ -1107,3 +1118,7 @@ mod cargo_record_tests;
 // #12262, #12278: the trusty-summarizer archive path, incl. the clean-HOME check.
 #[cfg(test)]
 pub(crate) mod summarizer_release_tests;
+
+// #13675: release.yml's trusty-browser block against the installer.
+#[cfg(test)]
+mod browser_release_tests;

@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use super::probe::probe_member_health;
 use super::probe_http::ProbeOutcome;
-use super::stable_set::stable_set;
+use super::stable_set::{default_scope_with, is_on_host, stable_set, StableMember};
 use super::update_engine::installed_version;
 use crate::output::render_json;
 
@@ -108,6 +108,16 @@ impl StatusReport {
     }
 }
 
+/// The members `tctl status` reports on: the bare scope (#13770).
+///
+/// Why: an absent opt-in member is not part of this host's stack, so it must
+/// not leave a healthy host `incomplete`.
+/// What: [`default_scope_with`] over [`stable_set`], `present` injected.
+/// Test: `tests::an_absent_opt_in_member_leaves_status_ready_13770`.
+fn swept(present: impl Fn(&StableMember) -> bool) -> Vec<StableMember> {
+    default_scope_with(stable_set(), present)
+}
+
 /// Handle `tctl status`.
 ///
 /// Why: Phase-1 stack summary (#1316 priority 5).
@@ -118,7 +128,7 @@ impl StatusReport {
 /// Test: Side-effecting (probes); the report logic is tested via `StatusReport`.
 pub fn run(json: bool) -> i32 {
     let mut members = Vec::new();
-    for m in stable_set() {
+    for m in swept(is_on_host) {
         let installed = installed_version(&m.binary);
         let (health, daemon, detail) = if m.daemon {
             // #4246: the probe is now typed; `status` renders the flat word.
@@ -317,6 +327,28 @@ mod tests {
         let v = serde_json::to_value(&report).expect("serialises");
         assert_eq!(v["members"][1]["health"], "not_installed");
         assert!(v["members"][1].get("internal").is_none(), "{v}");
+    }
+
+    /// Why (#13770): with trusty-review absent, every other member healthy
+    /// still read `incomplete`.
+    /// What: the swept set without trusty-review's binary holds no review
+    /// row; rows for it, each installed and healthy, read `ready`, exit 0.
+    /// With the binary present the row returns.
+    /// Test: This is the test.
+    #[test]
+    fn an_absent_opt_in_member_leaves_status_ready_13770() {
+        let absent = |m: &StableMember| !m.is_opt_in();
+        let members: Vec<MemberStatus> = swept(absent)
+            .into_iter()
+            .map(|m| ms(&m.crate_name, Some("1.0.0"), "healthy", m.daemon))
+            .collect();
+        assert!(members.iter().all(|m| m.member != "trusty-review"));
+        let report = StatusReport::build(members);
+        assert_eq!(report.verdict, "ready");
+        assert_eq!(report.exit_code(), 0);
+        assert!(swept(|_| true)
+            .iter()
+            .any(|m| m.crate_name == "trusty-review"));
     }
 
     /// Why (#10130): the internal exemption must not hide a real gap.

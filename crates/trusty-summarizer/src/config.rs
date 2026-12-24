@@ -47,6 +47,8 @@ pub struct Config {
     pub convert: ConvertConfig,
     /// The warm server.
     pub warm: WarmConfig,
+    /// `open`: when a document is served whole (#13630).
+    pub read: ReadConfig,
     /// Free-form options per backend name, passed to that backend's factory:
     /// `[backends.extractive] max_sentences = 3`.
     pub backends: BTreeMap<String, toml::Table>,
@@ -65,6 +67,7 @@ impl Default for Config {
             cache: CacheConfig::default(),
             convert: ConvertConfig::default(),
             warm: WarmConfig::default(),
+            read: ReadConfig::default(),
             backends: BTreeMap::new(),
         }
     }
@@ -230,6 +233,32 @@ pub fn default_labels() -> Vec<Label> {
         description: description.into(),
     })
     .collect()
+}
+
+/// `[read]`: the one limit every caller of `open` shares (#13630).
+///
+/// Why: the read hook, the agent prompts and the README each carried their
+/// own number; one setting means a ruling changes one value.
+/// What: a document whose `tokens_est` is at or under `full_max_tokens` is
+/// served whole; above it, the cached summary and the outline. Not in the
+/// cache key: it picks the form, it never changes a cached result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReadConfig {
+    /// Largest `tokens_est` served as full text, for every format.
+    pub full_max_tokens: usize,
+}
+
+/// The default [`ReadConfig::full_max_tokens`].
+// #13630: single 8,000 limit (D7s)
+pub const DEFAULT_FULL_MAX_TOKENS: usize = 8_000;
+
+impl Default for ReadConfig {
+    fn default() -> Self {
+        ReadConfig {
+            full_max_tokens: DEFAULT_FULL_MAX_TOKENS,
+        }
+    }
 }
 
 /// `[cache]`

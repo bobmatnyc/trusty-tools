@@ -15,7 +15,7 @@
 
 use crate::agents::AgentConfig;
 use crate::prompt::preamble::{BASE_PREAMBLE, BATCH_WRITE_GUIDANCE, FILE_DISCOVERY_GUIDANCE};
-use crate::tools::ToolRegistry;
+use crate::tools::{FINISH_TASK_TOOL_NAME, ToolRegistry};
 
 /// Section separator between assembled prompt blocks (parity-spec §2).
 ///
@@ -91,6 +91,19 @@ pub const GATED_SECTIONS: &[(&str, &[&str], bool)] = &[
     (BATCH_WRITE_GUIDANCE, BATCH_WRITE_TOOLS, false),
     (DISCOVERY_GUIDANCE, DISCOVERY_GUIDANCE_TOOLS, true),
 ];
+
+/// DailyDriver section stating that the harness adds `finish_task` (#13698).
+///
+/// Why: the harness registers `finish_task` on top of the tools an agent is
+/// configured with (`run_task::execute_run_task`, the Claude-tools floor), so
+/// the model is sent a tool its own instructions may not list. The tool stays
+/// because it carries the structured completion report (#2072).
+/// What: appended after the gated sections, before the skills catalog, only in
+/// `DailyDriver` and only when the run's registry carries `finish_task`.
+/// Test: `prompt::tests::finish_task_note_present_exactly_when_registered`.
+const FINISH_TASK_NOTE: &str = "## Harness tool\n\n\
+The harness adds the `finish_task` tool to this run, in addition to the tools \
+your instructions name. Call it once, at the end, to report the result.";
 
 /// Whether `tools` carries every name a guidance section mentions (#4602).
 ///
@@ -215,8 +228,10 @@ pub fn assemble_system_prompt(
 /// `glob`/`grep`/`list_dir`/`search_code`/`write_files`. `None` means the
 /// caller knows of no registry and no tool-instructing section is emitted. This
 /// gates on the registry, never on the model, so a parity run's prompt stays
-/// byte-identical across models.
+/// byte-identical across models. (#13698) `DailyDriver` then appends
+/// `FINISH_TASK_NOTE` when the registry carries `finish_task`.
 /// Test: `prompt::tests::daily_driver_appends_discovery_guidance`,
+/// `prompt::tests::finish_task_note_present_exactly_when_registered`,
 /// `prompt::tests::daily_driver_appends_skills_catalog`,
 /// `prompt::tests::parity_ignores_skills_catalog`,
 /// `prompt::tests::parity_omits_discovery_guidance`,
@@ -239,6 +254,10 @@ pub fn assemble_system_prompt_for_mode(
             continue;
         }
         push_section(&mut out, section);
+    }
+    // #13698: say so when the harness adds a tool the agent did not configure.
+    if daily_driver && registry_carries_all(tools, &[FINISH_TASK_TOOL_NAME]) {
+        push_section(&mut out, FINISH_TASK_NOTE);
     }
     // The skills catalog instructs no tcode tool call, so it is appended
     // whenever DailyDriver supplies a non-empty one.

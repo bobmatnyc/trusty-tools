@@ -182,7 +182,11 @@ fn targets_at<T>(
         let segment = joined.unwrap_or(raw.trim());
         out.extend(per_segment(segment)?);
         match shell_lex::wrapped_command(segment) {
-            shell_lex::WrappedCommand::Inner(inner) => {
+            shell_lex::WrappedCommand::Inner(mut inner) => {
+                // An `env -S` string opens with more of `env`'s own options.
+                if writes && inner.trim_start().starts_with('-') {
+                    inner.insert_str(0, "env ");
+                }
                 out.extend(targets_at(&inner, depth + 1, per_segment, writes, judged)?);
             }
             shell_lex::WrappedCommand::Unlexable => return Err(UNLEXABLE_WRAPPER),
