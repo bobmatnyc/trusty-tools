@@ -15,6 +15,8 @@ use trusty_browser::proof::{Hello, Role, pairing_proof};
 use super::secrets::Secrets;
 use super::*;
 
+#[path = "headers_live.rs"]
+mod live;
 #[path = "headers_takeover.rs"]
 mod takeover;
 

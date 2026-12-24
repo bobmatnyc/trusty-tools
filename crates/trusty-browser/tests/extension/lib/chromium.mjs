@@ -140,7 +140,9 @@ export async function withChromium(t, fixture, body, {prelude = "", hosts = ["ht
   const proc = spawn(binary, args, {stdio:["ignore", "ignore", "ignore", "pipe", "pipe"]});
   // node:test does not stop a timed-out test's body; killing the browser fails every pending CDP command,
   // so the body reaches its finally and the process exits instead of hanging on a command never answered.
-  t.signal.addEventListener("abort", () => proc.kill(), {once:true});
+  // #14102: a browser that hangs does not answer SIGTERM either, so SIGKILL follows.
+  const stop = () => { proc.kill(); setTimeout(() => proc.kill("SIGKILL"), 5000).unref(); };
+  t.signal.addEventListener("abort", stop, {once:true});
   try {
     const send = pipe(proc);
     const sessionId = await attachWorker(send);
@@ -193,9 +195,10 @@ export async function withChromium(t, fixture, body, {prelude = "", hosts = ["ht
     return await body({run, openPage, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
   } finally {
     if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
-      await new Promise(done => { proc.once("exit", done); proc.kill(); });
+      await new Promise(done => { proc.once("exit", done); stop(); });
     }
     server.close();
-    rmSync(work, {recursive:true, force:true});
+    // The helpers of a killed browser may still write for a moment.
+    rmSync(work, {recursive:true, force:true, maxRetries:10, retryDelay:100});
   }
 }
