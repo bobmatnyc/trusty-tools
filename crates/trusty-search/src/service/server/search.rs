@@ -879,7 +879,8 @@ pub(crate) async fn search_report(
     // `search_health` reports it unhealthy instead of `ok`. #8600: a pooled
     // embed already recorded it in `EmbedPool::embed`; count only the no-pool
     // fallback (the boot window before the pool installs), never twice.
-    if vector_lane_error.is_some() && !indexer.has_embed_pool() {
+    // #10193: a missed vector-lane deadline is the store's, not the embedder's.
+    if vector_lane_error.is_some() && !timings.vector_deadline_missed && !indexer.has_embed_pool() {
         state.embedder_stall_tracker.record_timeout();
     }
     // Issue #64: defense-in-depth post-filter. Chunks are stored with `file`

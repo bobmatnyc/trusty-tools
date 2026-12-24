@@ -9,6 +9,7 @@
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{anyhow, Result};
@@ -98,30 +99,42 @@ impl VectorStore for UsearchStore {
         let started = Instant::now();
         // #10303: read before the graph lock (lock order).
         let tombstoned = self.has_tombstones().await;
-        let (matches, traverse_at) = {
-            let index = self.index.read().await;
-            // #8232: checked under the read lock the close's reset waits on.
-            self.refuse_if_closed("search")?;
-            split.on_view = self.is_view.load(Ordering::Acquire);
-            let traverse_at = Instant::now();
-            split.lock_wait = traverse_at - started;
-            // #9414: ask for at least the size-scaled beam (usearch searches
-            // with max(expansion_search, count)); hits are truncated below.
-            let count = super::hnsw_tuning::search_count(top_k, index.size());
-            let matches = if tombstoned {
-                // #10303: a tombstoned key is unmapped; keep it from taking a slot.
-                let key_to_id = self.key_to_id.read().await;
-                index.filtered_search(query, count, |key: usearch::Key| {
-                    key_to_id.contains_key(&key)
-                })
-            } else {
-                index.search(query, count)
-            }
-            .map_err(|e| anyhow!("usearch search failed: {e}"))?;
-            (matches, traverse_at)
+        // #10193: owned guards, so the traversal can run on the blocking pool.
+        let index = Arc::clone(&self.index).read_owned().await;
+        // #8232: checked under the read lock the close's reset waits on.
+        self.refuse_if_closed("search")?;
+        split.on_view = self.is_view.load(Ordering::Acquire);
+        // #10303: a tombstoned key is unmapped; keep it from taking a slot.
+        let live_keys = if tombstoned {
+            Some(Arc::clone(&self.key_to_id).read_owned().await)
+        } else {
+            None
         };
+        split.lock_wait = started.elapsed();
+        // #9414: ask for at least the size-scaled beam (usearch searches
+        // with max(expansion_search, count)); hits are truncated below.
+        let count = super::hnsw_tuning::search_count(top_k, index.size());
+        let query = query.to_vec();
+        // #10193: the FFI traversal page-faults on a cold mmap view for up to
+        // tens of seconds. On the blocking pool it no longer holds an async
+        // worker, so the caller's deadline can fire. A caller that gives up
+        // leaves this closure running to the end of the traversal; it then
+        // drops both read guards, so a queued writer waits at most that long.
+        let (matches, traverse) = tokio::task::spawn_blocking(move || {
+            let traverse_at = Instant::now();
+            let matches = match &live_keys {
+                Some(key_to_id) => index.filtered_search(&query[..], count, |key: usearch::Key| {
+                    key_to_id.contains_key(&key)
+                }),
+                None => index.search(&query[..], count),
+            };
+            (matches, traverse_at.elapsed())
+        })
+        .await
+        .map_err(|e| anyhow!("usearch search task failed: {e}"))?;
+        let matches = matches.map_err(|e| anyhow!("usearch search failed: {e}"))?;
         let map_at = Instant::now();
-        split.traverse = map_at - traverse_at;
+        split.traverse = traverse;
 
         let key_to_id = self.key_to_id.read().await;
         let mut hits = Vec::with_capacity(matches.keys.len());
@@ -159,7 +172,8 @@ impl VectorStore for UsearchStore {
     /// its chunk id via `key_to_id` and checks it against `path_prefix` /
     /// `repos` via [`super::path_match::matches_chunk_id`].
     /// What: holds `index` and `key_to_id` under READ locks for the duration
-    /// of the (synchronous) `filtered_search` FFI call — safe to hold both
+    /// of the (synchronous) `filtered_search` FFI call, which runs on the
+    /// blocking pool (#10193) — safe to hold both
     /// simultaneously because no code path in this store acquires them as
     /// writes together (see `upsert`/`upsert_batch`, which take them
     /// sequentially, never nested) — then maps `(key, dist)` matches back to
@@ -188,42 +202,58 @@ impl VectorStore for UsearchStore {
         // #12108: the same split as `search`; the key map is read once, so
         // its lock wait counts as graph lock wait.
         let started = Instant::now();
-        let index = self.index.read().await;
+        // #10193: owned guards and owned filter data, so the traversal and the
+        // key mapping run on the blocking pool; see `search` for what happens
+        // to the guards when the caller gives up.
+        let index = Arc::clone(&self.index).read_owned().await;
         self.refuse_if_closed("search")?;
-        let key_to_id = self.key_to_id.read().await;
+        let key_to_id = Arc::clone(&self.key_to_id).read_owned().await;
         let on_view = self.is_view.load(Ordering::Acquire);
-        let traverse_at = Instant::now();
-        // `key_to_id` resolves to chunk ids, not bare file paths — use
-        // `matches_chunk_id` (see `path_match` module docs for why the
-        // colon-suffix allowance it has must not leak into a bare-file-path
-        // check).
-        let filter = |key: usearch::Key| {
-            key_to_id.get(&key).is_some_and(|id| {
-                super::path_match::matches_chunk_id(id.as_str(), path_prefix, repos, shapes)
-            })
-        };
+        let lock_wait = started.elapsed();
         // #9414: the same size-scaled floor as `search`, truncated below.
         let count = super::hnsw_tuning::search_count(top_k, index.size());
-        let matches = index
-            .filtered_search(query, count, filter)
-            .map_err(|e| anyhow!("usearch filtered_search failed: {e}"))?;
-        let map_at = Instant::now();
-
-        let mut hits = Vec::with_capacity(matches.keys.len());
-        for (key, dist) in matches.keys.iter().zip(matches.distances.iter()) {
-            if let Some(chunk_id) = key_to_id.get(key) {
-                let score = 1.0 - *dist;
-                hits.push(VectorHit {
-                    chunk_id: chunk_id.clone(),
-                    score,
-                });
+        let query = query.to_vec();
+        let path_prefix = path_prefix.map(str::to_owned);
+        let repos = repos.to_vec();
+        let (hits, traverse, map) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let traverse_at = Instant::now();
+            // `key_to_id` resolves to chunk ids, not bare file paths — use
+            // `matches_chunk_id` (see `path_match` module docs for why the
+            // colon-suffix allowance it has must not leak into a bare-file-path
+            // check).
+            let filter = |key: usearch::Key| {
+                key_to_id.get(&key).is_some_and(|id| {
+                    super::path_match::matches_chunk_id(
+                        id.as_str(),
+                        path_prefix.as_deref(),
+                        &repos,
+                        shapes,
+                    )
+                })
+            };
+            let matches = index
+                .filtered_search(&query[..], count, filter)
+                .map_err(|e| anyhow!("usearch filtered_search failed: {e}"))?;
+            let map_at = Instant::now();
+            let mut hits = Vec::with_capacity(matches.keys.len());
+            for (key, dist) in matches.keys.iter().zip(matches.distances.iter()) {
+                if let Some(chunk_id) = key_to_id.get(key) {
+                    let score = 1.0 - *dist;
+                    hits.push(VectorHit {
+                        chunk_id: chunk_id.clone(),
+                        score,
+                    });
+                }
             }
-        }
-        hits.truncate(top_k);
+            hits.truncate(top_k);
+            Ok((hits, map_at - traverse_at, map_at.elapsed()))
+        })
+        .await
+        .map_err(|e| anyhow!("usearch filtered_search task failed: {e}"))??;
         record(VectorSplit {
-            lock_wait: traverse_at - started,
-            traverse: map_at - traverse_at,
-            map: map_at.elapsed(),
+            lock_wait,
+            traverse,
+            map,
             on_view,
         });
         Ok(hits)
@@ -644,6 +674,15 @@ impl VectorStore for UsearchStore {
     /// [`UsearchStore::try_demote_to_view`] (issue #2164).
     async fn demote_to_view(&self) -> Result<bool> {
         self.try_demote_to_view().await
+    }
+
+    /// #10193: see [`VectorStore::view_snapshot_path`]. A racing promote can
+    /// make the answer stale; the caller only reads the file ahead.
+    async fn view_snapshot_path(&self) -> Option<std::path::PathBuf> {
+        if !self.is_view.load(Ordering::Acquire) {
+            return None;
+        }
+        self.hnsw_path.read().await.clone()
     }
 
     /// See [`VectorStore::persist_and_demote_after_write_cooldown`]; delegates

@@ -203,6 +203,18 @@ pub trait VectorStore: Send + Sync {
         0
     }
 
+    /// The snapshot file this store serves its graph from as an mmap view,
+    /// or `None` when the graph is on the heap or the store has no file
+    /// (#10193).
+    ///
+    /// Why: the query path reads an idle view's file ahead of its traversal,
+    /// so the traversal does not take one random page fault per graph node.
+    /// What: `None` by default; `UsearchStore` answers its `hnsw_path` while
+    /// it is a view. Test: `an_idle_view_store_prefaults_once_per_idle_query`.
+    async fn view_snapshot_path(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// Predicate-scoped nearest-neighbour search (issue #3401).
     ///
     /// Why: a caller-supplied path/repo filter must not lose recall to
