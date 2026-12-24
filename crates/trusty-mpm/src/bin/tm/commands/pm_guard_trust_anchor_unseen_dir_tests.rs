@@ -1,9 +1,10 @@
 //! #13972: after code the guard does not read (a sourced file, zsh
 //! glob-qualifier code, an `eval`, a trap or alias body) the working
 //! directory is unknown, so a write that starts in it is refused whatever its
-//! name (Architect ruling 12-22 04:00Z); a sourced file or handler body the
-//! guard reads clear moves nothing (Architect ruling, Design A). Every sourced
-//! file lives under the fixture home; no row reads the host's `~/.cargo/env`.
+//! name (Architect ruling 12-22 04:00Z). A sourced file is unseen code whatever
+//! it holds (Architect ruling D-13972h1); a handler body the guard reads clear
+//! moves nothing. Every sourced file lives under the fixture home; no row
+//! reads the host's `~/.cargo/env`.
 
 use super::tests::{Fixture, fixture, payload, pm_env};
 use super::*;
@@ -139,20 +140,19 @@ fn a_relative_write_with_no_unseen_code_keeps_its_verdict_13972() {
     );
 }
 
-/// AC5 (Architect ruling 12-21): `. ~/.cargo/env; cargo build | tee
-/// build.log` is allowed with the log inside the working tree; the rustup
-/// file reads clear, so even a name that could be an anchor keeps the
-/// verdict it has with no source.
+/// Ruling D-13972h1: `. ~/.cargo/env; cargo build | tee build.log` is
+/// refused, though the rustup file changes no directory; the absolute path
+/// stays allowed.
 #[test]
-fn a_sourced_env_file_with_a_clear_body_is_exempt_13972() {
+fn a_relative_write_after_a_sourced_env_file_is_refused_13972() {
     let fx = with_env();
-    all_allowed(
+    all_allowed(&fx, &[". ~/.cargo/env; cargo build | tee @W/build.log"]);
+    all_refused(
         &fx,
         &[
             ". ~/.cargo/env; cargo build | tee build.log",
             "source ~/.cargo/env && cargo build 2>&1 | tee build.log",
             ". ~/.cargo/env; cargo build | tee -a ./logs/build.log",
-            ". ~/.cargo/env; cargo build | tee @W/build.log",
             ". ~/.cargo/env; tee config.toml",
             ". $HOME/.cargo/env; tee config.toml",
             "source \"$HOME/.cargo/env\" && tee config.toml",
@@ -164,7 +164,7 @@ fn a_sourced_env_file_with_a_clear_body_is_exempt_13972() {
 
 /// A sourced body holding a directory change, a handler, an alias, a source,
 /// `eval`, `exec`, qualifier text or a computed or path command word is
-/// unseen code; a body with none of them is not.
+/// unseen code; so is a body with none of them (ruling D-13972h1).
 #[test]
 fn a_sourced_body_with_unseen_code_is_unseen_code_13972() {
     let fx = fixture();
@@ -196,11 +196,11 @@ fn a_sourced_body_with_unseen_code_is_unseen_code_13972() {
         assert!(verdict.is_some(), "allowed after body {body:?}");
     }
     write_home(&fx, "x.env", b"export A=1\n");
-    assert_eq!(bash(&fx, ". ~/x.env; tee config.toml"), None);
+    assert!(refused_13972(&fx, ". ~/x.env; tee config.toml"));
 }
 
-/// The file is not read clear when the command can write it, or when the
-/// guard cannot read it in full: missing, a directory, too large, not text.
+/// A sourced file the command can write is unseen code, as is one the guard
+/// could not read in full: missing, a directory, too large, not text.
 #[test]
 fn a_written_or_unreadable_sourced_file_is_unseen_code_13972() {
     let fx = with_env();
@@ -220,10 +220,10 @@ fn a_written_or_unreadable_sourced_file_is_unseen_code_13972() {
     );
 }
 
-/// The exemption needs the command's one source, a literal operand with no
-/// `..`, and no `HOME` binding; a source in a handler body never has it.
+/// A source is unseen code whatever its operand's spelling, a `HOME` binding,
+/// a second source or a handler body around it.
 #[test]
-fn the_exemption_needs_one_literal_source_and_no_home_binding_13972() {
+fn a_source_with_any_operand_or_home_binding_is_unseen_code_13972() {
     let fx = with_env();
     std::fs::create_dir_all(fx.home.join("sub")).expect("mkdir sub");
     all_refused(
@@ -258,14 +258,13 @@ fn a_split_cd_in_a_sourced_body_is_unseen_code_13972() {
     }
 }
 
-/// #13972 fix round: rustup's `~/.cargo/env` reads clear: a `$` in a `case`
-/// subject, a pattern or an assigned value is not a command word. Text that
-/// only looks like a `case` fails closed (#13972 second round).
+/// Ruling D-13972h1: rustup's `~/.cargo/env` is unseen code, as is text that
+/// only looks like a `case` (#13972 second round).
 #[test]
-fn the_rustup_env_body_reads_clear_13972() {
+fn the_rustup_env_body_is_unseen_code_13972() {
     let fx = fixture();
     write_home(&fx, "x.env", RUSTUP_ENV.as_bytes());
-    assert_eq!(bash(&fx, ". ~/x.env; tee config.toml"), None);
+    assert!(refused_13972(&fx, ". ~/x.env; tee config.toml"));
     for body in [
         "'case' x in\nc${x}d '/q)'\n",
         "case x in\na) ';;'\nc${x}d '/q)'\nesac\n",
@@ -301,12 +300,11 @@ fn body_refused(fx: &Fixture, body: &str) -> bool {
     bash(fx, ". ~/x.env; tee config.toml").is_some()
 }
 
-/// #13972 second round (Architect ruling 19:56Z): a sourced body is clear only
-/// when every command is an assignment or an `export`, `readonly`, `typeset`
-/// or `declare` of `NAME` and `NAME=value` words. The first two bodies move
+/// A sourced body is unseen code whatever commands it holds, assignments and
+/// declarations included (ruling D-13972h1). The first two bodies move
 /// `zsh -f` to `/`.
 #[test]
-fn a_sourced_body_holds_only_allowlisted_commands_13972() {
+fn a_sourced_body_of_any_commands_is_unseen_code_13972() {
     let fx = fixture();
     let refused: Vec<&str> = [
         "a=c\nb=d\nrepeat 1 $a$b /\n",
@@ -333,13 +331,13 @@ fn a_sourced_body_holds_only_allowlisted_commands_13972() {
     assert!(refused.is_empty(), "allowed after bodies {refused:#?}");
     let clear =
         "# note\n\na=c\nb=d\nexport A=\"$a$b\" B\nreadonly C=${a}; typeset D=1\ndeclare E\n";
-    assert!(!body_refused(&fx, clear));
+    assert!(body_refused(&fx, clear));
 }
 
-/// #13972 second round: `case` arms hold the same allowlist; a fall-through
-/// (`;&`, `;;&`, `;|`), a quoted `esac` and an unclosed `case` fail closed.
+/// A sourced `case` body is unseen code, whatever its arms hold (ruling
+/// D-13972h1).
 #[test]
-fn a_sourced_case_body_follows_the_allowlist_13972() {
+fn a_sourced_case_body_is_unseen_code_13972() {
     let fx = fixture();
     let refused: Vec<&str> = [
         "case x in\nx) A=2 ;&\ny) B=3 ;;\nesac\n",
@@ -355,11 +353,10 @@ fn a_sourced_case_body_follows_the_allowlist_13972() {
     .collect();
     assert!(refused.is_empty(), "allowed after bodies {refused:#?}");
     let nested = "case \"$a\" in\n  x)\n    case $b in\n      y) A=1 ;;\n      *) ;;\n    esac\n    ;;\n  *) export B=2 ;;\nesac\n";
-    assert!(!body_refused(&fx, nested));
+    assert!(body_refused(&fx, nested));
 }
 
-/// #13972 second round: a venv `activate` body fails closed (accepted by the
-/// ruling): its function, `if` and `hash` are off the allowlist.
+/// #13972 second round: a venv `activate` body is unseen code.
 #[test]
 fn a_venv_activate_body_fails_closed_13972() {
     let fx = fixture();
@@ -367,11 +364,11 @@ fn a_venv_activate_body_fails_closed_13972() {
     assert!(body_refused(&fx, activate));
 }
 
-/// #13972 second round: every wrapper spelling keeps the narrowed exemption:
+/// #13972 second round: every wrapper spelling keeps the narrowed placement:
 /// its directory places only its own program's writes, after `;`, `&&` or
 /// `|` alike.
 #[test]
-fn each_wrapper_spelling_keeps_the_narrowed_exemption_13972() {
+fn each_wrapper_spelling_places_only_its_own_program_13972() {
     let fx = fixture();
     all_allowed(
         &fx,
@@ -528,13 +525,13 @@ fn plain_relative_writes_with_no_unseen_code_stay_allowed_13972() {
     );
 }
 
-/// AC4 (scope a): a sourced file the guard reads in full, with no `cd`, keeps
-/// a relative write's verdict.
+/// Ruling D-13972h1: a sourced file with no `cd` still refuses a relative
+/// write.
 #[test]
-fn a_clear_sourced_file_keeps_a_relative_write_allowed_13972() {
+fn a_sourced_file_with_no_cd_refuses_a_relative_write_13972() {
     let fx = fixture();
     write_home(&fx, "clear.env", b"export A=1\n");
-    all_allowed(
+    all_refused(
         &fx,
         &[
             ". ~/clear.env; tee zzz.txt",
@@ -656,8 +653,8 @@ fn only_an_unquoted_glued_dot_sources_a_file_13972() {
 }
 
 /// #13972 review (HIGH 1): a command before the source can rewrite the file
-/// in a way the guard does not model, so the exemption needs the source to
-/// run first and to be the only word naming the file.
+/// in a way the guard does not model; the source is unseen code with one or
+/// with none.
 #[test]
 fn a_write_the_guard_does_not_model_before_a_source_keeps_it_unseen_13972() {
     let fx = fixture();
@@ -675,14 +672,14 @@ fn a_write_the_guard_does_not_model_before_a_source_keeps_it_unseen_13972() {
         .filter(|c| !refused_13972(&fx, c))
         .collect();
     assert!(allowed.is_empty(), "allowed: {allowed:#?}");
-    all_allowed(&fx, &[". ~/.envz; tee zzz.txt"]);
+    all_refused(&fx, &[". ~/.envz; tee zzz.txt"]);
 }
 
 /// #13972 review (HIGH 2, PM ruling): a trap or alias body can rebind
-/// `HOME` before `~` expands, so a command that sets one, or runs an `eval`,
-/// gets no sourced-file exemption.
+/// `HOME` before `~` expands; a source beside one, or beside an `eval`, is
+/// unseen code.
 #[test]
-fn a_trap_or_alias_in_the_command_ends_the_source_exemption_13972() {
+fn a_source_beside_a_trap_alias_or_eval_is_unseen_code_13972() {
     let fx = fixture();
     write_home(&fx, ".envz", b"export A=1\n");
     let plain = fx.home.parent().expect("parent").join("plain");
@@ -717,4 +714,88 @@ fn a_control_operator_after_a_handler_echo_keeps_it_unseen_13972() {
         .filter(|c| !refused_13972(&fx, c))
         .collect();
     assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+/// #13972 review (HIGH 3): the shell expands the source command's own words
+/// and its unquoted here-document body before `.` reads the file, so a
+/// substitution there can rewrite the file first.
+#[test]
+fn a_substitution_on_the_source_command_keeps_it_unseen_13972() {
+    let fx = fixture();
+    write_home(&fx, ".envz", b"export A=1\n");
+    let rows = [
+        ". ~/.envz \"$(tar -xf x.tar -C ~)\"; tee config.toml",
+        ". ~/.envz <<EOF\n$(tar -xf x.tar -C ~)\nEOF\ntee config.toml",
+        "source ~/.envz `tar -xf x.tar -C ~`; tee config.toml",
+    ];
+    let allowed: Vec<&str> = rows
+        .into_iter()
+        .filter(|c| !refused_13972(&fx, c))
+        .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+/// Ruling D-13972h1: a source with no guarded write after it is allowed.
+#[test]
+fn a_source_with_no_guarded_write_after_it_stays_allowed_13972() {
+    all_allowed(
+        &with_env(),
+        &[
+            ". ~/.cargo/env",
+            ". ~/.cargo/env; cargo build",
+            "source ./x.sh && cargo test 2>&1",
+        ],
+    );
+}
+
+/// Ruling D-13972h1: the write alone in its own command keeps its verdict.
+#[test]
+fn the_write_in_its_own_command_keeps_its_verdict_13972() {
+    let fx = with_env();
+    all_allowed(&fx, &["cargo build | tee build.log", "tee config.toml"]);
+    all_refused(&fx, &["tee @A/config.toml"]);
+}
+
+/// Ruling D-13972h1: the refusal keeps its reason and names the way round.
+#[test]
+fn the_refusal_after_a_source_names_the_way_round_13972() {
+    let reason = bash(&with_env(), ". ~/.cargo/env; tee build.log").expect("refused");
+    for part in [
+        "`build.log` starts in the working directory",
+        "code the guard does not read (a sourced file,",
+        "Run the write in its own command",
+    ] {
+        assert!(reason.contains(part), "no {part:?} in: {reason}");
+    }
+}
+
+/// #13972 second round (Architect ruling 19:56Z): a trap or alias body is
+/// clear only when every command is on the allowlist, `case` arms included;
+/// a fall-through, a quoted `esac` and an unclosed `case` fail closed.
+#[test]
+fn a_handler_body_holds_only_allowlisted_commands_13972() {
+    let fx = fixture();
+    let command = |body: &str| format!("trap '{body}' DEBUG; tee config.toml");
+    for body in [
+        "a=c; export A=\"$a\" B; readonly C=${a}; typeset D=1; declare E",
+        "case \"$a\" in x) case $b in y) A=1 ;; *) ;; esac ;; *) export B=2 ;; esac",
+    ] {
+        assert_eq!(bash(&fx, &command(body)), None, "refused: {body}");
+    }
+    let allowed: Vec<&str> = [
+        "a=c; b=d; repeat 1 $a$b /",
+        "a=c; b=d; emulate zsh -c \"$a$b /\"",
+        "c\\d /",
+        "true",
+        "A=1 && B=2",
+        "export A=${B:-x}",
+        "A=$(true)",
+        "case x in x) A=2 ;& y) B=3 ;; esac",
+        "case x in x) \"esac\"; repeat 1 $a$b / ;; esac",
+        "case x in x) A=1 ;;",
+    ]
+    .into_iter()
+    .filter(|body| !refused_13972(&fx, &command(body)))
+    .collect();
+    assert!(allowed.is_empty(), "allowed after bodies {allowed:#?}");
 }

@@ -23,8 +23,8 @@
 //! working directory is unknown, so a write that starts in it — a relative
 //! path, `~+/…`, `~-/…`, or an expansion other than `$HOME` — cannot be
 //! placed and is refused ([`starts_in_cwd`]; Architect ruling 12-22 04:00Z,
-//! AC1, AC2, AC6). A sourced file the guard reads clear (`unseen_dir.rs`)
-//! moves nothing. Ruling 12-22 04:19Z: only the writes after the unseen code
+//! AC1, AC2, AC6). Every sourced file is such code (`unseen_dir.rs`; ruling
+//! D-13972h1). Ruling 12-22 04:19Z: only the writes after the unseen code
 //! are judged so. Fix round (Architect ruling 12-21 19:36Z): a wrapper's
 //! directory read in full, with every value rooted outside the working
 //! directory, still places the writes its own program makes.
@@ -38,9 +38,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::{AnchorWrite, Anchors, Placed, Resolved, dequote, has_shell_pattern, place, resolve};
-use crate::commands::pm_guard_bash::anchor_verbs::{
-    Assigned, names_read_past, opaque_dest, source_clears,
-};
+use crate::commands::pm_guard_bash::anchor_verbs::{Assigned, names_read_past, opaque_dest};
 use crate::commands::pm_guard_work_budget::{RESOLVE, spend};
 
 /// How a directory follows from the command.
@@ -118,10 +116,7 @@ impl WorkDirs {
                     record(&program);
                 }
                 // #13972: unseen code may have changed directory.
-                AnchorWrite::Unseen(file) => {
-                    let clear = |file: &str| source_clears(file, writes, home);
-                    unseen |= !file.as_deref().is_some_and(clear);
-                }
+                AnchorWrite::Unseen => unseen = true,
                 _ => {}
             }
         }
@@ -426,12 +421,14 @@ fn unseen_refusal(anchors: &Anchors, word: &str, assigned: &OnceCell<Assigned>) 
 }
 
 /// The deny for a write that starts in a working directory unseen code may
-/// have moved (#13972).
+/// have moved (#13972). It names the simple way round (ruling D-13972h1).
+/// Test: `the_refusal_after_a_source_names_the_way_round_13972`.
 fn unseen_cwd_reason(target: &str) -> String {
     format!(
         "Trust-anchor write denied (#13972): `{target}` starts in the working directory, and \
          code the guard does not read (a sourced file, a trap or alias body, `eval`, or zsh \
-         glob-qualifier code) may change that directory first. Retry with the absolute path. {}",
+         glob-qualifier code) may change that directory first. Run the write in its own command, or \
+         retry with the absolute path. {}",
         super::REMEDY
     )
 }
@@ -444,7 +441,7 @@ fn after_unseen(writes: &[AnchorWrite]) -> Vec<bool> {
         .iter()
         .map(|write| {
             let after = past;
-            past |= matches!(write, AnchorWrite::Unseen(_));
+            past |= matches!(write, AnchorWrite::Unseen);
             after
         })
         .collect()
@@ -462,7 +459,7 @@ fn by_program(writes: &[AnchorWrite]) -> Vec<bool> {
                 false
             }
             // #13972: the mark is no write of a program.
-            AnchorWrite::Unseen(_) => false,
+            AnchorWrite::Unseen => false,
             _ if left > 0 => {
                 left -= 1;
                 true

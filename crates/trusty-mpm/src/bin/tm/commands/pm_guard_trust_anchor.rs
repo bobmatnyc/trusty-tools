@@ -508,7 +508,7 @@ impl Anchors {
             AnchorWrite::Delete(word) => self.judge_delete(word, base, home),
             AnchorWrite::DirChange(_)
             | AnchorWrite::ProgramDir { .. }
-            | AnchorWrite::Unseen(_) => None,
+            | AnchorWrite::Unseen => None,
         }
     }
 

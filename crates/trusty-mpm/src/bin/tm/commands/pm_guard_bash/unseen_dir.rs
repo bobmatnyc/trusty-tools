@@ -4,65 +4,40 @@
 //! Why: a sourced file, zsh glob-qualifier code, an `eval`, or a trap or
 //! alias body can change directory before a relative write, so the write was
 //! judged in a directory the shell may have left (`. ./x.sh; tee config.toml`).
-//! What: [`unseen_writes`] gives such a command an [`AnchorWrite::Unseen`]
+//! What: [`unseen_order`] finds such code; the command then gets an `Unseen`
 //! mark, after which the trust-anchor rule refuses every write that starts in
-//! the working directory (AC1). Architect ruling 12-22 04:00Z (AC6): a trap or
-//! alias body is unseen code unless [`body_is_clear`] accepts it, as a sourced
-//! body is. Architect ruling (Design A): the command's one sourced file, named by
-//! a literal `~/`, `$HOME/` or absolute path with no `..` in a command that
-//! binds no `HOME`, is read by the #8879 reader; [`source_clears`] clears the
-//! mark when no write in the command can name that file and every command in
-//! its body is on an allowlist ([`Grammar`]: assignments, `export`-style
-//! declarations, `case`). #13972 second round: the allowlist replaced a
-//! denylist of command words. Every read error keeps the mark. No name is
-//! trusted without its body being read; a venv `activate` file fails closed.
-//! Residual: the file can change between this read and the run. A wrapper
-//! directory the guard reads in full (`env -C DIR`) keeps the #12419
-//! placement for its own program's writes only (#13972 fix round).
+//! the working directory (AC1). A sourced file is always unseen code,
+//! whatever its operand or content: the shell runs the source command's own
+//! substitutions before it reads the file, so no reading of the file by the
+//! guard holds (Architect ruling D-13972h1, option b). Architect ruling 12-22
+//! 04:00Z (AC6): a trap or alias body is unseen code unless
+//! [`handler_body_is_clear`] accepts it: every command in it is on an
+//! allowlist ([`Grammar`]). A wrapper directory the guard reads in full
+//! (`env -C DIR`) keeps the #12419 placement for its own program's writes
+//! only (#13972 fix round).
 //! Test: `pm_guard_trust_anchor_unseen_dir_tests.rs`.
-
-use std::path::{Component, Path};
 
 use super::super::{Assigned, is_shell_name, qualifier};
 use crate::commands::pm_guard_bash::heredoc::HeredocBodies;
 use crate::commands::pm_guard_bash::shell_lex::QuoteScan;
 use crate::commands::pm_guard_bash::write_targets::blank_data_bodies;
-use crate::commands::pm_guard_bash::{AnchorWrite, split_heredoc_bodies, tokenize};
-use crate::commands::pm_guard_secret_script_read::{Body, read_script};
-use crate::commands::pm_guard_trust_anchor_paths::{Placed, dequote, has_shell_pattern, place};
+use crate::commands::pm_guard_bash::{split_heredoc_bodies, tokenize};
 
-/// The roots a sourced operand may start with to be read.
-const OPERAND_ROOTS: [&str; 4] = ["~/", "$HOME/", "${HOME}/", "/"];
-
-/// The [`AnchorWrite::Unseen`] mark for `command`, or `None` when it runs no
-/// code the guard does not read.
+/// Whether `command` runs code the guard does not read, and if so whether the
+/// command's order can be trusted; `None` when it runs none.
 ///
-/// What: a mark when `command`, wrapped strings included, holds a `.`,
+/// What: `Some` when `command`, wrapped strings included, holds a `.`,
 /// `source` or `eval` in command position, a trap or alias body that
-/// [`body_is_clear`] refuses, or qualifier text. The mark holds the sourced
-/// operand only when that file is the one unseen code, its operand is literal
-/// ([`literal_operand`]), no operand text is quoted against expansion, and
-/// the command binds no `HOME`. #13972 review (HIGH 1, HIGH 2): and only
-/// when the source is the command's first command ([`runs_first`]), the
-/// file's name appears once in the command ([`names_once`]), and the command
-/// holds no `trap`, `alias` or `eval` text (PM ruling), so no earlier write
-/// the guard does not model and no handler's `HOME` reaches the file.
+/// [`handler_body_is_clear`] refuses, or qualifier text. `Some(false)` when
+/// the unseen code may run before a write written ahead of it: in a loop, a
+/// `repeat` or a function body, or as glob-qualifier code (#13972, Architect
+/// ruling 12-22 04:19Z).
 /// Test: `relative_writes_after_unseen_code_are_refused_13972`,
-/// `a_write_the_guard_does_not_model_before_a_source_keeps_it_unseen_13972`,
-/// `a_trap_or_alias_in_the_command_ends_the_source_exemption_13972`,
+/// `a_substitution_on_the_source_command_keeps_it_unseen_13972`,
 /// `a_cd_in_a_trap_or_alias_body_refuses_relative_writes_13972`,
-/// `the_exemption_needs_one_literal_source_and_no_home_binding_13972`.
-pub(crate) fn unseen_writes(command: &str) -> Option<AnchorWrite> {
-    unseen_mark(command).map(|(mark, _)| mark)
-}
-
-/// [`unseen_writes`], beside whether the command's order can be trusted:
-/// `false` when the unseen code may run before a write written ahead of it,
-/// in a loop, a `repeat` or a function body, or as glob-qualifier code
-/// (#13972, Architect ruling 12-22 04:19Z).
-/// Test: `a_write_before_unseen_code_keeps_its_verdict_13972`,
+/// `a_write_before_unseen_code_keeps_its_verdict_13972`,
 /// `a_write_before_unseen_code_in_a_loop_is_refused_13972`.
-pub(crate) fn unseen_mark(command: &str) -> Option<(AnchorWrite, bool)> {
+pub(crate) fn unseen_order(command: &str) -> Option<bool> {
     let qualifier = qualifier::runs_qualifier_code(command);
     // #13972 fix round 2: the body framing the write readers use, so a
     // `cat` body after `$D …` on its operator line is data here too.
@@ -74,29 +49,8 @@ pub(crate) fn unseen_mark(command: &str) -> Option<(AnchorWrite, bool)> {
     assigned.scan(&text, 0);
     let notes = &assigned.unmodeled;
     // #13972: AC6 counts an `eval` as unseen code.
-    let handled = notes.handler_unseen || notes.eval;
-    if !qualifier && !handled && notes.sources.is_empty() {
-        return None;
-    }
-    // The lexer drops quotes, so `'~/x'` and `~/x` read alike: refuse both.
-    let quoted = ["'~", "\"~", "\\~", "'$", "\\$"]
-        .iter()
-        .any(|form| command.contains(form));
-    let alone = !qualifier && !handled && !quoted;
-    // #13972 review: the source runs first, alone names its file, and no
-    // trap, alias or `eval` can rebind `HOME` before `~` expands.
-    let first = runs_first(&text)
-        && !["trap", "alias", "eval"]
-            .iter()
-            .any(|w| command.contains(w));
-    let file = match notes.sources.as_slice() {
-        [one] if alone && first && assigned.home_scopes.is_empty() => {
-            literal_operand(one).filter(|file| names_once(command, file))
-        }
-        _ => None,
-    };
-    let ordered = !qualifier && !notes.in_loop;
-    Some((AnchorWrite::Unseen(file), ordered))
+    let unseen = qualifier || notes.handler_unseen || notes.eval || notes.source_runs;
+    unseen.then_some(!qualifier && !notes.in_loop)
 }
 
 /// Whether every name `command` assigns keeps the values the guard reads past
@@ -120,7 +74,7 @@ pub(crate) fn names_read_past(command: &str) -> bool {
         0,
     );
     let notes = &assigned.unmodeled;
-    !notes.handler_unseen && !notes.sourced && notes.sources.is_empty()
+    !notes.handler_unseen && !notes.sourced
 }
 
 /// Whether each `eval` in `command`'s raw text takes one single-quoted
@@ -141,22 +95,6 @@ fn single_quoted_evals(command: &str) -> bool {
     })
 }
 
-/// Whether `text` starts with its `.` or `source` word, so no command of it
-/// runs before the source (#13972 review, HIGH 1).
-fn runs_first(text: &str) -> bool {
-    let lead = text.trim_start();
-    [". ", ".\t", "source ", "source\t"]
-        .iter()
-        .any(|word| lead.starts_with(word))
-}
-
-/// Whether the last name of the sourced `file` occurs once in `command`: in
-/// its operand alone, so no other word can name it (#13972 review, HIGH 1).
-fn names_once(command: &str, file: &str) -> bool {
-    let name = file.rsplit('/').next().unwrap_or(file);
-    !name.is_empty() && command.matches(name).count() == 1
-}
-
 /// Whether `command`'s text, quotes and backslashes dropped, could hold a
 /// source word, a trap or an alias: a cheap test before the full read.
 fn may_hold_unseen(command: &str) -> bool {
@@ -174,123 +112,27 @@ fn may_hold_unseen(command: &str) -> bool {
             .any(|(at, _)| text[at + 1..].chars().next().is_none_or(word_end))
 }
 
-/// `word` as a sourced path the guard may read, or `None`.
-///
-/// What: a root of [`OPERAND_ROOTS`], then literal names: no expansion,
-/// quote, glob or `~`. #13972 ruling: a `..` name is refused. A relative
-/// operand is refused too: `.` searches `PATH` for a bare name.
-/// Test: `the_exemption_needs_one_literal_source_and_no_home_binding_13972`.
-fn literal_operand(word: &str) -> Option<String> {
-    let word = dequote(word.trim_end_matches([';', '&', '|', ')', '}']));
-    let rest = OPERAND_ROOTS
-        .iter()
-        .find_map(|root| word.strip_prefix(root))?;
-    let literal = !rest.is_empty()
-        && !rest.contains(['$', '`', '\\', '\'', '"', '~', '{', '}'])
-        && !has_shell_pattern(rest)
-        && rest.split('/').all(|name| name != "..");
-    literal.then_some(word)
-}
-
-/// Whether the sourced file `word` names, read now, leaves the shell's
-/// directory as it was.
-///
-/// Why: Architect ruling (Design A) for #13972: `. ~/.cargo/env; cargo build
-/// | tee build.log` is allowed, so a file the guard has read is not unseen.
-/// What: `word` is placed under `home`. `false` when a write of `writes` can
-/// name the file ([`may_write`]), when the #8879 reader cannot read it in
-/// full (missing, unreadable, not regular, too large, not text), when it is
-/// an executable, and when [`body_is_clear`] refuses its body.
-/// Test: `a_sourced_env_file_with_a_clear_body_is_exempt_13972`,
-/// `a_written_or_unreadable_sourced_file_is_unseen_code_13972`.
-pub(crate) fn source_clears(word: &str, writes: &[AnchorWrite], home: &Path) -> bool {
-    let Placed::At(path) = place(word, None, home, true) else {
-        return false;
-    };
-    let names: Vec<String> = path
-        .components()
-        .filter_map(|part| match part {
-            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
-    if writes.iter().any(|write| may_write(write, &names)) {
-        return false;
-    }
-    matches!(read_script(&path), Ok(Body::Script(body)) if body_is_clear(&body))
-}
-
-/// Whether `write` can replace the file whose path holds `names`: a written
-/// word whose last name is one of them, or one the guard cannot read as a
-/// literal path.
-fn may_write(write: &AnchorWrite, names: &[String]) -> bool {
-    let words: Vec<&String> = match write {
-        AnchorWrite::File(word)
-        | AnchorWrite::Literal(word)
-        | AnchorWrite::Source(word)
-        | AnchorWrite::Delete(word) => vec![word],
-        AnchorWrite::Into {
-            dest,
-            names: entries,
-            ..
-        } => std::iter::once(dest).chain(entries).collect(),
-        // `xargs cp -t DIR` receives names the command does not show.
-        AnchorWrite::IntoUnnamed(_) => return true,
-        AnchorWrite::DirChange(_) | AnchorWrite::ProgramDir { .. } | AnchorWrite::Unseen(_) => {
-            return false;
-        }
-    };
-    words.into_iter().any(|word| {
-        let word = dequote(word);
-        let word = word.trim_end_matches('/');
-        let last = word.rsplit('/').next().unwrap_or(word);
-        word.contains(['$', '`'])
-            || has_shell_pattern(word)
-            || last.starts_with('~')
-            || names.iter().any(|name| name.eq_ignore_ascii_case(last))
-    })
-}
-
-/// Whether a sourced `body` leaves the shell's directory as it was.
+/// Whether a trap or alias `body` leaves the shell's directory as it was.
 ///
 /// What: `false` for qualifier text; for a backslash or a here-document
 /// anywhere; for a line whose quotes do not close or that the lexer cannot
 /// read; and for a body [`Grammar`] does not accept. Reading too much only
 /// keeps the mark.
-/// #13972 fix round: `c\`, newline, `d` is `cd` once the shell joins the
-/// lines, and the lexer drops a backslash, so any backslash fails closed. A
-/// here-document body would be read as commands, which can open a `case`
-/// the shell never runs.
-/// Test: `a_sourced_body_with_unseen_code_is_unseen_code_13972`,
-/// `a_split_cd_in_a_sourced_body_is_unseen_code_13972`,
-/// `a_sourced_body_holds_only_allowlisted_commands_13972`.
-pub(super) fn body_is_clear(body: &str) -> bool {
-    clear_under(body, false)
-}
-
-/// [`body_is_clear`] for a trap or alias body, which may also run `echo`,
-/// `printf` and `:` with [`plain_text`] words (#13972, Architect ruling
-/// 12-22 04:19Z).
+/// #13972 fix round: the lexer drops a backslash, so `c\d` could be `cd`;
+/// any backslash fails closed.
 /// Test: `an_echo_or_colon_handler_keeps_a_relative_write_allowed_13972`,
-/// `a_cd_after_an_echo_in_a_handler_refuses_a_relative_write_13972`.
+/// `a_cd_after_an_echo_in_a_handler_refuses_a_relative_write_13972`,
+/// `a_handler_body_holds_only_allowlisted_commands_13972`.
 pub(super) fn handler_body_is_clear(body: &str) -> bool {
-    clear_under(body, true)
-}
-
-/// [`body_is_clear`], with the [`HANDLER_WORDS`] accepted when `handler`.
-fn clear_under(body: &str, handler: bool) -> bool {
     if qualifier::runs_qualifier_code(body) || body.contains('\\') || body.contains("<<") {
         return false;
     }
-    let mut grammar = Grammar {
-        handler,
-        ..Grammar::default()
-    };
+    let mut grammar = Grammar::default();
     body.lines().all(|line| grammar.line(line)) && grammar.done()
 }
 
-/// #13972 ruling 04:19Z: the commands a trap or alias body may also run;
-/// none changes directory.
+/// #13972 ruling 04:19Z: commands that take [`plain_text`] words here; none
+/// changes directory.
 const HANDLER_WORDS: [&str; 3] = ["echo", "printf", ":"];
 
 /// The commands a declaration word may start: each takes only `NAME` and
@@ -319,29 +161,25 @@ enum State {
     Args,
 }
 
-/// The allowlist a sourced body is read against.
+/// The allowlist a trap or alias body is read against.
 ///
 /// Why: #13972 second round (Architect ruling 19:56Z): a denylist of command
 /// words left the arguments of any other command unread, so `repeat 1 $a$b
 /// /` and `emulate zsh -c "$a$b /"` moved `zsh -f` to `/`.
-/// What: every simple command is a plain assignment (`NAME=value`), or a
-/// [`DECLARATION_WORDS`] word followed only by `NAME` and `NAME=value` words, and a
-/// value holds no expansion but `$NAME` and `${NAME}` ([`plain_text`]).
+/// What: every simple command is a plain assignment (`NAME=value`), a
+/// [`DECLARATION_WORDS`] word followed only by `NAME` and `NAME=value` words,
+/// or a [`HANDLER_WORDS`] word followed by plain words, and a value holds no expansion but `$NAME` and `${NAME}` ([`plain_text`]).
 /// `case WORD in`, `PAT)`, `;;` and `esac` hold such commands, nested
 /// included. Commands end at `;`, `;;` or a line end. Anything else fails:
 /// another command word, `;&`, `;;&`, `|`, `&&`, a quoted `case`, `in` or
 /// `esac`, and a body that ends inside a `case`. Comments and blank lines
 /// are skipped.
-/// Test: `a_sourced_body_holds_only_allowlisted_commands_13972`,
-/// `a_sourced_case_body_follows_the_allowlist_13972`,
-/// `the_rustup_env_body_reads_clear_13972`.
+/// Test: `a_handler_body_holds_only_allowlisted_commands_13972`.
 #[derive(Default)]
 struct Grammar {
     state: State,
     /// The `case` blocks open.
     open: usize,
-    /// #13972: a trap or alias body, which may run [`HANDLER_WORDS`].
-    handler: bool,
 }
 
 impl Grammar {
@@ -416,8 +254,8 @@ impl Grammar {
                 self.state = State::Declare;
                 true
             }
-            // #13972: `echo hi`, `printf %s x` and `:` in a handler body.
-            State::Start if self.handler && plain && HANDLER_WORDS.contains(&word) => {
+            // #13972: `echo hi`, `printf %s x` and `:`.
+            State::Start if plain && HANDLER_WORDS.contains(&word) => {
                 self.state = State::Args;
                 true
             }

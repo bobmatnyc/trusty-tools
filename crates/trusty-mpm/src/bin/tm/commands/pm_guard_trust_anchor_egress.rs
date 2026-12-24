@@ -291,7 +291,7 @@ pub(super) fn project_settings_verdict(
             }
             AnchorWrite::DirChange(_)
             | AnchorWrite::ProgramDir { .. }
-            | AnchorWrite::Unseen(_) => {}
+            | AnchorWrite::Unseen => {}
         }
     }
     // A wrapper's directory option leaves two bases: the hook cwd and none.

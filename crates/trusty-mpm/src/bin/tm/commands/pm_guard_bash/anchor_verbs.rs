@@ -93,10 +93,9 @@ pub(crate) enum AnchorWrite {
     Delete(String),
     /// #13972: code the guard does not read runs (a sourced file, zsh
     /// glob-qualifier code, a `cd` or source in a trap or alias body), so a
-    /// relative path may start in another directory. It writes nothing. It
-    /// holds the sourced operand when that file may be read clear
-    /// (`unseen_dir.rs`).
-    Unseen(Option<String>),
+    /// relative path may start in another directory (`unseen_dir.rs`). It
+    /// writes nothing.
+    Unseen,
 }
 
 // The directory `env -C` or `sudo -D` runs its program in.
@@ -150,24 +149,24 @@ pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, Unplaceab
 /// ([`segment_anchor_writes`] leaves a placeholder there), so only the writes
 /// after it are judged with an unknown working directory (Architect ruling
 /// 12-22 04:19Z). It goes first when the order cannot be trusted
-/// ([`assigned::unseen_mark`]) or no placeholder was left.
+/// ([`assigned::unseen_order`]) or no placeholder was left.
 /// Test: `a_write_before_unseen_code_keeps_its_verdict_13972`,
 /// `a_write_before_unseen_code_in_a_loop_is_refused_13972`.
 fn with_unseen(command: &str, writes: Vec<AnchorWrite>) -> Vec<AnchorWrite> {
-    let placeholder = |write: &AnchorWrite| matches!(write, AnchorWrite::Unseen(_));
+    let placeholder = |write: &AnchorWrite| matches!(write, AnchorWrite::Unseen);
     let at = writes.iter().position(placeholder);
     let mut writes: Vec<AnchorWrite> = writes.into_iter().filter(|w| !placeholder(w)).collect();
     if writes.iter().all(AnchorWrite::moves_only) {
         return writes;
     }
-    match assigned::unseen_mark(command) {
-        Some((mark, ordered)) => {
+    match assigned::unseen_order(command) {
+        Some(ordered) => {
             let at = at.filter(|_| ordered).unwrap_or(0).min(writes.len());
-            writes.insert(at, mark);
+            writes.insert(at, AnchorWrite::Unseen);
         }
         // #13972 fix round 2: a segment ran unseen code the whole-command
         // read missed (a lifted body's `$(. f; …)`); fail closed.
-        None if at.is_some() => writes.insert(0, AnchorWrite::Unseen(None)),
+        None if at.is_some() => writes.insert(0, AnchorWrite::Unseen),
         None => {}
     }
     writes
@@ -178,7 +177,7 @@ impl AnchorWrite {
     pub(crate) fn moves_only(&self) -> bool {
         matches!(
             self,
-            Self::DirChange(_) | Self::ProgramDir { .. } | Self::Unseen(_)
+            Self::DirChange(_) | Self::ProgramDir { .. } | Self::Unseen
         )
     }
 
@@ -223,8 +222,8 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
     out.extend(writes);
     // #13972: where unseen code runs; `with_unseen` puts the mark here. The
     // segment's own writes open before its code runs.
-    if assigned::unseen_writes(segment).is_some() {
-        out.push(AnchorWrite::Unseen(None));
+    if assigned::unseen_order(segment).is_some() {
+        out.push(AnchorWrite::Unseen);
     }
     Ok(out)
 }
@@ -692,5 +691,5 @@ pub(super) fn sed_edits(args: &[String]) -> Option<Vec<String>> {
 #[path = "assigned_dest.rs"]
 mod assigned;
 pub(crate) use assigned::{
-    Assigned, assigned_write_readings, mktemp_value, names_read_past, opaque_dest, source_clears,
+    Assigned, assigned_write_readings, mktemp_value, names_read_past, opaque_dest,
 };

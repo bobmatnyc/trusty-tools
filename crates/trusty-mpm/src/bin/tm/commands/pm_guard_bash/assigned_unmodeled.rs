@@ -55,9 +55,9 @@ pub(super) struct Unmodeled {
     loop_names: BTreeSet<String>,
     /// #13941: a `source` / `.` file runs, which may assign any name.
     sourced: bool,
-    /// #13972: the operand word of each `source` / `.` in command position;
-    /// empty when there is none.
-    sources: Vec<String>,
+    /// #13972: a `source` / `.` of [`Self::sourced`] whose word is one word to
+    /// the shell, not the tail of a quoted one.
+    source_runs: bool,
     /// #13972: a trap or alias body in command position that the guard
     /// cannot prove leaves the directory as it was (`unseen_dir.rs`).
     handler_unseen: bool,
@@ -108,10 +108,8 @@ impl Unmodeled {
             // #13941: a `source` / `.` file runs text the guard never reads.
             if sources_a_file(words, at) {
                 self.sourced = true;
-                // #13972: its operand, which `unseen_dir.rs` may read.
-                if own {
-                    self.sources.push(rest.first().cloned().unwrap_or_default());
-                }
+                // #13972: unseen code, whatever its operand.
+                self.source_runs |= own;
             }
             // #13972: AC6 counts an `eval` as unseen code.
             self.eval |= own && runs_in_command_position(words, at, &["eval"]);
@@ -493,4 +491,4 @@ pub(super) fn line_marks(line: &str, words: &[String]) -> Option<Vec<String>> {
 // #13972: whether unseen code may move where a relative write lands.
 #[path = "unseen_dir.rs"]
 mod unseen;
-pub(crate) use unseen::{names_read_past, source_clears, unseen_mark, unseen_writes};
+pub(crate) use unseen::{names_read_past, unseen_order};
