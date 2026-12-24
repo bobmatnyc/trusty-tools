@@ -192,6 +192,31 @@ mod tests {
         );
     }
 
+    /// #10973: with the rewrite off an empty ledger is the expected state.
+    #[test]
+    fn no_rows_with_the_rewrite_off_is_ok_and_says_so() {
+        let dir = tempfile::tempdir().expect("temp root");
+        let today = chrono::Utc::now().format("%Y-%m-%d");
+        let opportunity = dir.path().join("usage").join("opportunity");
+        std::fs::create_dir_all(&opportunity).expect("mkdir");
+        std::fs::write(
+            opportunity.join(format!("{today}.jsonl")),
+            format!(
+                r#"{{"ts":"{today}T01:00:00Z","session_id":"s","event":"PostToolUse","tool_type":"bash","tool_name":"git diff","bytes_returned":9,"bytes_scanned":9,"would_compress_bytes":9,"skip_reason":"rewrite_off"}}"#
+            ),
+        )
+        .expect("write");
+
+        let check = check_tool_output_compression(dir.path());
+
+        assert_eq!(check.status, CheckStatus::Ok, "{}", check.message);
+        assert!(
+            check.message.contains("Bash rewrite is off"),
+            "{}",
+            check.message
+        );
+    }
+
     /// An absent ledger is the ordinary state on a fresh install, and reads the
     /// same as an empty one rather than as an error.
     #[test]

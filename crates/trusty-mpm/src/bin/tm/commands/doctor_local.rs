@@ -472,6 +472,16 @@ fn status_icon(status: CheckStatus) -> &'static str {
 mod tests {
     use super::*;
 
+    /// #10973: `--json` prints one document, so it refuses the actions that
+    /// print their own output after the report. Nothing turns it on by itself.
+    #[test]
+    fn cli_parses_doctor_json() {
+        use clap::Parser as _;
+        let parse = |args: &[&str]| crate::cli::Cli::try_parse_from(args);
+        assert!(parse(&["tm", "doctor", "--json"]).is_ok());
+        assert!(parse(&["tm", "doctor", "--json", "--fix"]).is_err());
+    }
+
     #[test]
     fn resolve_project_dir_canonicalizes_an_existing_directory() {
         let tmp = tempfile::tempdir().unwrap();

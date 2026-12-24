@@ -179,6 +179,7 @@ mod tm_hook_work_budget;
 // #10973: a compression-opportunity row per tool result.
 mod tm_hook_opportunity_10973;
 mod tm_hook_pretooluse_rewrite;
+mod tm_savings_breakdown_10973;
 // #7684: the project-rules carrier under each bypass and with pm-guard off.
 mod tm_hook_rules_carrier_7684;
 // #11536: the divert worker's narrower variable keeps the rules carrier.

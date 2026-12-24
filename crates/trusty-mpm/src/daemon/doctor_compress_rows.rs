@@ -129,6 +129,70 @@ mod tests {
         );
     }
 
+    /// Seed `root` with 13 days of 40 `compress` rows, none yesterday, and one
+    /// Bash opportunity row yesterday carrying `skip_reason`.
+    fn seed_a_drop(root: &Path, skip_reason: &str) {
+        let yesterday = chrono::Utc::now().date_naive() - chrono::Days::new(1);
+        let mut ledger = String::new();
+        for back in 1..WINDOW_DAYS {
+            let day = yesterday - chrono::Days::new(u64::from(back));
+            for _ in 0..40 {
+                ledger.push_str(&format!(
+                    "{{\"ts\":\"{day}T01:00:00Z\",\"technique\":\"compress\"}}\n"
+                ));
+            }
+        }
+        let opportunity = root.join("usage").join("opportunity");
+        std::fs::create_dir_all(&opportunity).expect("mkdir");
+        std::fs::write(root.join("usage").join("savings.jsonl"), ledger).expect("ledger");
+        std::fs::write(
+            opportunity.join(format!("{yesterday}.jsonl")),
+            format!(
+                r#"{{"ts":"{yesterday}T01:00:00Z","session_id":"s","event":"PostToolUse","tool_type":"bash","tool_name":"git diff","bytes_returned":9,"bytes_scanned":9,"would_compress_bytes":9,"skip_reason":"{skip_reason}"}}"#
+            ),
+        )
+        .expect("opportunity");
+    }
+
+    /// #10973: with the rewrite off no `compress` row can be written, so the
+    /// drop is expected; the row says so and does not send anyone to the hook.
+    #[test]
+    fn a_drop_with_the_rewrite_off_is_ok_and_says_so() {
+        let dir = tempfile::tempdir().expect("tmp");
+        seed_a_drop(dir.path(), "rewrite_off");
+        let check = check_compress_rows(dir.path());
+        assert_eq!(check.status, CheckStatus::Ok, "{}", check.message);
+        assert!(
+            check.message.contains("Bash rewrite is off"),
+            "{}",
+            check.message
+        );
+        assert!(
+            !check.message.contains("check the compress hook"),
+            "{}",
+            check.message
+        );
+    }
+
+    /// #10973: the rewrite ran and no row arrived, which is the fault this
+    /// check exists for.
+    #[test]
+    fn no_rows_with_the_rewrite_on_still_warns() {
+        let dir = tempfile::tempdir().expect("tmp");
+        seed_a_drop(dir.path(), "no_filter");
+        let check = check_compress_rows(dir.path());
+        assert_eq!(check.status, CheckStatus::Warn, "{}", check.message);
+        // No history either: the median is 0, and it must still warn.
+        std::fs::remove_file(dir.path().join("usage").join("savings.jsonl")).expect("rm");
+        let check = check_compress_rows(dir.path());
+        assert_eq!(check.status, CheckStatus::Warn, "{}", check.message);
+        assert!(
+            check.message.contains("check the compress hook"),
+            "{}",
+            check.message
+        );
+    }
+
     #[test]
     fn an_unreadable_ledger_warns() {
         let check = build_check(Err("permission denied".to_string()));

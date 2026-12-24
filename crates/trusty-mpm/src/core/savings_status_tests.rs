@@ -136,46 +136,89 @@ fn dropped_marker_marks_the_day_undercounted() {
     ));
 }
 
+/// #10973: rows are grouped by the subagent the hook event named; a row from
+/// before the field existed is `unknown`, never dropped. An `Agent` call's
+/// result repeats its subagent's `SubagentStop`, so it keeps its own group.
 #[test]
-fn subagent_grouping_uses_event_class() {
+fn subagent_grouping_names_the_agent_and_keeps_old_rows_as_unknown() {
     let dir = tempfile::tempdir().expect("tmp");
-    let a = opp(
-        "2026-11-19T01:00:00Z",
-        "s1",
-        "SubagentStop",
-        "subagent",
-        "SubagentStop",
-        400,
-        400,
-        "no_gain",
-    );
-    let b = opp(
-        "2026-11-19T01:00:00Z",
-        "s1",
-        "PostToolUse",
-        "subagent",
-        "Agent",
-        400,
-        400,
-        "no_gain",
-    );
-    let c = opp(
-        "2026-11-19T01:00:00Z",
-        "s2",
-        "PostToolUse",
-        "bash",
-        "ls",
-        400,
-        400,
-        "no_gain",
-    );
+    let ts = "2026-11-19T01:00:00Z";
+    let row = |event, tool_type, tool| opp(ts, "s1", event, tool_type, tool, 400, 400, "no_gain");
+    let named = |row: String, agent: &str| row.replace('}', &format!(r#","agent":"{agent}"}}"#));
+    let rows = [
+        named(row("SubagentStop", "subagent", "SubagentStop"), "qa"),
+        named(row("PostToolUse", "bash", "ls"), "qa"),
+        named(row("PostToolUse", "subagent", "Agent"), "qa"),
+        named(row("PostToolUse", "read", "Read"), "main"),
+        row("SubagentStop", "subagent", "SubagentStop"),
+        row("PostToolUse", "bash", "ls"),
+        row("PostToolUse", "subagent", "Agent"),
+    ];
+    let lines: Vec<&str> = rows.iter().map(String::as_str).collect();
     write(
         &opportunity_dir_in(dir.path()).join("2026-11-19.jsonl"),
-        &[&a, &b, &c],
+        &lines,
     );
     let report = fold_status(dir.path(), GroupBy::Subagent, 1, day("2026-11-19"));
-    let groups: Vec<&str> = report.days[0].groups.keys().map(String::as_str).collect();
-    assert_eq!(groups, ["Agent PostToolUse", "SubagentStop", "other"]);
+    let groups: Vec<(&str, u64)> = report.days[0]
+        .groups
+        .iter()
+        .map(|(name, g)| (name.as_str(), g.opportunity_rows))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("main", 1),
+            ("qa", 2),
+            ("qa (Agent result)", 1),
+            ("unknown", 2),
+            ("unknown (Agent result)", 1),
+        ]
+    );
+}
+
+/// #10973: a day the cap cut carries the share it lost, in JSON and in text;
+/// a whole day carries neither.
+#[test]
+fn a_cut_day_reports_the_share_it_dropped() {
+    let dir = tempfile::tempdir().expect("tmp");
+    fixture(dir.path());
+    let whole = fold_status(dir.path(), GroupBy::Tool, 1, day("2026-11-19"));
+    assert!(!render_text(&whole).contains("PARTIAL"));
+    // Three stored rows and nine dropped ones: 75% is missing.
+    std::fs::write(
+        opportunity_dir_in(dir.path()).join("2026-11-19.dropped"),
+        ".........",
+    )
+    .expect("w");
+    let report = fold_status(dir.path(), GroupBy::Tool, 1, day("2026-11-19"));
+    let json = serde_json::to_value(&report).expect("json");
+    assert_eq!(json["days"][0]["stored_rows"], 3, "{json}");
+    assert_eq!(json["days"][0]["dropped_share_pct"], 75.0, "{json}");
+    let text = render_text(&report);
+    assert!(text.contains("PARTIAL: 75.0%"), "{text}");
+    assert!(
+        text.contains(">=1300"),
+        "seen tokens are a lower bound: {text}"
+    );
+}
+
+/// #10973: a full drop counter stops counting, so its share is a minimum.
+#[test]
+fn a_full_drop_counter_reads_as_at_least() {
+    use crate::core::savings_opportunity::OPPORTUNITY_DROP_COUNTER_CAP_BYTES;
+    let dir = tempfile::tempdir().expect("tmp");
+    fixture(dir.path());
+    let len = usize::try_from(OPPORTUNITY_DROP_COUNTER_CAP_BYTES).expect("fits");
+    std::fs::write(
+        opportunity_dir_in(dir.path()).join("2026-11-19.dropped"),
+        vec![b'.'; len],
+    )
+    .expect("w");
+    let report = fold_status(dir.path(), GroupBy::Tool, 1, day("2026-11-19"));
+    let json = serde_json::to_value(&report).expect("json");
+    assert_eq!(json["days"][0]["dropped_rows_is_minimum"], true, "{json}");
+    assert!(render_text(&report).contains("PARTIAL: at least "));
 }
 
 #[test]
