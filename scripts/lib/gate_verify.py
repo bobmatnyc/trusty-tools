@@ -1,0 +1,272 @@
+"""The verdict of the test gate, scripts/test_gate.py (#14204).
+
+Why: a missing, stale or red result must never read as a pass (DOC-98 section 9).
+What: matches each step of a results file to the checks of a plan and judges it.
+Test: scripts/test_gate_selftest.sh
+"""
+
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+
+from gate_common import PLAN_SCHEMA, SHA, Doubt, digest, parse_command, toolchain_ok
+
+VERDICT_SCHEMA = "test-gate-verdict/1"
+RESULTS_SCHEMA = re.compile(r"(^|-)row-results/[01](-[a-z]+)?$")
+EXITS = {"pass": 0, "failed": 1, "missing": 3, "stale": 4, "unknown": 5}
+PRIORITY = ("unknown", "failed", "stale", "missing")
+
+
+def need(step, key, kinds):
+    value = step.get(key)
+    if not isinstance(value, kinds) or isinstance(value, bool) and bool not in (
+            kinds if isinstance(kinds, tuple) else (kinds,)) or value == "":
+        raise Doubt(f"field {key} is absent or malformed")
+    return value
+
+
+def moment(step, key):
+    try:
+        return datetime.fromisoformat(need(step, key, str).replace("Z", "+00:00"))
+    except ValueError:
+        raise Doubt(f"field {key} is not a time")
+
+
+def read_step(step):
+    """Validate the fields every step owes and return the ones derived from them."""
+    if not isinstance(step, dict):
+        raise Doubt("a step is not an object")
+    named, form = parse_command(need(step, "command", str))
+    toolchain = need(step, "toolchain", str)
+    if named not in (None, toolchain):
+        raise Doubt("the command and the toolchain field name two toolchains")
+    need(step, "rc", int)
+    for key in ("tested_commit", "tested_tree"):
+        if not SHA.fullmatch(need(step, key, str)):
+            raise Doubt(f"field {key} is not a full sha")
+    if "merged_main" not in step:
+        raise Doubt("field merged_main is absent")
+    need(step, "env", dict)
+    need(step, "log_out", str)
+    for key in ("passed", "failed", "ignored"):
+        if step.get(key) is not None and need(step, key, int) < 0:
+            raise Doubt(f"field {key} is negative")
+    if not all(isinstance(n, str) for n in need(step, "failing", list)):
+        raise Doubt("field failing holds a non-name")
+    start, end = moment(step, "start"), moment(step, "end")
+    try:
+        seconds = (end - start).total_seconds()
+    except TypeError:
+        raise Doubt("start and end differ in time zone form")
+    if seconds < 0:
+        raise Doubt("the step ends before it starts")
+    fresh, source = need(step, "fresh", bool), step.get("reused_from")
+    if fresh != (source is None):
+        raise Doubt("fresh and reused_from disagree")
+    if not fresh and not (isinstance(source, dict) and source.get("row") and source.get("log")):
+        raise Doubt("reused_from names no source row and log path")
+    return {"form": form, "seconds": seconds}
+
+
+def covers(check, step, form):
+    """The rule under which this step's command stands for the check, or None."""
+    if check["kind"] == "secret-scan":
+        words = form[1] if form[0] == "other" else ()
+        span = check["scope"]
+        return "same-range" if words[:1] == ("gitleaks",) and any(span in w for w in words) else None
+    if parse_command(check["command"])[1] == form:
+        return "same-command"
+    for other in check["accepts"]:
+        if parse_command(other["command"])[1] == form:
+            return other["rule"]
+    return None
+
+
+def wanted_toolchain(check, rule):
+    return next((a["toolchain"] for a in check["accepts"] if a["rule"] == rule), check["toolchain"])
+
+
+def stale_reason(plan, check, step, rule):
+    """Why this result does not describe the planned commit, tree, toolchain and environment."""
+    if not step["fresh"]:
+        return stale_reuse(plan, check, step)
+    if step["tested_tree"] != check["tree"]:
+        merged = f" (merged with main {step['merged_main']})" if step["merged_main"] else ""
+        return f"ran on another tree{merged}; plan that merge commit to use it"
+    if step["tested_commit"] != check["commit"]:
+        return "ran on another commit with the same tree"
+    want = wanted_toolchain(check, rule)
+    if check["kind"] != "secret-scan":
+        if not toolchain_ok(want, plan["inputs"]["stable_minimum"], step["toolchain"]):
+            return f"ran on toolchain {step['toolchain']}, the check needs {want}"
+        if step["env"] != check["env"]:
+            return "ran with another environment"
+    lock = step.get("lockfile_sha256")
+    if lock is not None and lock != plan["inputs"]["lockfile_sha256"]:
+        return "ran with another Cargo.lock"
+    return None
+
+
+def stale_reuse(plan, check, step):
+    """Check the evidence of DOC-98 section 3. The caller decided the reuse; this only refuses."""
+    if plan["tier"] == "full":
+        return "the full tier accepts no reused result"
+    crate, source = check["crate"], step["reused_from"]
+    if check["kind"] != "test" or not crate:
+        return "DOC-98 section 3 allows reuse of crate test results only"
+    if step.get("tree") != plan["tree"] or step.get("commit") != plan["head"]:
+        return "the reuse was decided for another commit"
+    for key, kind in (("commit", str), ("command", str), ("toolchain", str), ("env", dict),
+                      ("host", str), ("rc", int), ("passed", int), ("failed", int),
+                      ("selector", dict), ("changed_paths", list)):
+        need(source, key, kind)
+    if source["rc"] != 0 or source["failed"] != 0 or source["passed"] < 1:
+        return "the source result is not a complete pass"
+    if parse_command(source["command"])[1] != parse_command(step["command"])[1]:
+        return "the source ran another command"
+    if source["toolchain"] != step["toolchain"] or not toolchain_ok(
+            check["toolchain"], plan["inputs"]["stable_minimum"], source["toolchain"]):
+        return "the source ran another toolchain"
+    if source["env"] != step["env"] or step["env"] != check["env"] or source["host"] != step.get("host"):
+        return "the source ran on another host or environment"
+    asked = source["selector"]
+    if asked.get("range") != f"{source['commit']}..{plan['head']}" or asked.get("rc") != 0 \
+            or asked.get("stderr") != "" or not isinstance(asked.get("crates"), list):
+        raise Doubt("the selector evidence of a reused result is incomplete")
+    if crate in asked["crates"]:
+        return "the selector lists the crate for the change since the source"
+    dirs = tuple({"trusty-search": ("crates/",), "trusty-sld-lint": ("crates/", "docs/specs/")}.get(crate, ()))
+    if any(p.startswith(dirs) and not p.startswith(f"crates/{crate}/") for p in source["changed_paths"]):
+        return "the tests of this crate read sources that changed since the source"
+    return None
+
+
+def judge(check, step, base_dir, head, rule):
+    """State of one result that describes the planned inputs."""
+    passed, failed = step.get("passed"), step.get("failed")
+    if check["kind"] == "proof-red":
+        named = any(n == check["scope"] or n.endswith("::" + check["scope"]) for n in step["failing"])
+        return ("pass", "the test failed before the fix") if step["rc"] != 0 and named else (
+            "failed", "the named test did not fail on the red commit")
+    if step["rc"] != 0 or failed or step["failing"] or step.get("verdict") not in (None, "GREEN"):
+        return "failed", f"exit {step['rc']}, {failed} failed"
+    if check["kind"] == "secret-scan":
+        return secret_evidence(check, step, base_dir, head)
+    if check["kind"] in ("test", "proof-green"):
+        if passed is None or failed is None or step.get("ignored") is None:
+            raise Doubt("a test result carries no counts")
+        if check["expects_tests"] and passed == 0:
+            return "failed", "no test ran where tests are expected"
+    if rule == "leaf-crate-in-workspace" and check["kind"] == "test":
+        part = (step.get("per_crate") or {}).get(check["crate"])
+        if not isinstance(part, dict) or not part.get("passed") or part.get("failed") != 0:
+            return "missing", "the workspace run reports no passing tests of this crate"
+    return "pass", ""
+
+
+def secret_evidence(check, step, base_dir, head):
+    name = step.get("evidence")
+    if not isinstance(name, str) or not name:
+        return "missing", "the secret scan names no evidence file"
+    try:
+        text = (base_dir / name).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return "missing", "the evidence file of the secret scan cannot be read"
+    if check["scope"] not in text or head not in text.replace(check["scope"], "", 1):
+        return "missing", "the evidence file does not name the range and the head sha"
+    return "pass", ""
+
+
+def load(path, what):
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        raise Doubt(f"the {what} file is unreadable: {type(err).__name__}")
+    if not isinstance(value, dict):
+        raise Doubt(f"the {what} file holds no object")
+    return value
+
+
+def check_plan(plan):
+    if plan.get("schema") != PLAN_SCHEMA or plan.get("plan_id") != digest(plan):
+        raise Doubt("the plan has another schema or was changed after it was written")
+    if plan["impact"]["state"] == "unknown":
+        raise Doubt(f"the plan could not decide the impact: {plan['impact']['reason']}")
+    owed = {"fmt", "clippy", "msrv", "secret-scan"} | ({"test:workspace"} if plan["tier"] == "full" else set())
+    lacking = sorted(owed - {c["id"] for c in plan["checks"] if c["required"]})
+    if lacking:
+        raise Doubt(f"the plan omits required checks: {lacking}")
+
+
+def build_verdict(plan_path, results_path):
+    verdict = {"schema": VERDICT_SCHEMA, "checks": [], "extra_steps": []}
+    try:
+        plan = load(plan_path, "plan")
+        check_plan(plan)
+        verdict.update({k: plan[k] for k in ("plan_id", "tier", "base", "head", "tree", "impact")})
+        rows = load(results_path, "results")
+        steps = rows.get("steps")
+        if not RESULTS_SCHEMA.search(str(rows.get("schema"))) or not isinstance(steps, list) or not steps:
+            raise Doubt("the results file has another schema or no steps")
+        fill_verdict(verdict, plan, rows, steps, Path(results_path).resolve().parent)
+    except (Doubt, LookupError, TypeError, AttributeError) as err:
+        verdict["state"], verdict["reason"] = "unknown", str(err) or type(err).__name__
+    verdict["exit"] = EXITS[verdict["state"]]
+    return verdict
+
+
+def fill_verdict(verdict, plan, rows, steps, base_dir):
+    read, used, bad = [], set(), []
+    for n, step in enumerate(steps):
+        name = step.get("step") if isinstance(step, dict) else None
+        try:
+            read.append((n, {"host": rows.get("host"), **step}, read_step(step)))
+        except (Doubt, TypeError) as err:
+            bad.append(f"step {name or n}: {err}")
+    for check in plan["checks"]:
+        found = []
+        for n, step, facts in read:
+            rule = covers(check, step, facts["form"])
+            if not rule and step.get("check") == check["id"]:
+                found.append((n, step, facts, "stale", "ran another command or other features", None))
+            elif rule:
+                try:
+                    why = stale_reason(plan, check, step, rule)
+                    state, why = ("stale", why) if why else judge(check, step, base_dir, plan["head"], rule)
+                except Doubt as err:
+                    state, why = "unknown", str(err)
+                found.append((n, step, facts, state, why, rule))
+        # Every result on the planned inputs counts, and the worst one decides. One
+        # that does not count for this check is an extra step next to them, for
+        # example a second toolchain.
+        live = [f for f in found if f[3] not in ("stale", "missing")] or found
+        order = {s: i for i, s in enumerate((*PRIORITY, "pass"))}
+        best = min(live, key=lambda f: order[f[3]], default=None)
+        used.update(f[0] for f in live)
+        entry = {k: check[k] for k in ("id", "kind", "required", "scope", "reason", "command")}
+        entry["state"], entry["why"] = (best[3], best[4]) if best else ("missing", "no result")
+        if best:
+            step, facts = best[1], best[2]
+            entry.update({"accepted_by": best[5], "source": "fresh" if step["fresh"] else "reused",
+                          "source_row": None if step["fresh"] else step["reused_from"]["row"],
+                          "step": step.get("step"), "toolchain": step["toolchain"], "start": step["start"],
+                          "end": step["end"], "seconds": facts["seconds"], "exit_code": step["rc"],
+                          "build_s": step.get("build_s"), "test_run_s": step.get("test_run_s"),
+                          "passed": step.get("passed"), "failed": step.get("failed"),
+                          "ignored": step.get("ignored"), "failing": step["failing"], "log": step["log_out"]})
+        elif check["kind"] == "test" and any(
+                f["form"][:2] == ("cargo", "test") and ("--workspace", "") in f["form"][2] for _, _, f in read):
+            entry["why"] = "a workspace test run is not accepted: it unifies features across crates"
+        verdict["checks"].append(entry)
+    verdict["extra_steps"] = [
+        {"step": s.get("step"), "command": s["command"], "toolchain": s["toolchain"], "exit_code": s["rc"],
+         "seconds": f["seconds"], "failing": s["failing"],
+         "red": s["rc"] != 0 or bool(s.get("failed")) or bool(s["failing"])}
+        for n, s, f in read if n not in used]
+    states = [c["state"] for c in verdict["checks"] if c["required"]] + ["unknown"] * bool(bad)
+    verdict["state"] = next((s for s in PRIORITY if s in states), "pass")
+    verdict["reason"] = "; ".join(bad) or ", ".join(
+        f"{c['id']}: {c['state']}" for c in verdict["checks"] if c["required"] and c["state"] != "pass")
+    verdict["seconds_fresh"] = sum(f["seconds"] for n, s, f in read if n in used and s["fresh"])
+    verdict["seconds_reused"] = sum(f["seconds"] for n, s, f in read if n in used and not s["fresh"])

@@ -1773,6 +1773,7 @@ jobs:
         run: |
           bash scripts/select-test-crates_selftest.sh
           bash scripts/ci-affected-test-plan-selftest.sh
+          bash scripts/test_gate_selftest.sh
 
       - name: Select affected crates
         id: plan

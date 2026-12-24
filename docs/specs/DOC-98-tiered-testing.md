@@ -144,6 +144,7 @@ A miss tightens the rule. A `skipped test` or `reused result` entry stays open u
 | `CI gate` accepts or rejects a skip by event | `scripts/ci-gate-selftest.sh` |
 | Red-main verdict for skipped full tests | `scripts/check-ci-helpers-selftest.sh` |
 | Publish gate needs a full run on the release commit | `scripts/check-ci-parity-selftest.sh` |
+| The test gate plans and refuses as section 9 says | `scripts/test_gate_selftest.sh` |
 
 Tests that a changed dependency, test file, flag, lockfile or toolchain forces a fresh row run belong to the row scripts. This repository holds only the selector tests.
 
@@ -156,3 +157,51 @@ The replays ran the selection only. The test failures come from the historical l
 | Dependent crate | [#8075](https://github.com/bobmatnyc/trusty-tools/pull/8075) (`f2af4904da`), [#8118](https://github.com/bobmatnyc/trusty-tools/pull/8118); issue [#8107](https://github.com/bobmatnyc/trusty-tools/issues/8107) | `trusty-code`, a dependent of `trusty-agents-common`: `embedded_agent_skill_pointers_open_with_read_file` | `7f6a667129..7954f5eed6` lists `trusty-code` | tier 1 PR selection |
 | No Cargo edge | [#12624](https://github.com/bobmatnyc/trusty-tools/pull/12624) (`f0444a1346`), [#12636](https://github.com/bobmatnyc/trusty-tools/pull/12636); issue [#12633](https://github.com/bobmatnyc/trusty-tools/issues/12633) | `trusty-console`: `the_wire_structs_match_the_source` | `e081f09511..b313b1447a` lists `trusty-console`, through the declared-reader list that [#12649](https://github.com/bobmatnyc/trusty-tools/pull/12649) added after the failure | PR selection, today |
 | Two PRs, each green alone | [#12328](https://github.com/bobmatnyc/trusty-tools/pull/12328) (`09c5e53439`) with [#12270](https://github.com/bobmatnyc/trusty-tools/pull/12270) (`bcd69fdf4b`), [#12334](https://github.com/bobmatnyc/trusty-tools/pull/12334) | `trusty-installer`: `architect_binaries_match_src_bin_and_release_yml` | `baf54947f2..10386acbeb` and `6940ac4a4f..29c82574f7` both list `trusty-installer` | only a combined tree or the nightly: neither PR tree had both the test and the new binaries |
+
+## 9. The test gate
+
+`scripts/test_gate.py` turns the tier rules into one plan and one verdict ([#14204](https://github.com/bobmatnyc/trusty-tools/issues/14204)). It runs no check. GitHub CI does not call it yet; `ci.yml` runs only its selftest.
+
+```bash
+python3 scripts/test_gate.py plan --repo <checkout> --base <sha> --head <sha> --tier pr|combined|full --out plan.json
+python3 scripts/test_gate.py verify --plan plan.json --results results.json --out verdict.json
+```
+
+`--proof <red-commit> <test> <command>` on `plan` declares a red-then-green proof. It can be repeated.
+
+**Plan.** The checkout must be clean and at the head commit, and the base must be an ancestor of the head. The gate may come from another checkout. The crate scope comes from `scripts/select-test-crates.sh`. The toolchains, and the clippy and MSRV commands, come from `ci.yml` in the tree under test. The same inputs give the same bytes. When every crate is selected, `impact.wide_paths` names the paths that cause it.
+
+Each entry in `checks` has `id`, `command`, `toolchain`, `env`, `scope`, `reason`, `required` and `accepts`. These are not required:
+
+- the extra clippy, MSRV and test feature passes of `ci.yml`;
+- the `trusty-common` lanes in the `pr` and `combined` tiers.
+
+Their results are shown and do not decide.
+
+**Results.** One JSON file per row: `schema` (`row-results/0` or `/1`, with any prefix), `host` and a list `steps`. Each step has `step`, `command`, `toolchain`, `env`, `tested_commit`, `tested_tree`, `merged_main`, `rc`, `start`, `end`, `passed`, `failed`, `ignored`, `failing`, `fresh`, `reused_from` and `log_out`. The secret scan also has `evidence`: a file that names the range `<base>..<head>` and, separately, the head sha. An optional `check` holds the plan id. A step with that id and another command is stale.
+
+**What counts.** A result counts only when its tested commit and tree equal those of the check. A step that ran merged with a newer `main` is stale; to accept it, plan that merge commit. Toolchain `1.94` accepts any `1.94.x`. `stable` accepts any release from the clippy toolchain on. Only these other commands are accepted:
+
+| Rule | Check | Accepted command |
+|---|---|---|
+| `same-command` | any | the same options in another order, with or without `--locked` |
+| `fmt-at-virtual-root` | `fmt` | `cargo fmt --check`, while every path dependency is a workspace member |
+| `wider-package-set` | `clippy`, `msrv`, `test:workspace` | the same command without `--exclude trusty-code-gui` |
+| `leaf-crate-in-workspace` | clippy of `trusty-code-gui`; its tests in the `full` tier | the workspace command. The tests also need `per_crate` counts for the crate |
+| `reports-every-failure` | tests of `trusty-code-gui` | the same command with `--no-fail-fast` |
+| `same-range` | `secret-scan` | any `gitleaks` command that names the range |
+
+A workspace test run does not stand for a per-crate test check, because it unifies features across crates.
+
+**Reuse.** The gate checks the evidence of [section 3](#3-reuse-of-a-passing-result) and does not decide the reuse. `reused_from` holds `row`, `log`, `commit`, `command`, `toolchain`, `env`, `host`, `rc`, `passed`, `failed`, `changed_paths` and `selector` (`range`, `rc`, `crates`, `stderr`). The `full` tier accepts no reused result.
+
+**Verdict.** The verdict file has the state, scope, reason, source (fresh or reused), counts, log and times of each check, and lists the steps the plan does not know in `extra_steps`. When several apply, the first of 5, 1, 4, 3 decides.
+
+| Exit | State | Meaning |
+|---|---|---|
+| 0 | pass | every required check has a counting pass |
+| 1 | failed | a check failed, or no test ran where tests are expected |
+| 2 | none | wrong command line |
+| 3 | missing | a required check has no accepted result |
+| 4 | stale | the result is for another commit, tree, command, toolchain or environment, or its reuse is refused |
+| 5 | unknown | the impact is unknown, or the plan or results cannot be read |

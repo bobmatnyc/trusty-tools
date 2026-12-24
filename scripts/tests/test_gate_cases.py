@@ -1,0 +1,648 @@
+#!/usr/bin/env python3
+"""Cases and disabled-arm proofs for scripts/test_gate.py (#14204).
+
+Why: see scripts/test_gate_selftest.sh, the entry point.
+What: `case_*` functions each check one behavior of the gate found in `env.gate`.
+  MUTANTS replaces one piece of the gate's source at a time; the named case must
+  then fail. No case runs cargo beyond `cargo metadata`.
+Test: this IS the test.
+"""
+
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent.parent
+ROOT = SCRIPTS.parent
+MAIN = "0" * 40
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "file",
+           "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+GATE_SOURCES = ("test_gate.py", "lib/gate_common.py", "lib/gate_plan.py", "lib/gate_verify.py")
+GATE_FILES = (*GATE_SOURCES, "select-test-crates.sh", "ci-crate-relevance.sh",
+              "detect-docs-only.sh", "lib/source_class.sh")
+CRATES = {"alpha": "", "beta": 'alpha = { path = "../alpha" }', "lonely": "", "trusty-common": "",
+          "trusty-mpm": "", "trusty-code": "", "trusty-code-gui": 'trusty-code = { path = "../trusty-code" }'}
+
+
+def sh(args, cwd):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    done = subprocess.run([str(a) for a in args], cwd=str(cwd), env={**env, **GIT_ENV}, text=True,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return done.returncode, done.stdout
+
+
+def git(repo, *args):
+    code, out = sh(["git", "-C", repo, *args], repo)
+    if code != 0:
+        raise RuntimeError(f"git {args}: {out}")
+    return out.strip()
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def make_gate(target, edits=(), selector=None):
+    for name in GATE_FILES:
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(SCRIPTS / name, target / name)
+    for old, new in edits:
+        texts = {target / n: (target / n).read_text(encoding="utf-8") for n in GATE_SOURCES}
+        if sum(t.count(old) for t in texts.values()) != 1:
+            raise RuntimeError(f"mutant text does not occur exactly once: {old!r}")
+        for path, text in texts.items():
+            write(path, text.replace(old, new))
+    if selector is not None:
+        write(target / "select-test-crates.sh", selector)
+    return target / "test_gate.py"
+
+
+def make_template(repo):
+    """A small workspace with this repository's ci.yml and no remote."""
+    members = "".join(f'"crates/{c}",' for c in CRATES)
+    write(repo / "Cargo.toml", f'[workspace]\nresolver = "2"\nmembers = [{members}]\n')
+    for name, deps in CRATES.items():
+        write(repo / f"crates/{name}/Cargo.toml",
+              f'[package]\nname = "{name}"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\n{deps}\n')
+        write(repo / f"crates/{name}/src/lib.rs", "" if name == "lonely" else "#[test]\nfn holds() {}\n")
+    write(repo / ".github/workflows/ci.yml", (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    write(repo / "docs/a.md", "a\n")
+    write(repo / ".gitignore", "target/\n")
+    code, out = sh(["cargo", "metadata", "--format-version", "1", "--offline"], repo)
+    if code != 0:
+        raise RuntimeError(out)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "--", ".")
+    git(repo, "commit", "-q", "-m", "base")
+
+
+class Env:
+    """One gate copy, one scratch directory, and the fixtures all cases share."""
+
+    def __init__(self, work, template, gate, plans=None):
+        self.work, self.template, self.gate, self.plans = work, template, gate, plans or {}
+        work.mkdir(parents=True, exist_ok=True)
+
+    def repo(self, changes):
+        """A clone of the template with one more commit; returns `(repo, base, head)`."""
+        repo = self.work / "repo"
+        shutil.copytree(self.template, repo)
+        base = git(repo, "rev-parse", "HEAD")
+        for path, text in changes.items():
+            write(repo / path, text)
+            git(repo, "add", "--", path)
+        git(repo, "commit", "-q", "-m", "change")
+        return repo, base, git(repo, "rev-parse", "HEAD")
+
+    def plan(self, repo, base, head, tier="pr", *extra, gate=None, name="plan.json"):
+        out = self.work / name
+        code, text = sh([sys.executable, gate or self.gate, "plan", "--repo", repo, "--base", base, "--head", head,
+                         "--tier", tier, "--out", out, *extra], self.work)
+        return code, json.loads(out.read_text()) if out.exists() else {}, text
+
+    def verify(self, plan, results):
+        """`plan` and `results` are values, or raw text for a malformed file."""
+        paths = []
+        for name, value in (("p.json", plan), ("r.json", results)):
+            write(self.work / name, value if isinstance(value, str) else json.dumps(value))
+            paths.append(self.work / name)
+        out = self.work / "v.json"
+        code, text = sh([sys.executable, self.gate, "verify", "--plan", paths[0], "--results", paths[1],
+                         "--out", out], self.work)
+        assert out.exists(), text
+        return code, json.loads(out.read_text())
+
+
+def want(got, expected, note=""):
+    assert got == expected, f"{note}: expected {expected!r}, got {got!r}"
+
+
+def ids(plan, required=True):
+    return [c["id"] for c in plan["checks"] if c["required"] == required]
+
+
+def state(verdict, cid):
+    return next(c["state"] for c in verdict["checks"] if c["id"] == cid)
+
+
+# --- plan cases -----------------------------------------------------------
+
+ALWAYS = ["fmt", "clippy", "msrv", "secret-scan"]
+
+
+def case_plan_isolated_change(env):
+    repo, base, head = env.repo({"crates/beta/src/lib.rs": "#[test]\nfn new() {}\n"})
+    code, plan, _ = env.plan(repo, base, head)
+    want(code, 0)
+    want(ids(plan), ALWAYS + ["test:beta"])
+    want(plan["impact"]["state"], "selected")
+    want(plan["tree"], git(repo, "rev-parse", "HEAD^{tree}"))
+    test = plan["checks"][-1]
+    want((test["command"], test["expects_tests"]), ("cargo test -p beta --no-fail-fast", True))
+    assert "crates/beta/src/lib.rs" in test["reason"], test["reason"]
+    want(git(repo, "status", "--porcelain"), "", "the checkout stays clean")
+
+
+def case_plan_dependents_and_zero_tests(env):
+    repo, base, head = env.repo({"crates/alpha/src/lib.rs": "", "crates/lonely/src/lib.rs": "// c\n"})
+    _, plan, _ = env.plan(repo, base, head)
+    want(ids(plan), ALWAYS + ["test:alpha", "test:beta", "test:lonely"])
+    want([c["expects_tests"] for c in plan["checks"][-3:]], [False, True, False])
+
+
+def case_plan_shared_input(env):
+    repo, base, head = env.repo({"clippy.toml": "# x\n", "docs/a.md": "b\n"})
+    _, plan, _ = env.plan(repo, base, head, "combined")
+    want(plan["impact"]["state"], "wide")
+    want(plan["impact"]["wide_paths"], ["clippy.toml"])
+    want(sum(i.startswith("test:") for i in ids(plan)), len(CRATES))
+    commands = {c["id"]: c["command"] for c in plan["checks"]}
+    want(commands["test:trusty-common"],
+         "cargo test -p trusty-common --features unconditional-only --no-fail-fast")
+    assert "clippy:trusty-code-gui" in ids(plan)
+    assert "test:trusty-common:lanes" in ids(plan, required=False)
+
+
+def case_plan_unclassified_path_widens(env):
+    repo, base, head = env.repo({"strange/file.xyz": "x\n"})
+    _, plan, _ = env.plan(repo, base, head)
+    want((plan["impact"]["state"], plan["impact"]["wide_paths"]), ("wide", ["strange/file.xyz"]))
+
+
+def case_plan_docs_only(env):
+    repo, base, head = env.repo({"docs/a.md": "b\n", "crates/alpha/README.md": "r\n"})
+    code, plan, _ = env.plan(repo, base, head)
+    want((code, ids(plan)), (0, ALWAYS))
+    assert "docs-only" in plan["impact"]["reason"]
+    want(plan["impact"]["selected_not_tested"], ["alpha", "beta"])
+
+
+def case_plan_release(env):
+    repo, base, head = env.repo({"docs/a.md": "b\n"})
+    code, plan, _ = env.plan(repo, base, head, "full")
+    want((code, ids(plan)), (0, ALWAYS + ["test:workspace", "clippy:trusty-code-gui",
+                                          "test:trusty-code-gui", "test:trusty-common:lanes"]))
+
+
+def case_plan_deterministic(env):
+    repo, base, head = env.repo({"crates/alpha/src/lib.rs": "", "clippy.toml": "# x\n"})
+    env.plan(repo, base, head, name="1.json")
+    env.plan(repo, base, head, name="2.json")
+    want((env.work / "1.json").read_bytes(), (env.work / "2.json").read_bytes())
+    assert str(env.work) not in (env.work / "1.json").read_text(), "a plan names no local path"
+
+
+def case_plan_proof(env):
+    repo, base, head = env.repo({"crates/beta/src/lib.rs": "#[test]\nfn new() {}\n"})
+    _, plan, _ = env.plan(repo, base, head, "pr", "--proof", base, "new", "cargo test -p beta new")
+    red, green = plan["checks"][-2:]
+    want((red["id"], red["commit"], green["commit"]), ("proof:1:red", base, head))
+    code, plan, _ = env.plan(repo, base, head, "pr", "--proof", head, "new", "cargo test -p beta new")
+    want((code, plan["impact"]["state"]), (5, "unknown"), "a red commit equal to head")
+
+
+def case_plan_stale_lockfile(env):
+    repo, base, head = env.repo({"crates/lonely/Cargo.toml": (
+        env.template / "crates/lonely/Cargo.toml").read_text() + 'beta = { path = "../beta" }\n'})
+    held(env, "Cargo.lock", repo, base, head)
+    want(git(repo, "status", "--porcelain"), "", "the checkout stays clean")
+
+
+def held(env, reason, *args, **kw):
+    code, plan, text = env.plan(*args, **kw)
+    want((code, plan["impact"]["state"], plan["checks"]), (5, "unknown", []), text)
+    assert reason in plan["impact"]["reason"], plan["impact"]["reason"]
+
+
+def case_plan_dirty_checkout(env):
+    repo, base, head = env.repo({"docs/a.md": "b\n"})
+    write(repo / "new.txt", "x")
+    held(env, "not clean", repo, base, head)
+
+
+def case_plan_wrong_commits(env):
+    repo, base, head = env.repo({"docs/a.md": "b\n"})
+    held(env, "not at the head", repo, base, base)
+    held(env, "not an ancestor", repo, head, base)
+    held(env, "full commit sha", repo, "main", head)
+
+
+def broken_selector(env, body, reason):
+    repo, base, head = env.repo({"crates/beta/src/lib.rs": "// x\n"})
+    gate = make_gate(env.work / "stub", selector="#!/usr/bin/env bash\n" + body)
+    for name in GATE_SOURCES:  # a disabled arm stays disabled in the stub's copy
+        shutil.copy(env.gate.parent / name, gate.parent / name)
+    held(env, reason, repo, base, head, gate=gate)
+
+
+def case_plan_selector_fails(env):
+    broken_selector(env, 'echo "alpha beta"; exit 3\n', "exited 3")
+
+
+def case_plan_selector_silent(env):
+    broken_selector(env, "exit 0\n", "does not select every crate")
+
+
+def case_plan_selector_contradicts_itself(env):
+    names = "\\n".join(CRATES)
+    broken_selector(env, f"""case "$*" in *--range*) ;; *Cargo.toml) printf '{names}\\n' ;; *) echo beta ;; esac\n""",
+                    "omits crates")
+
+
+def case_plan_ci_command_gone(env):
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    main = "run: cargo check --workspace --exclude trusty-code-gui"
+    assert main in text
+    repo, base, head = env.repo({".github/workflows/ci.yml": text.replace(main, "run: cargo check")})
+    held(env, "job msrv no longer runs", repo, base, head)
+
+
+# --- verify cases ---------------------------------------------------------
+
+def step_for(plan, check, **changes):
+    test = check["kind"] in ("test", "proof-green", "proof-red")
+    toolchain = {"stable": "1.99.0", "1.94": "1.94.1"}.get(check["toolchain"], check["toolchain"])
+    step = {"step": check["id"], "command": check["command"], "toolchain": toolchain, "env": check["env"],
+            "kind": check["kind"], "commit": plan["head"], "tree": plan["tree"], "merged_main": None,
+            "tested_commit": check["commit"], "tested_tree": check["tree"], "rc": 0, "verdict": "GREEN",
+            "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:01:00Z", "build_s": None,
+            "test_run_s": None, "passed": 3 if test else None, "failed": 0 if test else None,
+            "ignored": 0 if test else None, "failing": [], "fresh": True, "reused_from": None,
+            "log_out": "logs/x.out", "log_err": "logs/x.err"}
+    if check["kind"] == "secret-scan":
+        step["evidence"] = "evidence.txt"
+    if check["kind"] == "proof-red":
+        step.update(rc=101, passed=0, failed=1, failing=["tests::" + check["scope"]], verdict="RED")
+    return {**step, **changes}
+
+
+def good(env, tier="pr"):
+    """The shared plan of a tier and a results file that satisfies it."""
+    plan = copy.deepcopy(env.plans[tier])
+    write(env.work / "evidence.txt", f"range {plan['base']}..{plan['head']}\nhead {plan['head']}\n")
+    steps = [step_for(plan, c) for c in plan["checks"] if c["required"]]
+    return plan, {"schema": "row-results/0", "row": "row-1", "host": "host-1", "steps": steps}
+
+
+def pick(results, name):
+    return next(s for s in results["steps"] if s["step"] == name)
+
+
+def changed(env, name, code, /, cid=None, tier="pr", **fields):
+    plan, results = good(env, tier)
+    pick(results, name).update(fields)
+    got, verdict = env.verify(plan, results)
+    want(got, code, f"{name} {fields}: {verdict['reason']}")
+    want(state(verdict, cid or name), {1: "failed", 3: "missing", 4: "stale", 5: "unknown", 0: "pass"}[code])
+    return verdict
+
+
+def case_verify_pass(env):
+    for tier in ("pr", "full", "proof"):
+        plan, results = good(env, tier)
+        code, verdict = env.verify(plan, results)
+        want((code, verdict["state"]), (0, "pass"), verdict["reason"])
+        want(verdict["seconds_fresh"], 60.0 * len(results["steps"]))
+        want(verdict["checks"][0]["log"], "logs/x.out")
+
+
+def case_verify_failed(env):
+    changed(env, "test:beta", 1, rc=101)
+    changed(env, "clippy", 1, rc=101)
+
+
+def case_verify_failed_with_exit_zero(env):
+    verdict = changed(env, "test:beta", 1, failed=1, failing=["m::t"])
+    want(next(c for c in verdict["checks"] if c["id"] == "test:beta")["failing"], ["m::t"])
+
+
+def case_verify_zero_tests(env):
+    changed(env, "test:beta", 1, passed=0, ignored=4)
+
+
+def case_verify_omitted(env):
+    for name in ("fmt", "msrv", "secret-scan", "test:beta"):
+        plan, results = good(env)
+        results["steps"].remove(pick(results, name))
+        code, verdict = env.verify(plan, results)
+        want((code, state(verdict, name)), (3, "missing"))
+
+
+def case_verify_plan_without_required_check(env):
+    plan, results = good(env)
+    plan["checks"] = [c for c in plan["checks"] if c["id"] != "clippy"]
+    want(env.verify(plan, results)[0], 5, "an edited plan")
+    plan["plan_id"] = redigest(plan)
+    code, verdict = env.verify(plan, results)
+    want(code, 5)
+    assert "omits required checks" in verdict["reason"]
+
+
+def redigest(plan):
+    import hashlib
+    body = {k: v for k, v in plan.items() if k != "plan_id"}
+    return hashlib.sha256((json.dumps(body, indent=2, sort_keys=True) + "\n").encode()).hexdigest()
+
+
+def case_verify_edited_plan(env):
+    plan, results = good(env)
+    plan["checks"][-1]["expects_tests"] = False
+    want(env.verify(plan, results)[0], 5)
+
+
+def case_verify_stale_tree(env):
+    changed(env, "test:beta", 4, tested_tree="2" * 40, tested_commit="1" * 40, merged_main=MAIN)
+    changed(env, "test:beta", 4, tested_tree="2" * 40)
+
+
+def case_verify_stale_commit(env):
+    changed(env, "test:beta", 4, tested_commit="1" * 40)
+
+
+def case_verify_stale_toolchain(env):
+    changed(env, "clippy", 4, toolchain="1.99.0")
+    changed(env, "msrv", 4, toolchain="1.95.0")
+    changed(env, "test:beta", 4, toolchain="1.97.1")
+    changed(env, "test:beta", 4, toolchain="nightly")
+
+
+def case_verify_stale_environment(env):
+    changed(env, "test:beta", 4, env={"SKIP_UI_BUILD": "1", "RUSTFLAGS": "--cfg x"})
+    changed(env, "test:beta", 4, lockfile_sha256="0" * 64)
+
+
+def case_verify_stale_command(env):
+    changed(env, "test:beta", 4, check="test:beta", command="cargo test -p beta --features x --no-fail-fast")
+
+
+def case_verify_unlisted_command_is_missing(env):
+    for name, command in (("test:beta", "cargo test -p beta --features x --no-fail-fast"),
+                          ("test:beta", "cargo test -p beta --lib --no-fail-fast"),
+                          ("test:beta", "cargo test --workspace --no-fail-fast"),
+                          ("test:beta", "cargo test -p alpha -p beta --no-fail-fast"),
+                          ("msrv", "cargo check --workspace --exclude trusty-code-gui --exclude alpha"),
+                          ("msrv", "cargo check -p alpha"),
+                          ("clippy", "cargo clippy --workspace --all-targets"),
+                          ("clippy", "cargo clippy --workspace -- -D warnings")):
+        verdict = changed(env, name, 3, command=command)
+        want([s["step"] for s in verdict["extra_steps"]], [name], command)
+
+
+def case_verify_accepted_equivalents(env):
+    """Every listed equivalence; a command outside this list is `missing`."""
+    for tier, name, command, rule in (
+            ("pr", "fmt", "cargo +1.99.0 fmt --check", "fmt-at-virtual-root"),
+            ("pr", "msrv", "cargo +1.94.1 check --workspace", "wider-package-set"),
+            ("pr", "clippy", "cargo +1.98.1 clippy --workspace --all-targets -- -D warnings", "wider-package-set"),
+            ("pr", "test:beta", "cargo test --locked --no-fail-fast --package=beta", "same-command"),
+            ("full", "test:workspace", "cargo test --locked --workspace --no-fail-fast", "wider-package-set"),
+            ("full", "clippy:trusty-code-gui", "cargo clippy --workspace --all-targets -- -D warnings",
+             "leaf-crate-in-workspace"),
+            ("full", "test:trusty-code-gui", "cargo test -p trusty-code-gui --no-fail-fast",
+             "reports-every-failure")):
+        verdict = changed(env, name, 0, tier=tier, command=command)
+        want(next(c for c in verdict["checks"] if c["id"] == name)["accepted_by"], rule)
+
+
+def gui_from_workspace(env, per_crate):
+    plan, results = good(env, "full")
+    results["steps"].remove(pick(results, "test:trusty-code-gui"))
+    pick(results, "test:workspace").update(command="cargo test --workspace --no-fail-fast", per_crate=per_crate)
+    return env.verify(plan, results)
+
+
+def case_verify_gui_needs_its_own_counts(env):
+    counts = {"passed": 1, "failed": 0, "ignored": 0}
+    want(gui_from_workspace(env, {"trusty-code-gui": counts})[0], 0)
+    want(gui_from_workspace(env, {"alpha": counts})[0], 3)
+    want(gui_from_workspace(env, {"trusty-code-gui": {**counts, "passed": 0}})[0], 3)
+
+
+def case_verify_secret_evidence(env):
+    changed(env, "secret-scan", 3, evidence=None)
+    changed(env, "secret-scan", 3, evidence="absent.txt")
+    write(env.work / "other.txt", "range x..y\n")
+    changed(env, "secret-scan", 3, evidence="other.txt")
+
+
+def reuse(plan, **changes):
+    source = {"row": "row-0", "log": "logs/y.out", "commit": plan["base"], "command": "cargo test -p beta --no-fail-fast",
+              "toolchain": "1.99.0", "env": {"SKIP_UI_BUILD": "1"}, "host": "host-1", "rc": 0, "passed": 3, "failed": 0,
+              "selector": {"range": f"{plan['base']}..{plan['head']}", "rc": 0, "crates": ["alpha"], "stderr": ""},
+              "changed_paths": ["crates/alpha/src/lib.rs"]}
+    return {"fresh": False, "reused_from": {**source, **changes}}
+
+
+def case_verify_reused(env):
+    plan = env.plans["pr"]
+    entry = next(c for c in changed(env, "test:beta", 0, **reuse(plan))["checks"] if c["id"] == "test:beta")
+    want((entry["source"], entry["source_row"]), ("reused", "row-0"))
+
+
+def case_verify_stale_reuse(env):
+    plan = env.plans["pr"]
+    listed = {**reuse(plan)["reused_from"]["selector"], "crates": ["beta"]}
+    for change in ({"selector": listed}, {"toolchain": "1.98.1"}, {"host": "host-2"}, {"env": {}}, {"rc": 101},
+                   {"command": "cargo test -p beta --features x --no-fail-fast"}):
+        changed(env, "test:beta", 4, **reuse(plan, **change))
+    changed(env, "fmt", 4, **reuse(plan))
+
+
+def case_verify_reuse_sweeping_crate(env):
+    plan, results = good(env, "sweep")
+    source = {"command": "cargo test -p trusty-search --no-fail-fast"}
+    pick(results, "test:trusty-search").update(reuse(plan, **source))
+    want(env.verify(plan, results)[0], 4)
+    pick(results, "test:trusty-search").update(reuse(plan, changed_paths=["docs/a.md"], **source))
+    want(env.verify(plan, results)[0], 0)
+
+
+def case_verify_reuse_without_evidence(env):
+    plan = env.plans["pr"]
+    changed_fields = [{"fresh": False, "reused_from": None}, {"fresh": False, "reused_from": {"row": "row-0"}},
+                      reuse(plan, log=""), reuse(plan, selector={"range": "a..b", "rc": 0, "crates": [], "stderr": ""})]
+    for fields in changed_fields:
+        plan, results = good(env)
+        pick(results, "test:beta").update(fields)
+        want(env.verify(plan, results)[0], 5, str(fields))
+
+
+def case_verify_release_refuses_reuse(env):
+    plan = env.plans["full"]
+    source = {"command": "cargo test -p trusty-code-gui", "toolchain": "1.98.1"}
+    verdict = changed(env, "test:trusty-code-gui", 4, tier="full", **reuse(plan, **source))
+    assert "full tier accepts no reused" in str(verdict["checks"])
+
+
+def case_verify_extra_steps(env):
+    plan, results = good(env)
+    extra = step_for(plan, plan["checks"][1], step="second", toolchain="1.99.0", rc=101, verdict="RED")
+    results["steps"] += [extra, {**extra, "step": "odd", "command": "make lint"}]
+    code, verdict = env.verify(plan, results)
+    want(code, 0)
+    want([(s["step"], s["red"]) for s in verdict["extra_steps"]], [("second", True), ("odd", True)])
+
+
+def case_verify_red_repeat_decides(env):
+    plan, results = good(env)
+    results["steps"].insert(0, {**pick(results, "test:beta"), "rc": 101})
+    want(env.verify(plan, results)[0], 1)
+
+
+def case_verify_proof(env):
+    changed(env, "proof:1:red", 1, tier="proof", rc=0, failing=[])
+    changed(env, "proof:1:red", 1, tier="proof", failing=[])
+    changed(env, "proof:1:green", 1, tier="proof", passed=0)
+
+
+def case_verify_unreadable(env):
+    plan, results = good(env)
+    for bad_plan, bad_results in ((plan, "{"), (plan, ""), (plan, "[]"), (plan, {**results, "steps": []}),
+                                  (plan, {**results, "schema": "x"}), ("", results), ("{}", results),
+                                  ({**plan, "checks": []}, results)):
+        want(env.verify(bad_plan, bad_results)[0], 5)
+    held_plan = {**plan, "impact": {"state": "unknown", "reason": "r"}}
+    held_plan["plan_id"] = redigest(held_plan)
+    want(env.verify(held_plan, results)[0], 5)
+
+
+def case_verify_malformed_step(env):
+    for fields in ({"rc": None}, {"rc": True}, {"tested_tree": None}, {"end": "2025-01-01T00:00:00Z"}, {"log_out": ""},
+                   {"start": "soon"}, {"passed": None}, {"passed": "3"}, {"toolchain": ""}, {"fresh": None},
+                   {"command": "cargo +1.90.0 test -p beta --no-fail-fast"}):
+        plan, results = good(env)
+        pick(results, "test:beta").update(fields)
+        want(env.verify(plan, results)[0], 5, str(fields))
+
+
+def case_verify_row_sample(env):
+    """The row file format as the build hosts write it, against a full plan."""
+    plan, _ = good(env, "full")
+    text = (Path(__file__).parent / "fixtures/test_gate_row_results.json").read_text()
+    text = text.replace("BASE", plan["base"]).replace("HEAD", plan["head"]).replace("TREE", plan["tree"])
+    code, verdict = env.verify(plan, text)
+    want(code, 4)
+    want([state(verdict, i) for i in ALWAYS + ["test:workspace"]], ["pass", "pass", "pass", "missing", "stale"])
+    want([s["step"] for s in verdict["extra_steps"]], ["Clippy199"])
+
+
+# --- disabled arms --------------------------------------------------------
+
+# (arm, text in the gate, replacement, case that must then fail)
+MUTANTS = [
+    ("failed check", 'return "failed", f"exit', 'return "pass", f"exit', case_verify_failed),
+    ("failures at exit 0", 'step["rc"] != 0 or failed or step["failing"] or', 'step["rc"] != 0 or',
+     case_verify_failed_with_exit_zero),
+    ("zero tests", 'if check["expects_tests"] and passed == 0:', "if False:", case_verify_zero_tests),
+    ("missing check", 'if best else ("missing", "no result")', 'if best else ("pass", "")', case_verify_omitted),
+    ("stale tree", 'if step["tested_tree"] != check["tree"]:', "if False:", case_verify_stale_tree),
+    ("stale commit", 'if step["tested_commit"] != check["commit"]:', "if False:", case_verify_stale_commit),
+    ("stale toolchain", 'if not toolchain_ok(want, plan["inputs"]["stable_minimum"], step["toolchain"]):',
+     "if False:", case_verify_stale_toolchain),
+    ("stale environment", 'if step["env"] != check["env"]:', "if False:", case_verify_stale_environment),
+    ("stale command or features", 'step.get("check") == check["id"]', "False", case_verify_stale_command),
+    ("unlisted command", "    for other in check[\"accepts\"]:\n", '    if form[1] == check["kind"]:\n        return "any"\n'
+     '    for other in check["accepts"]:\n', case_verify_unlisted_command_is_missing),
+    ("equivalence table", 'for other in check["accepts"]:', "for other in ():", case_verify_accepted_equivalents),
+    ("crate counts of a workspace run", 'if rule == "leaf-crate-in-workspace" and', "if False and",
+     case_verify_gui_needs_its_own_counts),
+    ("secret evidence", "return secret_evidence(check, step, base_dir, head)", 'return "pass", ""',
+     case_verify_secret_evidence),
+    ("reuse: selector lists the crate", 'if crate in asked["crates"]:', "if False:", case_verify_stale_reuse),
+    ("reuse: sweeping crate", "if any(p.startswith(dirs) and", "if False and any(p.startswith(dirs) and",
+     case_verify_reuse_sweeping_crate),
+    ("reuse: evidence", 'if not fresh and not (isinstance(source, dict)', "if False and not (isinstance(source, dict)",
+     case_verify_reuse_without_evidence),
+    ("release refuses reuse", 'if plan["tier"] == "full":', "if False:", case_verify_release_refuses_reuse),
+    ("red proof", 'if step["rc"] != 0 and named else', "if True else", case_verify_proof),
+    ("worst result decides", "best = min(live, key=lambda f: order[f[3]], default=None)",
+     "best = live[-1] if live else None", case_verify_red_repeat_decides),
+    ("unreadable input", 'verdict["state"], verdict["reason"] = "unknown",',
+     'verdict["state"], verdict["reason"] = "pass",', case_verify_unreadable),
+    ("malformed step", '["unknown"] * bool(bad)', "[]", case_verify_malformed_step),
+    ("edited plan", 'or plan.get("plan_id") != digest(plan)', "", case_verify_edited_plan),
+    ("plan omits a required check", "    if lacking:", "    if False:", case_verify_plan_without_required_check),
+    ("unknown impact", 'if plan["impact"]["state"] == "unknown":', "if False:", case_verify_unreadable),
+    ("selector exit code", "    if got.returncode != 0:\n        raise Doubt(f\"the selector exited",
+     "    if False:\n        raise Doubt(f\"the selector exited", case_plan_selector_fails),
+    ("silent selector", 'if sorted(call_selector(repo, "--files", "--", "Cargo.toml")[0]) != members:', "if False:",
+     case_plan_selector_silent),
+    ("selector cross-check", "    if lost:", "    if False:", case_plan_selector_contradicts_itself),
+    ("clean checkout", 'if git(repo, "status", "--porcelain"):', "if False:", case_plan_dirty_checkout),
+    ("stale lockfile", "if run([*locked, \"--offline\"], repo).returncode != 0 and", "if False and",
+     case_plan_stale_lockfile),
+    ("head checkout", 'if git(repo, "rev-parse", "HEAD").strip() != head:', "if False:", case_plan_wrong_commits),
+    ("ci.yml command", 'if want and want not in job["commands"]:', "if False:", case_plan_ci_command_gone),
+    ("wide paths", "wide = [p for p, a in zip(paths, answers) if sorted(a) == members]", "wide = []",
+     case_plan_shared_input),
+    ("docs-only", 'docs_only = docs.stdout.strip() == "docs_only=true"', "docs_only = False", case_plan_docs_only),
+    ("release scope", "chosen = members if tier == \"full\" else", "chosen =", case_plan_release),
+]
+
+
+def attempt(work, template, gate, plans, case):
+    """None when the case passes, else its message."""
+    try:
+        case(Env(work, template, gate, plans))
+        return None
+    except AssertionError as err:
+        return str(err) or "assertion"
+    except Exception as err:  # a broken fixture is never a proof that an arm refuses
+        raise RuntimeError(f"{case.__name__} on {gate}") from err
+
+
+def shared_plans(work, template, gate):
+    """One plan per tier for the verify cases, from the unchanged gate."""
+    env = Env(work, template, gate)
+    repo, base, head = env.repo({"crates/beta/src/lib.rs": "#[test]\nfn new() {}\n"})
+    red = ["--proof", base, "new", "cargo test -p beta new"]
+    asked = [("pr", "pr", []), ("full", "full", []), ("proof", "pr", red)]
+    with ThreadPoolExecutor() as pool:
+        got = list(pool.map(lambda a: env.plan(repo, base, head, a[1], *a[2], name=f"{a[0]}.json"), asked))
+    plans = {a[0]: g[1] for a, g in zip(asked, got)}
+    # The stricter reuse rule names real crates; rename one check to reach it.
+    plans["sweep"] = json.loads(json.dumps(plans["pr"]).replace("test:beta", "test:trusty-search").replace(
+        "-p beta", "-p trusty-search").replace('"crate": "beta"', '"crate": "trusty-search"'))
+    plans["sweep"]["plan_id"] = redigest(plans["sweep"])
+    return plans
+
+
+def main():
+    started = time.monotonic()
+    cases = [v for k, v in sorted(globals().items()) if k.startswith("case_")]
+    failures = 0
+    with tempfile.TemporaryDirectory(prefix="test-gate-") as temp, ThreadPoolExecutor(8) as pool:
+        work = Path(temp).resolve()
+        template, gate = work / "template", SCRIPTS / "test_gate.py"
+        make_template(template)
+        plans = shared_plans(work / "shared", template, gate)
+        jobs = [pool.submit(attempt, work / c.__name__, template, gate, plans, c) for c in cases]
+        gates = [make_gate(work / f"mutant-{n}/scripts", [(m[1], m[2])]) for n, m in enumerate(MUTANTS)]
+        proofs = [pool.submit(attempt, work / f"mutant-{n}/work", template, gates[n], plans, m[3])
+                  for n, m in enumerate(MUTANTS)]
+        for case, job in zip(cases, jobs):
+            message = job.result()
+            failures += message is not None
+            print(f"  {'ok  ' if message is None else 'FAIL'} {case.__name__}{': ' + message if message else ''}")
+        for (arm, _, _, case), job in zip(MUTANTS, proofs):
+            message = job.result()
+            failures += message is None
+            print(f"  {'ok  ' if message else 'FAIL'} arm disabled: {arm} -> {case.__name__} "
+                  f"{'fails: ' + message.splitlines()[0][:110] if message else 'still passes'}")
+    print(f"test_gate_selftest: {len(cases)} cases, {len(MUTANTS)} disabled arms, {failures} failed, "
+          f"{time.monotonic() - started:.0f}s")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
