@@ -284,7 +284,7 @@ async fn dbatg_cli_and_mcp_give_the_same_size_refusal() {
     let mut ops = vec![serde_json::json!({"op": "add", "kind": "G", "title": "g"})];
     ops.extend((0..60).map(|i| {
         serde_json::json!({"op": "add", "kind": "D", "goal": "th-G01",
-            "title": format!("open {i} {}", "t".repeat(100))})
+            "title": format!("open {i:02} {}", "t".repeat(100))})
     }));
     let seed = Value::Array(ops.clone()).to_string();
     let out = offline(&root, own, &["batch"], &seed).await;
