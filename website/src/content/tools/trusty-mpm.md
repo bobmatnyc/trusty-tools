@@ -13,7 +13,7 @@ Setup takes two steps. You do not configure anything by hand.
 
    Then open a new terminal, or run `export PATH="$HOME/.cargo/bin:$PATH"`.
 
-   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`.
+   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`. On Linux, `trusty-search start` may print Terminated and exit with status 143; the service still starts, and `trusty-search health` confirms it.
 
 2. **Start the Architect.** The installer prints this as its next step:
 

@@ -80,7 +80,7 @@ Start with one project and one goal. The Architect ships in the [trusty-mpm 2.0.
 
    Then open a new terminal, or run `export PATH="$HOME/.cargo/bin:$PATH"`.
 
-   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`.
+   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`. On Linux, `trusty-search start` may print Terminated and exit with status 143; the service still starts, and `trusty-search health` confirms it.
 
 2. Run `tm architect`. The installer prints this as its next step. It starts the Architect and attaches to it, and later runs reattach to it. The Architect's project is a folder called architect under your trusty-mpm-projects directory. It is a local-only project with no remote. Check its state with `tm fleet status`.
 3. Tell the Architect your goals in conversation, in rank order. For example: quick builds, effective tests, managed worktrees. It keeps them in a goals file, ranks them, and maps each coding session to one.
