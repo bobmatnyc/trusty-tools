@@ -81,6 +81,42 @@ private final class ReachableMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(gate.store?.drafts[thread], "Dictated, not sent", "#13703: an app switch keeps unsent words")
     }
 
+    /// #13703: held words need an unlock, and another pairing or a forgotten Mac never gets them.
+    func testHeldDraftsStayWithTheirPairingAndGoWhenItIsForgotten() async throws {
+        func pairing() throws -> PairedMac {
+            let link = URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!
+            var pair = try PairedMac(invitation: PairingInvitation(link), context: LAContext())
+            pair.pendingToken = nil
+            pair.identity = "offline-test"
+            return pair
+        }
+        var pair = try pairing()
+        let gate = PhoneGate(loadPair: { pair }, authorize: { _ in }, handshakeConfiguration: {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [ReachableMac.self]
+            return config
+        })
+        let key = ThreadKey(assistant: "offline-test", thread: "held")
+        await gate.unlock()
+        gate.store?.drafts[key] = "Held"
+        gate.enteredBackground()
+        XCTAssertNil(gate.store, "nothing to show or read while locked")
+        XCTAssertNil(gate.localCache)
+        await gate.unlock()
+        XCTAssertEqual(gate.store?.drafts[key], "Held")
+        gate.enteredBackground()
+        pair = try pairing()
+        await gate.unlock()
+        XCTAssertNotNil(gate.store)
+        XCTAssertNil(gate.store?.drafts[key], "another pairing")
+        gate.store?.drafts[key] = "Held"
+        gate.forget()
+        gate.enteredBackground()
+        await gate.unlock()
+        XCTAssertNotNil(gate.store)
+        XCTAssertNil(gate.store?.drafts[key], "a forgotten Mac")
+    }
+
     func testCancelledAuthenticationStaysLocked() async throws {
         let invite = try PairingInvitation(URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!)
         let pair = try PairedMac(invitation: invite, context: LAContext())

@@ -48,6 +48,8 @@ final class NativeSession: Sendable {
 
     /// #13703: unsent words and files outlive the lock that a move to the background causes. Memory only.
     private var draftBox = DraftBox()
+    /// The public key of the pairing that `draftBox` belongs to; another pairing starts with an empty box.
+    private var draftOwner: String?
     private var session: NativeSession?
     private(set) var opening = false
     var invitation: PairingInvitation?
@@ -209,6 +211,10 @@ final class NativeSession: Sendable {
             session = connected
             let api = ChatAPI(session: connected)
             guard generation == attempt else { return }
+            if draftOwner != record.publicKey {
+                draftBox = DraftBox()
+                draftOwner = record.publicKey
+            }
             store = ChatStore(api: api, cache: localCache, draftBox: draftBox)
             store?.warmAfterUnlock()
         } catch {
