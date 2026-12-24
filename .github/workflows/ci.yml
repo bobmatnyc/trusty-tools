@@ -1708,7 +1708,8 @@ jobs:
   # runs it as a dynamic matrix of up to 8 legs; `affected` rolls both up under
   # the single name `Rust tests (affected crates)`, the context meant to become
   # required. That name must always REPORT: the roll-up is `!cancelled()`, and
-  # a docs-only PR, a push to main or a dispatch plans zero crates and reports
+  # a docs-only PR (whose paths are still classified, #14240), a push to main
+  # or a dispatch plans zero crates and reports
   # success in seconds. Only the legs are skipped, and only when the plan
   # itself says there is nothing to run; the roll-up then checks the plan,
   # never the skipped matrix.
@@ -1769,7 +1770,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       # Exit 10 is the hold of an unclassified path (#14240): this job is red,
-      # `trusty_common` is `held`, and the step summary names the paths.
+      # `trusty_common` is `held`, and the step summary names the paths. A
+      # docs-only PR is held too. Its check needs only `cargo metadata
+      # --no-deps`, which the runner image's own cargo answers.
       - name: Select affected crates
         id: plan
         env:

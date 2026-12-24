@@ -244,7 +244,8 @@ above.
   members and their dependents.
 - **An unclassified path holds the run** (#14240). When no selector rule knows a
   changed path, the plan job fails, its log and step summary name the path, no
-  test leg starts, and `CI gate` is red. To release it, add a rule and a
+  test leg starts, and `CI gate` is red. This includes a docs-only PR, for
+  which the plan checks the paths but selects nothing. To release it, add a rule and a
   selftest case to `scripts/select-test-crates.sh` in the same PR. Details:
   [DOC-98, section 4.3](../specs/DOC-98-tiered-testing.md#43-unclassified-paths).
 - **The native app selects no crate** (#14170). A path under

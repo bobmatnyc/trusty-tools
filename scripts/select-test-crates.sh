@@ -180,6 +180,10 @@
 #   scripts/select-test-crates.sh --cargo-args         # `-p a -p b ...`
 #   scripts/select-test-crates.sh --check-tracked      # no crates: does every
 #                                                      # tracked path have a rule?
+#   scripts/select-test-crates.sh --classify-only --range <a>..<b>
+#                                  # no crates: does every changed path have a
+#                                  # rule? Reads no dependency graph. For a
+#                                  # docs-only PR, which runs no tests.
 #
 # Output: one crate `name` per line (default), or a single `-p a -p b ...`
 #   line (--cargo-args). No output at all is a valid, correct answer for a
@@ -189,9 +193,12 @@
 #   rule 2a accepted, and each path rule 5a kept from selecting ALL. A
 #   `WARNING:` line means a detection failure, never a rule (#14170).
 #
+#   --check-tracked and --classify-only print nothing on stdout.
+#
 # Exit: 10 when a changed path is unclassified (rule 6), and for nothing else:
 #   a hold, never "no crates" and never "all crates". A failure that keeps the
-#   paths from being classified at all fails open instead.
+#   paths from being classified at all fails open instead; only the changed
+#   paths of a directory under crates/ without a Cargo.toml still hold then.
 #   0 for every other well-formed invocation, including every detection
 #   failure covered by FAIL OPEN above (a bad `--range`, missing value on
 #   `--range`, unresolvable ref, a diff base that is not one commit, `a^!` on
@@ -202,6 +209,9 @@
 #   Exit 3 when a fail-open path cannot name a single crate (bash <4 with no
 #   crate found, no temp dir, an empty fallback scan): empty output would read
 #   as "nothing to test" and turn the plan green.
+#   Exit 3 also for every FAIL OPEN case under --check-tracked and
+#   --classify-only: they have no crates to fall back to, and no answer is no
+#   pass.
 #   A malformed CLI invocation — an argument this parser does not recognize
 #   at all — exits 2 with a usage message on stderr; that scope exclusion is
 #   deliberate (#7777 review) so a real usage typo stays visible to a human
@@ -226,12 +236,13 @@ HOLD_EXIT=10
 MODE="range"
 RANGE_SPEC="origin/main...HEAD"
 CARGO_ARGS_MODE=0
+CLASSIFY_ONLY=0
 LOCK_RANGE=""
 FILES=()
 
 usage() {
   cat <<'EOF'
-Usage: select-test-crates.sh [--staged | [--lock-range <a>..<b>] --files <path>... | --range <a>..<b> | --check-tracked] [--cargo-args]
+Usage: select-test-crates.sh [--staged | [--lock-range <a>..<b>] --files <path>... | --range <a>..<b> | --check-tracked] [--classify-only | --cargo-args]
 EOF
 }
 
@@ -243,6 +254,11 @@ while [ $# -gt 0 ]; do
       ;;
     --check-tracked)
       MODE="tracked"
+      CLASSIFY_ONLY=1
+      shift
+      ;;
+    --classify-only)
+      CLASSIFY_ONLY=1
       shift
       ;;
     --files)
@@ -298,6 +314,10 @@ done
 
 # #7777: guard bash <4 before the first declare -A, which fails silently and empties the result
 if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ] 2>/dev/null; then
+  if [ "$CLASSIFY_ONLY" = "1" ]; then
+    echo "select-test-crates: ERROR: need bash 4+ to classify the paths" >&2
+    exit 3
+  fi
   echo "select-test-crates: WARNING: running under bash ${BASH_VERSION:-<unknown>} (need bash 4+ for associative arrays) — printing ALL crates" >&2
   BASH32_NAMES=""
   if command -v cargo >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
@@ -500,6 +520,7 @@ trusty-mpm testdata/claude_md_excludes_parity.json # claude_md_excludes_tests.rs
 trusty-code .claude/skills # assets/parity_tests.rs loads the project skills
 trusty-mpm issue-state.yaml # project_model_tests.rs and issue/board/tests.rs
 trusty-mpm .trusty-mpm.toml # project_config_tests.rs and project_accounts_tests.rs
+trusty-mpm vendor/hnsw_rs # its feature pass compiles trusty-memory through an optional edge, absent from the default graph
 trusty-sld-lint .sld-lint-allowlist.tsv # lints_real_tree_clean_default_mode
 "
 # The crates ci.yml's detect-ui step asks ci-crate-relevance.sh about. Same
@@ -565,6 +586,10 @@ emit_output() {
 # #7777: try cargo metadata first; the shallow scan misses nested members (trusty-agents-ui)
 fail_open() {
   local reason="$1"
+  if [ "$CLASSIFY_ONLY" = "1" ]; then
+    echo "select-test-crates: ERROR: ${reason} — the paths are not classified" >&2
+    exit 3
+  fi
   echo "select-test-crates: WARNING: ${reason} — printing ALL crates" >&2
   local -a crates=()
   if [ ${#ALL_CRATES[@]} -gt 0 ]; then
@@ -593,6 +618,34 @@ fail_open() {
   fi
   emit_output "${crates[@]}"
   exit 0
+}
+
+UNCLASSIFIED=()
+ODD_HINT=""
+# hold — rule 6: name the UNCLASSIFIED paths and the next step, and exit.
+hold() {
+  printf 'select-test-crates: unclassified path: %s\n' "${UNCLASSIFIED[@]}" >&2
+  echo "select-test-crates: HOLD: ${#UNCLASSIFIED[@]} unclassified path(s), no crate selected. Run no tests yet: find what reads each path${ODD_HINT}, add a rule to scripts/select-test-crates.sh and a case to scripts/select-test-crates_selftest.sh, then select again." >&2
+  exit "$HOLD_EXIT"
+}
+
+# hold_without_manifest — #14240: the member glob `crates/*` makes cargo fail
+# for the whole workspace while a directory under crates/ has no Cargo.toml,
+# such as one that holds only a README. Then no path can be classified, but the
+# changed paths in such a directory are known to belong to no crate: name them.
+hold_without_manifest() {
+  local root path dir
+  root="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
+  while IFS= read -r path; do
+    case "$path" in crates/*/*) ;; *) continue ;; esac
+    dir="${path#crates/}"
+    dir="crates/${dir%%/*}"
+    [ -d "${root}/${dir}" ] && [ ! -f "${root}/${dir}/Cargo.toml" ] || continue
+    UNCLASSIFIED+=("$path")
+  done <"${CHANGED_FILE}"
+  [ ${#UNCLASSIFIED[@]} -gt 0 ] || return 0
+  echo "select-test-crates: cargo cannot read the workspace while a directory under crates/ has no Cargo.toml: add its manifest, delete its files, or exclude it in the root Cargo.toml" >&2
+  hold
 }
 
 # ---------------------------------------------------------------------------
@@ -689,6 +742,7 @@ command -v cargo >/dev/null 2>&1 || fail_open "cargo not on PATH"
 
 if ! cargo metadata --no-deps --format-version 1 --offline >"${MEMBERS_FILE}" 2>/dev/null; then
   if ! cargo metadata --no-deps --format-version 1 >"${MEMBERS_FILE}" 2>/dev/null; then
+    hold_without_manifest
     fail_open "cargo metadata --no-deps failed"
   fi
 fi
@@ -865,7 +919,8 @@ classify_path() {
     # Instruction content, read at run time through trusty-agents-common, so its
     # dependents count too.
     content/*) CLASS="trusty-agents-common" ;;
-    # Compiled into trusty-memory ([patch.crates-io] in the root Cargo.toml).
+    # Compiled into trusty-memory ([patch.crates-io] in the root Cargo.toml),
+    # and so into trusty-mpm's feature pass (SOURCE_READERS).
     vendor/hnsw_rs/*) CLASS="trusty-memory" ;;
     # Only the readers that SOURCE_READERS declares.
     .claude/skills/* | .sld-lint-allowlist.tsv | .trusty-mpm.toml | issue-state.yaml | \
@@ -1069,8 +1124,6 @@ added_line_hits() {
 # and no later fail-open, hides an unclassified one.
 CHANGED=()
 CLASSES=()
-UNCLASSIFIED=()
-ODD_HINT=""
 while IFS= read -r path; do
   [ -n "$path" ] || continue
   classify_path "$path"
@@ -1083,13 +1136,9 @@ while IFS= read -r path; do
   esac
   UNCLASSIFIED+=("$path")
 done <"${CHANGED_FILE}"
-if [ ${#UNCLASSIFIED[@]} -gt 0 ]; then
-  printf 'select-test-crates: unclassified path: %s\n' "${UNCLASSIFIED[@]}" >&2
-  echo "select-test-crates: HOLD: ${#UNCLASSIFIED[@]} unclassified path(s), no crate selected. Run no tests yet: find what reads each path${ODD_HINT}, add a rule to scripts/select-test-crates.sh and a case to scripts/select-test-crates_selftest.sh, then select again." >&2
-  exit "$HOLD_EXIT"
-fi
-if [ "$MODE" = "tracked" ]; then
-  note "all ${#CHANGED[@]} tracked paths have a rule"
+[ ${#UNCLASSIFIED[@]} -eq 0 ] || hold
+if [ "$CLASSIFY_ONLY" = "1" ]; then
+  [ "$MODE" != "tracked" ] || note "all ${#CHANGED[@]} tracked paths have a rule"
   exit 0
 fi
 

@@ -14,7 +14,7 @@
 | Tier | Applies to | Tests that run | May skip |
 |---|---|---|---|
 | 1 | one PR | GitHub CI: the changed crates and all their transitive dependents. A gate row on a build host, for a one-crate change: the changed crate | GitHub CI: crates outside that set. The gate row: tests of all other crates |
-| 2 | a combined merge row, on the combined commit | the changed crates and all their transitive dependents | crates outside that set |
+| 2 | a batch of changes, on the combined commit | GitHub CI, once: the changed crates and all their transitive dependents, and the required checks. The remote run of the batch: only what CI does not run | GitHub CI: crates outside that set. The remote run: everything that CI runs |
 | 3 | nightly on `main`, and before every release | the full workspace, in a fresh full run (a restored Cargo cache is allowed) | nothing |
 
 The shards and doctests exclude `trusty-code-gui`, because it needs WebKit2GTK on Linux. Its clippy and tests run in the separate job `trusty-code-gui clippy` of the same run, with a plain `cargo test`.
@@ -33,7 +33,7 @@ A docs-only PR is exempt from `fmt`, `clippy` and the MSRV check in tier 1 ([sec
 
 ## 2. Which dependents count
 
-GitHub CI selects all transitive reverse dependents, over normal, dev and build dependencies, with `scripts/select-test-crates.sh`. A combined merge row (tier 2) tests the same set. Rung 4 of the test ladder in `CLAUDE.md` still says direct dependents. That text is unchanged for now.
+GitHub CI selects all transitive reverse dependents, over normal, dev and build dependencies, with `scripts/select-test-crates.sh`. For a batch (tier 2) it tests the same set. The tier `combined` of `test_gate.py` ([section 9](#9-the-test-gate)) still plans these tests and checks for the row. Rung 4 of the test ladder in `CLAUDE.md` still says direct dependents. That text is unchanged for now.
 
 A GitHub PR run therefore tests the dependents too, including for a one-crate change.
 
@@ -112,7 +112,7 @@ Two rules selected every crate without need. Both are narrower now, and the sele
 
 ### 4.2 Docs-only PRs
 
-A PR that changes only documents runs no crate tests in GitHub CI. Its `fmt`, `clippy` and MSRV jobs report green without running the check. `ci.yml` classifies it as docs-only before it calls the selector. The nightly covers such a PR. A break found that way goes into the [miss log](#7-miss-log). The second such miss reopens this decision.
+A PR that changes only documents runs no crate tests in GitHub CI. Its `fmt`, `clippy` and MSRV jobs report green without running the check. `ci.yml` classifies it as docs-only and does not ask the selector for crates; it only checks that every path has a rule ([section 4.3](#43-unclassified-paths)). The nightly covers such a PR. A break found that way goes into the [miss log](#7-miss-log). The second such miss reopens this decision.
 
 ### 4.3 Unclassified paths
 
@@ -122,11 +122,13 @@ A changed path that no selector rule knows is held ([#14240](https://github.com/
 - In GitHub CI the plan job fails, no test leg or `trusty-common` lane starts, and `CI gate` is red.
 - `test_gate.py plan` holds the tiers `pr` and `combined` with exit 5. The tier `full` does not depend on the selection, so it is not held. In every tier `impact.unclassified_paths` lists the paths.
 
+A docs-only PR ([section 4.2](#42-docs-only-prs)) is held in the same way. An example is a `README.md` in a directory under `crates/` that holds no crate. GitHub CI only checks its paths (`--classify-only`) and still selects no crate. If this check gives no answer, the plan job fails.
+
 To release a hold, find what reads the path, for example with `git grep`. Then add a rule to `scripts/select-test-crates.sh` and a case to its selftest, and plan again. A rule names the crates that read the path, every crate, or none.
 
-Both sides of a rename and the path of a deleted file are classified too. Rules match names, so a rule for a former directory or a removed crate releases the hold. It can be removed when no range under test contains the deletion.
+Both sides of a rename and the path of a deleted file are classified too. Rules match names, so a rule for a former directory or a removed crate releases the hold. This also covers a changelog or README that a removed crate leaves behind. While such a file is still in `crates/<name>/` without a `Cargo.toml`, cargo cannot read the workspace. So first delete the file, or exclude its directory in the root `Cargo.toml`; then add the rule. It can be removed when no range under test contains the deletion.
 
-A failure that is not about one path still selects every crate: an unreadable `Cargo.lock`, no `python3`, a failed `git grep` or `cargo metadata`. The selftest fails when a tracked path has no rule. A docs-only PR ([section 4.2](#42-docs-only-prs)) does not call the selector in GitHub CI. The nightly is unchanged.
+A failure that is not about one path still selects every crate: an unreadable `Cargo.lock`, no `python3`, a failed `git grep` or `cargo metadata`. The selftest fails when a tracked path has no rule. The nightly is unchanged.
 
 ## 5. Accepted limit
 
