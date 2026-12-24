@@ -130,6 +130,7 @@ class Agent:
             for task in self.state["tasks"]:
                 if task["status"] == "running":
                     task["status"] = metrics.SESSION_TO_WORK.get(status, "failed")
+                    task["ended_as"] = status                # #14192: tcode's own word for the cause
                     task["ended"] = env.get("at") or now_iso()
             self.save()
         threading.Thread(target=self._after_task, daemon=True).start()
@@ -229,6 +230,8 @@ class Agent:
             "task_description": text, "project": self.node.workdir, "coder_mode": "micro",
             "pm_model": model, "model_override": model, "deadline_secs": ops.remaining_s(self.state),
         }
+        if self.state.get("pm_max_turns"):                      # #14192: the PM's turns only, not a worker's
+            params["max_turns"] = self.state["pm_max_turns"]
         if self.state.get("session_id"):
             params["session_id"] = self.state["session_id"]
         return params

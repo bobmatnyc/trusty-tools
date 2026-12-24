@@ -13,7 +13,7 @@ not part of the driver.
 tc-run start --node evo --repo <path|url> --sha <sha> (--task "<text>" | --task-file <path>) --test "<cmd>"
              --image <ref> [--test-image <ref>] [--model mock|live|fake-upstream] [--model-id us.amazon.ergo-1.0]
              [--mock-mode echo] [--signer-url <url>] [--cpus N] [--memory SIZE]
-             [--deadline-min 30 (at most 30)] [--budget-usd 3]
+             [--deadline-min 30 (at most 30)] [--budget-usd 3] [--pm-max-turns 1000]
              live on the node also: --fwd-image <ref> --signer-log <path> [--signer-port <port>] [--fwd-idle-s 300]
 tc-run watch <run-id> [--after-seq N] [--follow] [--json]
 tc-run send <run-id> ("<text>" | --text-file <path>)       # session.send; prints queued:true|false
@@ -46,6 +46,12 @@ test containers, end the tunnel, clear the run's socket path, record `stop` in `
 same function itself when the tunnel ssh or the forwarder exits, when the signer stops, refuses on budget or
 deadline, or dies, at the run deadline, and when boot fails. Each stop has its own test in `tests/test_stops.py`
 and `tests/test_live_fixes.py`. After a stop, `finalize` tests the saved patch.
+
+`--pm-max-turns` (#14192, default 1000) is sent as `max_turns` on every `task.run` and kept in `run.json` as
+`pm_max_turns`. The default is meant never to be reached: the budget or the deadline ends the run first. It covers
+the PM only. tcode caps each delegated worker at 40 turns by itself, with no `task.run` field for it; a worker at
+its cap fails that delegation, not the run. When a task did not end as `finished`, `status` prints tcode's own word
+for it, e.g. `task.ended_as=turn_cap_exceeded`.
 
 `--node aws` exits 2 with "not implemented"; it is the seam for Terraform
 plan/apply/destroy. `--node local` runs `$TC_RUN_LOCAL_SERVE` (a JSON argv, e.g.

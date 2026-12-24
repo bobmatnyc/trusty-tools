@@ -46,6 +46,7 @@ TC_RUN = Path(__file__).resolve().parent.parent / "tc-run"
 DEFAULT_MODEL_ID = "us.amazon.ergo-1.0"
 DEFAULT_SIGNER_PORT = 8711
 MAX_DEADLINE_MIN = 30.0     # #14140: the signer's MAX_DEADLINE_MIN; no run outlives its signer
+DEFAULT_PM_MAX_TURNS = 1000  # #14192: high enough that the budget or the deadline ends a run first (tcode's own: 8)
 
 
 class UsageError(Exception):
@@ -83,6 +84,9 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("--deadline-min", type=float, default=MAX_DEADLINE_MIN,
                    help=f"enforced stop (default and most {MAX_DEADLINE_MIN:g})")
     s.add_argument("--budget-usd", type=float, default=3.0)
+    s.add_argument("--pm-max-turns", type=int, default=DEFAULT_PM_MAX_TURNS,
+                   help=f"most model turns of the PM per task (default {DEFAULT_PM_MAX_TURNS}); tcode caps each "
+                        "delegated worker by itself")
     s.add_argument("--wait-s", type=float, default=600.0, help="how long start waits for a session")
     w = sub.add_parser("watch", help="print events by rising seq")
     w.add_argument("run_id")
@@ -146,6 +150,8 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         raise UsageError("--fwd-idle-s must be above 0")
     if not 0 < args.deadline_min <= MAX_DEADLINE_MIN:          # #14140: every run, as the signer refuses
         raise UsageError(f"--deadline-min must be above 0 and at most {MAX_DEADLINE_MIN:g}")
+    if not 1 <= args.pm_max_turns < 2**32:                      # #14192: tcode reads a u32 and refuses 0
+        raise UsageError("--pm-max-turns must be at least 1 and below 2^32")
     signer_port = args.signer_port or DEFAULT_SIGNER_PORT
     if args.model in LINK_MODELS and args.signer_log:
         logged = check_signer_upstream(args.signer_log, fake=args.model == "fake-upstream").get("port")
@@ -165,6 +171,7 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "signer_log": os.path.abspath(args.signer_log) if args.signer_log else None,
         "fwd_image": args.fwd_image, "fwd_idle_s": args.fwd_idle_s, "region": args.region, "cpus": args.cpus, "memory": args.memory,
         "deadline_s": int(args.deadline_min * 60), "budget_usd": args.budget_usd,
+        "pm_max_turns": args.pm_max_turns,
         "container": f"tc-{run_id}", "session_id": None, "accepted": None,
         "times": {"started": now_iso(), "checkout_done": None, "ended": None},
         "tasks": [], "node_status": "provisioning", "node_error": None, "stats": {"samples": 0},
@@ -424,6 +431,9 @@ def cmd_status(args: argparse.Namespace) -> int:
     state = rd.load()
     doc = metrics.build(state, rd.read_events(), ops.load_transcript(rd))
     print(f"run.work_status={doc['run']['work_status']}")
+    ended_as = (state.get("tasks") or [{}])[-1].get("ended_as")
+    if ended_as not in (None, "finished"):                      # #14192: e.g. turn_cap_exceeded, not just "failed"
+        print(f"task.ended_as={ended_as}")
     print(f"node.status={doc['run']['node']['status']}")
     print(f"cost.known_usd={doc['cost']['known_usd']}")
     if state.get("node_error"):

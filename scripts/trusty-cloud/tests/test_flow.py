@@ -92,6 +92,37 @@ class FlowTest(unittest.TestCase):
         out = self.tc("status", self.run_id).stdout
         return dict(line.split("=", 1) for line in out.splitlines())
 
+    def task_runs(self):
+        return [r["params"] for r in map(json.loads, self.rpc_log.read_text().splitlines())
+                if r["method"] == "task.run"]
+
+    def test_pm_max_turns_reaches_every_task_run_and_the_record(self):
+        for given, want in (((), 1000), (("--pm-max-turns", "37"), 37)):
+            with self.subTest(given=given):
+                self.rpc_log.write_text("")
+                run_id = self.start(None, *given)
+                self.wait_for(lambda: self.status()["run.work_status"] == "done", "the first task's end")
+                self.assertNotIn("task.ended_as", self.status())
+                self.tc("follow-up", run_id, "more")
+                self.assertEqual([p["max_turns"] for p in self.task_runs()], [want, want])
+                self.assertEqual(json.loads((self.run_dir() / "run.json").read_text())["pm_max_turns"], want)
+                self.tc("teardown", run_id)
+
+    def test_pm_max_turns_out_of_range_is_refused_before_any_call(self):
+        for bad in ("0", "-1", "4294967296"):
+            with self.subTest(bad=bad):
+                proc = self.tc("start", "--node", "local", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t",
+                               "--test", "true", "--pm-max-turns", bad, check=False)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn("--pm-max-turns must be", proc.stderr)
+        self.assertFalse(self.rpc_log.exists() and self.task_runs())
+
+    def test_status_names_the_turn_limit_as_the_cause(self):
+        self.env["TC_RUN_LOCAL_SERVE"] = self.serve(FAKE_TCODE_FINAL="turn_cap_exceeded")
+        self.start()
+        self.wait_for(lambda: self.status()["run.work_status"] == "failed", "the task's end")
+        self.assertEqual(self.status()["task.ended_as"], "turn_cap_exceeded")
+
     def test_full_rehearsal_flow(self):
         run_id = self.start()
         self.wait_for(lambda: any(e["kind"] == "agent_done" for e in self.events()), "the coder's end")

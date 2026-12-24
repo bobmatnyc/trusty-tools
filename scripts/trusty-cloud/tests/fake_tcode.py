@@ -108,7 +108,7 @@ def run_script(params):
     Path(STATE["project"], "hello.txt").write_text("hello\n")
     emit({"type": "tool_finished", "agent_id": "micro-1", "tool": "bash", "success": True})
     emit({"type": "agent_done", "agent_id": "micro-1"})
-    final = "finished"
+    final = os.environ.get("FAKE_TCODE_FINAL", "finished")
     for _ in range(int(os.environ.get("FAKE_TCODE_SLICES", "6"))):
         time.sleep(float(os.environ.get("FAKE_TCODE_SLICE_S", "0.3")))
         if boundary():
