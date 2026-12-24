@@ -518,6 +518,97 @@ fn one_row_cannot_prove_two_criteria() {
 }
 
 #[test]
+fn a_later_comment_with_unread_text_withdraws_earlier_passes() {
+    let row = "- AC1: pass, #14";
+    for (later, left) in [
+        (
+            "AC2, the Mac half, failed live in run 995.\n\n- AC1: pass, #14",
+            1,
+        ),
+        ("The Mac check is still broken.\n\n- AC1: pass, #14", 1),
+        ("```\nAC2 broke\n```\n- AC1: pass, #14", 1),
+        ("> AC2 broke\n\n- AC1: pass, #14", 1),
+        ("## AC2 broke\n- AC1: pass, #14", 1),
+        // Rows alone, or prose with a row for every criterion, stand.
+        (row, 0),
+        ("- AC1: pass, #14\n\n\u{1f916} Generated with a tool", 0),
+        ("Checked again.\n\n- AC1: pass, #14\n- AC2: pass, #15", 0),
+    ] {
+        let rows = [comment(T0 + DAY, GOOD), comment(T0 + DAY + 60, later)];
+        let w = closed_world(None, &rows);
+        w.run(T0 + DAY, 0);
+        assert_eq!(w.tasks().len(), left, "{later}");
+        if left == 1 {
+            assert!(
+                w.list().contains("criterion 2; needs a person"),
+                "{}",
+                w.list()
+            );
+        }
+    }
+}
+
+#[test]
+fn only_a_label_line_ends_the_criteria_list() {
+    let list =
+        "## Acceptance criteria\n- the first thing works well\n- the second thing works well";
+    for (line, left) in [
+        ("Follow-up runs must also work on Linux", 1),
+        ("Related settings keep their value on Linux", 1),
+        ("Refs to old names must also work", 1),
+        ("Refs #12 must also work on Linux", 1),
+        ("Part of the run must also work on Linux", 1),
+        ("--- the third thing works well", 1),
+        ("Related: #12 (its rebuild waits for this)", 0),
+        ("Follow-up: #13", 0),
+        ("Follow-ups: none", 0),
+        ("Refs #12, #13.", 0),
+        ("Part of #12.", 0),
+        ("---", 0),
+    ] {
+        let w = closed_world(
+            Some(&format!("{list}\n\n{line}")),
+            &[comment(T0 + DAY, GOOD)],
+        );
+        w.run(T0 + DAY, 0);
+        assert_eq!(w.tasks().len(), left, "{line}: {}", w.list());
+        if left == 1 {
+            assert!(w.list().contains("needs a person"), "{}", w.list());
+        }
+    }
+}
+
+#[test]
+fn unread_pages_of_changed_issues_are_read_by_the_next_run() {
+    let w = World::new("on");
+    w.merged(&[issue(7)]);
+    w.run(T0, 0);
+    // Ten full pages and more to come: issue 7's close is on an unread page.
+    let last = T0 + 5000;
+    let page: Vec<_> = (0..100)
+        .map(|i| {
+            let mut row = issue(1000 + i);
+            row["updated_at"] = json!(at(last - 99 + i as i64));
+            row
+        })
+        .collect();
+    for n in 1..=10 {
+        w.reply(&format!("changed-{n}"), &json!(page).to_string(), true);
+    }
+    w.merged(&[]);
+    // Issue 7 is in no page read, so its last mark stands.
+    w.run(T0 + DAY, 0);
+    assert_eq!(w.tasks().len(), 1);
+    let before = w.calls().len();
+    w.changed(&[closed(7, T0 + 6000)]);
+    w.comments(7, &[]);
+    w.run(T0 + 2 * DAY, 0);
+    let calls = w.calls()[before..].join("\n");
+    assert!(calls.contains(&format!("since={}&", at(last))), "{calls}");
+    assert!(w.list().contains("closed without evidence"), "{}", w.list());
+}
+
+#[test]
 fn over_100_closing_comments_go_to_a_person() {
     let w = closed_world(None, &[]);
     let mut rows = vec![comment(T0 + DAY, "note"); 99];
