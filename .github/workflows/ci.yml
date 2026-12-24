@@ -3036,7 +3036,10 @@ jobs:
   # `merge_group` (diffing the queue commit against base_sha) and on a
   # `workflow_dispatch` from a ref other than main (diffing against main), and
   # nothing else: a push to main, the nightly run (#14170) and a dispatch on main
-  # have no base to compare with and report success without work. A dispatch on a PR branch must not report a green row for no work.
+  # have no base to compare with and report success without work. A dispatch on
+  # a PR branch must not report a green row for no work. A dispatch on another
+  # ref whose commit main already contains (release-workflow.md, step 4a) skips
+  # only the two gates that need a diff.
   #
   # Every step after the checkout carries `!cancelled()`, so a failed step does
   # not hide the steps behind it. The job still fails if any one step failed.
@@ -3151,8 +3154,18 @@ jobs:
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref || 'main' }}
 
-      - name: Enforce per-PR changelog fragment
+      # #14170: a release dispatch on a commit main already contains has no diff,
+      # and the two gates that carry a scan floor would refuse it. Only a proven
+      # containment writes 'false'; a failed step writes nothing, so they run.
+      - name: Is this dispatch on a commit main already contains?
+        id: diff-scope
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: ./scripts/ci-changelog-diff-scope.sh
+
+      - name: Enforce per-PR changelog fragment
+        if: ${{ !cancelled() && steps.diff-scope.outputs.run_diff_gates != 'false' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
         env:
           CHANGELOG_GATE_BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
         run: bash scripts/check_changelog_fragment.sh
@@ -3172,7 +3185,7 @@ jobs:
       # #8388: a content member change must land under a bundle version no
       # content-v* tag has used, and the version never goes down.
       - name: Enforce content bundle version bump (#8388)
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
+        if: ${{ !cancelled() && steps.diff-scope.outputs.run_diff_gates != 'false' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) }}
         env:
           CONTENT_GATE_BASE: ${{ github.event.merge_group.base_sha || format('origin/{0}', github.event.pull_request.base.ref || 'main') }}
         run: python3 scripts/check_content.py bump

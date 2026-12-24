@@ -19,6 +19,8 @@
 #                      the red-main notifier run on the right events, the moved
 #                      workflows are gone (no second check run per name),
 #                      and trusty-common is tested only by its lanes job;
+#   changelog diff scope: the diff gates are skipped only for a dispatch on a
+#                      commit main contains, and run on every unknown;
 #   vmtest-harness:    its pull_request trigger carries a `paths:` filter.
 # Usage: bash scripts/ci-gate-selftest.sh
 # Exit: 0 when every case matches; 1 otherwise, printing each mismatch.
@@ -298,6 +300,48 @@ assert_eq "every changelog-fragment step runs on pull_request" "0" \
   "$(printf '%s\n' "$cf_job" | grep -E '^        if: ' | grep -vc "github.event_name == 'pull_request'")"
 assert_eq "no changelog-fragment step carries continue-on-error" "0" \
   "$(printf '%s\n' "$cf_job" | grep -c 'continue-on-error')"
+# #14170: a release dispatch on a commit main contains has an empty diff. Only
+# the two gates with a scan floor may skip, and only on the script's 'false'.
+gate_if() { printf '%s\n' "$cf_job" | grep -A1 -F -- "- name: $1" | grep -c "steps.diff-scope.outputs.run_diff_gates != 'false'"; }
+assert_eq "fragment gate reads the diff scope" "1" "$(gate_if 'Enforce per-PR changelog fragment')"
+assert_eq "content bump gate reads the diff scope" "1" "$(gate_if 'Enforce content bundle version bump')"
+assert_eq "no other changelog-fragment step reads the diff scope" "2" \
+  "$(printf '%s\n' "$cf_job" | grep -c 'steps\.diff-scope\.outputs')"
+
+echo
+echo "changelog diff scope:"
+DS="$(mktemp -d)"
+trap 'rm -rf "$DS"' EXIT
+dsg() { git -C "$DS/repo" -c user.name=selftest -c user.email=selftest "$@" >/dev/null 2>&1; }
+git init -q "$DS/repo"
+for c in one two three; do dsg commit --allow-empty -m "$c"; done
+dsg update-ref refs/remotes/origin/main HEAD
+# scope <event> [dir] [VAR=value]: the script's answer, "<none>" without one.
+scope() {
+  local out
+  out="$(cd "$DS/${2:-repo}" && env -u GITHUB_OUTPUT "EVENT_NAME=$1" "${3:-X=}" \
+    "$REPO_ROOT/scripts/ci-changelog-diff-scope.sh" 2>/dev/null)"
+  printf '%s' "${out:-<none>}"
+}
+dsg checkout --detach HEAD~1
+assert_eq "dispatch on a commit main has moved past" "run_diff_gates=false" "$(scope workflow_dispatch)"
+for ev in pull_request merge_group push schedule ""; do
+  assert_eq "same commit on event '${ev}' runs the gates" "run_diff_gates=true" "$(scope "$ev")"
+done
+assert_eq "dispatch, base ref missing, runs the gates" "run_diff_gates=true" \
+  "$(scope workflow_dispatch repo BASE=origin/absent)"
+git clone -q --depth 1 "file://$DS/repo" "$DS/shallow" >/dev/null 2>&1
+git -C "$DS/shallow" update-ref refs/remotes/origin/main HEAD
+assert_eq "dispatch, shallow history, runs the gates" "run_diff_gates=true" \
+  "$(scope workflow_dispatch shallow)"
+mkdir "$DS/plain"
+assert_eq "dispatch, no git repository, runs the gates" "run_diff_gates=true" \
+  "$(GIT_CEILING_DIRECTORIES="$DS" scope workflow_dispatch plain)"
+dsg commit --allow-empty -m unmerged
+assert_eq "dispatch on an unmerged commit runs the gates" "run_diff_gates=true" "$(scope workflow_dispatch)"
+
+echo
+echo "ci.yml wiring, continued:"
 # #10639: this selftest in a job that skips PRs lets a diverged cache key merge
 # green and then fail every main shard.
 fc_job="$(sed -n '/^  fastembed-cache-selftest:$/,/^  website-corpus:$/p' "$ci")"
