@@ -148,7 +148,8 @@ fn reopened_since(
     used: &mut usize,
 ) -> Result<bool, ReadError> {
     if let Some(seen) = &closed.issue_closed {
-        return Ok(issue.state == "open" || issue.closed_at.as_ref() != Some(seen));
+        // An open issue has no close time.
+        return Ok(issue.closed_at.as_ref() != Some(seen));
     }
     *used += 1;
     Ok(match client.reopened(env, repo, issue.number)? {

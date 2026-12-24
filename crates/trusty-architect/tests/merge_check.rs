@@ -96,11 +96,18 @@ fn reopened_issue_reuses_its_key() {
     );
 }
 
-/// An archive line for a task of issue 7 that a person closed at `T0 - DAY`.
+/// An archive line for a task of issue `n` that a person closed at `t`.
+fn hand_line(n: u64, t: i64) -> String {
+    let item = json!({"id": format!("zz-T9{n}"), "title": format!("verify {REPO}#{n}"),
+        "status": "done"});
+    let line = json!({"archived_at": at(t), "closed_at": at(t), "kind": "task", "cv": 0,
+        "item": item});
+    format!("{line}\n")
+}
+
+/// Issue 7's task, closed by a person at `T0 - DAY`.
 fn hand_closed(w: &World, file: &str) {
-    let line = json!({"archived_at": at(T0 - DAY), "closed_at": at(T0 - DAY), "kind": "task",
-        "cv": 0, "item": {"id": "zz-T01", "title": format!("verify {KEY}"), "status": "done"}});
-    std::fs::write(w.il().join(file), format!("{line}\n")).unwrap();
+    std::fs::write(w.il().join(file), hand_line(7, T0 - DAY)).unwrap();
 }
 
 #[test]
@@ -138,6 +145,62 @@ fn an_issue_reopened_after_a_hand_closed_task_gets_a_live_task() {
         w.changed(&[row]);
         w.run(T0 + DAY, 0);
         assert_eq!(w.tasks().len(), 1);
+    }
+}
+
+#[test]
+fn the_latest_closed_task_of_an_issue_decides() {
+    let w = World::new("on");
+    hand_closed(&w, "archive.jsonl");
+    let older = hand_line(7, T0 - 3 * DAY);
+    std::fs::write(w.il().join("archive-202310.jsonl"), older).unwrap();
+    w.reopened(7, &[T0 - 2 * DAY]);
+    w.merged(&[issue(7)]);
+    w.run(T0, 0);
+    assert_eq!(
+        w.tasks().len(),
+        0,
+        "the last task closed after the reopening"
+    );
+}
+
+#[test]
+fn an_issue_named_as_closed_by_hand_is_named_again_when_it_is_reopened() {
+    let w = World::new("on");
+    hand_closed(&w, "archive.jsonl");
+    w.merged(&[issue(7)]);
+    w.run(T0, 0);
+    assert_eq!((w.tasks().len(), w.alerts().len()), (0, 1));
+    w.reopened(7, &[T0 + 600]);
+    w.changed(&[issue(7)]);
+    w.run(T0 + DAY, 0);
+    assert_eq!((w.tasks().len(), w.alerts().len()), (1, 2));
+    assert!(w.list().contains("new: no check yet"), "{}", w.list());
+}
+
+#[test]
+fn many_reopened_issues_stay_inside_the_request_bound_and_none_is_lost() {
+    let w = World::new("on");
+    let lines: String = (1..=45).map(|n| hand_line(n, T0 - DAY)).collect();
+    std::fs::write(w.il().join("archive.jsonl"), lines).unwrap();
+    let rows: Vec<_> = (1..=45)
+        .map(|n| {
+            let mut row = issue(n);
+            row["labels"] = json!([]);
+            w.reopened(n, &[T0 - 600]);
+            w.reply(&format!("issue-{n}"), &row.to_string(), false);
+            row
+        })
+        .collect();
+    w.changed(&rows);
+    let mut calls = 0;
+    for (d, want) in [(0, 38), (1, 45), (2, 45)] {
+        w.run(T0 + d * DAY, 0);
+        let now = w.calls().len();
+        assert!(now - calls <= 42, "day {d}: {} requests", now - calls);
+        calls = now;
+        assert_eq!(w.tasks().len(), want, "day {d}");
+        w.changed(&[]);
     }
 }
 
@@ -494,16 +557,25 @@ fn the_same_number_in_two_repositories_is_two_issues() {
         "\"verify example-org/other#7\"".to_owned(),
     ];
     assert_eq!(titles(&w), both);
+    // Closed without evidence in the first one only: the second one's read
+    // does not take it off the list.
+    w.merged(&[]);
+    w.only("other", "changed-1", &json!([issue(7)]).to_string());
+    w.changed(&[closed(7, T0 + 600)]);
+    w.comments(7, &[]);
+    w.run(T0 + DAY, 0);
+    let listed = format!("{KEY}: closed without evidence");
+    assert!(w.list().contains(&listed), "{}", w.list());
     // Closed with evidence in the first one only.
     w.merged(&[]);
     w.only("other", "changed-1", &json!([issue(7)]).to_string());
-    w.changed(&[closed(7, T0 + DAY)]);
-    w.comments(7, &[comment(T0 + DAY, GOOD)]);
-    w.run(T0 + DAY, 0);
+    w.changed(&[closed(7, T0 + 2 * DAY)]);
+    w.comments(7, &[comment(T0 + 2 * DAY, GOOD)]);
+    w.run(T0 + 2 * DAY, 0);
     assert_eq!(titles(&w), both[1..]);
     w.only("other", "changed-1", "[]");
     w.changed(&[]);
-    w.run(T0 + 2 * DAY, 0);
+    w.run(T0 + 3 * DAY, 0);
     assert_eq!(titles(&w), both[1..], "the first one's task stays cleared");
 }
 

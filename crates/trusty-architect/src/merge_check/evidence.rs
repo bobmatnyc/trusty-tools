@@ -438,6 +438,16 @@ mod tests {
     }
 
     #[test]
+    fn a_row_that_fits_two_criteria_proves_neither() {
+        let c = ["a works on x".to_owned(), "a works on x: pass".to_owned()];
+        assert_eq!(
+            row("- a works on x: pass, #12", &c),
+            [(0, false), (1, false)]
+        );
+        assert_eq!(row("- a works on x: pass, #12", &c[..1]), [(0, true)]);
+    }
+
+    #[test]
     fn the_latest_comment_decides() {
         let c = ["a works on x".to_owned()];
         assert_eq!(uncovered(&c, &["AC1: pass, #12", "AC1: failed, #13"]), [1]);
