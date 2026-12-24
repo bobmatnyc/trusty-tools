@@ -63,7 +63,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #14102: the manifest (0.2.4) adds declarativeNetRequestWithHostAccess; headers.js holds page_headers, which
 /// pages.js wires in and worker.js ends with the link and sweeps at each start; header_masks.js hides the
 /// active values in netcapture.js, and emulation.js shares its attachment with them.
-const EMBEDDED_SIGNATURE: &str = "c3a913e2b35443f6c25f004ce1055dd733b833624884d3288e36f508befda26e";
+const EMBEDDED_SIGNATURE: &str = "6d674884bc43c8157edf34a6165e849366a2e489ce8bfaa9f6ec8c99ca8a896b";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

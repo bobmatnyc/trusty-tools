@@ -45,15 +45,15 @@ function event() {
 }
 
 // `patch(file, text)` edits a source, to show that a test needs the guard it takes out. `rules` are leftovers of an
-//   earlier worker run, and `local` is the storage.local it left; `slow` stalls the first check of the rules.
+//   earlier worker run, and `local` is the local storage it left; `slow` stalls the first check of the rules.
 export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.0.0", patch = (_, text) => text,
   failSweep = 0, slow = null, api = true, local = {}, broken = {}, tabError = null} = {}) {
   const w = {rules:structuredClone(rules), order:[], sent:[], logs:[], tabError, tabs:new Set([7, 8]), hosts:true,
     grants:{"g-1":{scope:"profile", tab:null}, "g-2":{scope:"profile", tab:null}},
     attached:new Map(), stall:slow ? {list:slow} : {}, fail:{}, overlap:0, stored:[], standing:[]};
-  // What storage.local holds. `broken.get`, `broken.set`: how many calls for the header marks fail, or a promise
+  // What the local storage holds. `broken.get`, `broken.set`: how many calls for the header marks fail, or a promise
   //   that they wait for.
-  w.local = {pairing:{profile:"p", email, key}, ...structuredClone(local)};
+  w.disk = {pairing:{profile:"p", email, key}, ...structuredClone(local)};
   w.broken = broken;
   const breaks = async (key, call) => {
     const how = key === "header_tabs" ? w.broken[call] : 0;
@@ -121,7 +121,7 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
   const chrome = {debugger:debug, ...(api ? {declarativeNetRequest:dnr} : {}),
     runtime:{id, onMessage:event(), onStartup:event(), onInstalled:event(), getManifest:() => ({version:"0"}),
       reload(){}, connectNative},
-    storage:{local:store("local", w.local), session:store("session", w.session)},
+    storage:{local:store("local", w.disk), session:store("session", w.session)},
     identity:{getProfileUserInfo:async () => { if (w.stall.identity) await w.stall.identity; return {email}; },
       onSignInChanged:event()},
     permissions:{contains:async () => w.hosts, getAll:async () => ({origins:[]}), remove:async () => true},

@@ -11,7 +11,7 @@ import {NAME, VALUE, connected, gate, settle, worker} from "./lib/headers_worker
 const never = () => new Promise(() => {});
 const B = {grant:"g-2"};
 const ids = w => w.ofTab(7).map(r => r.id);
-const marks = w => Object.keys(w.local.header_tabs ?? {}).map(Number);
+const marks = w => Object.keys(w.disk.header_tabs ?? {}).map(Number);
 const probe = (w, options = B, tab = 7) => w.send("page_tab", {tab}, options);
 // Session A's set and the clear after it get no answer; the port is lost and opens again. `wait` lets Chrome apply it.
 async function unanswered(options) {
@@ -29,7 +29,7 @@ const LEFT = {header_tabs:{7:[41, 42]}};
 function refused(reply, text) {
   assert.equal(reply?.error, "HeadersFailed", text ?? JSON.stringify(reply));
   assert.match(reply.cause, /not confirmed as removed, so no session can use the tab/);
-  assert.match(reply.next, /once Chrome confirms it\. Closing the tab by hand also ends this/);
+  assert.match(reply.next, /once Chrome confirms the removal\. Closing the tab by hand also ends this/);
 }
 
 test("a tab whose set and clear Chrome never answered goes to no session", async () => {
@@ -124,17 +124,17 @@ test("a restarted worker, broker or browser keeps the tab until a removal is con
   assert.deepEqual(marks(old), [7]);
   for (const what of ["worker", "port"]) {
     // The browser's restart is the same start with no rule and a Chrome that answers; see the last lines.
-    const w = await connected({local:old.local});
+    const w = await connected({local:old.disk});
     if (what === "port") { await w.drop(); assert.ok(await w.again()); }
     w.stall.remove = never();
-    w.rules.push({id:old.local.header_tabs[7][0], action:{}, condition:{tabIds:[7]}}); // It applies now.
+    w.rules.push({id:old.disk.header_tabs[7][0], action:{}, condition:{tabIds:[7]}}); // It applies now.
     refused(await probe(w), what);
     delete w.stall.remove;
     await w.pass(7000);
     assert.equal((await probe(w)).ok, true, what);
     assert.deepEqual([w.rules, marks(w)], [[], []], what);
   }
-  const w = await connected({local:old.local}); // Chrome lists no rule: the removal is asked for all the same.
+  const w = await connected({local:old.disk}); // Chrome lists no rule: the removal is asked for all the same.
   assert.equal((await probe(w)).ok, true);
   assert.deepEqual([w.order.filter(s => s === "remove").length, marks(w)], [1, []]);
 });
@@ -148,8 +148,8 @@ test("a new worker gives no rule id of an unconfirmed set again", async () => {
 test("a set in force leaves the tab usable, also after a worker restart", async () => {
   const w = await connected();
   await w.set();
-  assert.deepEqual([(await probe(w)).ok, ids(w), marks(w)], [true, w.local.header_tabs[7], [7]]);
-  const next = await connected({local:w.local, rules:w.rules});
+  assert.deepEqual([(await probe(w)).ok, ids(w), marks(w)], [true, w.disk.header_tabs[7], [7]]);
+  const next = await connected({local:w.disk, rules:w.rules});
   assert.deepEqual([(await probe(next)).ok, next.rules, marks(next)], [true, [], []]);
 });
 
@@ -191,6 +191,48 @@ for (const [what, breaks] of [
   });
 }
 
+const alarm = w => w.chrome.alarms.onAlarm.fire({name:"reconnect"});
+const count = (w, step) => w.order.filter(s => s === step).length;
+
+test("rules that apply late go without any session, by the alarm", async () => {
+  const w = await unanswered(), frames = w.sent.length;
+  await alarm(w);
+  await settle();
+  assert.deepEqual([count(w, "remove"), marks(w)], [0, [7]], "a try ran ahead of the set, or ended the hold");
+  w.landed = never();
+  await w.apply();
+  assert.equal(w.ofTab(7).length, 2, "the late set never applied");
+  await alarm(w);
+  await settle();
+  assert.deepEqual([w.rules, marks(w)], [[], []], "the late rules stay in force while nobody asks for the tab");
+  assert.deepEqual([w.standing.length, w.sent.length, w.port().closed], [2, frames, undefined], "the port was touched");
+  assert.equal((await probe(w)).ok, true);
+});
+
+test("a retry that fails keeps the hold, and unanswered ones do not pile up", async () => {
+  const w = await unanswered();
+  w.landed = never();
+  await w.apply();
+  w.landed = null;
+  assert.deepEqual((await w.set(8)).result, {active:1});
+  w.fail.remove = 1;
+  await alarm(w);
+  await settle();
+  assert.deepEqual([w.ofTab(7).length, marks(w), count(w, "remove")], [2, [7, 8], 1], "refused");
+  w.stall.remove = never();
+  for (let minute = 0; minute < 60; minute++) {
+    await alarm(w);
+    await alarm(w); // Two at once share one try.
+    if (minute === 30) assert.equal((await probe(w, B, 8)).ok, true, "another tab waits");
+    await w.pass(60000);
+  }
+  assert.ok(count(w, "remove") >= 4 && count(w, "remove") <= 8, `${count(w, "remove")} removals in an hour`);
+  assert.deepEqual([w.ofTab(7).length, w.ofTab(8).length, marks(w), w.standing.length], [2, 2, [7, 8], 2]);
+  delete w.stall.remove;
+  for (let minute = 0; minute < 64 && w.ofTab(7).length > 0; minute++) { await alarm(w); await w.pass(60000); }
+  assert.deepEqual([w.ofTab(7), w.ofTab(8).length, marks(w)], [[], 2, [8]], "a later try frees the tab, and only it");
+});
+
 test("ops that wait for one tab share one removal", async () => {
   const w = await connected({local:LEFT});
   w.stall.remove = never();
@@ -220,7 +262,7 @@ test("a set whose mark is not stored is never sent", async () => {
     w.broken.set = how;
     assert.equal((await w.set(7, [{name:"X-New", value:"n"}])).error, error);
     assert.deepEqual([ids(w), w.order.filter(s => s === "install").length], [before, 1], "the older set stands");
-    assert.deepEqual(w.local.header_tabs[7], before, "its mark went");
+    assert.deepEqual(w.disk.header_tabs[7], before, "its mark went");
     w.broken.set = 0;
     assert.deepEqual([(await probe(w)).ok, (await w.clear()).result, w.rules], [true, {active:0}, []]);
   }
@@ -231,6 +273,6 @@ test("a mark that could not be dropped is cleared again by the next worker", asy
   await w.set();
   w.broken.set = 1;
   assert.deepEqual([(await w.clear()).result, (await probe(w)).ok, marks(w)], [{active:0}, true, [7]]);
-  const next = await connected({local:w.local});
+  const next = await connected({local:w.disk});
   assert.deepEqual([(await probe(next)).ok, marks(next)], [true, []]);
 });

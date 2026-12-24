@@ -314,8 +314,9 @@ chrome.identity.onSignInChanged.addListener(reconnect);
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
 chrome.alarms.onAlarm.addListener(alarm => {
-  // #11570: the alarm only reconnects; no quiet period ends a grant while the browser is open.
-  if (alarm.name === "reconnect") void connect();
+  // #11570: no quiet period ends a grant while the browser is open. #14102 N1: with the port open, the alarm still
+  //   tries again to remove header rules that Chrome has not confirmed as gone.
+  if (alarm.name === "reconnect") { TrustyHeaders.retry(); void connect(); }
 });
 chrome.alarms.create("reconnect", {periodInMinutes:1});
 // A (re)started worker's table waits for the broker's acknowledgement, which prunes it.
