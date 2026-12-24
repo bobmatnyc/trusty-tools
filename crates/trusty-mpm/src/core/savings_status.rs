@@ -34,12 +34,13 @@ pub const UNKNOWN_AGENT: &str = "unknown";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupBy {
-    /// By `tool_type` (`bash`, `mcp`, `read`, …).
+    /// By `tool_type` (`bash`, `mcp`, `read`, …). #10973: the `Agent` call's own
+    /// row is the group `subagent (Agent result)`, because its text overlaps
+    /// the `SubagentStop` row of the same response.
     Tool,
     /// By the subagent the hook event named (#10973): its tool results and its
-    /// final response. `main` is the main thread, [`UNKNOWN_AGENT`] a row with
-    /// no name. The `Agent` call's own row repeats the subagent's response, so
-    /// it is the separate group `<name> (Agent result)`.
+    /// final response, with `<name> (Agent result)` apart for the same reason.
+    /// `main` is the main thread, [`UNKNOWN_AGENT`] a row with no name.
     Subagent,
 }
 
@@ -52,13 +53,15 @@ pub struct GroupStats {
     pub tokens_seen: u64,
     /// Upper bound on tokens a compressor could have removed (dry run).
     pub would_save_tokens_upper_bound: u64,
-    /// `compress` rows on the savings ledger.
-    pub compress_rows: u64,
+    /// `compress` rows on the savings ledger. #10973: this and the next two are
+    /// `None`, JSON `null`, for a subagent no ledger row names: unknown, not 0.
+    pub compress_rows: Option<u64>,
     /// Tokens that went through compression (`tokens_before`).
-    pub tokens_compressed: u64,
+    pub tokens_compressed: Option<u64>,
     /// Tokens compression removed (`tokens_saved`).
-    pub tokens_saved: u64,
-    /// `tokens_compressed` as a percent of `tokens_seen`; `None` with no output seen.
+    pub tokens_saved: Option<u64>,
+    /// `tokens_compressed` as a percent of `tokens_seen`, never above 100;
+    /// `None` where [`Self::settle`] cannot compute one.
     pub share_compressed_pct: Option<f64>,
     /// Opportunity rows per skip reason.
     pub skip_reasons: BTreeMap<String, u64>,
@@ -74,21 +77,40 @@ pub struct GroupStats {
 
 impl GroupStats {
     /// Fill the figures derived from the raw counts.
-    pub(crate) fn settle(&mut self) {
+    ///
+    /// #10973: the ledger counts text before compression and the hook counts it
+    /// after, so compressed can exceed seen; that is no share. Nor is there one
+    /// per subagent, where the ledger rows have no names and the seen rows do.
+    /// Test: `a_share_above_100_percent_is_unknown`.
+    pub(crate) fn settle(&mut self, by: GroupBy) {
         self.tokens_seen = to_tokens(self.bytes_seen);
         self.would_save_tokens_upper_bound = to_tokens(self.bytes_would_save);
-        self.share_compressed_pct = (self.tokens_seen > 0)
-            .then(|| self.tokens_compressed as f64 * 100.0 / self.tokens_seen as f64);
+        self.share_compressed_pct = self
+            .tokens_compressed
+            .filter(|n| by == GroupBy::Tool && self.tokens_seen > 0 && *n <= self.tokens_seen)
+            .map(|n| n as f64 * 100.0 / self.tokens_seen as f64);
         self.sessions = self.session_ids.len();
+    }
+
+    /// Count `rows` ledger rows with their tokens (#10973); 0 rows makes an
+    /// absent figure a measured 0.
+    fn add_ledger(&mut self, rows: u64, compressed: u64, saved: u64) {
+        *self.compress_rows.get_or_insert(0) += rows;
+        *self.tokens_compressed.get_or_insert(0) += compressed;
+        *self.tokens_saved.get_or_insert(0) += saved;
     }
 
     /// Add `other`'s raw counts (#10973); [`Self::settle`] then derives the rest,
     /// so a session seen on two days counts once.
     pub(crate) fn absorb(&mut self, other: &GroupStats) {
         self.opportunity_rows += other.opportunity_rows;
-        self.compress_rows += other.compress_rows;
-        self.tokens_compressed += other.tokens_compressed;
-        self.tokens_saved += other.tokens_saved;
+        if let (Some(rows), Some(compressed), Some(saved)) = (
+            other.compress_rows,
+            other.tokens_compressed,
+            other.tokens_saved,
+        ) {
+            self.add_ledger(rows, compressed, saved);
+        }
         self.bytes_seen += other.bytes_seen;
         self.bytes_would_save += other.bytes_would_save;
         for (reason, n) in &other.skip_reasons {
@@ -175,6 +197,9 @@ struct LedgerRow {
     tokens_before: u64,
     #[serde(default)]
     tool_type: Option<String>,
+    /// #10973: the subagent's name; no writer sets it yet.
+    #[serde(default)]
+    agent: Option<String>,
 }
 
 /// The file's text, empty when it does not exist; any other failure goes to
@@ -198,17 +223,18 @@ fn window(today: NaiveDate, days: u32) -> Vec<String> {
         .collect()
 }
 
+/// Suffix of a group of `Agent` call results (#10973).
+const AGENT_RESULT: &str = " (Agent result)";
+
 fn opportunity_group(by: GroupBy, row: &OpportunityRow) -> String {
-    match by {
-        GroupBy::Tool => row.tool_type.clone(),
-        // #10973: the event's own name; the `Agent` row repeats the response.
-        GroupBy::Subagent => {
-            let agent = row.agent.as_deref().unwrap_or(UNKNOWN_AGENT);
-            match row.tool_name.as_str() {
-                "Agent" | "Task" => format!("{agent} (Agent result)"),
-                _ => agent.to_string(),
-            }
-        }
+    let group = match by {
+        GroupBy::Tool => row.tool_type.as_str(),
+        GroupBy::Subagent => row.agent.as_deref().unwrap_or(UNKNOWN_AGENT),
+    };
+    // #10973: the subagent's own `SubagentStop` row already counts the response.
+    match row.tool_name.as_str() {
+        "Agent" | "Task" => format!("{group}{AGENT_RESULT}"),
+        _ => group.to_string(),
     }
 }
 
@@ -219,7 +245,10 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
             .clone()
             .unwrap_or_else(|| UNATTRIBUTED.to_string()),
         // #10973: `tm compress` runs in the call's shell and learns no name.
-        GroupBy::Subagent => UNKNOWN_AGENT.to_string(),
+        GroupBy::Subagent => row
+            .agent
+            .clone()
+            .unwrap_or_else(|| UNKNOWN_AGENT.to_string()),
     }
 }
 
@@ -231,7 +260,9 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
 /// the window. Unparsable lines and marker rows are skipped; a missing file is
 /// an empty day, an unreadable one is named in `read_errors` (#10973). A
 /// savings row with no `tool_type` folds into [`UNATTRIBUTED`]; one with no
-/// `tokens_before` adds 0 compressed tokens.
+/// `tokens_before` adds 0 compressed tokens. #10973: by subagent, every day has
+/// an [`UNKNOWN_AGENT`] group holding what no ledger row assigns, and a group
+/// no ledger row names has no ledger figures.
 /// The `summarizer` field is [`savings_summarizer::fold_summarizer`] over the
 /// same window (#13629).
 /// Test: `fold_reports_seen_compressed_saved_and_skip_split`,
@@ -239,6 +270,9 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
 /// `old_format_savings_row_folds_as_unattributed`,
 /// `dropped_marker_marks_the_day_undercounted`,
 /// `subagent_grouping_names_the_agent_and_keeps_old_rows_as_unknown`,
+/// `savings_no_row_assigns_to_a_subagent_are_unknown_not_zero`,
+/// `a_ledger_row_that_names_its_subagent_shows_a_real_zero`,
+/// `by_tool_a_subagent_response_counts_once`,
 /// `a_cut_day_reports_the_share_it_dropped`,
 /// `a_full_drop_counter_reads_as_at_least`.
 pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> StatusReport {
@@ -310,9 +344,8 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
             unattributed_rows += 1;
         }
         let g = reports[i].groups.entry(ledger_group(by, &row)).or_default();
-        g.compress_rows += 1;
-        g.tokens_compressed += row.tokens_before;
-        g.tokens_saved += u64::try_from(row.tokens_saved).unwrap_or(0);
+        let saved = u64::try_from(row.tokens_saved).unwrap_or(0);
+        g.add_ledger(1, row.tokens_before, saved);
         g.session_ids.insert(row.session_id.clone());
         compress_sessions[i].insert(row.session_id);
     }
@@ -320,8 +353,15 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
     for (i, report) in reports.iter_mut().enumerate() {
         report.compress_sessions = compress_sessions[i].len();
         report.opportunity_sessions = opportunity_sessions[i].len();
-        for g in report.groups.values_mut() {
-            g.settle();
+        if by == GroupBy::Subagent {
+            report.groups.entry(UNKNOWN_AGENT.to_string()).or_default();
+        }
+        for (name, g) in &mut report.groups {
+            // #10973: only these groups have a measured 0 without a ledger row.
+            if by == GroupBy::Tool || name == UNKNOWN_AGENT {
+                g.add_ledger(0, 0, 0);
+            }
+            g.settle(by);
         }
     }
     StatusReport {
@@ -345,8 +385,10 @@ fn to_tokens(bytes: u64) -> u64 {
 /// dry-run opportunity rows dropped at the day cap (savings totals unaffected),
 /// then one line per group with the five figures and the skip-reason split.
 /// #10973: a cut day also names the share it lost, and its seen and would-save
-/// figures print as `>=`, its share as `<=`.
+/// figures print as `>=`, its share as `<=`. A figure that is `None` prints as
+/// `unknown`, and notes below say why.
 /// Test: `render_labels_upper_bound_and_undercount`,
+/// `savings_no_row_assigns_to_a_subagent_are_unknown_not_zero`,
 /// `a_cut_day_reports_the_share_it_dropped`.
 pub fn render_text(report: &StatusReport) -> String {
     use std::fmt::Write;
@@ -354,6 +396,7 @@ pub fn render_text(report: &StatusReport) -> String {
         GroupBy::Tool => "tool",
         GroupBy::Subagent => "subagent (named by the hook event; `unknown` has no name)",
     };
+    let figure = |n: Option<u64>| n.map_or_else(|| "unknown".to_string(), |n| n.to_string());
     let mut out = format!(
         "tm savings status — by {by}, {} day(s), tokens = bytes/4\n\
          would-save is an UPPER BOUND (opportunity rows are a dry run)\n",
@@ -402,7 +445,7 @@ pub fn render_text(report: &StatusReport) -> String {
         for (name, g) in &day.groups {
             let share = g
                 .share_compressed_pct
-                .map_or_else(|| "-".to_string(), |p| format!("{most}{p:.1}%"));
+                .map_or_else(|| "unknown".to_string(), |p| format!("{most}{p:.1}%"));
             let reasons: Vec<String> = g
                 .skip_reasons
                 .iter()
@@ -415,8 +458,8 @@ pub fn render_text(report: &StatusReport) -> String {
                 "  {:<30} {:>12} {:>12} {:>10} {:>7} {:>18} {:>5}  {}",
                 name,
                 seen,
-                g.tokens_compressed,
-                g.tokens_saved,
+                figure(g.tokens_compressed),
+                figure(g.tokens_saved),
                 share,
                 would_save,
                 g.sessions,
@@ -429,6 +472,21 @@ pub fn render_text(report: &StatusReport) -> String {
             out,
             "\n{} compress row(s) predate tool_type and are shown as `{UNATTRIBUTED}`",
             report.unattributed_rows
+        );
+    }
+    if report.by == GroupBy::Subagent {
+        let _ = writeln!(
+            out,
+            "\nThe compressed and saved figures of `{UNKNOWN_AGENT}` cannot be assigned to a \
+             subagent: their ledger rows carry no name"
+        );
+    }
+    let mut names = report.days.iter().flat_map(|d| d.groups.keys());
+    if names.any(|name| name.ends_with(AGENT_RESULT)) {
+        let _ = writeln!(
+            out,
+            "\n`…{AGENT_RESULT}` is the dispatching call's result; it overlaps the group \
+             without the suffix, so do not add the two"
         );
     }
     // #13629: empty when the window holds no summarizer row.

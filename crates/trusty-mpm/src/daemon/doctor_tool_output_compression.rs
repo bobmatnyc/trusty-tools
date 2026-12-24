@@ -16,15 +16,15 @@
 //! `Warn` naming the IO error when the ledger exists and cannot be read: an
 //! unreadable ledger is not an empty one, and reporting it as zero rows would
 //! state a measurement nobody took. Never `Fail` — nothing here is broken when
-//! no tool call has been compressed yet. #10973: with the automatic Bash
-//! rewrite off, no rows is the expected state, so that arm is `Ok`. Read-only.
+//! no tool call has been compressed yet. #10973: when the hook's rows of today
+//! or yesterday show the automatic Bash rewrite off, no rows is the expected
+//! state, so that arm is `Ok`. Read-only.
 //! Test: the `tests` module below.
 
 use std::path::Path;
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::core::savings::{BYTES_PER_TOKEN, PerCallFold, savings_log_in, try_fold_per_call};
-use crate::core::savings_opportunity::OPPORTUNITY_KEEP_DAYS;
 use crate::core::savings_status_window::{RewriteState, rewrite_state};
 
 /// The check's name, asserted on by the tests and by `tm doctor --json`.
@@ -45,11 +45,11 @@ pub(super) fn check_tool_output_compression(framework_root: &Path) -> DoctorChec
     let fold = try_fold_per_call(&savings_log_in(framework_root));
     // #10973: the switch only matters to an empty ledger; skip the read otherwise.
     let rewrite = match &fold {
-        Ok(fold) if fold.total.rows == 0 => rewrite_state(
-            framework_root,
-            chrono::Utc::now().date_naive(),
-            OPPORTUNITY_KEEP_DAYS as u32,
-        ),
+        // Today, or yesterday while today has no row yet; older evidence would
+        // hide a hook that stopped firing.
+        Ok(fold) if fold.total.rows == 0 => {
+            rewrite_state(framework_root, chrono::Utc::now().date_naive(), 2)
+        }
         _ => RewriteState::Unknown,
     };
     build_check(fold, &rewrite)
@@ -62,8 +62,9 @@ pub(super) fn check_tool_output_compression(framework_root: &Path) -> DoctorChec
 /// without making a file unreadable.
 /// What: `Warn` naming the error text on `Err`; `Warn` naming the empty state
 /// on a fold with no rows, or `Ok` naming the switch when the rewrite is off
-/// (#10973, `no_rows_with_the_rewrite_off_is_ok_and_says_so`); `Ok` naming rows, tokens, estimated bytes and the
-/// last row's timestamp otherwise. Bytes are the token count times
+/// (#10973, `no_rows_with_the_rewrite_off_is_ok_and_says_so`,
+/// `no_rows_with_old_rewrite_off_evidence_still_warns`); `Ok` naming rows,
+/// tokens, estimated bytes and the last row's timestamp otherwise. Bytes are the token count times
 /// [`BYTES_PER_TOKEN`] and are labelled an estimate, because that divisor is
 /// how every producer turned its byte delta into tokens in the first place.
 /// Test: `an_unreadable_ledger_warns_with_the_error`,

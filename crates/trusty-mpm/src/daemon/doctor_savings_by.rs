@@ -7,7 +7,8 @@
 //! `data` carries every group and every day. A window the day cap cut says
 //! `PARTIAL` with the dropped share. `Ok`, or `Warn` when a ledger cannot be
 //! read; the cap is by design, so a cut day is stated, not warned about. Tokens
-//! only, never a price.
+//! only, never a price. By subagent, savings no ledger row assigns print as
+//! `saved unknown`, never 0; `unknown` carries them.
 //! Test: the `tests` module below;
 //! `tm_doctor_shows_savings_per_tool_and_per_subagent_in_both_forms`.
 
@@ -16,7 +17,7 @@ use std::path::Path;
 use chrono::NaiveDate;
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
-use crate::core::savings_status::{GroupBy, GroupStats, StatusReport, fold_status};
+use crate::core::savings_status::{GroupBy, GroupStats, StatusReport, UNKNOWN_AGENT, fold_status};
 use crate::core::savings_status_window::{WindowTotals, window_totals};
 
 /// The per-tool row's name.
@@ -55,6 +56,7 @@ fn check_at(framework_root: &Path, by: GroupBy, today: NaiveDate) -> DoctorCheck
 ///
 /// Test: `a_cut_window_is_partial_with_its_share_per_day`,
 /// `the_largest_groups_are_named_and_the_rest_counted`,
+/// `unassignable_savings_read_as_unknown_in_the_message_and_data`,
 /// `an_unreadable_day_warns_and_an_empty_window_does_not`.
 fn message(report: &StatusReport, totals: &WindowTotals) -> String {
     let mut parts = Vec::new();
@@ -81,24 +83,43 @@ fn message(report: &StatusReport, totals: &WindowTotals) -> String {
             cut.join(", ")
         ));
     }
-    let mut groups: Vec<(&String, &GroupStats)> = totals.groups.iter().collect();
-    groups.sort_by_key(|(_, g)| std::cmp::Reverse(g.tokens_seen.max(g.tokens_compressed)));
-    if groups.is_empty() {
+    if totals.groups.is_empty() {
         parts.push("no opportunity or compress rows".to_string());
     }
+    // #10973: `unknown` holds the savings no subagent can be given, so by
+    // subagent it is always printed, last.
+    let (unassigned, mut groups): (Vec<_>, Vec<_>) = totals
+        .groups
+        .iter()
+        .partition(|(name, _)| report.by == GroupBy::Subagent && *name == UNKNOWN_AGENT);
+    groups.sort_by_key(|(_, g)| {
+        std::cmp::Reverse(g.tokens_seen.max(g.tokens_compressed.unwrap_or(0)))
+    });
     let least = if cut.is_empty() { "" } else { ">=" };
-    parts.extend(groups.iter().take(NAMED_GROUPS).map(|(name, g)| {
+    let line = |name: &str, g: &GroupStats, note: &str| {
+        let saved = match (g.tokens_compressed, g.tokens_saved) {
+            (Some(before), Some(saved)) => format!(
+                "{before} compressed to {}, {saved} saved{note}",
+                before.saturating_sub(saved)
+            ),
+            _ => "saved unknown".to_string(),
+        };
         format!(
-            "{name}: {least}{} rows, {least}{} seen, {} compressed to {}, {} saved, \
-             {least}{} could save",
-            g.opportunity_rows,
-            g.tokens_seen,
-            g.tokens_compressed,
-            g.tokens_compressed.saturating_sub(g.tokens_saved),
-            g.tokens_saved,
-            g.would_save_tokens_upper_bound,
+            "{name}: {least}{} rows, {least}{} seen, {saved}, {least}{} could save",
+            g.opportunity_rows, g.tokens_seen, g.would_save_tokens_upper_bound,
         )
-    }));
+    };
+    parts.extend(
+        groups
+            .iter()
+            .take(NAMED_GROUPS)
+            .map(|(name, g)| line(name, g, "")),
+    );
+    parts.extend(
+        unassigned
+            .iter()
+            .map(|(name, g)| line(name, g, " (cannot be assigned to a subagent)")),
+    );
     if groups.len() > NAMED_GROUPS {
         parts.push(format!(
             "{} smaller group(s) in `tm doctor --json`",

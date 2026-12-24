@@ -54,7 +54,7 @@ pub fn window_totals(report: &StatusReport) -> WindowTotals {
     }
     totals.dropped_share_pct = dropped_share_pct(totals.stored_rows, totals.dropped_rows);
     for group in totals.groups.values_mut() {
-        group.settle();
+        group.settle(report.by);
     }
     totals
 }
@@ -80,7 +80,9 @@ pub enum RewriteState {
 /// `rewrite_off` counts as off; `heavy_build` and `unknown` occur either way
 /// and count for neither; any other reason is a decision only an enabled
 /// rewrite makes. The larger count wins and a tie is on, so doubt keeps the
-/// warning. A day with no such row, or no readable file, is passed over.
+/// warning. A day with no such row, or no readable file, is passed over. Keep
+/// `days` to the days the caller judges: older evidence would hide a hook that
+/// has stopped firing.
 /// Test: `the_newest_day_with_evidence_decides_the_rewrite_state`.
 pub fn rewrite_state(root: &Path, end: NaiveDate, days: u32) -> RewriteState {
     let dir = opportunity_dir_in(root);

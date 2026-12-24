@@ -7,9 +7,10 @@
 //! complete days ending yesterday (today is partial and would read as a drop
 //! every morning). `Warn` when yesterday is more than 80% below the window's
 //! median, or when the automatic Bash rewrite was on yesterday and wrote no row
-//! at all; `Ok` otherwise. #10973: with that rewrite off, the default, no row
-//! can be written, so the check says so and never warns about a drop. The
-//! message and `data` carry rows/day. Read-only; never `Fail`.
+//! at all; `Ok` otherwise. #10973: when yesterday's own hook rows show that
+//! rewrite off, the default, only a manual `tm compress` writes rows, so the
+//! check says so and does not warn about a drop. The message and `data` carry
+//! rows/day. Read-only; never `Fail`.
 //! Test: the `tests` module below.
 
 use std::path::Path;
@@ -26,12 +27,14 @@ const WINDOW_DAYS: u32 = 14;
 /// Probe the savings ledger under `framework_root` against today's UTC date.
 ///
 /// Test: `a_drop_with_the_rewrite_off_is_ok_and_says_so`,
+/// `old_rewrite_off_evidence_does_not_hide_a_dead_hook`,
 /// `no_rows_with_the_rewrite_on_still_warns`.
 pub(super) fn check_compress_rows(framework_root: &Path) -> DoctorCheck {
     let today = chrono::Utc::now().date_naive();
     let yesterday = today.pred_opt().unwrap_or(today);
     let series = compress_rows_per_day(framework_root, yesterday, WINDOW_DAYS);
-    let rewrite = rewrite_state(framework_root, yesterday, WINDOW_DAYS);
+    // #10973: only yesterday's own rows explain yesterday's count.
+    let rewrite = rewrite_state(framework_root, yesterday, 1);
     let data = series.as_ref().ok().map(|series| {
         let rows: std::collections::BTreeMap<_, _> = series.iter().cloned().collect();
         serde_json::json!({ "rows_per_day": rows, "bash_rewrite": rewrite })
@@ -56,8 +59,8 @@ fn median(counts: &[u64]) -> f64 {
 
 /// Fold the series into a verdict (pure).
 ///
-/// What: `Warn` on a read error; `Ok` naming the switch when the rewrite is off
-/// (#10973); `Warn` when it was on that same last day and no row arrived; `Warn`
+/// What: `Warn` on a read error; `Ok` naming the switch when the rewrite was off
+/// on the last day (#10973); `Warn` when it was on then and no row arrived; `Warn`
 /// when the last day is under 20% of the median and the median is above zero;
 /// `Ok` otherwise. Every arm but the first lists rows/day.
 /// Test: `a_steady_series_is_quiet`, `a_drop_over_80_percent_warns`,
@@ -80,8 +83,11 @@ fn build_check(series: Result<Vec<(String, u64)>, String>, rewrite: &RewriteStat
     let Some((last_day, last)) = series.last() else {
         return DoctorCheck::new(NAME, CheckStatus::Ok, "no days in window");
     };
-    // #10973: off is the default and writes no row, so a drop is expected.
-    if let RewriteState::Off(as_of) = rewrite {
+    // #10973: off is the default and leaves only manual rows, so a drop is
+    // expected; evidence from an earlier day says nothing about this one.
+    if let RewriteState::Off(as_of) = rewrite
+        && as_of == last_day
+    {
         return DoctorCheck::new(
             NAME,
             CheckStatus::Ok,

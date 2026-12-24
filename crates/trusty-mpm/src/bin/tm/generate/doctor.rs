@@ -133,11 +133,11 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "tool_output_compression",
-        "What tool-output compression has saved, folded from the same ledger rows the `💸` statusline segment renders — `compress` (a `tm compress` run, rtk or native) and `divert` (a bulk read answered by a cheap worker), both credited per tool call. `Ok` naming the row count, the tokens and estimated bytes saved and the last row's timestamp; `Warn` when no such row exists yet, or `Ok` when that is expected because the automatic Bash rewrite is off (issue #10973); `Warn` naming the IO error when the ledger exists and cannot be read, since an unreadable ledger is not an empty one. Never `Fail`. Read-only (issue #7867).",
+        "What tool-output compression has saved, folded from the same ledger rows the `💸` statusline segment renders — `compress` (a `tm compress` run, rtk or native) and `divert` (a bulk read answered by a cheap worker), both credited per tool call. `Ok` naming the row count, the tokens and estimated bytes saved and the last row's timestamp; `Warn` when no such row exists yet, or `Ok` when that is expected because the hook's rows of today or yesterday show the automatic Bash rewrite off (issue #10973); `Warn` naming the IO error when the ledger exists and cannot be read, since an unreadable ledger is not an empty one. Never `Fail`. Read-only (issue #7867).",
     ),
     (
         "compress_rows_per_day",
-        "`compress` savings rows per UTC day for the 14 complete days ending yesterday, listed as rows/day in the message and in `tm doctor --json`. `Ok` naming the switch when the automatic Bash rewrite is off (`TRUSTY_MPM_BASH_REWRITE`, off by default), since no row can be written then (issue #10973); `Warn` when the rewrite was on yesterday and wrote no row, or when yesterday is more than 80% below the window's median — the first sign of a hook or `tm` version gap; `Warn` naming the IO error on an unreadable ledger; `Ok` otherwise. Never `Fail`. Read-only (issue #11033).",
+        "`compress` savings rows per UTC day for the 14 complete days ending yesterday, listed as rows/day in the message and in `tm doctor --json`. `Ok` naming the switch when yesterday's hook rows show the automatic Bash rewrite off (`TRUSTY_MPM_BASH_REWRITE`, off by default), since few or no rows are expected then (issue #10973); `Warn` when the rewrite was on yesterday and wrote no row, or when yesterday is more than 80% below the window's median — the first sign of a hook or `tm` version gap; `Warn` naming the IO error on an unreadable ledger; `Ok` otherwise. Never `Fail`. Read-only (issue #11033).",
     ),
     (
         "statusline",
@@ -423,11 +423,11 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "savings_by_tool",
-        "Tool-output savings per tool type (`bash`, `mcp`, `read`, …) over the last 7 days, today included — the figures of `tm savings status --by tool`: rows, tokens seen, tokens compressed and what they became, tokens saved, and tokens a dry run could still save. The message names the five largest groups; the row's `data` in `tm doctor --json` carries every group and every day. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
+        "Tool-output savings per tool type (`bash`, `mcp`, `read`, …) over the last 7 days, today included — the figures of `tm savings status --by tool`: rows, tokens seen, tokens compressed and what they became, tokens saved, and tokens a dry run could still save. `subagent (Agent result)` is the dispatching call's result; it overlaps `subagent`, so do not add the two. The message names the five largest groups; the row's `data` in `tm doctor --json` carries every group and every day. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
     ),
     (
         "savings_by_subagent",
-        "The `savings_by_tool` figures per subagent, as the hook event named it: `main` is the main thread, `unknown` a row with no name (every row from before issue #10973, and every `compress` row), and `<name> (Agent result)` the dispatching call's copy of a response already counted under `<name>`. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
+        "The `savings_by_tool` figures per subagent, as the hook event named it: `main` is the main thread, `unknown` a row with no name (every row from before issue #10973), and `<name> (Agent result)` the dispatching call's result, which overlaps `<name>`. No `compress` row names a subagent, so a named group reads `saved unknown` (`null` in the JSON) and `unknown`, always printed, carries the whole figure; no compressed share is given. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
     ),
 ];
 
