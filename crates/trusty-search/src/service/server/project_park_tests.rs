@@ -554,3 +554,52 @@ async fn a_request_by_id_is_served_while_the_map_is_corrupt() {
         .await;
     assert!(response.error.is_none(), "{:?}", response.error);
 }
+
+/// Why: #14185 — an unpark whose load outlasts the wait answers
+/// `reindex_queued: false`, and before the fix nothing ever queued that
+/// reindex, so a file changed while the index was parked stayed out of it.
+/// What: parks the index, writes a file, holds the reload past a 1 s bound,
+/// unparks, releases the load, and waits for the file's chunks with no further
+/// request.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_unpark_refused_while_loading_reindexes_after_the_load_14185() {
+    const ID: &str = "apex-wt-14185";
+    let fx = fixture_with_wt_id(ID).await;
+    let parked = fx
+        .ok(
+            project_map::METHOD_PROJECT_PARK,
+            serde_json::json!({ "index_id": ID }),
+        )
+        .await;
+    assert_eq!(parked["unloaded"], true, "{parked}");
+    std::fs::create_dir_all(fx.wt.join("src")).expect("src");
+    std::fs::write(
+        fx.wt.join("src/b.rs"),
+        "fn written_while_parked_14185() {}\n",
+    )
+    .expect("b.rs");
+
+    let mut hold = super::deferred_reindex_tests::LoadHold::arm(ID);
+    let unparked = fx
+        .ok(
+            project_map::METHOD_PROJECT_UNPARK,
+            serde_json::json!({ "index_id": ID }),
+        )
+        .await;
+    assert_eq!(unparked["reindex_queued"], false, "{unparked}");
+    assert_eq!(
+        unparked["reindex_error"]["body"]["error"], "index_loading",
+        "{unparked}"
+    );
+    hold.release();
+
+    super::deferred_reindex_tests::wait_for_chunks(
+        &fx.state,
+        ID,
+        "the unpark's reindex never ran",
+        |chunks| chunks.contains("written_while_parked_14185"),
+    )
+    .await;
+}

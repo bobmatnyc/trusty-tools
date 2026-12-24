@@ -283,6 +283,38 @@ async fn a_failed_unpark_on_auto_resume_is_warned_and_the_launch_still_runs() {
     );
 }
 
+/// Why: #14185 — a promised reindex must be visible and must not read as a
+/// failed or a finished restore.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_promised_reindex_is_warned_and_never_reads_as_restored_14185() {
+    use crate::session_manager::index_restore::tests::unpark_without_reindex;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (state, id) = bound_session(dir.path()).await;
+    let parked: Parked = Arc::default();
+    let _decommission_rig = decommission(&state, &id, &parked).await;
+    let loading = serde_json::json!({ "error": "index_loading", "reindex_deferred": true });
+    let search = rig(unpark_without_reindex(503, loading), healthy_memory()).await;
+    let mgr = state.session_manager().await;
+    let _ = mgr.index_restore_socket.set(search.search_socket());
+
+    let (_, lines) = auto_resume_logged(&state, &id).await;
+
+    let warned = lines
+        .iter()
+        .find(|l| l.contains("widget-idx") && l.contains("owes its reindex"));
+    assert!(
+        warned.is_some_and(|l| l.contains("WARN")),
+        "the promise must be logged at WARN: {lines:#?}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.contains("widget-idx") && l.contains("restored")),
+        "a promised reindex read as a restore: {lines:#?}"
+    );
+}
+
 /// #11969 criterion 1: auto-resume of a session a decommission stopped clears
 /// `decommissioned_at` and `archived_at` on the project the session binds to,
 /// by `spawn_managed`'s rule, and leaves an unbound project alone.

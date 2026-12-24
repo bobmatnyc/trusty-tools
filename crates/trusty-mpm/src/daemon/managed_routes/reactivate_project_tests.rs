@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use super::super::resume_restore_tests::{bound_session, decommission};
 use super::{ReactivateQuery, reactivate_core};
-use crate::daemon::rpc::managed::outcome::RouteOutcome;
+use crate::daemon::rpc::managed::outcome::{RouteBody, RouteOutcome};
 use crate::daemon::state::DaemonState;
 use crate::project::Project;
 use crate::session_manager::index_restore::METHOD_MAP;
@@ -293,7 +293,7 @@ async fn unpark_search_after(delay: Duration, confirms: bool) -> crate::uds_mock
                 })),
                 METHOD_UNPARK => {
                     tokio::time::sleep(delay).await;
-                    Ok(serde_json::json!({ "unparked": confirms }))
+                    Ok(serde_json::json!({ "unparked": confirms, "reindex_queued": confirms }))
                 }
                 _ => Ok(serde_json::json!({})),
             }
@@ -698,4 +698,49 @@ async fn a_socket_hangup_whose_rollback_fails_names_the_failure_12019() {
 
     assert!(logs.contains(needle), "{logs}");
     assert!(!logs.contains("was rolled back to"), "{logs}");
+}
+
+/// The `search_index_warning` of a JSON `outcome`.
+fn index_warning(outcome: &RouteOutcome) -> Option<String> {
+    let RouteBody::Json(body) = &outcome.body else {
+        panic!("not a JSON answer: {outcome:?}");
+    };
+    body["search_index_warning"].as_str().map(str::to_string)
+}
+
+/// Why: #14185 — the client must be able to show that the index is not
+/// refreshed yet; a daemon log line reaches nobody.
+/// What: every arm keeps the reactivate. The field is set for a promised
+/// reindex and a serve-only index, and absent when a reindex runs or was
+/// queued.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_reactivate_answers_why_the_index_is_not_refreshed_14185() {
+    let queued: Answer = Arc::new(|m: &str, _: &serde_json::Value| match m {
+        METHOD_MAP => Ok(serde_json::json!({ "parked": [
+            row("widget-idx", "acme/widget", "decommissioned"),
+        ] })),
+        _ => Ok(serde_json::json!({ "unparked": true, "reindex_queued": true })),
+    });
+    let mut arms = crate::session_manager::index_restore::tests::tolerated_unparks();
+    arms.push(("queued", queued));
+    for (arm, answer) in arms {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (state, id) = bound_session(dir.path()).await;
+        let parked: Parked = Arc::default();
+        let _decommission_rig = decommission(&state, &id, &parked).await;
+        let search = rig(answer, healthy_memory()).await;
+        let mgr = state.session_manager().await;
+        let _ = mgr.index_restore_socket.set(search.search_socket());
+
+        let got = reactivate(&state, &id).await;
+
+        assert_eq!(got.status, 200, "{arm}: {got:?}");
+        let now = session_state(&state, &id).await;
+        assert_eq!(now, ManagedSessionState::Active, "{arm}");
+        let warned = matches!(arm, "promised" | "serve-only");
+        let warning = index_warning(&got);
+        assert_eq!(warning.is_some(), warned, "{arm}: {warning:?}");
+        assert!(warning.is_none_or(|w| w.contains("widget-idx")), "{arm}");
+    }
 }

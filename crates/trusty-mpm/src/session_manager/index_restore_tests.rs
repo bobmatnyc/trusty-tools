@@ -57,7 +57,10 @@ pub(crate) fn stateful_search(parked: &Parked) -> Answer {
                 if rows.len() == before {
                     return Err(RpcError::new(NOT_FOUND, format!("{id} is not parked")));
                 }
-                Ok(json!({ "index_id": id, "unparked": true, "watching": true }))
+                Ok(json!({
+                    "index_id": id, "unparked": true, "watching": true,
+                    "reindex_queued": true,
+                }))
             }
             other => Err(RpcError::new(-32601, format!("unexpected {other}"))),
         }
@@ -216,4 +219,84 @@ async fn no_daemon_is_not_running() {
         .restore(&target())
         .await;
     assert_eq!(state, RestoreState::NotRunning);
+}
+
+/// Why: #14185 — the daemon answers `unparked: true` with `reindex_error` when
+/// the reload is still running, or the reindex was refused. tm read that as a
+/// restore, so a session started on an index nothing refreshed.
+/// What: one arm per answer that queued no reindex, one with the field absent;
+/// each is `Failed` naming the index and carrying the daemon's reason.
+/// Test: this test. Before the fix every arm is `Unparked`.
+#[tokio::test]
+async fn an_unpark_that_queued_no_reindex_is_a_failure_14185() {
+    let arms = [
+        (
+            "index_loading",
+            json!({
+                "index_id": "widget-idx", "unparked": true, "watching": false,
+                "reindex_queued": false,
+                "reindex_error": { "status": 503, "body": { "error": "index_loading" } },
+            }),
+        ),
+        (
+            "unknown index",
+            json!({
+                "index_id": "widget-idx", "unparked": true, "reindex_queued": false,
+                "reindex_error": { "status": 404, "body": { "error": "unknown index" } },
+            }),
+        ),
+        (
+            "no reindex",
+            json!({ "index_id": "widget-idx", "unparked": true }),
+        ),
+    ];
+    for (want, answer) in arms {
+        let search: Answer = Arc::new(move |m: &str, _: &Value| match m {
+            METHOD_MAP => {
+                Ok(json!({ "parked": [row("widget-idx", "acme/widget", "decommissioned")] }))
+            }
+            _ => Ok(answer.clone()),
+        });
+        let rig = rig(search, healthy_memory()).await;
+        let state = IndexRestore::at(Some(rig.search_socket()))
+            .restore(&target())
+            .await;
+        match state {
+            RestoreState::Failed { ids, error } => {
+                assert_eq!(ids, vec!["widget-idx".to_string()], "{want}: {error}");
+                assert!(error.contains(want), "{want}: {error}");
+            }
+            other => panic!("{want}: expected Failed, got {other:?}"),
+        }
+    }
+}
+
+/// A trusty-search holding `widget-idx`'s decommission park, whose unpark is
+/// confirmed and carries `reindex_error: { status, body }` (#14185).
+pub(crate) fn unpark_without_reindex(status: u16, body: Value) -> Answer {
+    Arc::new(move |m: &str, _: &Value| match m {
+        METHOD_MAP => Ok(json!({ "parked": [row("widget-idx", "acme/widget", "decommissioned")] })),
+        _ => Ok(json!({
+            "index_id": "widget-idx", "unparked": true, "reindex_queued": false,
+            "reindex_error": { "status": status, "body": body.clone() },
+        })),
+    })
+}
+
+/// A trusty-search that cannot read its project map (#14185).
+pub(crate) fn unreadable_map() -> Answer {
+    Arc::new(|_: &str, _: &Value| Err(RpcError::new(-32603, "map corrupt")))
+}
+
+/// The unpark answers a session start continues on (#14185): a promised
+/// reindex, a running one, and an index that never takes one.
+pub(crate) fn tolerated_unparks() -> Vec<(&'static str, Answer)> {
+    let loading = json!({ "error": "index_loading", "reindex_deferred": true });
+    let running = json!({ "error": "reindex_already_running" });
+    let serve_only = json!({ "error": "index_serve_only", "reason": "serve_only" });
+    vec![
+        ("promised", unpark_without_reindex(503, loading)),
+        ("running", unpark_without_reindex(409, running)),
+        ("serve-only", unpark_without_reindex(403, serve_only)),
+    ]
 }
