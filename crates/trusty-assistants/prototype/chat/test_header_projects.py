@@ -98,16 +98,13 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(project_registry.entries(["notes"], [("notes", str(self.notes))], None),
                          [{"name": "notes", "title": "notes", "path": None}])
 
-    def test_every_adds_each_unjoined_registry_project(self) -> None:
-        # #12453: the Projects tab lists registry projects with no thread; removed ones stay out.
-        got = project_registry.entries(["notes", "Unsorted", "dup"], [("notes", str(self.notes))], self.home, every=True)
-        self.assertEqual(got[:3], project_registry.entries(["notes", "Unsorted", "dup"], [("notes", str(self.notes))], self.home))
-        self.assertEqual([(e["name"], e["title"], e["path"]) for e in got[3:]], [
-            ("~/a/dup", "Dup A", "~/a/dup"), ("~/b/dup", "Dup B", "~/b/dup"),
-            ("~/Unsorted", "Never Joined", "~/Unsorted"), ("report", "Quarterly Report", "~/elsewhere/report"),
-            ("tools", "Shared Tools", str(self.outside))])
-        self.assertEqual(project_registry.entries(["notes"], [], None, every=True),
-                         [{"name": "notes", "title": "notes", "path": None}])
+    def test_an_unjoined_registry_project_is_not_listed(self) -> None:
+        # #14069: only the labels are listed; no registry project a label does not join is added (no discovery).
+        got = project_registry.entries(["notes", "Unsorted", "dup"], [("notes", str(self.notes))], self.home)
+        self.assertEqual([e["name"] for e in got], ["notes", "Unsorted", "dup"])
+        titles = {e["title"] for e in got}
+        for unjoined in ("Dup A", "Dup B", "Never Joined", "Quarterly Report", "Shared Tools"):
+            self.assertNotIn(unjoined, titles, unjoined)
 
     def test_the_registry_is_never_written(self) -> None:
         reg = self.home / project_registry.REGISTRY
@@ -133,9 +130,8 @@ class ProjectRouteTests(ChatCase):
         status, d = self.call("/api/threads")
         self.assertEqual(status, 200)
         by = {e["name"]: e for e in d["projects"]}
-        self.assertEqual(set(by), {"notes", "Unsorted", "garden"})  # #12453: garden has no thread; removed stays out
+        self.assertEqual(set(by), {"notes", "Unsorted"})  # #14069: garden is only in the registry, so it is not listed
         self.assertEqual(by["notes"]["path"], "~/notes")
-        self.assertEqual(by["garden"], {"name": "garden", "title": "Fixture Garden Project", "path": "~/work/garden"})
         self.assertNotIn("garden", self.call("/api/assistants/mock-a/projects")[1]["projects"])  # the move dialog is unchanged
 
     def test_without_a_registry_home_a_project_is_its_label(self) -> None:

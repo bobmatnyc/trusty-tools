@@ -1,0 +1,158 @@
+# DOC-98 — Tiered testing
+
+**Status:** Draft
+**Subsystem:** test gates (GitHub CI and the gate rows on the build hosts)
+**Owner:** owner
+**Last-updated:** 2026-12-24
+**Spec ID:** `SPEC-TESTTIERS-01~draft` (DOC-98)
+**Cross-ref:** [#14170](https://github.com/bobmatnyc/trusty-tools/issues/14170); [test ladder](../reference/test-ladder-baseline.md); [CI gates](../reference/ci-gates.md)
+
+## 1. Tiers {#SPEC-TESTTIERS-01~draft}
+
+**ID:** SPEC-TESTTIERS-01~draft
+
+| Tier | Applies to | Tests that run | May skip |
+|---|---|---|---|
+| 1 | one PR | GitHub CI: the changed crates and all their transitive dependents. A gate row on a build host, for a one-crate change: the changed crate | GitHub CI: crates outside that set. The gate row: tests of all other crates |
+| 2 | a combined merge row, on the combined commit | the changed crates and all their transitive dependents | crates outside that set |
+| 3 | nightly on `main`, and before every release | the full workspace, in a fresh full run (a restored Cargo cache is allowed) | nothing |
+
+The shards and doctests exclude `trusty-code-gui`, because it needs WebKit2GTK on Linux. Its clippy and tests run in the separate job `trusty-code-gui clippy` of the same run, with a plain `cargo test`.
+
+Every tier also requires:
+
+- `fmt`;
+- `clippy` on the CI toolchain with `-D warnings`;
+- the MSRV check;
+- the secret scan;
+- every red-then-green proof the issue requires.
+
+`ci.yml` has no secret-scan job. A green `CI gate` does not show that the scan ran.
+
+## 2. Which dependents count
+
+GitHub CI selects all transitive reverse dependents, over normal, dev and build dependencies, with `scripts/select-test-crates.sh`. A combined merge row (tier 2) tests the same set. Rung 4 of the test ladder in `CLAUDE.md` still says direct dependents. That text is unchanged for now.
+
+A GitHub PR run therefore tests the dependents too, including for a one-crate change.
+
+## 3. Reuse of a passing result
+
+This rule applies to gate rows on the build hosts. GitHub CI reuses no results.
+
+A pass of crate C at commit A may stand at commit B only if all of these hold:
+
+1. `scripts/select-test-crates.sh --range A..B` does not list C.
+2. The command, features, toolchain, environment and host are equal.
+3. The pass at A was complete.
+
+The selector runs in a checkout of commit B. On any doubt, run again. A selector run that exits non-zero, or that prints nothing because of an error, is doubt, so the check runs again.
+
+A reused result is logged as reused, with the row it came from.
+
+The rule uses the selector, not one hash over the inputs. A hash of crate directories misses the reads across crates that the selector covers, such as one crate's test reading a script or another crate's file.
+
+The selector reads the changed paths and the repository. It does not see:
+
+- the toolchain;
+- environment variables and host state;
+- the setup of the test checkout, for example a missing `origin` remote.
+
+These stay part of the equality test in item 2.
+
+The passes of two crates have a stricter rule, because their tests scan the real tree. The selector does not cover these scans; the nightly does. The rule holds even when the selector does not list the crate.
+
+- A `trusty-search` pass is never reused across a source change in another crate. Its test `no_tcp_search_client_9214` scans the sources of all crates.
+- A `trusty-sld-lint` pass is never reused across a source change in another crate or a change under `docs/specs/`. Its tests `lints_real_tree_clean_default_mode` and `gap_report_runs_on_real_tree` scan both.
+
+[Section 4.1](#41-closed-selector-gaps) lists the selector gaps that are closed, and what remains.
+
+## 4. GitHub events
+
+| Event | Tests | `CI gate` when the full tests are skipped |
+|---|---|---|
+| `pull_request`, `merge_group` | affected crates and all their dependents; `trusty-common` lanes when selected | passes: `skipped: no full tests on <event>; they run nightly and on dispatch` |
+| `push` to `main` | no full tests and no affected-crate tests; `trusty-common` lanes unless the change is docs-only | passes, with the same note |
+| `schedule` (08:17 UTC) | full workspace shards, doctests, `trusty-common` lanes | red: a skip is not allowed |
+| `workflow_dispatch` | the same as `schedule` | red: a skip is not allowed |
+
+`fmt`, `clippy` and the MSRV check run on all four rows. On a docs-only change their Cargo steps are skipped. `schedule` and `workflow_dispatch` run in full, with these exceptions:
+
+- The affected-crate legs do not run. The full shards replace them.
+- The job `Per-PR changelog fragment` does nothing on `schedule` and on a dispatch on `main`, because it compares a branch with `main`. On a dispatch on another ref whose commit `main` already contains, it skips only the two gates that need a diff.
+- The red-main notifier does not run on a dispatch.
+
+The nightly and dispatched runs may restore the Cargo cache. Such a run counts as the fresh full run of tier 3, because it reuses build output and no test result.
+
+A red push to `main` or a red nightly opens or updates the `ci-red-main` issue. A skipped full test job on the nightly does not count as green.
+
+### 4.1 Closed selector gaps
+
+[#14170](https://github.com/bobmatnyc/trusty-tools/issues/14170) closed these gaps. `scripts/select-test-crates_selftest.sh` proves each one.
+
+A `trusty-installer` test, `architect_binaries_match_src_bin_and_release_yml`, lists the binaries of `trusty-architect` through `cargo metadata`. The selector declared only the `trusty-architect` manifest as its input, so a new file in `crates/trusty-architect/src/bin` did not select `trusty-installer`. Now any file added, edited, deleted or renamed under that directory selects it.
+
+Five documents are read by crate tests at run time, and a change to one selected nothing. Now each document selects the crate that reads it:
+
+| Document | Crate | Test |
+|---|---|---|
+| `docs/reference/guard-policies.md` | `trusty-mpm` | `policy_doc_matches_table` |
+| root `CLAUDE.md` | `trusty-mpm` | `this_repos_claude_md_carries_the_build_and_test_rules` |
+| `docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md` | `trusty-mpm` | `the_docs_name_every_safety_core_member` |
+| `docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md` | `trusty-architect` | `doc82_names_the_dashboard_methods_with_the_mpm_prefix` |
+| `docs/specs/DOC-74-secrets-integration.md` | `trusty-secrets` | `granted_docs_drop_the_pipe_limit` |
+
+### 4.2 Docs-only PRs
+
+A PR that changes only documents runs no crate tests in GitHub CI. `ci.yml` classifies it as docs-only before it calls the selector. The nightly covers such a PR. A break found that way goes into the [miss log](#7-miss-log). The second such miss reopens this decision.
+
+## 5. Accepted limit
+
+A push to `main` runs no full tests. A break between two merged PRs is found up to 24 hours later, by the nightly at 08:17 UTC. A nightly that never starts raises no alarm.
+
+## 6. Release
+
+A release needs a full run on the exact release commit, started by a manual dispatch. A green push run is not enough. Follow [release-workflow.md, step 4a](../reference/release-workflow.md#release-steps).
+
+## 7. Miss log
+
+A miss is a failure that a later run finds and an earlier tier or reused result did not. The log is the comments on [issue #14170](https://github.com/bobmatnyc/trusty-tools/issues/14170). The owner of the GitHub CI tiers writes each entry.
+
+| Class | Meaning |
+|---|---|
+| skipped test | the tier did not select the failing test |
+| reused result | a reused pass stood where a fresh run fails |
+| flaky | the same commit both passes and fails |
+| already on main | the failure was on `main` before the change |
+
+Each entry states:
+
+- the date and the run that found the failure;
+- the failing test or check;
+- the commit and PR that caused it, or "unknown";
+- the class;
+- the tier that missed it, and for a reused result the source row;
+- the rule change, or why none is needed.
+
+A miss tightens the rule. A `skipped test` or `reused result` entry stays open until the selector or this spec covers the case.
+
+## 8. How the criteria are tested
+
+| Criterion | Test |
+|---|---|
+| Crate selection, all dependents | `scripts/select-test-crates_selftest.sh` |
+| PR leg plan; no legs on other events | `scripts/ci-affected-test-plan-selftest.sh` |
+| `CI gate` accepts or rejects a skip by event | `scripts/ci-gate-selftest.sh` |
+| Red-main verdict for skipped full tests | `scripts/check-ci-helpers-selftest.sh` |
+| Publish gate needs a full run on the release commit | `scripts/check-ci-parity-selftest.sh` |
+
+Tests that a changed dependency, test file, flag, lockfile or toolchain forces a fresh row run belong to the row scripts. This repository holds only the selector tests.
+
+### Regression replay
+
+The replays ran the selection only. The test failures come from the historical logs and issues.
+
+| Case | Broken by, fixed by | Failing crate and test | Selector replay | Caught by |
+|---|---|---|---|---|
+| Dependent crate | [#8075](https://github.com/bobmatnyc/trusty-tools/pull/8075) (`f2af4904da`), [#8118](https://github.com/bobmatnyc/trusty-tools/pull/8118); issue [#8107](https://github.com/bobmatnyc/trusty-tools/issues/8107) | `trusty-code`, a dependent of `trusty-agents-common`: `embedded_agent_skill_pointers_open_with_read_file` | `7f6a667129..7954f5eed6` lists `trusty-code` | tier 1 PR selection |
+| No Cargo edge | [#12624](https://github.com/bobmatnyc/trusty-tools/pull/12624) (`f0444a1346`), [#12636](https://github.com/bobmatnyc/trusty-tools/pull/12636); issue [#12633](https://github.com/bobmatnyc/trusty-tools/issues/12633) | `trusty-console`: `the_wire_structs_match_the_source` | `e081f09511..b313b1447a` lists `trusty-console`, through the declared-reader list that [#12649](https://github.com/bobmatnyc/trusty-tools/pull/12649) added after the failure | PR selection, today |
+| Two PRs, each green alone | [#12328](https://github.com/bobmatnyc/trusty-tools/pull/12328) (`09c5e53439`) with [#12270](https://github.com/bobmatnyc/trusty-tools/pull/12270) (`bcd69fdf4b`), [#12334](https://github.com/bobmatnyc/trusty-tools/pull/12334) | `trusty-installer`: `architect_binaries_match_src_bin_and_release_yml` | `baf54947f2..10386acbeb` and `6940ac4a4f..29c82574f7` both list `trusty-installer` | only a combined tree or the nightly: neither PR tree had both the test and the new binaries |

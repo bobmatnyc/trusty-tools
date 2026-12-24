@@ -3,19 +3,22 @@ import UniformTypeIdentifiers
 import QuickLook
 
 struct WorkspaceMedia<Filters: View>: View {
-    let api: ChatAPI
+    let store: ChatStore
+    var api: ChatAPI { store.api }
     let threads: [ThreadItem]
     let allThreads: [ThreadItem]
     @Binding var thread: ThreadKey?
     let search: String
     let revision: Int
     @ViewBuilder let filters: () -> Filters
+    let share: (WorkspaceFile) -> Void
     let openCanvas: (WorkspaceFile) -> Void
 
     private enum Location: String, CaseIterable { case conversations = "Thread files", folders = "Folders" }
     @State private var location = Location.conversations
     @State private var category = FileCategory.all
     @State private var fileOrder = AssetFileOrder.shared
+    @State private var grouped = false
     @State private var currentRoot: WorkspaceRoot?
     @State private var path = ""
     @State private var roots: [WorkspaceRoot] = []
@@ -24,6 +27,7 @@ struct WorkspaceMedia<Filters: View>: View {
     @State private var loading = false
     @State private var retry = 0
     @State private var previewURL: URL?
+    @State private var viewed: WorkspaceFile?
     @State private var previewing: WorkspaceFile?
     @State private var failedPreview: (file: WorkspaceFile, message: String)?
 
@@ -62,13 +66,16 @@ struct WorkspaceMedia<Filters: View>: View {
                     Picker("File type", selection: $category) {
                         ForEach(FileCategory.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
+                    if location == .conversations {
+                        Toggle("Group by project", isOn: $grouped)
+                    }
                     Picker("Order", selection: $fileOrder) {
                         ForEach(AssetFileOrder.allCases.filter { $0 != .shared || location == .conversations }, id: \.self) { order in
                             Text(order.rawValue).tag(order)
                                 .disabled(order != .name && !files.contains { order.date($0) != nil })
                         }
                     }
-                } label: { Label(category.rawValue, systemImage: "slider.horizontal.3") }
+                } label: { Label(grouped && location == .conversations ? "Project" : fileOrder.rawValue, systemImage: "slider.horizontal.3") }
             }.buttonStyle(.borderless).controlSize(.small).padding(.horizontal, 16).padding(.vertical, 9)
             if let issue { AssetFailure(message: issue) { retry += 1 } }
             if let failedPreview { AssetFailure(message: failedPreview.message) { select(failedPreview.file) } }
@@ -93,7 +100,22 @@ struct WorkspaceMedia<Filters: View>: View {
             fileOrder = value == .folders ? .name : .shared
             failedPreview = nil
         }
-        .quickLookPreview($previewURL)
+        .accessibilityHidden(previewURL != nil)
+        .allowsHitTesting(previewURL == nil)
+        .overlay {
+            if let previewURL, let viewed {
+                VStack(spacing: 0) {
+                    WorkspaceHeader(title: viewed.name, subtitle: "Media", close: {
+                        self.previewURL = nil
+                        self.viewed = nil
+                    }) {
+                        Button("Share", systemImage: "square.and.arrow.up") { share(viewed) }
+                    }
+                    Divider()
+                    InlineMediaPreview(url: previewURL).id(previewURL)
+                }.background(Foundry.canvas)
+            }
+        }
         .onChange(of: previewURL) { old, new in
             if let old, old != new { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) }
         }
@@ -114,16 +136,15 @@ struct WorkspaceMedia<Filters: View>: View {
                         AssetRow(title: root.name, subtitle: nil, icon: "folder", disclosure: true)
                     }.buttonStyle(.plain).listRowBackground(Foundry.card)
                 }
-            } else {
-                ForEach(items) { file in
-                    Button { select(file) } label: {
-                        let bytes = file.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
-                        let threadName = file.thread.flatMap { threadNames[$0] }
-                        let when = fileOrder.date(file)?.formatted(date: .abbreviated, time: .omitted)
-                        let detail = [threadName, file.thread == nil ? nil : file.source, when, bytes].compactMap { $0 }.joined(separator: " · ")
-                        AssetRow(title: file.name, subtitle: detail, icon: file.isDirectory ? "folder" : FileCategory(file).icon, disclosure: true)
-                    }.buttonStyle(.plain).listRowBackground(Foundry.card)
+            } else if grouped && location == .conversations {
+                let sections = MediaSection.group(items, threads: allThreads)
+                ForEach(sections) { section in
+                    Section(store.projectTitle(section.id)) {
+                        ForEach(section.files) { file in row(file, threadNames) }
+                    }
                 }
+            } else {
+                ForEach(items) { file in row(file, threadNames) }
             }
         }.assetList().overlay {
             if !loading, issue == nil, browsingRoots ? matchingRoots.isEmpty : items.isEmpty {
@@ -131,6 +152,22 @@ struct WorkspaceMedia<Filters: View>: View {
                                        systemImage: browsingRoots ? "folder" : "doc")
             }
         }
+    }
+
+    private func row(_ file: WorkspaceFile, _ threadNames: [ThreadKey: String]) -> some View {
+        let bytes = file.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+        let threadName = file.thread.flatMap { threadNames[$0] }
+        let when = fileOrder.date(file)?.formatted(date: .abbreviated, time: .omitted)
+        let detail = [threadName, file.thread == nil ? nil : file.source, when, bytes].compactMap { $0 }.joined(separator: " · ")
+        return HStack {
+            Button { select(file) } label: {
+                AssetRow(title: file.name, subtitle: detail, icon: file.isDirectory ? "folder" : FileCategory(file).icon, disclosure: file.isDirectory)
+            }.buttonStyle(.plain)
+            if !file.isDirectory {
+                Button { share(file) } label: { Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36) }
+                    .buttonStyle(.borderless).accessibilityLabel("Share " + file.name)
+            }
+        }.listRowBackground(Foundry.card)
     }
 
     private func goUp() {
@@ -210,10 +247,23 @@ struct WorkspaceMedia<Filters: View>: View {
                 try data.write(to: url, options: .atomic)
             }.value
             try Task.checkCancellation()
+            viewed = file
             previewURL = url
         } catch {
             try? FileManager.default.removeItem(at: folder)
             if !Task.isCancelled { failedPreview = (file, error.localizedDescription) }
         }
+    }
+}
+
+struct MediaSection: Identifiable {
+    let id: String
+    let files: [WorkspaceFile]
+
+    static func group(_ files: [WorkspaceFile], threads: [ThreadItem]) -> [Self] {
+        let names = Dictionary(threads.map { ($0.key, $0.project) }, uniquingKeysWith: { first, _ in first })
+        let groups = Dictionary(grouping: files) { file in file.thread.flatMap { names[$0] } ?? "Unsorted" }
+        return groups.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .map { MediaSection(id: $0, files: groups[$0] ?? []) }
     }
 }

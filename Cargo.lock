@@ -11544,7 +11544,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-architect"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -12033,7 +12033,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-installer"
-version = "0.19.0-rc.3"
+version = "0.19.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12128,7 +12128,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-mpm"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12249,7 +12249,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-review"
-version = "0.44.0"
+version = "0.44.1"
 dependencies = [
  "anyhow",
  "async-trait",

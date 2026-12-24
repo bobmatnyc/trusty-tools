@@ -248,6 +248,10 @@ mod tests {
             .find(|t| t["name"] == "session_new")
             .expect("session_new must be in the catalog");
         let schema = &new["inputSchema"];
+        // #13775: the same runtimes as the CLI, in order.
+        let kinds = <crate::runtime::RuntimeKind as clap::ValueEnum>::value_variants();
+        let runtimes = &schema["properties"]["runtime"]["enum"];
+        assert_eq!(*runtimes, serde_json::json!(kinds));
         assert_eq!(schema["properties"]["parent_session_id"]["type"], "string");
         assert_eq!(schema["additionalProperties"], false);
         let required = schema["required"].as_array().expect("required list");

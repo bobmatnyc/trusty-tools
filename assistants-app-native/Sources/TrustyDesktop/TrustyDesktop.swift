@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DesktopView: View {
     @Bindable var store: ChatStore
+    let openSettings: () -> Void
     @AppStorage("conversationTextStep") private var textStep = 0
     @State private var voiceMuted = false
     @State private var queuedVoice: (key: ThreadKey, text: String, conversational: Bool)?
@@ -73,6 +74,15 @@ struct DesktopView: View {
                 } label: { Label("New thread", systemImage: "square.and.pencil") }
                 .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
+                        .frame(width: 28, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
+                .help("Settings (⌘,)")
+            }
             ToolbarItem(placement: .navigation) {
                 Button {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
@@ -86,6 +96,7 @@ struct DesktopView: View {
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
+        .focusedSceneValue(\.openTrustySettings, showUsage ? nil : openSettings)
         .sheet(isPresented: $showUsage) { DesktopUsage(api: store.api) }
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
@@ -164,7 +175,7 @@ struct DesktopView: View {
                     }
                     .font(DesktopText.font(step: textStep).bold())
                     .id(thread.key)
-                    Text(thread.assistant + " · " + thread.project).font(DesktopText.font(step: 0, base: 13)).foregroundStyle(Foundry.secondary)
+                    Text(thread.assistant + " · " + store.projectTitle(thread.project)).font(DesktopText.font(step: 0, base: 13)).foregroundStyle(Foundry.secondary)
                 }.padding(.horizontal, 16).padding(.vertical, 12)
                 Divider().overlay(Foundry.border)
                 if let messages = store.messages[thread.key] {
@@ -292,8 +303,6 @@ private struct Transcript: View {
     let speech: ReplySpeech
     let autoRead: Bool
 
-    @State private var hoveredMessage: String?
-    @FocusState private var focusedCommand: String?
 
     private func speakProgress(_ message: Message, final: Bool) {
         speech.progress(message.id, text: message.text, final: final) { text, receive in
@@ -306,7 +315,7 @@ private struct Transcript: View {
             LazyVStack(alignment: .leading, spacing: 24) {
                 ForEach(messages) { message in
                     VStack(alignment: message.fromUser ? .trailing : .leading, spacing: 6) {
-                        if message.replyTurnID != nil { ReplyWork(message: message) }
+                        if message.replyTurnID != nil, !store.isStreaming(message, in: key) { ReplyWork(message: message) }
                         Group {
                             if message.fromUser {
                                 Text(verbatim: message.text)
@@ -321,16 +330,34 @@ private struct Transcript: View {
                         .background(message.fromUser ? Foundry.raised : .clear,
                                     in: RoundedRectangle(cornerRadius: 22))
                         .help(message.submissionLabel ?? "")
-                        if let turn = message.replyTurnID {
-                            Button {
-                                Task { await store.create(key.assistant, branch: (key.thread, turn)) }
-                            } label: { Label("Fork", systemImage: "arrow.triangle.branch") }
-                            .buttonStyle(.plain).font(.caption).foregroundStyle(Foundry.secondary)
-                            .help("Fork this conversation from this reply")
-                            .focused($focusedCommand, equals: message.id)
-                            .opacity(hoveredMessage == message.id || focusedCommand == message.id ? 1 : 0)
-                            .allowsHitTesting(hoveredMessage == message.id)
-                            .disabled(store.busy.contains(key) || store.creating)
+                        if let turn = message.replyTurnID, !store.isStreaming(message, in: key) {
+                            HStack(spacing: 7) {
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(message.text, forType: .string)
+                                } label: { Label("Copy reply", systemImage: "doc.on.doc") }
+                                .help("Copy reply")
+                                Button {
+                                    speech.toggle(message.id, text: message.text) { text, receive in
+                                        try await store.api.speak(text, receive: receive)
+                                    }
+                                } label: {
+                                    Label(speech.activeID == message.id ? "Stop" : "Speak reply",
+                                          systemImage: speech.activeID == message.id ? "stop.circle" : "speaker.wave.2")
+                                }
+                                .help(speech.activeID == message.id ? "Stop" : "Speak reply")
+                                if message.unfinished != true {
+                                    ReplyFeedback(store: store, key: key, turn: turn, current: message.feedback)
+                                        .id(key)
+                                }
+                                Button {
+                                    Task { await store.create(key.assistant, branch: (key.thread, turn)) }
+                                } label: { Label("Fork", systemImage: "arrow.triangle.branch") }
+                                .help("Fork this conversation from this reply")
+                                .disabled(store.busy.contains(key) || store.creating)
+                            }
+                            .buttonStyle(.plain).labelStyle(.iconOnly).font(.callout)
+                            .foregroundStyle(Foundry.secondary)
                         }
                         if speech.errorID == message.id, let problem = speech.error {
                             Text(problem).font(.caption).foregroundStyle(Foundry.secondary)
@@ -344,12 +371,9 @@ private struct Transcript: View {
                     }
                     .frame(maxWidth: .infinity, alignment: message.fromUser ? .trailing : .leading)
                     .contentShape(Rectangle())
-                    .onHover { inside in
-                        if inside { hoveredMessage = message.id }
-                        else if hoveredMessage == message.id { hoveredMessage = nil }
-                    }
                     .id(message.id)
                 }
+                LiveActivityRow(store: store, key: key)
             }.modifier(DesktopChatColumn()).padding(.vertical, 32)
         }
         .onChange(of: messages.last?.text) { _, _ in
@@ -413,88 +437,36 @@ private struct ConversationTextCommands: Commands {
     }
 }
 
+private struct OpenSettingsKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+private extension FocusedValues {
+    var openTrustySettings: (() -> Void)? {
+        get { self[OpenSettingsKey.self] }
+        set { self[OpenSettingsKey.self] = newValue }
+    }
+}
+
+private struct DesktopSettingsCommands: Commands {
+    @FocusedValue(\.openTrustySettings) private var openSettings
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { openSettings?() }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(openSettings == nil)
+        }
+    }
+}
+
 @main
 struct TrustyDesktopApp: App {
     var body: some Scene {
         Window("Trusty Native", id: "main") { SessionView() }.defaultSize(width: 960, height: 650)
-            .commands { ConversationTextCommands() }
-    }
-}
-
-private struct ThreadSidebarRow: View {
-    let store: ChatStore
-    let thread: ThreadItem
-    @State private var showingActions = false
-    @State private var confirmingDelete = false
-    @State private var projects: [String] = []
-    @State private var issue: String?
-
-    private var busy: Bool { store.busy.contains(thread.key) || store.editingThreads.contains(thread.key) }
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(thread.name).lineLimit(2)
-                HStack {
-                    Text(thread.project).lineLimit(1)
-                    if let date = thread.updated ?? thread.created {
-                        Text(Date(timeIntervalSince1970: date), style: .date).fixedSize()
-                    }
-                }.font(.caption).foregroundStyle(Foundry.sidebarAccent)
+            .commands {
+                DesktopSettingsCommands()
+                ConversationTextCommands()
             }
-            Spacer(minLength: 2)
-            Button { confirmingDelete = true } label: { Image(systemName: "trash") }
-                .buttonStyle(.borderless).disabled(busy).help("Delete thread")
-                .accessibilityLabel("Delete " + thread.name)
-        }.padding(.vertical, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().modifiers(.option).onEnded { showingActions = true })
-            .contextMenu {
-                Button("Add to Project…") { showingActions = true }
-                Button("Delete Thread…", role: .destructive) { confirmingDelete = true }.disabled(busy)
-            }
-            .help("Option-click for thread actions")
-            .popover(isPresented: $showingActions) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(thread.name).font(.headline).lineLimit(2)
-                    Menu("Add to Project") {
-                        ForEach(projects, id: \.self) { project in
-                            Button {
-                                showingActions = false
-                                Task {
-                                    do { try await store.move(thread.key, to: project) }
-                                    catch { store.directoryError = error.localizedDescription }
-                                }
-                            } label: {
-                                if project == thread.project { Label(project, systemImage: "checkmark") }
-                                else { Text(project) }
-                            }
-                        }
-                    }.disabled(busy || projects.isEmpty)
-                    if let issue { Text(issue).font(.caption) }
-                    Divider()
-                    Button("Delete Thread…", role: .destructive) {
-                        showingActions = false
-                        confirmingDelete = true
-                    }.disabled(busy)
-                }.padding(14).frame(width: 220)
-                .task {
-                    projects = []
-                    issue = nil
-                    do { projects = try await store.api.projects(thread.assistant) }
-                    catch { if !Task.isCancelled { issue = error.localizedDescription } }
-                }
-            }
-            .alert("Delete “" + thread.name + "”?", isPresented: $confirmingDelete) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete", role: .destructive) {
-                    Task {
-                        do { try await store.delete(thread.key) }
-                        catch { store.directoryError = error.localizedDescription }
-                    }
-                }
-            } message: { Text("This removes the thread from the conversation list and discards its draft.") }
     }
 }
 

@@ -65,6 +65,18 @@
 //!   so the per-call budget can only ever shorten the walk.
 //! - A directory the OS refuses is recorded in [`DirSize::unreadable`] and the
 //!   walk continues. It is never cached, so the next refresh retries it.
+//! - Memory is bounded by sealing: a complete subtree of at most
+//!   [`IndexPolicy::seal_max_dirs`] directories is kept as ONE node revalidated
+//!   on its top directory's mtime, so the map grows with the number of such
+//!   subtrees, not with the directory count. A directory a re-read no longer
+//!   lists is pruned with its whole subtree at once, so deleted trees never
+//!   linger even when every walk is truncated.
+//! - [`IndexPolicy::max_entries`], when set, caps the cached directory nodes
+//!   AFTER each refresh (#13915); it is unset by default. A refresh that
+//!   leaves more than the cap evicts its own most recently visited nodes until
+//!   the index fits. An evicted directory is re-read cold on the next refresh,
+//!   so a cap below the fleet's directory count trades warm reuse for memory.
+//!   Peak memory DURING a refresh is not bounded by it.
 //!
 //! # Known duplication, for whoever touches either walker next
 //!
@@ -75,8 +87,15 @@
 //! change touching either side, not a standalone cleanup.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
+
+// #13915: one directory's listing lives in its own file, for the SLOC cap.
+#[path = "size_index_listing.rs"]
+mod listing;
+use listing::sum_entries;
 
 /// How long a cached ROOT total is served without touching the filesystem.
 ///
@@ -111,6 +130,22 @@ pub const DEFAULT_MAX_DEPTH: usize = 64;
 /// whichever of the two is shorter (#6929).
 pub const DEFAULT_WALK_BUDGET: Duration = Duration::from_secs(30);
 
+/// Largest complete subtree, in directories, folded into one sealed node.
+///
+/// Why: one node per directory cost ~508 B live in the daemon, and a fleet of
+/// worktrees holds millions of directories, almost all of them inside small
+/// leaf-heavy subtrees (a crate's `incremental/` session, one package under
+/// `node_modules/`). Sealing such a subtree keeps one node for it instead of
+/// one per directory, so the index grows with the number of those subtrees.
+/// What: a sealed node is revalidated on its OWN mtime and the node backstop
+/// only. A file or directory created or deleted inside a sealed subtree, below
+/// its top directory, therefore shows up only within the 15-minute
+/// [`DEFAULT_NODE_MAX_AGE`] re-read bound. That is wider than before sealing,
+/// when such a change showed up on the next per-root refresh, within the
+/// 60-second [`DEFAULT_MAX_AGE`]. 512 keeps a re-read of a dirty sealed
+/// subtree small.
+pub const DEFAULT_SEAL_MAX_DIRS: usize = 512;
+
 /// Directories opened between two clock reads during a refresh.
 const BUDGET_CHECK_INTERVAL: usize = 256;
 
@@ -123,14 +158,6 @@ const BUDGET_CHECK_INTERVAL: usize = 256;
 /// an answer in about 200 ms, so under a second the walk pays for one
 /// `Instant::now` per directory, which is nanoseconds against a syscall.
 const CLOCK_EVERY_DIRECTORY_BELOW: Duration = Duration::from_secs(1);
-
-/// Entries listed inside ONE directory between two clock reads.
-///
-/// Why (#12218): the per-directory check alone cannot stop a walk that is
-/// inside one huge directory — a shared `target/debug/deps` held 584,263
-/// entries, and `tm doctor`'s 2-second size budget ran for over 70 seconds.
-/// 64 entry stats cost well under a millisecond, so this is the overshoot.
-const ENTRY_CHECK_INTERVAL: usize = 64;
 
 /// The bounds and cadences one [`DirSizeIndex`] runs under.
 ///
@@ -156,6 +183,14 @@ pub struct IndexPolicy {
     pub walk_budget: Duration,
     /// Paths that may never be indexed, nor may any ancestor of them be.
     pub forbidden_roots: Vec<PathBuf>,
+    /// Seal a complete subtree of at most this many directories into one node;
+    /// `0` keeps one node per directory. See [`DEFAULT_SEAL_MAX_DIRS`].
+    pub seal_max_dirs: usize,
+    /// Most directory nodes kept after a refresh; `None`, the default, is no
+    /// cap. Set from `disk.size_index_max_entries` (#13915); see
+    /// [`DiskConfig::size_index_max_entries`](crate::core::trusty_tools_config::DiskConfig::size_index_max_entries)
+    /// for the trade-off.
+    pub max_entries: Option<usize>,
 }
 
 impl Default for IndexPolicy {
@@ -166,6 +201,8 @@ impl Default for IndexPolicy {
             max_depth: DEFAULT_MAX_DEPTH,
             walk_budget: DEFAULT_WALK_BUDGET,
             forbidden_roots: default_forbidden_roots(),
+            seal_max_dirs: DEFAULT_SEAL_MAX_DIRS,
+            max_entries: None,
         }
     }
 }
@@ -267,16 +304,39 @@ pub struct IndexStats {
 }
 
 /// One cached directory: what it holds directly, and what hangs off it.
+///
+/// A SEALED node (`sealed_dirs > 0`) stands for its whole subtree: `own_bytes`
+/// is the subtree total, `children` is empty, and `read_at` is the oldest read
+/// inside it, so the backstop still fires on the stalest part.
+///
+/// A child is stored as its NAME, not a second copy of its full path: the full
+/// path lives once, as the node's key in `DirSizeIndex::nodes`, and a child's
+/// path is that key joined with the name.
+/// Test: `a_child_is_held_as_its_name_not_a_second_full_path`.
 #[derive(Debug)]
 struct DirNode {
     /// Directory mtime when its entries were last listed.
     mtime: Option<SystemTime>,
-    /// Sum of the direct regular-file lengths in this directory.
+    /// Sum of the direct regular-file lengths in this directory, or of the
+    /// whole subtree when sealed.
     own_bytes: u64,
-    /// Immediate child directories, absolute.
-    children: Vec<PathBuf>,
+    /// Immediate child directory names. Empty when sealed.
+    // #13915: a name, not a second full path, per child.
+    children: Vec<Box<OsStr>>,
     /// When `read_dir` last ran here — the [`IndexPolicy::node_max_age`] clock.
     read_at: Instant,
+    /// Directories this sealed node stands for; `0` for an open node.
+    sealed_dirs: u32,
+}
+
+/// One directory's folded subtree, as [`DirSizeIndex::fold_and_seal`] sees it.
+#[derive(Debug, Clone, Copy)]
+struct Folded {
+    bytes: u64,
+    dirs: usize,
+    /// Every directory below was listed whole: no cut, cap, refusal or skip.
+    complete: bool,
+    oldest: Instant,
 }
 
 /// One cached root total.
@@ -315,7 +375,10 @@ struct RootRecord {
 #[derive(Debug)]
 pub struct DirSizeIndex {
     policy: IndexPolicy,
-    nodes: HashMap<PathBuf, DirNode>,
+    /// Keyed by a shared path, so a refresh's own bookkeeping (stack, visit
+    /// order, seen-set) clones the key's allocation instead of copying it.
+    // #13915: one shared path allocation per directory.
+    nodes: HashMap<Arc<Path>, DirNode>,
     roots: HashMap<PathBuf, RootRecord>,
     stats: IndexStats,
 }
@@ -367,6 +430,13 @@ impl DirSizeIndex {
     #[must_use]
     pub fn policy(&self) -> &IndexPolicy {
         &self.policy
+    }
+
+    /// How many directory nodes are cached now — what
+    /// [`IndexPolicy::max_entries`] bounds (#13915).
+    #[must_use]
+    pub fn entries(&self) -> usize {
+        self.nodes.len()
     }
 
     /// Drop every cached fact about `root` and everything under it.
@@ -433,7 +503,15 @@ impl DirSizeIndex {
         root: &Path,
         budget: Option<Duration>,
     ) -> Result<DirSize, SizeIndexError> {
-        self.guard_root(root)?;
+        if let Err(refusal) = self.guard_root(root) {
+            // A root that is gone takes its cached subtree with it, or a
+            // deleted worktree's nodes would outlive it.
+            if matches!(refusal, SizeIndexError::NotADirectory { .. }) {
+                self.roots.remove(root);
+                self.prune_subtree(root);
+            }
+            return Err(refusal);
+        }
         let root = root.to_path_buf();
 
         if let Some(record) = self.roots.get(&root)
@@ -520,9 +598,12 @@ impl DirSizeIndex {
         let mut truncated = false;
         let mut budget_exhausted = false;
         let mut unreadable: Vec<PathBuf> = Vec::new();
-        let mut visited: Vec<PathBuf> = Vec::new();
-        let mut seen: HashSet<PathBuf> = HashSet::new();
-        let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+        // One allocation per directory, shared by the stack, the visit order,
+        // the seen-set and the node key.
+        let mut visited: Vec<Arc<Path>> = Vec::new();
+        let mut seen: HashSet<Arc<Path>> = HashSet::new();
+        let mut stack: Vec<(Arc<Path>, usize)> = vec![(self.shared_path(root), 0)];
+        let mut scratch = PathBuf::new();
         let mut opened = 0usize;
         let check_every = if budget < CLOCK_EVERY_DIRECTORY_BELOW {
             1
@@ -537,10 +618,10 @@ impl DirSizeIndex {
                 budget_exhausted = true;
                 break;
             }
-            if !seen.insert(dir.clone()) {
+            if !seen.insert(Arc::clone(&dir)) {
                 continue;
             }
-            visited.push(dir.clone());
+            visited.push(Arc::clone(&dir));
 
             let mtime = std::fs::symlink_metadata(&dir)
                 .ok()
@@ -548,48 +629,62 @@ impl DirSizeIndex {
 
             if self.can_reuse(&dir, mtime) {
                 self.stats.directories_revalidated += 1;
-                truncated |= self.push_children_of(&dir, depth, &mut stack);
+                truncated |= self.push_children_of(&dir, depth, &mut stack, &mut scratch);
                 continue;
             }
 
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 // #6926: a refused subtree is disclosed, never fatal, and never
                 // cached — the next refresh retries it.
-                unreadable.push(dir.clone());
-                self.nodes.remove(&dir);
+                unreadable.push(dir.to_path_buf());
+                self.prune_subtree(&dir);
                 continue;
             };
             self.stats.directories_read += 1;
             let listing = sum_entries(entries, deadline);
-            self.nodes.insert(
-                dir.clone(),
+            // #13915: a cut listing keeps the cached children it did not reach
+            // linked, so a later prune can still find their subtrees.
+            let children = if listing.cut {
+                self.keep_unreached_children(&dir, listing.children)
+            } else {
+                listing.children
+            };
+            let previous = self.nodes.insert(
+                Arc::clone(&dir),
                 DirNode {
                     // #12218: a cut listing keeps no mtime, so it is re-read
                     // next time rather than reused as this directory's whole.
                     mtime: if listing.cut { None } else { mtime },
                     own_bytes: listing.own_bytes,
-                    children: listing.children,
+                    children,
                     read_at: Instant::now(),
+                    sealed_dirs: 0,
                 },
             );
+            // A child the fresh listing no longer names is gone: drop its
+            // subtree now, whether or not this walk completes. A cut listing
+            // proves nothing about the children it did not reach.
+            if let Some(previous) = previous
+                && !listing.cut
+            {
+                self.prune_dropped_children(&dir, previous.children);
+            }
             if listing.cut {
                 truncated = true;
                 budget_exhausted = true;
                 break;
             }
-            truncated |= self.push_children_of(&dir, depth, &mut stack);
+            truncated |= self.push_children_of(&dir, depth, &mut stack, &mut scratch);
         }
 
-        // A truncated walk never reached part of the tree, so its unvisited
-        // nodes are stale-but-good rather than gone; sweeping them would throw
-        // away exactly the cache the next refresh needs.
-        if !truncated {
-            self.nodes
-                .retain(|path, _| !path.starts_with(root) || seen.contains(path));
-        }
-
+        // Deleted subtrees were already pruned where their parent was re-read,
+        // so there is no whole-map sweep here: it cost O(every node) per root
+        // and never ran at all on a truncated walk, which on a large fleet is
+        // every walk.
+        let bytes = self.fold_and_seal(&visited, root);
+        self.trim_to_cap(&visited);
         RootRecord {
-            bytes: self.fold_totals(&visited, root),
+            bytes,
             measured_at: SystemTime::now(),
             read_at: Instant::now(),
             truncated,
@@ -616,12 +711,15 @@ impl DirSizeIndex {
 
     /// Queue `dir`'s cached children, unless the depth cap stops us.
     ///
+    /// Each child path is `dir` joined with the stored name, built in
+    /// `scratch` and shared with an existing node key when there is one.
     /// Returns whether the cap truncated the walk here.
     fn push_children_of(
         &self,
         dir: &Path,
         depth: usize,
-        stack: &mut Vec<(PathBuf, usize)>,
+        stack: &mut Vec<(Arc<Path>, usize)>,
+        scratch: &mut PathBuf,
     ) -> bool {
         let Some(node) = self.nodes.get(dir) else {
             return false;
@@ -629,29 +727,207 @@ impl DirSizeIndex {
         if depth >= self.policy.max_depth {
             return !node.children.is_empty();
         }
-        stack.extend(node.children.iter().map(|c| (c.clone(), depth + 1)));
+        for name in &node.children {
+            join_into(scratch, dir, name);
+            stack.push((self.shared_path(scratch), depth + 1));
+        }
         false
     }
 
-    /// Sum subtree totals bottom-up and return the root's.
+    /// `path` as a shared allocation: the existing node key's, or a new one.
+    /// Test: `a_child_is_held_as_its_name_not_a_second_full_path`.
+    fn shared_path(&self, path: &Path) -> Arc<Path> {
+        self.nodes
+            .get_key_value(path)
+            .map_or_else(|| Arc::from(path), |(key, _)| Arc::clone(key))
+    }
+
+    /// Sum subtree totals bottom-up, seal small complete subtrees, and return
+    /// the root's total.
     ///
+    /// Why: the totals pass already sees every visited subtree's size and
+    /// completeness, so sealing costs no second walk.
     /// What: `visited` is DFS pre-order, so a parent always precedes its
     /// children; walking it in reverse therefore has every child's subtotal in
     /// hand before its parent is folded. A directory with no node (one the OS
     /// refused) contributes zero, which is what [`DirSize::unreadable`]
-    /// discloses.
-    fn fold_totals(&self, visited: &[PathBuf], root: &Path) -> u64 {
-        let mut subtotal: HashMap<&Path, u64> = HashMap::with_capacity(visited.len());
+    /// discloses. An open node whose subtree is complete and holds at most
+    /// [`IndexPolicy::seal_max_dirs`] directories is then sealed, outermost
+    /// first; the total is unchanged by sealing.
+    /// Test: `sealing_keeps_the_total_and_shrinks_the_index`,
+    /// `an_incomplete_subtree_is_never_sealed`.
+    fn fold_and_seal(&mut self, visited: &[Arc<Path>], root: &Path) -> u64 {
+        let limit = self.policy.seal_max_dirs;
+        let mut folded: HashMap<&Path, Folded> = HashMap::with_capacity(visited.len());
+        let mut to_seal: Vec<(&Path, Folded)> = Vec::new();
+        let mut scratch = PathBuf::new();
+        let now = Instant::now();
         for path in visited.iter().rev() {
-            let total = self.nodes.get(path.as_path()).map_or(0, |node| {
-                node.children
-                    .iter()
-                    .filter_map(|child| subtotal.get(child.as_path()))
-                    .fold(node.own_bytes, |acc, bytes| acc.saturating_add(*bytes))
-            });
-            subtotal.insert(path.as_path(), total);
+            let path: &Path = path;
+            let entry = match self.nodes.get(path) {
+                None => Folded {
+                    bytes: 0,
+                    dirs: 1,
+                    complete: false,
+                    oldest: now,
+                },
+                Some(node) if node.sealed_dirs > 0 => Folded {
+                    bytes: node.own_bytes,
+                    dirs: node.sealed_dirs as usize,
+                    complete: node.mtime.is_some(),
+                    oldest: node.read_at,
+                },
+                Some(node) => {
+                    let mut entry = Folded {
+                        bytes: node.own_bytes,
+                        dirs: 1,
+                        complete: node.mtime.is_some(),
+                        oldest: node.read_at,
+                    };
+                    for name in &node.children {
+                        join_into(&mut scratch, path, name);
+                        let Some(sub) = folded.get(scratch.as_path()) else {
+                            entry.complete = false;
+                            continue;
+                        };
+                        entry.bytes = entry.bytes.saturating_add(sub.bytes);
+                        entry.dirs = entry.dirs.saturating_add(sub.dirs);
+                        entry.complete &= sub.complete;
+                        entry.oldest = entry.oldest.min(sub.oldest);
+                    }
+                    if entry.complete && !node.children.is_empty() && entry.dirs <= limit {
+                        to_seal.push((path, entry));
+                    }
+                    entry
+                }
+            };
+            folded.insert(path, entry);
         }
-        subtotal.get(root).copied().unwrap_or(0)
+        let total = folded.get(root).map_or(0, |entry| entry.bytes);
+        // Outermost first: sealing a parent prunes the inner candidates, which
+        // then find no node and are skipped.
+        for (path, entry) in to_seal.into_iter().rev() {
+            self.seal(path, entry);
+        }
+        total
+    }
+
+    /// Fold `dir`'s subtree into its own node and drop every node below it.
+    // #13915: seal complete small subtrees so the index stays memory-bounded.
+    fn seal(&mut self, dir: &Path, entry: Folded) {
+        let Ok(sealed_dirs) = u32::try_from(entry.dirs) else {
+            return;
+        };
+        let Some(node) = self.nodes.get_mut(dir) else {
+            return;
+        };
+        let children = std::mem::take(&mut node.children);
+        node.own_bytes = entry.bytes;
+        node.read_at = entry.oldest;
+        node.sealed_dirs = sealed_dirs;
+        for name in children {
+            self.prune_subtree(&dir.join(&*name));
+        }
+    }
+
+    /// Evict this refresh's nodes, last visited first, until the index holds
+    /// at most [`IndexPolicy::max_entries`] nodes.
+    ///
+    /// Why: the cap must hold after every walk, whatever the tree's size, and
+    /// eviction must leave no orphan a later prune could not reach.
+    /// What: `visited` is DFS pre-order, so every node's descendants come after
+    /// it; evicting from the tail removes a suffix, and the nodes kept are a
+    /// prefix whose parents are kept too. [`prune_subtree`](Self::prune_subtree)
+    /// also takes any cached child the walk did not reach. An evicted directory
+    /// has no node, so the next refresh re-reads it: the total stays exact.
+    /// The index was at or under the cap before this refresh, so evicting this
+    /// refresh's nodes is always enough. With no cap it does nothing, so an
+    /// unset cap behaves exactly as before #13915.
+    /// Test: `a_walk_over_a_tree_larger_than_the_cap_leaves_the_index_at_the_cap`,
+    /// `a_capped_index_keeps_no_entry_its_parent_does_not_link`.
+    // #13915: a configured entry cap, so the index is bounded for any fleet.
+    fn trim_to_cap(&mut self, visited: &[Arc<Path>]) {
+        let Some(cap) = self.policy.max_entries else {
+            return;
+        };
+        for dir in visited.iter().rev() {
+            if self.nodes.len() <= cap {
+                break;
+            }
+            self.prune_subtree(dir);
+        }
+        debug_assert!(
+            self.nodes.len() <= cap,
+            "the entry cap must hold after a refresh"
+        );
+    }
+
+    /// `reached` plus every child `dir`'s cached node links that `reached`
+    /// lacks.
+    ///
+    /// Why: a cut listing proves nothing about the children it did not reach.
+    /// Dropping them from `dir`'s node unlinked their cached subtrees, so
+    /// [`prune_subtree`](Self::prune_subtree) could never remove them after a
+    /// deletion and they stayed for the daemon's lifetime.
+    /// What: the walk stops at the cut, so a kept child is never visited; it
+    /// folds in as zero and marks `dir` incomplete, which leaves the total and
+    /// sealing as they were. The next whole listing prunes what is gone.
+    /// Test: `a_cut_re_read_keeps_unreached_children_reachable_for_pruning`.
+    // #13915: keep unreached children linked so deleted subtrees stay prunable.
+    fn keep_unreached_children(&self, dir: &Path, mut reached: Vec<Box<OsStr>>) -> Vec<Box<OsStr>> {
+        let Some(node) = self.nodes.get(dir) else {
+            return reached;
+        };
+        let seen: HashSet<&OsStr> = reached.iter().map(|name| &**name).collect();
+        let missing: Vec<Box<OsStr>> = node
+            .children
+            .iter()
+            .filter(|name| !seen.contains(&***name))
+            .cloned()
+            .collect();
+        reached.extend(missing);
+        reached.shrink_to_fit();
+        reached
+    }
+
+    /// Drop the subtrees of `previous` children that `dir`'s node no longer
+    /// lists.
+    // #13915: prune orphaned subtrees so deleted trees never linger in the index.
+    fn prune_dropped_children(&mut self, dir: &Path, previous: Vec<Box<OsStr>>) {
+        if previous.is_empty() {
+            return;
+        }
+        let dropped: Vec<Box<OsStr>> = {
+            let kept: HashSet<&OsStr> = self
+                .nodes
+                .get(dir)
+                .map(|node| node.children.iter().map(|name| &**name).collect())
+                .unwrap_or_default();
+            previous
+                .into_iter()
+                .filter(|name| !kept.contains(&**name))
+                .collect()
+        };
+        for name in dropped {
+            self.prune_subtree(&dir.join(&*name));
+        }
+    }
+
+    /// Remove `dir`'s node and every node reachable below it.
+    ///
+    /// Why: deleted directories were only swept by a COMPLETE walk, and on a
+    /// large fleet the budget cuts every walk, so their nodes stayed forever.
+    /// What: follows the cached `children` links, so it costs the size of the
+    /// removed subtree rather than of the whole map.
+    /// Test: `a_deleted_subtree_is_pruned_even_when_the_walk_is_truncated`,
+    /// `a_vanished_root_drops_its_cached_subtree`.
+    fn prune_subtree(&mut self, dir: &Path) {
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(path) = stack.pop() {
+            if let Some(node) = self.nodes.remove(path.as_path()) {
+                stack.extend(node.children.iter().map(|name| path.join(&**name)));
+            }
+        }
     }
 }
 
@@ -712,60 +988,13 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// What one directory's listing found, and whether the deadline cut it.
-struct Listing {
-    /// Sum of the direct regular-file lengths counted.
-    own_bytes: u64,
-    /// Child directories counted.
-    children: Vec<PathBuf>,
-    /// The deadline stopped the listing, so both fields are a lower bound.
-    cut: bool,
-}
-
-/// One directory's direct file bytes and its child directories.
-///
-/// What: entry types come from `DirEntry::file_type`, which does not traverse a
-/// symlink, and a symlink is skipped outright — neither counted as a file nor
-/// descended into as a directory. That is what keeps a link pointing out of a
-/// worktree from inflating the figure or looping. The clock is read every
-/// [`ENTRY_CHECK_INTERVAL`] entries; past `deadline` the listing stops and
-/// reports [`Listing::cut`]. `None` means no deadline.
-/// Test: `a_symlink_is_neither_followed_nor_counted`,
-/// `the_budget_binds_inside_one_large_directory`.
-fn sum_entries(entries: std::fs::ReadDir, deadline: Option<Instant>) -> Listing {
-    let mut own_bytes = 0u64;
-    let mut children = Vec::new();
-    for (seen, entry) in entries.flatten().enumerate() {
-        // #12218: bound the walk inside one directory, not only between two.
-        if let Some(deadline) = deadline
-            && seen.is_multiple_of(ENTRY_CHECK_INTERVAL)
-            && Instant::now() >= deadline
-        {
-            return Listing {
-                own_bytes,
-                children,
-                cut: true,
-            };
-        }
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-        if file_type.is_dir() {
-            children.push(entry.path());
-        } else if file_type.is_file()
-            && let Ok(md) = entry.metadata()
-        {
-            own_bytes = own_bytes.saturating_add(md.len());
-        }
-    }
-    Listing {
-        own_bytes,
-        children,
-        cut: false,
-    }
+/// Write `dir` joined with the single-component `name` into `out`, reusing its
+/// buffer — the same path `DirEntry::path` builds, without a fresh allocation.
+/// Test: `a_child_is_held_as_its_name_not_a_second_full_path`.
+fn join_into(out: &mut PathBuf, dir: &Path, name: &OsStr) {
+    out.clear();
+    out.push(dir);
+    out.push(name);
 }
 
 #[cfg(test)]

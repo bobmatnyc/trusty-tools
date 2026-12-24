@@ -173,7 +173,7 @@ of the `trusty-assistants` crate, and `cargo` never builds or packages it
 
 ## Run
 
-Python 3.9 or later, standard library only. No `pip install`.
+Python 3.11 or later (`device_prompt.py` imports `tomllib`; #14121), standard library only. No `pip install`.
 
 ```bash
 python3 crates/trusty-assistants/prototype/chat/server.py --backend console   # live, uat

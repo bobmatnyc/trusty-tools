@@ -262,16 +262,34 @@ async fn write_without_same_origin_is_refused() {
 }
 
 /// `GET /api/architect/user` is the dashboard's `/api/user`, byte for byte
-/// the frozen Python's `store-user` golden; the SSE stream is not served.
+/// the frozen Python's `store-user` golden.
 #[tokio::test]
 async fn read_path_serves_the_golden_body() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (app, host) = gated(dir.path()).await;
-    let (status, body) = call(app.clone(), get(&host, "/api/architect/user")).await;
+    let (status, body) = call(app, get(&host, "/api/architect/user")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, golden_body("store-user"));
-    let (status, body) = call(app, get(&host, "/api/architect/events")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+/// #13508: the SSE route answers 200 and opens with the frozen Python's
+/// `api-events` bytes; its body stays open, so only the first frame is read.
+#[tokio::test]
+async fn events_path_opens_with_the_golden_frames() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, host) = gated(dir.path()).await;
+    let resp = app
+        .oneshot(get(&host, "/api/architect/events"))
+        .await
+        .expect("router response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let frame = resp.into_body().frame().await.expect("a frame");
+    let data = frame.expect("no error").into_data().expect("data");
+    assert_eq!(
+        String::from_utf8_lossy(&data),
+        golden_body("api-events"),
+        "the opening frames"
+    );
 }
 
 /// #12717 PR2: a view error is the dashboard's `500` with a body, never an

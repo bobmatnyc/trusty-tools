@@ -12,8 +12,8 @@ What:
   name (400 when unknown).
 - ``GET /api/threads[?assistant=<id>]`` lists every registered assistant's
   threads, newest first, without turns, and ``projects``: one entry per
-  document root, per project those threads use, and per other project in the
-  registry (``project_entries``, #12453).
+  document root and per project those threads use (``project_entries``,
+  #12453); #14069: no other registry project, so no discovered entry.
 - ``GET <prefix>/projects`` answers the projects a thread may be moved to:
   each document root's name, the assistant's default, ``Unsorted`` and every
   project the assistant's threads already use; ``entries`` gives each one's
@@ -67,6 +67,7 @@ from threads import UNSORTED, ThreadError, check_project, root_project
 
 DELETE_RE = re.compile(r"^/api/threads/(thr_[0-9a-f]{16})/delete$")
 NAME_RE = re.compile(r"^/api/threads/(thr_[0-9a-f]{16})/name$")
+FEEDBACK_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/feedback$")
 PROJECT_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/project$")
 THREAD_PATH_RE = re.compile(r"^/api/threads/([^/]{1,80})$")
 CANCEL_RE = re.compile(r"^/api/chat/cancel/([A-Za-z0-9_-]{1,64})$")
@@ -147,9 +148,9 @@ def projects(server: Any, assistant: Any) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def project_entries(server: Any, names: list[str], every: bool = False) -> list[dict[str, Any]]:
-    """#12453: each project's ``{"name", "title", "path"}`` from the read-only registry; ``every`` adds its other projects."""
-    return project_registry.entries(names, server.doc_roots.folders(), getattr(server, "registry_home", None), every)
+def project_entries(server: Any, names: list[str]) -> list[dict[str, Any]]:
+    """#12453: each label's ``{"name", "title", "path"}`` from the read-only registry; #14069: no unjoined registry project."""
+    return project_registry.entries(names, server.doc_roots.folders(), getattr(server, "registry_home", None))
 
 
 def serve_global(handler: Any) -> bool:
@@ -163,7 +164,7 @@ def serve_global(handler: Any) -> bool:
     items.sort(key=lambda t: t["updated"], reverse=True)
     names = [r["name"] for r in handler.server.doc_roots.describe()] + [t["project"] for t in items]
     handler._json(HTTPStatus.OK, {"threads": items, "assistants": [a.id for a in listed],
-                                  "projects": project_entries(handler.server, names, every=True)})  # #12453: the Projects tab
+                                  "projects": project_entries(handler.server, names)})  # #14069: labels only, no discovery
     return True
 
 
@@ -212,6 +213,7 @@ def open_thread(assistant: Any, tid: str) -> dict[str, Any]:
     """
     item = assistant.threads.get(tid)
     for t in item["turns"]:
+        t.pop("reply_key", None)
         hide_names(t)  # #12453: a stored name line never reaches the page
         if t.get("reply"):
             assistant.new_turn(t["text"], t["attachments"], t["turn_id"], t["reply"], t.get("viz"), thread_id=item["id"])
@@ -271,6 +273,14 @@ def serve_post(handler: Any, assistant: Any, path: str) -> bool:
         default = _defaults(handler.server).get(assistant.id)
         handler._json(HTTPStatus.OK, assistant.threads.create(default, parent, origin, body.get("from_turn"),
                                                               body.get("from_part") or "reply"))  # #12616
+        return True
+    feedback = FEEDBACK_RE.fullmatch(path)
+    if feedback:
+        body = handler._read_json()
+        if not isinstance(body, dict) or set(body) != {"turn_id", "feedback"}:
+            raise ThreadError(400, "Expected a reply and rating")
+        receipt = assistant.threads.rate(feedback.group(1), body["turn_id"], body["feedback"])
+        handler._json(HTTPStatus.OK, receipt)
         return True
     deletion = DELETE_RE.match(path)
     if deletion:  # #12453: retire a thread
