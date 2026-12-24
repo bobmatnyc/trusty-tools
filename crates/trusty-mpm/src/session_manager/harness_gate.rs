@@ -19,7 +19,7 @@ fn harness_binary(runtime: RuntimeKind) -> &'static str {
     match runtime {
         RuntimeKind::ClaudeCode => "claude",
         // The `tcode` adapter's `TCODE_BINARY`.
-        RuntimeKind::Tcode => "tcode",
+        RuntimeKind::Tcode | RuntimeKind::TcodeMicro => "tcode",
     }
 }
 
