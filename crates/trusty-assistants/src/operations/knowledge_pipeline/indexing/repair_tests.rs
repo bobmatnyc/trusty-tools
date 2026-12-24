@@ -72,6 +72,28 @@ fn assert_needs_rebuild(seen: &Value) {
     assert_eq!(seen["connected"], json!(false), "{seen}");
     let reason = seen["reason"].as_str().unwrap();
     assert!(reason.contains("needs a rebuild"), "{reason}");
+    let command = super::repair::rebuild_command("assistant-okg-twin");
+    assert!(
+        reason.contains(&format!("run `{command}`")),
+        "the status must name the rebuild command: {reason}"
+    );
+}
+
+/// The command in the text has the arguments that trusty-search's own test
+/// `reindex_flag_alone_targets_the_registered_root` runs through its real
+/// binary, whose `clap` type this crate cannot reach.
+#[test]
+fn the_rebuild_command_is_one_the_search_cli_accepts() {
+    let command = super::repair::rebuild_command("ID");
+    let args: Vec<&str> = command.split(' ').collect();
+    let run = format!("&[{:?}, {:?}, INDEX_A]", args[1], args[2]);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../trusty-search/tests/reindex_quantize_env_conflict_8737.rs");
+    let source = std::fs::read_to_string(source).unwrap();
+    assert!(
+        args[0] == "trusty-search" && args[3..] == ["ID"] && source.contains(&run),
+        "trusty-search's CLI test does not run this command: {command}"
+    );
 }
 
 #[tokio::test]
@@ -195,9 +217,14 @@ async fn a_correction_refused_by_a_running_walk_is_tried_again() {
     };
     let (mock, daemon) = fake(tmp.path(), index).await;
     start(mock.socket(), tmp.path()).await;
-    assert_eq!(daemon.lock().unwrap().config["include_paths"], json!([]));
-    assert_eq!(sent(&daemon, SET).len(), 3);
-    assert_eq!(sent(&daemon, QUERY).len(), 1);
+    let left = daemon.lock().unwrap().config["include_paths"].clone();
+    assert_eq!(
+        left,
+        json!([]),
+        "two conflicts must not stop the correction"
+    );
+    assert_eq!(sent(&daemon, SET).len(), 3, "two refused writes, then one");
+    assert_eq!(sent(&daemon, QUERY).len(), 1, "one query loads the index");
     assert_no_reindex(&daemon);
 }
 
@@ -209,10 +236,13 @@ async fn a_conflict_past_the_bound_is_reported_as_refused() {
     let (mock, daemon) = fake(tmp.path(), index).await;
     let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK).await;
     let logged = super::at_start::problem(&started).unwrap();
-    assert!(logged.contains("the correction was refused"), "{logged}");
+    assert!(
+        logged.contains("the correction was refused"),
+        "a conflict past the bound must be logged as refused: {logged}"
+    );
     assert!(!logged.contains("not checked"), "{logged}");
     let tries = super::repair::CLEAR_TRIES as usize;
-    assert_eq!(sent(&daemon, SET).len(), tries);
+    assert_eq!(sent(&daemon, SET).len(), tries, "one write for each try");
     let kept = daemon.lock().unwrap().config["include_paths"].clone();
     assert_eq!(kept, json!(["notes"]));
     assert_no_reindex(&daemon);
@@ -226,8 +256,12 @@ async fn a_refusal_other_than_a_conflict_is_not_tried_again() {
     let (mock, daemon) = fake(tmp.path(), index).await;
     let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK).await;
     let logged = super::at_start::problem(&started).unwrap();
-    assert!(logged.contains("the correction was refused"), "{logged}");
-    assert_eq!(sent(&daemon, SET).len(), 1);
+    assert!(
+        logged.contains("the correction was refused"),
+        "a refused write must be logged as refused: {logged}"
+    );
+    let writes = sent(&daemon, SET).len();
+    assert_eq!(writes, 1, "only a conflict is tried again");
 }
 
 /// One start whose first write meets a walk; `meanwhile` happens in the wait.
@@ -250,10 +284,10 @@ async fn a_value_set_during_the_wait_is_kept() {
         d.config["include_paths"] = json!(["private"]);
     })
     .await;
-    started.unwrap();
     let kept = daemon.lock().unwrap().config["include_paths"].clone();
-    assert_eq!(kept, json!(["private"]));
-    assert_eq!(sent(&daemon, SET).len(), 1);
+    assert_eq!(kept, json!(["private"]), "a value set in the wait is kept");
+    assert_eq!(sent(&daemon, SET).len(), 1, "no write after the change");
+    started.expect("a start that finds the value changed is no failure");
 }
 
 #[tokio::test]
@@ -263,9 +297,13 @@ async fn an_index_that_changes_root_during_the_wait_is_not_written() {
         d.listed = Some(json!({"id": "assistant-okg-twin", "root_path": "/"}));
     })
     .await;
-    let error = format!("{:#}", started.unwrap_err());
-    assert!(error.contains("another root"), "{error}");
-    assert_eq!(sent(&daemon, SET).len(), 1);
+    let writes = sent(&daemon, SET).len();
+    assert_eq!(writes, 1, "an index with another root must not be written");
+    let error = format!("{:#}", started.expect_err("another root is an error"));
+    assert!(
+        error.contains("another root"),
+        "the error must name the changed root: {error}"
+    );
 }
 
 #[tokio::test]
@@ -342,6 +380,10 @@ async fn an_unreadable_folder_is_not_taken_for_an_empty_one() {
     assert_eq!(seen["connected"], json!(false), "{seen}");
     let reason = seen["reason"].as_str().unwrap();
     assert!(reason.contains("could not be read"), "{reason}");
+    assert!(
+        !reason.contains(&tmp.path().display().to_string()),
+        "the reason must name no local path: {reason}"
+    );
 }
 
 #[test]

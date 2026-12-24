@@ -7,7 +7,8 @@
 //! clears it at a daemon start. Neither asks for a reindex: the owner runs the
 //! rebuild of each index by command. [`empty_reason`] says why a ready index
 //! with 0 chunks is not healthy, so an index still to be rebuilt reads as not
-//! connected.
+//! connected. [`empty_text`] is the one wording of that state, shared with the
+//! ask's document search (`crate::ask::okg_index`).
 //! Test: `super::repair_tests`.
 
 use super::OKG_EXCLUDE_GLOBS;
@@ -139,15 +140,60 @@ async fn clear_legacy(
     Ok(())
 }
 
-fn chunks(status: &Value) -> Option<u64> {
+/// The chunk count of a status reply; `None` when search gave none.
+pub(crate) fn chunks(status: &Value) -> Option<u64> {
     status.get("chunk_count").and_then(Value::as_u64)
+}
+
+/// The command that rebuilds the index `index_id`. It takes the folder from
+/// the registration, so the text needs no local path.
+/// Test: `the_rebuild_command_is_one_the_search_cli_accepts`.
+pub(crate) fn rebuild_command(index_id: &str) -> String {
+    format!("trusty-search reindex --index {index_id}")
+}
+
+/// What to tell the owner about an index with 0 chunks rooted at `root`;
+/// `None` when the folder holds no file it would admit.
+///
+/// Why: #13766 — the start check, the index status and a document search
+/// report one state, so they use one text.
+/// What: `config` is the index's settings reply. The text names no local
+/// path; the reason a folder or `config` could not be read is only logged.
+/// Test: `an_empty_index_over_documents_is_not_connected_and_says_why`,
+/// `an_unreadable_folder_is_not_taken_for_an_empty_one`,
+/// `crate::ask::tests::okg_index_tests::an_empty_index_over_documents_is_never_no_matches`.
+pub(crate) async fn empty_text(
+    root: &Path,
+    index_id: &str,
+    config: anyhow::Result<Value>,
+) -> Option<String> {
+    let admits = match config {
+        Ok(config) => admits_a_file(root, config).await,
+        Err(e) => Err(e),
+    };
+    match admits {
+        Ok(false) => None,
+        Ok(true) => Some(format!(
+            "the document index is empty and needs a rebuild. It holds no documents, but the \
+             document folder does. To rebuild it, run `{}`",
+            rebuild_command(index_id)
+        )),
+        Err(e) => {
+            tracing::warn!(%index_id, "document index: 0 chunks, and its folder is unchecked: {e:#}");
+            Some(
+                "the document index holds no documents, and it is not known whether any are \
+                 missing: the document folder or the index settings could not be read"
+                    .into(),
+            )
+        }
+    }
 }
 
 /// Why a ready index must not read as connected; `None` when it may.
 ///
 /// What: only an index with 0 chunks and no walk under way is looked at. It
 /// is reported when its folder holds a file it would admit, and, in other
-/// words, when the folder cannot be read.
+/// words, when the folder cannot be read ([`empty_text`]).
 /// Test: `an_empty_index_over_documents_is_not_connected_and_says_why`,
 /// `an_index_with_nothing_missing_is_not_reported_empty`,
 /// `an_unreadable_folder_is_not_taken_for_an_empty_one`.
@@ -161,21 +207,13 @@ pub(super) async fn empty_reason(
     if chunks(status) != Some(0) || walking {
         return None;
     }
-    match admits_a_file(socket, store).await {
-        Ok(false) => None,
-        Ok(true) => Some(
-            "The search index holds no documents, but the document folder has Markdown \
-             files; it needs a rebuild"
-                .into(),
-        ),
-        Err(e) => Some(format!("The search index is empty and unchecked: {e:#}")),
-    }
+    let config = super::config(socket, store).await;
+    empty_text(&store.root, &store.index_id, config).await
 }
 
-/// Whether the document folder holds one Markdown file the index would admit.
-async fn admits_a_file(socket: &Path, store: &ProtectedStore) -> anyhow::Result<bool> {
-    let config = super::config(socket, store).await?;
-    let root = store.root.clone();
+/// Whether `root` holds one Markdown file an index with `config` would admit.
+async fn admits_a_file(root: &Path, config: Value) -> anyhow::Result<bool> {
+    let root = root.to_path_buf();
     tokio::task::spawn_blocking(move || first_admitted(&root, &config)).await?
 }
 

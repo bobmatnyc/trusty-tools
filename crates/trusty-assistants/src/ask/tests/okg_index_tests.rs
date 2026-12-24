@@ -528,7 +528,7 @@ async fn a_reply_with_no_results_list_is_a_search_failure() {
         let answer: seam::Answer =
             Arc::new(move |method: &str, _: &Value| -> Result<Value, String> {
                 Ok(if method == "search.index.status" {
-                    json!({ "root_path": &root, "status": "ready" })
+                    json!({ "root_path": &root, "status": "ready", "chunk_count": 2 })
                 } else {
                     reply.clone()
                 })
@@ -583,4 +583,181 @@ async fn a_search_that_times_out_is_refused_with_the_note() {
     assert!(!out.contains("was not found"), "{out}");
     assert_eq!((counts.stats, counts.head_reads), (0, 0), "{counts:?}");
     drop(daemon);
+}
+
+/// A daemon whose index of `okg` holds `chunks` chunks (`None`: it gives no
+/// count) and answers every search with zero hits; `parked` refuses the
+/// status until a search loads the index. Returns the methods called.
+async fn hitless_daemon(
+    okg: &Path,
+    chunks: Option<u64>,
+    parked: bool,
+) -> (crate::uds_mock::MockMemoryDaemon, Arc<Mutex<Vec<String>>>) {
+    let loaded = Arc::new(AtomicBool::new(!parked));
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (seen, root) = (calls.clone(), okg.to_path_buf());
+    let daemon = crate::uds_mock::spawn(move |method, _| {
+        seen.lock().unwrap().push(method.to_string());
+        let reply = match method {
+            "search.query" => {
+                loaded.store(true, Ordering::SeqCst);
+                Ok(json!({ "results": [] }))
+            }
+            _ if !loaded.load(Ordering::SeqCst) => Err(RpcError::new(-32002, "index_not_resident")),
+            "search.index.status" => {
+                Ok(json!({ "root_path": root, "status": "ready", "chunk_count": chunks }))
+            }
+            "search.index.config.get" => Ok(json!({ "extensions": ["md"] })),
+            other => Err(RpcError::new(-32601, format!("no method {other}"))),
+        };
+        Box::pin(async move { reply })
+    })
+    .await;
+    seam::bind(okg, Backend::Socket(daemon.socket().to_path_buf()));
+    (daemon, calls)
+}
+
+/// The text of one `okg_search` for a word no document holds, and whether it
+/// is an error.
+async fn hitless_search(okg: &Path) -> (String, bool) {
+    let result = OkgSearchTool::new(okg)
+        .execute(json!({ "query": "zeppelin" }))
+        .await;
+    (result.content().to_string(), result.is_error())
+}
+
+/// `text` says that the index of `okg` is empty and how to rebuild it, never
+/// "no matches", and names no local path.
+fn assert_says_empty(text: &str, okg: &Path) {
+    assert!(
+        !text.contains("no matches"),
+        "an empty index must never read as no matches: {text}"
+    );
+    assert!(
+        text.contains("documents could not be searched: the document index is empty"),
+        "the result must say that the index is empty: {text}"
+    );
+    let id = OkgIndex::new(okg).index_id().to_string();
+    assert!(
+        text.contains(&format!("run `trusty-search reindex --index {id}`")),
+        "the result must name the rebuild command: {text}"
+    );
+    assert!(
+        !text.contains(&okg.display().to_string()),
+        "the result must name no local path: {text}"
+    );
+}
+
+/// #13766 criterion 3: a loaded index with 0 chunks over a folder with
+/// documents is an error naming the state and the command; nothing asks for a
+/// reindex.
+#[tokio::test]
+async fn an_empty_index_over_documents_is_never_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = indexed_home(&tmp).okg_dir();
+    let (_daemon, calls) = hitless_daemon(&okg, Some(0), false).await;
+    let (text, failed) = hitless_search(&okg).await;
+    assert_says_empty(&text, &okg);
+    assert!(failed, "an empty index must be an error result: {text}");
+    let calls = calls.lock().unwrap();
+    assert!(
+        !calls.iter().any(|m| m.contains("reindex")),
+        "a search must start no reindex: {calls:?}"
+    );
+}
+
+/// #13766 criterion 3: a parked index gives no count until the search loaded
+/// it; the count is read then.
+#[tokio::test]
+async fn a_parked_index_that_loads_empty_is_never_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = indexed_home(&tmp).okg_dir();
+    let (_daemon, calls) = hitless_daemon(&okg, Some(0), true).await;
+    let (text, _) = hitless_search(&okg).await;
+    assert_says_empty(&text, &okg);
+    let calls = calls.lock().unwrap();
+    let queries = calls.iter().filter(|m| *m == "search.query").count();
+    assert_eq!(queries, 1, "the one search loads the index: {calls:?}");
+}
+
+/// Guards what must stay: an index with chunks and no match has no match.
+#[tokio::test]
+async fn an_index_with_chunks_and_no_match_still_says_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = indexed_home(&tmp).okg_dir();
+    for parked in [false, true] {
+        let (_daemon, _) = hitless_daemon(&okg, Some(5), parked).await;
+        let (text, failed) = hitless_search(&okg).await;
+        assert!(
+            !failed && text.starts_with("no matches"),
+            "an index with chunks must say no matches (parked: {parked}): {text}"
+        );
+    }
+}
+
+/// Guards what must stay: 0 chunks over a folder with no document is no fault.
+#[tokio::test]
+async fn an_empty_index_over_an_empty_folder_is_no_fault() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = instance(&tmp).okg_dir();
+    std::fs::create_dir_all(&okg).unwrap();
+    let (_daemon, _) = hitless_daemon(&okg, Some(0), false).await;
+    let (text, failed) = hitless_search(&okg).await;
+    assert!(
+        !failed && text.starts_with("no matches"),
+        "an empty folder must not be reported as a fault: {text}"
+    );
+}
+
+/// #13766: with no count the state is unknown, neither healthy nor empty.
+#[tokio::test]
+async fn an_unreadable_count_is_unknown_not_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let okg = indexed_home(&tmp).okg_dir();
+    for parked in [false, true] {
+        let (_daemon, _) = hitless_daemon(&okg, None, parked).await;
+        let (text, failed) = hitless_search(&okg).await;
+        assert!(
+            failed && text.contains("the state of the document index is unknown"),
+            "an unread count must read as unknown (parked: {parked}): {text}"
+        );
+        assert!(
+            !text.contains("no matches") && !text.contains("is empty"),
+            "an unread count must not read as healthy or empty: {text}"
+        );
+    }
+}
+
+/// #13766: the reply every surface shows carries the text, whatever the model
+/// wrote, once; an ask that needed no document stays as it is.
+#[tokio::test]
+async fn the_reply_tells_the_owner_the_index_is_empty_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let okg = home.okg_dir();
+    let (_daemon, _) = hitless_daemon(&okg, Some(0), false).await;
+    let (text, _) = hitless_search(&okg).await;
+    let calls = [ToolCallRecord {
+        ok: false,
+        ..searched(&text)
+    }];
+    let count = |reply: &str| reply.matches("trusty-search reindex --index").count();
+
+    let (reply, _) = after_model(&home, ORDINARY, "I found nothing.", &calls).await;
+    assert_says_empty(&reply, &okg);
+    assert_eq!(
+        count(&reply),
+        1,
+        "the reply must name the command once: {reply}"
+    );
+    let (reply, _) = after_model(&home, LOOKUP, "I could not open it.", &[]).await;
+    assert_says_empty(&reply, &okg);
+    let (reply, _) = after_model(&home, ORDINARY, &text, &calls).await;
+    assert_eq!(
+        count(&reply),
+        1,
+        "a reply that already holds the text gets no second one: {reply}"
+    );
+    let (reply, _) = after_model(&home, ORDINARY, "OK", &[]).await;
+    assert_eq!(reply, "OK", "an ask that needed no document is unchanged");
 }

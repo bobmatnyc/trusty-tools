@@ -9,6 +9,8 @@ mod load;
 mod repair;
 
 use load::Registration;
+// #13766: shared with the ask's bound search (`ask::okg_index`).
+pub(crate) use repair::{chunks, empty_text};
 
 /// #10740: the OKG binding admits every concept path except these trees
 /// (SPEC-OKF-01 §5.3.1 rule 1, D3). Literal entries, so the §5.3.1 rule 4
