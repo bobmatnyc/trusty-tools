@@ -23,7 +23,8 @@ async fn put(
     lease: &str,
     origin: &str,
 ) {
-    let grant = secrets.grant("OPEN_KEY").await;
+    secrets.gate.list("OPEN_KEY", origin);
+    let grant = secrets.grant("OPEN_KEY", origin).await;
     let frame = set_frame("secret://OPEN_KEY", &grant)
         .replace(A_LEASE, lease)
         .replace(SITE, origin);
@@ -214,7 +215,7 @@ async fn a_tab_the_extension_holds_back_goes_to_no_session() {
     const WHY: &str = r#""cause":"not confirmed as removed","next":"Retry browser_select""#;
     let mut rig = rig().await;
     let mut b = attach(rig.dir.path()).await;
-    let grant = rig.secrets.grant("OPEN_KEY").await;
+    let grant = rig.secrets.grant("OPEN_KEY", SITE).await;
     send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
     refuse_next(&mut rig.worker, "HeadersFailed", "").await;
     refuse_next(&mut rig.worker, "HeadersFailed", "").await; // The clear.

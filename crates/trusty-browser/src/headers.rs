@@ -61,7 +61,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use trusty_secrets::{SecretKey, SecretValue};
+use trusty_secrets::{SecretKey, SecretValue, SiteOrigin};
 
 use crate::headers_grant::{Resolve, Token, VaultFault, reference};
 use crate::pages_netcap_masks::CaptureMasks;
@@ -80,8 +80,12 @@ pub(crate) const MAX_HEADERS: usize = 4;
 const MAX_NAME: usize = 64;
 /// Longest header value, in bytes.
 const MAX_VALUE: usize = 8 * 1024;
-/// Longest origin, in bytes: a DNS name, a scheme and a port.
-const MAX_ORIGIN: usize = 270;
+/// What the agent tells the user when a site is not listed.
+// #14102: no home path, which is wrong where the config directory is another one.
+const LIST_NEXT: &str = "ask the user to list this origin for this key in secrets.header_sites of the trusty-common/config.yaml of their own account, then repeat the call";
+/// What the agent tells the user when the secrets service has no site check.
+const UPDATE_NEXT: &str =
+    "ask the user to update trusty-secrets: the running version cannot check the site";
 
 /// Names never set, besides every `proxy-`, `sec-` and `access-control-` name:
 /// the browser owns them, or they change how a request is framed or routed.
@@ -120,6 +124,9 @@ pub(crate) enum HeaderFault {
     /// Not `https://host[:port]` or loopback `http://host[:port]` as a browser writes it.
     #[error("origin_not_exact")]
     Origin,
+    /// An `http` site that is not this machine.
+    #[error("origin_needs_https")]
+    PlainHttp,
     /// `headers` is not a list of the contract's objects.
     #[error("headers_malformed")]
     Shape,
@@ -147,7 +154,7 @@ impl HeaderFault {
     /// The refusal frame: a fixed code, field and reason.
     pub(crate) fn refusal(self) -> Refusal {
         let (code, field) = match self {
-            HeaderFault::Origin => ("InvalidRequest", "origin"),
+            HeaderFault::Origin | HeaderFault::PlainHttp => ("InvalidRequest", "origin"),
             HeaderFault::Value => ("SecretRefused", "headers"),
             HeaderFault::Vault(VaultFault::NotAReference | VaultFault::PinnedReference) => {
                 ("InvalidRequest", "headers")
@@ -161,52 +168,42 @@ impl HeaderFault {
     }
 }
 
-/// One exact origin, in the form a browser writes it.
+/// `raw` as the one origin the headers go to, in the form a browser writes it.
 ///
-/// Why: the extension builds its URL filter from this text, so nothing but a
-/// host and port may be in it. What: `https`, or `http` for `127.0.0.1` and
-/// `localhost` only (the hosts Connect grants); a lowercase ASCII host of
-/// letters, digits, `-` and `.`; a port only when it is not the default.
-/// Anything else, a trailing slash included, is refused, never rewritten.
+/// Why: the extension builds its URL filter from this text and the secrets
+/// server compares it with the user's list, so both must take one spelling.
+/// What: [`SiteOrigin`]'s own check, the server's: `https`, or `http` for
+/// `127.0.0.1` and `localhost` only; nothing is rewritten. A plain `http` site
+/// has a reason of its own.
 /// Test: `only_an_exact_origin_is_accepted`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Origin(String);
-
-impl Origin {
-    fn parse(raw: &str) -> Result<Origin, HeaderFault> {
-        let (default, rest) = match (raw.strip_prefix("https://"), raw.strip_prefix("http://")) {
-            (Some(rest), _) => ("443", rest),
-            (_, Some(rest)) => ("80", rest),
-            _ => return Err(HeaderFault::Origin),
-        };
-        let (host, port) = match rest.split_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (rest, None),
-        };
-        let label = |l: &str| {
-            !l.is_empty()
-                && !l.starts_with('-')
-                && !l.ends_with('-')
-                && l.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        };
-        let port_ok = port.is_none_or(|p| {
-            p != default
-                && !p.starts_with('0')
-                && p.bytes().all(|b| b.is_ascii_digit())
-                && p.parse::<u16>().is_ok()
-        });
-        let secure = default == "443" || matches!(host, "127.0.0.1" | "localhost");
-        if raw.len() <= MAX_ORIGIN && host.split('.').all(label) && port_ok && secure {
-            Ok(Origin(raw.to_owned()))
+fn site(raw: &str) -> Result<SiteOrigin, HeaderFault> {
+    SiteOrigin::new(raw).map_err(|_| {
+        let rest = raw.strip_prefix("http://").unwrap_or_default();
+        let host = rest.split(':').next().unwrap_or_default();
+        let local = ["127.0.0.1", "localhost"].contains(&host);
+        if !local && SiteOrigin::new(&format!("https://{rest}")).is_ok() {
+            HeaderFault::PlainHttp
         } else {
-            Err(HeaderFault::Origin)
+            HeaderFault::Origin
         }
-    }
+    })
+}
 
-    /// The origin text.
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
+/// The refusal of `key` for `origin`, by the grant or by the read.
+///
+/// Why: only the user can list a site, so the agent must be able to say which.
+/// What: [`HeaderFault::refusal`]; an unlisted site adds the key's name, the
+/// origin and `next`, all of them checked names, never a value.
+/// Test: `an_unlisted_site_names_the_key_and_the_origin`.
+pub(crate) fn key_refusal(fault: VaultFault, key: &SecretKey, origin: &SiteOrigin) -> Refusal {
+    let refusal = HeaderFault::Vault(fault).refusal();
+    match fault {
+        VaultFault::SiteNotListed => refusal
+            .with("key", key.as_str())
+            .with("origin", origin.as_str())
+            .with("next", LIST_NEXT),
+        VaultFault::ServiceTooOld => refusal.with("next", UPDATE_NEXT),
+        _ => refusal,
     }
 }
 
@@ -245,7 +242,7 @@ pub(crate) enum Plan<G> {
     /// Replace the tab's set.
     Set {
         /// The one origin the headers go to.
-        origin: Origin,
+        origin: SiteOrigin,
         /// 1 to [`MAX_HEADERS`] headers, no name twice.
         headers: Vec<Wanted<G>>,
     },
@@ -285,7 +282,7 @@ fn plan<G>(
         return Err(HeaderFault::TooMany);
     }
     let origin = request.get("origin").and_then(Json::as_str);
-    let origin = Origin::parse(origin.ok_or(HeaderFault::Origin)?)?;
+    let origin = site(origin.ok_or(HeaderFault::Origin)?)?;
     let mut headers: Vec<Wanted<G>> = Vec::with_capacity(items.len());
     for item in items {
         // An unknown field, `value` included, is refused, not ignored.
@@ -332,14 +329,6 @@ pub(crate) fn tool_frame(
     ])
 }
 
-/// THE SITE CHECK GOES HERE (#14102): may `key`'s value be sent to `origin`?
-///
-/// Why: the owner has not yet ruled between "any site" and "a list of sites
-/// per secret". What: decides nothing. It is called once per header, before
-/// any value is read; a ruling that needs a check returns a `HeaderFault`
-/// from here. Test: none, it has no behaviour.
-fn secret_site_check(_key: &SecretKey, _origin: &Origin) {}
-
 /// One header with its value; `Debug` redacts the value.
 #[derive(Debug, Clone)]
 struct Header {
@@ -360,23 +349,27 @@ fn usable(value: &SecretValue) -> bool {
         && text.trim().len() == text.len()
 }
 
-/// Every value of a set, or the first fault; blocking.
+/// Every value of a set, or the first refusal; blocking.
 ///
-/// Test: `one_failed_header_refuses_the_whole_call_and_sends_nothing`.
+/// Why: a value may leave only for a site the user listed for its key. What:
+/// each read names `origin`, the one the command carries, so the secrets
+/// server refuses an unlisted site and a grant made for another site or for
+/// none. No refusal is tried again, and the values already read are dropped.
+/// Test: `one_failed_header_refuses_the_whole_call_and_sends_nothing`,
+/// `every_read_names_the_origin_of_its_own_command`.
 fn resolve_all(
-    origin: &Origin,
+    origin: &SiteOrigin,
     wanted: &[Wanted<Token>],
     vault: &dyn Resolve,
-) -> Result<Vec<Header>, HeaderFault> {
-    for want in wanted {
-        secret_site_check(&want.key, origin);
-    }
+) -> Result<Vec<Header>, Refusal> {
     wanted
         .iter()
         .map(|want| {
-            let value = vault.resolve(&want.key, &want.grant)?;
+            let value = vault
+                .resolve(&want.key, origin, &want.grant)
+                .map_err(|fault| key_refusal(fault, &want.key, origin))?;
             if !usable(&value) {
-                return Err(HeaderFault::Value);
+                return Err(HeaderFault::Value.refusal());
             }
             Ok(Header {
                 name: want.name.clone(),
@@ -448,7 +441,7 @@ enum Stage {
 struct Entry {
     id: u64,
     owner: Owner,
-    origin: Origin,
+    origin: SiteOrigin,
     headers: Vec<Header>,
     stage: Stage,
 }
@@ -552,7 +545,7 @@ impl ActiveHeaders {
     }
 
     /// Record a set, and tell the running captures, before it is sent.
-    fn begin(&self, owner: &Owner, origin: Origin, headers: Vec<Header>) -> u64 {
+    fn begin(&self, owner: &Owner, origin: SiteOrigin, headers: Vec<Header>) -> u64 {
         let mut state = self.state();
         for capture in state.captures.iter().filter_map(Weak::upgrade) {
             for header in &headers {
@@ -666,8 +659,7 @@ impl ActiveHeaders {
         let to = origin.clone();
         let headers = tokio::task::spawn_blocking(move || resolve_all(&to, &wanted, &*vault))
             .await
-            .map_err(|_| HeaderFault::Vault(VaultFault::Unavailable).refusal())?
-            .map_err(HeaderFault::refusal)?;
+            .map_err(|_| HeaderFault::Vault(VaultFault::Unavailable).refusal())??;
         let _gate = self.gate.lock().await;
         let count = headers.len();
         let args = args(

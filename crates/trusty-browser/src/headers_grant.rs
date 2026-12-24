@@ -6,9 +6,11 @@
 //! grant the broker minted itself would open denied keys.
 //! What: two halves in two processes. The MCP process, which runs under the
 //! agent, mints one one-shot grant per header with [`Grantor::mint`], naming
-//! the broker ([`broker_pid`]) as the only process that may read, and passes
-//! the [`Token`] over `agent.sock`. The broker reads the value with
-//! [`Vault::resolve`]. The broker half has no way to mint. Every failure is a
+//! the broker ([`broker_pid`]) as the only process that may read and the site
+//! the value is for, and passes the [`Token`] over `agent.sock`. The broker reads the value with
+//! [`Vault::resolve`], naming its own checked site. The secrets server refuses
+//! a site the user did not list for the key, and a grant made for another site
+//! or for none. The broker half has no way to mint. Every failure is a
 //! [`VaultFault`], which carries no input, no path and no server text.
 //! Test: `headers_grant_tests.rs`, against an in-process secrets server over
 //! an in-memory backend, and against a fake socket server.
@@ -24,7 +26,7 @@ use trusty_secrets::api::methods::{
 };
 use trusty_secrets::granted::{GrantedClient, GrantedError};
 use trusty_secrets::server::{ClientError, ErrorKind, OnDemandSecrets, PROJECT_FIELD};
-use trusty_secrets::{SecretKey, SecretRef, SecretValue};
+use trusty_secrets::{SecretKey, SecretRef, SecretValue, SiteOrigin};
 
 use crate::peer::verify_peer;
 
@@ -66,6 +68,12 @@ pub(crate) enum VaultFault {
     /// The process behind `agent.sock` could not be identified.
     #[error("broker_unverified")]
     BrokerUnverified,
+    /// The user has not listed the site for this key.
+    #[error("site_not_listed")]
+    SiteNotListed,
+    /// The secrets service is older than its site check, and refused the call.
+    #[error("secrets_service_too_old")]
+    ServiceTooOld,
     /// The secrets service did not answer, or failed.
     #[error("vault_unavailable")]
     Unavailable,
@@ -212,36 +220,46 @@ impl Grantor {
         Grantor { client, project }
     }
 
-    /// One one-shot grant per key, in order, readable only by `broker`.
+    /// One one-shot grant per key, in order, for `origin` only, readable only
+    /// by `broker`; or the key refused and why.
     ///
     /// Why: this process is the registrar, so the server judges the agent's
-    /// own ancestry and refuses a denied key here, before the broker hears of
-    /// the call. What: one `secrets.grant` per key, since a one-shot grant is
+    /// own ancestry and refuses a denied key, or one whose list lacks `origin`,
+    /// here, before the broker hears of the call or any value is read. What: one `secrets.grant` per key, since a one-shot grant is
     /// spent by its first read. The first failure revokes the grants already
     /// minted and refuses all of them.
     /// Test: `a_denied_key_is_refused_before_the_broker_is_asked`,
-    /// `a_missing_key_is_refused`, `a_failed_mint_revokes_the_earlier_grants`.
+    /// `a_missing_key_is_refused`, `a_failed_mint_revokes_the_earlier_grants`,
+    /// `an_unlisted_site_is_refused_before_the_broker_is_asked`.
     pub(crate) async fn mint(
         &self,
         broker: u32,
         keys: &[SecretKey],
-    ) -> Result<Vec<Token>, VaultFault> {
+        origin: &SiteOrigin,
+    ) -> Result<Vec<Token>, (SecretKey, VaultFault)> {
         let mut tokens = Vec::with_capacity(keys.len());
         for key in keys {
-            match self.mint_one(broker, key).await {
+            match self.mint_one(broker, key, origin).await {
                 Ok(token) => tokens.push(token),
                 Err(fault) => {
                     self.revoke(&tokens).await;
-                    return Err(fault);
+                    return Err((key.clone(), fault));
                 }
             }
         }
         Ok(tokens)
     }
 
-    async fn mint_one(&self, broker: u32, key: &SecretKey) -> Result<Token, VaultFault> {
+    async fn mint_one(
+        &self,
+        broker: u32,
+        key: &SecretKey,
+        origin: &SiteOrigin,
+    ) -> Result<Token, VaultFault> {
         let project = self.project.to_str().ok_or(VaultFault::Unavailable)?;
-        let request = ExecGrantRequest::new(broker, [key.clone()], GRANT_TTL_S).one_shot();
+        let request = ExecGrantRequest::new(broker, [key.clone()], GRANT_TTL_S)
+            .one_shot()
+            .for_destination(origin.clone());
         let mut params = serde_json::to_value(&request).map_err(|_| VaultFault::Unavailable)?;
         params[PROJECT_FIELD] = project.into();
         let reply = self
@@ -280,7 +298,10 @@ fn client_fault(error: &ClientError) -> VaultFault {
 
 /// A server error kind as a fault; an unknown one is `Unavailable`.
 ///
+/// Every request here names a site and is otherwise well formed, so
+/// `invalid_params` can only come from a server that does not know the field.
 /// Test: `a_denied_key_is_refused_before_the_broker_is_asked`,
+/// `an_older_secrets_service_is_named`,
 /// `a_missing_key_is_refused`, `a_grant_opens_for_the_named_process_only`.
 fn kind_fault(kind: &str) -> VaultFault {
     let is = |k: ErrorKind| k.as_str() == kind;
@@ -290,6 +311,10 @@ fn kind_fault(kind: &str) -> VaultFault {
         VaultFault::KeyNotFound
     } else if is(ErrorKind::GrantRefused) {
         VaultFault::GrantRefused
+    } else if is(ErrorKind::SiteNotListed) {
+        VaultFault::SiteNotListed
+    } else if is(ErrorKind::InvalidParams) {
+        VaultFault::ServiceTooOld
     } else {
         VaultFault::Unavailable
     }
@@ -297,18 +322,25 @@ fn kind_fault(kind: &str) -> VaultFault {
 
 /// Reads one value under one token; the seam the header tests fake.
 pub(crate) trait Resolve {
-    /// The value of `key`, or why there is none. Blocking.
-    fn resolve(&self, key: &SecretKey, token: &Token) -> Result<SecretValue, VaultFault>;
+    /// The value of `key` for a request to `origin`, or why there is none. Blocking.
+    fn resolve(
+        &self,
+        key: &SecretKey,
+        origin: &SiteOrigin,
+        token: &Token,
+    ) -> Result<SecretValue, VaultFault>;
 }
 
 /// The broker half: reads a value with a token it was handed.
 ///
 /// Why: the broker must read and never grant, so this holds only the
-/// resolve-only client. What: `dir` is the broker's private state directory,
-/// where the token file is made; `socket` replaces the home directory's
-/// secrets socket.
+/// resolve-only client. What: every read is a `resolve_for`; a plain `resolve`
+/// names no site, so the server would check none, and it is never used. `dir`
+/// is the broker's private state directory, where the token file is made;
+/// `socket` replaces the home directory's secrets socket.
 /// Test: `an_agents_open_key_resolves_once_in_the_broker`,
-/// `the_broker_half_sends_only_a_resolve`.
+/// `the_broker_half_sends_only_a_resolve`,
+/// `a_grant_for_no_site_or_another_opens_nothing`.
 #[derive(Debug)]
 pub(crate) struct Vault {
     pub(crate) dir: PathBuf,
@@ -316,13 +348,20 @@ pub(crate) struct Vault {
 }
 
 impl Resolve for Vault {
-    fn resolve(&self, key: &SecretKey, token: &Token) -> Result<SecretValue, VaultFault> {
+    fn resolve(
+        &self,
+        key: &SecretKey,
+        origin: &SiteOrigin,
+        token: &Token,
+    ) -> Result<SecretValue, VaultFault> {
         let fd = token_file(&self.dir, token).map_err(|_| VaultFault::Unavailable)?;
         let mut client = GrantedClient::from_token_fd(fd).map_err(|e| granted_fault(&e))?;
         if let Some(socket) = &self.socket {
             client = client.with_socket(socket);
         }
-        client.resolve(key).map_err(|e| granted_fault(&e))
+        client
+            .resolve_for(key, origin)
+            .map_err(|e| granted_fault(&e))
     }
 }
 

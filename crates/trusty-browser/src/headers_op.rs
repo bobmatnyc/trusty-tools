@@ -198,6 +198,20 @@ pub(crate) fn audited(op: &str, request: &Json) -> (Option<Json>, Option<Json>) 
     }
 }
 
+/// The fixed reason of a refused header value, for the audit line.
+///
+/// Why: `SecretRefused` alone does not tell an unlisted site from a denied key.
+/// What: the `reason` token of a `SecretRefused`; any other refusal has none.
+/// The key's name stays out of the line.
+/// Test: `an_unlisted_site_at_the_read_is_refused_and_audited` in
+/// `tests/parity_pages/headers.rs`.
+pub(crate) fn refused(exc: &Refusal) -> Option<Json> {
+    let reason = exc.details.iter().find(|(k, _)| k == "reason");
+    reason
+        .filter(|_| exc.code == "SecretRefused")
+        .map(|(_, v)| v.clone())
+}
+
 #[cfg(test)]
 #[path = "headers_op_tests.rs"]
 mod tests;

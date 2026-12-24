@@ -12,7 +12,9 @@
 
 use std::time::Duration;
 
-use super::{ActiveHeaders, Origin, Owner, Stage, Worker};
+use trusty_secrets::SiteOrigin;
+
+use super::{ActiveHeaders, Owner, Stage, Worker};
 use crate::pyjson::Json;
 use crate::refusal::Refusal;
 
@@ -29,7 +31,7 @@ pub(super) struct Cleared {
     /// The session that made the set.
     pub(super) session: u64,
     tab: i64,
-    origin: Origin,
+    origin: SiteOrigin,
     /// The worker confirmed the clear; otherwise its connection was dropped.
     confirmed: bool,
 }

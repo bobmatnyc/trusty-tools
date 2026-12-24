@@ -16,6 +16,8 @@ fn spawn(state: &Path, secrets: &Secrets) -> Mcp {
     command
         .args(["--state", state.to_str().expect("utf-8")])
         .env("HOME", &secrets.home)
+        // #14102: an installed trusty-secrets never takes a dead test server's place.
+        .env(trusty_secrets::server::SECRETS_EXTERNAL_ENV, "1")
         .current_dir(&secrets.repo);
     Mcp::start(command)
 }
@@ -40,6 +42,8 @@ fn args(headers: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn page_headers_sends_one_grant_per_header_and_revokes_it() {
     let secrets = Secrets::start(&[("ONE_KEY", CANARY), ("TWO_KEY", CANARY)]).await;
+    secrets.gate.list("ONE_KEY", SITE);
+    secrets.gate.list("TWO_KEY", SITE);
     let dir = private_dir();
     let broker = FakeBroker::start(&dir.path().join("agent.sock"));
     let refusals = ["HeadersUnsupported", "HeadersFailed", "BrowserDisconnected"];
@@ -84,7 +88,7 @@ async fn page_headers_sends_one_grant_per_header_and_revokes_it() {
             assert_eq!(common::s(row, "value_ref"), format!("secret://{key}"));
             assert!(!reply.contains(token), "a grant token in the reply");
             // This process is the one the grant names, so only the revoke refuses it.
-            let read = secrets.read(key, token).await;
+            let read = secrets.read(key, SITE, token).await;
             assert_eq!(read.expect_err("revoked"), "grant_refused");
         }
         assert_eq!(rows.len(), 2);
@@ -94,8 +98,8 @@ async fn page_headers_sends_one_grant_per_header_and_revokes_it() {
     let want = r#"{"op": "page_headers", "lease": "L1", "origin": null, "headers": []}"#;
     assert_eq!(broker.take_frames(), [want]);
     // The control: a grant nobody revoked opens.
-    let kept = secrets.grant("ONE_KEY").await;
-    assert!(secrets.read("ONE_KEY", &kept).await.is_ok());
+    let kept = secrets.grant("ONE_KEY", SITE).await;
+    assert!(secrets.read("ONE_KEY", SITE, &kept).await.is_ok());
     mcp.finish();
 }
 
@@ -105,6 +109,9 @@ async fn page_headers_sends_one_grant_per_header_and_revokes_it() {
 async fn page_headers_refusals_send_no_frame_and_echo_nothing() {
     let secrets = Secrets::start(&[("ONE_KEY", CANARY), ("SHUT_KEY", CANARY)]).await;
     secrets.deny("SHUT_KEY");
+    for key in ["ONE_KEY", "SHUT_KEY", "NO_SUCH_KEY"] {
+        secrets.gate.list(key, SITE);
+    }
     let dir = private_dir();
     let broker = FakeBroker::start(&dir.path().join("agent.sock"));
     let mut mcp = spawn(dir.path(), &secrets);
@@ -163,6 +170,69 @@ async fn page_headers_refusals_send_no_frame_and_echo_nothing() {
     mcp.finish();
 }
 
+/// An unlisted site and a service that cannot check one refuse the whole call
+/// at the grant: no frame, no value read, and the agent learns what to ask for.
+/// A plain `http` site is refused before any grant is asked for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unlisted_site_or_an_old_service_refuses_the_call() {
+    let secrets = Secrets::start(&[("ONE_KEY", CANARY), ("TWO_KEY", CANARY)]).await;
+    secrets.gate.list("ONE_KEY", SITE);
+    let dir = private_dir();
+    let broker = FakeBroker::start(&dir.path().join("agent.sock"));
+    broker.queue(vec![Some(ATTACHED.to_owned())]);
+    let mut mcp = spawn(dir.path(), &secrets);
+    call(&mut mcp, "browser_connect", "{}");
+    broker.take_frames();
+    let two = [
+        header("X-One", "secret://ONE_KEY"),
+        header("X-Two", "secret://TWO_KEY"),
+    ];
+    let both = args(&format!("[{}]", two.join(",")));
+    let mut refused = |args: &str, says: &[&str], grants: &[&str]| {
+        secrets.gate.seen.lock().expect("seen").clear();
+        let reply = call(&mut mcp, "page_headers", args);
+        for part in says {
+            assert!(reply.contains(part), "{part}: {reply}");
+        }
+        assert!(
+            !reply.contains("CANARY") && !reply.contains("secret://"),
+            "{reply}"
+        );
+        assert!(
+            broker.take_frames().is_empty(),
+            "a refused call sent a frame"
+        );
+        let seen = secrets.gate.seen.lock().expect("seen");
+        let methods: Vec<_> = seen.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(methods, grants);
+        let asked = seen.iter().filter(|(m, _)| m == "secrets.grant");
+        assert!(asked.map(|(_, to)| to).all(|to| to == SITE), "{seen:?}");
+    };
+    let unlisted = [
+        r#"\"error\":\"SecretRefused\""#,
+        r#"\"reason\":\"site_not_listed\""#,
+        r#"\"key\":\"TWO_KEY\""#,
+        &format!(r#"\"origin\":\"{SITE}\""#),
+        "ask the user to list this origin for this key in secrets.header_sites",
+    ];
+    // The first header's grant is made and taken back.
+    let calls = ["secrets.grant", "secrets.grant", "secrets.revoke"];
+    refused(&both, &unlisted, &calls);
+    for site in ["http://app.example.test", "http://192.168.0.2:8080"] {
+        let plain = both.replace(SITE, site);
+        refused(&plain, &[r#"\"reason\":\"origin_needs_https\""#], &[]);
+    }
+    let spelled = both.replace(SITE, "https://App.example.test:443/");
+    refused(&spelled, &[r#"\"reason\":\"origin_not_exact\""#], &[]);
+    secrets.gate.grow_old();
+    let old = [
+        r#"\"reason\":\"secrets_service_too_old\""#,
+        "ask the user to update trusty-secrets",
+    ];
+    refused(&both, &old, &["secrets.grant"]);
+    mcp.finish();
+}
+
 /// The schema lists the tool's own arguments, and the help says what the owner
 /// accepted as limits.
 #[test]
@@ -195,6 +265,7 @@ fn page_headers_help_and_schema_match_the_tool() {
     let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
     for says in [
         "``secret://KEY``",
+        "only for an origin the user has listed for that key in secrets.header_sites",
         "refused reference keeps the older set in force, while a refusal from the browser",
         "before page_navigate, and before page_capture_network",
         "shared workers and WebSocket connections",

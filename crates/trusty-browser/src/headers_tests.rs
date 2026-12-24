@@ -39,19 +39,28 @@ fn one() -> Json {
     frame(SITE, &[("X-Preview-Identity", "secret://GOOD")])
 }
 
-/// `GOOD*` keys resolve; `RAW` resolves to `raw`; any other is denied.
+/// `GOOD*` keys resolve; `RAW` resolves to `raw`; `UNLISTED` has
+/// no listed site; any other is denied.
 struct FakeVault {
     raw: String,
-    read: Mutex<Vec<String>>,
+    /// The `(key, origin)` of every read.
+    read: Mutex<Vec<(String, String)>>,
 }
 
 impl Resolve for FakeVault {
-    fn resolve(&self, key: &SecretKey, _token: &Token) -> Result<SecretValue, VaultFault> {
-        self.read.lock().expect("log").push(key.to_string());
+    fn resolve(
+        &self,
+        key: &SecretKey,
+        origin: &SiteOrigin,
+        _token: &Token,
+    ) -> Result<SecretValue, VaultFault> {
+        let row = (key.to_string(), origin.to_string());
+        self.read.lock().expect("log").push(row);
         match key.as_str() {
             "GOOD" => Ok(SecretValue::new(CANARY)),
             "GOOD2" => Ok(SecretValue::new(format!("{CANARY}-2"))),
             "RAW" => Ok(SecretValue::new(self.raw.as_str())),
+            "UNLISTED" => Err(VaultFault::SiteNotListed),
             "ABSENT" => Err(VaultFault::KeyNotFound),
             _ => Err(VaultFault::KeyDenied),
         }
@@ -176,7 +185,7 @@ fn only_an_exact_origin_is_accepted() {
         "http://127.0.0.1:8080",
         "http://localhost",
     ] {
-        assert_eq!(Origin::parse(ok).expect(ok).as_str(), ok);
+        assert_eq!(site(ok).expect(ok).as_str(), ok);
     }
     // Joined at run time: the leak check reads a literal userinfo URL as an address.
     let user = ["https://u", "app.example.test"].join("@");
@@ -200,8 +209,6 @@ fn only_an_exact_origin_is_accepted() {
         "https://app.example.test:70000",
         "https://app.example.test:+1",
         "http://localhost:80",
-        "http://app.example.test",
-        "http://localhost.example.test",
         "ws://localhost",
         "https://app.example.test\n",
         " https://app.example.test",
@@ -210,7 +217,20 @@ fn only_an_exact_origin_is_accepted() {
         &user,
         &long,
     ] {
-        assert_eq!(Origin::parse(bad), Err(HeaderFault::Origin), "{bad:?}");
+        assert_eq!(site(bad), Err(HeaderFault::Origin), "{bad:?}");
+        assert!(SiteOrigin::new(bad).is_err(), "{bad:?}");
+    }
+    // Plain http to another host has a reason of its own, on both sides.
+    for bad in [
+        "http://app.example.test",
+        "http://app.example.test:8080",
+        "http://localhost.example.test",
+        "http://192.168.0.2",
+    ] {
+        assert_eq!(site(bad), Err(HeaderFault::PlainHttp), "{bad:?}");
+        let fault = tool_plan(&frame(bad, &[("X-A", "secret://GOOD")])).expect_err(bad);
+        assert_eq!(fault, HeaderFault::PlainHttp);
+        assert_eq!(reason(&fault.refusal()), "origin_needs_https");
     }
 }
 
@@ -356,6 +376,7 @@ async fn one_failed_header_refuses_the_whole_call_and_sends_nothing() {
     for (bad, code, why) in [
         ("secret://DENIED", "SecretRefused", "key_denied"),
         ("secret://ABSENT", "SecretRefused", "key_not_found"),
+        ("secret://UNLISTED", "SecretRefused", "site_not_listed"),
         ("secret://RAW", "SecretRefused", "value_unusable"),
         (CANARY, "InvalidRequest", "not_a_vault_reference"),
         (
@@ -379,6 +400,92 @@ async fn one_failed_header_refuses_the_whole_call_and_sends_nothing() {
             assert!(vault.read.lock().expect("log").is_empty(), "nothing read");
         }
     }
+}
+
+/// The site the vault is asked about is the one the command carries, on every
+/// read: no value of an earlier set is used again, for the same site or another.
+#[tokio::test]
+async fn every_read_names_the_origin_of_its_own_command() {
+    const OTHER: &str = "https://www.example.test:8443";
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    let vault = vault_with("");
+    let who = owner(7, 1);
+    let sites = [SITE, OTHER, OTHER, SITE];
+    for origin in sites {
+        let request = frame(
+            origin,
+            &[("X-A", "secret://GOOD"), ("X-B", "secret://GOOD2")],
+        );
+        let reply = record.run(&who, &request, Arc::clone(&vault) as _, &worker);
+        reply.await.expect("set");
+    }
+    let read = vault.read.lock().expect("log").clone();
+    let want: Vec<_> = sites
+        .iter()
+        .flat_map(|o| {
+            [
+                ("GOOD".to_owned(), (*o).to_owned()),
+                ("GOOD2".into(), (*o).into()),
+            ]
+        })
+        .collect();
+    assert_eq!(read, want);
+    let sent = worker.sent.lock().expect("sent");
+    let went: Vec<_> = sent.iter().map(|(_, origin, ..)| origin.clone()).collect();
+    assert_eq!(went, sites.map(Json::from));
+}
+
+/// One unlisted site among several headers changes nothing: the older set
+/// stays recorded and in force, and the values read for the new one are dropped.
+#[tokio::test]
+async fn a_refused_reference_keeps_the_older_set_whole() {
+    let (record, worker) = (ActiveHeaders::default(), FakeWorker::default());
+    set(&record, &owner(7, 1), &worker).await;
+    let request = frame(
+        SITE,
+        &[
+            ("X-Preview-Identity", "secret://GOOD2"),
+            ("X-B", "secret://UNLISTED"),
+        ],
+    );
+    let refused = record
+        .run(&owner(7, 1), &request, vault_with(""), &worker)
+        .await;
+    assert_eq!(reason(&refused.expect_err("unlisted")), "site_not_listed");
+    assert_eq!(worker.log(), [(7, 1)], "nothing more is sent");
+    let state = record.state();
+    assert_eq!(state.entries.len(), 1);
+    let held: Vec<_> = state.entries[0].headers.iter().collect();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].value.expose(), CANARY);
+}
+
+#[test]
+fn an_unlisted_site_names_the_key_and_the_origin() {
+    let key = SecretKey::new("OPEN_KEY").expect("key");
+    let at = SiteOrigin::new(SITE).expect("origin");
+    let said = |fault| {
+        let refusal = key_refusal(fault, &key, &at);
+        assert_eq!(refusal.code, "SecretRefused");
+        refusal.response().dumps(false).expect("dumps")
+    };
+    let text = said(VaultFault::SiteNotListed);
+    for part in [
+        r#""reason":"site_not_listed""#,
+        r#""key":"OPEN_KEY""#,
+        &format!(r#""origin":"{SITE}""#),
+        "secrets.header_sites",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let text = said(VaultFault::ServiceTooOld);
+    assert!(
+        text.contains(r#""reason":"secrets_service_too_old""#),
+        "{text}"
+    );
+    assert!(text.contains("update trusty-secrets"), "{text}");
+    // Every other fault keeps the key's name out.
+    assert!(!said(VaultFault::KeyDenied).contains("OPEN_KEY"));
 }
 
 #[test]

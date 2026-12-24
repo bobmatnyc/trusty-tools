@@ -44,6 +44,8 @@ async fn rig_at(socket: Option<&str>) -> Rig {
     let dir = state_dir();
     let keys = [("OPEN_KEY", CANARY), ("SHUT_KEY", CANARY)];
     let secrets = Secrets::start(&keys).await;
+    secrets.gate.list("OPEN_KEY", SITE);
+    secrets.gate.list("SHUT_KEY", SITE);
     let clock = Arc::new(Settable::default());
     clock.set(5000.0);
     let options = options(dir.path(), Arc::clone(&clock) as Arc<dyn Monotonic>);
@@ -86,7 +88,7 @@ async fn expect_clear(worker: &mut UnixStream, tab: i64) {
 impl Rig {
     /// Ask for a set on `a` with a fresh grant; the worker has not answered yet.
     async fn ask(&mut self) -> Json {
-        let grant = self.secrets.grant("OPEN_KEY").await;
+        let grant = self.secrets.grant("OPEN_KEY", SITE).await;
         send_json(&mut self.a, &set_frame("secret://OPEN_KEY", &grant)).await;
         recv_json(&mut self.worker).await
     }
@@ -127,7 +129,7 @@ async fn a_set_reaches_the_worker_once_and_leaves_no_trace() {
     let before = rig.audit().lines().count();
     let mut tokens = Vec::new();
     for _ in 0..2 {
-        let token = rig.secrets.grant("OPEN_KEY").await;
+        let token = rig.secrets.grant("OPEN_KEY", SITE).await;
         send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &token)).await;
         let cmd = recv_json(&mut rig.worker).await;
         let want = format!(r#"[{{"name":"{NAME}","value":"{CANARY}"}}]"#);
@@ -183,10 +185,15 @@ async fn a_set_reaches_the_worker_once_and_leaves_no_trace() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_set_never_reaches_the_worker() {
     let mut rig = rig().await;
-    let open = rig.secrets.grant("OPEN_KEY").await;
-    let shut = rig.secrets.grant("SHUT_KEY").await;
+    let open = rig.secrets.grant("OPEN_KEY", SITE).await;
+    let shut = rig.secrets.grant("SHUT_KEY", SITE).await;
     // Denied after its grant was made: the server judges the deny at the read.
     rig.secrets.deny("SHUT_KEY");
+    // Grants for no site and for another one, both valid where they belong.
+    const OTHER: &str = "https://www.example.com";
+    rig.secrets.gate.list("OPEN_KEY", OTHER);
+    let siteless = rig.secrets.siteless("OPEN_KEY").await;
+    let astray = rig.secrets.grant("OPEN_KEY", OTHER).await;
     let spent = "0f".repeat(32);
     let good = "secret://OPEN_KEY";
     let host = set_frame(good, &open).replace(NAME, "Host");
@@ -199,6 +206,8 @@ async fn a_refused_set_never_reaches_the_worker() {
         ),
         (set_frame(good, CANARY), "SecretRefused", "grant_malformed"),
         (set_frame(good, &spent), "SecretRefused", "grant_refused"),
+        (set_frame(good, &siteless), "SecretRefused", "grant_refused"),
+        (set_frame(good, &astray), "SecretRefused", "grant_refused"),
         (
             set_frame("secret://SHUT_KEY", &shut),
             "SecretRefused",
@@ -222,12 +231,69 @@ async fn a_refused_set_never_reaches_the_worker() {
     let reply = recv_json(&mut rig.a).await;
     assert_eq!(reply.get("error"), Some(&Json::from("StaleLease")));
     // The refused lease came first: the grant was not spent.
-    assert!(rig.secrets.read("OPEN_KEY", &open).await.is_ok());
+    assert!(rig.secrets.read("OPEN_KEY", SITE, &open).await.is_ok());
     worker_quiet(&mut rig.worker, "a refused set reached the worker").await;
     let audit = rig.audit();
     for secret in [CANARY, &open, &shut, "secret://"] {
         assert!(!audit.contains(secret), "{secret} in the audit log");
     }
+    rig.broker.close().await;
+}
+
+/// A site that leaves the list while its header is in force: the next set is
+/// refused at the broker's read with its own reason, the worker hears nothing,
+/// and the header already on the tab ends as it would have.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unlisted_site_at_the_read_is_refused_and_audited() {
+    let mut rig = rig().await;
+    rig.set().await;
+    let shut = rig.secrets.grant("SHUT_KEY", SITE).await;
+    let open = rig.secrets.grant("OPEN_KEY", SITE).await;
+    rig.secrets.gate.unlist("OPEN_KEY", SITE);
+    rig.secrets.gate.seen.lock().expect("seen").clear();
+    // `SHUT_KEY` is still listed and read first, so one value was in hand.
+    let two = set_frame("secret://OPEN_KEY", &open).replace(
+        r#""headers":["#,
+        &format!(
+            r#""headers":[{{"name":"X-B","value_ref":"secret://SHUT_KEY","grant":"{shut}"}},"#
+        ),
+    );
+    send_json(&mut rig.a, &two).await;
+    let reply = recv_json(&mut rig.a).await;
+    let text = wire(&reply);
+    for (field, want) in [
+        ("error", "SecretRefused"),
+        ("reason", "site_not_listed"),
+        ("key", "OPEN_KEY"),
+        ("origin", SITE),
+    ] {
+        assert_eq!(reply.get(field), Some(&Json::from(want)), "{text}");
+    }
+    assert!(s(&reply, "next").contains("secrets.header_sites"), "{text}");
+    for secret in [CANARY, &open, &shut, "secret://"] {
+        assert!(!text.contains(secret), "{text}");
+    }
+    {
+        // Every read named the site of the rule, and none was tried without it.
+        let seen = rig.secrets.gate.seen.lock().expect("seen");
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert!(
+            seen.iter()
+                .all(|(m, to)| m == "secrets.resolve" && to == SITE)
+        );
+    }
+    worker_quiet(&mut rig.worker, "a refused set changed the older one").await;
+    let line = last_audit(rig.dir.path());
+    assert_eq!(line.get("outcome"), Some(&Json::from("SecretRefused")));
+    assert_eq!(line.get("reason"), Some(&Json::from("site_not_listed")));
+    assert_eq!(line.get("origin"), Some(&Json::from(SITE)));
+    let audit = rig.audit();
+    for secret in [CANARY, &open, &shut, "secret://", "OPEN_KEY"] {
+        assert!(!audit.contains(secret), "{secret} in the audit log");
+    }
+    // The header set before is still in force: the session's end clears it.
+    drop(rig.a);
+    expect_clear(&mut rig.worker, 7).await;
     rig.broker.close().await;
 }
 
@@ -357,12 +423,12 @@ async fn a_lost_connection_ends_the_headers_and_keeps_the_session() {
     rig.set().await;
     drop(rig.worker);
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let grant = rig.secrets.grant("OPEN_KEY").await;
+    let grant = rig.secrets.grant("OPEN_KEY", SITE).await;
     send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
     let reply = recv_json(&mut rig.a).await;
     assert_eq!(reply.get("ok"), Some(&Json::Bool(false)));
     assert!(
-        rig.secrets.read("OPEN_KEY", &grant).await.is_ok(),
+        rig.secrets.read("OPEN_KEY", SITE, &grant).await.is_ok(),
         "no value was read"
     );
     rig.broker.close().await;
@@ -407,7 +473,7 @@ async fn a_worker_lost_during_the_vault_read_keeps_the_session() {
     let path = rig.secrets.socket().with_file_name("slow");
     let slow = UnixListener::bind(&path).expect("bind");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
-    let grant = rig.secrets.grant("OPEN_KEY").await;
+    let grant = rig.secrets.grant("OPEN_KEY", SITE).await;
     send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
     let asked = tokio::time::timeout(Duration::from_secs(10), slow.accept()).await;
     let (mut asked, _) = asked.expect("the broker reads the vault").expect("accept");
@@ -434,12 +500,12 @@ async fn a_worker_lost_during_the_vault_read_keeps_the_session() {
         wire(&recv_json(&mut rig.a).await),
         r#"{"ok":false,"error":"BrowserDisconnected"}"#
     );
-    let spent = rig.secrets.read("OPEN_KEY", &grant).await;
+    let spent = rig.secrets.read("OPEN_KEY", SITE, &grant).await;
     assert!(spent.is_err(), "the value was read before the refusal");
 
     let mut worker = worker_back(rig.dir.path()).await;
     let lease = select(&mut rig.a, &mut worker, 7).await;
-    let grant = rig.secrets.grant("OPEN_KEY").await;
+    let grant = rig.secrets.grant("OPEN_KEY", SITE).await;
     let frame = set_frame("secret://OPEN_KEY", &grant).replace(A_LEASE, s(&lease, "lease"));
     send_json(&mut rig.a, &frame).await;
     let cmd = answer(&mut worker, r#"{"active":1}"#).await;
@@ -470,7 +536,7 @@ async fn a_worker_refusal_of_a_set_reaches_the_agent() {
     let mut rig = rig().await;
     let fields = format!(r#","tab":7,"cause":"{CANARY}""#);
     for code in ["HeadersUnsupported", "HeadersFailed", "DebuggerBusy"] {
-        let grant = rig.secrets.grant("OPEN_KEY").await;
+        let grant = rig.secrets.grant("OPEN_KEY", SITE).await;
         send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
         refuse_next(&mut rig.worker, code, &fields).await;
         expect_clear(&mut rig.worker, 7).await;
@@ -484,7 +550,7 @@ async fn a_worker_refusal_of_a_set_reaches_the_agent() {
         );
     }
     // An extension older than the op holds no rule and names the reload.
-    let grant = rig.secrets.grant("OPEN_KEY").await;
+    let grant = rig.secrets.grant("OPEN_KEY", SITE).await;
     send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
     refuse_next(&mut rig.worker, "InvalidOperation", "").await;
     refuse_next(&mut rig.worker, "InvalidOperation", "").await;
@@ -543,12 +609,29 @@ struct Agent {
     lines: Lines<BufReader<ChildStdout>>,
 }
 
+/// The file under `home` that shows an [`Agent`] started a secrets server.
+fn started(home: &Path) -> std::path::PathBuf {
+    home.join("secrets-started")
+}
+
 impl Agent {
-    fn spawn(state: &Path, secrets: &Secrets) -> Agent {
+    /// Why: when the test's secrets server is gone, no installed one may take
+    /// its place. What: the variable stops every start; should that fail, the
+    /// first `trusty-secrets` on the `PATH` is a stand-in that only writes
+    /// [`started`]. Test: `a_dead_secrets_server_is_never_replaced`.
+    fn spawn(state: &Path, home: &Path, repo: &Path) -> Agent {
+        let bin = home.join("bin");
+        fs::create_dir_all(&bin).expect("mkdir");
+        let stand_in = bin.join(trusty_secrets::server::SECRETS_SERVICE);
+        let script = format!("#!/bin/sh\n: > '{}'\nexit 1\n", started(home).display());
+        fs::write(&stand_in, script).expect("stand-in");
+        fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).expect("chmod");
         let mut child = Command::new(env!("CARGO_BIN_EXE_trusty-browser-mcp"))
             .args(["--state", state.to_str().expect("utf-8")])
-            .env("HOME", &secrets.home)
-            .current_dir(&secrets.repo)
+            .env("HOME", home)
+            .env(trusty_secrets::server::SECRETS_EXTERNAL_ENV, "1")
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .current_dir(repo)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -582,7 +665,7 @@ impl Agent {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_mcp_tool_sets_and_clears_headers_through_the_broker() {
     let mut rig = rig().await;
-    let mut agent = Agent::spawn(rig.dir.path(), &rig.secrets);
+    let mut agent = Agent::spawn(rig.dir.path(), &rig.secrets.home, &rig.secrets.repo);
     agent.ask("browser_connect", "{}").await;
     agent.hear().await;
     agent.ask("browser_select", r#"{"tab":8}"#).await;

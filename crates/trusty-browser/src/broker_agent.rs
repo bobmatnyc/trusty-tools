@@ -274,6 +274,8 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
                 ("op", Some(name.into())),
                 ("outcome", Some(exc.code.as_str().into())),
                 ("tab", seen),
+                // #14102: which rule refused a header value, so an unlisted site reads from the log.
+                ("reason", crate::headers_op::refused(&exc)),
                 // #11808: the child a refused frame action had resolved.
                 ("frames", crate::pages_frames::refusal_hosts(&exc.details)),
                 // #12438: the debugger holder a refused click named, so an incident reads from the log.

@@ -2,9 +2,10 @@
 //!
 //! It serves an in-memory backend on the usual socket path under a temporary
 //! home, so nothing reaches the Keychain, the user's vault or its service. The
-//! home is under `/tmp`: a socket path has room for about 100 bytes.
+//! home is under `/tmp`: a socket path has room for about 100 bytes. A
+//! `SiteGate` holds the site rules in front of it: no key goes anywhere until a
+//! test lists it.
 
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -18,7 +19,11 @@ use trusty_secrets::server::{
     BackendFactory, OnDemandSecrets, PROJECT_FIELD, ServerSettings, serve_with_agent_callers,
 };
 use trusty_secrets::store::{ControlItem, MemoryBackend, SecretBackend};
-use trusty_secrets::{BackendId, SecretKey, SecretsError, VaultName};
+use trusty_secrets::{BackendId, SecretKey, SecretsError, SiteOrigin, VaultName};
+
+#[path = "site_gate.rs"]
+mod site_gate;
+use site_gate::SiteGate;
 
 const VAULT: &str = "trusty/acme/web";
 
@@ -27,6 +32,8 @@ pub struct Secrets {
     pub home: PathBuf,
     /// The checkout whose vault holds the keys.
     pub repo: PathBuf,
+    /// The site list and the requests seen.
+    pub gate: Arc<SiteGate>,
     backend: Arc<MemoryBackend>,
     _tmp: tempfile::TempDir,
     _stop: oneshot::Sender<()>,
@@ -55,7 +62,7 @@ impl Secrets {
         let origin = "https://github.com/Acme/Web.git";
         git(&repo, &["remote", "add", "origin", origin]);
         let settings = ServerSettings::new(
-            home.join(SOCKET_SUBPATH),
+            home.join(SOCKET_SUBPATH).with_file_name("real.sock"),
             home.join("index"),
             home.join("machine.yaml"),
             Duration::from_secs(60),
@@ -75,20 +82,18 @@ impl Secrets {
         let done = async move {
             let _ = stopped.await;
         };
+        let (front, real) = (home.join(SOCKET_SUBPATH), settings.socket.clone());
         tokio::spawn(serve_with_agent_callers(settings, backends, done));
+        let started = tokio::task::spawn_blocking(move || SiteGate::start(&front, &real));
+        let gate = started.await.expect("gate");
         let secrets = Secrets {
             home,
             repo,
+            gate,
             backend,
             _tmp: tmp,
             _stop: stop,
         };
-        for _ in 0..500 {
-            if UnixStream::connect(secrets.socket()).is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
         for (name, value) in keys {
             let params = json!({"project": secrets.repo, "vault": VAULT, "key": name,
                 "value": value});
@@ -114,18 +119,32 @@ impl Secrets {
         })
     }
 
-    /// A one-shot grant of `name` for this test process, as the MCP side asks for it.
-    pub async fn grant(&self, name: &str) -> String {
-        let request = ExecGrantRequest::new(std::process::id(), [key(name)], 600).one_shot();
+    /// A one-shot grant of `name` for `origin` and this test process, as the MCP side asks for it.
+    pub async fn grant(&self, name: &str, origin: &str) -> String {
+        self.mint(name, Some(origin)).await
+    }
+
+    // Not every test binary that includes this file uses it.
+    #[allow(dead_code)]
+    /// A grant that names no site, as `tm secrets run` makes it.
+    pub async fn siteless(&self, name: &str) -> String {
+        self.mint(name, None).await
+    }
+
+    async fn mint(&self, name: &str, origin: Option<&str>) -> String {
+        let mut request = ExecGrantRequest::new(std::process::id(), [key(name)], 600).one_shot();
+        if let Some(origin) = origin {
+            request = request.for_destination(SiteOrigin::new(origin).expect("origin"));
+        }
         let mut params = serde_json::to_value(&request).expect("params");
         params[PROJECT_FIELD] = self.repo.to_str().expect("utf-8").into();
         let reply = self.call(method::GRANT, params).await.expect("grant");
         reply["token"].as_str().expect("token").to_owned()
     }
 
-    /// Read `name` with `token` as the broker would; `Err` is the refusal's kind.
-    pub async fn read(&self, name: &str, token: &str) -> Result<Value, String> {
-        let params = json!({"token": token, "key": name});
+    /// Read `name` for `origin` with `token` as the broker would; `Err` is the refusal's kind.
+    pub async fn read(&self, name: &str, origin: &str, token: &str) -> Result<Value, String> {
+        let params = json!({"token": token, "key": name, "destination": origin});
         self.call(method::RESOLVE, params).await
     }
 

@@ -16,22 +16,47 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 use trusty_secrets::server::{
-    BackendFactory, ServerSettings, serve_with_agent_callers, serve_without_agent_callers,
+    BackendFactory, SandboxEnv, ServerSettings, StartEnv, serve_with, serve_with_agent_callers,
+    serve_without_agent_callers,
 };
 use trusty_secrets::store::{ControlItem, MemoryBackend, SecretBackend};
 use trusty_secrets::{BackendId, SecretsError, VaultName};
 
 use super::*;
 
+#[path = "../tests/common/site_gate.rs"]
+mod site_gate;
+use site_gate::SiteGate;
+
 /// The invented value; no output may hold it.
 const CANARY: &str = "CANARY-14102-vault-c0ffee";
 const VAULT: &str = "trusty/acme/web";
+/// The site every key is listed for, unless a test says otherwise.
+const SITE: &str = "https://app.example.test";
+const OTHER: &str = "https://www.example.test";
 
 fn key(name: &str) -> SecretKey {
     SecretKey::new(name).expect("key")
 }
 
+fn site(origin: &str) -> SiteOrigin {
+    SiteOrigin::new(origin).expect("origin")
+}
+
+/// Who the server takes its callers for, and who applies the site rules.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// Agents, with [`SiteGate`] before the server.
+    Agent,
+    /// People, with [`SiteGate`] before the server.
+    Person,
+    /// The server itself applies the rules to a list in a sandbox home.
+    Real,
+}
+
 struct Harness {
+    /// The rules' holder; `None` is the server itself.
+    gate: Option<Arc<SiteGate>>,
     tmp: TempDir,
     backend: Arc<MemoryBackend>,
     grantor: Grantor,
@@ -48,8 +73,15 @@ fn git(repo: &Path, args: &[&str]) {
     assert!(ran.expect("git runs").success());
 }
 
-/// A served memory vault holding `OPEN_KEY`; every caller is an agent or none is.
-async fn harness(agent: bool) -> Harness {
+/// The machine config; `sites` lists `OPEN_KEY` for [`SITE`].
+fn config(backend: &str, sites: bool) -> String {
+    let listed = format!("  header_sites:\n    acme/web:\n      OPEN_KEY: [\"{SITE}\"]\n");
+    let listed = if sites { listed } else { String::new() };
+    format!("secrets:\n  default_backend: {backend}\n{listed}")
+}
+
+/// A served memory vault holding `OPEN_KEY`, listed for [`SITE`].
+async fn harness(kind: Kind) -> Harness {
     let tmp = TempDir::new().expect("tempdir");
     let repo = tmp.path().join("repo");
     std::fs::create_dir(&repo).expect("mkdir");
@@ -57,44 +89,66 @@ async fn harness(agent: bool) -> Harness {
     let origin = "https://github.com/Acme/Web.git";
     git(&repo, &["remote", "add", "origin", origin]);
     let settings = ServerSettings::new(
-        tmp.path().join("run").join("s.sock"),
+        tmp.path().join("run").join("real.sock"),
         tmp.path().join("index"),
-        tmp.path().join("machine.yaml"),
+        tmp.path().join(".trusty-tools/trusty-common/config.yaml"),
         Duration::from_secs(60),
     );
-    let pin = "secrets:\n  default_backend: keychain\n";
-    std::fs::write(&settings.machine_config, pin).expect("config");
+    // A sandboxed server opens `file` only; either id opens the memory backend.
+    let id = match kind {
+        Kind::Real => BackendId::FILE,
+        _ => BackendId::KEYCHAIN,
+    };
+    let file = settings.machine_config.clone();
+    std::fs::create_dir_all(file.parent().expect("dir")).expect("mkdir");
+    std::fs::write(&file, config(id, true)).expect("config");
     let backend = Arc::new(MemoryBackend::new());
     let served = Arc::clone(&backend);
-    // The `keychain` id opens the memory backend; nothing else opens.
-    let backends: BackendFactory = Arc::new(move |id: &BackendId| match id.as_str() {
-        BackendId::KEYCHAIN => Ok(Arc::clone(&served) as Arc<dyn SecretBackend>),
-        _ => Err(SecretsError::UnknownBackend {
-            backend: id.to_string(),
-        }),
+    let backends: BackendFactory = Arc::new(move |asked: &BackendId| {
+        if asked.as_str() == id {
+            return Ok(Arc::clone(&served) as Arc<dyn SecretBackend>);
+        }
+        Err(SecretsError::UnknownBackend {
+            backend: asked.to_string(),
+        })
     });
-    let socket = settings.socket.clone();
+    let real = settings.socket.clone();
     let (stop, stopped) = oneshot::channel::<()>();
     let done = async move {
         let _ = stopped.await;
     };
-    if agent {
-        tokio::spawn(serve_with_agent_callers(settings, backends, done));
-    } else {
-        tokio::spawn(serve_without_agent_callers(settings, backends, done));
-    }
-    for _ in 0..500 {
-        if UnixStream::connect(&socket).is_ok() {
-            break;
+    match kind {
+        Kind::Agent => drop(tokio::spawn(serve_with_agent_callers(
+            settings, backends, done,
+        ))),
+        Kind::Person => drop(tokio::spawn(serve_without_agent_callers(
+            settings, backends, done,
+        ))),
+        Kind::Real => {
+            let home = Some(tmp.path().as_os_str().to_owned());
+            let sandbox = SandboxEnv::new(Some("1".into()), home.clone(), home);
+            let start = StartEnv::default().with_sandbox(sandbox);
+            drop(tokio::spawn(serve_with(settings, backends, start, done)));
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    let front = real.with_file_name("s.sock");
+    let started = tokio::task::spawn_blocking({
+        let real = real.clone();
+        move || SiteGate::start(&front, &real)
+    });
+    let gate = started.await.expect("gate");
+    gate.list("OPEN_KEY", SITE);
+    let (socket, gate) = match kind {
+        Kind::Real => (real, None),
+        _ => (real.with_file_name("s.sock"), Some(gate)),
+    };
     let grantor = Grantor::new(client_at(tmp.path(), &socket), repo);
     let vault = Vault {
         dir: tmp.path().to_path_buf(),
         socket: Some(socket),
     };
     let h = Harness {
+        gate,
         tmp,
         backend,
         grantor,
@@ -116,6 +170,40 @@ impl Harness {
             .expect("set");
     }
 
+    /// Take `OPEN_KEY`'s site off the list, as the user's edit does.
+    fn unlist(&self) {
+        match &self.gate {
+            Some(gate) => gate.unlist("OPEN_KEY", SITE),
+            None => {
+                let file = ".trusty-tools/trusty-common/config.yaml";
+                std::fs::write(self.tmp.path().join(file), config(BackendId::FILE, false))
+                    .expect("config");
+            }
+        }
+    }
+
+    /// One grant of `name` for this process, for `origin`.
+    async fn mint(&self, name: &str, origin: &str) -> Result<Token, VaultFault> {
+        let (keys, origin) = ([key(name)], site(origin));
+        let minted = self.grantor.mint(std::process::id(), &keys, &origin);
+        match minted.await {
+            Ok(tokens) => Ok(tokens[0].clone()),
+            Err((at, fault)) => {
+                assert_eq!(at, keys[0]);
+                Err(fault)
+            }
+        }
+    }
+
+    /// A grant that names no site, as a client from before the field makes it.
+    async fn siteless(&self, name: &str) -> Token {
+        let request = ExecGrantRequest::new(std::process::id(), [key(name)], GRANT_TTL_S);
+        let mut params = serde_json::to_value(request.one_shot()).expect("params");
+        params["project"] = json!(self.grantor.project);
+        let reply = self.grantor.client.call(method::GRANT, params).await;
+        Token::parse(reply.expect("grant")["token"].as_str().expect("token")).expect("token")
+    }
+
     fn deny(&self, name: &str) {
         let vault = VaultName::new(VAULT).expect("vault");
         self.backend
@@ -123,14 +211,23 @@ impl Harness {
             .expect("deny");
     }
 
-    /// The broker's read, off the runtime as the broker runs it.
+    /// The broker's read for [`SITE`], off the runtime as the broker runs it.
     async fn read(&self, name: &str, token: &Token) -> Result<SecretValue, VaultFault> {
+        self.read_for(name, SITE, token).await
+    }
+
+    async fn read_for(
+        &self,
+        name: &str,
+        origin: &str,
+        token: &Token,
+    ) -> Result<SecretValue, VaultFault> {
         let vault = Vault {
             dir: self.vault.dir.clone(),
             socket: self.vault.socket.clone(),
         };
-        let (key, token) = (key(name), token.clone());
-        tokio::task::spawn_blocking(move || vault.resolve(&key, &token))
+        let (key, origin, token) = (key(name), site(origin), token.clone());
+        tokio::task::spawn_blocking(move || vault.resolve(&key, &origin, &token))
             .await
             .expect("join")
     }
@@ -271,18 +368,16 @@ fn the_token_file_never_has_a_name_while_it_holds_a_token() {
         dir: missing,
         socket: None,
     };
-    let fault = vault.resolve(&key("OPEN_KEY"), &token).expect_err("no dir");
+    let fault = vault
+        .resolve(&key("OPEN_KEY"), &site(SITE), &token)
+        .expect_err("no dir");
     assert_eq!(fault, VaultFault::Unavailable);
 }
 
 #[tokio::test]
 async fn an_agents_open_key_resolves_once_in_the_broker() {
-    let h = harness(true).await;
-    let minted = h
-        .grantor
-        .mint(std::process::id(), &[key("OPEN_KEY")])
-        .await
-        .expect("mint");
+    let h = harness(Kind::Agent).await;
+    let minted = [h.mint("OPEN_KEY", SITE).await.expect("mint")];
     let value = h.read("OPEN_KEY", &minted[0]).await.expect("read");
     assert_eq!(value.expose(), CANARY);
     assert!(!format!("{value:?} {minted:?} {:?} {:?}", h.grantor, h.vault).contains(CANARY));
@@ -296,61 +391,137 @@ async fn an_agents_open_key_resolves_once_in_the_broker() {
 
 #[tokio::test]
 async fn a_denied_key_is_refused_before_the_broker_is_asked() {
-    let h = harness(true).await;
+    let h = harness(Kind::Agent).await;
     h.store("DENIED_KEY").await;
     h.deny("DENIED_KEY");
     let keys = [key("OPEN_KEY"), key("DENIED_KEY")];
-    let fault = h.grantor.mint(std::process::id(), &keys).await;
-    assert_eq!(fault.expect_err("denied"), VaultFault::KeyDenied);
+    h.gate.as_ref().expect("gate").list("DENIED_KEY", SITE);
+    let fault = h.grantor.mint(std::process::id(), &keys, &site(SITE)).await;
+    let want = (key("DENIED_KEY"), VaultFault::KeyDenied);
+    assert_eq!(fault.expect_err("denied"), want);
 }
 
 /// A deny written after the mint still stops the broker's read.
 #[tokio::test]
 async fn a_key_denied_after_the_mint_is_not_read() {
-    let h = harness(true).await;
-    let keys = [key("OPEN_KEY")];
-    let minted = h.grantor.mint(std::process::id(), &keys).await;
+    let h = harness(Kind::Agent).await;
+    let minted = h.mint("OPEN_KEY", SITE).await;
     h.deny("OPEN_KEY");
-    let read = h.read("OPEN_KEY", &minted.expect("mint")[0]).await;
+    let read = h.read("OPEN_KEY", &minted.expect("mint")).await;
     assert_eq!(read.expect_err("denied"), VaultFault::KeyDenied);
 }
 
 #[tokio::test]
 async fn a_missing_key_is_refused() {
-    let agent = harness(true).await;
-    let absent = [key("ABSENT")];
-    let fault = agent.grantor.mint(std::process::id(), &absent).await;
+    let agent = harness(Kind::Agent).await;
+    agent.gate.as_ref().expect("gate").list("ABSENT", SITE);
+    let fault = agent.mint("ABSENT", SITE).await;
     assert_eq!(fault.expect_err("absent"), VaultFault::KeyNotFound);
     // A person's grant is minted unseen, so the broker's read refuses it.
-    let person = harness(false).await;
-    let minted = person
-        .grantor
-        .mint(std::process::id(), &absent)
-        .await
-        .expect("mint");
-    let read = person.read("ABSENT", &minted[0]).await;
+    let person = harness(Kind::Person).await;
+    person.gate.as_ref().expect("gate").list("ABSENT", SITE);
+    let minted = person.mint("ABSENT", SITE).await.expect("mint");
+    let read = person.read("ABSENT", &minted).await;
     assert_eq!(read.expect_err("absent"), VaultFault::KeyNotFound);
 }
 
 #[tokio::test]
 async fn a_grant_opens_for_the_named_process_only() {
-    let h = harness(true).await;
+    let h = harness(Kind::Agent).await;
     let mut other = Command::new("sleep").arg("60").spawn().expect("sleep");
-    let minted = h.grantor.mint(other.id(), &[key("OPEN_KEY")]).await;
+    let minted = h
+        .grantor
+        .mint(other.id(), &[key("OPEN_KEY")], &site(SITE))
+        .await;
     let read = h.read("OPEN_KEY", &minted.expect("mint")[0]).await;
     other.kill().expect("kill");
     other.wait().expect("wait");
     assert_eq!(read.expect_err("other pid"), VaultFault::GrantRefused);
 }
 
+/// The MCP side is refused at the grant, so no
+/// value is read; one unlisted key among several takes the others back.
+#[tokio::test]
+async fn an_unlisted_site_is_refused_before_the_broker_is_asked() {
+    let h = harness(Kind::Agent).await;
+    h.store("OTHER_KEY").await;
+    let gate = h.gate.as_ref().expect("gate");
+    gate.seen.lock().expect("seen").clear();
+    let keys = [key("OPEN_KEY"), key("OTHER_KEY")];
+    let fault = h.grantor.mint(std::process::id(), &keys, &site(SITE)).await;
+    let want = (key("OTHER_KEY"), VaultFault::SiteNotListed);
+    assert_eq!(fault.expect_err("unlisted"), want);
+    let seen = gate.seen.lock().expect("seen");
+    let seen: Vec<_> = seen
+        .iter()
+        .map(|(m, to)| (m.as_str(), to.clone()))
+        .collect();
+    let asked = ("secrets.grant", json!(SITE));
+    let want = [asked.clone(), asked, ("secrets.revoke", Value::Null)];
+    assert_eq!(seen, want);
+}
+
+/// A grant opens for its own site only, and a grant for none opens
+/// nothing here, because every read names a site. The gate the other tests use
+/// and the server itself give the same answers.
+#[tokio::test]
+async fn a_grant_for_no_site_or_another_opens_nothing() {
+    for kind in [Kind::Agent, Kind::Real] {
+        let h = harness(kind).await;
+        let none = h.siteless("OPEN_KEY").await;
+        let read = h.read("OPEN_KEY", &none).await;
+        assert_eq!(read.expect_err("no site"), VaultFault::GrantRefused);
+        let token = h.mint("OPEN_KEY", SITE).await.expect("mint");
+        let read = h.read_for("OPEN_KEY", OTHER, &token).await;
+        assert_eq!(read.expect_err("other site"), VaultFault::GrantRefused);
+        // The control: refused reads spend nothing, and the right site opens.
+        let read = h.read("OPEN_KEY", &token).await;
+        assert_eq!(read.expect("read").expose(), CANARY);
+    }
+}
+
+/// The gate's list and the server's own, edited while a grant is out.
+#[tokio::test]
+async fn the_real_server_applies_the_same_site_rules() {
+    for kind in [Kind::Agent, Kind::Real] {
+        let h = harness(kind).await;
+        let fault = h.mint("OPEN_KEY", OTHER).await;
+        assert_eq!(fault.expect_err("unlisted"), VaultFault::SiteNotListed);
+        let token = h.mint("OPEN_KEY", SITE).await.expect("mint");
+        h.unlist();
+        let read = h.read("OPEN_KEY", &token).await;
+        assert_eq!(read.expect_err("unlisted"), VaultFault::SiteNotListed);
+        let fault = h.mint("OPEN_KEY", SITE).await;
+        assert_eq!(fault.expect_err("unlisted"), VaultFault::SiteNotListed);
+    }
+}
+
+/// A service that does not know the site field refuses the call, and
+/// no request is repeated without it.
+#[tokio::test]
+async fn an_older_secrets_service_is_named() {
+    let h = harness(Kind::Agent).await;
+    let token = h.mint("OPEN_KEY", SITE).await.expect("mint");
+    let gate = h.gate.as_ref().expect("gate");
+    gate.grow_old();
+    gate.seen.lock().expect("seen").clear();
+    let fault = h.mint("OPEN_KEY", SITE).await;
+    assert_eq!(fault.expect_err("old"), VaultFault::ServiceTooOld);
+    let read = h.read("OPEN_KEY", &token).await;
+    assert_eq!(read.expect_err("old"), VaultFault::ServiceTooOld);
+    let seen = gate.seen.lock().expect("seen");
+    let want = ["secrets.grant", "secrets.resolve"].map(|m| (m.to_owned(), json!(SITE)));
+    assert_eq!(*seen, want);
+}
+
 /// A key outside the grant is refused, so a swapped name opens nothing.
 #[tokio::test]
 async fn a_token_opens_its_own_key_only() {
-    let h = harness(true).await;
+    let h = harness(Kind::Agent).await;
     h.store("OTHER_KEY").await;
-    let keys = [key("OPEN_KEY")];
-    let minted = h.grantor.mint(std::process::id(), &keys).await;
-    let read = h.read("OTHER_KEY", &minted.expect("mint")[0]).await;
+    h.gate.as_ref().expect("gate").list("OTHER_KEY", SITE);
+    let minted = h.mint("OPEN_KEY", SITE).await;
+    let read = h.read("OTHER_KEY", &minted.expect("mint")).await;
     assert_eq!(read.expect_err("other key"), VaultFault::GrantRefused);
 }
 
@@ -359,14 +530,16 @@ async fn a_silent_or_absent_service_is_unavailable() {
     let tmp = TempDir::new().expect("dir");
     let socket = tmp.path().join("absent.sock");
     let grantor = Grantor::new(client_at(tmp.path(), &socket), tmp.path().to_path_buf());
-    let fault = grantor.mint(std::process::id(), &[key("OPEN_KEY")]).await;
-    assert_eq!(fault.expect_err("absent"), VaultFault::Unavailable);
+    let fault = grantor
+        .mint(std::process::id(), &[key("OPEN_KEY")], &site(SITE))
+        .await;
+    assert_eq!(fault.expect_err("absent").1, VaultFault::Unavailable);
     let vault = Vault {
         dir: tmp.path().to_path_buf(),
         socket: Some(socket),
     };
     let token = Token::parse(&"ab".repeat(32)).expect("token");
-    let fault = vault.resolve(&key("OPEN_KEY"), &token);
+    let fault = vault.resolve(&key("OPEN_KEY"), &site(SITE), &token);
     assert_eq!(fault.expect_err("absent"), VaultFault::Unavailable);
 }
 
@@ -418,11 +591,11 @@ async fn a_failed_mint_revokes_the_earlier_grants() {
     });
     let grantor = Grantor::new(client_at(tmp.path(), &socket), tmp.path().to_path_buf());
     let fault = grantor
-        .mint(4242, &[key("A"), key("B"), key("C")])
+        .mint(4242, &[key("A"), key("B"), key("C")], &site(SITE))
         .await
         .expect_err("second");
-    assert_eq!(fault, VaultFault::KeyNotFound);
-    assert!(!format!("{fault} {fault:?}").contains("CANARY"));
+    assert_eq!(fault, (key("B"), VaultFault::KeyNotFound));
+    assert!(!format!("{fault:?}").contains("CANARY"));
     let seen = seen.lock().expect("seen");
     let methods: Vec<_> = seen.iter().map(|r| r["method"].clone()).collect();
     assert_eq!(
@@ -434,6 +607,7 @@ async fn a_failed_mint_revokes_the_earlier_grants() {
     assert_eq!(grant["child_pid"], 4242);
     assert_eq!(grant["one_shot"], true);
     assert_eq!(grant["keys"], json!(["A"]));
+    assert_eq!(grant["destination"], SITE);
 }
 
 /// An answer that is not a grant token, or not an answer, mints nothing.
@@ -455,8 +629,8 @@ async fn an_unusable_grant_answer_is_refused() {
         let tmp = TempDir::new().expect("dir");
         let (socket, _) = fake(tmp.path(), answer);
         let grantor = Grantor::new(client_at(tmp.path(), &socket), tmp.path().to_path_buf());
-        let fault = grantor.mint(4242, &[key("A")]).await.expect_err("bad");
-        assert_eq!(fault, want);
+        let fault = grantor.mint(4242, &[key("A")], &site(SITE)).await;
+        assert_eq!(fault.expect_err("bad").1, want);
     }
 }
 
@@ -473,10 +647,13 @@ fn the_broker_half_sends_only_a_resolve() {
         socket: Some(socket),
     };
     let token = Token::parse(&"ab".repeat(32)).expect("token");
-    let fault = vault.resolve(&key("OPEN_KEY"), &token).expect_err("other");
+    let fault = vault
+        .resolve(&key("OPEN_KEY"), &site(SITE), &token)
+        .expect_err("other");
     assert_eq!(fault, VaultFault::Unavailable);
     assert!(!format!("{fault} {fault:?}").contains("CANARY"));
     let seen = seen.lock().expect("seen");
     let methods: Vec<_> = seen.iter().map(|r| r["method"].clone()).collect();
     assert_eq!(methods, ["secrets.resolve"]);
+    assert_eq!(seen[0]["params"]["destination"], SITE);
 }

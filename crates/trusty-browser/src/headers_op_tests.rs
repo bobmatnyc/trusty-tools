@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::sync::Notify;
-use trusty_secrets::{SecretKey, SecretValue};
+use trusty_secrets::{SecretKey, SecretValue, SiteOrigin};
 
 use super::*;
 use crate::broker::{Broker, BrokerOptions, Claim, SessionRef};
@@ -117,7 +117,7 @@ fn masked(core: &Core) -> bool {
 struct Yes;
 
 impl Resolve for Yes {
-    fn resolve(&self, _: &SecretKey, _: &Token) -> Result<SecretValue, VaultFault> {
+    fn resolve(&self, _: &SecretKey, _: &SiteOrigin, _: &Token) -> Result<SecretValue, VaultFault> {
         Ok(SecretValue::new(CANARY))
     }
 }

@@ -5,8 +5,8 @@
 //! hold a literal secret, so no error may repeat one, as the usual
 //! argument report does.
 //! What: [`call`] checks the arguments, asks for one one-shot grant per header
-//! that only the broker at the other end of `agent.sock` can use, sends the
-//! frame, and revokes the grants whatever the broker answered. A clear needs
+//! that only the broker at the other end of `agent.sock` can use, and only for
+//! the call's own origin, sends the frame, and revokes the grants whatever the broker answered. A clear needs
 //! no grant. Every refusal before the send leaves the broker unasked.
 //! Test: `tests/parity_mcp/headers.rs`; the whole chain:
 //! `the_mcp_tool_sets_and_clears_headers_through_the_broker` in
@@ -14,7 +14,7 @@
 
 use trusty_secrets::server::OnDemandSecrets;
 
-use crate::headers::{HeaderFault, OP, Plan, tool_frame, tool_plan};
+use crate::headers::{HeaderFault, OP, Plan, key_refusal, tool_frame, tool_plan};
 use crate::headers_grant::{Grantor, Token, VaultFault, broker_pid};
 use crate::mcp_args::{Field, validate};
 use crate::mcp_session::CodeSession;
@@ -24,7 +24,8 @@ use crate::refusal::Refusal;
 /// Run one `page_headers` call; `Err` is the refusal frame.
 ///
 /// Test: `page_headers_sends_one_grant_per_header_and_revokes_it`,
-/// `page_headers_refusals_send_no_frame_and_echo_nothing`.
+/// `page_headers_refusals_send_no_frame_and_echo_nothing`,
+/// `an_unlisted_site_or_an_old_service_refuses_the_call`.
 pub(crate) fn call(session: &mut CodeSession, fields: &[Field], args: &Json) -> Result<Json, Json> {
     let values = checked(fields, args).map_err(|r| r.response())?;
     let value = |k: &str| values.get(k).cloned().unwrap_or(Json::Null);
@@ -34,7 +35,7 @@ pub(crate) fn call(session: &mut CodeSession, fields: &[Field], args: &Json) -> 
         frame.extend(tool_frame(&plan, tokens).map_err(refused)?);
         session.call(OP, frame)
     };
-    let Plan::Set { headers, .. } = &plan else {
+    let Plan::Set { origin, headers } = &plan else {
         return send(session, &[]);
     };
     let keys: Vec<_> = headers.iter().map(|h| h.key.clone()).collect();
@@ -45,8 +46,8 @@ pub(crate) fn call(session: &mut CodeSession, fields: &[Field], args: &Json) -> 
         .map_err(|_| vault(VaultFault::Unavailable))?;
     let grantor = grantor().map_err(vault)?;
     let tokens = runtime
-        .block_on(grantor.mint(broker, &keys))
-        .map_err(vault)?;
+        .block_on(grantor.mint(broker, &keys, origin))
+        .map_err(|(key, fault)| key_refusal(fault, &key, origin).response())?;
     let reply = send(session, &tokens);
     runtime.block_on(grantor.revoke(&tokens));
     reply
