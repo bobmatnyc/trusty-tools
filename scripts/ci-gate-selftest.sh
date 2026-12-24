@@ -11,11 +11,12 @@
 # What: asserts
 #   ci-gate-relevance: each mode's inputs, non-inputs, self-inclusion and
 #                      every fail-closed arm;
-#   ci-gate-verdict:   pass, fail, ordered skip, unordered skip, PR-only skip, failed
+#   ci-gate-verdict:   pass, fail, ordered skip, unordered skip, event-only skip, failed
 #                      classifier, missing need, unusable input;
 #   ci.yml wiring:     the ci-gate job's `needs:` equals the verdict table,
 #                      each job carries the context name the table claims,
-#                      the job-level filters fail closed, the moved
+#                      the job-level filters fail closed, the full tests and
+#                      the red-main notifier run on the right events, the moved
 #                      workflows are gone (no second check run per name),
 #                      and trusty-common is tested only by its lanes job;
 #   vmtest-harness:    its pull_request trigger carries a `paths:` filter.
@@ -87,6 +88,8 @@ assert_eq "C-quoted path (fail closed)"         "true"  "$(rel teardown-guard '"
 assert_eq "empty change set (fail closed)"      "true"  "$(rel tmux-targets '')"
 assert_eq "no usable base (fail closed)" "true" \
   "$(env -u GITHUB_OUTPUT EVENT_NAME=push PUSH_BEFORE='' bash scripts/ci-gate-relevance.sh teardown-guard 2>/dev/null)"
+assert_eq "schedule has no base (fail closed, #14170)" "true" \
+  "$(env -u GITHUB_OUTPUT EVENT_NAME=schedule PUSH_BEFORE='' bash scripts/ci-gate-relevance.sh tmux-targets 2>/dev/null)"
 assert_eq "unresolvable base (fail closed)" "true" \
   "$(env -u GITHUB_OUTPUT EVENT_NAME=pull_request BASE_REF=no-such-branch-8378 bash scripts/ci-gate-relevance.sh tmux-targets 2>/dev/null)"
 out="$(mktemp)"
@@ -142,19 +145,27 @@ assert_eq "teardown skipped, classifier said nothing"   "1" "$(verdict teardown-
 assert_eq "tmux skipped under the teardown verdict"     "1" "$(verdict tmux-exact-targets=skipped out:teardown_guard_relevant=false)"
 assert_eq "an unfiltered job skipped (Clippy)"          "1" "$(verdict clippy=skipped out:docs_only=true)"
 assert_eq "a covered job missing from needs"            "1" "$(verdict drop:website-corpus)"
-# #10631: the pre-publish `test` aggregate runs only off pull_request.
+# #10631, #14170: the pre-publish `test` aggregate runs nightly and on a
+# dispatch; its skip passes on pull_request, merge_group and push alone.
 assert_eq "test succeeded on push"                      "0" "$(verdict_on push test=success)"
 assert_eq "test failed on push"                         "1" "$(verdict_on push test=failure)"
 assert_eq "test failed on pull_request"                 "1" "$(verdict_on pull_request test=failure)"
 assert_eq "test cancelled on push"                      "1" "$(verdict_on push test=cancelled)"
 assert_eq "test missing from needs"                     "1" "$(verdict_on push drop:test)"
-assert_eq "test skipped on push"                        "1" "$(verdict_on push test=skipped)"
-assert_eq "test skipped on workflow_dispatch"           "1" "$(verdict_on workflow_dispatch test=skipped)"
+assert_eq "test skipped on push (by design, #14170)"    "0" "$(verdict_on push test=skipped)"
+assert_eq "clippy skipped on push (not event_skip)"     "1" "$(verdict_on push clippy=skipped)"
+for ev in schedule workflow_dispatch; do
+  assert_eq "test succeeded on ${ev}" "0" "$(verdict_on "$ev" test=success)"
+  for r in skipped cancelled failure ''; do
+    assert_eq "test '${r}' on ${ev} (#14170)" "1" "$(verdict_on "$ev" test="$r")"
+  done
+  assert_eq "test missing from needs on ${ev}" "1" "$(verdict_on "$ev" drop:test)"
+done
 assert_eq "test skipped on pull_request (by design)"    "0" "$(verdict_on pull_request test=skipped)"
 assert_eq "test skipped on merge_group (by design)"     "0" "$(verdict_on merge_group test=skipped)"
 assert_eq "test failed on merge_group"                  "1" "$(verdict_on merge_group test=failure)"
-assert_eq "test skipped on an unknown event"            "1" "$(verdict_on schedule test=skipped)"
-assert_eq "clippy skipped on merge_group (not pr_skip)" "1" "$(verdict_on merge_group clippy=skipped)"
+assert_eq "test skipped on an unknown event"            "1" "$(verdict_on repository_dispatch test=skipped)"
+assert_eq "clippy skipped on merge_group (not event_skip)" "1" "$(verdict_on merge_group clippy=skipped)"
 assert_eq "test skipped, EVENT_NAME unset (fail closed)" "1" "$(verdict test=skipped)"
 assert_eq "test skipped, EVENT_NAME empty (fail closed)" "1" "$(verdict_on '' test=skipped)"
 assert_eq "NEEDS_JSON not an object"                    "2" \
@@ -207,6 +218,45 @@ assert_eq "install-sh-tests skips only on an explicit false" "1" \
   "$(grep -cF "if: \${{ !cancelled() && needs.changes.outputs.install_sh_relevant != 'false' }}" "$ci")"
 assert_eq "changes exports all four relevance outputs" "4" \
   "$(grep -cE '^      (teardown_guard|tmux_targets|sled_static|install_sh)_relevant: \$\{\{ steps\.detect-shell-gates\.outputs\.' "$ci")"
+# #14170: which events run a job, read from its `if:`. The three names the
+# conditions use are substituted and bash evaluates the rest, which shares
+# `==`, `!=`, `&&`, `||` and `( )` with a GitHub expression. A missing or
+# unreadable condition prints `unreadable`, never an answer.
+# runs_on <job> <event> [ref]
+runs_on() {
+  local cond
+  cond="$(sed -n "/^  $1:\$/,/^    steps:/p" "$ci" | sed -n 's/^    if: //p' |
+    sed -e 's/^\${{ *//' -e 's/ *}}$//' -e 's/!cancelled()/x/g' -e 's/always()/x/g' \
+      -e "s/github\.event_name/'$2'/g" -e "s#github\.ref#'${3:-refs/heads/main}'#g")"
+  if [ -z "$cond" ] || printf '%s' "$cond" | grep -qE 'github\.|needs\.|[$`;]' ||
+    ! bash -nc "[[ $cond ]]" 2>/dev/null; then
+    echo unreadable
+  elif bash -c "[[ $cond ]]"; then
+    echo run
+  else
+    echo skip
+  fi
+}
+for job in test-shard test-doc test; do
+  for ev in pull_request merge_group push; do
+    assert_eq "${job} on ${ev}" "skip" "$(runs_on "$job" "$ev")"
+  done
+  for ev in schedule workflow_dispatch repository_dispatch; do
+    assert_eq "${job} on ${ev}" "run" "$(runs_on "$job" "$ev")"
+  done
+done
+for ev in push schedule; do
+  assert_eq "notify-main-failure on ${ev} to main" "run" "$(runs_on notify-main-failure "$ev")"
+  assert_eq "notify-main-failure on ${ev} off main" "skip" "$(runs_on notify-main-failure "$ev" refs/heads/x)"
+done
+for ev in pull_request workflow_dispatch; do
+  assert_eq "notify-main-failure on ${ev}" "skip" "$(runs_on notify-main-failure "$ev")"
+done
+assert_eq "one nightly schedule, 08:17 UTC (#14170)" '    - cron: "17 8 * * *" # 08:17 UTC' \
+  "$(sed -n '/^  schedule:$/,/^  [a-z#]/p' "$ci" | grep 'cron:')"
+# shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
+assert_eq "nightly and dispatch runs share no concurrency group" "1" \
+  "$(grep -cF "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}" "$ci")"
 # #13997: the job must run the real suite and the mutation selftest.
 ish_job="$(sed -n '/^  install-sh-tests:$/,/^  # /p' "$ci")"
 assert_eq "install-sh-tests runs the runner" "1" \
