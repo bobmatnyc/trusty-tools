@@ -34,13 +34,14 @@ use crate::dashboard::pyderive::{ids as rules, stale};
 use crate::dashboard::pyids::{self, Ctx as IdsCtx, IdsError};
 use crate::dashboard::pyqual;
 use crate::dashboard::store::py::{OpOut, PyStoreError};
-use crate::pyjson_load::{PyValue, loads};
+use crate::pyjson_load::PyValue;
 use crate::pystr::strip;
 use crate::pyval::{get, is_str, truthy};
 
 /// `load_json(arg)`: `-` reads stdin, text starting `{` or `[` is the JSON,
 /// anything else is a file path.
-pub(crate) fn load_json(arg: &str, stdin: &mut dyn Read) -> R<PyValue> {
+// #14221: decoded by the store, which refuses what Python cannot store.
+pub(crate) fn load_json(ctx: &Ctx, arg: &str, stdin: &mut dyn Read) -> R<PyValue> {
     let text = if arg == "-" {
         let mut buf = Vec::new();
         stdin
@@ -58,8 +59,9 @@ pub(crate) fn load_json(arg: &str, stdin: &mut dyn Read) -> R<PyValue> {
         })?;
         decode(&bytes, arg)?
     };
-    loads(&text)
-        .map_err(|e| Fail::Store(PyStoreError::Store(format!("invalid JSON: {}", e.py_str()))))
+    ctx.store
+        .loads(&text)
+        .map_err(|e| Fail::Store(PyStoreError::Store(format!("invalid JSON: {e}"))))
 }
 
 /// A text-mode read: UTF-8 and universal newlines; a bad byte is the script's traceback.
@@ -171,7 +173,7 @@ pub(crate) fn set_or_update(
         id.to_owned()
     };
     let idv = s(&id);
-    let mut data = load_json(json, stdin)?;
+    let mut data = load_json(ctx, json, stdin)?;
     match coll {
         "items" => {
             check_steps(&idv, &data)?;
@@ -290,7 +292,7 @@ pub(crate) fn create(
 ) -> R<PyValue> {
     let n = next_id(ctx, prefix)?;
     let nv = s(&n);
-    let mut data = load_json(json, stdin)?;
+    let mut data = load_json(ctx, json, stdin)?;
     if coll == "items" {
         data = default_item_fields(ctx, prefix, data)?;
         check_steps(&nv, &data)?;
@@ -455,7 +457,7 @@ pub(crate) fn append_status_brief(ctx: &Ctx, id: &str, brief_id: &str, brief: &s
 ///
 /// [`check_ops`]: super::checks::check_ops
 pub(crate) fn batch(ctx: &Ctx, file: &str, stdin: &mut dyn Read) -> R<PyValue> {
-    let loaded = load_json(file, stdin)?;
+    let loaded = load_json(ctx, file, stdin)?;
     let mut ops = match get(&loaded, "ops") {
         Some(o) if matches!(loaded, PyValue::Dict(_)) => o.clone(),
         _ => loaded,

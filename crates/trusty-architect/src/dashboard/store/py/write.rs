@@ -273,17 +273,15 @@ impl PyStore {
         match self.fmt {
             Fmt::Jsonl => self.commit_jsonl(&st, actor)?,
             Fmt::Dir => {
-                let plan: Vec<_> = st
-                    .slots
-                    .iter()
-                    .filter(|s| s.dirty)
-                    .map(|s| {
-                        (
-                            s.path.clone(),
-                            s.exists.then(|| render(&s.version, &s.data).into_bytes()),
-                        )
-                    })
-                    .collect();
+                let mut plan = Vec::new();
+                for s in st.slots.iter().filter(|s| s.dirty) {
+                    let text = s.exists.then(|| render(&s.version, &s.data));
+                    // #14221: every file is encoded before the first is written.
+                    if let Some(e) = text.as_deref().and_then(|t| self.encode_error(t)) {
+                        return Err(PyStoreError::Encode(e));
+                    }
+                    plan.push((s.path.clone(), text.map(String::into_bytes)));
+                }
                 apply(&plan, false)?;
             }
         }
@@ -320,6 +318,10 @@ impl PyStore {
         }
         if recs.is_empty() {
             return Ok(());
+        }
+        // #14221: the script cannot log such a document, so it stays.
+        if let Some(e) = self.encode_error(&recs) {
+            return Err(PyStoreError::Encode(e));
         }
         let path = self.prune_log_path();
         let refused = |e: String| {

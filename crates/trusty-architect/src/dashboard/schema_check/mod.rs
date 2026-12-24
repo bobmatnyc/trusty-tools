@@ -31,6 +31,7 @@ use serde_json::{Map, Value};
 
 use super::error::DashError;
 use walk::Patterns;
+pub(crate) use walk::float_value; // #14221
 
 /// Collections with a schema of the same name.
 pub const COLLECTIONS: [&str; 14] = [

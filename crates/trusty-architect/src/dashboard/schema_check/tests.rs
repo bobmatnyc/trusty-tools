@@ -298,3 +298,27 @@ fn shipped_patterns_match_a_megabyte_on_a_small_stack() -> Result<(), Box<dyn st
         .map_err(|_| "the matcher thread panicked")??;
     Ok(())
 }
+
+/// #14221: Python's `NaN` and infinities are floats, never `None`.
+#[test]
+fn a_non_finite_float_is_checked_as_a_float() -> Result<(), DashError> {
+    let got = |schema: &Value, f: f64| check(schema, &float_value(f), &Patterns::new());
+    let nullable = json!({"type": ["string", "null"]});
+    let number = json!({"type": "number"});
+    let ranged = json!({"type": ["number", "null"], "minimum": 1, "maximum": 9});
+    let one_of = json!({"enum": [1, null]});
+    let (nan, inf) = (f64::NAN, f64::INFINITY);
+    for f in [nan, inf, -inf, 1.5] {
+        assert_eq!(got(&nullable, f)?, ["/: expected string|null, got float"]);
+        assert!(got(&number, f)?.is_empty());
+    }
+    assert!(got(&ranged, nan)?.is_empty());
+    assert_eq!(got(&ranged, inf)?, ["/: inf is above 9"]);
+    assert_eq!(got(&ranged, -inf)?, ["/: -inf is below 1"]);
+    assert_eq!(got(&one_of, nan)?, ["/: NaN is not one of [1, null]"]);
+    assert_eq!(
+        got(&one_of, -inf)?,
+        ["/: -Infinity is not one of [1, null]"]
+    );
+    Ok(())
+}

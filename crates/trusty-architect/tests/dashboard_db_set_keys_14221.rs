@@ -166,10 +166,12 @@ fn sub_question_keys_compare_as_python_set_members() {
         "9007199254740992.0",
         "100000000000000000001",
         "1e20",
+        "1152921504606847000",
+        "1152921504606846976.0",
     ];
     let st = Store::new("");
     st.accepts(&["create", "items", "B", "--json", &with_subs(&distinct)]);
-    assert_eq!(st.stored("B02")["subs"].as_array().unwrap().len(), 10);
+    assert_eq!(st.stored("B02")["subs"].as_array().unwrap().len(), 12);
     for (a, b, shown) in [
         ("\"a\"", "\"a\"", "'a'"),
         ("null", "null", "None"),
@@ -178,6 +180,16 @@ fn sub_question_keys_compare_as_python_set_members() {
         ("0", "false", "False"),
         ("0", "-0.0", "-0.0"),
         ("100000000000000000000", "1e20", "1e+20"),
+        (
+            "1152921504606846976",
+            "1152921504606846976.0",
+            "1.152921504606847e+18",
+        ),
+        (
+            "1152921504606846976.0",
+            "1152921504606846976",
+            "1152921504606846976",
+        ),
         ("NaN", "NaN", "nan"),
     ] {
         let before = st.files();

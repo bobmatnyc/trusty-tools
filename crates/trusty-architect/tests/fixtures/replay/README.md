@@ -612,7 +612,8 @@ synthetic. No recording declares fakes: neither module starts a process.
   `request_queue`.
 
 Not recorded: values Python cannot hash or iterate (a list `goal`, a `null`
-`sessions`) end in a traceback; a lone surrogate cannot be held by the port;
+`sessions`) end in a traceback; a lone surrogate cannot be held by a reader of the port
+(the write commands of `dashboard-db` refuse it, #14221);
 `snapshot(store, colls)` needs a live `Store`. Regenerate with the modules
 and drivers copied to a sandbox directory `P` and each recording's `files`
 laid into `S`:
@@ -928,10 +929,13 @@ store plus untitled open items, for the `open item has no title` warning.
 #14221: the live script counts an interactive `D` item as answered, exempts a
 `brief_pending` item from the detail minimum and prints `asked interactively:`.
 `../dashboard-db/awaiting.json` lists what waits for a run of it: 17 `stale`
-recordings here, `dashboard_derive/predicates`, and nineteen `new` cases. A stale
+recordings here, `dashboard_derive/predicates`, and 27 `new` cases. A stale
 one must still differ in `stdout` alone. To record them all, with
 the live `scripts/` exported to `P/scripts` (the drivers are copied into it):
 `python3 -I tests/fixtures/dashboard-db/record.py <trusty-architect-replay> P/scripts`.
+Not recorded, as each ends in a traceback or needs a schema: a lone surrogate
+in the dir format and `NaN` in a nullable `questions` field
+(`tests/dashboard_db_refusals_14221.rs`).
 
 `dashboard-db/driver.py` is copied beside `dashboard-db.py` and the modules
 it imports as `ddb_driver.py`. It points the script's checkout at the

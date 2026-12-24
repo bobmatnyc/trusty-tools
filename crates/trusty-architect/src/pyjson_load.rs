@@ -8,15 +8,23 @@
 //! code points: the same checks in the same order, so the first error and
 //! its position match. [`PyValue::Dict`] keeps first-insertion order with the
 //! last value of a repeated key, as `dict(pairs)` does.
-//! Known gap: a lone surrogate escape becomes U+FFFD (Rust strings cannot
-//! hold one). Nesting deeper than [`MAX_DEPTH`] arrays and objects is an
+//! Two values Python handles apart from the rest depend on the caller.
+//! [`loads`], for every reader: a lone surrogate escape becomes U+FFFD (a
+//! known gap: Rust strings cannot hold one) and an integer has any length.
+//! [`loads_strict`], for the write commands of `dashboard-db`: a lone
+//! surrogate becomes a mark the store refuses to write, and an integer past
+//! [`MAX_INT_DIGITS`] is Python's `ValueError` (#14221).
+//! Nesting deeper than [`MAX_DEPTH`] arrays and objects is an
 //! error (#12028: a recursive scan must not overflow the stack); Python 3.14
 //! decodes deeper and raises `RecursionError` near 200,000 levels.
 //! Test: `architect_config_recordings_replay_clean_against_the_port`
 //! (`bad-json-*` recordings), `loads_matches_python_errors`,
+//! `readers_keep_a_lone_surrogate_and_a_long_integer`,
+//! `strict_marks_a_lone_surrogate_and_refuses_a_long_integer`,
 //! `deep_nesting_is_a_config_error_not_a_crash`,
 //! `many_keys_load_in_linear_time_last_wins`.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 /// The deepest nesting of arrays and objects [`loads`] decodes. Each level
@@ -25,6 +33,25 @@ use std::collections::HashMap;
 pub(crate) const MAX_DEPTH: usize = 1000;
 
 const TOO_DEEP: &str = "Nesting deeper than 1000 arrays and objects";
+
+/// `sys.get_int_max_str_digits()`: the most digits `int(text)` converts, the sign not counted.
+const MAX_INT_DIGITS: usize = 4300;
+
+/// What [`lone_mark`] adds to a surrogate, which lands in the plane 16 private use area.
+const LONE_BASE: u32 = 0x10_0000;
+
+/// The character that stands for the lone surrogate `unit` in a strictly loaded text.
+/// Real text may hold it too, so it means a surrogate only when one was seen.
+pub(crate) fn lone_mark(unit: u32) -> char {
+    char::from_u32(LONE_BASE + unit).unwrap_or('\u{fffd}')
+}
+
+/// The surrogate [`lone_mark`] made `c` from.
+pub(crate) fn lone_unit(c: char) -> Option<u32> {
+    u32::from(c)
+        .checked_sub(LONE_BASE)
+        .filter(|u| (0xd800..=0xdfff).contains(u))
+}
 
 /// A Python integer from JSON text.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +102,34 @@ enum Fail {
     Stop(usize),
     /// `raise_errmsg(msg, pos)`.
     Msg(&'static str, usize),
+    /// `int(text)`'s `ValueError` for this many digits ([`loads_strict`] only).
+    Digits(usize),
+}
+
+/// The text to decode, and how [`loads`] and [`loads_strict`] differ.
+struct Src {
+    chars: Vec<char>,
+    strict: bool,
+    /// Whether [`string`] met a lone surrogate.
+    lone: Cell<bool>,
+}
+
+impl Src {
+    fn new(text: &str, strict: bool) -> Self {
+        Self {
+            chars: text.chars().collect(),
+            strict,
+            lone: Cell::new(false),
+        }
+    }
+}
+
+impl std::ops::Deref for Src {
+    type Target = [char];
+
+    fn deref(&self) -> &[char] {
+        &self.chars
+    }
 }
 
 fn ws(c: char) -> bool {
@@ -96,30 +151,49 @@ fn error(s: &[char], msg: &str, pos: usize) -> DecodeError {
     }
 }
 
-/// `json.loads(text)`.
+/// `json.loads(text)` for a reader.
 pub(crate) fn loads(text: &str) -> Result<PyValue, DecodeError> {
-    let s: Vec<char> = text.chars().collect();
+    let s = Src::new(text, false);
+    decode(&s).map_err(|e| match e {
+        Fail::Stop(i) => error(&s, "Expecting value", i),
+        Fail::Msg(m, i) => error(&s, m, i),
+        Fail::Digits(n) => error(&s, &too_many_digits(n), 0),
+    })
+}
+
+/// Why: a write command must refuse what Python cannot store (#14221).
+/// What: `json.loads(text)` with a lone surrogate as its [`lone_mark`], and
+/// whether there was one; an integer past [`MAX_INT_DIGITS`] is an error. The
+/// error is `str(e)`.
+/// Test: `strict_marks_a_lone_surrogate_and_refuses_a_long_integer`.
+pub(crate) fn loads_strict(text: &str) -> Result<(PyValue, bool), String> {
+    let s = Src::new(text, true);
+    match decode(&s) {
+        Ok(v) => Ok((v, s.lone.get())),
+        Err(Fail::Stop(i)) => Err(error(&s, "Expecting value", i).py_str()),
+        Err(Fail::Msg(m, i)) => Err(error(&s, m, i).py_str()),
+        Err(Fail::Digits(n)) => Err(too_many_digits(n)),
+    }
+}
+
+fn too_many_digits(n: usize) -> String {
+    format!(
+        "Exceeds the limit ({MAX_INT_DIGITS} digits) for integer string conversion: value has {n} digits; use sys.set_int_max_str_digits() to increase the limit"
+    )
+}
+
+/// The one value of the whole text.
+fn decode(s: &Src) -> Result<PyValue, Fail> {
     if s.first() == Some(&'\u{feff}') {
-        return Err(error(
-            &s,
+        return Err(Fail::Msg(
             "Unexpected UTF-8 BOM (decode using utf-8-sig)",
             0,
         ));
     }
-    let skip = |mut i: usize| {
-        while i < s.len() && ws(s[i]) {
-            i += 1;
-        }
-        i
-    };
-    let (value, end) = match scan(&s, skip(0), 0) {
-        Ok(v) => v,
-        Err(Fail::Stop(i)) => return Err(error(&s, "Expecting value", i)),
-        Err(Fail::Msg(m, i)) => return Err(error(&s, m, i)),
-    };
-    let end = skip(end);
+    let (value, end) = scan(s, skip_ws(s, 0), 0)?;
+    let end = skip_ws(s, end);
     if end != s.len() {
-        return Err(error(&s, "Extra data", end));
+        return Err(Fail::Msg("Extra data", end));
     }
     Ok(value)
 }
@@ -130,7 +204,7 @@ fn word(s: &[char], i: usize, w: &str) -> bool {
 }
 
 /// `scan_once_unicode`: the value at `i` and the index after it.
-fn scan(s: &[char], i: usize, depth: usize) -> Result<(PyValue, usize), Fail> {
+fn scan(s: &Src, i: usize, depth: usize) -> Result<(PyValue, usize), Fail> {
     let Some(&c) = s.get(i) else {
         return Err(Fail::Stop(i));
     };
@@ -167,7 +241,7 @@ fn scan(s: &[char], i: usize, depth: usize) -> Result<(PyValue, usize), Fail> {
 }
 
 /// `_match_number_unicode`.
-fn number(s: &[char], start: usize) -> Result<(PyValue, usize), Fail> {
+fn number(s: &Src, start: usize) -> Result<(PyValue, usize), Fail> {
     let digit = |i: usize| s.get(i).is_some_and(char::is_ascii_digit);
     let mut i = start;
     if s[i] == '-' {
@@ -209,6 +283,10 @@ fn number(s: &[char], start: usize) -> Result<(PyValue, usize), Fail> {
             i = e_start;
         }
     }
+    let digits = i - start - usize::from(s[start] == '-');
+    if s.strict && !float && digits > MAX_INT_DIGITS {
+        return Err(Fail::Digits(digits)); // #14221: `int()` refuses it
+    }
     let text: String = s[start..i].iter().collect();
     let v = if float {
         PyValue::Float(text.parse().unwrap_or(f64::NAN))
@@ -228,7 +306,7 @@ fn hex4(s: &[char], at: usize) -> Option<u32> {
 }
 
 /// `scanstring_unicode` (strict): the text and the index after the quote.
-fn string(s: &[char], end: usize) -> Result<(String, usize), Fail> {
+fn string(s: &Src, end: usize) -> Result<(String, usize), Fail> {
     let begin = end - 1;
     let unterminated = Fail::Msg("Unterminated string starting at", begin);
     let mut out = String::new();
@@ -284,7 +362,14 @@ fn string(s: &[char], end: usize) -> Result<(String, usize), Fail> {
                 end += 6;
             }
         }
-        out.push(char::from_u32(cp).unwrap_or('\u{fffd}'));
+        out.push(match char::from_u32(cp) {
+            Some(c) => c,
+            None if s.strict => {
+                s.lone.set(true); // #14221: the store refuses it
+                lone_mark(cp)
+            }
+            None => '\u{fffd}',
+        });
     }
 }
 
@@ -296,7 +381,7 @@ fn skip_ws(s: &[char], mut i: usize) -> usize {
 }
 
 /// `_parse_object_unicode` from just after `{`.
-fn object(s: &[char], i: usize, depth: usize) -> Result<(PyValue, usize), Fail> {
+fn object(s: &Src, i: usize, depth: usize) -> Result<(PyValue, usize), Fail> {
     let mut pairs: Vec<(String, PyValue)> = Vec::new();
     // #12028: key to its slot in `pairs`, so a repeated key is O(1).
     let mut slots: HashMap<String, usize> = HashMap::new();
@@ -344,7 +429,7 @@ fn object(s: &[char], i: usize, depth: usize) -> Result<(PyValue, usize), Fail> 
 }
 
 /// `_parse_array_unicode` from just after `[`.
-fn array(s: &[char], i: usize, depth: usize) -> Result<(PyValue, usize), Fail> {
+fn array(s: &Src, i: usize, depth: usize) -> Result<(PyValue, usize), Fail> {
     let mut items = Vec::new();
     let mut i = skip_ws(s, i);
     if s.get(i) != Some(&']') {
@@ -415,5 +500,52 @@ mod tests {
         assert_eq!(pairs[0], ("a".into(), PyValue::Float(2.5)));
         assert!(matches!(pairs[1].1, PyValue::Float(f) if f.is_nan()));
         assert_eq!(pairs.len(), 2);
+    }
+
+    #[test]
+    fn readers_keep_a_lone_surrogate_and_a_long_integer() {
+        assert_eq!(
+            loads("{\"\\udc00\": \"ok \\ud83d\"}"),
+            Ok(PyValue::Dict(vec![(
+                "\u{fffd}".into(),
+                PyValue::Str("ok \u{fffd}".into())
+            )]))
+        );
+        let long = "9".repeat(5000);
+        assert_eq!(loads(&long), Ok(PyValue::Int(PyInt::Big(long.clone()))));
+    }
+
+    #[test]
+    fn strict_marks_a_lone_surrogate_and_refuses_a_long_integer() {
+        let (v, lone) = loads_strict("[\"\\ud83d\", \"\\ud83d\\ude00\"]").expect("json");
+        let PyValue::List(items) = v else {
+            panic!("a list");
+        };
+        assert!(lone);
+        assert!(matches!(&items[0], PyValue::Str(t)
+            if t.chars().map(lone_unit).eq([Some(0xd83d)])));
+        assert_eq!(items[1], PyValue::Str("\u{1f600}".into()));
+        for text in ["\"\\ud83d\\ude00\"", "\"\\ufffd\"", "\"\u{10d83d}\""] {
+            assert_eq!(loads_strict(text), Ok((loads(text).expect("json"), false)));
+        }
+        let ok = "9".repeat(4300);
+        for text in [
+            ok.clone(),
+            format!("-{ok}"),
+            format!("{ok}9.5"),
+            format!("{ok}9e0"),
+            format!("1e{ok}9"),
+        ] {
+            assert_eq!(
+                loads_strict(&text),
+                Ok((loads(&text).expect("json"), false))
+            );
+        }
+        for text in [format!("{ok}9"), format!("-{ok}9"), format!("[{ok}9")] {
+            assert_eq!(
+                loads_strict(&text),
+                Err("Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit".to_owned())
+            );
+        }
     }
 }
