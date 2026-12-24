@@ -13,16 +13,18 @@
 //! `a_failed_redb_delete_keeps_schema_5_and_the_marker`,
 //! `a_failed_vector_drop_keeps_schema_5_and_the_marker`,
 //! `m006_resumes_after_a_crash_between_the_redb_delete_and_the_vector_drop`,
-//! `m006_leaves_a_file_edited_since_the_plan`.
+//! `m006_leaves_a_file_edited_since_the_plan`,
+//! `a_read_error_in_the_delete_phase_keeps_schema_5_and_the_marker`.
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
 
 use super::plan::M006Plan;
-use super::{content_hash, M006Report, BATCH_SIZE};
+use super::{M006Report, BATCH_SIZE};
 use crate::core::indexer::CodeIndexer;
 use crate::core::registry::IndexHandle;
+use crate::service::reindex::hash::{forget_file_hash, hash_content};
 
 /// #12402: test-only fault seam. The M006 snapshot save fails for each index
 /// id listed here.
@@ -32,13 +34,17 @@ pub(super) static TEST_FAIL_M006_SAVE: std::sync::Mutex<Vec<String>> =
 
 /// Phase B: carry out `plan` on `index` (#12402).
 ///
-/// What: a file whose content no longer hashes to the plan's value was
-/// written since the plan; its rows are left to that write's own supersede
-/// (#12315), and only its ids redb already lost are swept. Holds each file's
+/// What: a file's rows are deleted only while the disk content, the recorded
+/// hash and the replacement rows are still the plan's. Otherwise the file
+/// keeps its rows and a hash the plan was made from is forgotten, so the next
+/// reindex re-chunks the file even after a revert; only ids redb already lost
+/// are swept. A read error other than "absent" is an `Err`. Holds each file's
 /// write lock (#8959) across the re-read and the delete, so an `index_file`
 /// of that file cannot interleave. One indexer read guard spans the deletes,
 /// never nested: a queued writer on tokio's fair lock would block a second
 /// read. Polls the #3049 cancel flag per batch.
+/// Test: `a_file_edited_since_the_plan_loses_its_duplicate_at_the_next_reindex`,
+/// `a_read_error_in_the_delete_phase_keeps_schema_5_and_the_marker`.
 pub(super) async fn apply_plan(
     index: &IndexHandle,
     plan: &M006Plan,
@@ -76,19 +82,27 @@ pub(super) async fn apply_plan(
                 sweep.extend(file.stale.iter().cloned());
                 let _path_lock = indexer.lock_path_for_write(&file.path).await;
                 let abs = roots.resolve_absolute(&file.path);
-                let now = crate::core::extract::read_content_with_cap(&abs, office_cap).await;
-                if !matches!(&now, Ok(text) if content_hash(text) == file.content_hash) {
-                    report.files_changed += 1;
-                    tracing::warn!(index_id = %index.id, file = %file.path, "M006: file changed since the plan; its own re-index replaces its rows");
+                let unchanged = super::read_source(&abs, office_cap)
+                    .await?
+                    .is_some_and(|text| hash_content(&text) == file.content_hash);
+                let recorded = indexer.recorded_hash(&file.path).await?;
+                let same_revision = recorded.as_ref() == Some(&file.content_hash);
+                if unchanged
+                    && same_revision
+                    && indexer.drop_superseded_rows(file).await.with_context(|| {
+                        format!("M006: delete the superseded rows of '{}'", file.path)
+                    })?
+                {
+                    report.files_pruned += 1;
                     continue;
                 }
-                indexer
-                    .drop_superseded_rows(&file.stale)
-                    .await
-                    .with_context(|| {
-                        format!("M006: delete the superseded rows of '{}'", file.path)
-                    })?;
-                report.files_pruned += 1;
+                report.files_changed += 1;
+                tracing::warn!(index_id = %index.id, file = %file.path, "M006: file changed since the plan; its own re-index replaces its rows");
+                if same_revision {
+                    // A revert to the plan's content would otherwise be
+                    // hash-skipped and keep the duplicate.
+                    forget_file_hash(&index.id, &indexer, &file.path).await?;
+                }
             }
             report.vectors_dropped += indexer
                 .drop_rows_absent_from_corpus(&sweep)

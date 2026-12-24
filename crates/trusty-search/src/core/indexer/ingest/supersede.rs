@@ -75,16 +75,41 @@ impl Default for PathWriteLocks {
 }
 
 impl PathWriteLocks {
-    /// Lock the stripe that `path` hashes to.
-    pub(crate) async fn lock(&self, path: &str) -> PathWriteGuard<'_> {
+    /// The stripe that `path` hashes to.
+    fn stripe(path: &str) -> usize {
         use std::hash::{Hash as _, Hasher as _};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         path.hash(&mut hasher);
-        let stripe = usize::try_from(hasher.finish() % PATH_LOCK_STRIPES as u64).unwrap_or(0);
+        usize::try_from(hasher.finish() % PATH_LOCK_STRIPES as u64).unwrap_or(0)
+    }
+
+    async fn lock_stripe(&self, stripe: usize) -> PathWriteGuard<'_> {
         PathWriteGuard {
             _stripe: self.stripes[stripe].lock().await,
             released: &self.released,
         }
+    }
+
+    /// Lock the stripe that `path` hashes to.
+    pub(crate) async fn lock(&self, path: &str) -> PathWriteGuard<'_> {
+        self.lock_stripe(Self::stripe(path)).await
+    }
+
+    /// Lock the stripes of every path in `paths` (#12402).
+    ///
+    /// What: each stripe once, in ascending order, so two paths on one stripe
+    /// and two callers of this cannot deadlock. The caller holds no path lock.
+    /// Test: `the_vector_sweep_waits_for_a_write_to_a_swept_file`.
+    pub(crate) async fn lock_many(
+        &self,
+        paths: impl Iterator<Item = String>,
+    ) -> Vec<PathWriteGuard<'_>> {
+        let stripes: std::collections::BTreeSet<usize> = paths.map(|p| Self::stripe(&p)).collect();
+        let mut guards = Vec::with_capacity(stripes.len());
+        for stripe in stripes {
+            guards.push(self.lock_stripe(stripe).await);
+        }
+        guards
     }
 }
 

@@ -17,6 +17,14 @@
 //! the runner keeps `schema_version` at 5, the marker stays, and the next
 //! start resumes from the plan. A second run plans nothing.
 //!
+//! What proves a row stale: the recorded file hash names the revision whose
+//! rows were indexed. A row is deleted only when the content re-chunked has
+//! that hash and the current rows that replace it are all stored. In any
+//! doubt the file keeps its rows and its hash is forgotten, so the next
+//! reindex re-chunks it whatever its content then is and replaces every row.
+//! Schema 6 therefore means: each file with overlapping rows was pruned here,
+//! or is marked so that the next reindex settles it.
+//!
 //! How window vectors survive: the pass embeds nothing and deletes only stale
 //! ids. A window id the current chunker produces is in the fresh set, so its
 //! redb row, BM25 document and vector are never touched; the vector it had
@@ -35,13 +43,12 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use sha2::{Digest, Sha256};
 
 use crate::core::registry::IndexHandle;
 
 use super::Migration;
 
-mod plan;
+pub(crate) mod plan;
 mod prune;
 mod scan;
 
@@ -84,9 +91,10 @@ impl Migration for M006DropSupersededChunks {
 ///
 /// What: `candidates` files had overlapping rows of one symbol; `files_planned`
 /// held stale rows (`rows_planned` in all); `files_skipped` were gone from
-/// disk; `files_pruned` had their
-/// stale rows deleted; `files_changed` were edited between plan and delete;
-/// `vectors_dropped` vectors left the store. All 0 when nothing was to do.
+/// disk; `files_unproven` (the skipped ones included) kept every row and lost
+/// their recorded hash; `files_pruned` had their stale rows deleted;
+/// `files_changed` were edited between plan and delete; `vectors_dropped`
+/// vectors left the store. All 0 when nothing was to do.
 /// Test: `a_second_m006_run_is_a_no_op`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct M006Report {
@@ -94,6 +102,7 @@ pub(crate) struct M006Report {
     pub files_planned: usize,
     pub rows_planned: usize,
     pub files_skipped: usize,
+    pub files_unproven: usize,
     pub files_pruned: usize,
     pub files_changed: usize,
     pub vectors_dropped: usize,
@@ -154,6 +163,7 @@ impl M006DropSupersededChunks {
                         index_id = %index.id,
                         candidates = report.candidates,
                         skipped = report.files_skipped,
+                        files_unproven = report.files_unproven,
                         "M006: no superseded chunk rows to delete"
                     );
                     return Ok(report);
@@ -179,6 +189,7 @@ impl M006DropSupersededChunks {
             files_skipped = report.files_skipped,
             rows = report.rows_planned,
             vectors_dropped = report.vectors_dropped,
+            files_unproven = report.files_unproven,
             "M006: complete; no chunk was re-embedded"
         );
         Ok(report)
@@ -211,9 +222,16 @@ fn cancelled(index: &IndexHandle, phase: &'static str) -> anyhow::Error {
     })
 }
 
-/// SHA-256 of file content, the identity phase B re-checks a file by.
-fn content_hash(text: &str) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    hasher.finalize().into()
+/// The indexable text of `abs`, `Ok(None)` when the file is absent (#12402).
+///
+/// What: only an affirmative "absent" is `None`; any other read or probe
+/// failure is an `Err`, so neither phase takes an unreadable file for a
+/// changed one.
+/// Test: `a_read_error_in_the_delete_phase_keeps_schema_5_and_the_marker`.
+async fn read_source(abs: &std::path::Path, office_cap: u64) -> Result<Option<String>> {
+    match crate::core::extract::read_content_with_cap(abs, office_cap).await {
+        Ok(text) => Ok(Some(text)),
+        Err(_) if matches!(tokio::fs::try_exists(abs).await, Ok(false)) => Ok(None),
+        Err(e) => anyhow::bail!("M006: could not read '{}' ({e})", abs.display()),
+    }
 }

@@ -9,19 +9,25 @@
 //! failure.
 //! What: [`CodeIndexer::write_path_splits`] and
 //! [`CodeIndexer::current_split_window`] tell M006 which chunkings this
-//! index's write paths produce. [`CodeIndexer::drop_superseded_rows`] deletes
-//! one file's superseded ids from redb, then the chunk map and BM25.
+//! index's write paths produce. [`CodeIndexer::recorded_hash`] reads a file's
+//! indexed revision and [`CodeIndexer::forget_file_hashes`] drops it, so the
+//! next reindex re-chunks the file. [`CodeIndexer::drop_superseded_rows`]
+//! deletes one file's superseded ids from redb, then the chunk map and BM25.
 //! [`CodeIndexer::drop_rows_absent_from_corpus`] drops, for one batch, the
 //! vectors (and any leftover map and BM25 entries) of the ids redb no longer
 //! holds.
 //! Test: `core::migration::m006::tests`.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
 use super::CodeIndexer;
 use crate::core::embed::Embedder;
+use crate::core::migration::m006::plan::PlanFile;
+use crate::core::registry::IndexId;
+use crate::service::reindex::hash::hashes_for;
 
 /// #12402: test-only fault seam. The M006 vector drop fails for each index id
 /// listed here, after the redb rows are gone.
@@ -62,26 +68,94 @@ impl CodeIndexer {
         .map_err(|e| anyhow::anyhow!("load the embedder's split tokenizer: {e}"))
     }
 
+    /// The hash of `path`'s indexed revision, `None` when it is not known
+    /// (#12402).
+    ///
+    /// What: the durable hash, recorded only after every chunk of that content
+    /// landed. `None` when there is no row, or when the in-process cache holds
+    /// another hash: a rescan updates the cache alone, so the two disagree.
+    /// A failed corpus read is an `Err`.
+    /// Test: `a_file_with_no_recorded_hash_keeps_every_row`.
+    pub(crate) async fn recorded_hash(&self, path: &str) -> Result<Option<String>> {
+        let Some(corpus) = self.corpus.clone() else {
+            return Ok(None);
+        };
+        let key = path.to_string();
+        let durable = tokio::task::spawn_blocking(move || corpus.file_hash(&key))
+            .await
+            .context("file-hash read task panicked")??;
+        let cache = hashes_for(&IndexId::new(self.index_id.as_str()));
+        let cached = cache.get(Path::new(path)).map(|h| h.value().clone());
+        Ok(durable.filter(|d| cached.is_none_or(|c| c == *d)))
+    }
+
+    /// Forget the hashes of `paths`, so the next reindex re-chunks each file
+    /// whatever its content is, and replaces all its rows (#12402).
+    ///
+    /// What: `forget_file_hash` for many files in one redb commit. A failed
+    /// delete is an `Err`.
+    /// Test: `a_file_kept_for_doubt_loses_its_duplicate_at_the_next_reindex`,
+    /// `a_failed_hash_forget_keeps_schema_5`.
+    pub(crate) async fn forget_file_hashes(&self, paths: &[String]) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let _live_write = self.count_live_write(); // #12064
+        let cache = hashes_for(&IndexId::new(self.index_id.as_str()));
+        for path in paths {
+            cache.remove(Path::new(path));
+        }
+        #[cfg(test)]
+        if crate::service::reindex::hash::TEST_FAIL_FORGET_HASH
+            .lock()
+            .is_ok_and(|f| f.contains(&self.index_id))
+        {
+            anyhow::bail!("injected file-hash delete failure (#12402 test)");
+        }
+        let Some(corpus) = self.corpus.clone() else {
+            return Ok(());
+        };
+        let paths = paths.to_vec();
+        tokio::task::spawn_blocking(move || corpus.delete_file_hash_entries(&paths))
+            .await
+            .context("file-hash delete task panicked")?
+    }
+
     /// Delete one file's superseded ids from redb, then from the chunk map,
-    /// the embedding cache and BM25 (#12402).
+    /// the embedding cache and BM25; `false` when they are not proven
+    /// superseded any more and nothing was deleted (#12402).
     ///
     /// Why: the redb delete is the durable half; it runs first and its failure
     /// returns before memory changes, so a retry finds the same ids (#8959).
-    /// What: under the rehydrate fence (#10209), as `remove_superseded_chunks`
-    /// does, but leaving the vector store to
-    /// [`Self::drop_rows_absent_from_corpus`], which drops a whole batch's
-    /// vectors in one call. Deleting an id redb does not hold is a no-op, so a
-    /// resumed pass repeats this safely.
+    /// What: `CorpusStore::delete_proven_stale_rows` under the rehydrate fence
+    /// (#10209), as `remove_superseded_chunks` does, but leaving the vector
+    /// store to [`Self::drop_rows_absent_from_corpus`], which drops a whole
+    /// batch's vectors in one call. The caller holds the file's write lock.
     /// Test: `a_failed_redb_delete_keeps_schema_5_and_the_marker`,
     /// `m006_drops_the_stale_parent_and_keeps_the_windows`.
-    pub(crate) async fn drop_superseded_rows(&self, ids: &[String]) -> Result<()> {
-        if ids.is_empty() {
-            return Ok(());
+    pub(crate) async fn drop_superseded_rows(&self, file: &PlanFile) -> Result<bool> {
+        #[cfg(test)]
+        if super::TEST_FAIL_CHUNK_DELETE
+            .lock()
+            .is_ok_and(|f| f.contains(&self.index_id))
+        {
+            anyhow::bail!("injected redb chunk delete failure (#8959 test seam)");
         }
+        let Some(corpus) = self.corpus.clone() else {
+            return Ok(false);
+        };
         let _fence = self.rehydrate_write_fence().await;
-        self.try_delete_chunks_from_redb(ids).await?;
-        self.drop_ids_from_map_and_bm25(ids).await;
-        Ok(())
+        let row = file.clone();
+        let deleted = tokio::task::spawn_blocking(move || corpus.delete_proven_stale_rows(&row))
+            .await
+            .context("stale row delete task panicked")??;
+        if deleted {
+            self.drop_ids_from_map_and_bm25(&file.stale).await;
+            if file.recheck {
+                hashes_for(&IndexId::new(self.index_id.as_str())).remove(Path::new(&file.path));
+            }
+        }
+        Ok(deleted)
     }
 
     /// Drop every id of `sweep` that redb does not hold from the chunk map,
@@ -94,14 +168,21 @@ impl CodeIndexer {
     /// write that landed since the plan) keeps its vector.
     /// What: `existing_chunk_ids` on a blocking thread; the absent ids leave
     /// the map and BM25 under the rehydrate fence, then the vectors the store
-    /// holds for them go in one `remove_many`. A failed corpus read or vector
-    /// delete is an `Err`. No corpus wired: every id counts as absent.
+    /// holds for them go in one `remove_many`. Holds the write lock of every
+    /// swept file throughout, so an `index_file` cannot put an id back between
+    /// the check and the drop. A failed corpus read or vector delete is an
+    /// `Err`. No corpus wired: every id counts as absent.
     /// Test: `m006_resumes_after_a_crash_between_the_redb_delete_and_the_vector_drop`,
-    /// `a_failed_vector_drop_keeps_schema_5_and_the_marker`.
+    /// `a_failed_vector_drop_keeps_schema_5_and_the_marker`,
+    /// `the_vector_sweep_waits_for_a_write_to_a_swept_file`.
     pub(crate) async fn drop_rows_absent_from_corpus(&self, sweep: &[String]) -> Result<usize> {
         if sweep.is_empty() {
             return Ok(0);
         }
+        let files = sweep
+            .iter()
+            .filter_map(|id| crate::core::chunk_id::parse(id).map(|p| p.file));
+        let _path_locks = self.path_write_locks.lock_many(files).await;
         let absent: Vec<String> = match self.corpus.clone() {
             Some(corpus) => {
                 let ids = sweep.to_vec();
