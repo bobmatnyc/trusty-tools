@@ -101,6 +101,15 @@ mod tests {
                 "cd x && { git diff; printf M; } | tm compress --tool \"=cd ; git diff && cargo test\" --chain ab",
                 "cargo test",
             ),
+            // #11034: the hook writes its own path, quoted where it must be.
+            (
+                "{ git diff; printf M; } | /opt/bin/tm compress --tool \"cargo test\" --chain ab --agent=\"qa\"",
+                "cargo test",
+            ),
+            (
+                "{ git diff; printf M; } | '/a | b'/tm compress --tool \"cargo test\" --chain ab",
+                "cargo test",
+            ),
         ] {
             assert_eq!(dominant_step(command).as_deref(), Some(tool), "{command}");
         }
