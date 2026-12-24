@@ -122,17 +122,22 @@ def _count_drop(spec, calls, ctx):
     """Compare with the highest count of the last day and the newest one before it.
 
     The older point keeps a fall that happened while no tick ran visible for a day.
+    While the check fails, the highest point is kept at any age: a loss that lasts
+    must not become the reference and read as a recovery.
     """
     now = ctx["now"]
     value = dig(calls[spec["calls"][0]]["data"], spec["field"])
     points = [p for p in ctx["series"].get(spec["id"], []) if p[0] <= now]
-    older = [p for p in points if now - p[0] > DAY_S][-1:]
-    points = older + [p for p in points if now - p[0] <= DAY_S]
+    older = [p for p in points if now - p[0] > DAY_S]
+    entry = ctx["checks"].get(spec["id"], {})
+    if older and {"bad", "known"} & {entry.get("state"), entry.get("target")}:
+        older = [max(older, key=lambda p: p[1])]
+    points = older[-1:] + [p for p in points if now - p[0] <= DAY_S]
     reference = max([p[1] for p in points] or [value])
     ctx["series"][spec["id"]] = points + [[now, value]]
     fall = 100.0 * (reference - value) / reference if reference else 0.0
     _record_day(ctx, spec["id"], value, fall)
-    text = f"count {value}, {fall:.1f} % under the day's high {reference}, " \
+    text = f"count {value}, {fall:.1f} % under the reference {reference}, " \
            f"limit {spec['max_drop_pct']} %"
     if fall > spec["max_drop_pct"] or value == 0:
         return outcome(spec["on_drop"], "count-drop", text)

@@ -117,7 +117,8 @@ def advance(entry, result, now, fail_after, known_code=None):
 
     States: new, ok, bad, known. `known` is a failure the data file lists with
     this code. It is silent until it changes: another failure is due as bad, a
-    pass as recovered. A result held back (blocked, ungraded) moves nothing. A warn does not clear a bad state: the value must
+    pass as recovered. A bad check that falls back to its known failure is silent:
+    nothing came back. A result held back (blocked, ungraded) moves nothing. A warn does not clear a bad state: the value must
     fall below the warn limit first.
     """
     before, status = entry["state"], result["status"]
@@ -144,7 +145,7 @@ def advance(entry, result, now, fail_after, known_code=None):
                 become("known", now)
             elif entry["failures"] >= fail_after:
                 become(target, entry["streak_start"])
-                due = "recovered" if (before, target) == ("bad", "known") else "bad"
+                due = "bad" if target == "bad" else None
     entry["known_failure"] = entry["state"] == "known"
     return due
 

@@ -390,6 +390,24 @@ class Checks(World):
         self.tick(2)
         self.assertEqual(self.due(), [("search.chunks", "bad")])
 
+    def test_a_lasting_chunk_loss_is_never_called_recovered(self):
+        self.tick(2)
+        self.replies["search.index.status"]["chunk_count"] = 500
+        self.tick(2)
+        self.assertEqual(self.due(), [("search.chunks", "bad")])
+        self.assertEqual((self.tick(20, step=6 * 3600), self.due()), (11, []), self.line)
+        good = self.replies["search.index.status"]
+        self.replies["search.index.status"] = b"no\n"  # two days without a count
+        self.tick(8, step=6 * 3600)
+        self.assertEqual(self.due(), [("search.reply", "bad")])
+        self.replies["search.index.status"] = good
+        self.tick(4, step=6 * 3600)
+        self.assertEqual(self.due(), [("search.reply", "recovered")])
+        good["chunk_count"] = 950
+        self.assertEqual((self.tick(), self.due()), (0, [("search.chunks", "recovered")]))
+        good["chunk_count"] = 900
+        self.assertEqual((self.tick(8, step=6 * 3600), self.due()), (0, []), "a new reference")
+
     def test_freshness(self):
         self.tick()
         self.now += 2 * 86400
@@ -541,8 +559,7 @@ class AlertRule(World):
         self.assertEqual((self.tick(), self.due()), (10, []))
         self.assertEqual((self.tick(), self.due()), (11, [("search.exact", "bad")]))
         self.wrong()
-        self.tick(2)
-        self.assertEqual(self.due(), [("search.exact", "recovered")])
+        self.assertEqual((self.tick(2), self.due()), (0, []), "known again is not recovered")
         self.wrong(False)
         self.assertEqual((self.tick(2), self.due()), (0, [("search.exact", "recovered")]))
 

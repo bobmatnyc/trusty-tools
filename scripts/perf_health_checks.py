@@ -134,7 +134,8 @@ def tick(data_path, folder, max_seconds, now=None, load_fn=calls_mod.read_load):
             # The reserve is for grading and the state write.
             deadline = begun + max_seconds - min(5, max_seconds * 0.1) - 1
             replies = calls_mod.run_calls(data["calls"], limits["call_timeout_s"], deadline, load_fn)
-            ctx = {"now": now, "series": state["series"], "daily": state["daily"]}
+            ctx = {"now": now, "series": state["series"], "daily": state["daily"],
+                   "checks": state["checks"]}
             for spec in data["checks"]:
                 _apply(state, spec, rules.grade(spec, replies, ctx),
                        replies[spec["calls"][0]]["load"], now, limits)
