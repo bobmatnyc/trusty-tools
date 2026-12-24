@@ -1,4 +1,4 @@
-# Allow Claude Code as a second engine
+# Evaluate Claude Code as a second engine
 
 - **Date:** 2026-12-24
 - **State:** under evaluation at the owner's request, not decided; the mechanism is proposed
@@ -45,6 +45,6 @@ An offline test with no network and no real credential, against a fake Bedrock. 
 
 ## Replaces
 
-The assumption that `tcode` is the only engine. The proposal would also widen the signer's one-model rule.
+If adopted: the assumption that `tcode` is the only engine. The proposal would also widen the signer's one-model rule.
 
 Nothing here is built or tested.

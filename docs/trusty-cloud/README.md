@@ -33,8 +33,8 @@ Limits of the second run
 - It is one small task. Long tasks are untested.
 
 The text below is the current design. Session templates, the Claude Code engine
-and the host cost split are not built or tested. Decision records are in
-[`decisions/`](decisions/).
+and the host cost split are not built or tested. None of the three is decided.
+Decision records are in [`decisions/`](decisions/).
 
 ## Shape
 
@@ -52,8 +52,8 @@ and the host cost split are not built or tested. Decision records are in
 
 ## Session templates
 
-A cloud session starts from a session template, generic or customised.
-Customisation happens locally, before commissioning.
+Requested by the owner: a cloud session starts from a session template, generic
+or customised. Customisation is to happen locally, before commissioning.
 
 Proposed: a template is a local directory (`template.toml`, optional
 `CLAUDE.md` and `agents/`) that `start` resolves, copies to the node's home and
@@ -139,7 +139,8 @@ outcome and cost. An unmeasured value is the string `unknown`, never 0.
 The format reference is `docs/reference/tc-run-result-format.md`, which lands
 with #14139.
 
-Host cost and inference cost are always shown apart, with an all-in total.
+Requested by the owner: host cost and inference cost are always shown apart,
+with an all-in total.
 Proposed: each figure is marked `measured`, `estimated` or `unknown`, and a
 total with an unknown part is shown as a lower bound.
 [Record](decisions/2026-12-24-host-cost-apart-from-inference.md).
