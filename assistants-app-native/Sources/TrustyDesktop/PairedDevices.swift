@@ -44,7 +44,7 @@ private extension ChatAPI {
 
 struct PairedDevicesView: View {
     let api: ChatAPI
-    @Environment(\.dismiss) private var dismiss
+    let dismiss: () -> Void
     @State private var devices: [MobileDevice] = []
     @State private var pending: [MobileDevice] = []
     @State private var invite: MobileInvite?
@@ -114,7 +114,7 @@ struct PairedDevicesView: View {
                             .foregroundStyle(Foundry.secondary).textSelection(.enabled)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: 370)
+            }.frame(maxHeight: .infinity)
             HStack {
                 Button("Pair device", systemImage: "qrcode") {
                     operate {
@@ -134,17 +134,18 @@ struct PairedDevicesView: View {
                 if problem != nil { Button("Refresh") { operate {} } }
             }
         }
-        .padding(22).frame(width: 475)
+        .padding(22).frame(maxWidth: 680).frame(maxWidth: .infinity)
         .foregroundStyle(Foundry.text).background(Foundry.canvas).tint(Foundry.accent)
-        .disabled(busy).interactiveDismissDisabled(busy)
-        .confirmationDialog("Revoke this device’s access?", isPresented: Binding(
-            get: { revokeTarget != nil }, set: { if !$0 { revokeTarget = nil } }
-        ), presenting: revokeTarget) { device in
-            Button("Revoke Access", role: .destructive) {
-                operate { _ = try await api.pairingRequest("revoke", id: device.id) }
+        .disabled(busy)
+        .workspaceDecision("Revoke this device’s access?", active: revokeTarget != nil) {
+            if let device = revokeTarget {
+                Text("The device with fingerprint \(device.displayFingerprint) will need to pair again.")
+                Button("Cancel") { revokeTarget = nil }
+                Button("Revoke access", role: .destructive) {
+                    revokeTarget = nil
+                    operate { _ = try await api.pairingRequest("revoke", id: device.id) }
+                }
             }
-        } message: { device in
-            Text("The device with fingerprint \(device.displayFingerprint) will need to pair again.")
         }
         .task {
             while !Task.isCancelled {

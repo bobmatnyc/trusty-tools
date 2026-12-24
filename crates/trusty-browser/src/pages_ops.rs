@@ -50,6 +50,7 @@ const FRAME_OPS: &[&str] = &[
     "page_click",
     "page_hover",
     "page_type",
+    "page_replace_text",
     "page_press",
     "page_select",
     "page_scroll",
@@ -78,6 +79,12 @@ const KEEP_LEASE: &[&str] = &[
     "CaptureTooLarge",
     // #12246, #12437: a focus the keys cannot reach keeps the lease.
     "NotTypable",
+    // #14053: the tab still shows the lease's document, changed or not.
+    "TextNotFound",
+    "AmbiguousText",
+    "LinkInRange",
+    "EmbeddedContent",
+    "TextDamaged",
 ];
 
 pub(crate) fn hosted(origin: Option<&str>) -> Result<Option<String>, Stop> {
@@ -283,29 +290,17 @@ pub async fn run(
     if session.journal.len() >= JOURNAL_LIMIT {
         return Err(Refusal::new("SessionFull").into());
     }
-    let field = |k: &str| request.get(k).cloned().unwrap_or(Json::Null);
-    let mut args = vec![("tab", Json::Int(tab))];
-    if op == "page_navigate" {
-        args.push(("url", field("url")));
-    } else if !HISTORY.contains(&op) {
-        let document = claim.document.clone().map_or(Json::Null, Json::from);
-        args.extend([("document", document), ("ref", field("ref"))]);
-        match op {
-            "page_click" => args.extend(pages::controls(request)?),
-            "page_type" => args.push(("text", field("text"))),
-            "page_scroll" => args.extend([("to", field("to")), ("wait_ms", field("wait_ms"))]),
-            "page_upload" => args.push(("files", field("files"))),
-            "page_press" => args.extend([("key", field("key")), ("modifiers", field("modifiers"))]),
-            "page_select" => args.push(("value", field("value"))),
-            "page_drag" => args.push(("target", field("target"))),
-            _ => {}
-        }
-    }
+    let args = crate::pages_args::action(op, request, tab, claim.document.as_deref())?;
     let raw = match send(core, grant, claim.key(), &claim.peer, op, args).await {
         Ok(raw) => raw,
         Err(exc) => {
             // #11352: TextDropped reports typing that ran, so a retry must not type again.
-            if matches!(exc.code.as_str(), "OutcomeUnknown" | "TextDropped") {
+            // #14053: so does TextDamaged.
+            let exc = crate::refusal::with_reload_next(op, exc);
+            if matches!(
+                exc.code.as_str(),
+                "OutcomeUnknown" | "TextDropped" | "TextDamaged"
+            ) {
                 let copy = pages::remembered(request);
                 session.journal.insert(rid, (copy, exc.response()));
             }
@@ -332,6 +327,7 @@ pub async fn run(
         };
         let cut = matches!(op, "page_type" | "page_press") && raw.get("truncated").is_some();
         let shape: Shape = match op {
+            "page_replace_text" => pages::REPLACED,
             "page_scroll" => pages::SCROLLED,
             "page_select" => pages::SELECTED,
             "page_drag" => pages::DRAGGED,

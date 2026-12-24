@@ -310,6 +310,11 @@ fn build_router_inner(
             self_origins.clone(),
             state.assistants_plan_owner_login.clone(),
         ))
+        // #14063: the configuration routes, behind the same guards as the plan writes.
+        .merge(crate::assistants_uds::config_routes::router(
+            self_origins.clone(),
+            state.assistants_plan_owner_login.clone(),
+        ))
         .route(
             "/api/console/metrics/analyze/indexes",
             get(analyze_indexes_handler),

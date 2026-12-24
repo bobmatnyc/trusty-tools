@@ -257,7 +257,7 @@ pub(crate) fn list_media(
                 let keep = dirs.into_iter().filter(|d| {
                     !d.starts_with('.')
                         && !SKIP_DIRS.contains(&d.as_str())
-                        && !(dir == base && d == ARCHIVE_DIR)
+                        && (dir != base || d != ARCHIVE_DIR)
                 });
                 let mut subdirs: Vec<(String, Vec<String>)> = keep
                     .filter(|d| {

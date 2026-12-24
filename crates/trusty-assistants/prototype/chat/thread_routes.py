@@ -12,8 +12,8 @@ What:
   name (400 when unknown).
 - ``GET /api/threads[?assistant=<id>]`` lists every registered assistant's
   threads, newest first, without turns, and ``projects``: one entry per
-  document root, per project those threads use, and per other project in the
-  registry (``project_entries``, #12453).
+  document root and per project those threads use (``project_entries``,
+  #12453); #14069: no other registry project, so no discovered entry.
 - ``GET <prefix>/projects`` answers the projects a thread may be moved to:
   each document root's name, the assistant's default, ``Unsorted`` and every
   project the assistant's threads already use; ``entries`` gives each one's
@@ -147,9 +147,9 @@ def projects(server: Any, assistant: Any) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def project_entries(server: Any, names: list[str], every: bool = False) -> list[dict[str, Any]]:
-    """#12453: each project's ``{"name", "title", "path"}`` from the read-only registry; ``every`` adds its other projects."""
-    return project_registry.entries(names, server.doc_roots.folders(), getattr(server, "registry_home", None), every)
+def project_entries(server: Any, names: list[str]) -> list[dict[str, Any]]:
+    """#12453: each label's ``{"name", "title", "path"}`` from the read-only registry; #14069: no unjoined registry project."""
+    return project_registry.entries(names, server.doc_roots.folders(), getattr(server, "registry_home", None))
 
 
 def serve_global(handler: Any) -> bool:
@@ -163,7 +163,7 @@ def serve_global(handler: Any) -> bool:
     items.sort(key=lambda t: t["updated"], reverse=True)
     names = [r["name"] for r in handler.server.doc_roots.describe()] + [t["project"] for t in items]
     handler._json(HTTPStatus.OK, {"threads": items, "assistants": [a.id for a in listed],
-                                  "projects": project_entries(handler.server, names, every=True)})  # #12453: the Projects tab
+                                  "projects": project_entries(handler.server, names)})  # #14069: labels only, no discovery
     return True
 
 
