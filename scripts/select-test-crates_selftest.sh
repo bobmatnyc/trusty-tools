@@ -177,8 +177,36 @@ assert_eq "deny.toml prints all crates" \
 # #7777 ruling (c): was "scripts/** prints all crates".
 assert_eq "an unreferenced scripts/** path prints nothing" \
   "" "$(run scripts/some-gate.sh)"
-assert_eq "an unknown path prints all crates (fail open)" \
-  "${ALL_EIGHT}" "$(run some/unclassified/path.rs)"
+
+# #14240: a path no rule knows holds the selection. hold_case <label> <paths
+# to be named, space-separated> <selector args>... runs in HOLD_DIR.
+echo "fixture: an unclassified path holds the selection (#14240)"
+HOLD_EXIT=10
+HOLD_DIR="${FIXTURE}"
+HOLD_ERR="${WORK}/hold.stderr"
+HOLD_SCRIPT="${SCRIPT}"
+hold_case() {
+  local label="$1" named="$2" out rc
+  shift 2
+  out="$(cd "${HOLD_DIR}" && bash "${HOLD_SCRIPT}" "$@" 2>"${HOLD_ERR}")"
+  rc=$?
+  assert_eq "${label} -> hold, no crate" "exit ${HOLD_EXIT}, stdout ''" "exit ${rc}, stdout '${out}'"
+  assert_eq "${label}: every path is named, and no other" "${named}" \
+    "$(sed -n 's/^select-test-crates: unclassified path: //p' "${HOLD_ERR}" | sort | paste -s -d ' ' -)"
+  assert_eq "${label}: stderr gives the next step" "1" \
+    "$(grep -c 'HOLD: .*scripts/select-test-crates\.sh.*scripts/select-test-crates_selftest\.sh' "${HOLD_ERR}")"
+}
+hold_case "an unknown path" "some/unclassified/path.rs" --files some/unclassified/path.rs
+hold_case "four unknown paths" "a/b new.txt q/r z/y" --files a/b z/y new.txt q/r
+hold_case "an unknown path after a crate's file" "odd/x" --files crates/leaf/src/lib.rs odd/x
+hold_case "an unknown path before a crate's file" "odd/x" --files odd/x crates/leaf/src/lib.rs
+hold_case "an unknown path beside a docs file" "odd/x" --files docs/a.md odd/x
+hold_case "an unknown path beside a path that selects ALL" "odd/x" --files Cargo.toml odd/x Cargo.lock
+hold_case "an unknown path beside the canary, which fails open here" "odd/x" \
+  --files .github/workflows/ci.yml odd/x
+hold_case "an unknown path with --cargo-args" "odd/x" --cargo-args --files odd/x crates/leaf/src/lib.rs
+hold_case "a directory under crates/ that is no member" "crates/nobody/src/lib.rs" \
+  --files crates/nobody/src/lib.rs
 
 echo "fixture: a broken cargo prints all crates and exits 0"
 cat >"${STUB_DIR}/cargo" <<'EOF'
@@ -190,6 +218,8 @@ broken_out="$(cd "${FIXTURE}" && PATH="${STUB_DIR}:${PATH}" bash "${SCRIPT}" --f
 broken_exit=$?
 assert_eq "broken cargo metadata -> all crates" "${ALL_EIGHT}" "${broken_out}"
 assert_eq "broken cargo metadata -> exit 0" "0" "${broken_exit}"
+assert_eq "broken cargo metadata: no path can be classified -> all crates" "${ALL_EIGHT}" \
+  "$(cd "${FIXTURE}" && PATH="${STUB_DIR}:${PATH}" bash "${SCRIPT}" --files odd/x 2>/dev/null)"
 
 echo "fixture: --cargo-args mode"
 assert_eq "isolated --cargo-args -> -p isolated" \
@@ -212,6 +242,9 @@ echo "fixture: --staged mode sees an untracked file"
 staged_out="$(cd "${FIXTURE}" && bash "${SCRIPT}" --staged 2>/dev/null)"
 assert_eq "untracked crates/top/src/extra.rs -> top (--staged sees untracked too)" \
   "top" "${staged_out}"
+mkdir -p "${FIXTURE}/odd" && echo x >"${FIXTURE}/odd/untracked"
+hold_case "--staged: an untracked unknown path beside a crate's file" "odd/untracked" --staged
+rm -rf "${FIXTURE}/odd"
 rm -f "${FIXTURE}/crates/top/src/extra.rs"
 
 echo "fixture: empty change set fails open"
@@ -262,6 +295,36 @@ assert_eq "--range with an unresolvable ref fails open -> all crates" \
 assert_eq "--range --cargo-args does not swallow --cargo-args as the range value" \
   "-p base -p consumer1 -p consumer2 -p devonly -p isolated -p leaf -p mid -p top" \
   "$(cd "${FIXTURE}" && bash "${SCRIPT}" --range --cargo-args 2>/dev/null)"
+
+# ---------------------------------------------------------------------------
+# #14240: both sides of a delete and of a rename are classified, and a rule
+# for a path that is gone releases the hold.
+# ---------------------------------------------------------------------------
+echo "fixture: deleted and renamed unclassified paths (#14240)"
+hr() { (cd "${FIXTURE}" && "$@") >/dev/null 2>&1; }
+hr mkdir -p old
+hr bash -c 'echo 1 >old/a; echo 2 >old/b; echo // >crates/leaf/src/extra.rs; git add -A; git commit -qm old'
+HR_BASE="$(cd "${FIXTURE}" && git rev-parse HEAD)"
+hr git rm -q old/a
+hr git commit -qm delete
+hold_case "a deleted unknown path" "old/a" --range "${HR_BASE}..HEAD"
+hr git reset -q --hard "${HR_BASE}"
+hr git mv old/a crates/leaf/src/a
+hr git commit -qm out
+hold_case "a rename out of an unknown directory" "old/a" --range "${HR_BASE}..HEAD"
+hr git reset -q --hard "${HR_BASE}"
+hr git mv crates/leaf/src/extra.rs old/extra.rs
+hr git commit -qm in
+hold_case "a rename into an unknown directory" "old/extra.rs" --range "${HR_BASE}..HEAD"
+hr git reset -q --hard "${HR_BASE}"
+hr git mv old new
+hr git commit -qm both
+hold_case "a renamed unknown directory" "new/a new/b old/a old/b" --range "${HR_BASE}..HEAD"
+# The way out for a path that is gone: rules match names, not files.
+sed 's#^    docs/\* | website/\*)$#    docs/* | website/* | old/* | new/*)#' "${SCRIPT}" >"${WORK}/with-rule.sh"
+assert_eq "a rule for the former directory releases the hold" "exit 0, stdout ''" \
+  "$(out="$(cd "${FIXTURE}" && bash "${WORK}/with-rule.sh" --range "${HR_BASE}..HEAD" 2>/dev/null)"; echo "exit $?, stdout '${out}'")"
+hr git reset -q --hard "${RANGE_SHA}"
 
 # ---------------------------------------------------------------------------
 # nested workspace member reached through an early fail-open (#7777 review
@@ -739,8 +802,10 @@ version = "0.1.0"
 edition = "2021"' crates/fresh/src/lib.rs 'pub fn x() {}')"
 sa git rm -rq crates/gone
 sa git commit -qm "delete crate"
-assert_eq "anchor R6: a crate manifest deleted -> all crates (fails open)" \
-  "${SR_ALL}" "$(cd "${SR_ADD}" && bash "${SCRIPT}" --range "${SA_BASE}..HEAD" 2>/dev/null)"
+# #14240: the files of a removed crate belong to no member, so they hold.
+HOLD_DIR="${SR_ADD}"
+hold_case "anchor R6: a crate manifest deleted" "$(cd "${SR_ADD}" && git diff --name-only "${SA_BASE}..HEAD" | sort | paste -s -d ' ' -)" \
+  --range "${SA_BASE}..HEAD"
 sa git reset -q --hard "${SA_BASE}"
 
 # The literal scan needs git; outside a repo it must fail open, never answer
@@ -936,23 +1001,25 @@ LK_APP="echo x >assistants-app-native/project.yml; echo x >assistants-app-native
 lk_case "native app: its files -> nothing, each named" \
   "" "assistants-app-native/project.yml selects no crate" "${LK_APP}"
 lk_said "native app: the second file is named too" "assistants-app-native/iPhone/a.swift selects no crate"
-for look in assistants-app-native-x/a.swift assistants-app/a.swift assistants-app-nativ/a.swift \
+HOLD_DIR="${LK}"
+for look in assistants-app-native-x/a.swift assistants-app-nativ/a.swift \
   other/assistants-app-native/a.swift Assistants-app-native/a.swift assistants-app-native.yml; do
-  assert_eq "native app: look-alike ${look} -> all" "${LK_ALL}" "$(lk_sel --files "${look}")"
-  lk_said "native app: look-alike ${look}" "${look}: a path no rule knows"
+  hold_case "native app: look-alike ${look}" "${look}" --files "${look}"
 done
+assert_eq "native app: assistants-app/ has its own rule (#14240) -> nothing" "" "$(lk_sel --files assistants-app/a.swift)"
 # A path that is not in git's own form can hide the file it names.
 for odd in assistants-app-native/../crates/m1/src/lib.rs docs/../crates/m1/src/lib.rs \
   crates/lone/../m1/src/lib.rs ../x docs/.. .. \
   scripts/./go.sh docs/. ./docs/a.md scripts//go.sh scripts/ /docs/a.md; do
-  assert_eq "odd path ${odd} -> all" "${LK_ALL}" "$(lk_sel --files "${odd}")"
-  lk_said "odd path ${odd}" "${odd}: a path no rule knows"
+  hold_case "odd path ${odd}" "${odd}" --files "${odd}"
 done
 assert_eq "dots inside a name are no parent segment -> nothing" "" \
   "$(lk_sel --files docs/a..b/x docs/.../x docs/..a docs/a.. docs/.a .github/x assistants-app-native/a..b/x)"
 assert_eq "dots inside a name under a crate -> that crate" "lone" "$(lk_sel --files crates/lone/a..b/.../x)"
-lk_case "native app beside an unknown path -> all" \
-  "${LK_ALL}" "strange/file.xyz: a path no rule knows" "${LK_APP}; mkdir strange; echo x >strange/file.xyz"
+lk_commit "${LK_APP}; mkdir strange; echo x >strange/file.xyz"
+hold_case "native app beside an unknown path" "strange/file.xyz" --range "${LK_BASE}..HEAD"
+lk_commit "${LK_BUMP}; mkdir strange; echo x >strange/file.xyz"
+hold_case "a member bump beside an unknown path" "strange/file.xyz" --range "${LK_BASE}..HEAD"
 lk_case "native app beside a member bump -> the member + dependents" \
   "m1
 m2" "assistants-app-native/project.yml selects no crate" "${LK_APP}; ${LK_BUMP}"
@@ -1181,6 +1248,59 @@ sed 's#^trusty-mcp crates/trusty-memory/src/transport/uds.rs$#no-such-crate crat
 assert_eq "live: SOURCE_READERS non-member crate -> all crates" \
   "$(live_run Cargo.lock)" \
   "$(cd "${REPO_ROOT}" && bash "${WORK}/select-test-crates-nonmember.sh" --files crates/trusty-memory/src/transport/uds.rs 2>/dev/null)"
+
+# #14240: no tracked path is unclassified. The guard asks the real classifier
+# about every tracked file, so a new top-level path fails here, with its name,
+# until scripts/select-test-crates.sh has a rule for it.
+echo "live: every tracked path has a rule (#14240)"
+tracked_err="${WORK}/tracked.stderr"
+(cd "${REPO_ROOT}" && bash "${SCRIPT}" --check-tracked >/dev/null 2>"${tracked_err}")
+tracked_rc=$?
+n_tracked="$(cd "${REPO_ROOT}" && git ls-files | wc -l | tr -d ' ')"
+if [ "${tracked_rc}" -eq 0 ] && [ "${n_tracked}" -gt 1000 ] &&
+  grep -qx "select-test-crates: note: all ${n_tracked} tracked paths have a rule" "${tracked_err}"; then
+  assert_eq "guard: every tracked path has a rule" "0" "${tracked_rc}"
+else
+  fail "guard: exit ${tracked_rc}; add a rule to scripts/select-test-crates.sh and a case here for: $(tail -n 5 "${tracked_err}")"
+fi
+# The guard can fail: without the LICENSE rule it names LICENSE.
+sed 's/^    LICENSE | LICENSE-\*/    NO-SUCH-FILE/' "${SCRIPT}" >"${WORK}/no-license-rule.sh"
+HOLD_DIR="${REPO_ROOT}"
+HOLD_SCRIPT="${WORK}/no-license-rule.sh"
+hold_case "guard: a tracked path without a rule" "LICENSE" --check-tracked
+HOLD_SCRIPT="${SCRIPT}"
+# The rules added for the paths that had none. What reads each path is in the
+# selector, at the rule or at its SOURCE_READERS line.
+live_all="$(live_run Cargo.toml)"
+for p in .config/nextest.toml mise.toml .gitignore .trusty-tools/trusty-memory.yaml; do
+  assert_eq "live: ${p} -> all crates" "${live_all}" "$(live_run "${p}")"
+done
+assert_eq "live: paths no crate reads -> nothing" "" "$(live_run LICENSE install.sh cliff.toml \
+  .pre-commit-config.yaml .secrets.baseline .dev-dep-edge-allowlist.tsv .doc-number-allowlist.tsv \
+  .generation-artifact-allowlist.tsv .line-cap-allowlist.tsv .test-pointer-allowlist.tsv \
+  .claude-mpm/INSTRUCTIONS.md assistants-app/server.py deploy/systemd/trusty-search.service \
+  docker/sled/launch.sh python/trusty-browser/pyproject.toml testdata/drift/mem-search/baseline.json \
+  tests/test-install-path.sh vmtest-harness/vmtest workers/okf-extract/src/main.rs)"
+assert_eq "live: Makefile names a launchd label -> trusty-common" "trusty-common" "$(live_run Makefile)"
+while read -r p want; do
+  assert_eq "live: ${p} -> its readers" "${want}" "$(live_run "${p}" | paste -s -d ' ' -)"
+done <<'EOF'
+.claude/skills/cargo-commands/SKILL.md trusty-code
+.sld-lint-allowlist.tsv trusty-sld-lint
+.trusty-mpm.toml trusty-mpm
+issue-state.yaml trusty-mpm
+python/trusty-architect/skills/x.md trusty-mpm
+python/trusty-architect/scripts/datg.py trusty-architect trusty-mpm
+testdata/claude_md_excludes_parity.json trusty-code trusty-mpm
+workers/summarizer-convert/rust-toolchain.toml trusty-installer
+EOF
+# Read at run time by a library, or compiled in: the dependents count too.
+for c in trusty-agents-common trusty-architect trusty-assistants trusty-code trusty-common trusty-mpm trusty-review; do
+  live_has "live: content/skills/tm.md -> ${c}" "${c}" content/skills/tm.md
+done
+for c in trusty-memory trusty-assistants; do
+  live_has "live: vendor/hnsw_rs -> ${c}" "${c}" vendor/hnsw_rs/src/lib.rs
+done
 
 # #12648: build files the launchd label scan reads select trusty-common.
 echo "live: this repo's own launchd label scan scope (#12648)"

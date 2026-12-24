@@ -50,7 +50,7 @@ stub() {
   rm -f "${WORK}/stub-called"
 }
 
-plan() { (cd "$REPO" && GITHUB_OUTPUT="" "${WORK}/ci-affected-test-plan.sh" "$@" 2>/dev/null); }
+plan() { (cd "$REPO" && GITHUB_OUTPUT="" GITHUB_STEP_SUMMARY="${SUMMARY:-}" "${WORK}/ci-affected-test-plan.sh" "$@" 2>/dev/null); }
 field() { printf '%s\n' "$1" | awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1) }'; }
 
 # 1. docs_only=true answers nothing and never consults the selector.
@@ -178,6 +178,34 @@ else fail "--max-legs 1 features pass: $out"; fi
 stub 2
 if plan -- --files x >/dev/null; then fail "selector exit 2 was swallowed"; else pass "selector failure -> non-zero exit"; fi
 
+# 7b. #14240: the selector's hold (exit 10) is its own answer: exit 10, no crate
+# list, `trusty_common=held` for the lanes job, the paths in the log and in the
+# step summary. A crate the selector printed all the same is not planned.
+{
+  echo '#!/usr/bin/env bash'
+  echo 'echo trusty-mpm'
+  echo 'echo "select-test-crates: unclassified path: odd/new file.x" >&2'
+  echo 'echo "select-test-crates: unclassified path: z.y" >&2'
+  echo 'echo "select-test-crates: HOLD: next step text" >&2'
+  echo 'exit 10'
+} >"${WORK}/select-test-crates.sh"
+: >"${WORK}/summary.md"
+out="$(cd "$REPO" && GITHUB_OUTPUT="" GITHUB_STEP_SUMMARY="${WORK}/summary.md" \
+  "${WORK}/ci-affected-test-plan.sh" -- --files x 2>"${WORK}/hold.log")"
+rc=$?
+if [ "$rc" -eq 10 ] && [ "$(field "$out" trusty_common)" = held ] &&
+  field "$out" reason | grep -q '^held: 2 unclassified' &&
+  ! printf '%s\n' "$out" | grep -qE '^(count|crates|matrix)='; then
+  pass "selector hold -> exit 10, trusty_common=held, no crate list"
+else fail "selector hold: exit ${rc}: $out"; fi
+held=0
+for want in 'odd/new file.x' 'z.y' 'next step text'; do
+  grep -qF "$want" "${WORK}/hold.log" && grep -qF "$want" "${WORK}/summary.md" && held=$((held + 1))
+done
+if [ "$held" -eq 3 ] && grep -q '^::error::' "${WORK}/hold.log"; then
+  pass "selector hold -> the paths and the next step are in the log and the summary"
+else fail "selector hold report: log '$(cat "${WORK}/hold.log")' summary '$(cat "${WORK}/summary.md")'"; fi
+
 # 8. An unknown argument is a usage error.
 plan --bogus >/dev/null
 if [ $? -eq 2 ]; then pass "unknown argument -> exit 2"; else fail "unknown argument not rejected"; fi
@@ -186,6 +214,10 @@ if [ $? -eq 2 ]; then pass "unknown argument -> exit 2"; else fail "unknown argu
 cp "${REPO}/scripts/select-test-crates.sh" "${WORK}/select-test-crates.sh"
 out="$(plan -- --files docs/reference/ci-gates.md)"
 if [ "$(field "$out" count)" = 0 ]; then pass "live: docs path -> count=0"; else fail "live docs: $out"; fi
+# #14240: the real selector's hold reaches the plan as a hold.
+plan -- --files crates/trusty-mpm/src/lib.rs odd/new.x >/dev/null
+rc=$?
+if [ "$rc" -eq 10 ]; then pass "live: an unclassified path -> exit 10"; else fail "live unclassified path: exit ${rc}"; fi
 # #7777 ruling 2026-09-23 23:17Z: the job's helper scripts select the canary.
 out="$(plan -- --files scripts/ci-free-disk-space.sh)"
 if [ "$(field "$out" count)" = 1 ] && [ "$(field "$out" crates)" = "trusty-mpm" ] &&
