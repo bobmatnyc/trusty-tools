@@ -5,12 +5,14 @@ Isolation: everything lives in one new temporary folder. It holds a private HOME
 script's own (the default name and `-L tm-ws-<own name>`), a copy of scripts/, schemas/ and templates/ as the Architect directory, made-up
 ledgers, and the dashboard on a free port of 127.0.0.1. The environment is built from nothing, so no setting of the caller reaches a child,
 and `tm` and `tailscale` are stubs that fail. It never contacts the machine's own tmux servers, sessions, tm daemon or dashboard.
-Cleanup, also after a failure, Ctrl-C or SIGTERM: it ends the one dashboard process it started, runs kill-server on the two socket paths
-inside its own folder, then removes the folder.
+The dashboard and the daily check run with LC_ALL=C, as under a service manager that sets no UTF-8 locale: tmux then prints `_` for every
+tab unless it is asked with -u.
+Cleanup, also after a failure, Ctrl-C, SIGTERM or SIGHUP: it ends the one dashboard process it started, runs kill-server on the two socket
+paths inside its own folder, then removes the folder. A tmux server that could not be ended makes the run fail.
 What: every live agent session of both servers is counted and a plain shell is not; the goals of GET /api/il are the ledger's, also after
 a change; the daily check reads never, ok, then failed after a ledger is cut off; no ledger file is written; the page carries the parts
 that show all this. It needs tmux and Python 3.12 or later, no node and no browser.
-Usage: python3 tests/smoke_live_sessions.py      (exit 0: every step passed; 1: a step failed; 2: tmux is missing)
+Usage: python3 tests/smoke_live_sessions.py      (exit 0: every step passed; 1: a step or the cleanup failed; 2: tmux is missing)
 pytest does not collect this file; tests/test_dashboard_goal_ledger.py runs the page's own functions.
 """
 import hashlib
@@ -62,6 +64,7 @@ class Smoke:
         self.env = {"HOME": self.home, "TMUX_TMPDIR": self.tmux_dir, "TMPDIR": tmp, "PATH": self.bin + os.pathsep + os.environ.get("PATH", os.defpath),
                     "LC_ALL": "C.UTF-8", "TERM": "xterm", "SHELL": "/bin/sh", "XDG_DATA_HOME": os.path.join(self.home, "data"), "XDG_RUNTIME_DIR": self.home,
                     "TRUSTY_DATA_DIR_OVERRIDE": os.path.join(self.home, "data"), "TM_HEALTH": "off", "PYTHONDONTWRITEBYTECODE": "1"}
+        self.no_locale = dict(self.env, LC_ALL="C")   # for the code under test; the script's own tmux calls keep UTF-8
         os.symlink(sys.executable, os.path.join(self.bin, "claude"))   # a program whose process is called claude
         for name in ("tm", "tailscale"):
             os.chmod(write(os.path.join(self.bin, name), "#!/bin/sh\nexit 1\n"), 0o755)
@@ -69,11 +72,11 @@ class Smoke:
     def socket(self, name):
         return os.path.join(self.tmux_dir, f"tmux-{os.getuid()}", name)
 
-    def tmux(self, name, *args, check=True):
+    def tmux(self, name, *args):
         """tmux on the server `name` inside this script's folder, by socket path: it can reach no other server."""
         os.makedirs(os.path.dirname(self.socket(name)), mode=0o700, exist_ok=True)
         r = subprocess.run(["tmux", "-S", self.socket(name), "-f", "/dev/null", *args], env=self.env, capture_output=True, text=True, timeout=20)
-        if check and r.returncode:
+        if r.returncode:
             raise Failed(f"tmux {args[0]} on {name}: {r.stderr.strip()}")
         return r.stdout
 
@@ -123,7 +126,7 @@ class Smoke:
             self.port = s.getsockname()[1]
         with open(os.path.join(self.t, "server.log"), "w") as log:
             self.server = subprocess.Popen([sys.executable, os.path.join(self.arch, "scripts", "dashboard-serve.py"), "--port", str(self.port)],
-                                           env=self.env, cwd=self.arch, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+                                           env=self.no_locale, cwd=self.arch, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         end = time.monotonic() + WAIT_S
         while True:
             try:
@@ -140,7 +143,7 @@ class Smoke:
         result = os.path.join(self.arch, "local", "il-check.json")
         if os.path.exists(result):
             os.unlink(result)   # so a second run on the same day is due
-        r = subprocess.run([sys.executable, "-c", "import sys, il_check; il_check.step(sys.argv[1], log=print)", self.arch], env=self.env,
+        r = subprocess.run([sys.executable, "-c", "import sys, il_check; il_check.step(sys.argv[1], log=print)", self.arch], env=self.no_locale,
                            cwd=os.path.join(self.arch, "scripts"), capture_output=True, text=True, timeout=60)
         if r.returncode or not os.path.exists(result):
             raise Failed(f"the daily check saved no result: {r.stdout}{r.stderr}")
@@ -183,6 +186,8 @@ class Smoke:
             step(f"the page has {part}", part in text, True)
 
     def close(self):
+        """End what was started; False when a tmux server could not be ended. A server that is already gone is no failure."""
+        ended = True
         if self.server and self.server.poll() is None:
             self.server.terminate()
             try:
@@ -193,9 +198,12 @@ class Smoke:
         for name in ("default", WS):
             if os.path.exists(self.socket(name)):
                 try:
-                    self.tmux(name, "kill-server", check=False)
-                except (OSError, subprocess.SubprocessError) as e:
-                    print(f"cleanup: {name}: {e}", file=sys.stderr)
+                    self.tmux(name, "kill-server")
+                except (Failed, OSError, subprocess.SubprocessError) as e:
+                    if not (isinstance(e, Failed) and any(gone in str(e) for gone in ("no server running", "No such file or directory"))):
+                        print(f"cleanup: {name}: {e}", file=sys.stderr)
+                        ended = False
+        return ended
 
 
 def main():
@@ -206,6 +214,8 @@ def main():
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
+    if signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:   # under nohup it stays ignored
+        signal.signal(signal.SIGHUP, stop)
     tmp = os.path.realpath(tempfile.mkdtemp(prefix="tm-smoke-", dir="/tmp"))   # short: a unix socket path has room for about 100 bytes
     smoke, code = None, 1
     try:
@@ -217,11 +227,11 @@ def main():
     except Exception as e:   # any error is a failed smoke run, and cleanup still follows
         print(f"FAIL {type(e).__name__}: {e}", file=sys.stderr)
     finally:
-        for s in (signal.SIGTERM, signal.SIGINT):
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(s, signal.SIG_IGN)   # a second signal must not cut the cleanup short
         try:
-            if smoke:
-                smoke.close()
+            if smoke and not smoke.close():
+                code = 1
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     print("smoke: passed" if code == 0 else "smoke: FAILED")
