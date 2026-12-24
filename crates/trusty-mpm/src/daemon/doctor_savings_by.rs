@@ -200,6 +200,38 @@ mod tests {
         assert_eq!(data["totals"]["groups"]["a"]["opportunity_rows"], 1);
     }
 
+    /// #10973: no `compress` row names a subagent. Named groups say so, and
+    /// `unknown` is printed even when it is not among the largest groups.
+    #[test]
+    fn unassignable_savings_read_as_unknown_in_the_message_and_data() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let mut rows: Vec<(&str, u64)> = vec![("main", 40_000)];
+        rows.extend(["b", "c", "d", "e", "f"].map(|a| (a, 8_000)));
+        seed(dir.path(), &rows);
+        std::fs::write(
+            dir.path().join("usage").join("savings.jsonl"),
+            format!(
+                r#"{{"ts":"{DAY}T01:00:00Z","session_id":"s","technique":"compress","tokens_saved":750,"tokens_before":1000,"tool_type":"bash"}}"#
+            ),
+        )
+        .expect("ledger");
+        let check = check(dir.path(), GroupBy::Subagent);
+        let message = &check.message;
+        assert!(
+            message.contains("main: 1 rows, 10000 seen, saved unknown,"),
+            "{message}"
+        );
+        assert!(
+            message.contains("750 saved (cannot be assigned to a subagent)"),
+            "{message}"
+        );
+        assert!(!message.contains(" 0 saved"), "{message}");
+        let groups = &check.data.as_ref().expect("data")["totals"]["groups"];
+        assert!(groups["main"]["tokens_saved"].is_null(), "{groups}");
+        assert_eq!(groups["unknown"]["tokens_saved"], 750, "{groups}");
+        assert!(groups["unknown"]["share_compressed_pct"].is_null());
+    }
+
     #[test]
     fn an_unreadable_day_warns_and_an_empty_window_does_not() {
         let dir = tempfile::tempdir().expect("tmp");

@@ -164,9 +164,10 @@ mod tests {
     }
 
     /// Seed `root` with 13 days of 40 `compress` rows, none yesterday, and one
-    /// Bash opportunity row yesterday carrying `skip_reason`.
-    fn seed_a_drop(root: &Path, skip_reason: &str) {
+    /// Bash opportunity row `age` days before yesterday carrying `skip_reason`.
+    fn seed_a_drop(root: &Path, skip_reason: &str, age: u64) {
         let yesterday = chrono::Utc::now().date_naive() - chrono::Days::new(1);
+        let seen = yesterday - chrono::Days::new(age);
         let mut ledger = String::new();
         for back in 1..WINDOW_DAYS {
             let day = yesterday - chrono::Days::new(u64::from(back));
@@ -180,20 +181,35 @@ mod tests {
         std::fs::create_dir_all(&opportunity).expect("mkdir");
         std::fs::write(root.join("usage").join("savings.jsonl"), ledger).expect("ledger");
         std::fs::write(
-            opportunity.join(format!("{yesterday}.jsonl")),
+            opportunity.join(format!("{seen}.jsonl")),
             format!(
-                r#"{{"ts":"{yesterday}T01:00:00Z","session_id":"s","event":"PostToolUse","tool_type":"bash","tool_name":"git diff","bytes_returned":9,"bytes_scanned":9,"would_compress_bytes":9,"skip_reason":"{skip_reason}"}}"#
+                r#"{{"ts":"{seen}T01:00:00Z","session_id":"s","event":"PostToolUse","tool_type":"bash","tool_name":"git diff","bytes_returned":9,"bytes_scanned":9,"would_compress_bytes":9,"skip_reason":"{skip_reason}"}}"#
             ),
         )
         .expect("opportunity");
     }
 
-    /// #10973: with the rewrite off no `compress` row can be written, so the
-    /// drop is expected; the row says so and does not send anyone to the hook.
+    /// #10973: the hook was off six days ago and has written nothing since, so
+    /// it may be dead; old evidence does not explain yesterday's drop.
+    #[test]
+    fn old_rewrite_off_evidence_does_not_hide_a_dead_hook() {
+        let dir = tempfile::tempdir().expect("tmp");
+        seed_a_drop(dir.path(), "rewrite_off", 6);
+        let check = check_compress_rows(dir.path());
+        assert_eq!(check.status, CheckStatus::Warn, "{}", check.message);
+        assert!(
+            check.message.contains("check the compress hook"),
+            "{}",
+            check.message
+        );
+    }
+
+    /// #10973: with the rewrite off few or no `compress` rows are expected; the
+    /// check says so and does not send anyone to the hook.
     #[test]
     fn a_drop_with_the_rewrite_off_is_ok_and_says_so() {
         let dir = tempfile::tempdir().expect("tmp");
-        seed_a_drop(dir.path(), "rewrite_off");
+        seed_a_drop(dir.path(), "rewrite_off", 0);
         let check = check_compress_rows(dir.path());
         assert_eq!(check.status, CheckStatus::Ok, "{}", check.message);
         assert!(
@@ -213,7 +229,7 @@ mod tests {
     #[test]
     fn no_rows_with_the_rewrite_on_still_warns() {
         let dir = tempfile::tempdir().expect("tmp");
-        seed_a_drop(dir.path(), "no_filter");
+        seed_a_drop(dir.path(), "no_filter", 0);
         let check = check_compress_rows(dir.path());
         assert_eq!(check.status, CheckStatus::Warn, "{}", check.message);
         // No history either: the median is 0, and it must still warn.

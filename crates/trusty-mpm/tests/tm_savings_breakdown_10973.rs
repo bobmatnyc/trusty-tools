@@ -59,14 +59,16 @@ fn files_ending(dir: &Path, suffix: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The one opportunity day file under `home`.
-fn day_file(home: &Path) -> PathBuf {
-    let files: Vec<PathBuf> = files_ending(home, ".jsonl")
+/// The opportunity day files under `home`, oldest first: two when the hooks ran
+/// across midnight UTC.
+fn day_files(home: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = files_ending(home, ".jsonl")
         .into_iter()
         .filter(|p| p.parent().is_some_and(|d| d.ends_with("usage/opportunity")))
         .collect();
-    assert_eq!(files.len(), 1, "{files:?}");
-    files.into_iter().next().expect("one file")
+    assert!(!files.is_empty(), "no opportunity day file");
+    files.sort();
+    files
 }
 
 /// One payload per way a row gets, or does not get, a subagent name.
@@ -112,7 +114,10 @@ fn a_hook_row_names_the_subagent_its_event_carries() {
     for payload in payloads() {
         run_hook(home.path(), &payload);
     }
-    let text = std::fs::read_to_string(day_file(home.path())).expect("day file");
+    let text: String = day_files(home.path())
+        .iter()
+        .map(|p| std::fs::read_to_string(p).expect("day file"))
+        .collect();
     let agents: Vec<Value> = text
         .lines()
         .map(|l| serde_json::from_str::<Value>(l).expect("row")["agent"].clone())
@@ -155,7 +160,7 @@ fn tm_doctor_shows_savings_per_tool_and_per_subagent_in_both_forms() {
     }
     // Four stored rows and twelve dropped: 75% of the day is missing.
     std::fs::write(
-        day_file(home.path()).with_extension("dropped"),
+        day_files(home.path())[0].with_extension("dropped"),
         ".".repeat(12),
     )
     .expect("drop counter");
@@ -172,13 +177,22 @@ fn tm_doctor_shows_savings_per_tool_and_per_subagent_in_both_forms() {
     };
     let by_tool = check("savings_by_tool");
     let by_agent = check("savings_by_subagent");
+    let tools = &by_tool["data"]["totals"]["groups"];
+    assert_eq!(tools["mcp"]["opportunity_rows"], 1, "{by_tool}");
+    assert_eq!(tools["mcp"]["tokens_saved"], 0, "{by_tool}");
     assert_eq!(
-        by_tool["data"]["totals"]["groups"]["mcp"]["opportunity_rows"],
-        1
+        tools["subagent (Agent result)"]["opportunity_rows"], 1,
+        "{by_tool}"
     );
     let agents = &by_agent["data"]["totals"]["groups"];
     assert_eq!(agents["rust-engineer"]["opportunity_rows"], 1, "{by_agent}");
     assert_eq!(agents["unknown"]["opportunity_rows"], 1, "{by_agent}");
+    for name in ["rust-engineer", "main"] {
+        assert!(agents[name]["tokens_saved"].is_null(), "{by_agent}");
+    }
+    assert_eq!(agents["unknown"]["tokens_saved"], 0, "{by_agent}");
+    let message = by_agent["message"].as_str().expect("message");
+    assert!(message.contains("saved unknown"), "{message}");
     for row in [&by_tool, &by_agent] {
         assert_eq!(row["data"]["totals"]["dropped_share_pct"], 75.0, "{row}");
         let message = row["message"].as_str().expect("message");

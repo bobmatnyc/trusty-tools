@@ -219,20 +219,35 @@ mod tests {
         );
     }
 
+    /// Write one `rewrite_off` Bash row `age` days ago.
+    fn seed_rewrite_off(root: &Path, age: u64) {
+        let day = chrono::Utc::now().date_naive() - chrono::Days::new(age);
+        let opportunity = root.join("usage").join("opportunity");
+        std::fs::create_dir_all(&opportunity).expect("mkdir");
+        std::fs::write(
+            opportunity.join(format!("{day}.jsonl")),
+            format!(
+                r#"{{"ts":"{day}T01:00:00Z","session_id":"s","event":"PostToolUse","tool_type":"bash","tool_name":"git diff","bytes_returned":9,"bytes_scanned":9,"would_compress_bytes":9,"skip_reason":"rewrite_off"}}"#
+            ),
+        )
+        .expect("write");
+    }
+
+    /// #10973: the last row said off, but that was a week ago; the hook may have
+    /// stopped firing, so the empty ledger still warns.
+    #[test]
+    fn no_rows_with_old_rewrite_off_evidence_still_warns() {
+        let dir = tempfile::tempdir().expect("temp root");
+        seed_rewrite_off(dir.path(), 7);
+        let check = check_tool_output_compression(dir.path());
+        assert_eq!(check.status, CheckStatus::Warn, "{}", check.message);
+    }
+
     /// #10973: with the rewrite off an empty ledger is the expected state.
     #[test]
     fn no_rows_with_the_rewrite_off_is_ok_and_says_so() {
         let dir = tempfile::tempdir().expect("temp root");
-        let today = chrono::Utc::now().format("%Y-%m-%d");
-        let opportunity = dir.path().join("usage").join("opportunity");
-        std::fs::create_dir_all(&opportunity).expect("mkdir");
-        std::fs::write(
-            opportunity.join(format!("{today}.jsonl")),
-            format!(
-                r#"{{"ts":"{today}T01:00:00Z","session_id":"s","event":"PostToolUse","tool_type":"bash","tool_name":"git diff","bytes_returned":9,"bytes_scanned":9,"would_compress_bytes":9,"skip_reason":"rewrite_off"}}"#
-            ),
-        )
-        .expect("write");
+        seed_rewrite_off(dir.path(), 0);
 
         let check = check_tool_output_compression(dir.path());
 
