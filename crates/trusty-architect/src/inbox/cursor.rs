@@ -4,13 +4,16 @@
 //! the ack is a cursor beside the queue, so the queue itself is never edited.
 //! What: [`Inbox::messages`] reads `pm-messages.jsonl` in order, one entry
 //! per distinct line (id `sha1(line)[:12]`); [`Inbox::unread`] lists those
-//! with no row in `pm-acks.jsonl`. [`Inbox::ack`] and [`Inbox::ack_through`]
+//! with no row in `pm-acks.jsonl` (#13300: the wake-only list keeps every
+//! MCP-channel row, whatever its kind). [`Inbox::ack`] and [`Inbox::ack_through`]
 //! append ack rows; an MCP-channel message (source `mcp`, session `mcp:*`)
 //! with no row in `mcp-replies.jsonl` is refused by `ack` and skipped by
 //! `ack_through` unless `no_reply_needed`, which prefixes the outcome
 //! `no-reply-needed: `. [`Inbox::record_wake_result`] keeps
 //! `pm-wake-alert.json`; [`Inbox::push_due`] lists (and marks) the escalation
-//! file's push-due ids. [`fn@line`] is the one-line rendering every list uses.
+//! file's push-due ids. [`fn@line`] is the one-line rendering every list uses;
+//! #13300: it starts with the origin tag and renders every row-derived field
+//! through `poller::wake_render`.
 //! Known gap: the classification reason (`pm_intake.classify`'s second
 //! element) is not carried; nothing in this slice prints it.
 //! Test: `inbox_cursor_matches_python_goldens` (tests/inbox_parity.rs).
@@ -20,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use crate::classify::alerts::iso;
 use crate::poller::digest::pm_message_wakes;
+use crate::poller::wake_render;
 use crate::profiles::odict::{as_str, dict, get, get_mut, set, setdefault, text};
 use crate::pyjson_load::{PyInt, PyValue, loads};
 use crate::pystr::{collapse_space, splitlines};
@@ -93,26 +97,58 @@ fn ids_in(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// `_line(m)`: `id ts session kind [PR#n] [head[:10]] text[:120]`.
+/// Why: every unread, escalation and hook list shows a message through this
+/// one line, and `pm-messages.jsonl` is a file any local writer can append
+/// to; a forged row must not show owner-marker-like text there (#13300).
+/// What: `pm_cursor._line(m)` at Architect pin `3422ecff`: the origin tag
+/// (`[pm]`, `[MCP]`, or the fixed owner-panel tag), the id, the ts in the UTC
+/// stamp shape (else `?`), the session through `render` (else `?`), the kind
+/// (else `kind?`), `PR#n` and `head[:10]` through `render`; then a panel
+/// row's `task=` id (32 characters at most) and nothing else, or for any other
+/// row the rendered text, whitespace runs collapsed, 120 characters at most.
+/// Test: `cursor_line_matches_the_pinned_render` (tests/inbox_render_13300.rs).
 pub fn line(m: &Message) -> String {
+    // #13300: Python `str(m.get(k) or "?")`.
     let or_q = |k: &str| {
         m.field(k)
             .filter(|v| truthy(v))
             .map_or_else(|| "?".to_owned(), py_str)
     };
-    let mut bits = vec![m.id.clone(), or_q("ts"), or_q("session"), or_q("kind")];
+    let panel = as_str(m.field("source")) == Some(wake_render::SOURCE);
+    let tag = if panel {
+        wake_render::PANEL_TAG
+    } else if m.is_mcp() {
+        "[MCP]"
+    } else {
+        "[pm]"
+    };
+    let kind = m.field("kind").map(super::to_json);
+    let mut bits = vec![
+        tag.to_owned(),
+        m.id.clone(),
+        wake_render::render_ts(as_str(m.field("ts"))),
+        wake_render::render(&or_q("session")),
+        wake_render::render_kind(kind.as_ref()),
+    ];
     if let Some(pr) = m.field("pr").filter(|v| truthy(v)) {
-        bits.push(format!("PR#{}", py_str(pr)));
+        bits.push(wake_render::render(&format!("PR#{}", py_str(pr))));
     }
     if let Some(h) = m.field("head").filter(|v| truthy(v)) {
-        bits.push(py_str(h).chars().take(10).collect());
+        // #13300: render first, then cut, as `render(str(head))[:10]`.
+        bits.push(wake_render::take(&wake_render::render(&py_str(h)), 10));
+    }
+    if panel {
+        // #13300: a panel row shows its task id, never its own text.
+        let task = wake_render::take(&wake_render::render(&or_q("task_id")), 32);
+        bits.push(format!("task={task}"));
+        return bits.join(" ");
     }
     let raw = m
         .field("text")
         .filter(|v| truthy(v))
         .map_or_else(String::new, py_str);
-    // `re.sub(r"\s+", " ", t).strip()` is the whitespace runs collapsed.
-    let text: String = collapse_space(&raw).chars().take(TEXT_CHARS).collect();
+    // `re.sub(r"\s+", " ", render(t)).strip()` is the whitespace runs collapsed.
+    let text = wake_render::take(&collapse_space(&wake_render::render(&raw)), TEXT_CHARS);
     format!("{} {text}", bits.join(" "))
 }
 
@@ -168,12 +204,14 @@ impl Inbox {
         ids_in(&self.path("mcp-replies.jsonl"))
     }
 
-    /// `unread(wake_only)`: unacked messages in order.
+    /// `unread(wake_only)`: unacked messages in order; `wake_only` keeps `wake` rows and every MCP row.
+    /// Test: `unread_wake_only_keeps_an_mcp_hold_row` (tests/inbox_mcp_hold_13300.rs).
     pub fn unread(&self, wake_only: bool) -> Vec<Message> {
         let done = self.acked_ids();
         self.messages()
             .into_iter()
-            .filter(|m| !done.contains(&m.id) && (!wake_only || m.cls() == "wake"))
+            // #13300: an outside agent waits on an MCP reply whatever the kind (pin R9).
+            .filter(|m| !done.contains(&m.id) && (!wake_only || m.cls() == "wake" || m.is_mcp()))
             .collect()
     }
 
@@ -237,17 +275,20 @@ impl Inbox {
         }
         let stranded = self.split_stranded(&todo, &msgs);
         if !stranded.is_empty() && !no_reply_needed {
-            // #12320 (bundled #12249): no seeded command writes a reply yet; name the no-reply ack.
+            // #13477: name the Rust reply writer, then the Rust no-reply ack.
+            let replies: Vec<String> = stranded
+                .iter()
+                .map(|i| format!("trusty-architect-mcp reply {i} \"<text>\""))
+                .collect();
             let cmds: Vec<String> = stranded
                 .iter()
                 .map(|i| {
-                    format!(
-                        "python3 scripts/pm_intake.py ack {i} --outcome \"<text>\" --no-reply-needed"
-                    )
+                    format!("trusty-architect-inbox ack {i} --outcome \"<text>\" --no-reply-needed")
                 })
                 .collect();
             return Ok(Err(AckError(format!(
-                "MCP message has no reply; the sender would stay pending. No seeded command writes a reply yet; to ack without one: {}",
+                "MCP message has no reply; the sender would stay pending. Reply (writes the reply and the ack): {}; to ack without one: {}",
+                replies.join("; "),
                 cmds.join("; ")
             ))));
         }

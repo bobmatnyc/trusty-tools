@@ -297,9 +297,11 @@ pub(super) fn tmux_options_row(
 /// What: the three option probes on `server` (`None` is the default server)
 /// within `budget`, and not at all while an earlier probe of `key` still
 /// blocks. Then `Unknown` naming `label` (#4005: a probe that timed out
-/// learned nothing), never `Ok`.
+/// learned nothing), never `Ok`, even when some options were read (#13880).
 /// Test: `a_hung_workspace_server_reads_unknown_within_the_budget`,
-/// `a_hung_default_server_reads_unknown_within_the_budget_12689`.
+/// `a_hung_default_server_reads_unknown_within_the_budget_12689`,
+/// `a_server_that_hangs_mid_probe_reads_unknown_13880`,
+/// `a_probe_that_ends_in_time_keeps_its_row_13880`.
 fn bounded_server_check(
     bin: &str,
     server: Option<&str>,
@@ -311,8 +313,12 @@ fn bounded_server_check(
     let (probe_bin, probe_server) = (bin.to_owned(), server.map(str::to_owned));
     let observed = crate::core::tmux_server::bounded_probe(key, budget, move || {
         // #12689: the probe thread kills its own tmux client at `budget`.
-        observe_server(&probe_bin, probe_server.as_deref(), budget)
-    });
+        let started = std::time::Instant::now();
+        let observed = observe_server(&probe_bin, probe_server.as_deref(), budget);
+        // #13880: a probe that used up its budget did not answer, whoever times out first.
+        (started.elapsed() < budget).then_some(observed)
+    })
+    .flatten();
     match observed {
         Some(observed) => build_tmux_options_check(observed, expected),
         None => DoctorCheck::new(
@@ -399,6 +405,9 @@ mod tests {
         wait_until("the first probe to be killed", || {
             !crate::core::tmux_server::probe_in_flight(&key)
         });
+        // #10429: a loaded host can kill the first client before its `echo`
+        // runs, so count the calls from here, not from zero.
+        let before = on_server_calls(&log);
         // A probe with a longer budget blocks; a run during it spawns nothing.
         let blocking = {
             let (bin, dir) = (bin.clone(), dir.path().to_path_buf());
@@ -406,7 +415,7 @@ mod tests {
             std::thread::spawn(move || tmux_options_row(&bin, &dir, &spec(), long))
         };
         wait_until("the blocking probe to reach the server", || {
-            on_server_calls(&log) == 2 && crate::core::tmux_server::probe_in_flight(&key)
+            on_server_calls(&log) == before + 1 && crate::core::tmux_server::probe_in_flight(&key)
         });
         let again = tmux_options_row(&bin, dir.path(), &spec(), budget);
         assert_eq!(again.status, CheckStatus::Unknown, "{}", again.message);
@@ -415,7 +424,7 @@ mod tests {
         let calls = std::fs::read_to_string(&log).expect("log");
         assert_eq!(
             on_server_calls(&log),
-            2,
+            before + 1,
             "the hung server was probed while a probe blocked: {calls}"
         );
     }
@@ -486,6 +495,77 @@ mod tests {
             "{}",
             row.message
         );
+    }
+
+    /// The default server's row for a fake tmux running `body`, its probe
+    /// always ending before the caller's timer (#13880).
+    fn row_when_the_probe_ends_first(body: &str, budget: std::time::Duration) -> DoctorCheck {
+        let dir = crate::test_support::hermetic_temp_dir();
+        let bin = dir.path().join("fake-tmux");
+        let script = format!("#!/bin/sh\n[ -n \"$TM_13880_WARM\" ] && exit 0\n{body}\n");
+        trusty_common::exec_stub::write_executable(&bin, script).expect("fake tmux");
+        // A warm stub: the first exec of a new script can stall on its own.
+        let warmed = std::process::Command::new(&bin)
+            .env("TM_13880_WARM", "1")
+            .status()
+            .expect("warm the stub");
+        assert!(warmed.success(), "{warmed:?}");
+        let bin = bin.to_string_lossy().into_owned();
+        crate::core::tmux_server::with_probe_ending_first(|| {
+            tmux_options_row(&bin, dir.path(), &spec(), budget)
+        })
+    }
+
+    /// #13880 regression (Fail-Open Check): a server that hangs at any of the
+    /// three options, its probe ending before the caller's timer, reads
+    /// `Unknown` as not answering. Red on 78084f4c05, which read `Ok` once one
+    /// option had been answered.
+    // #10748: `$HOME` as the tests above.
+    #[serial_test::serial]
+    #[test]
+    fn a_server_that_hangs_mid_probe_reads_unknown_13880() {
+        let budget = std::time::Duration::from_secs(1);
+        for body in [
+            "case \"$*\" in *history-limit*) echo 100000; exit 0 ;; esac\nexec sleep 30",
+            "case \"$*\" in *history-limit*) echo 100000; exit 0 ;; *mouse*) echo on; exit 0 ;; \
+             esac\nexec sleep 30",
+            "exec sleep 30",
+        ] {
+            let row = row_when_the_probe_ends_first(body, budget);
+            assert_eq!(row.status, CheckStatus::Unknown, "{body}: {}", row.message);
+            assert!(
+                row.message.contains("tmux server 'default' did not answer"),
+                "{body}: {}",
+                row.message
+            );
+        }
+    }
+
+    /// #13880: a probe that ends within its budget keeps the row it earned: a
+    /// server that answers, no server running, and no tmux binary.
+    // #10748: `$HOME` as the tests above.
+    #[serial_test::serial]
+    #[test]
+    fn a_probe_that_ends_in_time_keeps_its_row_13880() {
+        let budget = std::time::Duration::from_secs(30);
+        let answers = "case \"$*\" in *history-limit*) echo 100000 ;; *mouse*) echo on ;; \
+                       *alternate-screen*) echo off ;; esac";
+        let row = row_when_the_probe_ends_first(answers, budget);
+        assert_eq!(row.status, CheckStatus::Ok, "{}", row.message);
+
+        let dir = crate::test_support::hermetic_temp_dir();
+        let missing = dir.path().join("no-tmux").to_string_lossy().into_owned();
+        for row in [
+            row_when_the_probe_ends_first("exit 1", budget),
+            tmux_options_row(&missing, dir.path(), &spec(), budget),
+        ] {
+            assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+            assert!(
+                row.message.contains("no tmux binary, or no server running"),
+                "{}",
+                row.message
+            );
+        }
     }
 
     /// The spec these tests compare against — tm's shipped defaults.

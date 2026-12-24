@@ -31,8 +31,9 @@
 #     DRIFT             a shipped copy is missing or differs from its source
 #     UNPAIRED          a file under crates/trusty-mpm/src/assets/architect/,
 #                       or under content/instructions/architect/skills/ or
-#                       templates/, is no pair's shipped copy, so no source
-#                       guards it
+#                       templates/, or under crates/trusty-console/src/assets/
+#                       architect-dashboard/ (#13390), is no pair's shipped
+#                       copy, so no source guards it
 #     HYBRID            a monolith in SPLITS holds more than 500 SLOC (the
 #                       scripts/check_line_cap.sh Python rule) and sits beside
 #                       the split modules it was split into, under the
@@ -97,6 +98,9 @@ TAB="$(printf '\t')"
 # then the six D2 skills (review, drift, provisioning, macOS, improvements,
 # host administration), then the dashboard store set and its schemas (P4a-1),
 # then the serve set, the read-only views, the page, Live and vendor (D3b),
+# #13390: the console's crate-local copy of the page (five files) sits beside
+# the trusty-mpm one, so the packaged trusty-console crate embeds it from
+# inside itself,
 # then the P1 dashboard routes, siblings, pending-answers set and design tokens (#10571),
 # then the five Architect agents, their two skills and the claim checker (D3c),
 # then the poller helpers and the #11369 poll cadence scripts (#10571 S2, the last block).
@@ -221,6 +225,11 @@ templates/dashboard/index.html|crates/trusty-mpm/src/assets/architect/dashboard/
 templates/dashboard/live.html|crates/trusty-mpm/src/assets/architect/dashboard/live.html
 templates/dashboard/vendor/marked.umd.js|crates/trusty-mpm/src/assets/architect/dashboard/vendor/marked.umd.js
 templates/dashboard/vendor/purify.min.js|crates/trusty-mpm/src/assets/architect/dashboard/vendor/purify.min.js
+templates/dashboard/index.html|crates/trusty-console/src/assets/architect-dashboard/index.html
+templates/dashboard/live.html|crates/trusty-console/src/assets/architect-dashboard/live.html
+templates/dashboard/tokens.css|crates/trusty-console/src/assets/architect-dashboard/tokens.css
+templates/dashboard/vendor/marked.umd.js|crates/trusty-console/src/assets/architect-dashboard/vendor/marked.umd.js
+templates/dashboard/vendor/purify.min.js|crates/trusty-console/src/assets/architect-dashboard/vendor/purify.min.js
 templates/dashboard/vendor/VERSIONS.md|crates/trusty-mpm/src/assets/architect/dashboard/vendor/VERSIONS.md
 schemas/dashboard/accounts.schema.json|crates/trusty-mpm/src/assets/architect/schemas/dashboard/accounts.schema.json
 schemas/dashboard/briefs.schema.json|crates/trusty-mpm/src/assets/architect/schemas/dashboard/briefs.schema.json
@@ -514,7 +523,8 @@ NL="
 for unpaired_rel in "crates/trusty-mpm/src/assets/architect" \
                     "content/instructions/architect/skills" \
                     "content/instructions/architect/agents" \
-                    "content/instructions/architect/templates"; do
+                    "content/instructions/architect/templates" \
+                    "crates/trusty-console/src/assets/architect-dashboard"; do
   [ -d "$ROOT/$unpaired_rel" ] || continue
   shipped="$(find "$ROOT/$unpaired_rel" -type f ! -name .DS_Store \
     ! -path '*/__pycache__/*' | LC_ALL=C sort)"

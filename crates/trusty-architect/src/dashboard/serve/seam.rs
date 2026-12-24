@@ -208,6 +208,14 @@ pub trait Views: Send + Sync {
     /// # Errors
     /// The view failed.
     fn annotate_items(&self, docs: String) -> Result<String, ViewError>;
+    /// Why: the view memo must see a change to what [`Self::annotate_items`]
+    /// reads outside the store, on the next request (#13585).
+    /// What: the files it reads besides the docs; `None` (the default) when
+    /// unknown, which keeps every items body out of the view memo.
+    /// Test: `a_project_mapping_change_is_seen_on_the_next_get`.
+    fn annotate_inputs(&self) -> Option<Vec<PathBuf>> {
+        None
+    }
     /// `dashboard_media.media_rows(...)` for the sorted wanted types.
     ///
     /// # Errors
@@ -267,5 +275,13 @@ pub trait Views: Send + Sync {
     /// The `--chat` mount, when on.
     fn chat(&self) -> Option<&dyn ChatMount> {
         None
+    }
+    /// `dashboard_http.features()`: which optional backends this install
+    /// serves, as `(name, on)` in answer order. Empty (the default) leaves
+    /// `/config.json` without a `features` key, which the page reads as
+    /// "everything on".
+    // #12717: PR3a-1, the page hides a tab whose routes this build still 404s.
+    fn features(&self) -> Vec<(&'static str, bool)> {
+        Vec::new()
     }
 }

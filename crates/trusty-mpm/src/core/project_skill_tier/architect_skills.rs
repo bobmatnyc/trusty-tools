@@ -291,11 +291,17 @@ const TRUSTY_TOOLS: ShippedSkill = ShippedSkill {
         "c9eea9a0d301ad44dd542f9224b7c39d79f033654047bb5834aa8fa6f610e441",
         "928d3e1d281704467c841b5be3a419a804edb5ff5acd04f363d47a78fad44add",
         // #12441: the text that called the trusty-search memory-limit default
-        // "scaled to the machine"; the compiled-in default is 8192 MB.
+        // "scaled to the machine" without the formula.
         "453b8b783de48c4108e8d2b580a93c375e7a611ba3f10ae64e010b3e23004f9f",
         // #12441: the text that said `tm architect` creates the Architect
         // project; the installer's `tm fleet init --no-launch` does.
         "fdaf584c7c3e036200cf777944af2cb0850ef30954ea05e23ee865435e803ad6",
+        // #12441: the text that gave the memory-limit default as 8192 MB; the
+        // daemon sets 25% of host RAM at start (MemoryPolicy::detect).
+        "5b5412b2531c682cfc56a1f26e64581e680f19aad3657cf0d44ec8ff9e4277e2",
+        // #12441: the text that gave the index-memory-limit default as
+        // memory-limit; the daemon sets 75% of host RAM at start.
+        "b38719727540f36bb369f39d63afdb3ade72d233ef8f20d8d32711d1a5ca72dc",
     ],
 };
 

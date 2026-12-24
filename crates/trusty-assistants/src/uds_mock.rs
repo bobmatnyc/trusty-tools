@@ -15,7 +15,7 @@
 //!
 //! This is a `#[cfg(test)]` module, so it never ships.
 //!
-//! Test: every caller — `memory::trusty_client::tests`,
+//! Test: every caller — `memory::checked_rpc::tests`,
 //! `api::server::workstreams::tests`.
 
 use std::future::Future;

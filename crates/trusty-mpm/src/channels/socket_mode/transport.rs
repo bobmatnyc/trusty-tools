@@ -132,6 +132,16 @@ pub struct LoopbackTransport {
     url: String,
 }
 
+impl LoopbackTransport {
+    /// A loopback transport to `url`, for tests only; production builds one
+    /// only through [`transport_for`], behind the sandbox latch.
+    // #13417: the router's rung-5 tests drive `run` over a loopback server.
+    #[cfg(test)]
+    pub(crate) fn for_test(url: impl Into<String>) -> Self {
+        Self { url: url.into() }
+    }
+}
+
 #[async_trait::async_trait]
 impl SocketTransport for LoopbackTransport {
     async fn connect(&self) -> Result<Box<dyn SocketConn>, String> {

@@ -434,6 +434,21 @@ fn test_error_alerts_only_for_lines_new_since_last_cycle() {
     assert!(kinds(&run(&screen(&new, agents_x()), &mut ps, 0.0).1).is_empty());
 }
 
+// #13398: `Error: Exit code N` is a session's own failed command, not a pane error.
+// #12294 C4a: the post-freeze drift test of the same name in the freeze's
+// tests/test_fleet_poll.py (not on the A3 name lists).
+#[test]
+fn test_exit_code_lines_raise_no_error_alert_but_tracebacks_do() {
+    let mut ps = PaneState::default();
+    run(&screen(&PM_TURN, agents_x()), &mut ps, 0.0);
+    let exit = [&PM_TURN[..], &["  ⎿  Error: Exit code 2"]].concat();
+    assert!(kinds(&run(&screen(&exit, agents_x()), &mut ps, 0.0).1).is_empty());
+    let traceback = [&exit[..], &["Traceback (most recent call last):"]].concat();
+    let alerts = run(&screen(&traceback, agents_x()), &mut ps, 0.0).1;
+    assert_eq!(kinds(&alerts), ["error"]);
+    assert!(alerts[0].detail.contains("Traceback"));
+}
+
 // --- scripts/test_fleet_poll_idle.py: agents anywhere, current_waiting -------
 
 fn r40() -> String {
@@ -535,8 +550,8 @@ fn test_account_field_parsed_and_truncation_ignored() {
         ))
         .account
     };
-    assert_eq!(acct("a@x.com").as_deref(), Some("a@x.com"));
-    let cut = parse_pane(&format!("{} · TM 1 ● | p | ✻a@x.co…\n", rc_base()));
+    assert_eq!(acct("a@example.com").as_deref(), Some("a@example.com"));
+    let cut = parse_pane(&format!("{} · TM 1 ● | p | ✻a@example.c…\n", rc_base()));
     assert_eq!(cut.account, None);
 }
 

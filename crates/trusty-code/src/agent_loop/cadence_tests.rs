@@ -7,6 +7,8 @@ use super::super::CompactionConfig;
 use super::*;
 use crate::agent_loop::with_cadence_env;
 use crate::llm::{ChatMessage, FunctionCall, ToolCall};
+use crate::tools::{RECALL_SESSION_TOOL_NAME, RecallSessionTool, ToolRegistry, WriteFileTool};
+use std::sync::Arc;
 
 fn project_with_settings(json: Option<&str>) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -322,11 +324,11 @@ fn floor_exceeded_warns_not_panics() {
     assert!(!outcome.within_budget);
 }
 
-/// The synthesized summary for a cadence-compacted span references the
-/// durable memory turn range.
-#[test]
-fn summary_references_turn_range() {
+/// Cadence-compact a ten-turn transcript whose run registers `tools`, and
+/// return the text of the first compaction note in the model-facing view.
+fn cadence_note_text(tools: &ToolRegistry) -> String {
     let mut t = Transcript::seed("s", "task");
+    t.sync_registered_tools(tools);
     for turn in 1..=10 {
         push_sized_turn(&mut t, turn, 100);
     }
@@ -337,18 +339,68 @@ fn summary_references_turn_range() {
     let outcome = maybe_cadence_compress(&mut t, &cfg, 2, 1_000_000);
     assert!(outcome.fired);
 
-    let view = t.to_messages();
-    let summary = view
+    t.to_messages()
         .iter()
-        .find(|m| m.content.as_deref().unwrap_or("").contains("[compacted"))
-        .expect("a compacted summary message");
-    let text = summary.content.as_deref().unwrap_or_default();
+        .filter_map(|m| m.content.clone())
+        .find(|text| text.contains("[compacted"))
+        .expect("a compacted summary message")
+}
+
+/// A registry holding `write_file` (the tool `push_sized_turn` calls) and,
+/// when `with_recall` is set, `recall_session` (#13698).
+fn registry_for_note(with_recall: bool) -> ToolRegistry {
+    let mut reg = ToolRegistry::new();
+    reg.register(Arc::new(WriteFileTool::new(std::path::Path::new("."))));
+    if with_recall {
+        reg.register(Arc::new(RecallSessionTool::new(
+            "s-13698",
+            "/nonexistent/13698.sock",
+            "p",
+        )));
+    }
+    reg
+}
+
+/// A run that does not register `recall_session` gets a compaction note that
+/// names no unregistered tool (#13698).
+///
+/// Why: the note told the model to call `recall_session` on runs that never
+/// registered it, and every such call failed with "no schema registered".
+/// What: cadence-compacts a transcript synced to a registry holding only
+/// `write_file`, then asserts the note keeps its turn range, names no
+/// `recall_session`, and names only `write_file` as a tool.
+/// Test: this test.
+#[test]
+fn summary_omits_recall_session_when_not_registered() {
+    let tools = registry_for_note(false);
+    let text = cadence_note_text(&tools);
+
+    assert!(
+        text.contains("turns 1-1"),
+        "the turn-range pointer must survive: {text}"
+    );
+    assert!(
+        !text.contains(RECALL_SESSION_TOOL_NAME),
+        "the note names an unregistered tool: {text}"
+    );
+    assert!(
+        text.contains("(write_file)") && tools.contains("write_file"),
+        "the only tool the note names must be a registered one: {text}"
+    );
+}
+
+/// The synthesized summary for a cadence-compacted span references the
+/// durable memory turn range, and (#13698) names `recall_session` when the
+/// run registers it.
+#[test]
+fn summary_references_turn_range() {
+    let text = cadence_note_text(&registry_for_note(true));
     assert!(
         text.contains("session memory"),
         "summary must reference session memory: {text}"
     );
     assert!(
-        text.contains("recall_session"),
+        text.contains("; use recall_session to retrieve"),
         "summary must reference recall_session: {text}"
     );
     assert!(

@@ -245,8 +245,8 @@ fn verify_one_kickstarts_a_genuinely_down_launchd_daemon() {
 /// supervisor, so every such daemon read `down` and `tctl install` exited 2
 /// with nothing broken.
 /// What: with `launchd: false`, a refused `Launchd` member and a refused
-/// `OwnVerb` member each get a "not applicable on Linux" row, no kickstart and no
-/// poll, and a report of only those rows verifies.
+/// `OwnVerb` member each get a "not applicable on Linux" row read `skipped`
+/// (#14016), no kickstart and no poll, and a report of only those rows verifies.
 /// Test: This is the test.
 #[test]
 fn verify_one_off_macos_excuses_a_refused_launchd_daemon_12875() {
@@ -277,7 +277,8 @@ fn verify_one_off_macos_excuses_a_refused_launchd_daemon_12875() {
             Some(crate::commands::not_applicable::NO_LAUNCHD),
             "{row:?}"
         );
-        assert_eq!(row.health, health_str::DOWN);
+        // #14016: the row reads `skipped`, not `down`.
+        assert_eq!(row.health, health_str::SKIPPED);
         assert!(!row.kickstarted && row.down_state.is_none(), "{row:?}");
         assert!(
             optional_annotation(row).contains("not applicable on Linux"),
@@ -1032,12 +1033,12 @@ fn any_budget_exhausted_detects_any_row() {
 #[test]
 fn root_install_tail_writes_no_mcp_json() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let ok = project_stages(Some(0), dir.path());
+    let ok = project_stages(Some(0), dir.path(), None);
     assert!(
         !dir.path().join(".mcp.json").exists(),
         "uid 0 wrote .mcp.json from the install tail"
     );
-    assert!(ok, "the root skip must not change the install verdict");
+    assert!(ok.ok, "the root skip must not change the install verdict");
 }
 
 /// Selected members for the #12485 tests: two launchd daemons and a non-daemon.

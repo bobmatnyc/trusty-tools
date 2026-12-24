@@ -151,6 +151,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `unshare` — Retired by #7892; prints why and does nothing
 - `memory` — Native palace access and maintenance (#4837, #8352)
   - `forget` — Delete one drawer by id or by slot — the native `memory_forget` (#9340)
+  - `get` — Read one drawer by id — trusty-memory's `memory.drawer_get` (#13438)
   - `import` — Bulk-import a directory of memory `.md` files into a palace
   - `import-auto-memory` — Migrate Claude Code's own auto-memory store into the project's palace
   - `kg` — The knowledge graph — `kg_assert`, `kg_query`, `kg_gaps`
@@ -236,6 +237,9 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
 - `rm` — Remove a managed alias: deregister and delete its project dir (DOC-24)
 - `run` — Start a session for a GitHub repo (`<owner>/<repo>`) or a managed alias
 - `savings` — Tool-output savings read side (#11033)
+  - `record` — Record one Trusty Summarizer measurement on the savings ledger
+    - `build` — One summary build: the model tokens and cost it took
+    - `read` — One read: the whole document against what the reader returned
   - `status` — Per-day tool-output tokens seen, compressed and saved, and why the rest was skipped
 - `secrets` — Store project secrets and list key names: `set`, `list`, `remove`, `import`, `copy`, `assign`, `doctor`. No verb prints a value
   - `__exec-stub` — The helper `exec` runs as its child; never run by hand

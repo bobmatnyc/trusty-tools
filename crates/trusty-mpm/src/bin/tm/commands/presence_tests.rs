@@ -9,7 +9,7 @@ use trusty_mpm::core::presence_local::{Authenticator, PresenceOutcome};
 
 use super::*;
 use crate::commands::pm_guard_trust_anchor::tests::{
-    ARCHITECT, allowlist, bound_env, fixture, pm_env, spoof_env,
+    ARCHITECT, allowlist, architect_table, bound_env, fixture, pm_env, spoof_env, table,
 };
 
 /// A fake authenticator: answers `outcome` and counts its prompts.
@@ -97,4 +97,88 @@ fn presence_local_grants_the_bound_architect_8878() {
         .expect("made on first use");
     let now = presence::unix_secs(std::time::SystemTime::now());
     assert!(presence::check(&root, &ARCHITECT, || Some(key), now).is_ok());
+}
+
+/// #13682: the `!` and Bash-tool shells carry no `CLAUDE_PROJECT_DIR`. The
+/// recorded Architect is the project, every check runs, and the bound
+/// Architect is granted. Unset and empty both resolve.
+#[test]
+fn presence_local_without_claude_project_dir_resolves_the_bound_project_13682() {
+    for project_dir in [None, Some(std::ffi::OsString::new())] {
+        let fx = fixture();
+        let root = fx.home.join(ANCHOR_ROOT);
+        let fake = Fake::new(PresenceOutcome::Granted);
+        let env = HookEnv {
+            project_dir,
+            ..bound_env(&fx)
+        };
+        let path = local(&env, || allowlist(&fx), &fake, &source(&root), &root)
+            .expect("granted without CLAUDE_PROJECT_DIR");
+        assert_eq!(path, grant_path(&root, ARCHITECT.pid));
+        assert_eq!(fake.prompts.get(), 1);
+    }
+}
+
+/// #13682: with `CLAUDE_PROJECT_DIR` unset, a session with no launch record,
+/// or no recorded Architect to resolve, is refused before any prompt.
+#[test]
+fn presence_local_without_claude_project_dir_refuses_an_unbound_session_13682() {
+    let fx = fixture();
+    let root = fx.home.join(ANCHOR_ROOT);
+    let fake = Fake::new(PresenceOutcome::Granted);
+    // Every check passes but the launch record, which was never written.
+    let unrecorded = HookEnv {
+        claude: table(architect_table()),
+        project_dir: None,
+        ..spoof_env(&fx)
+    };
+    let err = local(&unrecorded, || allowlist(&fx), &fake, &source(&root), &root)
+        .expect_err("no launch record");
+    let text = err.to_string();
+    assert!(text.contains("presence unavailable"), "{text}");
+    assert!(text.contains("no Architect launch record"), "{text}");
+    // The launch record exists, but no Architect is recorded in the config.
+    let env = HookEnv {
+        project_dir: None,
+        ..bound_env(&fx)
+    };
+    let err = local(&env, MpmConfig::default, &fake, &source(&root), &root)
+        .expect_err("no recorded Architect");
+    let text = err.to_string();
+    assert!(text.contains("presence unavailable"), "{text}");
+    assert!(
+        text.contains("CLAUDE_PROJECT_DIR=<architect dir> tm presence local"),
+        "{text}"
+    );
+    assert_eq!(fake.prompts.get(), 0, "no prompt was shown");
+    assert!(!grant_path(&root, ARCHITECT.pid).exists());
+}
+
+/// #13682: a set `CLAUDE_PROJECT_DIR` must still agree with the launch
+/// record, even when it names another allow-listed Architect directory.
+#[test]
+fn presence_local_refuses_a_claude_project_dir_that_disagrees_with_the_binding_13682() {
+    let fx = fixture();
+    let root = fx.home.join(ANCHOR_ROOT);
+    let fake = Fake::new(PresenceOutcome::Granted);
+    let other = fx.home.join("other-architect");
+    std::fs::create_dir_all(&other).expect("mkdir other");
+    std::fs::write(other.join(".trusty-mpm.toml"), "profile = \"supervisor\"\n")
+        .expect("write other profile");
+    let config = || {
+        let mut config = allowlist(&fx);
+        if let Some(architect) = config.architect.as_mut() {
+            architect.projects.push(other.clone());
+        }
+        config
+    };
+    let env = HookEnv {
+        project_dir: Some(other.clone().into_os_string()),
+        ..bound_env(&fx)
+    };
+    let err = local(&env, config, &fake, &source(&root), &root).expect_err("other project");
+    let text = err.to_string();
+    assert!(text.contains("another project directory"), "{text}");
+    assert_eq!(fake.prompts.get(), 0, "no prompt was shown");
+    assert!(!grant_path(&root, ARCHITECT.pid).exists());
 }

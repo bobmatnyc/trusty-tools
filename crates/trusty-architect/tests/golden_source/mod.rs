@@ -12,7 +12,7 @@ use serde_json::Value;
 /// then the W3c hook baseline); #12302: the W5b server freeze (after the
 /// eea72b4702 harness change and the de6a0707f5 Briefs views); #12502: the W3c
 /// hook baseline after the 400-character IL line change.
-pub const FREEZES: [&str; 9] = [
+pub const FREEZES: [&str; 12] = [
     "60d8a977506d64d4039c20dd184573f2d0916568",
     "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
     "2088d57a4b5813d1f21ba4d7ca4a02ddf2dd9fef",
@@ -27,6 +27,13 @@ pub const FREEZES: [&str; 9] = [
     "2b2096bf0670bc335aa5e5aa77835d1800997d88",
     // #12298: the W4a re-freeze (dispatch, stamp, hook and fresh goldens; `fresh` fails closed).
     "78fc1e288861491591234216a2dc5647ba689f47",
+    // #12294 C4a: the poller-parity freeze (gh_limit.poll, svc_probe.poll, id_headroom.poll, poller drift).
+    "052219389e5421e6a8779e16c99b5eae2273d9db",
+    // #12294: the datg dash relink and il_dashboard_sync open_item_for freeze (Architect HEAD on 2026-12-15;
+    // the ilsync and ilsync_close goldens; hooks/golden_w3c2.json: ilio warn rows and the questions-queue filter).
+    "8f07e79e0fab359fdeb73548e8a63be72abfd760",
+    // #12087: the runtime_selftest replay freeze (Architect HEAD on 2026-12-19).
+    "c825fbee2131e6c1e995c4a51b8d58dcdc7a873b",
 ];
 
 /// #12433: the trusty-tools commits a golden may record the bundled
@@ -37,6 +44,19 @@ pub const BUNDLED: [&str; 2] = [
     // #12298: the `datg_ready` golden (datg_read.py and datg_store.py changed since the first).
     "30bd7c3ca7b8e81c6be7c7c86585f66e15fd05f8",
 ];
+
+/// #13516: the Architect commit the answer-replay golden (`fixtures/serve_answer`) is recorded from;
+/// the answer rule landed in it (#13515), after the W5b freeze in [`FREEZES`].
+#[allow(dead_code)] // #13516: read by `answer_source_problems` only.
+pub const ANSWER_FREEZE: [&str; 1] = ["c9f26e526474bd815a6c9763f14bb4eb58c06a96"];
+
+/// Why: the answer-replay golden must name the scripts it came from (#13516).
+/// What: [`record_problems`] over `golden["source"]` with [`ANSWER_FREEZE`] as the allowed commit.
+/// Test: `the_answer_replay_cases_match_the_python_golden`.
+#[allow(dead_code)] // #13516: only `dashboard_answer_once` reads it.
+pub fn answer_source_problems(golden: &Value) -> Vec<String> {
+    record_problems(&golden["source"], &ANSWER_FREEZE)
+}
 
 /// Why: a golden recorded from the bundled copy must name it, as a freeze golden names its freeze (#12433).
 /// What: [`record_problems`] over `golden["bundled_source"]`, with [`BUNDLED`] as the allowed commits.

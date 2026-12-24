@@ -61,7 +61,7 @@ def test_inject_block_lists_every_call_and_caps(inbox):
     for _ in range(2):  # no dedupe: identical on every call
         out = pc.inject_block(now=T0 + 20)
         lines = out.splitlines()
-        assert lines[0].startswith("PM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome")
+        assert lines[0].startswith("PM MESSAGES UNREAD (ack with trusty-architect-inbox ack <id> --outcome")
         assert len(lines) == 1 + 10 + 1 and lines[-1] == "+2 more"
         assert "tm-a decision PR#7 abcdef1234" in lines[1]
         assert len(lines[1].split(" ", 6)[6]) <= 120

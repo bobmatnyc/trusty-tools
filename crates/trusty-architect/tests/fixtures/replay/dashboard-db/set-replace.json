@@ -9,7 +9,7 @@
     "--if-version",
     "1",
     "--json",
-    "{\"kind\": \"decision\", \"status\": \"open\", \"title\": \"Replaced\", \"task\": \"T01\", \"options\": [{\"label\": \"Keep (Recommended)\"}, {\"label\": \"Drop\"}]}"
+    "{\"kind\": \"decision\", \"status\": \"open\", \"title\": \"Replaced\", \"task\": \"T01\", \"options\": [{\"label\": \"Keep (Recommended)\"}, {\"label\": \"Drop\"}], \"summary\": \"A sample summary of the item\"}"
   ],
   "stdin": "",
   "env": {
@@ -43,7 +43,7 @@
   "exit": 0,
   "writes": {
     "local/owner-queue/.lock": "",
-    "local/owner-queue/items/D01.json": "{\n  \"kind\": \"decision\",\n  \"options\": [\n    {\n      \"label\": \"Keep (Recommended)\",\n      \"recommended\": true\n    },\n    {\n      \"label\": \"Drop\"\n    }\n  ],\n  \"status\": \"open\",\n  \"task\": \"T01\",\n  \"title\": \"Replaced\",\n  \"version\": 2\n}\n"
+    "local/owner-queue/items/D01.json": "{\n  \"kind\": \"decision\",\n  \"options\": [\n    {\n      \"label\": \"Keep (Recommended)\",\n      \"recommended\": true\n    },\n    {\n      \"label\": \"Drop\"\n    }\n  ],\n  \"status\": \"open\",\n  \"summary\": \"A sample summary of the item\",\n  \"task\": \"T01\",\n  \"title\": \"Replaced\",\n  \"version\": 2\n}\n"
   },
   "clock": 1795784400
 }

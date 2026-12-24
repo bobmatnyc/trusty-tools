@@ -33,6 +33,7 @@ use super::spawn::JobRunner;
 use super::state::SchedState;
 use super::{Layout, SchedError, parity, status};
 use crate::clock::Clock;
+use crate::poller::steps::ledger_factory_live::AUTOSEND_VAR;
 
 /// Everything outside the filesystem a verb touches, injectable.
 pub struct Deps<'a> {
@@ -141,7 +142,8 @@ pub fn execute(argv: &[String], d: &Deps<'_>) -> Result<Outcome, SchedError> {
             let msg = if args.verb == "cutover" {
                 cutover::cutover(&layout, ops, &thresholds(&args), now)?
             } else {
-                cutover::rollback(&layout, ops, now)?
+                // #13852: the config the timeout of a running cycle comes from.
+                cutover::rollback(&layout, ops, now, &config, d.clock)?
             };
             ok(format!("{msg}\n"))
         }
@@ -166,6 +168,8 @@ pub fn execute(argv: &[String], d: &Deps<'_>) -> Result<Outcome, SchedError> {
                 root: root.clone(),
                 log_dir: root.join("local/logs/sched"),
                 path_env: PlistSpec::default_path(&d.home),
+                // #12301 gap 3: the operator's value, for the daemon and its poll job.
+                autosend: get(AUTOSEND_VAR),
             };
             ok(spec.render())
         }

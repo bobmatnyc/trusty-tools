@@ -10,7 +10,7 @@ use serde_json::json;
 use trusty_code::llm::{ChatMessage, ChatRequest, ChatResponse, InferenceAdapter, UsageBlock};
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
-use crate::ask::request_usage::{RequestUsageLine, usage_log_from, wrap};
+use crate::ask::request_usage::{RequestUsageLine, metered, usage_log_from, wrap};
 use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME};
 
 /// The usage block trusty-common builds from a recorded Bedrock Converse
@@ -156,6 +156,7 @@ fn the_env_value_is_made_absolute_in_the_client() {
 async fn an_ask_with_a_usage_log_writes_one_line_per_request() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
+    let ledger = home.stores_dir().join("ask-usage.jsonl");
     let log = tmp.path().join("usage.jsonl");
     let llm = Arc::new(Scripted::new(vec![
         with_usage(
@@ -163,7 +164,7 @@ async fn an_ask_with_a_usage_log_writes_one_line_per_request() {
             bedrock_usage(),
             ERGO,
         ),
-        with_usage(text("Done."), bedrock_usage(), ERGO),
+        with_usage(text("Here it is."), bedrock_usage(), ERGO),
     ]));
     let answer = AskEngine::new(home, llm)
         .with_mcp_config(empty_servers(&tmp))
@@ -171,7 +172,7 @@ async fn an_ask_with_a_usage_log_writes_one_line_per_request() {
         .ask("Find x for me")
         .await
         .unwrap();
-    assert_eq!(answer, "Done.");
+    assert_eq!(answer, "Here it is.");
     assert_eq!(
         lines(&log),
         [
@@ -181,17 +182,27 @@ async fn an_ask_with_a_usage_log_writes_one_line_per_request() {
     );
     let raw = std::fs::read_to_string(&log).unwrap();
     assert!(!raw.contains("Find x"), "{raw}");
+    let metered = std::fs::read_to_string(ledger).unwrap();
+    let rows: Vec<serde_json::Value> = metered
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0]["id"], rows[1]["id"]);
+    assert_eq!(rows[0]["thread"], rows[1]["thread"]);
+    assert!(!metered.contains("Find x"));
 }
 
 #[tokio::test]
-async fn an_ask_without_a_usage_log_writes_no_file() {
+async fn no_study_log_still_meters_the_assistant_thread() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let llm = Arc::new(Scripted::new(vec![with_usage(
-        text("Done."),
+        text("Here it is."),
         bedrock_usage(),
         ERGO,
     )]));
+    let ledger = home.stores_dir().join("ask-usage.jsonl");
     let servers = empty_servers(&tmp);
     let names = || -> Vec<_> {
         let mut names: Vec<_> = std::fs::read_dir(tmp.path())
@@ -204,12 +215,20 @@ async fn an_ask_without_a_usage_log_writes_no_file() {
     let before = names();
     let answer = AskEngine::new(home, llm)
         .with_mcp_config(servers)
+        .with_thread_key(Some("thr_1234567890abcdef".into()))
         .with_request_usage_log(None)
         .ask("Anything")
         .await
         .unwrap();
-    assert_eq!(answer, "Done.");
-    assert_eq!(names(), before, "no usage file is created");
+    assert_eq!(answer, "Here it is.");
+    assert_eq!(names(), before, "no study file is created");
+    let raw = std::fs::read_to_string(ledger).unwrap();
+    let row: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(row["thread"], "thr_1234567890abcdef");
+    assert_eq!(row["usage"]["cache_read_tokens"], 1536);
+    assert!(row["estimated_usd"].is_null());
+    assert!(!raw.contains("Anything"));
+    assert!(!raw.contains("Here it is."));
 }
 
 #[tokio::test]
@@ -235,4 +254,72 @@ async fn a_failed_write_answers_and_leaves_an_index_gap() {
     std::fs::create_dir(&dir).unwrap();
     llm.chat(&request(ERGO)).await.unwrap();
     assert_eq!(lines(&log), [line(1, ERGO, [1834, 212, 1536, 298])]);
+}
+
+const THREAD: &str = "thr_1234567890abcdef";
+
+/// Every row of a metered ledger, parsed.
+fn ledger_rows(path: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .expect("ledger")
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("one ledger row"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_metered_row_stamps_at_with_six_fraction_digits() {
+    // See #12453: Python 3.9 `fromisoformat` reads at most 6 fraction digits.
+    let tmp = tempfile::tempdir().unwrap();
+    let ledger = tmp.path().join("ask-usage.jsonl");
+    let inner = Arc::new(Scripted::new(vec![with_usage(
+        text("one"),
+        bedrock_usage(),
+        ERGO,
+    )]));
+    let llm = metered(inner, ledger.clone(), THREAD.into());
+
+    llm.chat(&request(ERGO)).await.unwrap();
+
+    let rows = ledger_rows(&ledger);
+    let at = rows[0]["at"].as_str().expect("at is a string");
+    let fraction = at
+        .strip_suffix('Z')
+        .and_then(|s| s.rsplit_once('.'))
+        .map(|(_, f)| f)
+        .unwrap_or_else(|| panic!("no UTC fraction in {at}"));
+    assert_eq!(fraction.len(), 6, "{at}");
+    assert!(fraction.bytes().all(|b| b.is_ascii_digit()), "{at}");
+}
+
+#[tokio::test]
+async fn a_lost_metered_write_is_counted_on_the_next_good_write() {
+    // See #12453: the ask still answers, and the next ask's good write to the
+    // same ledger records how many rows were lost.
+    let tmp = tempfile::tempdir().unwrap();
+    let stores = tmp.path().join("stores");
+    let ledger = stores.join("ask-usage.jsonl");
+    let inner: Arc<dyn InferenceAdapter> = Arc::new(Scripted::new(vec![
+        with_usage(text("one"), bedrock_usage(), ERGO),
+        with_usage(text("two"), bedrock_usage(), ERGO),
+        with_usage(text("three"), bedrock_usage(), ERGO),
+    ]));
+
+    let first_ask = metered(Arc::clone(&inner), ledger.clone(), THREAD.into());
+    let first = first_ask.chat(&request(ERGO)).await;
+    assert_eq!(first.unwrap().first_text().as_deref(), Some("one"));
+    assert!(!ledger.exists(), "the stores dir is missing");
+
+    std::fs::create_dir(&stores).unwrap();
+    let next_ask = metered(inner, ledger.clone(), THREAD.into());
+    next_ask.chat(&request(ERGO)).await.unwrap();
+    next_ask.chat(&request(ERGO)).await.unwrap();
+
+    let rows = ledger_rows(&ledger);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[0]["lost"], 1, "{rows:?}");
+    assert_eq!(rows[0]["thread"], THREAD);
+    assert!(rows[1].get("lost").is_none(), "{rows:?}");
+    assert_eq!(rows[1]["usage"]["request_index"], 0);
+    assert!(rows[2].get("lost").is_none(), "the count resets: {rows:?}");
 }

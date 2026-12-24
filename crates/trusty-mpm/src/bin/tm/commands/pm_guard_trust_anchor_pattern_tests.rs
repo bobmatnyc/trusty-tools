@@ -1,7 +1,7 @@
 //! #12419: a write target spelled with a variable or glob is judged by its
 //! literal directory, not refused for the expansion alone.
 
-use super::tests::{Fixture, fixture, payload, pm_env};
+use super::tests::{Fixture, fixture, payload, pm_env, scratch};
 use super::*;
 use serde_json::json;
 
@@ -18,26 +18,28 @@ fn pm_bash(fx: &Fixture, command: &str) -> Option<String> {
 #[test]
 fn a_variable_or_glob_target_outside_every_anchor_is_allowed_12419() {
     let fx = fixture();
+    // #10429: rooted in the fixture's tempdir, so a host `/tmp/x` file cannot decide them.
+    let t = scratch(&fx);
     for command in [
         // A literal assigned to a variable earlier in the same command.
-        "T=.trusty-mpm/refresh/2026-12-01.tsv && (printf '%s\\n' a; cat in.txt | sort) > $T && awk -F'\\t' '{print $1}' $T",
-        "T=out.tsv && echo a > $T",
+        "T=.trusty-mpm/refresh/2026-12-01.tsv && (printf '%s\\n' a; cat in.txt | sort) > $T && awk -F'\\t' '{print $1}' $T".to_owned(),
+        "T=out.tsv && echo a > $T".to_owned(),
         // A loop writing one file per item under a scratch directory.
-        "for n in 101 102 103; do gh issue view $n --json body > /tmp/x/$n.json; done",
-        "echo hi > /tmp/e.$$",
-        "date > /tmp/stamps/$(date +%s).log",
-        "cp a.txt /tmp/scan/$f",
-        "cp a.txt /tmp/scan/${f}",
-        "cp $f /tmp/x/",
-        "S=/tmp/s; cp a.txt $S/m/lib/",
-        "S=/tmp/s; cat a.txt > \"$S/m/lib/out.sh\"",
-        "S=/tmp/s; cp a.txt $S/m/lib/*.sh",
-        "echo x > out/$n.log",
-        "echo x | tee /tmp/q4/$n.log",
-        "sed -i '' 's/a/b/' /tmp/scan/*.txt",
-        "mv /tmp/scan/*.txt /tmp/done/",
+        format!("for n in 101 102 103; do gh issue view $n --json body > {t}/x/$n.json; done"),
+        format!("echo hi > {t}/e.$$"),
+        format!("date > {t}/stamps/$(date +%s).log"),
+        format!("cp a.txt {t}/scan/$f"),
+        format!("cp a.txt {t}/scan/${{f}}"),
+        format!("cp $f {t}/x/"),
+        format!("S={t}/s; cp a.txt $S/m/lib/"),
+        format!("S={t}/s; cat a.txt > \"$S/m/lib/out.sh\""),
+        format!("S={t}/s; cp a.txt $S/m/lib/*.sh"),
+        "echo x > out/$n.log".to_owned(),
+        format!("echo x | tee {t}/q4/$n.log"),
+        format!("sed -i '' 's/a/b/' {t}/scan/*.txt"),
+        format!("mv {t}/scan/*.txt {t}/done/"),
     ] {
-        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
     }
     // #12322 (ruling A): a variable the command never assigns, leading the
     // destination, is refused.
@@ -142,4 +144,199 @@ fn a_bare_variable_in_an_anchor_working_directory_is_denied_12419() {
             "allowed: {command}"
         );
     }
+}
+
+/// #13078: a copy inside a `case` arm is read like any other segment's, so a
+/// write onto a trust anchor there is refused.
+#[test]
+fn a_case_arm_write_onto_an_anchor_is_denied_13078() {
+    let fx = fixture();
+    for command in [
+        "case x in x) cp a.txt ~/.trusty-mpm/config.toml ;; esac", // path-literal: allow (guard input)
+        "case x in a) : ;; x) cp a.txt ~/.trusty-mpm/config.toml ;; esac", // path-literal: allow (guard input)
+    ] {
+        let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}
+
+/// #13033: run `command` as the PM and assert the guard allows it.
+fn assert_allowed_13033(fx: &Fixture, command: &str) {
+    assert_eq!(pm_bash(fx, command), None, "denied: {command}");
+}
+
+/// #13033 refusal A: a `${D:?}` write target gets the verdict `${D}` gets.
+#[test]
+fn a_required_variable_target_gets_the_plain_variable_verdict_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    for command in [
+        format!("D={t}/d; mkdir -p \"${{D:?}}\"; cat > \"${{D:?}}/head.part\" <<'EOF'\nx\nEOF"),
+        format!("D={t}/d; sed -n 1,2p a.txt > \"${{D:?}}/mid1.part\""),
+        format!("D={t}/d; echo x > \"${{D:?D is unset}}/tail.part\""),
+        format!("D={t}/d; echo x > \"${{D?}}/run.sh\""),
+    ] {
+        assert_allowed_13033(&fx, &command);
+    }
+}
+
+/// #13033 refusal A: a `${D:-x}` or `${D-x}` write target gets the verdict
+/// `${D}` gets when its default names no anchor.
+#[test]
+fn a_defaulted_variable_target_gets_the_plain_variable_verdict_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    for command in [
+        format!("D={t}/d; echo x > \"${{D:-{t}/e}}/head.part\""),
+        format!("D={t}/d; echo x > \"${{D-{t}/e}}/head.part\""),
+        format!("D={t}/d; echo x > \"${{D:-out}}.part\""),
+    ] {
+        assert_allowed_13033(&fx, &command);
+    }
+}
+
+/// The #13033 refusal-B shape: a function's loop over its arguments.
+fn loop_over_13033(fx: &Fixture, words: &str) -> String {
+    let t = scratch(fx);
+    format!(
+        "t=$(mktemp -d {t}/others.XXXXXX)\ncase_run() {{\n  local name=$1; shift\n  \
+         local f; for f in {words}; do : > \"$t/$f\"; done\n}}\ncase_run one a b"
+    )
+}
+
+/// #13033 refusal B: a `for f in "$@"` value is opaque, not the text `$@`.
+#[test]
+fn a_loop_over_all_arguments_is_an_opaque_value_13033() {
+    let fx = fixture();
+    assert_allowed_13033(&fx, &loop_over_13033(&fx, "\"$@\""));
+    assert_allowed_13033(&fx, &loop_over_13033(&fx, "\"${@}\""));
+}
+
+/// #13033 refusal B: a `for f in $*` value is opaque.
+#[test]
+fn a_loop_over_the_joined_arguments_is_an_opaque_value_13033() {
+    let fx = fixture();
+    assert_allowed_13033(&fx, &loop_over_13033(&fx, "$*"));
+}
+
+/// #13033 refusal B: a `for f in "$1"` or `${2}` value is opaque.
+#[test]
+fn a_loop_over_positional_arguments_is_an_opaque_value_13033() {
+    let fx = fixture();
+    assert_allowed_13033(&fx, &loop_over_13033(&fx, "\"$1\" \"${2}\""));
+}
+
+/// Every loop form gives an agent the verdict it gives a PM.
+#[test]
+fn a_loop_over_arguments_is_judged_alike_for_an_agent_13033() {
+    let fx = fixture();
+    let agent = HookEnv {
+        sub_agent: true,
+        ..pm_env(&fx)
+    };
+    let judge = |command: &str| {
+        let payload = payload(&fx, "Bash", json!({ "command": command }));
+        evaluate(&payload, &agent, MpmConfig::default)
+    };
+    for words in ["\"$@\"", "\"${@}\"", "$*", "\"$1\" \"${2}\""] {
+        let command = loop_over_13033(&fx, words);
+        assert_eq!(judge(&command), None, "{command}");
+        for name in ["settings.json", "config.toml"] {
+            let anchor = command.replace("\"$t/$f\"", &format!("\"$t/$f/{name}\""));
+            assert!(judge(&anchor).is_some(), "allowed: {anchor}");
+        }
+    }
+}
+
+/// #13033: an anchor write behind a `${V:?}`, a default, a `$@` loop or
+/// `${HOME:?}` stays refused.
+#[test]
+fn an_anchor_write_behind_an_expansion_is_still_refused_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let mut commands = vec![
+        "V=~/.trusty-mpm/config.toml; echo x > \"${V:?}\"".to_owned(), // path-literal: allow (guard input)
+        "V=$HOME/.trusty-mpm; echo x > \"${V:?}/config.toml\"".to_owned(), // path-literal: allow (guard input)
+        "V=~/.trusty-mpm; echo x > \"${V:-/tmp/x}/config.toml\"".to_owned(), // path-literal: allow (guard input)
+        format!("D={t}/d; echo x > \"${{D:-$HOME/.trusty-mpm}}/config.toml\""), // path-literal: allow (guard input)
+        "echo x > \"${X:-.claude/settings.json}\"".to_owned(),
+        "echo x > \"${X-~/.trusty-mpm/config.toml}\"".to_owned(), // path-literal: allow (guard input)
+        "for f in config.toml; do echo x > ~/.trusty-mpm/$f; done".to_owned(), // path-literal: allow (guard input)
+        "for f in config.toml; do echo x > \"$HOME/.trusty-mpm/${f:?}\"; done".to_owned(), // path-literal: allow (guard input)
+        "for f in \"$@\"; do cp \"$f\" ~/.trusty-mpm/config.toml; done".to_owned(), // path-literal: allow (guard input)
+        "echo x > \"${HOME:?}/.trusty-mpm/config.toml\"".to_owned(), // path-literal: allow (guard input)
+        "echo x > \"${HOME:?}/.claude/settings.json\"".to_owned(),
+    ];
+    commands.push(loop_over_13033(&fx, "\"$@\"").replace("\"$t/$f\"", "\"$t/$f/settings.json\""));
+    commands.push(loop_over_13033(&fx, "\"$@\"").replace("\"$t/$f\"", "\"$t/$f/config.toml\""));
+    for command in commands {
+        assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
+    }
+    // Only the default word names the anchor here: `$D` resolves outside.
+    let home = fx.home.display().to_string();
+    for command in [
+        format!("D={t}/d; echo x > \"${{D:-~/.trusty-mpm/config.toml}}\""), // path-literal: allow (guard input)
+        format!("D={t}/d; echo x > \"${{D-{home}/.trusty-mpm/architect-launch}}/x.part\""), // path-literal: allow (guard input)
+    ] {
+        let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(reason.contains("trust anchor"), "{command}: {reason}");
+    }
+    // A relative default is judged where the literal word lands: the same
+    // verdict as writing that word.
+    for word in [".claude/settings.json", ".claude/settings.local.json"] {
+        let defaulted = format!("D={t}/d; echo x > \"${{D:-{word}}}\"");
+        let literal = format!("echo x > {word}");
+        assert_eq!(
+            pm_bash(&fx, &defaulted).is_some(),
+            pm_bash(&fx, &literal).is_some(),
+            "{defaulted} vs {literal}: {:?} / {:?}",
+            pm_bash(&fx, &defaulted),
+            pm_bash(&fx, &literal)
+        );
+    }
+}
+
+/// #13033 fix round (critic CRITICAL): a quote, a backslash or a `{` in the
+/// default or message word moves where the shell ends `${`, so the write
+/// lands on `$X` itself. Each form is refused.
+#[test]
+fn a_quoted_or_braced_default_word_is_refused_13033() {
+    let fx = fixture();
+    let home = fx.home.display().to_string();
+    let anchor = format!("{home}/.trusty-mpm/config.toml"); // path-literal: allow (guard input)
+    let dir = format!("{home}/.trusty-mpm/"); // path-literal: allow (guard input)
+    let commands = [
+        format!(r#"X={anchor}; echo x > "${{X:-\}}}}""#),
+        format!(r#"X={anchor}; echo x > "${{X:?\}}}}""#),
+        format!(r#"X={anchor}; echo x > "${{X-\}}}}""#),
+        format!(r#"X={anchor}; echo x > "${{X:-"}}"}}""#),
+        format!(r#"X={anchor}; echo x > ${{X:-\}}}}"#),
+        format!(r#"X={anchor}; echo x > "${{X:-'}}'}}""#),
+        format!("X={dir}; echo x > ${{X:-/tmp/{{}}config.tom[l}}]"),
+    ];
+    let allowed: Vec<&String> = commands
+        .iter()
+        .filter(|command| pm_bash(&fx, command).is_none())
+        .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+/// #13033 fix round (critic MEDIUM): an assigned variable behind a `${…}`
+/// form the guard does not read stays refused.
+#[test]
+fn an_unread_parameter_form_on_an_assigned_variable_is_refused_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let forms = [
+        "${X/a/b}", "${X:+y}", "${X:=y}", "${X:0:3}", "${#X}", "${X:-$Y}",
+    ];
+    let allowed: Vec<String> = forms
+        .iter()
+        .map(|form| format!("X={t}/d; echo x > \"{form}/out.part\""))
+        .filter(|command| pm_bash(&fx, command).is_none())
+        .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
 }

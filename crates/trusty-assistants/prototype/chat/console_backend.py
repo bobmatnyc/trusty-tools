@@ -33,12 +33,14 @@ import http.client
 import json
 import re
 import socket
+import sys
 import threading
 from typing import Any, Iterable, Optional
 
 CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 17954
 INSTANCE = "uat"
+ASK_KIND_DIGEST = "digest"  # #13525: the one ask kind the console accepts; any other is 400 bad_kind
 ASK_TIMEOUT = 180.0  # uat's own ask timeout is 120 s; the console adds a little
 TURNS_TIMEOUT = 10.0
 PLAN_TIMEOUT = 30.0  # #13112: the console's `ta plan add` runs under a 20 s limit
@@ -70,15 +72,19 @@ class Answer(str):
 
     #13193: ``owner`` is the console's word on whether the ask ran with the owner's write
     tools; ``None`` when the reply has no bool ``owner`` (an older console), never a guess.
+    #13525: ``drafts`` is the reply's ``drafts`` list as received, for display only; ``[]`` when absent.
     """
 
     files: tuple[str, ...]
     owner: Optional[bool]
+    drafts: list[Any]
 
-    def __new__(cls, text: str, files: Iterable[str] = (), owner: Optional[bool] = None) -> "Answer":
+    def __new__(cls, text: str, files: Iterable[str] = (), owner: Optional[bool] = None,
+                drafts: Optional[list[Any]] = None) -> "Answer":
         self = super().__new__(cls, text)
         self.files = tuple(files)
         self.owner = owner
+        self.drafts = list(drafts or [])
         return self
 
 
@@ -254,7 +260,8 @@ class ConsoleBackend:
         return out
 
     def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None,
-            thread_key: Optional[str] = None, thread: Optional[str] = None) -> str:
+            thread_key: Optional[str] = None, thread: Optional[str] = None,
+            kind: Optional[str] = None) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
@@ -263,7 +270,9 @@ class ConsoleBackend:
         ``thread_key``; None leaves the body ``{"question"}``. An id the console would refuse
         (``THREAD_KEY_RE``) raises ``BackendError`` before any request, never an ask on the instance thread.
         #13193: the reply's bool ``owner`` rides on the ``Answer``; anything else is ``None``.
-        Test: ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``.
+        #13525: the reply's ``drafts`` list rides on the ``Answer`` unchanged; a non-list is dropped.
+        ``kind`` goes in the body as ``kind``; only ``ASK_KIND_DIGEST``, else ``BackendError`` before any request.
+        Test: ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
         payload: dict[str, Any] = {"question": question}
@@ -271,6 +280,10 @@ class ConsoleBackend:
             payload["thread_key"] = check_thread_key(thread_key)
         if thread is not None:
             payload["thread_id"] = thread
+        if kind is not None:  # #13525: a digest turn; the console refuses any other kind
+            if kind != ASK_KIND_DIGEST:
+                raise BackendError(f"bad ask kind {kind!r}: only {ASK_KIND_DIGEST!r}")
+            payload["kind"] = kind
         body = self._call("POST", path, payload, ASK_TIMEOUT, key)
         answer = body.get("answer")
         files = body.get("files", [])
@@ -279,7 +292,11 @@ class ConsoleBackend:
         if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
             raise BackendError(f"console ask: files is not a list of names: {json.dumps(body)[:300]}")
         owner = body.get("owner")
-        return Answer(answer, files, owner if isinstance(owner, bool) else None)  # #13193
+        drafts = body.get("drafts")
+        if drafts is not None and not isinstance(drafts, list):  # #13525: the reply still shows, without drafts
+            sys.stderr.write(f"console ask: drafts is not a list, dropped: {json.dumps(drafts)[:120]}\n")
+            drafts = None
+        return Answer(answer, files, owner if isinstance(owner, bool) else None, drafts)  # #13193, #13525
 
     def turns(self, limit: int = 50, instance: str = INSTANCE) -> list[dict[str, str]]:
         """The newest turns of ``instance``, oldest first, as ``{at, question, answer}``.

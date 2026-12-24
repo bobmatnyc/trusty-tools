@@ -8,8 +8,9 @@
 
 use trusty_code::mcp::McpToolSet;
 
-use super::{instance, tool_names, unbound};
-use crate::ask::about_me::AboutTurn;
+use super::{instance, owner_turn, tool_names, unbound};
+use crate::ask::agenda_tool::AGENDA_TOOL_NAME;
+use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::mail::SEND_EMAIL_TOOL_NAME;
@@ -26,14 +27,16 @@ fn grant(home: &AssistantHome, tail: &str) {
     std::fs::write(&path, format!("{seeded}\n{tail}\n")).expect("write config.toml");
 }
 
-/// The names the production registry builder registers for `home`.
+/// The names the production registry builder registers for an owner turn
+/// in `home`.
 fn registered(home: &AssistantHome) -> Vec<String> {
     tool_names(
         &build_registry_bound(
             home,
             &McpToolSet::default(),
             unbound(),
-            AboutTurn::default(),
+            // #12975: a grant is the owner's; a turn with no origin reads only.
+            owner_turn(),
             "ta-ask:test",
         )
         .registry,
@@ -63,6 +66,10 @@ async fn an_instance_with_no_grant_gets_no_own_write_tool() {
         assert!(!has(&names, TASKS_TOOL_NAME), "{tail:?}: {names:?}");
         assert!(!has(&names, CALENDAR_TOOL_NAME), "{tail:?}: {names:?}");
         assert!(has(&names, CONFLICTS_TOOL_NAME), "{tail:?}: {names:?}");
+        // #13773: availability reads need no calendar write grant.
+        assert!(has(&names, AVAILABILITY_TOOL_NAME), "{tail:?}: {names:?}");
+        // #13783: the agenda read needs no grant either.
+        assert!(has(&names, AGENDA_TOOL_NAME), "{tail:?}: {names:?}");
     }
 }
 
@@ -206,4 +213,61 @@ async fn workspace_edit_stays_unregistered_with_every_grant() {
     for tool in WORKSPACE_EDIT_TOOLS {
         assert!(!has(&names, tool), "{tool} is registered: {names:?}");
     }
+}
+
+/// #13773: registering the free-slot read leaves the write-tool set as it
+/// was, ungranted and fully granted, and the tool itself is a read.
+#[tokio::test]
+async fn the_availability_read_leaves_the_write_tool_set_unchanged() {
+    read_leaves_the_write_tool_set_unchanged(AVAILABILITY_TOOL_NAME);
+}
+
+/// #13783: the same for the agenda read: the acting tools are exactly the
+/// ones registered without it, ungranted and fully granted.
+#[tokio::test]
+async fn the_agenda_read_leaves_the_write_tool_set_unchanged() {
+    read_leaves_the_write_tool_set_unchanged(AGENDA_TOOL_NAME);
+}
+
+/// `read` is registered, is a read, and the acting set is the fixed one.
+fn read_leaves_the_write_tool_set_unchanged(read: &str) {
+    use crate::ask::about_me::{is_acting_class, is_read_class};
+    use crate::ask::invite::COPY_TOOL_NAME;
+    use crate::ask::memory_write::{MEMORY_FORGET_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME};
+    use crate::ask::{PROPOSE_HANDOFF_TOOL_NAME, SAVE_MARKDOWN_TOOL_NAME};
+    let ungranted = [
+        COPY_TOOL_NAME,
+        MEMORY_FORGET_TOOL_NAME,
+        MEMORY_REMEMBER_TOOL_NAME,
+        PROPOSE_HANDOFF_TOOL_NAME,
+        SAVE_MARKDOWN_TOOL_NAME,
+    ];
+    let granted = [CALENDAR_TOOL_NAME, TASKS_TOOL_NAME, SEND_EMAIL_TOOL_NAME];
+    for grants in [None, Some(&granted)] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = instance(&tmp);
+        if grants.is_some() {
+            grant(
+                &home,
+                "[grants]\nown_tasks = \"free\"\nown_calendar = \"free\"\nsend_email = \"approve\"",
+            );
+        }
+        let names = registered(&home);
+        assert!(has(&names, read), "{read}: {names:?}");
+        let mut acting: Vec<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|n| is_acting_class(n))
+            .collect();
+        acting.sort();
+        let mut want: Vec<&str> = ungranted
+            .iter()
+            .chain(grants.into_iter().flatten())
+            .copied()
+            .collect();
+        want.sort();
+        assert_eq!(acting, want);
+    }
+    assert!(is_read_class(read), "{read}");
+    assert!(!is_acting_class(read), "{read}");
 }

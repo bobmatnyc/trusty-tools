@@ -45,6 +45,10 @@ pub enum LedgerRecord {
         at: String,
         target: Target,
         task: String,
+        /// #13648: the tc managed session id (a UUID) this key dispatches
+        /// under; `None` on tm, Architect and rows written before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        managed_session_id: Option<String>,
     },
     /// Written after the dispatch returned.
     Done {
@@ -62,6 +66,24 @@ pub enum LedgerRecord {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// #12797: written and synced BEFORE the target is asked to stop the
+    /// key's work. One with no `Cancelled` after it means the stop may or
+    /// may not have reached the target.
+    CancelIntent { v: u32, key: String, at: String },
+    /// #12797: written after the target stopped the work. Terminal: the key
+    /// never dispatches or replays again.
+    Cancelled { v: u32, key: String, at: String },
+    /// #12797: written and synced BEFORE the finished turn is posted, with
+    /// the turn's exact text, so a re-post after a crash is the same turn.
+    NotifyIntent {
+        v: u32,
+        key: String,
+        at: String,
+        text: String,
+    },
+    /// #12797: written after the finished turn was posted. Terminal: the
+    /// key's finish is never posted again.
+    Notified { v: u32, key: String, at: String },
 }
 
 /// What one handoff attempt produced.
@@ -104,6 +126,30 @@ pub struct LedgerEntry {
     pub outcome: Outcome,
     /// #12453: when the key was last marked resolved; a later intent clears it.
     pub resolved: Option<String>,
+    /// #12797: when a cancel was first requested; no later record clears it.
+    pub cancel_requested: Option<String>,
+    /// #12797: when the target stopped the work; terminal.
+    pub cancelled: Option<String>,
+    /// #12797: the finished turn's text, from the first `notify_intent`.
+    pub notify_text: Option<String>,
+    /// #12797: when the finished turn was posted; terminal.
+    pub notified: Option<String>,
+    /// #13648: the managed session id the key's first intent carried.
+    pub managed_session_id: Option<String>,
+    /// #13619: the stamp of the `done` row that recorded the latest
+    /// dispatch; `None` unless the outcome is dispatched.
+    pub dispatched_at: Option<String>,
+}
+
+impl LedgerEntry {
+    /// Whether a cancel is recorded for the key, requested or done.
+    ///
+    /// Why: #12797 — a key with either cancel record never dispatches or
+    /// replays; a requested cancel may already have stopped the work.
+    /// Test: `super::tests::cancel_tests::a_cancelled_key_never_dispatches_or_replays`.
+    pub fn cancel_recorded(&self) -> bool {
+        self.cancel_requested.is_some() || self.cancelled.is_some()
+    }
 }
 
 /// One record type a [`LockedJsonl`] file holds.
@@ -115,13 +161,34 @@ pub(crate) trait JsonlRecord: Serialize + DeserializeOwned {
     const VERSION: u32;
     /// The version this record carries.
     fn version(&self) -> u32;
+
+    /// Whether this build reads a line that parsed; the default accepts
+    /// exactly [`Self::VERSION`].
+    ///
+    /// Why: #13436 — the contact store reads every version up to its own and
+    /// keeps a newer build's line as a skipped record with a warning, so it
+    /// overrides this; every other record keeps the exact-version rule.
+    /// Test: `crate::tasks::tests::store_tests::an_unknown_version_is_an_error`,
+    /// `crate::contacts::tests::store_tests::a_newer_or_unknown_line_is_skipped_with_a_warning`.
+    fn readable(&self) -> Result<(), String> {
+        match self.version() {
+            v if v == Self::VERSION => Ok(()),
+            v => Err(format!("unknown record version {v}")),
+        }
+    }
 }
 
 impl JsonlRecord for LedgerRecord {
     const VERSION: u32 = LEDGER_RECORD_VERSION;
     fn version(&self) -> u32 {
         match self {
-            Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v, .. } => *v,
+            Self::Intent { v, .. }
+            | Self::Done { v, .. }
+            | Self::Resolved { v, .. }
+            | Self::CancelIntent { v, .. }
+            | Self::Cancelled { v, .. }
+            | Self::NotifyIntent { v, .. }
+            | Self::Notified { v, .. } => *v,
         }
     }
 }
@@ -200,10 +267,7 @@ impl<R: JsonlRecord> LockedJsonl<R> {
             let record = std::str::from_utf8(&raw[offset..offset + len])
                 .map_err(|e| e.to_string())
                 .and_then(|text| serde_json::from_str::<R>(text).map_err(|e| e.to_string()))
-                .and_then(|r| match r.version() {
-                    v if v == R::VERSION => Ok(r),
-                    v => Err(format!("unknown record version {v}")),
-                })
+                .and_then(|r| r.readable().map(|()| r))
                 .map_err(|reason| HandoffError::CorruptLedger {
                     path: self.path.clone(),
                     line,
@@ -330,20 +394,9 @@ impl Ledger {
     /// truncated or quarantined.
     /// Test: `super::tests::ledger_tests::a_snapshot_ignores_a_torn_tail_and_never_truncates`.
     pub fn snapshot(path: &Path) -> Result<LedgerSnapshot, HandoffError> {
-        let raw = match std::fs::read(path) {
-            Ok(raw) => raw,
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(ledger_io(path, e)),
-        };
-        let mut records = Vec::new();
-        let mut offset = 0;
-        let mut line = 0;
-        while let Some(len) = raw[offset..].iter().position(|b| *b == b'\n') {
-            line += 1;
-            records.push(parse_line(path, line, &raw[offset..offset + len])?);
-            offset += len + 1;
-        }
-        Ok(LedgerSnapshot { records })
+        Ok(LedgerSnapshot {
+            records: read_unlocked(path)?,
+        })
     }
 
     /// The instance's durable tm session: the handle of the latest
@@ -367,7 +420,12 @@ impl Ledger {
                 } if targets.get(key.as_str()) == Some(&Target::Tm) => {
                     current = Some(handle.clone());
                 }
-                LedgerRecord::Done { .. } | LedgerRecord::Resolved { .. } => {}
+                LedgerRecord::Done { .. }
+                | LedgerRecord::Resolved { .. }
+                | LedgerRecord::CancelIntent { .. }
+                | LedgerRecord::Cancelled { .. }
+                | LedgerRecord::NotifyIntent { .. }
+                | LedgerRecord::Notified { .. } => {}
             }
         }
         current
@@ -388,7 +446,7 @@ impl LedgerSnapshot {
 
     /// The delegations still open, oldest first: each key once.
     ///
-    /// What: a key is open when it is not resolved and its outcome is
+    /// What: a key is open when it is not resolved or cancelled and its outcome is
     /// dispatched (the target holds the work) or unknown (an intent with no
     /// completion, or an unknown result). A failed key is not open: nothing
     /// was sent. Order is each key's first intent.
@@ -407,6 +465,10 @@ impl LedgerSnapshot {
             let Some(entry) = entries.get(key) else {
                 continue;
             };
+            // #12797: a cancelled key's work is stopped; it is not open.
+            if entry.cancelled.is_some() {
+                continue;
+            }
             let status = match (&entry.resolved, &entry.outcome) {
                 (Some(_), _) | (None, Outcome::Failed { .. }) => continue,
                 (None, Outcome::Dispatched { handle, .. }) => DelegationStatus::Dispatched {
@@ -443,15 +505,41 @@ pub enum DelegationStatus {
     OutcomeUnknown,
 }
 
-/// Parse ledger line number `line` (1-based) of `path`.
-fn parse_line(path: &Path, line: usize, bytes: &[u8]) -> Result<LedgerRecord, HandoffError> {
+/// Every newline-terminated record of the [`LockedJsonl`] file at `path`,
+/// read without its lock.
+///
+/// Why: #12453 — a reader (an ask listing open delegations; #13437 the
+/// `task_lists` tool) must never block on, or race with, a writer holding
+/// the lock.
+/// What: an absent file is empty. Every newline-terminated line must parse
+/// at [`JsonlRecord::VERSION`], else [`HandoffError::CorruptLedger`]; an
+/// unterminated last line is ignored (a writer may be mid-append, or
+/// crashed) and the file is never truncated or quarantined.
+/// Test: `super::tests::ledger_tests::a_snapshot_ignores_a_torn_tail_and_never_truncates`,
+/// `crate::tasks::tests::store_tests::a_torn_last_line_keeps_earlier_tasks`.
+pub(crate) fn read_unlocked<R: JsonlRecord>(path: &Path) -> Result<Vec<R>, HandoffError> {
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(ledger_io(path, e)),
+    };
+    let mut records = Vec::new();
+    let mut offset = 0;
+    let mut line = 0;
+    while let Some(len) = raw[offset..].iter().position(|b| *b == b'\n') {
+        line += 1;
+        records.push(parse_line(path, line, &raw[offset..offset + len])?);
+        offset += len + 1;
+    }
+    Ok(records)
+}
+
+/// Parse line number `line` (1-based) of `path`.
+fn parse_line<R: JsonlRecord>(path: &Path, line: usize, bytes: &[u8]) -> Result<R, HandoffError> {
     std::str::from_utf8(bytes)
         .map_err(|e| e.to_string())
-        .and_then(|text| serde_json::from_str::<LedgerRecord>(text).map_err(|e| e.to_string()))
-        .and_then(|r| match r.version() {
-            LEDGER_RECORD_VERSION => Ok(r),
-            v => Err(format!("unknown record version {v}")),
-        })
+        .and_then(|text| serde_json::from_str::<R>(text).map_err(|e| e.to_string()))
+        .and_then(|r| r.readable().map(|()| r))
         .map_err(|reason| HandoffError::CorruptLedger {
             path: path.to_path_buf(),
             line,
@@ -461,19 +549,31 @@ fn parse_line(path: &Path, line: usize, bytes: &[u8]) -> Result<LedgerRecord, Ha
 
 /// Fold `records` per key.
 ///
-/// What: a key's target and task come from its first intent; its outcome is
+/// What: a key's target, task and (#13648) managed session id come from its
+/// first intent; its outcome is
 /// its latest completion, or [`Outcome::OutcomeUnknown`] with
 /// [`NO_COMPLETION`] when an intent is the last completion-bearing record
-/// for it. A `Resolved` record sets `resolved`; a later intent clears it. A
-/// completion or resolution with no intent before it is ignored.
+/// for it. A `Resolved` record sets `resolved`; a later intent clears it.
+/// #12797: `CancelIntent` sets `cancel_requested` (the first one wins) and
+/// `Cancelled` sets `cancelled`; neither is cleared. `NotifyIntent` sets
+/// `notify_text` (the first one wins) and `Notified` sets `notified`;
+/// neither is cleared. #13619: a completion sets `dispatched_at` to its
+/// stamp when it is dispatched, else clears it. A completion,
+/// resolution or cancel record with no intent before it is ignored.
 /// Test: `super::tests::ledger_tests::an_intent_without_completion_reads_outcome_unknown`,
-/// `super::tests::ledger_tests::a_resolution_folds_into_the_entry`.
+/// `super::tests::ledger_tests::a_resolution_folds_into_the_entry`,
+/// `super::tests::cancel_tests::cancel_records_fold_into_the_entry`,
+/// `super::tests::notify_tests::notify_records_fold_into_the_entry`.
 fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
     let mut out: HashMap<String, LedgerEntry> = HashMap::new();
     for record in records {
         match record {
             LedgerRecord::Intent {
-                key, target, task, ..
+                key,
+                target,
+                task,
+                managed_session_id,
+                ..
             } => {
                 let open = Outcome::OutcomeUnknown {
                     error: NO_COMPLETION.to_string(),
@@ -488,16 +588,47 @@ fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
                         task: task.clone(),
                         outcome: open,
                         resolved: None,
+                        cancel_requested: None,
+                        cancelled: None,
+                        notify_text: None,
+                        notified: None,
+                        managed_session_id: managed_session_id.clone(),
+                        dispatched_at: None,
                     });
             }
-            LedgerRecord::Done { key, result, .. } => {
+            LedgerRecord::Done {
+                key, result, at, ..
+            } => {
                 if let Some(entry) = out.get_mut(key) {
                     entry.outcome = result.clone();
+                    // #13619: the finished notice's age counts from here.
+                    entry.dispatched_at =
+                        matches!(result, Outcome::Dispatched { .. }).then(|| at.clone());
                 }
             }
             LedgerRecord::Resolved { key, at, .. } => {
                 if let Some(entry) = out.get_mut(key) {
                     entry.resolved = Some(at.clone());
+                }
+            }
+            LedgerRecord::CancelIntent { key, at, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.cancel_requested.get_or_insert_with(|| at.clone());
+                }
+            }
+            LedgerRecord::Cancelled { key, at, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.cancelled = Some(at.clone());
+                }
+            }
+            LedgerRecord::NotifyIntent { key, text, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.notify_text.get_or_insert_with(|| text.clone());
+                }
+            }
+            LedgerRecord::Notified { key, at, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.notified = Some(at.clone());
                 }
             }
         }

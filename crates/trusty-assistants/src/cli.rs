@@ -7,8 +7,8 @@
 //! dispatched ahead of the old startup path.
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
-//! `approve` (#12453), `list` (#11742), `stop` or `agenda` (#12453), `tui` (#12453 I6), `okg ingest`
-//! (#12453), `plan` (#12835) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
+//! `approve` (#12453), `list` (#11742), `status` (#13064), `stop` or `agenda` (#12453), `tui` (#12453 I6), `okg ingest`
+//! (#12453), `plan` (#12835), `tasks` (#13437), `contacts` (#13436), `settings` (#14063) or `runner` (#12951); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
 //! here opens a network listener; `tui` is an HTTP client of the chat server
 //! only.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
@@ -52,6 +52,8 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " list                  List the assistant instances `ask` accepts\n  ",
     env!("TA_BIN_NAME"),
+    " status [--all] [<instance>]\n                        The running ask daemons and the build each reports\n  ",
+    env!("TA_BIN_NAME"),
     " ask <instance> <question…>\n                        Ask an assistant instance (starts its daemon on demand)\n  ",
     env!("TA_BIN_NAME"),
     " ask-daemon <instance> Run an instance's ask daemon (started by `ask`)\n  ",
@@ -60,11 +62,15 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " handoff <instance> --resolve <key> [--note <text…>]\n                        Mark a handoff dealt with; it is no longer listed as open\n  ",
     env!("TA_BIN_NAME"),
+    " handoff <instance> --status|--result <key>\n                        Show a handoff's state or output; starts no run\n                        --result exits 0 result, 1 unknown key, 3 no result,\n                        4 state unavailable; --status exits 0, 1 or 4\n  ",
+    env!("TA_BIN_NAME"),
     " stop <instance> [--confirm <nonce>]\n                        Stop an instance for good (two steps; no resume verb)\n  ",
     env!("TA_BIN_NAME"),
     " agenda <instance> list|add|done …\n                        Keep an instance's goals and commitments\n  ",
     env!("TA_BIN_NAME"),
-    " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed (tc, tm or architect); --yes dispatches it\n  ",
+    " approve <instance> <key> [--yes]\n                        Show a handoff or write action an assistant proposed; --yes runs it\n  ",
+    env!("TA_BIN_NAME"),
+    " decline <instance> <key>\n                        Decline a proposed handoff or write action; it never runs\n  ",
     env!("TA_BIN_NAME"),
     " tui [--url <server>]  The chat in the terminal, a client of the chat server\n  ",
     env!("TA_BIN_NAME"),
@@ -72,7 +78,13 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " plan add|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
     env!("TA_BIN_NAME"),
-    " runner run|install-agent\n                        Serve every assistant instance in one process (`runner --help`)\n\n\
+    " tasks lists|list-new|add|show|edit|done|reopen|cancel|share …\n                        An assistant's native task lists (`tasks --help`)\n  ",
+    env!("TA_BIN_NAME"),
+    " contacts ingest|list|threshold|export|import …\n                        An assistant's work and personal contact tiers (`contacts --help`)\n  ",
+    env!("TA_BIN_NAME"),
+    " runner run|install-agent\n                        Serve every assistant instance in one process (`runner --help`)\n  ",
+    env!("TA_BIN_NAME"),
+    " settings <family> get|set …\n                        The configuration the console serves as JSON (`settings --help`)\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 
@@ -122,13 +134,28 @@ pub fn run_to_completion() -> Result<()> {
         eprintln!("{failed}");
         std::process::exit(i32::from(crate::okg_ingest_cli::EXIT_ITEMS_FAILED));
     }
-    // #12835: a refused `ta plan` request exits 2; the console maps it to a 4xx.
+    // #12835, #13437, #13436, #14063: a refused plan, tasks, contacts or
+    // settings request exits 2; the console maps it to a 4xx.
     if let Err(e) = &result
-        && let Some(refused) = e.downcast_ref::<crate::plan::PlanError>()
-        && refused.is_refusal()
+        && let Some((refused, code)) = crate::cli_verbs::refusal_exit(e)
     {
         eprintln!("Error: {refused}");
-        std::process::exit(i32::from(crate::plan::EXIT_REFUSED));
+        std::process::exit(i32::from(code));
+    }
+    // #12797: `ta handoff --result` printed a state that holds no result.
+    if let Err(e) = &result
+        && let Some(missing) = e.downcast_ref::<crate::handoff::status::NoResult>()
+    {
+        eprintln!("Error: {missing}");
+        std::process::exit(i32::from(crate::handoff::status::EXIT_NO_RESULT));
+    }
+    // #13648, #13604: `ta handoff --status|--result` could not read the target's
+    // state.
+    if let Err(e) = &result
+        && let Some(unread) = e.downcast_ref::<crate::handoff::status::StateUnavailable>()
+    {
+        eprintln!("Error: {unread}");
+        std::process::exit(i32::from(crate::handoff::status::EXIT_STATE_UNAVAILABLE));
     }
     result
 }
@@ -156,8 +183,12 @@ enum Command {
     Handoff,
     /// #12453: `approve <instance> <key>`, an approval-gated handoff.
     Approve,
+    /// #13350: `decline <instance> <key>`, the refusal of a proposed handoff.
+    Decline,
     /// #11742: `list`, the instance homes.
     List,
+    /// #13064: `status [--all] [<instance>]`, the running daemons' builds.
+    Status,
     /// #12453: `stop <instance> [--confirm <nonce>]`.
     Stop,
     /// #12453: `agenda <instance> list|add|done …`.
@@ -168,8 +199,14 @@ enum Command {
     Okg,
     /// #12835: `plan add|list|pause|resume|delete …`.
     Plan,
+    /// #13437: `tasks lists|list-new|add|show|edit|done|reopen|cancel|share …`.
+    Tasks,
+    /// #13436: `contacts ingest|list|threshold|export|import …`.
+    Contacts,
     /// #12951: `runner run|install-agent`, the Assistant Runner.
     Runner,
+    /// #14063: `settings <family> get|set …`, the console config routes.
+    Settings,
     Unknown(String),
 }
 
@@ -196,13 +233,18 @@ fn classify(args: &[String]) -> Command {
         Some(crate::ask::daemon::DAEMON_VERB) => Command::AskDaemon,
         Some("handoff") => Command::Handoff,
         Some("approve") => Command::Approve,
+        Some("decline") => Command::Decline,
         Some("list") => Command::List,
+        Some("status") => Command::Status,
         Some("stop") => Command::Stop,
         Some("agenda") => Command::Agenda,
         Some("tui") => Command::Tui,
         Some("okg") => Command::Okg,
         Some("plan") => Command::Plan,
+        Some("tasks") => Command::Tasks,
+        Some("contacts") => Command::Contacts,
         Some("runner") => Command::Runner,
+        Some("settings") => Command::Settings,
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -252,13 +294,18 @@ pub async fn run() -> Result<()> {
         // #13006: approve and handoff errors can hold a key; escape them for display.
         Command::Handoff => crate::handoff::shown_result(run_handoff(&args[2..]).await),
         Command::Approve => crate::handoff::shown_result(run_approve(&args[2..]).await),
+        Command::Decline => crate::handoff::shown_result(run_decline(&args[2..]).await),
         Command::List => run_list(),
+        Command::Status => crate::cli_status::run_status(&args[2..]).await,
         Command::Stop => crate::cli_lifecycle::run_stop(&args[2..]).await,
         Command::Agenda => crate::cli_lifecycle::run_agenda(&args[2..]),
         Command::Tui => Ok(crate::tui::run(&args[2..]).await?),
         Command::Okg => crate::okg_ingest_cli::run(&args[1..]).await,
         Command::Plan => crate::plan::cli::run(&args[2..]).await,
+        Command::Tasks => crate::tasks::cli::run(&args[2..]).await,
+        Command::Contacts => crate::contacts::cli::run(&args[2..]).await,
         Command::Runner => crate::runner::cli(&args[2..]).await,
+        Command::Settings => crate::settings::cli::run(&args[2..]).await,
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
             anyhow::bail!(
@@ -276,7 +323,9 @@ fn hand_parsed_verb(command: &Command) -> Option<Verb> {
         Command::AskDaemon => Some(Verb::AskDaemon),
         Command::Handoff => Some(Verb::Handoff),
         Command::Approve => Some(Verb::Approve),
+        Command::Decline => Some(Verb::Decline),
         Command::List => Some(Verb::List),
+        Command::Status => Some(Verb::Status),
         Command::McpServe => Some(Verb::McpServe),
         Command::Stop => Some(Verb::Stop),
         Command::Agenda => Some(Verb::Agenda),
@@ -372,6 +421,18 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
     {
         return crate::cli_lifecycle::run_resolve(id, tail).await;
     }
+    // #12797: `--status` / `--result` read the ledgers and the target only.
+    if let [_, flag, ..] = rest
+        && (flag == "--status" || flag == "--result")
+    {
+        return crate::handoff::status::run(rest).await;
+    }
+    // #12797: `--cancel <key>` stops a dispatched handoff at its target once.
+    if let [_, flag, ..] = rest
+        && flag == "--cancel"
+    {
+        return crate::handoff::cancel::run(rest).await;
+    }
     let args = parse_args(rest)?;
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
     let tm = StdioTm::new("tm");
@@ -389,8 +450,51 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `ta decline <instance> <key>`: decline a proposed handoff (#13350) or,
+/// #13369, a pending write action.
+///
+/// Why: the owner's way to refuse a proposal; before this one could only
+/// approve it.
+/// What: resolves the instance home and runs [`decline_routed`]; prints the
+/// key and the time of the decline as one JSON line, the same for a repeated
+/// decline. Every refusal or store failure is an error with a non-zero exit,
+/// and nothing is declined.
+/// Test: `verbs_route`, `a_declined_proposal_is_recorded_and_never_dispatches`
+/// (in `handoff::tests::decline_tests`).
+async fn run_decline(rest: &[String]) -> Result<()> {
+    let [instance, key] = rest else {
+        anyhow::bail!("usage: {BIN_NAME} decline <instance> <key>");
+    };
+    let home = crate::ask::daemon::resolve_home(None, instance)?;
+    let report = decline_routed(&home, key).await?;
+    println!("{}", crate::handoff::approvals::escaped_json(&report)?);
+    Ok(())
+}
+
+/// `ta decline`'s routing: a pending write action first, then a handoff.
+///
+/// Why: #13369 — one `ta decline` verb for both stores, routed as
+/// `ta approve` routes: by the `pa-` prefix, falling through on
+/// `NotAnAction`.
+/// What: [`crate::ask::tools::approved_write::decline::decline_action`];
+/// when the id is not an action, [`crate::handoff::decline::decline`]. An
+/// id both stores hold is refused as ambiguous.
+/// Test: `crate::ask::tests::approved_write_decline_tests::ta_decline_routes_an_action_a_handoff_and_refuses_an_ambiguous_id`.
+pub(crate) async fn decline_routed(
+    home: &crate::assistants::AssistantHome,
+    key: &str,
+) -> Result<crate::handoff::decline::DeclineReport> {
+    use crate::ask::tools::approved_write::decline::{ActionDecline, decline_action};
+    use crate::handoff::decline::{DeclineVia, decline};
+    // #13369: a `pa-` id declines in the pending-action store.
+    match decline_action(home, key, DeclineVia::Cli).await? {
+        ActionDecline::Declined(report) => Ok(report),
+        ActionDecline::NotAnAction => Ok(decline(home, key, DeclineVia::Cli).await?),
+    }
+}
+
 /// `ta approve <instance> <key> [--yes]`: review, then dispatch, a proposed
-/// handoff (#12453).
+/// handoff (#12453) or, #13321, run a pending write action.
 ///
 /// Why: M3.3 — the owner's step between an ask's `propose_handoff` and the
 /// dispatch; the ask path never dispatches, and a bare approve only shows
@@ -404,12 +508,17 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 /// approver, the login Keychain key, the OS nonce source and the system
 /// clock; the escaped prompt text
 /// ([`crate::handoff::approval_gate::prompt_text`]) goes to stderr. Off
-/// macOS, or over SSH, the gate refuses and nothing is approved.
+/// macOS, or over SSH, the gate refuses and nothing is approved. #13321: an
+/// id the pending-action store holds goes to
+/// [`crate::ask::tools::approved_write::approve_action_step`] behind the same gate
+/// with the [`crate::ask::tools::approved_write::LiveRunner`]; any other key is a
+/// handoff as before.
 /// Test: `approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
 /// `approve_dispatches_the_proposal_once` (in `handoff::tests::approval_tests`),
 /// `the_system_gate_refuses_off_macos` (in `handoff::tests::proof_tests`),
 /// `verbs_route`.
 async fn run_approve(rest: &[String]) -> Result<()> {
+    use crate::ask::tools::approved_write::ActionStep;
     use crate::handoff::approval_gate::{KeychainKeys, PresenceGate, process_owner};
     use crate::handoff::approvals::{ApproveStep, approve_step, replayed_notice};
     use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
@@ -443,7 +552,25 @@ async fn run_approve(rest: &[String]) -> Result<()> {
         clock: &clock,
         show: &show,
     };
-    match approve_step(&home, key, yes, clients, &gate).await? {
+    // #13321: a pending write action id (`pa-...`) runs through its own step.
+    let runner = crate::ask::tools::approved_write::LiveRunner;
+    match crate::ask::tools::approved_write::approve_action_step(&home, key, yes, &gate, &runner)
+        .await?
+    {
+        ActionStep::NotAnAction => {}
+        ActionStep::Review(text) => {
+            print!("{text}");
+            return Ok(());
+        }
+        ActionStep::Ran { id, tool, result } => {
+            let line = serde_json::json!({ "id": id, "tool": tool, "result": result });
+            println!("{}", crate::handoff::approvals::escaped_json(&line)?);
+            return Ok(());
+        }
+    }
+    // See #12453: the user home is read once here and passed to the project check.
+    let user_home = crate::handoff::isolation::user_home();
+    match approve_step(&home, user_home.as_deref(), key, yes, clients, &gate).await? {
         ApproveStep::Review(text) => print!("{text}"),
         ApproveStep::Dispatched(report) => {
             if report.replayed {
@@ -655,6 +782,7 @@ mod tests {
             Command::Handoff
         );
         assert_eq!(classify(&argv(&["list"])), Command::List);
+        assert_eq!(classify(&argv(&["status", "--all"])), Command::Status);
         assert_eq!(classify(&argv(&["stop", "izzie"])), Command::Stop);
         assert_eq!(
             classify(&argv(&["agenda", "izzie", "list"])),
@@ -667,6 +795,16 @@ mod tests {
         assert_eq!(
             classify(&argv(&["approve", "assistant", "k"])),
             Command::Approve
+        );
+        // #13350
+        assert_eq!(
+            classify(&argv(&["decline", "assistant", "k"])),
+            Command::Decline
+        );
+        // #13436
+        assert_eq!(
+            classify(&argv(&["contacts", "list", "--assistant", "a"])),
+            Command::Contacts
         );
     }
 

@@ -41,6 +41,14 @@
    "name": "tm-other"
   }
  ],
+ "source": {
+  "commit": "052219389e5421e6a8779e16c99b5eae2273d9db",
+  "repo": "architect",
+  "scripts": {
+   "work_driver.py": "1898539eaebad37cd4ae66c42d3309ce22b63ba1"
+  },
+  "scripts_tree": "cdee6577710e4d3aad2dd80ae41a24e092484644"
+ },
  "step": [
   {
    "case": {
@@ -816,18 +824,11 @@
     "state_in": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0]}}"
    },
    "expected": {
-    "alerts": [
-     {
-      "detail": "tm-a: work cue sent 3 times in 24 h; no more until the window clears",
-      "fp": "tm-a@20777",
-      "kind": "work_driver_maxed",
-      "session": "tm-a"
-     }
-    ],
-    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"cap 3/24h\", \"dry_run\": false}\n",
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"cap 3/24h\", \"level\": \"info\", \"detail\": \"work_driver_maxed: no more cues until the 24 h window clears\"}\n",
     "printed": [],
     "sends": [],
-    "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"cap 3/24h\", \"maxed_alerted\": 1795176000.0}, \"tm-gone\": {\"sent\": []}}"
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"cap 3/24h\"}, \"tm-gone\": {\"sent\": []}}"
    }
   },
   {
@@ -867,10 +868,142 @@
    },
    "expected": {
     "alerts": [],
-    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"cap 3/24h\", \"dry_run\": false}\n",
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"cap 3/24h\", \"level\": \"info\", \"detail\": \"work_driver_maxed: no more cues until the 24 h window clears\"}\n",
     "printed": [],
     "sends": [],
     "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"maxed_alerted\": 1795175990.0, \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"cap 3/24h\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "cap_old_maxed_malformed",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"maxed_alerted\": \"x\"}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "{\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"cap 3/24h\", \"level\": \"info\", \"detail\": \"work_driver_maxed: no more cues until the 24 h window clears\"}\n",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"maxed_alerted\": \"x\", \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"cap 3/24h\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "cap_logged_this_episode",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"cap 3/24h\"}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": "",
+    "printed": [],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0], \"episode\": 1795175300, \"sent_ep\": false, \"logged\": \"cap 3/24h\"}}"
+   }
+  },
+  {
+   "case": {
+    "band": "open",
+    "dry_run": true,
+    "idle": {},
+    "il": {
+     "tm-a": [
+      2,
+      "2 unblocked of 2 tasks, 0 owed"
+     ],
+     "tm-b": [
+      0,
+      "no open task or owed item"
+     ],
+     "tm-c": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ],
+     "tm-d": [
+      1,
+      "1 unblocked of 1 tasks, 0 owed"
+     ]
+    },
+    "name": "cap_dry_run",
+    "now": 1795176000.0,
+    "panes": [
+     [
+      "tm-a",
+      1795175300.0
+     ]
+    ],
+    "projection": 50.0,
+    "send": {},
+    "stamps": null,
+    "state_in": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0]}}"
+   },
+   "expected": {
+    "alerts": [],
+    "log": null,
+    "printed": [
+     "  work-driver {\"ts\": \"2026-11-20T12:00:00Z\", \"session\": \"tm-a\", \"outcome\": \"skip\", \"reason\": \"cap 3/24h\", \"level\": \"info\", \"detail\": \"work_driver_maxed: no more cues until the 24 h window clears\"}"
+    ],
+    "sends": [],
+    "state": "{\"tm-a\": {\"sent\": [1795175900.0, 1795175800.0, 1795175700.0]}}"
    }
   },
   {

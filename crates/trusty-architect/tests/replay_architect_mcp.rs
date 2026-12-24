@@ -2,9 +2,13 @@
 //! diffs (stdout, stderr, exit code, written files, stand-in calls) against
 //! the port.
 //!
-//! Recorded from the frozen script (Architect freeze `0fbbc81eed`; the
-//! script is unchanged since) through `fixtures/replay/architect_mcp/driver.py`,
-//! which `examples/replay_port.rs architect_mcp` mirrors. `serve-*` are
+//! Recorded from the frozen script (Architect freeze `0fbbc81eed`) through
+//! `fixtures/replay/architect_mcp/driver.py`; `reply-second`, `reply-force`
+//! and `reply-identical` from `ed5ef9b910`, where a second reply became a
+//! follow-up (#13503). `list-all`, `list-unread` and `show-queue-fallback`
+//! carry `?` for the bad ts, as `architect-mcp.py` at `68c0cfcddf` prints it
+//! (#13300). `examples/replay_port.rs architect_mcp` mirrors the
+//! driver. `serve-*` are
 //! JSON-RPC sessions on stdin; `serve-malformed` is the malformed-request
 //! recording. Every inbox is the synthetic one `seeds.py` builds.
 
@@ -19,7 +23,7 @@ mod replay_support;
 const DIR: &str = "tests/fixtures/replay/architect_mcp";
 
 /// Every recording, sorted; a new one must be added here on purpose.
-const RECORDINGS: [&str; 52] = [
+const RECORDINGS: [&str; 53] = [
     "ack-bad-id.json",
     "ack-ok.json",
     "ack-unknown.json",
@@ -49,6 +53,7 @@ const RECORDINGS: [&str; 52] = [
     "list-unread.json",
     "reply-bad-id.json",
     "reply-force.json",
+    "reply-identical.json",
     "reply-ok-pane-pointer.json",
     "reply-ok-plain.json",
     "reply-pm-message.json",
@@ -127,4 +132,42 @@ fn the_malformed_recording_covers_each_malformed_shape() {
     let answered = rec.stdout.lines().count();
     let asked = rec.stdin.lines().filter(|l| !l.trim().is_empty()).count();
     assert_eq!(asked - answered, 1, "only the notification goes unanswered");
+}
+
+/// #13503: the shipped `trusty-architect-mcp` wiring (`cli::run_process`)
+/// replays the same 53 recordings: checkout from `ARCHITECT_PROJECT_DIR`,
+/// status commands from `DATG_CMD` / `DASHBOARD_DB_CMD` (answered by the
+/// recorded fakes) and the default verifier. The replay entry
+/// `examples/replay_mcp_process.rs` freezes the clock at the recorded instant
+/// and uses the recorder's counter nonce, so every byte is compared and
+/// nothing is masked.
+#[test]
+fn architect_mcp_recordings_replay_clean_against_the_shipped_wiring() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR);
+    let target = Target {
+        program: replay_support::build_example("replay_mcp_process"),
+        prefix: Vec::new(),
+    };
+    let parent = BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())]);
+    let mut failed = Vec::new();
+    for name in RECORDINGS {
+        let mut rec = load(&dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        for (k, v) in [
+            ("ARCHITECT_PROJECT_DIR", "{ROOT}"),
+            ("DATG_CMD", "datg"),
+            ("DASHBOARD_DB_CMD", "dashboard-db"),
+        ] {
+            rec.env.insert(k.to_owned(), v.to_owned());
+        }
+        let found = replay(&rec, &target, &parent, Duration::from_secs(60)).unwrap();
+        if !found.is_empty() {
+            failed.push(format!("{name}: {found:?}"));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} of 53 differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
 }

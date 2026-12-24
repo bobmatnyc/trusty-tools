@@ -49,8 +49,8 @@ use super::recall_supersede_view::{annotate_response, include_superseded_arg, se
 // Owner ruling 2026-09-14: the recall projection — creator-tag hiding and the
 // optional `min_score` floor — applies to every recall response this file emits.
 use super::recall_projection::{
-    RecallProjection, apply_score_floor, include_creator_tags_arg, min_score_arg, project_tags,
-    serialize_recall, with_access,
+    RecallProjection, apply_score_floor, attribute_hits, include_creator_tags_arg, min_score_arg,
+    project_tags, serialize_recall, with_access,
 };
 use super::wing_ops::resolve_wing_arg;
 
@@ -224,9 +224,11 @@ pub(crate) async fn handle_memory_recall(state: &AppState, args: Value) -> Resul
         // #8246: stale snapshots rank below current facts on every path. No
         // rulings leg here: it needs the embedder this path is waiting for.
         let sup = supersessions_for(&handle, &results).await;
+        // #13536: no leg ran, so every hit is an own hit.
+        let fold = RulingsFold::unfolded(&results);
         let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
         let (out, served) =
-            cut.rank_and_serialize(&palace, query, results, RulingsFold::default(), sup);
+            cut.rank_and_serialize(&palace, handle.id.as_str(), query, results, fold, sup);
         served.record(state, &handle); // #9881
         return Ok(out);
     }
@@ -265,7 +267,8 @@ pub(crate) async fn handle_memory_recall(state: &AppState, args: Value) -> Resul
     // part of the score the caller set a bar against, so filtering before it
     // would judge a hit on a number the response never shows.
     let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
-    let (out, served) = cut.rank_and_serialize(&palace, query, results, fold, sup);
+    let (out, served) =
+        cut.rank_and_serialize(&palace, handle.id.as_str(), query, results, fold, sup);
     served.record(state, &handle); // #9881
     Ok(out)
 }
@@ -304,9 +307,11 @@ pub(crate) async fn handle_memory_recall_deep(state: &AppState, args: Value) -> 
         // #8246: stale snapshots rank below current facts on every path. No
         // rulings leg here: it needs the embedder this path is waiting for.
         let sup = supersessions_for(&handle, &results).await;
+        // #13536: no leg ran, so every hit is an own hit.
+        let fold = RulingsFold::unfolded(&results);
         let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
         let (out, served) =
-            cut.rank_and_serialize(&palace, query, results, RulingsFold::default(), sup);
+            cut.rank_and_serialize(&palace, handle.id.as_str(), query, results, fold, sup);
         served.record(state, &handle); // #9881
         return Ok(out);
     }
@@ -332,7 +337,8 @@ pub(crate) async fn handle_memory_recall_deep(state: &AppState, args: Value) -> 
     let sup = supersessions_for(&handle, &results).await;
     // Owner ruling 2026-09-14: after fusion, same as `memory_recall`.
     let cut = RecallCut::new(top_k, min_score, include_creator_tags, include_superseded);
-    let (out, served) = cut.rank_and_serialize(&palace, query, results, fold, sup);
+    let (out, served) =
+        cut.rank_and_serialize(&palace, handle.id.as_str(), query, results, fold, sup);
     served.record(state, &handle); // #9881
     Ok(out)
 }
@@ -375,11 +381,18 @@ impl RecallCut {
     /// ruling keeps its demoted score rank but loses its reserved slot.
     /// #9881: also returns the [`ServedHits`] the response carries, for the
     /// caller to record as accesses.
+    /// #13536: `target` is the resolved id of the palace searched; each kept
+    /// hit is labelled with it or with its rulings palace (`attribute_hits`).
+    /// #13550: the envelope carries it as `resolved_palace`, beside `palace`,
+    /// the name the caller sent, so a caller using an alias knows its own hits.
     /// Test: `the_rulings_floor_never_lifts_a_superseded_ruling_above_its_replacement`,
-    /// `a_superseded_ruling_from_a_rulings_palace_ranks_below_its_replacement`.
+    /// `a_superseded_ruling_from_a_rulings_palace_ranks_below_its_replacement`,
+    /// `a_folded_ruling_names_its_source_palace_and_own_hits_the_target`,
+    /// `recall_and_deep_recall_name_the_resolved_palace`.
     fn rank_and_serialize(
         &self,
         palace: &str,
+        target: &str,
         query: &str,
         mut results: Vec<RecallResult>,
         mut rulings: RulingsFold,
@@ -400,18 +413,23 @@ impl RecallCut {
         // the reserved slots sit inside `top_k`.
         apply_rulings_floor(&mut results, &rulings.floored, self.top_k);
         let dropped_below_floor = apply_score_floor(&mut results, self.min_score, self.top_k);
+        // #13536: after the cut; a hit with no provenance is dropped, not
+        // labelled the target.
+        let hits = attribute_hits(target, results, &rulings.own, &rulings.owners);
         // #9881: classified after the cut, so only what the caller sees counts.
-        let served = ServedHits::from_cut(&results, &rulings.owners);
+        let served = ServedHits::from_cut(hits.iter().map(|h| &h.result), &rulings.owners);
         let mut out = serialize_recall(
             palace,
             query,
-            results,
+            hits,
             &RecallProjection {
                 include_creator_tags: self.include_creator_tags,
                 dropped_below_floor,
                 rulings_degraded: rulings.degraded,
             },
         );
+        // #13550: the id own hits carry, which differs from `palace` on an alias.
+        out["resolved_palace"] = json!(target);
         annotate_response(&mut out, &sup, unverified);
         (out, served)
     }

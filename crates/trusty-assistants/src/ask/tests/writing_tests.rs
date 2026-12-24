@@ -21,7 +21,9 @@ use trusty_code::tools::{ToolExecutor, ToolResult};
 use trusty_okf::build::policy::DocStorePolicy;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
-use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, OkgSearchTool, PROPOSE_HANDOFF_TOOL_NAME};
+use crate::ask::{
+    AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, OkgSearchTool, PROPOSE_HANDOFF_TOOL_NAME,
+};
 use crate::assistants::AssistantHome;
 use crate::handoff::approvals::Approvals;
 
@@ -112,10 +114,12 @@ fn unlink(link: &str) -> PathBuf {
     PathBuf::from(String::from_utf8(bytes).unwrap())
 }
 
-/// Ask `question` of `home` with `llm`; the answer.
+/// Ask `question` of `home` with `llm` as the owner; the answer.
 async fn ask(home: &AssistantHome, tmp: &tempfile::TempDir, llm: Arc<Scripted>, q: &str) -> String {
     AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(tmp))
+        // #12975: `propose_handoff` is an owner-turn tool; no origin reads only.
+        .with_origin(Some(AskOrigin::Cli))
         .ask(q)
         .await
         .unwrap()
@@ -960,4 +964,83 @@ async fn a_found_title_keeps_an_answer_that_holds_the_link() {
         "{answer}"
     );
     assert_no_access_gone(BY_TITLE, &answer);
+}
+
+/// #12832 item 11: a by-title lookup finds a draft whose OKG file is read
+/// after the [`MAX_FILES_SCANNED`] budget (a live OKG `sources/` held 2726
+/// files); the reply gives its source path and editor link, never "not
+/// found". #13620: the index returns it among its hits; nothing is walked.
+///
+/// [`MAX_FILES_SCANNED`]: crate::ask::okg_search::MAX_FILES_SCANNED
+#[tokio::test]
+async fn a_by_title_request_finds_a_draft_past_the_scan_budget() {
+    use crate::ask::okg_search::MAX_FILES_SCANNED;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("lantern.md", "Noon Lantern"), ("harbor.md", OTHER_TITLE)];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    // `0` sorts before `sources/`, so every filler is read before the draft.
+    let okg = home.okg_dir();
+    for i in 0..MAX_FILES_SCANNED {
+        std::fs::write(okg.join(format!("0filler-{i:05}.md")), "filler\n").unwrap();
+    }
+
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask(&home, &tmp, llm, BY_TITLE).await;
+    assert!(!answer.contains("was not found"), "{answer}");
+    assert!(
+        answer.contains(&sources[0].display().to_string()),
+        "{answer}"
+    );
+    assert!(answer.contains(&link(&sources[0])), "{answer}");
+    assert_no_access_gone(BY_TITLE, &answer);
+}
+
+/// Why (#12832 criterion 1): a manuscript titled only in its own front
+/// matter was stored by `ta okg ingest` under its file stem, with that front
+/// matter nested in the body, so a by-title request named the stem as the
+/// closest title.
+/// What: `lantern.md` carries `title: Noon Lantern` and no heading. After the
+/// real ingest body, the stored OKG file has one front-matter block titled
+/// "Noon Lantern" and the document text after it, and the by-title request
+/// returns the source path and editor link.
+/// Test: self-contained.
+#[tokio::test]
+async fn a_front_matter_title_is_found_by_title_after_ingest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let desk = tmp.path().join("desk");
+    std::fs::create_dir_all(&desk).unwrap();
+    let body = "The lantern burned at noon.\n\nNobody on the pier asked why.\n";
+    std::fs::write(
+        desk.join("lantern.md"),
+        format!("---\ntitle: Noon Lantern\ngenre: fiction\n---\n{body}"),
+    )
+    .unwrap();
+    std::fs::write(
+        desk.join("harbor.md"),
+        format!("# {OTHER_TITLE}\n\nA second fictional draft.\n"),
+    )
+    .unwrap();
+    ingest(&home, &desk, "desk-drafts").await;
+    let source = std::fs::canonicalize(desk.join("lantern.md")).unwrap();
+
+    let stored = walkdir::WalkDir::new(home.okg_dir())
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .find(|t| t.contains("The lantern burned"))
+        .expect("the manuscript is stored in the OKG");
+    let head = crate::ask::okg_docs::parse_head(&stored).expect("front matter");
+    assert_eq!(head.titles, vec!["Noon Lantern".to_string()], "{stored}");
+    assert_eq!(stored.matches("title:").count(), 1, "nested: {stored}");
+    assert!(stored.contains(body.trim()), "body changed: {stored}");
+
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask(&home, &tmp, llm, BY_TITLE).await;
+    assert!(!answer.contains("was not found"), "{answer}");
+    assert!(answer.contains(&source.display().to_string()), "{answer}");
+    assert!(answer.contains(&link(&source)), "{answer}");
 }

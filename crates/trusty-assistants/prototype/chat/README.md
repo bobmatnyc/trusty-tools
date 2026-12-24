@@ -6,8 +6,7 @@ replies, and (mock mode only) a marker while a tool call runs. The marker
 never shows the tool's name, arguments or result.
 
 The assistant on screen heads the page: the topmost bar, full width, shows
-its icon and name in its colour, and holds one tab per assistant the backend
-serves; a tab switches to that assistant (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
+its icon and name in its colour, with a centered dropdown. Open it to choose another assistant or see which ones have new replies (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
 clips, files and briefs: the server keys all of it by assistant id
 (`assistants.py`), and every per-assistant route sits under
 `/api/assistants/<id>/`. A reply that arrives after the owner switched
@@ -174,7 +173,7 @@ of the `trusty-assistants` crate, and `cargo` never builds or packages it
 
 ## Run
 
-Python 3.9 or later, standard library only. No `pip install`.
+Python 3.11 or later (`device_prompt.py` imports `tomllib`; #14121), standard library only. No `pip install`.
 
 ```bash
 python3 crates/trusty-assistants/prototype/chat/server.py --backend console   # live, uat
@@ -210,13 +209,19 @@ scripts/deploy-ta-chat.sh --git-rev <full 40-hex sha>              # copy, write
 scripts/deploy-ta-chat.sh --git-rev <full 40-hex sha> --dry-run    # print the plan only
 ```
 
-It copies that commit's folder (`git archive`, never the working tree) with
-`rsync -a --delete`, leaving out the `test_*.py` files and keeping the
-server's `.run/` state, `__pycache__/` and `*.bak-*` backups in place. Then it
-writes the sha to `SOURCE_SHA` and runs `launchctl kickstart -k` on the agent;
-`--no-restart` skips the restart. The fonts and design-system folders (see
-"Design system") are not copied by it. Self-test:
-`scripts/deploy-ta-chat_selftest.sh`.
+It copies that commit's folder, and each repo tree the page's design assets
+come from (`design_assets.served_trees()`: the design-system and fonts
+folders, see "Design system"; #13227), from the same commit (`git archive`,
+never the working tree) with `rsync -a --delete`, leaving out the `test_*.py`
+files and keeping the server's `.run/` state, `__pycache__/` and `*.bak-*`
+backups in place. Only then does it write the sha to `SOURCE_SHA`, so the sha
+names every tree under `src-root/` that the server reads, and run
+`launchctl kickstart -k` on the agent; `--no-restart` skips the restart.
+A rollback to a commit from before #13227 is refused, because its
+`design_assets.py` names no served trees; to deploy one anyway, run that
+commit's own script, which copies its chat folder only:
+`git show <sha>:scripts/deploy-ta-chat.sh > /tmp/deploy-old.sh && bash /tmp/deploy-old.sh --git-rev <sha> --repo .`.
+Self-test: `scripts/deploy-ta-chat_selftest.sh`.
 
 ### New build bar (#12453)
 
@@ -402,29 +407,21 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   The header shows the thread title and, beneath it, "host • project".
 - Assistant bar (#12453, MB183c): bar 1, about 44 px high and the full
   window width, is filled with the selected assistant's colour and shows its
-  icon and name at the left and the switch at the right: a tab list
-  (`role="tablist"`, one `role="tab"` button per assistant, each with its
-  icon). A click, or Enter or Space on a focused tab, does what the old
-  dropdown did; arrows, Home and End move focus without switching. A tab
-  marks "answering" and "new reply" with a dot. At 820 px and below a tab
-  shows its icon only; its name stays for assistive tech, and the strip
-  scrolls inside itself when it is too long. A switch recolours bar 1, the
-  thread header's 3 px top line and the selected tab's underline in 200 ms,
+  icon, name and chevron centered at every width. Open the menu to see
+  all assistants. A checkmark indicates the current assistant. Use Up,
+  Down, Home or End to move focus, Enter or Space to choose, and Escape
+  to cancel. A dot indicates activity. The menu identifies answering
+  assistants and new replies. A switch recolours the bar and the
+  thread header's 3 px top line in 200 ms,
   with no transition under reduced motion. The look of an assistant comes
   from `"look": {"icon": ..., "color": "#rrggbb"}` on its `/api/assistants`
   entry when present: an icon of 1-2 letters or one emoji, set as text only,
   and a colour matching `^#[0-9a-fA-F]{6}$`. Anything else falls back to the
   default: the first letter of its name, upper case, and one of 8 palette
   colours picked by a hash of its id. Text and icons on the colour are black
-  or white, whichever has the higher WCAG contrast. Every glyph in bar 1 and
-  in a tab sits on an untinted colour: bar 1's icon has a ring in the ink,
-  a hovered tab a 1 px ring, a selected tab the card colour. The lowest
-  ratio is 4.58:1 (the bound of the black-or-white rule, reached by
-  `#73785f`); over the 8 palette colours it is 5.14:1 (`#1f7a72`). An
-  assistant that a thread names but `/api/assistants` does not list gets a
-  neutral bar 1: the default surface colour, a `?` icon and its id, with no
-  tab selected. Outside bar 1 the colour appears only as the 3 px line and
-  the selected tab's underline; no body text sits on it.
+  or white, whichever has the higher WCAG contrast. An unlisted assistant
+  gets a neutral bar showing a question mark and its id. The menu
+  remains available without a checkmark.
 - Reading layout (#12453): bar 2 is the thread header, one line (menu, back
   to the threads screen, title, then New chat and More). More
   holds the Artifacts entry (`/docs`), the state, mode, connection, build label,
@@ -821,7 +818,7 @@ Client side, the page keeps one thread element per assistant (hidden when
 not selected) and a `turnOwner` map from turn id to assistant id, set when
 the owner presses send. The stream URL, the reply bubble and every later
 write resolve through `turnOwner`, never through the assistant on screen. A
-reply for a hidden assistant goes into its hidden thread, its tab marks
+reply for a hidden assistant goes into its hidden thread, the menu marks
 that assistant "new reply", and the status line says where it landed.
 
 ## Inline visualization
@@ -897,7 +894,7 @@ header, and a saved turn's fold.
 `test_header_projects.py` checks project titles and home folders from a
 fixture registry (joined, unjoined, removed, missing, malformed, never
 written) and on `/api/projects` and `/api/threads`, and, under Node, the
-assistant tabs in bar 1, a switch to the last used thread, an
+assistant menu in bar 1, a switch to the last used thread, an
 untitled thread, an assistant with no thread, and the project labels
 (every registry project in the Projects view, threadless ones too, and no
 path line for `Unsorted`).
@@ -961,12 +958,12 @@ preview or `copy_text` holds tool content.
 
 `test_assistant_bar.py` checks, under Node, the default letter icon and
 palette colour per id, the `look` contract with a hostile icon and colour,
-the black-or-white ink rule against 13 colours, the tab semantics and the
+the black-or-white ink rule against 13 colours, the menu semantics and the
 neutral bar 1 for an assistant missing from the list; it composites each
-bar and tab state's background over 12 colours and checks every glyph at
+bar and menu item's background over 12 colours and checks every glyph at
 4.5:1. In headless Chrome at 2560, 1728, 1440, 820, 768, 390 and 320 px, with a
 stand-in `fetch` of five assistants and IBM Plex Sans inlined in the frame,
-it measures bar 1 and bar 2, the tabs, keyboard focus and a switch, the
+it measures bar 1 and bar 2, the menu, keyboard focus and a switch, the
 gutters, characters per line of an answer and a long owner message,
 a turn streamed, failed and closed early through the page's own stream
 path, a code block at full column, and the page width with a long URL,
@@ -1001,7 +998,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /design/...` | Foundry tokens, styles, favicon and fonts from the repo |
 | `GET /api/build` | `{"build": "<12 hex>"}`, the build id fixed at start (`build_id.py`); `GET /` carries it in `<meta id="ta-build">` |
 | `GET /api/assistants` | `{"mode", "backend", "default", "assistants": [{"id", "name", "instructions", "state", "answering"}]}`; `502` when the console list fails |
-| `POST /api/chat/turn` `{"text": "...", "thread_id"?}` | `{"turn_id": "turn_...", "attachments", "thread"}`; no `thread_id` starts a thread; an unknown one is 404 |
+| `POST /api/chat/turn` `{"text": "...", "thread_id"?, "kind"?}` | `{"turn_id": "turn_...", "attachments", "thread"}`; no `thread_id` starts a thread; an unknown one is 404. `kind` may be `"digest"` only (any other value is 400, no console call); the console ask then carries `kind: "digest"` (#13525) |
 | `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`. Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
 | `GET /api/chat/history` | `{"mode": "mock"\|"console", "backend", "turns": [{"at", "question", "answer", "viz", "turn_id"}]}`; `502` with `{"error"}` when the console fails |
 | `POST /api/chat/attach?name=<file>` (raw body, 5 MB cap; header `X-Doc-Root: <root id>` for a picked file) | `{"id", "name", "size", "root"?}`; pass the ids as `"attachments"` on the next turn |
@@ -1074,6 +1071,7 @@ the files are written only. No route serves it.
 | Share previews (Slack, Google Docs, Notion) and destination labels | fixture: preview only, nothing sent, posted or created; no connector credential read |
 | Copy-to-clipboard of a preview | real, client-side only; `copy_text` tested headless, the clipboard step untested in a real browser |
 | Copy of a reply block (code, path, command, link) | real, client-side only; the string handed to the clipboard tested headless against a stubbed clipboard, the clipboard step untested in a real browser |
+| Editable reply dialog (#13525) | real, client-side only: a message typed as `/digest <text>` is sent as `<text>` with `kind: "digest"` (no send, draft or handoff tool in the engine); a live reply's `drafts` list reaches the page unchanged as one `drafts` stream event (not stored with the turn); each draft gets an Edit button opening a textarea, the flagged spans marked (rule on hover), the source thread and message ids, Copy, a `mailto:` link and Discard. The edit lives in page memory; a reload drops it. No route sends, proposes or stores a draft (`test_draft_dialog.py`) |
 | Assistant | live mode: real (`uat`, local Ollama model, read-only tools); mock mode: absent |
 | Assistant list, live mode | real: the console's `GET /api/console/assistants`; a turn on an instance whose ask daemon is not running shows the console's failure; the live check asked `uat` only |
 | Instructions label | a label naming the instance's own `instructions.md`; the file is not read |
@@ -1119,5 +1117,40 @@ the files are written only. No route serves it.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `test_stop_browser.py`: the Stop control in headless Chrome (live and mock), plus a Stop that reaches a finished turn (Node).
 - `test_turn_recovery_browser.py`: a reload while a live turn runs, and a reload over a turn never streamed, in headless Chrome.
-- `test_assistant_bar.py`: the assistant bar, tab switch, looks and full-width column (Node; Chrome parts skipped without Chrome).
+- `test_assistant_bar.py`: the assistant bar, dropdown, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
+
+## Usage costs
+
+The $ link opens /usage. The page groups model calls by day, Monday-based
+week or calendar month in the browser time zone. Select a period or assistant,
+then expand an assistant to see its threads. The report includes the assistants
+available to this chat server. Each assistant's stores/ask-usage.jsonl records
+one event per model response in the ask loop, including calls between tools.
+The optional TA_ASK_USAGE_LOG remains a separate study log.
+
+The shared pricing table estimates USD at request completion from fresh
+input, output, cache reads and five-minute cache writes. It does not include
+contract discounts, regional adjustments or charges outside the ask loop.
+Unknown rates and missing counts are unpriced. A missing ledger does not
+establish zero spend. Thread titles come from the current chat store. Only
+the thread identifier is available for a thread outside that store.
+Run python3 -m unittest test_usage_report for the offline report tests.
+
+### Dedicated Architect chat
+
+Enable only on the local Architect host. Create an isolated TA instance named
+`architect`, include it in the explicit chat assistant list and set
+`TA_ARCHITECT_ROOT` to the absolute Architect checkout in the chat service.
+The local MCP executable lives at `~/.cargo/bin/trusty-architect-mcp`.
+Set `TA_ARCHITECT_TMUX` if tmux is outside /opt/homebrew/bin.
+
+In Architect, a direct text submission goes to the running tm-architect
+session through the advisory MCP inbox. The assistant checks the exact
+session, reads status, sends only the current question with an opaque thread
+reference, then waits for a reply. No pane input, model handoff, digest,
+attachments, delegated approvals or history replay. A pending reply can be
+checked with `/reply` in the original thread. Stopping the wait does not
+withdraw a delivered message. Delivery receipts are saved in that thread.
+Only local same-origin or authenticated owner requests can start a relay.
+The bridge itself does not call a model or bill an additional TA inference.

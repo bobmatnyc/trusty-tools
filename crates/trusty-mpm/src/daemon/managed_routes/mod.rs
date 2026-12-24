@@ -51,6 +51,9 @@ pub mod inbound_fake;
 // #9923: the daemon side of the Socket Mode inbound source (P6); no route.
 #[cfg(feature = "channels")]
 pub mod socket_mode;
+// #13417: the channel router's daemon env (a DM to an assistant); no route.
+#[cfg(feature = "channels")]
+pub mod channel_router;
 // #9843: the FRONT gate's answer — launch or deny the withheld runtime.
 mod front_gate_answer;
 pub mod inproject;
@@ -83,6 +86,8 @@ pub mod rebind;
 // #9162: `tm sessions output <managed name>`.
 pub mod output;
 pub mod reconcile;
+// #13708: settle one record whose tmux session is gone.
+pub mod settle;
 // #7087: the `mpm.residency.active` producer route.
 pub(crate) mod residency;
 // #6497: the explicit ownership transfer for a dead owner's worktree.

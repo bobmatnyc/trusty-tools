@@ -8,14 +8,17 @@
 //! 24 h old), updated in place through the [`SummarySync`] seam, and
 //! records push-due ids at 60+ minutes in `pm-escalation.json`; a failed
 //! sync retries after 5 minutes; it never pushes. [`inject_block`] is the
-//! hook text: the wake-failure line, unreplied MCP messages first, then PM
-//! messages (10 lines, `+N more`), and the PUSH DUE line. [`DbCommandSync`]
-//! is the script's `_dashboard_sync` over a dashboard-db command line.
+//! hook text: the wake-failure line, every unreplied MCP message first, then
+//! PM messages up to 10 lines in all (`+N more` counts the PM lines left
+//! out), and the PUSH DUE line. [`DbCommandSync`] is the script's
+//! `_dashboard_sync` over a dashboard-db command line.
 //! Test: `inbox_cursor_matches_python_goldens` (the `escalate-*` and
-//! `inject-*` cases), `summary_doc_matches_python_goldens`.
+//! `inject-*` cases), `summary_doc_matches_python_goldens`,
+//! `inject_shows_every_mcp_line_over_the_cap`.
 
 use super::cursor::{Inbox, Message, line, load_dict, save};
 use crate::classify::alerts::iso;
+use crate::poller::wake_render::render_session;
 use crate::profiles::odict::{dict, get, pairs, text};
 use crate::profiles::{RunReply, Runner};
 use crate::pyjson_load::{PyInt, PyValue, loads};
@@ -214,6 +217,7 @@ pub fn inject_block(
 }
 
 /// [`inject_block`] with the escalation state at `state` (#12291 W3c-5).
+/// Test: `hook_block_shows_an_mcp_hold_row`, `inject_counts_only_hidden_pm_lines_as_more`.
 ///
 /// # Errors
 /// An I/O error from [`escalate`].
@@ -237,25 +241,26 @@ pub fn inject_block_at(
     }
     let replied = inbox.replied_ids();
     let needs = |m: &Message| m.is_mcp() && !replied.contains(&m.id);
-    let ordered: Vec<&Message> = wake
-        .iter()
-        .filter(|m| needs(m))
-        .chain(wake.iter().filter(|m| !needs(m)))
-        .collect();
-    let shown = &ordered[..ordered.len().min(MAX_LINES)];
-    let shown_mcp: Vec<&&Message> = shown.iter().filter(|m| needs(m)).collect();
-    let shown_pm: Vec<&&Message> = shown.iter().filter(|m| !needs(m)).collect();
+    let shown_mcp: Vec<&Message> = wake.iter().filter(|m| needs(m)).collect();
+    let pm: Vec<&Message> = wake.iter().filter(|m| !needs(m)).collect();
+    // #13300: every MCP line shows; PM lines fill what is left of MAX_LINES.
+    let shown_pm = &pm[..pm.len().min(MAX_LINES.saturating_sub(shown_mcp.len()))];
     if !shown_mcp.is_empty() {
-        // #12320 (bundled #12249): name only seeded commands; none writes a reply yet.
-        lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)".to_owned());
-        lines.extend(shown_mcp.iter().map(|m| format!("[MCP] {}", line(m))));
+        // #13477: the Rust reply writer, then the no-reply ack (the "no seeded command" line was stale).
+        lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; reply with: trusty-architect-mcp reply <id> \"<text>\"; a plain ack is refused, so ack without a reply with: trusty-architect-inbox ack <id> --outcome ... --no-reply-needed)".to_owned());
+        // #13300: `line` starts with the `[MCP]` tag itself.
+        lines.extend(shown_mcp.iter().map(|m| line(m)));
     }
     if !shown_pm.is_empty() {
-        lines.push("PM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)".to_owned());
+        // #13477: name the Rust binary.
+        lines.push(
+            "PM MESSAGES UNREAD (ack with trusty-architect-inbox ack <id> --outcome ...)"
+                .to_owned(),
+        );
         lines.extend(shown_pm.iter().map(|m| line(m)));
     }
-    if wake.len() > MAX_LINES {
-        lines.push(format!("+{} more", wake.len() - MAX_LINES));
+    if pm.len() > shown_pm.len() {
+        lines.push(format!("+{} more", pm.len() - shown_pm.len()));
     }
     let ids: Vec<String> = get(&esc, "push_due")
         .and_then(pairs)
@@ -265,7 +270,8 @@ pub fn inject_block_at(
         .map(|(k, _)| k.clone())
         .collect();
     if !ids.is_empty() {
-        lines.push(format!("PUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): {}", ids.join(" ")));
+        // #13477: name the Rust binary.
+        lines.push(format!("PUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `trusty-architect-inbox push-due --mark`): {}", ids.join(" ")));
     }
     Ok(Some(lines.join("\n")))
 }
@@ -275,11 +281,11 @@ pub fn summary_doc(count: usize, oldest: Option<&Message>, now: f64, architect: 
     let at = iso(now);
     let data = match (count, oldest) {
         (n, Some(o)) if n > 0 => {
-            let session = o
-                .field("session")
-                .filter(|v| truthy(v))
-                .map_or_else(|| architect.to_owned(), py_str);
-            let shown = o.field("session").map_or_else(|| "None".to_owned(), py_str);
+            // #13300: `render_session(o.get("session") or architect)` and
+            // `render_session(o.get("session"))`, as `_dashboard_sync` at pin `3422ecff`.
+            let own = o.field("session").filter(|v| truthy(v)).map(py_str);
+            let session = render_session(own.as_deref().unwrap_or(architect));
+            let shown = render_session(own.as_deref().unwrap_or_default());
             dict(vec![
                 ("kind", text("action")),
                 ("status", text("open")),
@@ -291,14 +297,15 @@ pub fn summary_doc(count: usize, oldest: Option<&Message>, now: f64, architect: 
                 (
                     "title",
                     text(&format!(
-                        "{n} PM messages unacked 30+ min: oldest {} {shown}",
+                        "[pm] {n} PM messages unacked 30+ min: oldest {} {shown}",
                         o.id
                     )),
                 ),
                 (
                     "detail",
                     text(&format!(
-                        "{}\nList: python3 scripts/pm_intake.py unread --wake-only\nAck: python3 scripts/pm_intake.py ack <id> --outcome '<text>'",
+                        // #13477: name the Rust binary.
+                        "{}\nList: trusty-architect-inbox unread --wake-only\nAck: trusty-architect-inbox ack <id> --outcome '<text>'",
                         line(o)
                     )),
                 ),

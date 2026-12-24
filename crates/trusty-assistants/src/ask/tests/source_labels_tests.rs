@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::live_state::ToolCallRecord;
-use crate::ask::okg_search::MAX_FILES_SCANNED;
+use crate::ask::okg_index::{TOP_K, seam};
 use crate::ask::source_labels::{Knowledge, UserFigures, check, checked, conversation_note};
 use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, Origin, ThreadRef, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
@@ -58,6 +58,12 @@ fn ledger_home(tmp: &tempfile::TempDir) -> AssistantHome {
         ))
         .expect("seed turn");
     home
+}
+
+/// #13620: the knowledge a search returning every OKG file gives.
+fn scan(home: &AssistantHome) -> Option<Knowledge> {
+    let okg = home.okg_dir();
+    Knowledge::of_files(&okg, &seam::okg_files(&okg))
 }
 
 /// Ask `question` with a model that plays `replies`, in `thread` if given.
@@ -151,7 +157,7 @@ async fn a_correct_label_reaches_the_user_byte_for_byte() {
 fn each_label_form_is_kept_or_replaced_by_the_rule() {
     let tmp = tempfile::tempdir().unwrap();
     let home = ledger_home(&tmp);
-    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let kb = scan(&home).expect("scan");
     let calendar = call(
         "mcp__gworkspace__manage_events",
         "gworkspace",
@@ -213,7 +219,7 @@ fn each_label_form_is_kept_or_replaced_by_the_rule() {
 fn a_label_with_no_live_tool_is_not_kept_by_a_live_word() {
     let tmp = tempfile::tempdir().unwrap();
     let home = ledger_home(&tmp);
-    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let kb = scan(&home).expect("scan");
     let okg = call(
         OKG_SEARCH_TOOL_NAME,
         "builtin",
@@ -232,7 +238,7 @@ fn a_label_with_no_live_tool_is_not_kept_by_a_live_word() {
 fn a_checked_answer_is_unchanged_by_a_second_check() {
     let tmp = tempfile::tempdir().unwrap();
     let home = ledger_home(&tmp);
-    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let kb = scan(&home).expect("scan");
     let user = [CORRECTION];
     let once = check(&invented_reply(), &kb, &user, &[]).into_owned();
     assert!(once.contains(&credited_note()), "{once}");
@@ -244,7 +250,7 @@ fn a_checked_answer_is_unchanged_by_a_second_check() {
 fn a_figure_the_ledger_holds_is_not_credited_to_the_user() {
     let tmp = tempfile::tempdir().unwrap();
     let home = ledger_home(&tmp);
-    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let kb = scan(&home).expect("scan");
     // 936 is in the ledger file, so only the plain note applies.
     let answer = format!("936 credits.\n\nSource: {INVENTED}");
 
@@ -257,21 +263,27 @@ fn a_figure_the_ledger_holds_is_not_credited_to_the_user() {
     );
 }
 
-#[test]
-fn a_scan_over_the_cap_leaves_the_answer_alone() {
+/// #13620: with the index unreachable no label is judged, and no folder is
+/// read: the scan cap this replaces is gone with the walk.
+#[tokio::test]
+async fn a_refused_search_leaves_the_answer_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let home = ledger_home(&tmp);
+    let okg = home.okg_dir();
+    seam::bind(&okg, seam::Backend::Unreachable);
+    let reply = invented_reply();
 
-    // Two files under a budget of one: the scan stops, so no label is judged.
-    assert!(Knowledge::scan(&home.okg_dir(), 1).is_none());
-    assert!(Knowledge::scan(&home.okg_dir(), 2).is_some());
+    let answer = checked(&reply, &home, CORRECTION, &[], &[]).await;
+    assert_eq!(answer, reply);
+    let counts = seam::counts(&okg);
+    assert_eq!((counts.head_reads, counts.stats), (0, 0), "{counts:?}");
 }
 
 #[test]
 fn a_label_holding_a_known_name_is_kept() {
     let tmp = tempfile::tempdir().unwrap();
     let home = ledger_home(&tmp);
-    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let kb = scan(&home).expect("scan");
     let user = [CORRECTION];
     // #12860: a real title or file name with extra words is still that source.
     for answer in [
@@ -302,7 +314,7 @@ fn a_label_holding_a_known_name_is_kept() {
 fn list_items_under_a_sources_header_are_labels() {
     let tmp = tempfile::tempdir().unwrap();
     let home = ledger_home(&tmp);
-    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let kb = scan(&home).expect("scan");
     let user = ["Revise the brief."];
     let answer = format!(
         "44 credits.\n\n**Sources:**\n- Q3 Budget Memo\n- {INVENTED}\n* [ledger](sources/ledger.md)\n\
@@ -330,7 +342,7 @@ fn list_items_under_a_sources_header_are_labels() {
 fn a_date_in_a_correction_is_not_a_figure() {
     let tmp = tempfile::tempdir().unwrap();
     let home = ledger_home(&tmp);
-    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let kb = scan(&home).expect("scan");
     let user = ["Correction: as of 2026-11-02 the total is 1,200."];
     let answer = format!("The total is 1,200 as of 2026-11-02.\n\nSource: {INVENTED}");
     let credit = UserFigures {
@@ -345,21 +357,6 @@ fn a_date_in_a_correction_is_not_a_figure() {
             conversation_note(INVENTED, Some(&credit))
         )
     );
-}
-
-#[tokio::test]
-async fn checked_leaves_the_answer_alone_over_the_scan_cap() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = ledger_home(&tmp);
-    let bulk = home.okg_dir().join("bulk");
-    std::fs::create_dir_all(&bulk).expect("bulk dir");
-    for i in 0..MAX_FILES_SCANNED {
-        std::fs::write(bulk.join(format!("{i}.txt")), "x").expect("write bulk");
-    }
-    let reply = invented_reply();
-
-    let answer = checked(&reply, &home, CORRECTION, &[], &[]).await;
-    assert_eq!(answer, reply);
 }
 
 /// Sets `path`'s Unix mode bits.
@@ -378,12 +375,11 @@ async fn an_unreadable_knowledge_base_leaves_the_answer_alone() {
     let reply = invented_reply();
 
     // #12860: the OKG cannot even be stat'ed, which is not "no OKG".
+    // #13620: its index root cannot be confirmed, so the search is refused.
     set_mode(&parent, 0o000);
-    let scanned = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).is_none();
     let answer = checked(&reply, &home, CORRECTION, &[], &[]).await;
     set_mode(&parent, 0o755);
 
-    assert!(scanned, "an unreadable OKG is not a complete scan");
     assert_eq!(answer, reply);
 }
 
@@ -397,7 +393,7 @@ async fn an_unreadable_markdown_file_leaves_the_answer_alone() {
 
     // #12860: the memo's title `Q3 Budget Memo` cannot be read, so the label may be true.
     set_mode(&memo, 0o000);
-    let scanned = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).is_none();
+    let scanned = scan(&home).is_none();
     let answer = checked(reply, &home, CORRECTION, &[], &[]).await;
     set_mode(&memo, 0o644);
 
@@ -414,7 +410,7 @@ fn an_unreadable_file_never_credits_a_figure_to_the_user() {
     let locked = home.okg_dir().join("locked.txt");
     std::fs::write(&locked, "1056 credits\n").expect("write locked");
     set_mode(&locked, 0o000);
-    let kb = Knowledge::scan(&home.okg_dir(), MAX_FILES_SCANNED).expect("scan");
+    let kb = scan(&home).expect("scan");
 
     let out = check(&invented_reply(), &kb, &[CORRECTION], &[]).into_owned();
     set_mode(&locked, 0o644);
@@ -442,5 +438,36 @@ fn the_system_prompt_credits_a_correction_to_the_conversation() {
     assert!(
         prompt.contains("Name as a source only a document, file or URL a tool returned"),
         "{prompt}"
+    );
+}
+
+/// #13620 H3: a label naming a real document of the index is kept when the
+/// document ranks below the search's top hits: 60 files that hold the same
+/// words rank above the titled memo, and the label still names it. An
+/// invented label in the same OKG is still replaced.
+#[tokio::test]
+async fn a_label_naming_a_lower_ranked_document_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = ledger_home(&tmp);
+    let okg = home.okg_dir();
+    for i in 0..TOP_K + 10 {
+        std::fs::write(
+            okg.join(format!("aa-{i:02}.md")),
+            format!("---\ntitle: Filler {i}\n---\nNotes on the Q3 budget memo and its 12 units.\n"),
+        )
+        .expect("write filler");
+    }
+    let reply = "Spend 12 units.\n\nSource: Q3 Budget Memo";
+
+    let answer = checked(reply, &home, "What does the memo say?", &[], &[]).await;
+    assert_eq!(answer, reply);
+    let invented = invented_reply();
+    let replaced = checked(&invented, &home, CORRECTION, &[], &[]).await;
+    assert_eq!(
+        replaced,
+        format!(
+            "44 test credits per site (1056 / 24).\n\nSource: {}",
+            credited_note()
+        )
     );
 }

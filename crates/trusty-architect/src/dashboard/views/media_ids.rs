@@ -48,6 +48,9 @@ fn store_err(e: &PyStoreError) -> ViewsError {
 /// The dashboard store the media ids live in.
 pub struct MediaStore {
     inner: PyStore,
+    /// Skip malformed registry lines (the served routes, #12717 ruling)
+    /// rather than raise as the script does.
+    skip_bad_registry: bool,
 }
 
 impl MediaStore {
@@ -71,8 +74,22 @@ impl MediaStore {
             prune_log: None,
         };
         PyStore::new(root, opts, &|_| None, Path::new("/"), PathBuf::new(), clock)
-            .map(|inner| Self { inner })
+            .map(|inner| Self {
+                inner,
+                skip_bad_registry: false,
+            })
             .map_err(|e| store_err(&e))
+    }
+
+    /// The media ids over the server's own open store; a malformed
+    /// registry line is skipped there (#12717 ruling).
+    /// Test: `brief_rows_skip_malformed_registry_lines`.
+    // #12717: PR3a-2, `/media` and `/briefs` sync ids in the server's store.
+    pub(crate) fn over(inner: PyStore) -> Self {
+        Self {
+            inner,
+            skip_bad_registry: true,
+        }
     }
 
     /// `list_docs("media")`.
@@ -138,15 +155,21 @@ fn media_id_like(id: &str, n: usize) -> bool {
     })
 }
 
-/// `_used(docs, registry)`: live media numbers plus the brief registry's.
-fn used(docs: &[PyDocOut], registry: &str) -> Result<HashSet<u32>, ViewsError> {
-    use crate::writers::brief_ids::{id_like, id_str, number, read_registry};
+/// `_used(docs, registry)`: live media numbers plus the brief registry's;
+/// with `skip_bad`, only the rows `read_registry_usable` keeps (#12717).
+fn used(docs: &[PyDocOut], registry: &str, skip_bad: bool) -> Result<HashSet<u32>, ViewsError> {
+    use crate::writers::brief_ids::{id_like, id_str, number, read_registry, read_registry_usable};
     let mut got: HashSet<u32> = docs
         .iter()
         .filter(|d| media_id_like(&d.id, 4))
         .map(|d| hex_tail(&d.id))
         .collect();
-    for r in read_registry(Path::new(registry)).map_err(|l| last_line(&l))? {
+    let rows = if skip_bad {
+        read_registry_usable(Path::new(registry))
+    } else {
+        read_registry(Path::new(registry))
+    };
+    for r in rows.map_err(|l| last_line(&l))? {
         let id = id_str(&r).map_err(|l| last_line(&l))?;
         if id_like(id, false) {
             // #12294: `number` reads base-34 ids and fails on a bad one.
@@ -219,7 +242,7 @@ fn backfill_ids(store: &MediaStore) -> Result<usize, ViewsError> {
         if legacy.is_empty() {
             return Ok(0);
         }
-        let mut taken = used(&docs, &store.registry())?;
+        let mut taken = used(&docs, &store.registry(), store.skip_bad_registry)?;
         let mut ops = Vec::new();
         for d in &legacy {
             let want = hex_tail(&d.id);
@@ -305,7 +328,7 @@ pub(crate) fn sync_ids(
             }
         }
         let now = store.inner.now_iso();
-        let mut taken = used(&docs, &store.registry())?;
+        let mut taken = used(&docs, &store.registry(), store.skip_bad_registry)?;
         let (mut ops, mut new) = (Vec::new(), HashMap::new());
         for (p, q) in &uniq {
             let k = key_of(p, q)?;

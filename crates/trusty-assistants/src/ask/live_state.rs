@@ -111,10 +111,15 @@ impl ToolCalls {
 /// What one ask turn read, for [`guard_answer`].
 #[derive(Debug, Clone, Default)]
 pub struct Turn {
-    /// The tool the engine read successfully before the model ran, if any.
+    /// The tool the engine read before the model ran, if any. #13309: a
+    /// failed read is named too; its record has `ok == false` and the turn
+    /// ends with [`failed_reply`].
     pub engine_read: Option<String>,
     /// Every tool call of the turn, the engine read included.
     pub calls: Vec<ToolCallRecord>,
+    /// Whether the turn's registry offered a `slack-mcp` tool (#13526): with
+    /// none offered and none called, the no-Slack line is not shown.
+    pub slack_offered: bool,
 }
 
 /// The server half of a registered tool name.
@@ -174,13 +179,14 @@ impl ToolExecutor for LoggedTool {
 
     async fn execute(&self, args: Value) -> ToolResult {
         // #13138: the scoped account the call ran as, noted inside the dispatch.
-        let (result, account) = CALL_ACCOUNT
-            .scope(std::cell::RefCell::new(None), async {
-                let result = self.inner.dispatch(&self.name, args).await;
-                let account = CALL_ACCOUNT.try_with(|slot| slot.borrow_mut().take());
-                (result, account.ok().flatten())
-            })
-            .await;
+        let call = CALL_ACCOUNT.scope(std::cell::RefCell::new(None), async {
+            let result = self.inner.dispatch(&self.name, args).await;
+            let account = CALL_ACCOUNT.try_with(|slot| slot.borrow_mut().take());
+            (result, account.ok().flatten())
+        });
+        // #13419: each call is one timed step of the ask.
+        let step = format!("tool:{}", self.name);
+        let (result, account) = super::step_timing::timed(&step, call).await;
         let ok = matches!(result, ToolResult::Success { .. });
         let line = tool_call_log_line(&self.name, &self.server, ok, account.as_deref());
         tracing::info!("{line}");

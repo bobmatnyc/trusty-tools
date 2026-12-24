@@ -20,6 +20,7 @@ pub mod cli; // See #12291 W3c-3
 pub mod dash_footer_stop;
 pub mod datg_start; // See #12599 PR 3
 pub mod datg_wrap; // #12298: the datg-hook.sh wrapper port, unwired until the hook flip.
+pub mod footer_cycle; // The footer on every tenth non-owner il-block turn.
 pub mod ilio_start;
 pub mod ilio_stop; // See #12291 W3c-2
 mod live_remind; // See #12291 W3c-5
@@ -32,7 +33,9 @@ pub mod pending_output; // See #12291 W3c-2
 pub mod py; // See #12291 W3c-2
 pub mod route; // See #12599
 pub mod rules; // See #12599
+pub mod settings_cut; // #12599: AC1, drop the turn_record.py Stop hook
 pub mod transcript;
+pub mod turn_record; // #12599: the turn_record.py Stop entry, routed
 
 use std::path::PathBuf;
 

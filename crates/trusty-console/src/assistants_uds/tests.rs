@@ -58,6 +58,9 @@ const HEALTH: &str = "trusty-agents-common/src/health.rs";
 const ASK_CONFIG: &str = "trusty-assistants/src/ask/config.rs";
 const SAVE_MARKDOWN: &str = "trusty-assistants/src/ask/save_markdown.rs";
 const OWNER_TURNS: &str = "trusty-assistants/src/ask/owner_turns.rs";
+// #13525: the reply-draft structs `AskReply::drafts` carries.
+const REPLY_DRAFTS: &str = "trusty-assistants/src/ask/reply_drafts.rs";
+const REPLY_DRAFT_RULES: &str = "trusty-assistants/src/ask/reply_drafts/filter.rs";
 
 #[test]
 fn the_mirrored_constants_match_the_source() {
@@ -78,6 +81,15 @@ fn the_mirrored_constants_match_the_source() {
     declares(
         DAEMON,
         &format!("pub const FILES_PROTOCOL_VERSION: u32 = {FILES_PROTOCOL_VERSION};"),
+    );
+    // #12975: the verified owner's `chat` ask goes at version 5, with the flag.
+    declares(
+        DAEMON,
+        &format!("pub const OWNER_PROTOCOL_VERSION: u32 = {OWNER_PROTOCOL_VERSION};"),
+    );
+    declares(
+        DAEMON,
+        "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub owner_channel: Option<bool>,",
     );
     declares(
         SAVE_MARKDOWN,
@@ -192,8 +204,8 @@ fn the_wire_structs_match_the_source() {
         // #12633: #12624 added `usage_log`; #12453 added `kind`.
         // #12453 M23: `thread`, sent at protocol 3; the console sends none.
         // #12832 Dc4: `files_session`, sent at protocol 4; mirrored.
-        // #12453: `origin`; the console sends `cli` only for the configured
-        // tailnet owner (`owner_origin::ask_origin`), else none.
+        // #12453: `origin`; #12975: the console sends `chat` for every ask
+        // (#13140) and never `cli`, the daemon's typed `ta ask` channel.
         [
             "protocol: u32",
             "question: String",
@@ -203,6 +215,9 @@ fn the_wire_structs_match_the_source() {
             "files_session: Option<FilesSession>",
             "thread_key: Option<String>",
             "origin: Option<AskOrigin>",
+            // #12975: the verified owner's flag, read at protocol 5; the
+            // console sends it, with `chat`, only for the verified owner.
+            "owner_channel: Option<bool>",
             // #12945: display only; the console checks it before forwarding.
             "client_surface: Option<ClientSurface>"
         ]
@@ -217,7 +232,8 @@ fn the_wire_structs_match_the_source() {
     );
     for needle in [
         "#[serde(rename_all = \"lowercase\")]\npub enum AskKind {",
-        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n}",
+        // #13525: `digest`, the kind the console forwards from the page.
+        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n    /// #13525: a thread digest that may draft replies: the everyday model,\n    /// and no send, draft-creating or handoff tool for any origin.\n    Digest,\n}",
     ] {
         assert!(
             config.contains(needle),
@@ -231,8 +247,54 @@ fn the_wire_structs_match_the_source() {
             "protocol: u32",
             "daemon_pid: u32",
             "outcome: ReplyOutcome",
-            "files: Vec<String>"
+            "files: Vec<String>",
+            // #13525: the answer's reply drafts, mirrored as `ReplyDraft`.
+            "drafts: Vec<ReplyDraft>"
         ]
+    );
+    // #13525: omitted when empty, and the draft shape the console mirrors.
+    assert!(
+        text.contains(
+            "#[serde(default, skip_serializing_if = \"Vec::is_empty\")]\n    pub drafts: Vec<ReplyDraft>,"
+        ),
+        "`drafts` is not omitted when empty in {}",
+        path.display()
+    );
+    let (drafts_path, drafts) = source(REPLY_DRAFTS);
+    for (name, fields) in [
+        (
+            "ReplyDraft",
+            &[
+                "text: String",
+                "source: DraftSource",
+                "flags: Vec<DraftFlag>",
+            ][..],
+        ),
+        (
+            "DraftSource",
+            &["thread_id: Option<String>", "message_ids: Vec<String>"][..],
+        ),
+        (
+            "DraftFlag",
+            &[
+                "start: usize",
+                "end: usize",
+                "rule: FlagRule",
+                "matched: String",
+            ][..],
+        ),
+    ] {
+        assert_eq!(struct_fields(&drafts_path, &drafts, name), fields, "{name}");
+    }
+    assert!(
+        drafts.contains("#[serde(rename = \"match\")]\n    pub matched: String,"),
+        "`match` is not the wire name of `matched` in {}",
+        drafts_path.display()
+    );
+    // The console mirrors `rule` as a string: a rule name the engine adds still passes.
+    declares(
+        REPLY_DRAFT_RULES,
+        "#[serde(rename_all = \"snake_case\")]\npub enum FlagRule {",
     );
     // #12832 Dc4: both new fields are omitted when empty, both ways.
     for field in [
@@ -276,9 +338,14 @@ fn the_turn_record_fields_match_the_source() {
             "question: String",
             "answer: String",
             "thread_key: Option<String>",
+            "turn_id: Option<String>",
             "origin: Option<AskOrigin>"
         ]
     );
+    // See #12453 R2: a line without `turn_id` keeps its old bytes, both ways.
+    assert!(text.contains(
+        "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub turn_id: Option<String>,"
+    ));
     // #13112: a line without `asked_at` keeps its old bytes, both ways.
     assert!(text.contains(
         "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub asked_at: Option<String>,"
@@ -291,6 +358,37 @@ fn the_turn_record_fields_match_the_source() {
     assert!(text.contains(
         "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub origin: Option<AskOrigin>,"
     ));
+}
+
+/// #12975: `cli` is the daemon's typed `ta ask` owner channel, which grants
+/// on a typed yes alone; the console mirror cannot name it, so no console
+/// code can send it, and a `cli` value never reads back as a console origin.
+#[test]
+fn the_console_origin_cannot_name_cli() {
+    assert!(serde_json::from_str::<AskOrigin>("\"cli\"").is_err());
+    assert_eq!(
+        serde_json::from_str::<AskOrigin>("\"chat\"").expect("chat parses"),
+        AskOrigin::Chat
+    );
+}
+
+/// #12975: the console's `AskOrigin` declares `Chat` and nothing else; a
+/// variant added back here fails, whatever its serde name.
+#[test]
+fn the_console_origin_mirror_has_no_cli_variant() {
+    let (path, text) = source("trusty-console/src/assistants_uds/mod.rs");
+    let start = text
+        .find("pub enum AskOrigin {")
+        .unwrap_or_else(|| panic!("no `pub enum AskOrigin` in {}", path.display()));
+    let body = &text[start..];
+    let end = body.find("\n}").expect("enum closes");
+    let variants: Vec<&str> = body[..end]
+        .lines()
+        .skip(1)
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with('#'))
+        .collect();
+    assert_eq!(variants, ["Chat,"], "{}", path.display());
 }
 
 /// AC4: the JSON shape is pinned as literals; a change on either side fails.
@@ -308,6 +406,7 @@ fn the_wire_shapes_are_pinned() {
         thread_key: None,
         client_surface: None,
         origin: None,
+        owner_channel: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -322,27 +421,50 @@ fn the_wire_shapes_are_pinned() {
         serde_json::to_value(&surfaced).expect("ser"),
         json!({"protocol": 1, "question": "q", "client_surface": "tui"})
     );
-    // #12453: the owner origin goes as `"origin": "cli"`, the one value
-    // trusty-assistants' owner-channel rule accepts; `None` is omitted above.
+    // #12975: the verified owner goes as `"origin": "chat"` plus
+    // `"owner_channel": true` at protocol 5, which the daemon runs as its
+    // `chat_owner` channel; `cli` stays the daemon's typed `ta ask` only.
+    assert_eq!(OWNER_PROTOCOL_VERSION, 5);
     let owner = AskRequest {
-        origin: Some(AskOrigin::Cli),
+        protocol: OWNER_PROTOCOL_VERSION,
+        origin: Some(AskOrigin::Chat),
+        owner_channel: Some(true),
         client_surface: None,
         ..surfaced
     };
     assert_eq!(
-        serde_json::to_value(&owner).expect("ser"),
-        json!({"protocol": 1, "question": "q", "origin": "cli"})
+        serde_json::to_string(&owner).expect("ser"),
+        r#"{"protocol":5,"question":"q","origin":"chat","owner_channel":true}"#
     );
+    // #13140: a non-owner ask goes as `"origin": "chat"`, which the daemon
+    // declares and which is not its owner channel; #12975: no flag key.
+    let chat = AskRequest {
+        protocol: request_protocol(None),
+        owner_channel: None,
+        ..owner
+    };
+    assert_eq!(
+        serde_json::to_value(&chat).expect("ser"),
+        json!({"protocol": 1, "question": "q", "origin": "chat"})
+    );
+    // #12975: `cli` stays the daemon's value for `ta ask`; the console has
+    // no `Cli` (`the_console_origin_cannot_name_cli`).
     declares(
         OWNER_TURNS,
         "#[serde(rename_all = \"snake_case\")]\npub enum AskOrigin {\n    /// `ta ask` at the owner's terminal: the owner channel.\n    Cli,",
     );
-    declares(OWNER_TURNS, "matches!(origin, Some(Self::Cli))");
+    declares(OWNER_TURNS, "    Chat,\n");
+    // #12975: the daemon's owner channels are `cli` and its own `chat_owner`.
+    declares(
+        OWNER_TURNS,
+        "matches!(origin, Some(Self::Cli | Self::ChatOwner))",
+    );
     let answer = AskReply {
         protocol: 1,
         daemon_pid: 7,
         outcome: ReplyOutcome::Answer { answer: "a".into() },
         files: vec![],
+        drafts: vec![],
     };
     assert_eq!(
         serde_json::to_value(&answer).expect("ser"),
@@ -384,6 +506,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         thread_key: None,
         client_surface: None,
         origin: None,
+        owner_channel: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
@@ -416,6 +539,7 @@ fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
         thread_key: None,
         client_surface: None,
         origin: None,
+        owner_channel: None,
     };
     let wire = json!({"protocol": 4, "question": "q", "files_session": "thr_0123456789abcdef"});
     assert_eq!(serde_json::to_value(&req).expect("ser"), wire);
@@ -560,25 +684,45 @@ fn a_bad_line_is_counted_not_fatal() {
 }
 
 /// #13138: a line `ta` wrote with `origin` is kept, not skipped as an
-/// unknown field. #13112: an ordinary turn is served with no `origin`, so
-/// neither line carries one.
+/// unknown field; #13140: a `chat` line too. #13112: an ordinary turn is
+/// served with no `origin`, so no line carries one.
 #[test]
 fn a_line_with_an_origin_is_kept_not_skipped() {
     let dir = tempfile::tempdir().expect("tempdir");
     let log = dir.path().join(TURN_LOG_FILE);
     let body = format!(
-        "{}\n{}\n",
+        "{}\n{}\n{}\n",
         line(1),
-        r#"{"v":1,"at":"t2","question":"q","answer":"a","origin":"cli"}"#
+        r#"{"v":1,"at":"t2","question":"q","answer":"a","origin":"cli"}"#,
+        r#"{"v":1,"at":"t3","question":"q","answer":"a","origin":"chat"}"#
     );
     std::fs::write(&log, body).expect("write");
     let tail = read_tail(&log, 10).expect("read");
-    assert_eq!((tail.total, tail.skipped), (2, 0));
+    assert_eq!((tail.total, tail.skipped), (3, 0));
     let origins: Vec<_> = tail.turns.iter().map(|t| t.origin.as_deref()).collect();
-    assert_eq!(origins, [None, None]);
+    assert_eq!(origins, [None, None, None]);
     let served = serde_json::to_value(&tail.turns).expect("serialize");
     assert!(served[1].get("origin").is_none(), "{served}");
     assert_eq!(served[1]["at"], "t2", "{served}");
+}
+
+/// See #12453 R2: a line `ta` wrote with a `turn_id`, or an older one with
+/// `null`, is kept, not skipped as an unknown field.
+#[test]
+fn a_line_with_a_turn_id_is_kept_not_skipped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let log = dir.path().join(TURN_LOG_FILE);
+    let body = format!(
+        "{}\n{}\n{}\n",
+        line(1),
+        r#"{"v":1,"at":"t2","question":"q","answer":"a","turn_id":"7f1c0b9e-1d2a-4e1b-9a3c-2b4d6e8f0a1c","origin":"cli"}"#,
+        r#"{"v":1,"at":"t3","question":"q","answer":"a","turn_id":null}"#
+    );
+    std::fs::write(&log, body).expect("write");
+    let tail = read_tail(&log, 10).expect("read");
+    assert_eq!((tail.total, tail.skipped), (3, 0));
+    let ats: Vec<_> = tail.turns.iter().map(|t| t.at.as_str()).collect();
+    assert_eq!(ats, ["t1", "t2", "t3"]);
 }
 
 /// #11747: a cut window drops its first, partial line uncounted, and a window
@@ -633,7 +777,9 @@ fn the_ledger_mirror_matches_the_source() {
     declares(LEDGER, "home.stores_dir().join(LEDGER_FILE)");
     for needle in [
         "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum LedgerRecord {",
-        "    Intent {\n        v: u32,\n        key: String,\n        at: String,\n        target: Target,\n        task: String,\n    },",
+        // #13648: `Intent` gained an optional `managed_session_id`; the
+        // console ignores it (`a_tc_intent_with_a_managed_session_id_is_read`).
+        "    Intent {\n        v: u32,\n        key: String,\n        at: String,\n        target: Target,\n        task: String,\n        /// #13648: the tc managed session id (a UUID) this key dispatches\n        /// under; `None` on tm, Architect and rows written before it.\n        #[serde(default, skip_serializing_if = \"Option::is_none\")]\n        managed_session_id: Option<String>,\n    },",
         "    Done {\n        v: u32,\n        key: String,\n        at: String,\n        result: Outcome,\n    },",
         "#[serde(tag = \"outcome\", rename_all = \"snake_case\")]\npub enum Outcome {",
         "    Dispatched {",
@@ -645,7 +791,13 @@ fn the_ledger_mirror_matches_the_source() {
         // #12453 R11: a resolution is a third record kind; the console reads it
         // and ignores it, since it serves dispatch state only.
         "    Resolved {\n        v: u32,\n        key: String,\n        at: String,\n        #[serde(default, skip_serializing_if = \"Option::is_none\")]\n        note: Option<String>,\n    },",
-        "Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v, .. } => *v,",
+        // #12797: J6 added `CancelIntent` and `Cancelled`, J7 `NotifyIntent` and
+        // `Notified`; the mirror parses each and serves none of them.
+        "    CancelIntent { v: u32, key: String, at: String },",
+        "    Cancelled { v: u32, key: String, at: String },",
+        "    NotifyIntent {\n        v: u32,\n        key: String,\n        at: String,\n        text: String,\n    },",
+        "    Notified { v: u32, key: String, at: String },",
+        "Self::Intent { v, .. }\n            | Self::Done { v, .. }\n            | Self::Resolved { v, .. }\n            | Self::CancelIntent { v, .. }\n            | Self::Cancelled { v, .. }\n            | Self::NotifyIntent { v, .. }\n            | Self::Notified { v, .. } => *v,",
         // #12453 (critic): an open intent reads `OutcomeUnknown` in `ta`.
         "let open = Outcome::OutcomeUnknown {",
         "A completion with no intent before it is\n    /// ignored.",
@@ -656,6 +808,33 @@ fn the_ledger_mirror_matches_the_source() {
     declares(
         HANDOFF,
         "#[serde(rename_all = \"snake_case\")]\npub enum Target {\n    /// trusty-mpm, through its durable managed session.\n    Tm,\n    /// trusty-code, through `task.run`.\n    Tc,\n    /// The Architect, through `architect_send`; only `ta approve` sends to it.\n    // #12453 M22\n    Architect,\n}",
+    );
+}
+
+/// #13648: a tc intent carrying `managed_session_id` is a valid record to the
+/// console's reader, not a skipped line; the reader does not serve the id.
+#[test]
+fn a_tc_intent_with_a_managed_session_id_is_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ledger = dir.path().join(handoffs::LEDGER_FILE);
+    let line = format!(
+        r#"{{"kind":"intent","v":{},"key":"k1","at":"2026-12-01T10:00:00+00:00","target":"tc","task":"summarise the notes","managed_session_id":"0b7e6f2a-3c1d-4e5f-9a8b-7c6d5e4f3a2b"}}"#,
+        handoffs::LEDGER_RECORD_VERSION
+    );
+    std::fs::write(&ledger, line + "\n").expect("write");
+    let list = handoffs::read_ledger(&ledger)
+        .expect("read")
+        .expect("the ledger exists");
+    assert_eq!((list.skipped, list.truncated), (0, false));
+    assert_eq!(
+        list.tasks,
+        [handoffs::Task {
+            key: "k1".into(),
+            harness: handoffs::Harness::Tc,
+            at: "2026-12-01T10:00:00+00:00".into(),
+            outcome: handoffs::TaskOutcome::Pending,
+            title: "summarise the notes".into(),
+        }]
     );
 }
 

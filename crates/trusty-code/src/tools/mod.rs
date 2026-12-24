@@ -45,7 +45,7 @@ pub mod trusty_search;
 
 // Flat re-exports for `crate::tools::*` convenience.
 #[allow(unused_imports)]
-pub use bash::{BASH_TOOL_NAME, BashTool};
+pub use bash::{BASH_TOOL_NAME, BashTool, SandboxError, SandboxedBashTool};
 // #8235: `todo_write` — the session checklist's model-facing write path.
 pub use checklist::{MAX_TODOS, TODO_WRITE_TOOL_NAME, TodoError, TodoStore, TodoWriteTool};
 #[allow(unused_imports)]

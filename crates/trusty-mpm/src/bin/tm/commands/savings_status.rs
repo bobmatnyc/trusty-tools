@@ -14,7 +14,11 @@ use crate::cli::{SavingsAction, SavingsGroupArg};
 
 /// Run one `tm savings` action.
 pub(crate) fn run(action: SavingsAction) -> anyhow::Result<()> {
-    let SavingsAction::Status { by, days, json } = action;
+    let (by, days, json) = match action {
+        SavingsAction::Status { by, days, json } => (by, days, json),
+        // #13629: the summarizer reader's writer.
+        SavingsAction::Record { kind } => return super::savings_record::run(kind),
+    };
     let by = match by {
         SavingsGroupArg::Tool => GroupBy::Tool,
         SavingsGroupArg::Subagent => GroupBy::Subagent,

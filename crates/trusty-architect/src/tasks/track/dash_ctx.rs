@@ -488,12 +488,19 @@ impl Ctx {
     }
 }
 
-/// `re.sub(r"[/.]", "-", os.path.realpath(p))` (a path that cannot be
-/// resolved is used as given).
+/// Why: Claude Code's project directory name for a checkout, the `project`
+/// key every `tasks.db` row carries (the transcript's directory name).
+/// What: the real path (as given when it cannot be resolved) with every
+/// character outside `[A-Za-z0-9]` as `-`, `_` included.
+/// Test: `enc_turns_every_non_alphanumeric_into_a_dash`,
+/// `tasks_architect_chat_row_holds_under_a_root_with_an_underscore`.
+// #12910: `[/.]` kept `_`, so a checkout holding `_` never matched its rows.
 pub fn enc(p: &str) -> String {
     let real = std::fs::canonicalize(p)
         .map_or_else(|_| p.to_owned(), |r| r.to_string_lossy().into_owned());
-    real.replace(['/', '.'], "-")
+    real.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
 }
 
 /// `tm_for(project, ws)`: the exact workspace, else the longest prefix.

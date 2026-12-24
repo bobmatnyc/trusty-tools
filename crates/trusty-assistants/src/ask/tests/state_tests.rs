@@ -8,7 +8,7 @@ use chrono::{TimeZone, Utc};
 
 use super::{Scripted, empty_servers, instance, text, without_turn_lines};
 use crate::ask::state_block::{self, MAX_ITEMS, STATE_HEADER};
-use crate::ask::{AskEngine, AskError, TurnLog};
+use crate::ask::{AskEngine, AskError, AskOrigin, TurnLog};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 use crate::handoff::ledger::LEDGER_RECORD_VERSION;
 use crate::handoff::tests::{FakeTc, FakeTm};
@@ -34,6 +34,7 @@ fn intent(key: &str, task: &str) -> LedgerRecord {
         at: "2026-12-01T00:00:00Z".into(),
         target: Target::Tc,
         task: task.into(),
+        managed_session_id: None,
     }
 }
 
@@ -141,7 +142,12 @@ async fn an_empty_state_leaves_the_system_prompt_unchanged() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     let llm = Arc::new(Scripted::new(vec![text("ok")]));
-    engine(&home, &llm, &tmp).ask("hi").await.unwrap();
+    // #12975: an owner turn; a turn with no origin gets the read-only prompt.
+    engine(&home, &llm, &tmp)
+        .with_origin(Some(AskOrigin::Cli))
+        .ask("hi")
+        .await
+        .unwrap();
     let instructions = home.read_instructions().unwrap();
     // #12453: the date line is the one addition; the rest is unchanged.
     assert_eq!(

@@ -56,8 +56,10 @@ use crate::commands::hook_stdin::{
     HookStdinError, PM_GUARD_STDIN_TIMEOUT, exit_after_decision, read_stdin_hook_payload_strict,
 };
 use crate::commands::pm_guard_deny_log::{DenyContext, post_deny_audit, record_deny};
+use crate::commands::pm_guard_floor::ArchitectGate;
 use crate::commands::pm_guard_response::build_pm_guard_deny_response;
 use crate::commands::pm_guard_trust_anchor::{HookEnv, TRUST_ANCHOR_RULE, evaluate};
+use crate::commands::pm_guard_work_budget as work_budget;
 use trusty_mpm::core::channels_readiness::{NotReady, policy_ready};
 use trusty_mpm::core::config::MpmConfig;
 use trusty_mpm::core::guard_policy;
@@ -363,11 +365,14 @@ where
 {
     match AssertUnwindSafe(run).catch_unwind().await {
         Ok(response) => response,
-        // #10641: GP-048.
-        Err(_) => Some(build_pm_guard_deny_response(
-            &guard_policy::EGRESS_GUARD_PANIC,
-            PANIC_REASON,
-        )),
+        Err(caught) => Some(match work_budget::refusal(&*caught) {
+            // A spent work budget is a refusal, not a panic.
+            Some(reason) => {
+                build_pm_guard_deny_response(&guard_policy::UNCLASSIFIABLE_COMMAND, reason)
+            }
+            // #10641: GP-048.
+            None => build_pm_guard_deny_response(&guard_policy::EGRESS_GUARD_PANIC, PANIC_REASON),
+        }),
     }
 }
 
@@ -423,10 +428,16 @@ async fn guard_once(url: &str) -> Option<serde_json::Value> {
         }
         // #7684: with `[pm_guard] enabled = false` this always-installed hook
         // carries the project rules onto an `Agent`/`Task` dispatch.
-        return crate::commands::pm_guard_accounts::egress_rules_carrier(
+        // #12897: and the task-id warning, which pm-guard would otherwise give.
+        return crate::commands::pm_guard_task_ref::egress_dispatch_output(
+            url,
             read.as_ref().ok(),
             || MpmConfig::load_default().pm_guard.enabled,
-        );
+            |payload| {
+                ArchitectGate::new(payload, env.clone(), MpmConfig::load_default).is_architect()
+            },
+        )
+        .await;
     };
     // An unreadable payload names nothing: audit it with every field empty.
     let null = serde_json::Value::Null;
@@ -448,10 +459,13 @@ async fn guard_once(url: &str) -> Option<serde_json::Value> {
 /// closed cannot hold the runtime's shutdown past Claude Code's hook timeout.
 /// An allow returns `Ok(())` with nothing printed, except the #7684 rules
 /// carrier: with `[pm_guard] enabled = false`, an `Agent`/`Task` dispatch
-/// prints one `updatedInput` object carrying the project rules. `url` is the daemon the
+/// prints one object carrying the project rules as `updatedInput` and, for a
+/// PM's dispatch with no `Task:` line, the task-id warning as
+/// `additionalContext` (#12897). `url` is the daemon the
 /// taint arm asks for its policy verdict (#8454 VC) and the audit POST goes to.
 /// Test: `tests/tm_hook_egress_guard_8454.rs`.
 pub(crate) async fn egress_guard(url: &str) -> anyhow::Result<()> {
+    work_budget::open(work_budget::CALL_LIMIT);
     if let Some(response) = deny_on_panic(guard_once(url)).await {
         println!("{response}");
         exit_after_decision();

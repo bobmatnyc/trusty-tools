@@ -37,7 +37,8 @@
 //! (the non-404 error path — `DaemonClient::manager_route_task`'s HTTP method,
 //! timeout wiring, and `Err` mapping were previously unexercised beyond the
 //! `from_body` parser unit tests), and
-//! `manager_route_task_client_degrades_cleanly_on_404_against_older_daemon`.
+//! `manager_route_task_client_degrades_cleanly_on_404_against_older_daemon`;
+//! and (#13490) `manager_digest_client_outlives_the_default_timeout_13490`.
 //! Test: this file IS the test; run with
 //! `cargo test -p trusty-mpm --test integration manager_cli_client::`.
 
@@ -329,6 +330,57 @@ async fn manager_digest_and_chat_degrade_cleanly_on_404_against_older_daemon() {
     assert!(
         chat.is_none(),
         "expected None (404 degrade) against a daemon reporting chat unavailable"
+    );
+}
+
+/// #13490 AC1: `manager_digest` carries a per-request timeout above the client
+/// default, so a slow local-model digest is not cut off at 10 s.
+/// Why: pre-fix the digest inherits the client-level bound; here that bound is
+/// scaled to 250 ms against a 1.2 s server, so the pre-fix call times out.
+/// The control proves the short client bound is real.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn manager_digest_client_outlives_the_default_timeout_13490() {
+    use std::time::Duration;
+
+    // Comfortably longer than CLIENT_BOUND; the gap absorbs scheduler jitter.
+    const SERVER_DELAY: Duration = Duration::from_millis(1200);
+    const CLIENT_BOUND: Duration = Duration::from_millis(250);
+
+    async fn slow_digest() -> impl IntoResponse {
+        tokio::time::sleep(SERVER_DELAY).await;
+        Json(serde_json::json!({
+            "scope": "portfolio",
+            "generated_by": "llm",
+            "model": "test/model",
+            "narrative": "Slow but complete.",
+            "status": {},
+        }))
+    }
+    let base = serve_mock(Router::new().route("/api/v1/manager/digest", get(slow_digest))).await;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_millis(500))
+        .timeout(CLIENT_BOUND)
+        .build()
+        .expect("build a short-bounded test client");
+    let daemon = DaemonClient::with_client(client, base);
+
+    let outcome = daemon
+        .manager_digest("portfolio")
+        .await
+        .expect("the digest must carry a timeout longer than the client default")
+        .expect("the digest route is mounted");
+    assert_eq!(outcome.narrative, "Slow but complete.");
+
+    // CONTROL: the same route with no per-request override hits the short bound.
+    let plain = daemon
+        .get("/api/v1/manager/digest")
+        .query(&[("scope", "portfolio")])
+        .send()
+        .await;
+    assert!(
+        plain.is_err(),
+        "the client default must stay short, or this test proves nothing"
     );
 }
 

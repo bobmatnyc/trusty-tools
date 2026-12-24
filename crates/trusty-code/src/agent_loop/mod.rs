@@ -36,6 +36,8 @@
 //!
 //! [`AgentLoop::run_with_transcript`]: crate::agent_loop::AgentLoop::run_with_transcript
 
+// #12707: turn-boundary inputs (cancel, stop signal, steering inbox).
+mod boundary;
 // #12518: per-run cache placement.
 pub(crate) mod cache_placement;
 #[cfg(test)]
@@ -44,8 +46,12 @@ mod cadence;
 mod compaction;
 #[path = "compaction_control.rs"]
 mod compaction_control;
+// #13775: the request file that drops old turns in micro mode.
+mod drop_file;
 mod error;
 mod goals;
+// #13775: the meter, dropped turns, overflow and endings of micro mode.
+mod micro;
 // #12738: a reply cut off at max_tokens is retried once, then an error.
 mod output_cap;
 mod sink;
@@ -71,8 +77,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::llm::{
-    CacheControl, ChatMessage, ChatRequest, ChatResponse, InferenceAdapter, RequestUsageConfig,
-    ToolCall, ToolCallExtractError, ToolCallExtractor, ToolDefinition,
+    ChatRequest, ChatResponse, InferenceAdapter, RequestUsageConfig, ToolCall,
+    ToolCallExtractError, ToolCallExtractor, ToolDefinition,
 };
 use crate::mode::HarnessMode;
 use crate::perf::PerfCollector;
@@ -84,9 +90,12 @@ pub use compaction::CompactionConfig;
 // (#2260) Crate-internal re-export so `llm::bedrock::cache` can reuse the
 // same chars/4 token-estimate heuristic for its cachePoint min-size guard
 // instead of duplicating it.
+pub use boundary::SteerInbox;
 pub(crate) use compaction::estimate_tokens;
+pub(crate) use drop_file::DropFile;
 pub use error::AgentLoopError;
 pub use goals::{GOAL_SLOT_COUNT, GoalSlot, GoalSlotError, GoalSlots, GoalSource};
+pub use micro::RunMeter;
 pub use sink::{ContextBudgetSnapshot, ToolEventSink};
 pub use transcript::Transcript;
 
@@ -304,6 +313,11 @@ pub struct AgentLoop {
     /// (#7948) This loop's permission gate, consulted before every dispatch.
     /// `None` means no gate runs, exactly as before #7948.
     permissions: Option<Arc<crate::permissions::PermissionGate>>,
+    /// #12707: messages `session.send` queued while this loop runs; see
+    /// [`Self::with_steer_inbox`].
+    steer: Option<SteerInbox>,
+    /// #13775: where a micro run asks to drop turns. `None` in every other mode.
+    drop_file: Option<DropFile>,
 }
 
 impl AgentLoop {
@@ -338,6 +352,8 @@ impl AgentLoop {
             finish_gate: None,
             suppress_redundant_reruns: false,
             permissions: None,
+            steer: None,
+            drop_file: None,
         }
     }
 
@@ -453,46 +469,6 @@ impl AgentLoop {
         self
     }
 
-    /// Attach a cancellation flag checked once per turn boundary (#2056).
-    ///
-    /// Why: `session.cancel` on an in-flight daemon-driven run must stop the
-    /// loop cooperatively; sharing one `Arc<AtomicBool>` between the caller and
-    /// every loop it spawns (PM + any delegated sub-agent loops) is the
-    /// cheapest possible cancellation signal.
-    /// What: Builder-style setter; returns `self` for chaining. The flag is
-    /// checked with `Ordering::Relaxed` — only "has it been set at all" matters,
-    /// not fine-grained memory ordering with other state.
-    /// Test: `agent_loop::tests::cancel_flag_aborts_before_next_turn`.
-    pub fn with_cancel_flag(mut self, cancel: Arc<AtomicBool>) -> Self {
-        self.cancel = Some(cancel);
-        self
-    }
-
-    /// Attach an external stop condition checked once per turn boundary
-    /// (#2265 fix #5).
-    ///
-    /// Why: Some callers know, independently of this loop's own turn/timeout
-    /// budget, that a shared external condition has made further turns
-    /// pointless — `run_task`'s PM loop is the motivating case: once its
-    /// shared `redelegation::RedelegationCapSignal` latches (the engineer
-    /// delegation retry decorator has exhausted `MAX_REDELEGATIONS`), every
-    /// subsequent `delegate_to_agent` call is a guaranteed dead end, so the
-    /// PM must stop issuing them rather than silently burning its remaining
-    /// `max_turns` one doomed tool call at a time (the exact bake-off L1
-    /// regression this fix closes). Modelled as a boolean-returning closure,
-    /// not a narrower `RedelegationCapSignal`-specific hook, so `agent_loop`
-    /// stays generic and does not need to depend on `run_task`.
-    /// What: Builder-style setter; returns `self` for chaining. Checked with
-    /// the SAME turn-boundary placement as [`Self::with_cancel_flag`] — once
-    /// per iteration, before the next `chat` call, never mid-tool-call — so a
-    /// tool dispatch already in flight always completes and is answered
-    /// first.
-    /// Test: `agent_loop::tests::stop_signal_aborts_before_next_turn`.
-    pub fn with_stop_signal(mut self, signal: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
-        self.stop_signal = Some(signal);
-        self
-    }
-
     /// Attach a [`FinishGate`] consulted the moment a successful
     /// `finish_task` call would otherwise terminate the loop (#2279).
     ///
@@ -577,6 +553,8 @@ impl AgentLoop {
         transcript: &mut Transcript,
         task: &str,
     ) -> Result<AgentOutput, AgentLoopError> {
+        // #12707: the steering inbox closes on every exit; a later send is refused.
+        let _steer_closed = self.steer_close_guard();
         // #12518: a set but unreadable override fails before any model call.
         crate::provider::RequestOverrides::resolved().map_err(|e| {
             AgentLoopError::Llm(crate::llm::InferenceError::Provider(e.to_string()))
@@ -624,17 +602,22 @@ impl AgentLoop {
     /// cancellation returns `Cancelled`; an observed (#2265 fix #5) external
     /// stop signal returns `StoppedBySignal` — all three with the partial
     /// transcript. (#12738) A reply cut off at its output-token limit is
-    /// retried once and then fails the turn (`output_cap`).
+    /// retried once and then fails the turn (`output_cap`). (#12707) Each
+    /// boundary appends queued `session.send` text as user turns; a final
+    /// turn continues while such text waits and a turn is left.
     /// Test: Same tests as `run`, plus `cancel_flag_aborts_before_next_turn`,
     /// `stop_signal_aborts_before_next_turn`,
     /// `explicit_finish_task_terminates_loop_with_structured_summary`,
-    /// `tests::sink_events::silent_terminal_turn_is_nudged_into_a_real_final_message`.
+    /// `tests::sink_events::silent_terminal_turn_is_nudged_into_a_real_final_message`,
+    /// `tests::steering::steer_sent_during_the_final_turn_continues_the_run`.
     async fn run_inner(
         &self,
         transcript: &mut Transcript,
         perf: &mut PerfCollector,
     ) -> Result<AgentOutput, AgentLoopError> {
         let schemas = self.tool_definitions();
+        // #13698: the compaction note names only tools this run registered.
+        transcript.sync_registered_tools(&self.registry);
         // #8238: latched by `final_message::nudge_once` — see its docs for why
         // the ask for a closing message is one-shot.
         let mut nudged = false;
@@ -665,6 +648,10 @@ impl AgentLoop {
                 });
             }
 
+            // #12707: `session.send` text queued since the last boundary
+            // becomes a user turn, so this turn's request carries it.
+            self.take_steering(transcript);
+
             // #2346: cadence compression runs FIRST, same turn boundary as
             // the checks above — the continuous, turn-count-driven mechanism
             // that keeps working context under budget so #2070's threshold
@@ -675,9 +662,12 @@ impl AgentLoop {
             // #2070: compaction check, same turn boundary as the cancellation
             // check above — never mid-tool-call. Runs AFTER cadence so it
             // only ever sees a transcript cadence already kept under budget.
+            // #13775: a micro agent's drop request comes first, so the compactor
+            // never folds a turn the agent has just asked to drop.
+            let notice = self.apply_drop_request(transcript);
             self.maybe_compact_transcript(transcript);
+            self.show_meter(transcript, perf, turns_left, notice);
 
-            let request = self.build_request(transcript, &schemas);
             // TODO(#2265 follow-up): add in-loop retry-with-backoff for
             // AgentLoopError::Llm before aborting to re-delegation — a single
             // retryable Bedrock/transport hiccup here currently propagates
@@ -700,7 +690,9 @@ impl AgentLoop {
             // `AgentLoop` instance would NOT guarantee.
             let turn_id = uuid::Uuid::new_v4().to_string();
             // #12738: a reply cut off at max_tokens is retried once, then an error.
-            let response = self.chat_turn_capped(request, &turn_id, perf).await?;
+            let response = self
+                .chat_turn_fitting(transcript, &schemas, &turn_id, perf, turns_left)
+                .await?;
             transcript.push_response(&response);
 
             let tool_calls = response.first_tool_calls().to_vec();
@@ -714,9 +706,14 @@ impl AgentLoop {
             // or those calls would be silently dropped and the run would end with
             // an unanswered tool request.
             if tool_calls.is_empty() {
+                // #13775: in micro mode only a normal stop is a finish.
+                self.check_ending(&response)?;
                 // #8238: a turn with neither tool calls NOR text is the run
                 // going idle with nothing said, not a completion.
-                if final_message::nudge_once(&response, transcript, &mut nudged, turns_left) {
+                // #12707: a message sent during this turn earns one more turn.
+                if final_message::nudge_once(&response, transcript, &mut nudged, turns_left)
+                    || self.steering_pending(turns_left)
+                {
                     continue;
                 }
                 return Ok(build_output(transcript, perf));
@@ -824,9 +821,10 @@ impl AgentLoop {
             // #7948: the permission gate runs BEFORE any dispatch. A refusal
             // becomes a recoverable tool result and the tool never executes.
             // After `tool_started`, so a client sees the refused (or waiting)
-            // call rather than a silent gap.
+            // call rather than a silent gap. #12707: `&mut` so tm's `bash`
+            // rewrite (`updatedInput`) is what runs.
             if let Some(gate) = &self.permissions {
-                let outcome = gate.resolve(tool, &args).await;
+                let outcome = gate.resolve_call(tool, &mut args).await;
                 if let Some(message) = outcome.message() {
                     tracing::warn!(
                         tool = %tool,
@@ -972,7 +970,7 @@ impl AgentLoop {
     /// prompt-cache breakpoint — the byte-stable prefix this turn resends
     /// unchanged from the last — AND (rolling-history follow-up to #2260)
     /// marks the last two non-system messages via
-    /// [`mark_cache_breakpoint_on_history`], rolling the cached prefix
+    /// `cache_placement::mark_cache_breakpoint_on_history`, rolling the cached prefix
     /// forward to cover the growing transcript, the dominant token cost.
     /// When `false` (Parity mode, or a
     /// provider/model that hasn't verified the passthrough), the request is
@@ -1078,7 +1076,7 @@ impl AgentLoop {
             HarnessMode::Parity => self.registry.schemas(),
             // P1B hooks in here: a deferred/metadata-only schema set. Full
             // schemas until then (#2059 M1 scope).
-            HarnessMode::DailyDriver => self.registry.schemas(),
+            HarnessMode::DailyDriver | HarnessMode::Micro => self.registry.schemas(),
         };
         schemas
             .into_iter()
@@ -1095,80 +1093,6 @@ impl AgentLoop {
                 },
             )
             .collect()
-    }
-}
-
-/// Mark the LAST tool definition with an ephemeral prompt-cache breakpoint
-/// (#2156).
-///
-/// Why: Anthropic caches everything up to and including a `cache_control`
-/// breakpoint as one prefix; tools render first on the wire, so marking only
-/// the last tool caches the entire (byte-stable) tools array as a unit —
-/// matching `block/goose`'s verified OpenRouter provider.
-/// What: No-op on an empty slice; otherwise sets
-/// `schemas.last_mut().function.cache_control = Some(CacheControl::ephemeral())`.
-/// Test: `agent_loop::tests::daily_driver_anthropic_model_marks_cache_breakpoints`.
-fn mark_cache_breakpoint_on_tools(schemas: &mut [ToolDefinition]) {
-    if let Some(last) = schemas.last_mut() {
-        last.function.cache_control = Some(CacheControl::ephemeral());
-    }
-}
-
-/// Mark the system-role message with an ephemeral prompt-cache breakpoint
-/// (#2156).
-///
-/// Why: The system prompt is the second (and, combined with the tools
-/// breakpoint, final) segment of the byte-stable prefix `build_request`
-/// resends every turn; marking it caches tools+system together as OpenRouter
-/// renders tools before the system message on the wire.
-/// What: Finds the first `role == "system"` entry (there is always exactly
-/// one, from `Transcript::seed`) and sets its `cache_control`; no-op if none
-/// is found.
-/// Test: `agent_loop::tests::daily_driver_anthropic_model_marks_cache_breakpoints`.
-fn mark_cache_breakpoint_on_system(messages: &mut [ChatMessage]) {
-    if let Some(system) = messages.iter_mut().find(|m| m.role == "system") {
-        system.cache_control = Some(CacheControl::ephemeral());
-    }
-}
-
-/// Mark the last two non-system messages with an ephemeral prompt-cache
-/// breakpoint, rolling the cached prefix forward each turn (Bedrock
-/// history-cache follow-up to #2260).
-///
-/// Why: The tools+system prefix `mark_cache_breakpoint_on_tools`/
-/// `mark_cache_breakpoint_on_system` mark is small and static — the growing
-/// transcript is the dominant token cost. A live cost-proof of #2260
-/// as-merged showed cache_read staying 0 and ~452K fresh tokens/run on L1
-/// because nothing ever marked the history: every turn re-sent the full
-/// conversation as fresh input. Marking the LAST TWO non-system messages
-/// (rather than just the last one) mirrors opencode's verified
-/// `final.slice(-2)` pattern and guards against a single turn appending more
-/// content blocks than Bedrock's ~20-block cache lookback window covers — if
-/// only the very last message were marked and it alone exceeded that window,
-/// the previous turn's cache write would fall outside it and never hit.
-/// Uses breakpoint slots 3+4 of Bedrock's 4-per-request cachePoint budget
-/// (slots 1+2 are tools + system).
-/// Caveat: the OpenRouter/Anthropic-passthrough serializer
-/// (`llm::message::ChatMessage::serialize`) drops `cache_control` when a
-/// message has `content: None` (e.g. an assistant turn that is only
-/// `tool_calls`). Marking the last two messages already mitigates this in
-/// practice (at least one of the two usually carries text content); the
-/// Bedrock Converse path (`llm::bedrock::convert`) does not go through that
-/// serializer and is unaffected.
-/// What: Collects the indices of all non-system messages, then sets
-/// `cache_control` on the last (up to) two of them, in original order.
-/// No-op when there are zero or one non-system messages (the loop still
-/// marks whatever is present).
-/// Test: `agent_loop::tests::daily_driver_bedrock_model_marks_cache_breakpoints`.
-fn mark_cache_breakpoint_on_history(messages: &mut [ChatMessage]) {
-    let idxs: Vec<usize> = messages
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.role != "system")
-        .map(|(i, _)| i)
-        .collect();
-    for &i in idxs.iter().rev().take(2) {
-        messages[i].cache_control = Some(CacheControl::ephemeral());
     }
 }
 

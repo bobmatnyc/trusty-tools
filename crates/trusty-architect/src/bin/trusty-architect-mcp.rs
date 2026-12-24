@@ -15,50 +15,15 @@
 //! `/dev/urandom` nonce, on the process's own stdin, stdout and stderr.
 //! Test: `tests/mcp_stub.rs` (the stub execs this binary),
 //! `tests/replay_architect_mcp.rs` (the recorded sessions, through the
-//! replay entry that shares `cli::run`).
+//! replay entries that share `cli::run` and `cli::run_process`).
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use trusty_architect::SystemClock;
-use trusty_architect::mcp::{Deps, cli, default_verifier, live_status, random_nonce};
-use trusty_architect::writers::find_checkout;
+use trusty_architect::mcp::{cli, random_nonce};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    let env = |k: &str| std::env::var(k).ok();
-    // #12300: the stub passes the script's ROOT; a direct run looks above the cwd.
-    let checkout = env("ARCHITECT_PROJECT_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok().and_then(|d| find_checkout(&d)));
-    let bin_dir = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(Path::to_path_buf));
-    let status = match live_status(&env, bin_dir.as_deref()) {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = std::io::stderr().write_all(e.as_bytes());
-            return ExitCode::from(1);
-        }
-    };
-    let clock = SystemClock;
-    let deps = Deps {
-        env: &env,
-        checkout,
-        status,
-        clock: &clock,
-        nonce: &random_nonce,
-        // #13006: `~/.cargo/bin/ta`, by absolute path.
-        verifier: default_verifier(),
-    };
-    let mut input = std::io::stdin().lock();
-    let mut out = std::io::stdout().lock();
-    let mut err = std::io::stderr();
-    let code = cli::run(&args, &mut input, &mut out, &mut err, &deps);
+    // #13503: the wiring lives in `cli::run_process`; only the clock and nonce are chosen here.
+    let code = cli::run_process(&SystemClock, &random_nonce);
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }

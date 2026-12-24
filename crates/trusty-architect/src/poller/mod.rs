@@ -23,6 +23,9 @@
 //! df-T7i P1b ports the live script's drift since 988152c: [`ctx_bar`],
 //! [`digest`] (the wake digest), [`zone`], [`self_refresh`], the inbox and
 //! completion alerts, and [`steps::scripts`] (the `run_*` Python steps).
+//! #12301 wire-1 wires the ported host steps into the cycle behind
+//! [`host_steps::HostSteps`]: account_change, tailscale, gh_limit, svc_probe,
+//! id_headroom and the Architect's rc and name steps.
 //! Test: `tests/poller_ported.rs`, `tests/wake_ported.rs`,
 //! `tests/cycle_ported.rs` and `tests/architect_ported.rs` (the prototype's
 //! tests, by name), `tests/parity_a3.rs` and `tests/parity_wake.rs` (goldens
@@ -30,9 +33,10 @@
 //! `tests/cycle_loop.rs`, `tests/state_session.rs`, `tests/watchdog_ported.rs`,
 //! `tests/d5r_shadow.rs`, `tests/p1b_ported.rs`, `tests/parity_p1b.rs`.
 
-// #12294 C3: fleet-poll.py account_change_alerts, unwired until the cutover (#12301).
+// #12294 C3: fleet-poll.py account_change_alerts; the cycle calls it (#12301 wire-1).
 pub mod account_change;
 mod architect;
+pub mod architect_rc; // #12294 C4b: rc_step and the Architect's name; wired by #12301.
 pub mod auto_sleep; // #12301: the sleep-timer port, unwired until the poller flip.
 mod band;
 pub(crate) mod box_text;
@@ -41,13 +45,16 @@ mod config;
 pub(crate) mod ctx; // #12294: ctx-watch reuses `pid_alive`
 pub mod ctx_bar;
 mod cycle;
+mod cycle_host; // #12301 wire-1: the host and Architect steps the cycle calls.
 pub mod dep_health;
 pub mod digest;
 mod dry_keys;
 mod effort_step;
 mod events;
 mod host;
+pub mod host_steps; // #12301 wire-1: the host steps' seams and paths.
 mod inbox_alerts;
+pub mod laps; // #13397: shadow lap log
 mod listing;
 pub mod live_idle;
 mod lock;
@@ -56,10 +63,13 @@ mod messages;
 pub mod owner_answers;
 pub mod owner_kinds; // #11881
 pub mod pm_intake;
+mod probe_record; // #12301
 pub mod push;
 // See #12028: `architect_config` reads numbers through it too.
 pub(crate) mod pyfmt;
 pub mod routines;
+// #13300: architect_panel.row_text/line_text for the digest, wake and MCP paths.
+pub(crate) mod row_text;
 mod run;
 mod self_ctx_alerts;
 pub mod self_refresh;
@@ -69,14 +79,17 @@ mod sink;
 pub mod skip;
 pub mod slack;
 mod state;
-// #12294 C3: fleet-poll.py tailscale_alerts, unwired until the cutover (#12301).
 pub mod steps;
+pub mod svc_probe; // See #12294 C4a; the cycle calls it (#12301 wire-1).
+// #12294 C3: fleet-poll.py tailscale_alerts; the cycle calls it (#12301 wire-1).
 pub mod tailscale;
 pub mod token;
 mod triage;
 pub mod triage_rules;
 pub mod user_state;
 mod wake;
+// #13300: architect_panel.py's shared-render rules; inbox/cursor.rs renders with them too.
+pub(crate) mod wake_render;
 pub mod watchdog;
 mod windows;
 pub mod zone;
@@ -104,7 +117,7 @@ pub use inbox_alerts::{ctx_cycle_alerts, selftest_alerts};
 pub use listing::{LIST_FORMAT, Listing, Pane, capture, list_panes, parse_list_panes};
 pub use lock::PollLock;
 pub use messages::{MessageSink, NoMessages, PaneMessage, PaneMessageKind};
-pub use run::{CycleSummary, Phase, Runner, parse_interval};
+pub use run::{ARCH_RAN_WAKE, CycleSummary, Phase, Runner, parse_interval};
 pub use self_ctx_alerts::self_ctx_alerts;
 pub use session::PollSession;
 pub use shadow::prepare_shadow;

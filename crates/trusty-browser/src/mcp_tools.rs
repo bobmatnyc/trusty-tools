@@ -132,6 +132,27 @@ pub const CONNECT: &[Tool] = &[
         "page_type",
         &["lease", "ref", "text", "request_id"],
     ),
+    // #14053: one edit of a named text range in a rich-text editor.
+    tool(
+        "page_replace_text",
+        &[
+            LEASE,
+            REF,
+            field("find", K::Str, D::Required),
+            field("replace", K::Str, D::Required),
+            field("occurrence", K::OptInt, D::Null),
+            RID,
+        ],
+        "page_replace_text",
+        &[
+            "lease",
+            "ref",
+            "find",
+            "replace",
+            "occurrence",
+            "request_id",
+        ],
+    ),
     tool(
         "page_scroll",
         &[
@@ -247,6 +268,54 @@ pub const CONNECT: &[Tool] = &[
         "page_type_at",
         &["lease", "capture_id", "x", "y", "text", "request_id"],
     ),
+    // #13486: read-only rendering timings; settings are data only (DOC-97 5.2).
+    tool(
+        "page_timing",
+        &[
+            LEASE,
+            field("kinds", K::OptListStr, D::Null),
+            field("window_ms", K::Int, D::Int(0)),
+            field("max_entries", K::Int, D::Int(50)),
+            field("focus_emulation", K::Bool, D::Bool(false)),
+            field("trace_id", K::OptStr, D::Null),
+        ],
+        "page_timing",
+        &[
+            "lease",
+            "kinds",
+            "window_ms",
+            "max_entries",
+            "focus_emulation",
+            "trace_id",
+        ],
+    ),
+    // #13580: network capture to a private JSONL file; the result is a summary only.
+    tool(
+        "page_capture_network",
+        &[
+            LEASE,
+            field("window_ms", K::Int, D::Int(10_000)),
+            field("until", K::Str, D::Str("idle")),
+            field("include_bodies", K::Bool, D::Bool(false)),
+            field("url_filter", K::OptStr, D::Null),
+            field("max_body_bytes", K::Int, D::Int(2_097_152)),
+            field("out_path", K::OptStr, D::Null),
+            field("trace_id", K::OptStr, D::Null),
+            field("reload", K::Bool, D::Bool(false)),
+        ],
+        "page_capture_network",
+        &[
+            "lease",
+            "window_ms",
+            "until",
+            "include_bodies",
+            "url_filter",
+            "max_body_bytes",
+            "out_path",
+            "trace_id",
+            "reload",
+        ],
+    ),
     tool("browser_release", &[LEASE], "release", &["lease"]),
 ];
 
@@ -313,6 +382,19 @@ impl Server {
         let Some(tool) = self.tools().iter().find(|t| t.name == name) else {
             return Err(format!("Unknown tool: {name}"));
         };
+        // #13486: page_timing's settings are data only; an argument it does not list is refused, not dropped.
+        // #13580: so are page_capture_network's.
+        if matches!(tool.name, "page_timing" | "page_capture_network")
+            && let Json::Object(items) = args
+            && let Some((key, _)) = items
+                .iter()
+                .find(|(k, _)| tool.fields.iter().all(|f| f.name != k.as_str()))
+        {
+            let text = format!("{} takes only the settings it lists", tool.name);
+            let mut refusal = local("InvalidRequest", &text);
+            refusal.insert("field", Json::from(key.as_str()));
+            return Err(error_text(name, &refusal));
+        }
         let values = validate(tool.name, tool.fields, args)
             .map_err(|e| format!("Error executing tool {name}: {e}"))?;
         let get = |k: &str| values.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());

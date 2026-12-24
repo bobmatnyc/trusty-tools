@@ -18,6 +18,11 @@
 //! #4847: a member whose health is `unknown` no longer counts as OK. It is
 //! neither a pass nor a failure, so it has its own verdict (`undetermined`) and
 //! its own exit code (4), leaving exit 2 to mean a member is genuinely broken.
+//!
+//! #13675: the trusty-browser broker is listed under `brokers`, not `members`
+//! — it is not a daemon member (see [`super::broker`]). Its row folds into the
+//! verdict by the same rule as a member row: `down` degrades, `unknown` is
+//! undetermined, every other word changes nothing.
 
 use std::collections::HashMap;
 
@@ -29,9 +34,13 @@ use crate::commands::deployment_record::{
 };
 use crate::commands::plist_label::plist_path_for;
 use crate::commands::probe::{health_str, probe_member_health};
-use crate::commands::stable_set::{daemon_members, ManageStrategy, StableMember};
+use crate::commands::stable_set::{
+    daemon_members, default_scope_with, is_on_host, ManageStrategy, StableMember,
+};
 use crate::commands::update_engine::installed_version;
 use crate::output::render_json;
+
+use super::broker::{diagnose_browser_broker, is_broker_name, BrokerDoctor};
 
 /// Per-member diagnostic result.
 ///
@@ -110,6 +119,9 @@ pub struct DoctorReport {
     /// #10607: what is installed against what install placed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deployment: Option<DeploymentAudit>,
+    /// #13675: socket-probed broker rows, kept out of the daemon `members`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub brokers: Vec<BrokerDoctor>,
 }
 
 impl DoctorReport {
@@ -134,7 +146,26 @@ impl DoctorReport {
             members,
             verdict,
             deployment: None,
+            brokers: Vec::new(),
         }
+    }
+
+    /// Fold the broker rows into the verdict (#13675).
+    ///
+    /// Why: a broker row answers to the doctor's member rule, which does not
+    /// read `required` — an OPTIONAL daemon such as trusty-console degrades the
+    /// verdict when `down`, and so does a configured, unreachable broker.
+    /// What: any `down` broker makes the verdict `degraded`; else any `unknown`
+    /// broker turns an `ok` verdict `undetermined`. Other words change nothing.
+    /// Test: `tests::broker_rows_fold_into_the_verdict`.
+    fn with_brokers(mut self, brokers: Vec<BrokerDoctor>) -> Self {
+        if brokers.iter().any(BrokerDoctor::failed) {
+            self.verdict = "degraded";
+        } else if self.verdict == "ok" && brokers.iter().any(BrokerDoctor::undetermined) {
+            self.verdict = "undetermined";
+        }
+        self.brokers = brokers;
+        self
     }
 
     /// Fold the deployment audit into the verdict (#10607).
@@ -202,23 +233,36 @@ fn diagnose(m: &StableMember) -> (MemberDoctor, RunningVersion) {
     (row, running_of(m, &outcome))
 }
 
+/// The daemons an unscoped `tctl stack doctor` diagnoses (#13770).
+///
+/// Why: an absent opt-in daemon is off `PATH`, which fails its row and turns a
+/// healthy stack `degraded`. vmtest-harness derives its daemon-liveness set
+/// from this member table.
+/// What: [`default_scope_with`] over [`daemon_members`], `present` injected.
+/// Test: `tests::an_absent_opt_in_daemon_leaves_doctor_ok_13770`.
+fn unscoped(present: impl Fn(&StableMember) -> bool) -> Vec<StableMember> {
+    default_scope_with(daemon_members(), present)
+}
+
 /// Handle `tctl stack doctor [<member>]`.
 ///
 /// Why: Phase-2 deep diagnostic sweep (DOC-4).
 /// What: resolves the in-scope daemon members (all, or the one named — unknown →
 /// exit 3), diagnoses each, builds + renders the report, returns the exit code.
+/// #13675: an unscoped sweep, or one naming trusty-browser, adds the broker row.
+/// #13770: an unscoped sweep is [`unscoped`]; a named member is still found.
 /// Test: side-effecting; the aggregation is tested via `DoctorReport`/`MemberDoctor`.
 pub fn run_doctor(member: Option<&str>, json: bool) -> i32 {
-    // vmtest-harness derives its daemon-liveness set from this member table.
-    let all = daemon_members();
+    // #13675: the broker row rides along unscoped, or alone when named.
+    let with_broker = member.is_none_or(is_broker_name);
     let scoped: Vec<StableMember> = match member {
-        None => all,
+        None => unscoped(is_on_host),
         Some(name) => {
-            let found: Vec<StableMember> = all
+            let found: Vec<StableMember> = daemon_members()
                 .into_iter()
                 .filter(|m| m.crate_name == name || m.binary == name)
                 .collect();
-            if found.is_empty() {
+            if found.is_empty() && !with_broker {
                 if json {
                     let _ = render_json(&serde_json::json!({
                         "command": "stack doctor",
@@ -247,7 +291,14 @@ pub fn run_doctor(member: Option<&str>, json: bool) -> i32 {
         let names: Vec<String> = members.iter().map(|m| m.member.clone()).collect();
         audit = audit.scoped_to(&names);
     }
-    let report = DoctorReport::build(members).with_deployment(audit);
+    let brokers = if with_broker {
+        vec![diagnose_browser_broker()]
+    } else {
+        Vec::new()
+    };
+    let report = DoctorReport::build(members)
+        .with_deployment(audit)
+        .with_brokers(brokers);
     if json {
         if render_json(&report).is_err() {
             eprintln!("tctl stack doctor: failed to write JSON output");
@@ -281,6 +332,17 @@ fn print_human(report: &DoctorReport) {
             plist,
             if m.port_recorded { "yes" } else { "no" },
             m.health,
+        );
+    }
+    for b in &report.brokers {
+        let ver = b.version.as_deref().unwrap_or("(absent)");
+        let socket = b
+            .socket
+            .as_deref()
+            .map_or_else(|| "(no home)".to_owned(), |p| p.display().to_string());
+        println!(
+            "  {:<18} {:<12} broker socket:{} health:{}",
+            b.member, ver, socket, b.health,
         );
     }
     if let Some(audit) = &report.deployment {
@@ -329,6 +391,27 @@ mod tests {
             port_recorded: true,
             version: Some("1.0.0".to_owned()),
         }
+    }
+
+    /// Why (#13770): an absent trusty-review was off `PATH`, which failed its
+    /// row and turned a healthy stack `degraded`.
+    /// What: the unscoped sweep without review's binary holds no review row;
+    /// healthy on-PATH rows for it read `ok`, exit 0. With the binary present
+    /// the row returns.
+    /// Test: This is the test.
+    #[test]
+    fn an_absent_opt_in_daemon_leaves_doctor_ok_13770() {
+        let rows: Vec<MemberDoctor> = unscoped(|m| !m.is_opt_in())
+            .iter()
+            .map(|m| md(&m.crate_name, "healthy", true))
+            .collect();
+        assert!(rows.iter().all(|r| r.member != "trusty-review"));
+        let report = DoctorReport::build(rows);
+        assert_eq!(report.verdict, "ok");
+        assert_eq!(report.exit_code(), 0);
+        assert!(unscoped(|_| true)
+            .iter()
+            .any(|m| m.crate_name == "trusty-review"));
     }
 
     /// Why: `ok` must require the binary on PATH AND health not `down`; an
@@ -440,5 +523,49 @@ mod tests {
         ]);
         assert_eq!(worse.verdict, "degraded");
         assert_eq!(worse.exit_code(), 2);
+    }
+
+    fn broker(health: &'static str) -> BrokerDoctor {
+        BrokerDoctor {
+            member: "trusty-browser".to_owned(),
+            version: Some("0.13.0".to_owned()),
+            socket: None,
+            health,
+        }
+    }
+
+    /// Why (#13675): a broker that is absent, unconfigured or on a platform
+    /// with no broker service must not move the verdict; a configured,
+    /// unreachable one follows the member rule and degrades it.
+    /// What: over an `ok` report, `not_installed`, `not_configured`, `n/a` and
+    /// `healthy` stay `ok`/exit 0; `unknown` is `undetermined`/exit 4; `down`
+    /// is `degraded`/exit 2 and outranks an undetermined member. The broker
+    /// never joins `members`, and `brokers` serialises only when non-empty.
+    /// Test: This is the test.
+    #[test]
+    fn broker_rows_fold_into_the_verdict() {
+        use crate::commands::stack::broker::{NOT_APPLICABLE, NOT_CONFIGURED};
+        let ok = || DoctorReport::build(vec![md("trusty-search", "healthy", true)]);
+        for quiet in [
+            health_str::NOT_INSTALLED,
+            NOT_CONFIGURED,
+            NOT_APPLICABLE,
+            health_str::HEALTHY,
+        ] {
+            let r = ok().with_brokers(vec![broker(quiet)]);
+            assert_eq!((r.verdict, r.exit_code()), ("ok", 0), "{quiet}");
+        }
+        let unknown = ok().with_brokers(vec![broker(health_str::UNKNOWN)]);
+        assert_eq!((unknown.verdict, unknown.exit_code()), ("undetermined", 4));
+        let down = DoctorReport::build(vec![md("trusty-mpm", "unknown", true)])
+            .with_brokers(vec![broker(health_str::DOWN)]);
+        assert_eq!((down.verdict, down.exit_code()), ("degraded", 2));
+
+        let v = serde_json::to_value(ok().with_brokers(vec![broker(health_str::DOWN)]))
+            .expect("serialises");
+        assert_eq!(v["members"].as_array().map(Vec::len), Some(1));
+        assert_eq!(v["brokers"][0]["member"], "trusty-browser");
+        assert_eq!(v["brokers"][0]["health"], "down");
+        assert!(serde_json::to_value(ok()).expect("serialises")["brokers"].is_null());
     }
 }

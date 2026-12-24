@@ -120,12 +120,29 @@ pub struct ConsentState {
     pub(crate) locked_down: bool,
     /// The confirmed unlock dialog awaiting its code.
     pub(crate) unlock: Option<crate::broker_unlock::UnlockChallenge>,
+    /// #13489: agent access requests: the per-session rate limit and the one open dialog.
+    pub(crate) agent: crate::broker_request::AgentRequests,
 }
 
 impl ConsentState {
     /// True when `session` redeemed a code for `grant`.
     pub fn bound(&self, session: &str, grant: &str) -> bool {
         self.bound.get(session).is_some_and(|g| g.contains(grant))
+    }
+
+    /// Bind `grant` to `session`: the session may connect to it (#13489: also the agent path).
+    pub(crate) fn bind(&mut self, session: &str, grant: &str) {
+        self.bound
+            .entry(session.to_owned())
+            .or_default()
+            .insert(grant.to_owned());
+    }
+
+    /// Unbind `grant` from `session` (#13489: an agent grant whose audit failed).
+    pub(crate) fn unbind_grant(&mut self, session: &str, grant: &str) {
+        if let Some(g) = self.bound.get_mut(session) {
+            g.remove(grant);
+        }
     }
 
     /// Drop every unredeemed code of `grant`.
@@ -212,6 +229,8 @@ impl<L: Launcher> Broker<L> {
                 tools: tools.into_iter().collect(),
                 ttl_secs: parsed.ttl as u64,
                 code,
+                session: String::new(),
+                window_id: parsed.scope.window_id,
             }
         };
         let code = prompt.code.clone();
@@ -220,7 +239,10 @@ impl<L: Launcher> Broker<L> {
         let mut inner = self.lock();
         let (refused, detail) = match outcome {
             DialogOutcome::Confirmed => ("", String::new()),
-            DialogOutcome::Denied => ("dialog_denied", "the operator denied the grant".into()),
+            // #13489: a dismissal stays a denial on the operator path.
+            DialogOutcome::Denied | DialogOutcome::Dismissed => {
+                ("dialog_denied", "the operator denied the grant".into())
+            }
             DialogOutcome::TimedOut => ("dialog_timeout", "no answer in the dialog".into()),
             DialogOutcome::Failed(e) => ("dialog_failed", e),
         };
@@ -381,11 +403,7 @@ impl<L: Launcher> Inner<L> {
         }
         match self.consent.codes.remove(code) {
             Some((grant, expires)) if now < expires => {
-                self.consent
-                    .bound
-                    .entry(session.to_owned())
-                    .or_default()
-                    .insert(grant.clone());
+                self.consent.bind(session, &grant);
                 Ok(grant)
             }
             Some(_) => Err(("code_expired", "the grant code expired")),

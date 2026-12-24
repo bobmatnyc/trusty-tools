@@ -1,4 +1,5 @@
 //! `save_markdown`, the ask path's one write (#12832 criteria 7–10).
+//! #12975: each ask here names the owner (`cli`) origin; no origin reads only.
 //!
 //! Test: this module IS the test surface.
 
@@ -11,6 +12,8 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::writing_unit_tests::registry;
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names, unbound};
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
+use crate::ask::okg_docs::documents_of;
+use crate::ask::okg_index::seam;
 use crate::ask::okg_search::OKG_SEARCH_TOOL_NAME;
 use crate::ask::save_markdown::{
     ASSISTANT_WRITTEN, SAVED_FILES_HEAD, retyped_document, settle_files,
@@ -18,8 +21,8 @@ use crate::ask::save_markdown::{
 use crate::ask::threads::thread_id;
 use crate::ask::tools::{REASON_UNLISTED, REASON_WRITES, read_only_view};
 use crate::ask::{
-    AskEngine, FilesSession, Origin, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, ThreadRef,
-    ThreadStore, TurnLog, system_prompt,
+    AskEngine, AskOrigin, FilesSession, Origin, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool,
+    ThreadRef, ThreadStore, TurnLog, system_prompt,
 };
 use crate::attachments::{AttachmentStore, MAX_ATTACHMENTS_PER_TURN};
 use crate::handoff::architect::ask_thread_id;
@@ -49,6 +52,7 @@ async fn an_ask_saves_markdown_into_its_thread_store() {
     ]));
     let answer = AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .ask("write the Blue Shelf article and a teaser, and save them")
         .await
         .unwrap();
@@ -93,6 +97,7 @@ async fn a_thread_ask_saves_into_that_threads_store() {
     ]));
     AskEngine::new(home.clone(), llm)
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .with_thread(Some(thread.clone()))
         .ask("write a teaser")
         .await
@@ -133,6 +138,7 @@ async fn an_unknown_key_is_ignored_and_never_a_path() {
     ]));
     let answer = AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .ask("write the article and teaser and deliver them")
         .await
         .unwrap();
@@ -510,6 +516,7 @@ async fn inline_content_for_a_known_document_is_refused() {
     ]));
     AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Cli))
         .ask("Save the current author-edited The Blue Shelf as an article and a teaser.")
         .await
         .unwrap();
@@ -527,15 +534,17 @@ async fn inline_content_for_a_known_document_is_refused() {
     // The teaser was refused for naming the document this ask read; with no
     // such read it is new writing, saved and labelled.
     let okg = home.okg_dir();
+    // #13620: the documents a search returning every OKG file would give.
+    let (docs, _) = documents_of(&okg, &seam::okg_files(&okg));
     let title = Some("The Blue Shelf: teaser");
-    assert_eq!(retyped_document(&okg, title, teaser, &[]), None);
+    assert_eq!(retyped_document(&docs, title, teaser, &[]), None);
     let read = ToolCallRecord {
         name: OKG_SEARCH_TOOL_NAME.into(),
         server: BUILTIN_SERVER.into(),
         ok: true,
         text: "sources/draft.md:6: # The Blue Shelf".into(),
     };
-    let named = retyped_document(&okg, title, teaser, std::slice::from_ref(&read));
+    let named = retyped_document(&docs, title, teaser, std::slice::from_ref(&read));
     assert_eq!(named.as_deref(), Some("The Blue Shelf"));
     // Case, spacing and punctuation do not hide a title; another title is new text.
     for (title, body, want) in [
@@ -547,7 +556,7 @@ async fn inline_content_for_a_known_document_is_refused() {
         (None, "## The blue-shelf\n\nx\n", Some("The Blue Shelf")),
         (Some("Shelf notes"), "# Notes\n", None),
     ] {
-        let got = retyped_document(&okg, title, body, std::slice::from_ref(&read));
+        let got = retyped_document(&docs, title, body, std::slice::from_ref(&read));
         assert_eq!(got.as_deref(), want, "{title:?} {body:?}");
     }
 }

@@ -15,6 +15,8 @@
 // #12488: `tm install` deploys agents and skills once content is fetched.
 pub mod agent_skill_step;
 pub mod auto_update;
+// #13675: restart the com.trusty.browser broker on a new trusty-browser.
+pub mod browser_service;
 // #4714: `tctl install` bundle keywords (`core`, `agents`).
 pub mod bundles;
 pub mod config;
@@ -34,6 +36,7 @@ pub mod archive_plist;
 pub mod events_plist;
 // #12443: `tm install` and `tm fleet init --no-launch` once trusty-mpm lands.
 pub mod fleet_init_step;
+pub mod git_prereq; // #14000
 pub mod install;
 pub mod install_gate;
 pub mod lifecycle;
@@ -75,10 +78,13 @@ pub mod status;
 #[cfg(test)]
 mod dead_addr;
 // #4246: stub servers + stubbed data dir shared by the probe/verify tests.
+pub mod python_prereq; // #13349
 #[cfg(test)]
 pub mod test_support;
 pub mod tmux_gap;
 pub mod ui;
+// #13842: `tctl uninstall trusty-review`.
+pub mod uninstall;
 pub mod up;
 pub mod update_engine;
 pub mod updates;

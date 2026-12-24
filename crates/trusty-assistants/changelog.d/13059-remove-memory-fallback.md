@@ -1,0 +1,2 @@
+Removed
+- The unused embedded fallback memory store (`MemoryBackend` and its `auto_detect`/`auto_detect_at` constructors) and the unused `TrustyMemoryClient` with its `TrustyMemoryError` are removed (#13059). Neither had a production caller, so there is no behaviour change: the ask path and the native memory tools already call trusty-memory directly through `memory::checked_rpc`. redb and usearch remain for the code index (`CodeStore`). Files the old fallback wrote stay on disk untouched.

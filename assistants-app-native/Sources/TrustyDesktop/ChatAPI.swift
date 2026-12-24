@@ -52,6 +52,7 @@ struct TurnStep: Codable {
     var agent: String? = nil
     var text: String? = nil
     var ms: Int? = nil
+    var failed: Bool? = nil
 
     var label: String? {
         switch kind {
@@ -149,7 +150,9 @@ struct ChatAPI {
         }
         let (data, response) = try await session.transport.data(for: session.signed(request))
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw ChatError((try? JSONDecoder().decode(Event.self, from: data).error) ?? "TA refused the request.")
+            let reason = try? JSONDecoder().decode(Event.self, from: data).error
+            if reason == "owner_required" { throw ChatError("Couldn’t verify this Mac. Lock and unlock Trusty Assistants, then try again.") }
+            throw ChatError(reason ?? "TA refused the request.")
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -159,6 +162,12 @@ struct ChatAPI {
         let result: Readiness = try await request(["assistants", assistant, "runner", "warm"], data: Data(), type: "application/json")
         guard result.ready else { throw ChatError("Assistant runner unavailable.") }
     }
+
+    #if os(macOS)
+    func usage() async throws -> UsageReport {
+        try await json(["usage"], body: ["zone": TimeZone.current.identifier])
+    }
+    #endif
 
     func agents() async throws -> Agents { try await json(["assistants"]) }
     func directory() async throws -> Directory { try await json(["threads"]) }
@@ -177,7 +186,7 @@ struct ChatAPI {
 
     func move(_ key: ThreadKey, to project: String) async throws -> ThreadItem {
         let item: ThreadItem = try await json(["assistants", key.assistant, "threads", key.thread, "project"], body: ["project": project])
-        guard item.key == key else { throw ChatError("Unexpected thread in project response.") }
+        guard item.key == key, item.project == project else { throw ChatError("Trusty couldn’t confirm the thread move. Refresh to check.") }
         return item
     }
 

@@ -4,13 +4,54 @@
 //! temp store and the port's `(ok, detail)` must equal the freeze's: the hard-margin and floor
 //! boundaries, the retire pass lifting the floor, two failing prefixes, and the failure paths (a
 //! missing root, an unreadable collection, a document that is not JSON, a root that is a file).
+//! #12294 C4a: the same stores through `id_headroom.poll` (the `ids_low` alerts or the raised error).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use trusty_architect::ids36;
-use trusty_architect::sched::headroom::verdict;
+use trusty_architect::sched::headroom::{poll, verdict};
+
+mod golden_source;
+
+#[test]
+fn headroom_golden_records_its_source() {
+    assert_eq!(
+        golden_source::source_problems(&golden()),
+        Vec::<String>::new()
+    );
+}
+
+/// Each case's `ids_low` alerts, or the raised error line, must equal the freeze's.
+#[test]
+fn headroom_poll_matches_the_freeze_goldens() {
+    let g = golden();
+    let now = g["now"].as_f64().unwrap();
+    let mut failed = Vec::new();
+    for case in g["cases"].as_array().unwrap() {
+        let base = tempfile::tempdir().unwrap();
+        let base_path = base.path().canonicalize().unwrap();
+        let root = build(case, &base_path);
+        let got = poll(&root, base_path.join("schemas"), &|_| None, now);
+        unlock(&base_path);
+        let r = root.to_string_lossy().into_owned();
+        let got = match got {
+            Ok(alerts) => {
+                let text = serde_json::to_string(&alerts).unwrap().replace(&r, "$ROOT");
+                json!({"alerts": serde_json::from_str::<Value>(&text).unwrap(), "raised": null})
+            }
+            Err(line) => json!({"alerts": [], "raised": line.replace(&r, "$ROOT")}),
+        };
+        if got != case["poll"] {
+            failed.push(format!(
+                "{}: got {got}, want {}",
+                case["name"], case["poll"]
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
 
 fn golden() -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/headroom/golden.json");

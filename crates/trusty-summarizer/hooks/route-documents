@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook for Read: route documents to trusty-summarizer.
+"""Claude Code PreToolUse hook for Read: route large documents to trusty-summarizer.
 
 Why: a pilot session read documents with the built-in Read tool because no
-instruction reached it (pilot finding). This hook puts the routing at the tool call.
+instruction reached it (pilot finding). This hook puts the routing at the
+tool call. #13630: it names one command, `trusty-summarizer open`, and one
+limit, `[read] full_max_tokens`, which it takes from the CLI itself.
 
 What: reads the hook input JSON on stdin and decides:
 
 - tool_name is not "Read", or no file_path          -> allow
+- extension not one below                            -> allow (XLSX, code)
 - trusty-summarizer is not on PATH                   -> allow, note on stderr
 - the file does not exist or is not a regular file  -> allow (Read reports it)
 - extension .pdf .docx .pptx .html .htm .eml, and
@@ -14,25 +17,27 @@ What: reads the hook input JSON on stdin and decides:
   worker_protocol or worker_spawn_failed (no worker,
   one of another build, or one that cannot start)    -> allow, note on stderr
   (the documented fallback: read the file directly;
-  #12470. Any other outcome — a CLI without `worker`,
-  a timeout, unparseable output — keeps the deny.)
-- extension .pdf .docx .pptx .html .htm .eml         -> deny, with commands
-- extension .txt .text .md .markdown, and
-  ceil(characters / 4) >= 15000                      -> deny, with commands
-  (at 239,988 bytes or more, denied from the size alone; never reads more
-  than that. A symlink is judged by its own and its target's extension.)
-- anything else (XLSX, source code, small text)      -> allow
+  #12470. Any other outcome keeps the routing.)
+- extension .pdf .docx .pptx .html .htm .eml .txt
+  .text .md .markdown: `trusty-summarizer size` says
+  - "fits": true (tokens_est at or under the limit)  -> allow
+  - "fits": false                                    -> deny, naming `open`
+  - anything else (an error, a timeout, a CLI with
+    no `fits`, unparseable output)                   -> deny, naming `open`
+  (A symlink is judged by its own and its target's extension.)
 
 Allow is exit 0 with no output, so the session's normal permission rules
 apply. Deny is exit 0 with
 {"hookSpecificOutput": {"hookEventName": "PreToolUse",
  "permissionDecision": "deny", "permissionDecisionReason": "..."}}; the
-reason is shown to the agent. Any unexpected failure allows the Read.
+reason is shown to the agent. Any unexpected failure in the hook allows the
+Read.
 
-The token estimate is the CLI's own rule (characters / 4, rounded up),
-computed here so the hook starts no process for a text file and adds no
-usage-log line. A converted document costs one `trusty-summarizer worker`
-call (it starts and stops the worker; no document is read, nothing logged).
+The estimate and the limit are the CLI's own (`size` prints `tokens_est`,
+`full_max_tokens` and `fits`), so the hook carries no number. Each routed
+Read costs one `size` call, which adds one usage-log line; a converted
+document also costs one `trusty-summarizer worker` call, and is converted
+once (then cached) to be measured.
 Test: crates/trusty-summarizer/tests/hook.rs
 """
 
@@ -44,10 +49,12 @@ import subprocess
 import sys
 
 CLI = "trusty-summarizer"
-THRESHOLD_TOKENS = 15000
 WORKER_CHECK_SECS = 20
+# A first conversion of a large PDF takes about a second; the bound is for a
+# wedged converter.
+SIZE_SECS = 60
 # The probe outcomes that mean no worker can serve on this install, so the
-# Read goes ahead (#12470). Anything else keeps the deny.
+# Read goes ahead (#12470). Anything else keeps the routing.
 FALLBACK_KINDS = {"worker_missing", "worker_protocol", "worker_spawn_failed"}
 CONVERTED = {".pdf", ".docx", ".pptx", ".html", ".htm", ".eml"}
 TEXT = {".txt", ".text", ".md", ".markdown"}
@@ -57,31 +64,26 @@ def note(msg):
     print(f"route-documents: {msg}", file=sys.stderr)
 
 
-# A file this long holds at least 59,997 characters (UTF-8 is at most 4 bytes
-# per character), so ceil(chars / 4) is at least THRESHOLD_TOKENS: deny
-# without reading. Anything shorter is read in full, so a read never
-# exceeds this many bytes.
-DENY_BYTES = 4 * (4 * THRESHOLD_TOKENS - 3)
-
-
-def tokens_est(path):
-    """(ceil(chars / 4), exact) of the file as UTF-8; None when unreadable.
-
-    At DENY_BYTES or more the file is not read: the estimate is a lower
-    bound (exact is False) that is already over the threshold.
-    """
+def measure(cli, path):
+    """`size`'s JSON object for `path`, or a string saying why there is none."""
     try:
-        size = os.path.getsize(path)
-        if size >= DENY_BYTES:
-            return THRESHOLD_TOKENS, False
-        # Characters never exceed bytes: a small file needs no read.
-        if (size + 3) // 4 < THRESHOLD_TOKENS:
-            return (size + 3) // 4, True
-        with open(path, "rb") as f:
-            raw = f.read(DENY_BYTES)
-        return (len(raw.decode("utf-8", errors="replace")) + 3) // 4, True
-    except OSError:
-        return None
+        out = subprocess.run(
+            [cli, "size", path],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=SIZE_SECS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"`{CLI} size` did not answer: {e}"
+    try:
+        v = json.loads(out.stdout.decode("utf-8", errors="replace"))
+    except ValueError:
+        return f"`{CLI} size` exited {out.returncode} with no JSON"
+    if not isinstance(v, dict):
+        return f"`{CLI} size` answered {v!r}"
+    if "error" in v:
+        return f"`{CLI} size` failed: {v['error']}"
+    return v
 
 
 def worker_fallback(cli):
@@ -133,14 +135,12 @@ def reason(path, why, lines=None):
         else ""
     )
     return (
-        f"{why} Use the {CLI} CLI instead of Read (this also covers offset, "
-        f"limit and pages):\n{exact}"
-        f"  {CLI} size {q}            # tokens_est and lines\n"
-        f"  {CLI} summarize {q}       # outline with line ranges\n"
-        f"  {CLI} find {q} --query \"term or phrase\"\n"
+        f"{why} Read it with the {CLI} CLI instead of Read (this also covers "
+        f"offset, limit and pages):\n{exact}"
+        f"  {CLI} open {q}       # summary + outline with line ranges\n"
         f"  {CLI} read {q} --lines A-B   # 1-based, inclusive\n"
-        f"Under 15,000 tokens, read it whole: {CLI} read {q} --lines 1-N "
-        f"(N = lines from size)."
+        f"  {CLI} find {q} --query \"term or phrase\"\n"
+        f"  {CLI} size {q}       # tokens_est, lines and the limit"
     )
 
 
@@ -157,11 +157,8 @@ def decide(data):
     # Read opens the link's target, so the target's extension counts too.
     target = os.path.realpath(path)
     exts = {os.path.splitext(p)[1].lower() for p in (path, target)}
-    if exts & CONVERTED:
-        ext = sorted(exts & CONVERTED)[0]
-    elif exts & TEXT:
-        ext = sorted(exts & TEXT)[0]
-    else:
+    converted = bool(exts & CONVERTED)
+    if not converted and not exts & TEXT:
         return None
     cli = shutil.which(CLI)
     if cli is None:
@@ -169,26 +166,29 @@ def decide(data):
         return None
     if not os.path.isfile(path):
         return None
-    if ext in CONVERTED:
+    if converted:
         problem = worker_fallback(cli)
         if problem is not None:
             note(f"{CLI} cannot convert it ({problem}); allowing Read of {path}")
             return None
+    name = os.path.basename(path)
+    # Measure the name that made it a document: the link itself when its own
+    # extension is routed, else its target (a .rs link to a PDF).
+    own = os.path.splitext(path)[1].lower() in CONVERTED | TEXT
+    size = measure(cli, path if own else target)
+    lines = requested_range(tool_input)
+    if isinstance(size, str):
+        return reason(path, f"{name}: its size is unknown ({size}).", lines)
+    fits, est, limit = size.get("fits"), size.get("tokens_est"), size.get("full_max_tokens")
+    if fits is True:
+        return None
+    if fits is False:
         return reason(
             path,
-            f"{os.path.basename(path)} is a {ext[1:].upper()} document.",
-            requested_range(tool_input),
+            f"{name} is about {est} tokens, over the {limit}-token limit for a whole read.",
+            lines,
         )
-    got = tokens_est(target)
-    if got is not None and got[0] >= THRESHOLD_TOKENS:
-        est, exact = got
-        size = f"about {est}" if exact else "at least 15,000"
-        return reason(
-            path,
-            f"{os.path.basename(path)} is {size} tokens (15,000 or more).",
-            requested_range(tool_input),
-        )
-    return None
+    return reason(path, f"{name}: `{CLI} size` gave no `fits` (an older CLI?).", lines)
 
 
 def main():

@@ -12,15 +12,35 @@
 use trusty_code::mcp::composed_name;
 
 use super::about_me::is_read_class;
+use super::config::AskKind;
 use super::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
-use super::tools::{ToolScope, scope_for_turn};
+use super::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
+use super::tools::{ToolScope, kind_allows, scope_for_turn};
 use super::{
     ABOUT_ME_TOOL_NAME, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin, PROPOSE_HANDOFF_TOOL_NAME,
     SAVE_MARKDOWN_TOOL_NAME, SEND_EMAIL_TOOL_NAME, WEB_SEARCH_TOOL_NAME, save_markdown, skills,
 };
 use crate::assistants::{AssistantHome, own_index_id};
+
+/// The instruction-following rules every assistant gets (#12453 M66).
+///
+/// Why: compiled in, so an upgrade reaches every home with no local write.
+/// What: prompt text only; the registry alone decides a turn's tools.
+/// Test: `super::tests::shared_rules_tests::every_turn_gets_the_rules_once_before_the_local_instructions`,
+/// `super::tests::shared_rules_tests::the_rules_change_no_tool_set`.
+const SHARED_RULES: &str = include_str!("../../assets/instruction-following.md");
+
+/// How the assistant speaks about its memory (#13439).
+///
+/// Why: the prompt called memory a "palace" and tool errors named drawers
+/// and codes; the reply repeated both. What: plain words only; a memory
+/// error's details stay in the log only (#13439).
+/// Test: `super::tests::memory_read_tests::the_offered_prompt_calls_nothing_a_palace_and_holds_the_wording_rule`.
+const MEMORY_WORDS: &str = "In your reply, describe your memory in plain words: never name a \
+     palace, drawer, OKG, internal id or tool name. When a memory tool fails, say so in the \
+     plain words of its result.\n";
 
 /// How the assistant proposes a scheduled task.
 ///
@@ -30,6 +50,7 @@ use crate::assistants::{AssistantHome, own_index_id};
 /// What: when to write the block, its JSON shape (the console's plan rule
 /// shape), one block at most and no time zone.
 /// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`.
+// #13920: an edit is a new proposal and the owner deletes the old task; keep device_prompt.py in step.
 const SCHEDULE_BLOCK: &str = "When the owner asks you to schedule something (a reminder, a \
      recurring check, a task at a set time), end your reply with one fenced block whose info \
      string is `schedule`, holding one JSON object: {\"instruction\": the task in the owner's \
@@ -41,7 +62,8 @@ const SCHEDULE_BLOCK: &str = "When the owner asks you to schedule something (a r
      time; never add a time zone. A weekly rule takes one weekday; for several days, say that \
      is not supported yet and write no block. The block only proposes the task: say it is \
      scheduled only once the owner confirms it. Write no block unless the owner asked to \
-     schedule something, and never more than one.\n";
+     schedule something, and never more than one. You cannot change a scheduled task. To \
+     edit one, propose a new one and ask the owner to delete the old one.\n";
 
 /// The prompt line that tells the model the current local date and time.
 ///
@@ -95,9 +117,9 @@ pub fn profile_time_line() -> String {
     current_time_line(&prompt_now(zone.as_deref(), chrono::Utc::now()))
 }
 
-/// The system prompt: the instance's instructions, then a note naming its
-/// primary OKG and the read-only tool scope. #12453 M22: it steers coding
-/// requests to the Architect. #12832: the reply says the request is proposed
+/// The system prompt: the shared rules (#12453 M66), the instance's
+/// instructions under their own heading, then a note naming its primary OKG
+/// and the read-only tool scope. #12453 M22: it routes coding requests to Trusty Code. #12832: the reply says the request is proposed
 /// and awaiting approval, with the approve command, never "handed off".
 /// #12830: it says replayed turns are not live state and a live-state answer
 /// needs a tool call in this turn. #12832: it names `save_markdown`, the one
@@ -130,7 +152,7 @@ pub fn profile_time_line() -> String {
 /// `tests::mail_tests::the_system_prompt_says_drafts_wait_for_a_typed_yes`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
     prompt_offering(home, instructions, |name| {
-        offered(ToolScope::Full, name, &[])
+        offered(ToolScope::Full, AskKind::Ask, name, &[])
     })
 }
 
@@ -168,9 +190,26 @@ pub fn turn_prompt_in(
     thread: Option<Origin>,
     loaded: &[String],
 ) -> String {
+    turn_prompt_for(home, instructions, origin, thread, AskKind::Ask, loaded)
+}
+
+/// [`turn_prompt_in`] for a `kind` turn (#13525): a digest turn's prompt
+/// names no [`super::tools::DIGEST_CUT`] tool, as its registry holds none.
+/// `AskKind::Ask` and `AskKind::Brief` give [`turn_prompt_in`] exactly.
+/// Test: `super::tests::digest_kind_tests::an_owner_digest_ask_offers_and_names_no_cut_tool`.
+pub fn turn_prompt_for(
+    home: &AssistantHome,
+    instructions: &str,
+    origin: Option<AskOrigin>,
+    thread: Option<Origin>,
+    kind: AskKind,
+    loaded: &[String],
+) -> String {
     // #12453 F3: the same scope `build_registry_bound` cuts the registry by.
     let scope = scope_for_turn(origin, thread);
-    prompt_offering(home, instructions, |name| offered(scope, name, loaded))
+    prompt_offering(home, instructions, |name| {
+        offered(scope, kind, name, loaded)
+    })
 }
 
 /// Whether a turn under `scope`, whose MCP set loaded `loaded`, holds `name`.
@@ -181,7 +220,11 @@ pub fn turn_prompt_in(
 /// (`mcp__<server>__<tool>`) is held only when the set loaded it.
 /// Test: `super::tests::event_turn_tools_tests::an_event_turn_prompt_names_only_registered_tools`,
 /// `super::tests::event_turn_tools_tests::a_home_without_trusty_memory_shows_no_palace_passage`.
-fn offered(scope: ToolScope, name: &str, loaded: &[String]) -> bool {
+fn offered(scope: ToolScope, kind: AskKind, name: &str, loaded: &[String]) -> bool {
+    // #13525: the cut `build_registry_bound` makes for a digest turn.
+    if !kind_allows(kind, name) {
+        return false;
+    }
     // #12453: M24 — never name an MCP tool no server loaded for this turn.
     if name.starts_with("mcp__") && !loaded.iter().any(|l| l == name) {
         return false;
@@ -192,8 +235,10 @@ fn offered(scope: ToolScope, name: &str, loaded: &[String]) -> bool {
     }
 }
 
-/// The prompt text with the passages naming each tool `offers` holds.
-/// Test: `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`,
+/// The prompt text with the passages naming each tool `offers` holds. Every
+/// system prompt of this crate is built here, so the shared rules go in once.
+/// Test: `super::tests::shared_rules_tests::every_turn_gets_the_rules_once_before_the_local_instructions`,
+/// `super::tests::event_turn_tools_tests::a_full_turn_prompt_is_unchanged`,
 /// `super::tests::event_turn_tools_tests::no_palace_passage_without_memory_recall`.
 pub(super) fn prompt_offering(
     home: &AssistantHome,
@@ -202,7 +247,7 @@ pub(super) fn prompt_offering(
 ) -> String {
     let id = home.id();
     let mut out = format!(
-        "{instructions}\n\n---\n\
+        "{SHARED_RULES}\n## Local assistant instructions\n\n{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`).",
         instructions = instructions.trim_end(),
@@ -225,11 +270,13 @@ pub(super) fn prompt_offering(
         } else {
             String::new()
         };
+        // #13439: memory, never "memory palace".
         out.push_str(&format!(
-            "Facts the owner told you earlier live in your memory palace. Call `{recall}` for \
+            "Facts the owner told you earlier live in your memory. Call `{recall}` for \
              them{okg} before you say you do not know.\n"
         ));
     }
+    out.push_str(MEMORY_WORDS);
     let save = offers(SAVE_MARKDOWN_TOOL_NAME);
     let send = offers(SEND_EMAIL_TOOL_NAME);
     // #13178: which tools write is said once, from the turn's registry
@@ -249,7 +296,8 @@ pub(super) fn prompt_offering(
     }
     if offers(ABOUT_ME_TOOL_NAME) {
         out.push_str(&format!(
-            "For your model, tools, limits or palace, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n"
+            // #13439: "memory settings", not "palace".
+            "For your model, tools, limits or memory settings, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n"
         ));
     }
     if offers(SERVICE_DIRECTORY_TOOL_NAME) {
@@ -275,12 +323,21 @@ pub(super) fn prompt_offering(
     }
     if offers(PROPOSE_HANDOFF_TOOL_NAME) {
         out.push_str(&format!(
-            "To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
-             Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
+            "For coding tasks call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `tc` for Trusty Code. \
+             Use target `architect` only when asked to route through the Architect. The call only records a proposal the owner \
              reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
              the call, tell the user the request is proposed and awaiting their approval, give the \
              `approve_command` it returned, and say you did not do the work yourself. Never say it \
              was handed off.\n"
+        ));
+    }
+    // #12797: a later turn reads a keyed handoff's state; it never proposes again.
+    if offers(HANDOFF_STATUS_TOOL_NAME) {
+        out.push_str(&format!(
+            "When asked how a proposed or handed-off task stands, call \
+             `{HANDOFF_STATUS_TOOL_NAME}` with its key and give the state and result it returns. \
+             It only reads: never propose the task again to check on it, and never suggest a \
+             command for it.\n"
         ));
     }
     out.push_str(
@@ -323,4 +380,26 @@ pub(super) fn prompt_offering(
     // #12981: the instructions of this home's own skills; empty when none.
     out.push_str(&skills::skills_prompt(home));
     out
+}
+
+#[cfg(test)]
+mod schedule_wording_tests {
+    use super::SCHEDULE_BLOCK;
+
+    /// Why: #13920 — the assistant has no tool to delete or change a scheduled task, so
+    /// to edit one it proposes a new one and asks the owner to delete the old one.
+    /// What: the block carries both sentences, word for word.
+    /// Test: this test.
+    #[test]
+    fn the_schedule_block_says_an_edit_is_a_new_proposal_and_an_owner_delete() {
+        for sentence in [
+            "You cannot change a scheduled task.",
+            "To edit one, propose a new one and ask the owner to delete the old one.",
+        ] {
+            assert!(
+                SCHEDULE_BLOCK.contains(sentence),
+                "SCHEDULE_BLOCK lacks: {sentence}"
+            );
+        }
+    }
 }

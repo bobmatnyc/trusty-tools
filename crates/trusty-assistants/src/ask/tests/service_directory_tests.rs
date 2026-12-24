@@ -5,7 +5,8 @@
 //! directory is overridden, list this turn's tools per service, and print no
 //! path, URL, hint or peer error text.
 //! What: each read runs against a stub on a temp Unix socket passed in through
-//! `Probe`; no test sets a process environment variable.
+//! `Probe`. The live-probe tests set `TRUSTY_DATA_DIR_OVERRIDE` and
+//! `TRUSTY_EVENTS_SOCKET` under `serial` and `HOME_LOCK`, and restore them.
 //! Test: this module IS the test surface.
 
 use std::os::unix::fs::PermissionsExt;
@@ -21,14 +22,16 @@ use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
-use crate::ask::service_directory::health::{Probe, override_in_effect};
+use crate::ask::service_directory::health::{EventsSocket, Probe, override_in_effect};
 use crate::ask::service_directory::{
     EVENTS_SOCKET_LABEL, SERVICE_DIRECTORY_TOOL_NAME, ServiceDirectory, UNREADABLE_VERSION,
 };
 use crate::ask::tools::build_registry;
-use crate::ask::{AskEngine, TurnLog};
+use crate::ask::{AskEngine, AskOrigin, TurnLog};
 use crate::channels::credentials::test_env::EnvVarGuard;
 use crate::uds_mock::{self, MockMemoryDaemon, RpcError};
+use trusty_common::control_bus::{TRUSTY_EVENTS_SOCKET_ENV, events_dial_socket_path};
+use trusty_common::credentials::test_sandbox::CredentialSandbox;
 use trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV;
 
 /// Put in every temp path and every stub error text; never printed.
@@ -71,7 +74,7 @@ fn socket_in(tmp: &TempDir) -> PathBuf {
 /// A probe reading `events` and `console`, not overridden.
 fn probe(events: Option<PathBuf>, console: Option<PathBuf>) -> Probe {
     Probe {
-        events,
+        events: events.map_or(EventsSocket::Unresolved, EventsSocket::At),
         console,
         overridden: false,
         timeout: STUB_TIMEOUT,
@@ -459,7 +462,7 @@ async fn the_tool_is_registered_through_the_gate() {
     let tmp = TempDir::new().expect("tempdir");
     let home = instance(&tmp);
     let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
-    let registry = build_registry(&home, &set, "ta-ask:test").registry;
+    let registry = build_registry(&home, &set, AskOrigin::Cli, "ta-ask:test").registry;
     let names = tool_names(&registry);
     assert!(
         names.contains(&SERVICE_DIRECTORY_TOOL_NAME.to_string()),
@@ -541,4 +544,121 @@ async fn a_turn_asking_for_the_event_service_records_the_call() {
     let turns = TurnLog::for_home(&home).read().expect("turn log");
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].question, "what is the event service?");
+}
+
+// ---- a refused TRUSTY_EVENTS_SOCKET is named (#12972) ----
+
+/// The longest `reason` the event row may carry, in characters.
+const REASON_BOUND: usize = 240;
+
+/// The live probe and the helper's own error text, with the data directory at
+/// `data_dir` and [`TRUSTY_EVENTS_SOCKET_ENV`] at `socket` (`None` unsets it).
+/// Both variables are restored before this returns, so no lock is held across
+/// an `.await`. Callers are `#[serial_test::serial]`; `HOME_LOCK` is the lock
+/// `kb::okg::index_state_tests` holds for the data-dir variable.
+fn live_probe(data_dir: &str, socket: Option<&str>) -> (Probe, Option<String>) {
+    let _home_lock = crate::test_env::lock_home();
+    let _data_dir = EnvVarGuard::set(DATA_DIR_OVERRIDE_ENV, data_dir);
+    let _socket = match socket {
+        Some(value) => EnvVarGuard::set(TRUSTY_EVENTS_SOCKET_ENV, value),
+        None => EnvVarGuard::clear(TRUSTY_EVENTS_SOCKET_ENV),
+    };
+    let helper = events_dial_socket_path().err().map(|e| format!("{e:#}"));
+    (Probe::live(), helper)
+}
+
+/// #12972 criterion 1: a bad `TRUSTY_EVENTS_SOCKET` is named in the event
+/// row, never reported as an unresolvable data directory.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_bad_events_socket_setting_is_named() {
+    let data = TempDir::new().expect("data dir");
+    let (probe, _) = live_probe(
+        data.path().to_str().expect("utf-8 temp path"),
+        Some("relative/bus.sock"),
+    );
+    let out = reply(probe).await;
+    let health = &row(&out, "trusty-events")["health"];
+    assert_eq!(health["setting"], TRUSTY_EVENTS_SOCKET_ENV, "{health}");
+    assert_eq!(health["state"], "socket_setting_refused", "{health}");
+    assert!(health.get("socket").is_none(), "{health}");
+    assert_ne!(health["state"], "up", "{health}");
+}
+
+/// #12972 criterion 2: for a refused absolute path, the reason is the
+/// helper's own text, cut to [`REASON_BOUND`] characters, and carries no
+/// other environment value.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_refused_setting_reason_is_the_helpers_text_bounded() {
+    let data = TempDir::new().expect("data dir");
+    let data_path = data.path().to_str().expect("utf-8 temp path");
+    let long = format!("/run/{}/", "x".repeat(2000));
+    for value in ["/run/trusty-events/", long.as_str()] {
+        let (probe, helper) = live_probe(data_path, Some(value));
+        let helper = helper.expect("the helper refuses a path ending in '/'");
+        let out = reply(probe).await;
+        let health = &row(&out, "trusty-events")["health"];
+        let reason = health["reason"].as_str().expect("a reason string");
+        assert!(reason.starts_with(TRUSTY_EVENTS_SOCKET_ENV), "{reason}");
+        assert!(reason.chars().count() <= REASON_BOUND, "{reason}");
+        if helper.chars().count() <= REASON_BOUND {
+            assert_eq!(reason, helper);
+        } else {
+            let kept = reason
+                .strip_suffix('\u{2026}')
+                .expect("a cut reason ends in an ellipsis");
+            assert!(helper.starts_with(kept), "{reason}");
+        }
+        assert!(!out.to_string().contains(data_path), "{out}");
+    }
+}
+
+/// #12972 criterion 3: unset, with an unresolvable data directory, the event
+/// row keeps the `socket_path_unresolved` wording and names no setting.
+#[tokio::test]
+#[serial_test::serial]
+async fn an_unresolvable_data_dir_keeps_its_wording() {
+    let (probe, helper) = live_probe("relative/data", None);
+    assert!(helper.is_some(), "a relative data dir must not resolve");
+    let out = reply(probe).await;
+    let health = &row(&out, "trusty-events")["health"];
+    assert_eq!(health["state"], "socket_path_unresolved", "{health}");
+    assert_eq!(
+        health["meaning"],
+        "this runtime could not resolve where the socket lives"
+    );
+    assert!(health.get("setting").is_none(), "{health}");
+    assert!(health.get("reason").is_none(), "{health}");
+    assert!(!out.to_string().contains(TRUSTY_EVENTS_SOCKET_ENV), "{out}");
+}
+
+/// #12972 review: a refused value that is not a path never reaches the
+/// output; the reason still names the variable and the fault.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_refused_non_path_value_is_withheld() {
+    const TOKEN: &str = "MARKER123";
+    // #9123: the sandbox holds HOME and the credential variables; `lock_home`
+    // and the env guards inside `live_probe` nest within it and restore first.
+    let _sandbox = CredentialSandbox::enter();
+    let data = TempDir::new().expect("data dir");
+    let data_path = data.path().to_str().expect("utf-8 temp path");
+    let value = format!("https://x.invalid/?token={TOKEN}");
+    for value in [value.clone(), format!(" {value}")] {
+        let (probe, helper) = live_probe(data_path, Some(value.as_str()));
+        assert!(
+            helper.is_some_and(|h| h.contains(TOKEN)),
+            "the helper quotes it"
+        );
+        let out = reply(probe).await;
+        let text = out.to_string();
+        assert!(!text.contains(TOKEN), "{text}");
+        assert!(text.contains(TRUSTY_EVENTS_SOCKET_ENV), "{text}");
+        let health = &row(&out, "trusty-events")["health"];
+        assert_eq!(health["state"], "socket_setting_refused", "{health}");
+        let reason = health["reason"].as_str().expect("a reason string");
+        assert!(reason.starts_with(TRUSTY_EVENTS_SOCKET_ENV), "{reason}");
+        assert!(reason.contains("withheld"), "{reason}");
+    }
 }

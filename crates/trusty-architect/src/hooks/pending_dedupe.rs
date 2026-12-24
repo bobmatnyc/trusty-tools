@@ -28,6 +28,10 @@ pub const MAX_SESSIONS: usize = 20;
 pub const SELF_CLEAR_RESUME: &str = "Resume from the Architect IL:";
 /// `DAILY_RECONCILE`: the cron prompt, kept out of `NON_OWNER`.
 pub const DAILY_RECONCILE: &str = "[daily goal reconcile";
+/// The start of a secondary user's prompt (`secondary::intake::on_prompt`), matched
+/// in this exact case as the bundled `owner_prompt` does. #13871: kept out of
+/// `NON_OWNER`, which also decides what `ilio_stop` rejects.
+pub const SECONDARY_USER: &str = "[SECONDARY USER ";
 
 type Dict = Vec<(String, PyValue)>;
 
@@ -257,10 +261,50 @@ fn evict(state: Dict) -> Result<Dict, PyErr> {
         .collect())
 }
 
+/// Why: an interactive item already queued for a running questions session has
+/// its dialog waiting; telling the Architect to start it again is noise (#12294).
+/// What: `decide`'s filter at Architect `46b4c60a96`: when any item is
+/// `interactive`, `queued()` (`queued_in_questions`) names the parked ids, an
+/// error naming none (the script's `except Exception`); each interactive item
+/// whose `id` is one of them is dropped. Other items pass untouched.
+/// Test: `pending_dedupe_matches_python_goldens` (`interactive-*` cases).
+///
+/// # Errors
+/// An interactive item with no `id` (`KeyError`) or a list or dict `id` (`TypeError`).
+fn drop_queued<'a>(
+    kept: Vec<&'a PyValue>,
+    queued: &dyn Fn() -> Result<Vec<String>, PyErr>,
+) -> Result<Vec<&'a PyValue>, PyErr> {
+    let interactive = |i: &PyValue| is_str(get(i, "kind"), "interactive");
+    if !kept.iter().any(|i| interactive(i)) {
+        return Ok(kept);
+    }
+    // #12294: a tmux or file error means "say it": nothing is parked.
+    let parked = queued().unwrap_or_default();
+    let mut out = Vec::with_capacity(kept.len());
+    for i in kept {
+        if interactive(i) {
+            match req(i, "id")? {
+                PyValue::Str(id) if parked.contains(id) => continue,
+                v @ (PyValue::List(_) | PyValue::Dict(_)) => {
+                    return Err(PyErr::new(
+                        "TypeError",
+                        format!("unhashable type: '{}'", crate::pyval::type_name(v)),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        out.push(i);
+    }
+    Ok(out)
+}
+
 /// Why: the pending line and the user state repeat only on change or every
 /// [`REMIND_SECS`], per session.
 /// What: `decide(items, state_path, session, now, user_state, state_reason)`:
-/// `owner_unpark_due` items dropped; the `USER STATE:` line when `user_state`
+/// `owner_unpark_due` items dropped, then (#12294) an interactive item already
+/// in the running questions session's queue ([`drop_queued`]); the `USER STATE:` line when `user_state`
 /// is non-empty and changed or due; the `OWNER ANSWERS PENDING` line when the
 /// `(id, kind, at)` set changed or is due; the session entry saved only when
 /// it changed, the oldest entries evicted past [`MAX_SESSIONS`].
@@ -277,6 +321,7 @@ pub(crate) fn decide(
     now: f64,
     user_state: &str,
     state_reason: &str,
+    queued: &dyn Fn() -> Result<Vec<String>, PyErr>,
 ) -> Result<Option<String>, PyErr> {
     let mut kept = Vec::new();
     for i in items {
@@ -287,12 +332,13 @@ pub(crate) fn decide(
             kept.push(i);
         }
     }
+    let kept = drop_queued(kept, queued)?;
     let mut state = load(state_path);
     let prev = entry(&state, session)?;
     let ifp = fingerprint(&kept)?;
-    let say_items = !ifp.is_empty() && !(same(&prev, "fp", &ifp) && recent(&prev, "last", now)?);
+    let say_items = !ifp.is_empty() && (!same(&prev, "fp", &ifp) || !recent(&prev, "last", now)?);
     let say_state = !user_state.is_empty()
-        && !(same(&prev, "us", user_state) && recent(&prev, "us_last", now)?);
+        && (!same(&prev, "us", user_state) || !recent(&prev, "us_last", now)?);
     let old = prev.clone().unwrap_or_default();
     let mut new = old.clone();
     if ifp.is_empty() {
@@ -338,7 +384,7 @@ pub(crate) fn decide(
 /// Why: the technical level rides beside the user state, on the same throttle.
 /// What: `level_line(state_path, session, level, now)`: `None` for the same
 /// normalized level within [`REMIND_SECS`]; else the entry gains `tl` and
-/// `tl_last`, is saved, and the `TECHNICAL LEVEL:` line returns.
+/// `tl_last`, is saved, and the `TECH LEVEL:` line returns (#12291: the bundled label).
 /// Test: `pending_dedupe_matches_python_goldens` (`level` cases).
 ///
 /// # Errors
@@ -410,8 +456,9 @@ pub fn throttle(
 /// reminders, or earns a `NAMES` line.
 /// What: `owner_prompt(d)`: a UserPromptSubmit whose `str(prompt or "")`,
 /// left-stripped, is non-empty, not [`non_owner`], and does not start with
-/// `<`, `/`, [`SELF_CLEAR_RESUME`] or [`DAILY_RECONCILE`].
-/// Test: `owner_prompt_matches_python_goldens`.
+/// `<`, `/`, [`SELF_CLEAR_RESUME`], [`DAILY_RECONCILE`] or [`SECONDARY_USER`].
+/// Test: `owner_prompt_matches_python_goldens`,
+/// `a_secondary_user_prompt_gives_no_owner_signal_or_names`.
 pub(crate) fn owner_prompt(d: &PyValue) -> bool {
     if !is_str(get(d, "hook_event_name"), "UserPromptSubmit") {
         return false;
@@ -423,12 +470,19 @@ pub(crate) fn owner_prompt(d: &PyValue) -> bool {
     let p = lstrip(&p);
     !p.is_empty()
         && !non_owner(p)
-        && !["<", "/", SELF_CLEAR_RESUME, DAILY_RECONCILE]
-            .iter()
-            .any(|s| p.starts_with(s))
+        && ![
+            "<",
+            "/",
+            SELF_CLEAR_RESUME,
+            DAILY_RECONCILE,
+            SECONDARY_USER, // #13871: a secondary user is not the owner.
+        ]
+        .iter()
+        .any(|s| p.starts_with(s))
 }
 
-/// [`decide`] over the items as JSON text (a list), for callers outside the crate.
+/// [`decide`] over the items as JSON text (a list), for callers outside the crate;
+/// `queued` names the ids parked in a running questions session (#12294).
 /// Test: `pending_dedupe_matches_python_goldens`.
 ///
 /// # Errors
@@ -440,11 +494,18 @@ pub fn decide_json(
     now: f64,
     user_state: &str,
     state_reason: &str,
+    queued: &dyn Fn() -> Result<Vec<String>, PyErr>,
 ) -> Result<Option<String>, PyErr> {
     match loads(items) {
-        Ok(PyValue::List(items)) => {
-            decide(&items, state_path, session, now, user_state, state_reason)
-        }
+        Ok(PyValue::List(items)) => decide(
+            &items,
+            state_path,
+            session,
+            now,
+            user_state,
+            state_reason,
+            queued,
+        ),
         _ => Err(PyErr::new("ValueError", "items are not a JSON list")),
     }
 }

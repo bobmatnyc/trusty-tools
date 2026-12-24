@@ -9,6 +9,70 @@ Sections are rolled up from `content/changelog.d/` by
 
 ---
 
+## [2.9.0-rc.1] — 2026-12-21
+
+### Added
+
+- `tm-capabilities` lists `tm savings record read|build` ([#13629](https://github.com/bobmatnyc/trusty-tools/issues/13629)).
+- BASE-AGENT forbids writing or citing `MEMORY.md` or any other static memory file; durable facts go to the PM ([#13632](https://github.com/bobmatnyc/trusty-tools/issues/13632)).
+
+### Changed
+
+- BASE-AGENT and both research agents, "Read Long Documents": read a document with `trusty-summarizer open`, which returns the full text at or under the summarizer's one limit (`[read] full_max_tokens`, 8,000) and a summary plus outline over it; the "about 2,000 tokens" rule is gone ([#13630](https://github.com/bobmatnyc/trusty-tools/issues/13630)).
+- The trusty-review reviewer prompts (stock and coverage-gating) gain a "Writing findings" block: one issue per finding at one cited line; backticks in `body` and `consequence` hold only code copied verbatim from the cited file; fix code goes in `suggested_replacement` or plain words, never in backticks; a finding that rests on a stated rule names it in plain words ([#13652](https://github.com/bobmatnyc/trusty-tools/issues/13652)).
+
+## [2.8.0] — 2026-12-15
+
+### Added
+
+- The `tm-capabilities` catalog lists `tm issue injection-report`, which prints the prompt-injection scan's positives grouped by issue and rule.
+- The `tm-capabilities` catalog lists `tm architect sched`, which runs the installed `trusty-architect-sched` with the given arguments (#9171).
+- `tm-ticketing` 2.4.0 carries JIRA and Linear tracker tables, each row marked unverified ([#9399](https://github.com/bobmatnyc/trusty-tools/issues/9399)).
+- The `tm-capabilities` catalog lists `tm prompt`, which runs one prompt through the PM headlessly and prints the result; the CLI reference now counts 77 top-level commands ([#9879](https://github.com/bobmatnyc/trusty-tools/issues/9879)).
+- `tm-capabilities` lists `tm channels routes list|add|remove` ([#10119](https://github.com/bobmatnyc/trusty-tools/issues/10119)).
+- `tm-capabilities` lists `tm skills source add|list|remove`, `tm skills sync` and the `skill_sources` doctor check ([#10184](https://github.com/bobmatnyc/trusty-tools/issues/10184)).
+- BASE-AGENT tells an agent to stop only a process it started, by the pid it recorded, and forbids a kill by name (`pkill -x`, a bare-name `pkill -f`, `killall`) (#12199).
+- `tm-workflow` gains a "Rollup Merge" section: reviewed PRs reach main as one rollup with one CI run, one remote build gate and one pin, landing as one squash commit; the `version-control` agent carries the one-line rule ([#12400](https://github.com/bobmatnyc/trusty-tools/pull/12400)).
+- The Architect ships a `trusty-tools` skill: an index of every workspace crate, one section per crate with its purpose, install route, health check and settings, and a configuration map that marks each setting as an installer default or an Architect choice and names every setting with no change command ([#12441](https://github.com/bobmatnyc/trusty-tools/issues/12441)).
+- `agents/trusty-code/research.md` is tcode's own copy of the shared `research` agent. It differs only in its model line, `bedrock/us.amazon.ergo-1.0`, so tcode's research role runs on Amazon Ergo on Bedrock ([#12714](https://github.com/bobmatnyc/trusty-tools/issues/12714)).
+- `tm-capabilities` lists `tm session restart` ([#12715](https://github.com/bobmatnyc/trusty-tools/issues/12715)).
+- The `tm-capabilities` CLI reference lists `tm archive run` (#12739).
+- `tm-capabilities` lists the new `console_launchd` doctor row; 86 checks in total (#12849).
+- The `tm-capabilities` catalog lists `tm turns`, which reads the per-turn records of session, turn, task and tokens; the CLI reference now counts 80 top-level commands ([#12897](https://github.com/bobmatnyc/trusty-tools/issues/12897)).
+- Izzie's agent package ships a `metro-north` skill unit,
+  `agents/trusty-agents/agents/izzie/skills/metro-north/` (`skill.toml` and
+  `instructions.md`), to be installed into Izzie's instance home as
+  `skills/metro-north/` ([#12981](https://github.com/bobmatnyc/trusty-tools/issues/12981)).
+  Its instructions tell the assistant to say whether each quoted time is live
+  or scheduled, and to report a feed failure as a failure, never as "no
+  trains".
+- The PM prompt states the principle "Mechanical work runs through code": repeatable or checkable steps run as a script or tool. The Google Workspace and Slack connector rule moves verbatim into the `tm-cli-operations` skill behind a one-line pointer, to keep the prompt within its enforced 22,700-byte limit (the 23,200-byte cap minus 500 bytes of headroom); it is now 22,699 bytes ([#13060](https://github.com/bobmatnyc/trusty-tools/issues/13060)).
+- The Architect core and `BASE-AGENT.md` state the principle "Mechanical work runs through code". The version-control agent's two pre-PR script rows move verbatim into the `git-workflow` skill's "Pre-PR Scripts" reference behind a one-line pointer, to keep its composed body inside its resident budget ([#13060](https://github.com/bobmatnyc/trusty-tools/issues/13060)).
+- New `tm-guards` skill: a PM reports a refusal it believes is a false positive verbatim to the Architect; the Architect diagnoses it, picks the narrowest `[pm_guard.rules]` key (today `secrets`, with what it lifts and what stays on) or files an issue for a new one, records it, applies it in the operator config, verifies with `tm doctor` and a hook probe, and switches it back on. Also the other guard switches and the known gaps ([#13268](https://github.com/bobmatnyc/trusty-tools/issues/13268))
+- `tm-capabilities` lists `tm memory get <drawer-id>` ([#13438](https://github.com/bobmatnyc/trusty-tools/issues/13438)).
+
+### Fixed
+
+- The `trusty-tools` Architect skill states the install order: the installer runs `tm fleet init --no-launch`, prints the next-steps box, and the user then runs `tm architect` ([#12441](https://github.com/bobmatnyc/trusty-tools/issues/12441)).
+- The `trusty-tools` Architect skill states the trusty-search memory defaults as the daemon sets them at start: `memory-limit` is 25% of host RAM, clamped to 1024-65536 MB, overridable by `TRUSTY_MEMORY_LIMIT_MB`; `index-memory-limit` is 75% of host RAM, clamped to 2048-98304 MB and never below `memory-limit`, overridable by `TRUSTY_INDEX_MEMORY_LIMIT_MB` ([#12441](https://github.com/bobmatnyc/trusty-tools/issues/12441)).
+- tcode's `pm` card no longer says `qa` cannot run commands; since tcode parity P1 the shared `qa` can ([#12707](https://github.com/bobmatnyc/trusty-tools/issues/12707)).
+
+### Changed
+
+- Question ids in the Architect operating rules and the supervisor decisions file are now two base-34 digits (0-9 and a-z without `o` and `l`): the next id after `cf` is `cg`, after `zz` it is `01`, 1155 ids in all, and the optional check is a base-34 one-liner. A hex question id already issued stays valid. DOC-89's `il` block id is base 34 as well ([#11135](https://github.com/bobmatnyc/trusty-tools/issues/11135)).
+- `memory-manager` reports a missing `tm` as a setup gap instead of falling back to `mcp__trusty-memory__*` tools; every operation uses a native `tm memory` verb ([#11625](https://github.com/bobmatnyc/trusty-tools/issues/11625)).
+- The `local-ops` agent ends its turn with `NEEDS: <verdict> from <session>` when a step waits on a verdict another session owes, instead of waiting on it silently ([#11706](https://github.com/bobmatnyc/trusty-tools/issues/11706)).
+- `tm-tool-usage-guide` says `trusty-review` loads only after an opt-in, since a default tm session starts memory, search and mpm only ([#11795](https://github.com/bobmatnyc/trusty-tools/issues/11795)).
+- The `tm-capabilities` MCP reference describes the `box_residual` field a `session_send` `not_echoed_uncleared` answer now carries (#12236).
+- The `tm-capabilities` MCP reference lists the new `session_send` `submit_state` `not_echoed_uncleared`, and says `not_echoed` now means the box was cleared and read back empty (#12236).
+- The Architect configures trusty for the user on request, using its `trusty-tools` skill, and confirms before any daemon restart or secret change ([#12441](https://github.com/bobmatnyc/trusty-tools/issues/12441)).
+- `tm-workflow`'s "Rollup Merge" section gains a member-gate rule: before a member head is offered, it passes its rung's gate plus `scripts/member-gate-lints.sh --rung <N>`, which runs the seven CI-only lints (tmux exact-target, path-literal, teardown-guard, context-budget, engine import-path, non-exhaustive error enums, and from rung 3 the rustdoc link ratchet) ([#12452](https://github.com/bobmatnyc/trusty-tools/issues/12452)).
+- BASE-AGENT and research, "Read Long Documents": the read-directly fallback also covers a `trusty-summarizer` that answers `worker_missing` (no PDF and Office converter installed) ([#12470](https://github.com/bobmatnyc/trusty-tools/issues/12470)).
+- The `condition-based-waiting` skill names `tm wait --slice 0` for `run_in_background` waits, which block in one call with no exit `75` or `rerun=` line, and keeps the default slice for foreground calls ([#12607](https://github.com/bobmatnyc/trusty-tools/issues/12607)).
+- The `tm-slack` skill names `slack_canvas_access_set` and the new `slack_canvas_create` `editor_user_ids` option in its canvas delivery steps, and counts 23 native tools ([#12627](https://github.com/bobmatnyc/trusty-tools/issues/12627)).
+- The tcode PM card (`agents/trusty-code/pm.md`) declares `model: bedrock/us.anthropic.claude-opus-5-5` in place of `sonnet` and drops `max_tokens: 8192`, so the Bedrock default of 16384 applies ([#12707](https://github.com/bobmatnyc/trusty-tools/issues/12707)).
+- The delegation brief skeleton (`tm-delegation-patterns` 1.3.2) and the phase briefs (`tm-workflow` 2.5.1) open with a `Task: <id>@MMDD` line naming an Intent Ledger task; the old `Task: [Specific measurable action]` line is merged into `Objective:`. The PM instructions, `tm-cli-operations` 1.1.2 and the Architect skills `architect-operating-rules` 0.3.1, `architect-tmux-ops` 0.2.1 and `tm-fleet-check` 0.1.1 teach that a relay carries `Task: <id>`, that `[pm] task_ref_mode` warns in 2.0 and refuses later, and the `relay.sh` flags `--no-task` and `--owner` ([#12897](https://github.com/bobmatnyc/trusty-tools/issues/12897)).
+
 ## [2.7.2] — 2026-12-01
 
 ### Added

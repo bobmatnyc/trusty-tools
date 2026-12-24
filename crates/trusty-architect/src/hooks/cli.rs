@@ -13,7 +13,8 @@
 //! - the checkout is the one at or above the working directory (the scripts
 //!   use their own location);
 //! - a named verb writes only to [`shadow_dir`] (ilio-stop's files, the
-//!   dedupe state, the live sources' overlay and escalation state); its
+//!   dedupe state, the live sources' overlay and escalation state, the
+//!   footer-cycle counter); its
 //!   ledger apply, model-case tick and dashboard sync do nothing. The router
 //!   passes [`Writes::Live`] (#12599 PR 5, `live_writes`): the files the
 //!   Python writes, at its paths, and the Python children it starts, through
@@ -39,7 +40,10 @@ use crate::hooks::live_sources::{KNOB, LiveDeps, LiveSources, Target};
 use crate::hooks::live_writes::{Effects, Writes};
 use crate::hooks::pending_output::{self, Sources};
 use crate::hooks::py::PyErr;
-use crate::hooks::{HookError, Outcome, dash_footer_stop, ilio_start, ilio_stop};
+use crate::hooks::{
+    HookError, Outcome, dash_footer_stop, footer_cycle, ilio_start, ilio_stop, turn_record,
+};
+use crate::secondary::sender;
 
 /// The hook names the binary takes, one per ported script.
 pub const HOOKS: [&str; 4] = [
@@ -164,7 +168,7 @@ pub(crate) fn owner(
     }
 }
 
-fn footer(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
+fn footer(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcome {
     let (name, warn) = owner(checkout, deps.env);
     // The footer reads the store only; no kick, no datg runs.
     let kick: Kick = Arc::new(|| Err("the Stop hook never kicks".to_owned()));
@@ -178,25 +182,55 @@ fn footer(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
         kick_timeout: Duration::from_secs(1),
     };
     let line = || footer_line(&o);
+    // The footer-cycle counter, where `writes` says.
+    let cycle = footer_cycle::state_path(checkout, writes);
     let ctx = dash_footer_stop::Context {
         env: deps.env,
         cwd: deps.cwd,
         owner_name: &name,
         footer: &line,
+        cycle: Some(&cycle),
     };
     let mut out = dash_footer_stop::run(stdin, &ctx);
     out.warning = join(warn, out.warning);
     out
 }
 
-fn stop(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcome {
-    let dir = match writes {
+/// Where ilio-stop and the turn record write: the shadow, or
+/// `ilio.ilio_dir()` (`$ILIO_DIR`, else `<checkout>/local/ilio`).
+fn ilio_dir(checkout: &Path, deps: &Deps, writes: Writes) -> PathBuf {
+    match writes {
         Writes::Shadow => shadow_dir(checkout).join("ilio"),
         // #12599 PR 5: `ilio.ilio_dir()`: `$ILIO_DIR` or `<checkout>/local/ilio`.
         Writes::Live => (deps.env)("ILIO_DIR")
             .filter(|d| !d.is_empty())
             .map_or_else(|| checkout.join("local").join("ilio"), PathBuf::from),
+    }
+}
+
+/// Why: the router's `turn_record` built-in (#12599 AC1).
+/// What: [`turn_record::run`] writing `turns.jsonl` to [`ilio_dir`]; no
+/// checkout is its error.
+/// Test: `a_routed_stop_appends_the_turn_record_line`.
+pub(crate) fn record_turn(stdin: &[u8], deps: &Deps, writes: Writes) -> Outcome {
+    let Some(checkout) = deps.checkout else {
+        return refused(HookError::NoCheckout(deps.cwd.to_path_buf()));
     };
+    let dir = ilio_dir(checkout, deps, writes);
+    let ctx = turn_record::Context {
+        env: deps.env,
+        cwd: deps.cwd,
+        dir: &dir,
+        now: deps.clock.now_unix(),
+        pane_session: deps.pane_session,
+    };
+    // #13875: the guard's request, if any, is live until the next prompt.
+    let guarded = sender::recorded(sender::LIVE, checkout, deps.env);
+    turn_record::run_guarded(stdin, guarded, &ctx)
+}
+
+fn stop(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcome {
+    let dir = ilio_dir(checkout, deps, writes);
     let apply = |text: &str| match writes {
         // #12291: no ledger apply in the shadow.
         Writes::Shadow => Ok(()),
@@ -235,6 +269,8 @@ fn pending(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcom
         now: deps.clock.now_unix(),
         owner_name: &name,
     };
+    // #13875: the guard's own prompt hook runs after this one.
+    let staged = sender::recorded(sender::STAGED, checkout, deps.env);
     // #12291 W3c-5: the live sources only behind the explicit knob.
     let (live, knob) = match (deps.env)(KNOB).as_deref() {
         Some("live") => (true, None),
@@ -257,12 +293,12 @@ fn pending(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcom
             },
             owner: name.clone(),
         });
-        let mut out = pending_output::run(stdin, &src, &ctx);
+        let mut out = pending_output::run_guarded(stdin, staged, &src, &ctx);
         let notes = src.take_warnings();
         out.warning = join(out.warning, (!notes.is_empty()).then(|| notes.join("\n")));
         out
     } else {
-        pending_output::run(stdin, &NoSources, &ctx)
+        pending_output::run_guarded(stdin, staged, &NoSources, &ctx)
     };
     out.warning = join(join(join(warn, made), knob), out.warning);
     // `print(json.dumps(out))`: this script ends its line, the others do not.
@@ -301,7 +337,7 @@ pub(crate) fn outcome(name: &str, stdin: &[u8], deps: &Deps, writes: Writes) -> 
         ("", _) => refused(HookError::Usage(USAGE.to_owned())),
         (_, None) => refused(HookError::NoCheckout(deps.cwd.to_path_buf())),
         ("ilio-start", Some(c)) => ilio_start::run(stdin, deps.env, c),
-        ("dash-footer-stop", Some(c)) => footer(stdin, c, deps),
+        ("dash-footer-stop", Some(c)) => footer(stdin, c, deps, writes),
         ("ilio-stop", Some(c)) => stop(stdin, c, deps, writes),
         (_, Some(c)) => pending(stdin, c, deps, writes),
     }

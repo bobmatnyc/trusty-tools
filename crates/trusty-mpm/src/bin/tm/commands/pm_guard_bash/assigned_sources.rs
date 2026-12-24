@@ -13,7 +13,8 @@
 //! (`read`, `mapfile`, `printf -v`, `getopts`, `select`). A `for NAME in
 //! <words>` loop assigns each word. [`opaque_dest`] then judges
 //! each written destination that starts with an expansion: a command
-//! substitution, a `${…}` form other than `${NAME}`, a special parameter, a
+//! substitution, a `${…}` form other than `${NAME}`, `${NAME:?}` or a
+//! `${NAME:-word}` with a literal word (#13033), a special parameter, a
 //! name never assigned, a name with an unreadable or input source, a `mktemp`
 //! name also assigned another value, and a chain past [`MAX_DEPTH`] are
 //! refused. `$HOME` is placed by the trust-anchor rule. #13068: a `~`
@@ -27,6 +28,8 @@
 //! A destination with a literal directory before the expansion keeps the
 //! #12419 judgment. #13016: a bare `$NAME` resolves only when its whole name
 //! does and every assigned shorter name does; `$C_` is not lifted by `C`.
+//! A name whose first assignment appends (`S+=x`) starts with an inherited
+//! value and is refused (`assigned_append.rs`).
 //! #13020: a second reading records a source only for an assignment in
 //! command position, outside quotes and comments (`assigned_words.rs`), and
 //! refuses a name the command expands before its first assignment as
@@ -48,9 +51,10 @@
 //! `pm_guard_home_rebind_13068_tests.rs`,
 //! `pm_guard_differential_13068_tests.rs`.
 
-use super::{AnchorWrite, Assigned, MAX_DEPTH, home, is_shell_name, literal_value, words};
+use super::{AnchorWrite, Assigned, MAX_DEPTH, append, home, is_shell_name, literal_value, words};
 use crate::commands::pm_guard_bash::shell_lex::{QuoteScan, has_live_ansi_c_quoting};
-use crate::commands::pm_guard_trust_anchor_paths::dequote;
+use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
+use crate::commands::pm_guard_work_budget::spend;
 
 // #13020 fix round: refusal-only readings beside the lexed sources.
 #[path = "assigned_backstop.rs"]
@@ -69,6 +73,10 @@ pub(super) struct Kinds {
     input: bool,
     /// #13020: expanded before the command first assigns it.
     late: bool,
+    /// Its first assignment appends, so it starts with an inherited value.
+    pub(super) append_first: bool,
+    /// #13941: the command holds text zsh may run as glob-qualifier code.
+    qualifier: bool,
 }
 
 /// Why a destination cannot be resolved; the text completes "`<token>` …".
@@ -86,8 +94,12 @@ enum Unresolved {
     Unbraced,
     /// #13020: expanded before the command assigns it.
     Late,
+    /// First assigned with `+=`, so it starts with an inherited value.
+    Appended,
     /// #13068: `~` after the command binds `HOME`.
     HomeBound,
+    /// #13941: the command holds text zsh may run as glob-qualifier code.
+    QualifierCode,
 }
 
 impl Unresolved {
@@ -108,6 +120,12 @@ impl Unresolved {
             Self::HomeBound => {
                 "expands `HOME`, which this command binds (an assignment, `read`, `printf -v`, \
                  `unset` or `${HOME:=…}`), so the guard models no value for it"
+            }
+            Self::Appended => "is first assigned with `+=` in this command",
+            Self::QualifierCode => {
+                "may be changed by zsh glob-qualifier code: the command holds `(#q`, or a `(` \
+                 whose text before the next `)` holds an `e`, `+` or `$` followed by more text \
+                 (`*(e:'D=x':)`, `*(+f)`, `*($q)`), quoted or not"
             }
             Self::Unbraced => {
                 "is not assigned in this command; to end a shorter name before more letters, \
@@ -132,6 +150,16 @@ impl Assigned {
     /// Record a literal source for `name`.
     pub(super) fn mark_literal(&mut self, name: &str) {
         self.kind(name).literal = true;
+    }
+
+    /// #13887: record an input source (`printf -vNAME`) for `name`.
+    pub(super) fn mark_input(&mut self, name: &str) {
+        self.kind(name).input = true;
+    }
+
+    /// #13941: record that glob-qualifier code may change `name`.
+    pub(super) fn mark_qualifier(&mut self, name: &str) {
+        self.kind(name).qualifier = true;
     }
 
     /// Record a value the guard cannot read for `name`.
@@ -164,6 +192,8 @@ impl Assigned {
     }
 
     /// `for NAME in <words>`: each word is a value; no `in` reads `"$@"`.
+    /// #13033: a positional word ([`is_positional`]) is a value the guard
+    /// cannot read, as no `in` is.
     fn add_loop(&mut self, rest: &[&str]) {
         let Some(name) = rest.first().filter(|w| is_shell_name(w)) else {
             return;
@@ -173,12 +203,19 @@ impl Assigned {
             return;
         }
         for word in rest[2..].iter().take_while(|w| !is_separator(w)) {
-            match literal_value(word) {
+            // #13033: `"$@"`, `$*`, `$1` are the caller's arguments, not text.
+            match literal_value(word).filter(|value| !is_positional(value)) {
                 Some(value) => {
                     self.mark_literal(name);
                     self.push_value(name, value);
                 }
-                None => self.kind(name).opaque = true,
+                None => {
+                    self.kind(name).opaque = true;
+                    // #13033: kept for the presence rule's reading.
+                    if let Some(value) = literal_value(word) {
+                        self.arguments.push(((*name).to_owned(), value));
+                    }
+                }
             }
         }
     }
@@ -211,15 +248,19 @@ impl Assigned {
         } else {
             Vec::new()
         };
-        let mut seen: Vec<&str> = Vec::new();
+        self.mark_first_appends(text, &found);
+        let used = words::first_references(text, &found);
+        let mut seen = std::collections::BTreeSet::new();
         for assignment in &found {
             self.add_source(assignment.name, assignment.value, assignment.append);
-            if seen.contains(&assignment.name) {
+            if !seen.insert(assignment.name) {
                 continue;
             }
-            seen.push(assignment.name);
             // #13020: `found` is in text order, so this is the first assignment.
-            if words::first_reference(text, assignment.name).is_some_and(|r| r < assignment.at) {
+            if used
+                .get(assignment.name)
+                .is_some_and(|r| *r < assignment.at)
+            {
                 self.kind(assignment.name).late = true;
             }
         }
@@ -280,6 +321,30 @@ impl Assigned {
         }
     }
 
+    /// Why a destination cannot be resolved, or `None` when both readings
+    /// resolve it.
+    ///
+    /// What: #13020 ruling (b): refused when either reading cannot resolve it.
+    /// Fix round 2: text the command-position reading cannot frame is judged
+    /// by the base reading alone.
+    fn unresolved(&self, word: &str) -> Option<(String, Unresolved)> {
+        let base = self.base.as_deref();
+        match base {
+            Some(base) if self.unframed => base.unresolved_root(word, 0),
+            _ => self
+                .unresolved_root(word, 0)
+                .or_else(|| base.and_then(|base| base.unresolved_root(word, 0))),
+        }
+    }
+
+    /// Whether `word` starts with a variable whose every value the guard reads,
+    /// so that the readings of `word` say where it lands.
+    /// Test: `a_resolved_variable_after_a_read_cd_is_judged_by_its_values_followup`.
+    pub(crate) fn resolves(&self, word: &str) -> bool {
+        let word = dequote(word);
+        word.starts_with('$') && self.unresolved(&word).is_none()
+    }
+
     /// Why `word` cannot be resolved, with the token, or `None` when it can
     /// (or does not start with an expansion).
     fn unresolved_root(&self, word: &str, depth: usize) -> Option<(String, Unresolved)> {
@@ -292,6 +357,15 @@ impl Assigned {
             return Some((word, Unresolved::Substitution));
         }
         if let Some(braced) = word.strip_prefix("${") {
+            // #13033: `${S:?}` and `${S:-w}` resolve as `${S}` does; a default
+            // that expands is not read.
+            if let Some(param) = braced_param(braced) {
+                let token = format!("${{{}", &braced[..param.len]);
+                if param.default.is_some_and(|w| w.contains(['$', '`'])) {
+                    return Some((token, Unresolved::Expansion));
+                }
+                return self.unresolved_name(param.name, &token, depth);
+            }
             let Some(close) = braced.find('}') else {
                 return Some((word.clone(), Unresolved::Expansion));
             };
@@ -340,33 +414,74 @@ impl Assigned {
         if depth >= MAX_DEPTH {
             return fail(Unresolved::TooDeep);
         }
-        if kinds.input {
-            return fail(Unresolved::Input);
+        if let Some(why) = self.unread_source(*kinds) {
+            return fail(why);
         }
-        // #13020: before its first assignment the name is inherited.
-        if kinds.late {
-            return fail(Unresolved::Late);
+        self.source_values(name)
+            .iter()
+            .find_map(|value| self.unresolved_root(value, depth + 1))
+    }
+
+    /// Why a name with these sources has a value the guard does not read.
+    fn unread_source(&self, kinds: Kinds) -> Option<Unresolved> {
+        // #13941: qualifier code may reassign any name, a `mktemp` one too.
+        if kinds.qualifier {
+            Some(Unresolved::QualifierCode)
+        } else if kinds.input {
+            Some(Unresolved::Input)
+        } else if kinds.late {
+            // #13020: before its first assignment the name is inherited.
+            Some(Unresolved::Late)
+        } else if kinds.append_first {
+            Some(Unresolved::Appended)
+        } else if kinds.opaque {
+            Some(Unresolved::Opaque)
+        } else if kinds.mktemp && kinds.literal {
+            Some(Unresolved::MixedTemp)
+        } else if kinds.mktemp && self.mktemp_shadowed {
+            Some(Unresolved::Shadowed)
+        } else {
+            None
         }
-        if kinds.opaque {
-            return fail(Unresolved::Opaque);
+    }
+
+    /// Whether `name` has a value that [`Self::source_values`] leaves out: an
+    /// unread source, a `mktemp` in the system temp directory, or none at all.
+    /// The placement rule reads an unassigned `HOME` and `PWD`.
+    pub(super) fn source_is_unread(&self, name: &str) -> bool {
+        match self.kinds.get(name) {
+            Some(kinds) => {
+                self.unread_source(*kinds).is_some()
+                    || self.in_tmpdir.iter().any(|(temp, _)| temp == name)
+            }
+            None => !matches!(name, "HOME" | "PWD"),
         }
-        if kinds.mktemp && kinds.literal {
-            return fail(Unresolved::MixedTemp);
-        }
-        if kinds.mktemp && self.mktemp_shadowed {
-            return fail(Unresolved::Shadowed);
-        }
-        // #13020 ruling (b): the base reading resolves through every value.
+    }
+
+    /// The values the sources of `name` give it. #13020 ruling (b): the base
+    /// reading resolves through every value.
+    pub(super) fn source_values(&self, name: &str) -> &[String] {
         let map = if self.base_mode {
             &self.values
         } else {
             &self.sourced
         };
-        let values = map.get(name).map(Vec::as_slice).unwrap_or_default();
-        values
-            .iter()
-            .find_map(|value| self.unresolved_root(value, depth + 1))
+        map.get(name).map(Vec::as_slice).unwrap_or_default()
     }
+}
+
+/// Whether `value` is a positional parameter: `$@`, `$*`, `$1`..`$9`, or
+/// `${N}`, `${@}`, `${*}` (#13033).
+/// Test: `a_loop_over_all_arguments_is_an_opaque_value_13033`,
+/// `a_loop_over_positional_arguments_is_an_opaque_value_13033`.
+fn is_positional(value: &str) -> bool {
+    let inner = value
+        .strip_prefix("${")
+        .and_then(|v| v.strip_suffix('}'))
+        .or_else(|| value.strip_prefix('$'));
+    inner.is_some_and(|p| {
+        matches!(p, "@" | "*") || (!p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    })
 }
 
 /// Whether a word ends a builtin's operands or a loop's word list.
@@ -390,12 +505,15 @@ fn substitution_body(value: &str) -> Option<(&str, &str)> {
                 _ => depth,
             };
             if depth == 0 {
+                spend(i);
                 return Some((&rest[..i], &rest[i + 1..]));
             }
         }
+        spend(rest.len());
         return Some((rest, "x"));
     }
     let rest = value.strip_prefix('`')?;
+    spend(rest.len());
     Some(match rest.find('`') {
         Some(end) => (&rest[..end], &rest[end + 1..]),
         None => (rest, "x"),
@@ -549,18 +667,13 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
             continue;
         }
         let assigned = assigned.get_or_insert_with(|| Assigned::of(command));
-        // #13020 ruling (b): refused when either reading cannot resolve it.
-        // Fix round 2: text the command-position reading cannot frame is
-        // judged by the base reading alone.
-        let base = assigned.base.as_deref();
-        let unresolved = match base {
-            Some(base) if assigned.unframed => base.unresolved_root(&word, 0),
-            _ => assigned
-                .unresolved_root(&word, 0)
-                .or_else(|| base.and_then(|base| base.unresolved_root(&word, 0))),
-        };
-        if let Some((token, why)) = unresolved {
-            return Some(reason(&format!("`{token}` in `{word}`"), why.why()));
+        if let Some((token, why)) = assigned.unresolved(&word) {
+            let what = format!("`{token}` in `{word}`");
+            return Some(match why {
+                Unresolved::Appended => reason(&what, &append::why(&token)),
+                Unresolved::QualifierCode => qualifier_reason(&what),
+                why => reason(&what, why.why()),
+            });
         }
     }
     // #13068: a `~` destination in a shell text that binds `HOME`.
@@ -572,6 +685,19 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// #13941: the refusal for a destination qualifier code may change, with the
+/// rephrasings that pass.
+fn qualifier_reason(what: &str) -> String {
+    format!(
+        "Write denied (#13941): the guard cannot rule out that this write's destination names a \
+         protected file: {what} {}. To pass, rephrase so no such text is on the command line: \
+         put a regex like `(e|es|ed)` in a file and read it with `grep -f FILE`, or in a quoted \
+         here-document; run that part as a separate command; or write to the literal absolute \
+         path.",
+        Unresolved::QualifierCode.why()
+    )
 }
 
 /// The #12322 refusal text: what the guard could not resolve, and the two

@@ -83,6 +83,29 @@ fn config_session_refs_can_be_disabled() {
     );
 }
 
+/// #13624: `[manager] digest_prompt_budget_tokens` is absent → 32,000 and a
+/// non-default value is honoured.
+#[test]
+fn config_manager_digest_budget_defaults_and_parses() {
+    let dir = tempfile::TempDir::new().unwrap();
+    assert_eq!(
+        MpmConfig::load(dir.path())
+            .manager
+            .digest_prompt_budget_tokens,
+        DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS
+    );
+    assert_eq!(DEFAULT_DIGEST_PROMPT_BUDGET_TOKENS, 32_000);
+    assert_eq!(
+        load_from_str(
+            dir.path(),
+            "[manager]\ndigest_prompt_budget_tokens = 8000\n"
+        )
+        .manager
+        .digest_prompt_budget_tokens,
+        8000
+    );
+}
+
 /// #9018: a host that never mentions `[pm_guard]` keeps the guard — an absent
 /// file, an empty section, and an unrelated section all mean enabled.
 #[test]
@@ -660,6 +683,63 @@ fn default_model_layers_are_a_no_op_when_unset() {
     };
     let layered = base.clone().with_default_model_layers(None, None);
     assert_eq!(base, layered, "absent layers must change nothing");
+}
+
+/// #13144: an empty or whitespace-only `default_model` layer counts as unset.
+///
+/// Why: `default_model: ''` in config.yaml, or `default_model = ""` in a
+/// project `.trusty-mpm.toml`, set `[models] default` to `""`, so launch
+/// passed `--model ""` instead of falling back.
+/// Test: itself.
+#[test]
+fn blank_default_model_layers_fall_through_like_unset_13144() {
+    let base = MpmConfig {
+        models: ModelsConfig {
+            default: Some("haiku".into()),
+            ..ModelsConfig::default()
+        },
+        ..MpmConfig::default()
+    };
+    for blank in ["", " ", "\t \n"] {
+        // A blank layer on either side, with the other absent, changes nothing.
+        assert_eq!(
+            base.clone().with_default_model_layers(Some(blank), None),
+            base,
+            "blank project layer {blank:?} must be unset"
+        );
+        assert_eq!(
+            base.clone().with_default_model_layers(None, Some(blank)),
+            base,
+            "blank host layer {blank:?} must be unset"
+        );
+        assert_eq!(
+            base.clone()
+                .with_default_model_layers(Some(blank), Some(blank)),
+            base,
+            "blank layers {blank:?} on both sides must be unset"
+        );
+        // A blank project layer must not shadow a set host layer.
+        let cfg = base
+            .clone()
+            .with_default_model_layers(Some(blank), Some("opus"));
+        assert_eq!(
+            resolve_agent_model(&cfg, "nobody", None, None),
+            OPUS_DEFAULT_MODEL_ID,
+            "blank project layer {blank:?} must fall through to the host layer"
+        );
+        // With no lower default either, resolution reaches the built-in.
+        let bare = MpmConfig::default().with_default_model_layers(Some(blank), Some(blank));
+        assert_eq!(
+            resolve_agent_model(&bare, "pm", None, None),
+            SONNET_DEFAULT_MODEL_ID,
+            "blank layers {blank:?} must resolve exactly as null"
+        );
+        assert_eq!(
+            bare,
+            MpmConfig::default(),
+            "blank layers {blank:?} must leave an unset default unset"
+        );
+    }
 }
 
 /// A default — from any layer — still loses to the MORE SPECIFIC settings.

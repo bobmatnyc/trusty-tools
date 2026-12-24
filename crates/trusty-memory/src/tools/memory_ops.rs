@@ -33,7 +33,7 @@ use super::palace_index::{PalaceScope, resolve_palace_or_index};
 // `memory_list` takes the same `room`/`wing` scope the recall tools do
 // (ADR-0027 D4.1), so it borrows the resolver rather than re-spelling it.
 use super::recall_ops::recall_scope;
-use super::recall_projection::{project_tags, with_access};
+use super::recall_projection::drawer_row;
 use super::wing_ops::resolve_wing_arg;
 
 pub(crate) async fn handle_memory_remember(state: &AppState, args: Value) -> Result<Value> {
@@ -347,8 +347,16 @@ pub(crate) async fn handle_memory_note(state: &AppState, args: Value) -> Result<
 /// slot displaced (retirement clears the displaced drawer's own key).
 /// `verify` is always present too (#9390): the drawer's re-verify command from
 /// one batched KG read, or `null`. A drawer with no `fact_key` always reports
-/// `null`, whatever triples the KG holds.
+/// `null`, whatever triples the KG holds. #13432: `hide_retired: true` leaves
+/// out every drawer whose `superseded-by:` marker says it was retired, before
+/// `limit` cuts the page, and the reply then carries `hide_retired: true`: an
+/// older daemon ignores the argument, so only the echo tells a caller it ran.
+/// Absent or false, the list and the reply are unchanged.
 /// Test: `memory_list_reports_a_slotted_drawers_fact_key`,
+/// `the_default_list_is_unchanged_and_carries_no_echo`,
+/// `hide_retired_leaves_out_only_marked_drawers_and_echoes`,
+/// `hide_retired_filters_before_the_limit`,
+/// `hide_retired_holds_for_tag_and_room_scopes_after_a_reopen`,
 /// `a_verify_command_round_trips_through_memory_list`,
 /// `a_displaced_drawer_never_lists_a_verify_command`,
 /// `memory_list_reports_null_fact_key_for_an_unslotted_drawer`,
@@ -365,14 +373,26 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
     let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50) as usize;
+    // #13432: opt-in only; a non-boolean reads as absent, as `tag` and `limit` do.
+    let hide_retired = args
+        .get("hide_retired")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    // #13432: hide before the limit, so a hidden row never takes a page slot.
+    let fetch = if hide_retired { usize::MAX } else { limit };
     // ADR-0027 T9: `wing` narrows to one scope's rooms; absent, this is the
     // unchanged pre-wing listing. Same shared resolver the recall paths use, so
     // all three agree on what `wing` and `room` mean together.
-    let drawers = match recall_scope(&handle, &args, "memory_list")? {
-        RecallScope::Wing(wing_id) => list_drawers_in_wing(&handle, wing_id, tag, limit),
-        RecallScope::Room(room) => handle.list_drawers(Some(room), tag, limit),
-        RecallScope::All => handle.list_drawers(None, tag, limit),
+    let mut drawers = match recall_scope(&handle, &args, "memory_list")? {
+        RecallScope::Wing(wing_id) => list_drawers_in_wing(&handle, wing_id, tag, fetch),
+        RecallScope::Room(room) => handle.list_drawers(Some(room), tag, fetch),
+        RecallScope::All => handle.list_drawers(None, tag, fetch),
     };
+    if hide_retired {
+        // #13432: the marker tag alone decides; the drawer stays in the store.
+        drawers.retain(|d| d.retired_by().is_none());
+        drawers.truncate(limit);
+    }
     // #9390: one batched KG read for the page, keyed by drawer id.
     let ids = drawers.iter().map(|d| d.id).collect();
     let verify = handle
@@ -383,27 +403,20 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
     let payload: Vec<Value> = drawers
         .iter()
         .map(|d| {
-            with_access(
-                json!({
-                    "drawer_id": d.id.to_string(),
-                    "content": d.content(),
-                    "importance": d.importance,
-                    // #10609: stored tags minus the internal retirement marker.
-                    "tags": project_tags(&d.tags, true),
-                    "created_at": d.created_at.to_rfc3339(),
-                    "drawer_type": d.drawer_type.as_str(),
-                    "expires_at": d.expires_at.map(|t| t.to_rfc3339()),
-                    // #9340: read-only slot report; `null` when the drawer holds no slot.
-                    "fact_key": d.fact_key,
-                    // #9390: only a slot holder reports a command, so a displaced
-                    // drawer shows `null` even when closing its triple failed.
-                    "verify": verify.get(&d.id).filter(|_| d.fact_key.is_some()),
-                }),
-                d,
-            )
+            // #13438: the row `memory.drawer_get` shows too.
+            let mut row = drawer_row(d);
+            // #9390: only a slot holder reports a command, so a displaced
+            // drawer shows `null` even when closing its triple failed.
+            row["verify"] = json!(verify.get(&d.id).filter(|_| d.fact_key.is_some()));
+            row
         })
         .collect();
-    Ok(json!({ "palace": palace, "drawers": payload }))
+    let mut out = json!({ "palace": palace, "drawers": payload });
+    if hide_retired {
+        // #13432: an older daemon ignores the argument; the echo says it applied.
+        out["hide_retired"] = json!(true);
+    }
+    Ok(out)
 }
 
 /// Delete one drawer from every lane that can surface it.

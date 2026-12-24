@@ -214,7 +214,8 @@ async fn ask_returns_the_answer_and_holds_the_write_half_open() {
     let seen = daemon.await.expect("daemon task");
     assert_eq!(
         seen.request,
-        json!({ "protocol": 1, "question": "what is it?" })
+        // #13140: a non-owner ask names the console's `chat` origin.
+        json!({ "protocol": 1, "question": "what is it?", "origin": "chat" })
     );
     assert!(
         !seen.eof_before_reply,
@@ -245,7 +246,87 @@ async fn ask_with_a_thread_id_forwards_it_and_returns_the_files() {
     let seen = daemon.await.expect("daemon task");
     assert_eq!(
         seen.request,
-        json!({ "protocol": 4, "question": "save it", "files_session": "thr_0123456789abcdef" })
+        json!({
+            "protocol": 4, "question": "save it", "files_session": "thr_0123456789abcdef",
+            "origin": "chat"
+        })
+    );
+}
+
+/// #13525: the engine's reply `drafts` come back in the body unchanged,
+/// beside the answer; the page renders their flags and parses nothing.
+#[tokio::test]
+async fn ask_passes_the_engines_drafts_through_unchanged() {
+    let fx = Fixture::new(&["izzie"]);
+    let drafts = json!([
+        {
+            "text": "Hi Lena \u{2014}\n\nI'll include it.",
+            "source": { "thread_id": "T02", "message_ids": ["f02c", "f02a"] },
+            "flags": [{ "start": 11, "end": 15, "rule": "commitment", "match": "I'll" }]
+        },
+        {
+            "text": "Thanks.",
+            "source": { "thread_id": null, "message_ids": [] },
+            "flags": []
+        }
+    ]);
+    let reply = reply_line(&json!({
+        "protocol": 1, "daemon_pid": 4242, "outcome": "answer", "answer": "digest",
+        "drafts": drafts
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let (status, got) = post_ask(fx.state(), "izzie", &question("digest"), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        got,
+        json!({
+            "instance": "izzie", "answer": "digest", "files": [], "owner": false,
+            "drafts": drafts
+        })
+    );
+    daemon.await.expect("daemon task");
+}
+
+/// #13525: a reply the engine sent without `drafts` has no `drafts` key.
+#[tokio::test]
+async fn ask_without_drafts_from_the_engine_has_no_drafts_key() {
+    let fx = Fixture::new(&["izzie"]);
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("plain"));
+    let (status, got) = post_ask(fx.state(), "izzie", &question("plain"), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert!(got.get("drafts").is_none(), "{got}");
+    daemon.await.expect("daemon task");
+}
+
+/// #13525: the page may ask for a `digest` turn, which the engine runs with
+/// no send, draft-creating or handoff tool. `digest` is forwarded as the
+/// request's `kind` at protocol 2, so a daemon that cannot honour it refuses
+/// the ask; any other kind is `400` and never dialled.
+#[tokio::test]
+async fn ask_forwards_kind_digest_and_refuses_any_other_kind() {
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 2, "daemon_pid": 4242, "outcome": "answer", "answer": "digest"
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    for kind in [
+        json!("brief"),
+        json!("ask"),
+        json!("DIGEST"),
+        json!(""),
+        json!(3),
+    ] {
+        let body = json!({ "question": "digest", "kind": kind }).to_string();
+        let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{kind}: {got}");
+        assert!(got.to_string().contains("kind"), "{got}");
+    }
+    let body = json!({ "question": "digest", "kind": "digest" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        daemon.await.expect("daemon task").request,
+        json!({ "protocol": 2, "question": "digest", "kind": "digest", "origin": "chat" })
     );
 }
 
@@ -283,12 +364,12 @@ async fn ask_forwards_the_window_thread_key() {
     let seen = daemon.await.expect("daemon task");
     assert_eq!(
         seen.request,
-        json!({ "protocol": 1, "question": "yes", "thread_key": "win-1" })
+        json!({ "protocol": 1, "question": "yes", "thread_key": "win-1", "origin": "chat" })
     );
 }
 
 /// #12945: the reported surface goes as its own field, apart from the
-/// question, and confers no owner origin.
+/// question, and confers no owner origin: the ask goes as `chat` (#13140).
 #[tokio::test]
 async fn ask_forwards_client_surface_as_metadata() {
     let fx = Fixture::new(&["izzie"]);
@@ -298,7 +379,10 @@ async fn ask_forwards_client_surface_as_metadata() {
     assert_eq!(status, StatusCode::OK, "{got}");
     assert_eq!(
         daemon.await.expect("daemon task").request,
-        json!({ "protocol": 1, "question": "which client?", "client_surface": "tui" })
+        json!({
+            "protocol": 1, "question": "which client?", "client_surface": "tui",
+            "origin": "chat"
+        })
     );
 }
 

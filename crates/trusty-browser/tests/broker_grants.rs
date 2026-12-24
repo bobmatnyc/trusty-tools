@@ -43,11 +43,29 @@ impl HostCheck for Open {
 }
 
 async fn call(s: &mut UnixStream, body: &str) -> Json {
+    put(s, body).await;
+    recv(s).await
+}
+
+/// Write one frame without waiting for a reply.
+async fn put(s: &mut UnixStream, body: &str) {
     s.write_all(&(body.len() as u32).to_ne_bytes())
         .await
         .expect("head");
     s.write_all(body.as_bytes()).await.expect("body");
-    recv(s).await
+}
+
+/// #13361: answer the worker's next command with `result`; returns the command.
+async fn answer(worker: &mut UnixStream, result: &str) -> Json {
+    let cmd = recv(worker).await;
+    let id = cmd.get("id").and_then(Json::as_str).expect("id");
+    let email = cmd.get("email").and_then(Json::as_str).expect("email");
+    let tab = cmd.get("tab").cloned().unwrap_or(Json::Null);
+    let tab = tab.dumps(false).expect("tab");
+    let reply =
+        format!(r#"{{"id":"{id}","ok":true,"email":"{email}","result":{result},"tab":{tab}}}"#);
+    put(worker, &reply).await;
+    cmd
 }
 
 async fn recv(s: &mut UnixStream) -> Json {
@@ -512,6 +530,138 @@ async fn a_held_session_hears_grant_ended_after_a_new_browser_incarnation() {
         Some(new),
         "{reattached:?}"
     );
+    drop(worker);
+    broker.close().await;
+}
+
+/// #12639 AC3: `browser_disconnect` closes the agent's socket and `browser_connect` attaches again.
+/// The browser's grant, which carries the extension's host reach and so every tab's `access`, must
+/// stay listed through that: the same grant answers the new attach, the worker hears no
+/// `grant_end`, and no second Connect (the owner's click) is needed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disconnect_then_connect_keeps_the_browser_grant() {
+    let dir = state_dir();
+    let state = dir.path();
+    let clock = Manual(Arc::new(Mutex::new(1000.0)));
+    let broker = start(state, &clock);
+    let grant = connected(state).await;
+    let mut worker = handshake(state, "inc-1").await;
+
+    // One agent attaches, then disconnects (its socket closes).
+    let mut first = UnixStream::connect(state.join("agent.sock"))
+        .await
+        .expect("connect");
+    let attached = call(&mut first, r#"{"op":"attach"}"#).await;
+    assert_eq!(
+        attached.get("grant").and_then(Json::as_str),
+        Some(grant.as_str()),
+        "{attached:?}"
+    );
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        listed(state).await,
+        1,
+        "a disconnect must not end the grant"
+    );
+
+    // Any agent connects again, by default or naming the profile: the same grant, no click.
+    for hello in [
+        r#"{"op":"attach"}"#.to_owned(),
+        format!(r#"{{"op":"attach","profile":"{PROFILE}"}}"#),
+    ] {
+        let again = once(state, "agent.sock", &hello).await;
+        assert_eq!(
+            again.get("grant").and_then(Json::as_str),
+            Some(grant.as_str()),
+            "{hello}: {again:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(listed(state).await, 1);
+
+    // The worker keeps its row and its host reach: no grant_end reached it.
+    let mut head = [0u8; 4];
+    if let Ok(read) =
+        tokio::time::timeout(Duration::from_millis(300), worker.read_exact(&mut head)).await
+    {
+        read.expect("worker frame head");
+        let mut body = vec![0u8; u32::from_ne_bytes(head) as usize];
+        worker.read_exact(&mut body).await.expect("worker frame");
+        let frame = Json::parse(&body).expect("json");
+        assert_ne!(
+            frame.get("op").and_then(Json::as_str),
+            Some("grant_end"),
+            "{frame:?}"
+        );
+    }
+    drop(worker);
+    broker.close().await;
+    let audit = fs::read_to_string(state.join("audit.jsonl")).expect("audit");
+    assert!(!audit.contains(r#""event":"grant_end""#), "{audit}");
+    assert_eq!(audit.matches(r#""event":"connect""#).count(), 1, "{audit}");
+}
+
+/// #13361: Chrome stops the idle MV3 worker and wakes it again: the same browser incarnation
+/// comes back under a new worker generation. The session that opened a tab before the restart
+/// still closes it, and the close reaches the new worker; another session still may not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_opener_closes_its_tab_after_a_worker_restart() {
+    let dir = state_dir();
+    let state = dir.path();
+    let clock = Manual(Arc::new(Mutex::new(1000.0)));
+    let broker = start(state, &clock);
+    connected(state).await;
+    let mut worker = handshake(state, "inc-1").await;
+    let mut opener = UnixStream::connect(state.join("agent.sock"))
+        .await
+        .expect("connect");
+    let attached = call(&mut opener, r#"{"op":"attach"}"#).await;
+    assert_eq!(attached.get("ok"), Some(&Json::Bool(true)), "{attached:?}");
+    let open = r#"{"op":"open_tab","request_id":"o12","url":"https://example.test/"}"#;
+    put(&mut opener, open).await;
+    let opened = r#"{"tab":12,"window":1,"access":true,"document":"d12","origin":"https://example.test","title":"New"}"#;
+    let cmd = answer(&mut worker, opened).await;
+    assert_eq!(cmd.get("op").and_then(Json::as_str), Some("page_open_tab"));
+    let reply = recv(&mut opener).await;
+    assert_eq!(reply.get("tab"), Some(&Json::Int(12)), "{reply:?}");
+
+    // The worker restarts: its port closes, then the same incarnation says hello again.
+    drop(worker);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut worker = handshake(state, "inc-1").await;
+
+    let mut other = UnixStream::connect(state.join("agent.sock"))
+        .await
+        .expect("connect");
+    let attached = call(&mut other, r#"{"op":"attach"}"#).await;
+    assert_eq!(attached.get("ok"), Some(&Json::Bool(true)), "{attached:?}");
+    let refused = call(
+        &mut other,
+        r#"{"op":"close_tab","request_id":"x12","tab":12}"#,
+    )
+    .await;
+    assert_eq!(
+        refused.get("error").and_then(Json::as_str),
+        Some("TabNotLeased"),
+        "another session closed the opener's tab: {refused:?}"
+    );
+
+    put(
+        &mut opener,
+        r#"{"op":"close_tab","request_id":"c12","tab":12}"#,
+    )
+    .await;
+    let close = tokio::time::timeout(
+        Duration::from_secs(2),
+        answer(&mut worker, r#"{"closed":true}"#),
+    )
+    .await;
+    let reply = recv(&mut opener).await;
+    let cmd = close.unwrap_or_else(|_| panic!("no page_close_tab reached the worker: {reply:?}"));
+    assert_eq!(cmd.get("op").and_then(Json::as_str), Some("page_close_tab"));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(12)), "{cmd:?}");
+    assert_eq!(reply.get("closed"), Some(&Json::Bool(true)), "{reply:?}");
     drop(worker);
     broker.close().await;
 }

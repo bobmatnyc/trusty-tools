@@ -18,7 +18,22 @@
    "pending-answers-hook.sh": "e4492766fe16c83e157f7a703c09bc22caae9f21",
    "pending_hook_dedupe.py": "6c02e3a37a6a186ad57c176d837a697662b8ad68",
    "secondary-guard.py": "658449aff9ac90d3690053b62534e7898830c37d",
-   "secondary-guard.sh": "dc25b88390ca0ffd71dc0d6f0279d96979f6e2b0"
+   "secondary-guard.sh": "dc25b88390ca0ffd71dc0d6f0279d96979f6e2b0",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+  },
+  "overlay": {
+   "turn_record.py": {
+    "commit": "3b43ab7f1e0cfbc54e929a37c20f87e5d55f910b",
+    "blob": "d5b9f368be295db0bae9b0bb2cb6f12998e59a9e"
+   }
+  }
+ },
+ "bundled_source": {
+  "repo": "trusty-tools",
+  "commit": "6ef3c3d5ada7955f6fab54f114d2a09b26fa525d",
+  "scripts_tree": "e2d959fd99d548a45f51efcb777ad935fafc7a49",
+  "scripts": {
+   "technical_level.py": "7c993917259cadc05a4b38764f03a3fbca64d8d2"
   }
  },
  "now": 1795000900.5,
@@ -148,7 +163,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -214,7 +229,7 @@
    "entries": [
     {
      "id": "pending-answers-prompt",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"active\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -263,7 +278,7 @@
    "entries": [
     {
      "id": "pending-answers-prompt",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -484,7 +499,7 @@
    "stdin": "{\"session_id\": \"s1\", \"transcript_path\": \"<W>/t.jsonl\", \"cwd\": \"<W>\", \"hook_event_name\": \"Stop\"}",
    "files": {
     "ARCHITECT.md": "synthetic\n",
-    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"how is the build today?\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"It is green.\"}]}}\n",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"how is the build today?\"}, \"uuid\": \"u1\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"It is green.\"}], \"id\": \"msg-2\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": 22, \"cache_read_input_tokens\": 100, \"cache_creation_input_tokens\": 5}}, \"uuid\": \"a2\"}\n",
     "inbox/pm-messages.jsonl": "",
     "local/architect.json": "{\"owner_name\": \"QQQ\"}",
     "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"fx\", \"v\": 25, \"config\": {\"block_after\": \"2026-10-12T13:30Z\", \"wip_cap\": 3}, \"goals\": [{\"id\": \"fx-G01\", \"rank\": 1, \"title\": \"Ship the thing\", \"finish\": \"v1 is out\", \"status\": \"active\", \"maps\": \"G9\"}], \"items\": [{\"id\": \"fx-D01\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"fx-G01\", \"title\": \"Which path? café ✓\", \"opts\": [{\"l\": \"Fast\", \"rec\": true}, {\"l\": \"Slow\", \"rec\": false}], \"answer\": \"Fast\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [], \"next\": {\"G\": \"04\", \"D\": \"08\", \"A\": \"02\", \"T\": \"09\"}, \"session\": {\"written_at\": \"2026-11-18T11:20Z\", \"written_epoch\": 1795000840}}",
@@ -512,6 +527,16 @@
      },
      "spawned": [],
      "applied": []
+    },
+    {
+     "id": "turn-record-stop",
+     "stdout": "",
+     "code": 0,
+     "writes": {
+      "local/ilio/turns.jsonl": "{\"ts\": \"2026-11-18T11:21:40Z\", \"session\": \"tm-architect\", \"transcript\": \"t.jsonl\", \"turn\": \"a2\", \"tasks\": [], \"primary\": null, \"owner_turn\": true, \"tokens\": {\"input\": 3, \"output\": 22, \"cache_read\": 100, \"cache_create\": 5}}\n"
+     },
+     "spawned": [],
+     "applied": []
     }
    ]
   },
@@ -522,7 +547,7 @@
    "stdin": "{\"session_id\": \"s1\", \"transcript_path\": \"<W>/t.jsonl\", \"cwd\": \"<W>\", \"hook_event_name\": \"Stop\"}",
    "files": {
     "ARCHITECT.md": "synthetic\n",
-    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"how is the build today?\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"It is green.\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 0 decisions, 0 blockers\"}]}}\n",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"how is the build today?\"}, \"uuid\": \"u1\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"It is green.\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 0 decisions, 0 blockers\"}], \"id\": \"msg-2\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": 22, \"cache_read_input_tokens\": 100, \"cache_creation_input_tokens\": 5}}, \"uuid\": \"a2\"}\n",
     "inbox/pm-messages.jsonl": "",
     "local/architect.json": "{\"owner_name\": \"QQQ\"}",
     "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"fx\", \"v\": 25, \"config\": {\"block_after\": \"2026-10-12T13:30Z\", \"wip_cap\": 3}, \"goals\": [{\"id\": \"fx-G01\", \"rank\": 1, \"title\": \"Ship the thing\", \"finish\": \"v1 is out\", \"status\": \"active\", \"maps\": \"G9\"}], \"items\": [{\"id\": \"fx-D01\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"fx-G01\", \"title\": \"Which path? café ✓\", \"opts\": [{\"l\": \"Fast\", \"rec\": true}, {\"l\": \"Slow\", \"rec\": false}], \"answer\": \"Fast\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [], \"next\": {\"G\": \"04\", \"D\": \"08\", \"A\": \"02\", \"T\": \"09\"}, \"session\": {\"written_at\": \"2026-11-18T11:20Z\", \"written_epoch\": 1795000840}}",
@@ -550,6 +575,16 @@
      },
      "spawned": [],
      "applied": []
+    },
+    {
+     "id": "turn-record-stop",
+     "stdout": "",
+     "code": 0,
+     "writes": {
+      "local/ilio/turns.jsonl": "{\"ts\": \"2026-11-18T11:21:40Z\", \"session\": \"tm-architect\", \"transcript\": \"t.jsonl\", \"turn\": \"a2\", \"tasks\": [], \"primary\": null, \"owner_turn\": true, \"tokens\": {\"input\": 3, \"output\": 22, \"cache_read\": 100, \"cache_create\": 5}}\n"
+     },
+     "spawned": [],
+     "applied": []
     }
    ]
   },
@@ -560,7 +595,7 @@
    "stdin": "{\"session_id\": \"s1\", \"transcript_path\": \"<W>/t.jsonl\", \"cwd\": \"<W>\", \"hook_event_name\": \"Stop\"}",
    "files": {
     "ARCHITECT.md": "synthetic\n",
-    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Nothing to do.\"}]}}\n",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}, \"uuid\": \"u1\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Nothing to do.\"}], \"id\": \"msg-2\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": 22, \"cache_read_input_tokens\": 100, \"cache_creation_input_tokens\": 5}}, \"uuid\": \"a2\"}\n",
     "inbox/pm-messages.jsonl": "",
     "local/architect.json": "{\"owner_name\": \"QQQ\"}",
     "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"fx\", \"v\": 25, \"config\": {\"block_after\": \"2026-10-12T13:30Z\", \"wip_cap\": 3}, \"goals\": [{\"id\": \"fx-G01\", \"rank\": 1, \"title\": \"Ship the thing\", \"finish\": \"v1 is out\", \"status\": \"active\", \"maps\": \"G9\"}], \"items\": [{\"id\": \"fx-D01\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"fx-G01\", \"title\": \"Which path? café ✓\", \"opts\": [{\"l\": \"Fast\", \"rec\": true}, {\"l\": \"Slow\", \"rec\": false}], \"answer\": \"Fast\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [], \"next\": {\"G\": \"04\", \"D\": \"08\", \"A\": \"02\", \"T\": \"09\"}, \"session\": {\"written_at\": \"2026-11-18T11:20Z\", \"written_epoch\": 1795000840}}",
@@ -589,6 +624,16 @@
      },
      "spawned": [],
      "applied": []
+    },
+    {
+     "id": "turn-record-stop",
+     "stdout": "",
+     "code": 0,
+     "writes": {
+      "local/ilio/turns.jsonl": "{\"ts\": \"2026-11-18T11:21:40Z\", \"session\": \"tm-architect\", \"transcript\": \"t.jsonl\", \"turn\": \"a2\", \"tasks\": [], \"primary\": null, \"owner_turn\": false, \"tokens\": {\"input\": 3, \"output\": 22, \"cache_read\": 100, \"cache_create\": 5}}\n"
+     },
+     "spawned": [],
+     "applied": []
     }
    ]
   },
@@ -599,7 +644,7 @@
    "stdin": "{\"session_id\": \"s1\", \"transcript_path\": \"<W>/t.jsonl\", \"cwd\": \"<W>\", \"hook_event_name\": \"Stop\", \"stop_hook_active\": true}",
    "files": {
     "ARCHITECT.md": "synthetic\n",
-    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Nothing to do.\"}]}}\n",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}, \"uuid\": \"u1\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Nothing to do.\"}], \"id\": \"msg-2\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": 22, \"cache_read_input_tokens\": 100, \"cache_creation_input_tokens\": 5}}, \"uuid\": \"a2\"}\n",
     "inbox/pm-messages.jsonl": "",
     "local/architect.json": "{\"owner_name\": \"QQQ\"}",
     "local/il/.trusty-mpm/datg/state.json": "{\"code\": \"fx\", \"v\": 25, \"config\": {\"block_after\": \"2026-10-12T13:30Z\", \"wip_cap\": 3}, \"goals\": [{\"id\": \"fx-G01\", \"rank\": 1, \"title\": \"Ship the thing\", \"finish\": \"v1 is out\", \"status\": \"active\", \"maps\": \"G9\"}], \"items\": [{\"id\": \"fx-D01\", \"kind\": \"question\", \"status\": \"answered\", \"goal\": \"fx-G01\", \"title\": \"Which path? café ✓\", \"opts\": [{\"l\": \"Fast\", \"rec\": true}, {\"l\": \"Slow\", \"rec\": false}], \"answer\": \"Fast\", \"outcome\": \"\", \"esc\": null}], \"tasks\": [], \"next\": {\"G\": \"04\", \"D\": \"08\", \"A\": \"02\", \"T\": \"09\"}, \"session\": {\"written_at\": \"2026-11-18T11:20Z\", \"written_epoch\": 1795000840}}",
@@ -628,6 +673,16 @@
      },
      "spawned": [],
      "applied": []
+    },
+    {
+     "id": "turn-record-stop",
+     "stdout": "",
+     "code": 0,
+     "writes": {
+      "local/ilio/turns.jsonl": "{\"ts\": \"2026-11-18T11:21:40Z\", \"session\": \"tm-architect\", \"transcript\": \"t.jsonl\", \"turn\": \"a2\", \"tasks\": [], \"primary\": null, \"owner_turn\": false, \"tokens\": {\"input\": 3, \"output\": 22, \"cache_read\": 100, \"cache_create\": 5}}\n"
+     },
+     "spawned": [],
+     "applied": []
     }
    ]
   },
@@ -650,7 +705,7 @@
    "entries": [
     {
      "id": "pending-answers-prompt",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nREMINDERS ACKED by the owner: fx-T02#1\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nREMINDERS ACKED by the owner: fx-T02#1\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"active\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -688,7 +743,7 @@
    "stdin": "{\"session_id\": \"s1\", \"transcript_path\": \"<W>/t.jsonl\", \"cwd\": \"<W>\", \"hook_event_name\": \"Stop\"}",
    "files": {
     "ARCHITECT.md": "synthetic\n",
-    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Queue checked.\\n```il\\ntask: fx-T01\\ndone: read the queue; nothing new\\npct: 15\\nnext: wait for the next poll\\n```\\n\"}]}}\n",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}, \"uuid\": \"u1\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Queue checked.\\n```il\\ntask: fx-T01\\ndone: read the queue; nothing new\\npct: 15\\nnext: wait for the next poll\\n```\\n\"}], \"id\": \"msg-2\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": 22, \"cache_read_input_tokens\": 100, \"cache_creation_input_tokens\": 5}}, \"uuid\": \"a2\"}\n",
     "inbox/pm-messages.jsonl": "",
     "local/architect.json": "{\"owner_name\": \"QQQ\"}",
     "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"fx\",\"v\":25,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":3},\"goals\":[{\"id\":\"fx-G01\",\"rank\":1,\"title\":\"Ship the thing\",\"finish\":\"v1 is out\",\"status\":\"active\",\"maps\":\"G9\"},{\"id\":\"fx-G02\",\"rank\":2,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"},{\"id\":\"fx-G03\",\"rank\":8,\"title\":\"Later: tidy the docs\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[{\"id\":\"fx-D01\",\"kind\":\"question\",\"status\":\"answered\",\"goal\":\"fx-G01\",\"title\":\"Which path? café ✓\",\"opts\":[{\"l\":\"Fast\",\"rec\":true},{\"l\":\"Slow\",\"rec\":false}],\"answer\":\"Fast\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-A01\",\"kind\":\"action\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"QQQ: sign the form\",\"opts\":[{\"l\":\"done\",\"rec\":true}],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D02\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"drift: scope creeping\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":\"architect\"},{\"id\":\"fx-D03\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision one\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D04\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision two\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D05\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision three\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D06\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision four\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D07\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision five\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null}],\"tasks\":[{\"id\":\"fx-T01\",\"goal\":\"fx-G01\",\"title\":\"Write the spec\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:13Z\",\"done_when\":\"spec merged; see local/briefs/2026-11-01-spec.md\",\"pulse\":\"drafting\",\"progress_at\":\"2026-11-18T11:18:40Z\",\"pct\":40,\"est\":\"2h\",\"remaining\":\"1h\",\"progress_note\":\"outline done\",\"est_in\":20000,\"est_out\":5000,\"act_in\":12500,\"act_out\":3200,\"act_models\":\"opus\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-19T12:00Z\",\"every\":null,\"note\":\"check CI\",\"state\":\"pending\"}]},{\"id\":\"fx-T02\",\"goal\":\"fx-G02\",\"title\":\"Port the parser\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:14Z\",\"done_when\":\"tests green\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-18T12:00Z\",\"every\":\"14d\",\"note\":\"nudge the reviewer\",\"state\":\"pending\"}]},{\"id\":\"fx-T04\",\"goal\":\"fx-G01\",\"title\":\"Review the parser output against the spec examples\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:15Z\",\"done_when\":\"examples reviewed; notes filed in the brief\"},{\"id\":\"fx-T05\",\"goal\":\"fx-G02\",\"title\":\"Draft the migration plan for the old ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"plan reviewed by the owner\"},{\"id\":\"fx-T06\",\"goal\":\"fx-G01\",\"title\":\"Benchmark the digest on the large ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"numbers in the report\"},{\"id\":\"fx-T07\",\"goal\":\"fx-G02\",\"title\":\"Write the runbook for lock timeouts\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"runbook merged\"},{\"id\":\"fx-T08\",\"goal\":\"fx-G03\",\"title\":\"Audit the log rotation edge cases\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"edge cases listed with tests\"}],\"next\":{\"G\":\"04\",\"D\":\"08\",\"A\":\"02\",\"T\":\"09\"},\"session\":{\"written_at\":\"2026-11-18T11:20Z\",\"written_epoch\":1795000840,\"task\":\"Ship the thing\",\"next\":\"write the spec\",\"waiting_on\":[{\"who\":\"owner\",\"what\":\"review\",\"since\":\"2026-11-18T11:19Z\"}],\"owed\":[{\"check\":\"ci\",\"expect\":\"green\",\"ref\":\"run 12\"}],\"owed_none\":false,\"agents\":[{\"id\":\"agt\",\"goal\":\"fx-G01\",\"what\":\"parser\"}],\"crons\":[{\"id\":\"c1\",\"schedule\":\"*/5 * * * *\",\"prompt\":\"poll\"}],\"refs\":[{\"key\":\"spec\",\"value\":\"local/briefs/spec.md\"}],\"ctx_use\":{\"at\":\"2026-11-18T11:19Z\",\"active\":40,\"stale\":20,\"ctx\":150000,\"keep\":\"keep this\"}}}\n",
@@ -718,6 +773,16 @@
      "applied": [
       "Queue checked.\n```il\ntask: fx-T01\ndone: read the queue; nothing new\npct: 15\nnext: wait for the next poll\n```\n"
      ]
+    },
+    {
+     "id": "turn-record-stop",
+     "stdout": "",
+     "code": 0,
+     "writes": {
+      "local/ilio/turns.jsonl": "{\"ts\": \"2026-11-18T11:21:40Z\", \"session\": \"tm-architect\", \"transcript\": \"t.jsonl\", \"turn\": \"a2\", \"tasks\": [\"fx-T01\"], \"primary\": \"fx-T01\", \"owner_turn\": false, \"tokens\": {\"input\": 3, \"output\": 22, \"cache_read\": 100, \"cache_create\": 5}}\n"
+     },
+     "spawned": [],
+     "applied": []
     }
    ]
   },
@@ -728,7 +793,7 @@
    "stdin": "{\"session_id\": \"s1\", \"transcript_path\": \"<W>/t.jsonl\", \"cwd\": \"<W>\", \"hook_event_name\": \"Stop\"}",
    "files": {
     "ARCHITECT.md": "synthetic\n",
-    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Nothing to do.\"}]}}\n",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}, \"uuid\": \"u1\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Nothing to do.\"}], \"id\": \"msg-2\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": 22, \"cache_read_input_tokens\": 100, \"cache_creation_input_tokens\": 5}}, \"uuid\": \"a2\"}\n",
     "inbox/pm-messages.jsonl": "",
     "local/architect.json": "{\"owner_name\": \"QQQ\"}",
     "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"fx\",\"v\":25,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":3},\"goals\":[{\"id\":\"fx-G01\",\"rank\":1,\"title\":\"Ship the thing\",\"finish\":\"v1 is out\",\"status\":\"active\",\"maps\":\"G9\"},{\"id\":\"fx-G02\",\"rank\":2,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"},{\"id\":\"fx-G03\",\"rank\":8,\"title\":\"Later: tidy the docs\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[{\"id\":\"fx-D01\",\"kind\":\"question\",\"status\":\"answered\",\"goal\":\"fx-G01\",\"title\":\"Which path? café ✓\",\"opts\":[{\"l\":\"Fast\",\"rec\":true},{\"l\":\"Slow\",\"rec\":false}],\"answer\":\"Fast\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-A01\",\"kind\":\"action\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"QQQ: sign the form\",\"opts\":[{\"l\":\"done\",\"rec\":true}],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D02\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"drift: scope creeping\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":\"architect\"},{\"id\":\"fx-D03\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision one\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D04\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision two\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D05\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision three\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D06\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision four\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D07\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision five\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null}],\"tasks\":[{\"id\":\"fx-T01\",\"goal\":\"fx-G01\",\"title\":\"Write the spec\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:13Z\",\"done_when\":\"spec merged; see local/briefs/2026-11-01-spec.md\",\"pulse\":\"drafting\",\"progress_at\":\"2026-11-18T11:18:40Z\",\"pct\":40,\"est\":\"2h\",\"remaining\":\"1h\",\"progress_note\":\"outline done\",\"est_in\":20000,\"est_out\":5000,\"act_in\":12500,\"act_out\":3200,\"act_models\":\"opus\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-19T12:00Z\",\"every\":null,\"note\":\"check CI\",\"state\":\"pending\"}]},{\"id\":\"fx-T02\",\"goal\":\"fx-G02\",\"title\":\"Port the parser\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:14Z\",\"done_when\":\"tests green\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-18T12:00Z\",\"every\":\"14d\",\"note\":\"nudge the reviewer\",\"state\":\"pending\"}]},{\"id\":\"fx-T04\",\"goal\":\"fx-G01\",\"title\":\"Review the parser output against the spec examples\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:15Z\",\"done_when\":\"examples reviewed; notes filed in the brief\"},{\"id\":\"fx-T05\",\"goal\":\"fx-G02\",\"title\":\"Draft the migration plan for the old ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"plan reviewed by the owner\"},{\"id\":\"fx-T06\",\"goal\":\"fx-G01\",\"title\":\"Benchmark the digest on the large ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"numbers in the report\"},{\"id\":\"fx-T07\",\"goal\":\"fx-G02\",\"title\":\"Write the runbook for lock timeouts\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"runbook merged\"},{\"id\":\"fx-T08\",\"goal\":\"fx-G03\",\"title\":\"Audit the log rotation edge cases\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"edge cases listed with tests\"}],\"next\":{\"G\":\"04\",\"D\":\"08\",\"A\":\"02\",\"T\":\"09\"},\"session\":{\"written_at\":\"2026-11-18T11:20Z\",\"written_epoch\":1795000840,\"task\":\"Ship the thing\",\"next\":\"write the spec\",\"waiting_on\":[{\"who\":\"owner\",\"what\":\"review\",\"since\":\"2026-11-18T11:19Z\"}],\"owed\":[{\"check\":\"ci\",\"expect\":\"green\",\"ref\":\"run 12\"}],\"owed_none\":false,\"agents\":[{\"id\":\"agt\",\"goal\":\"fx-G01\",\"what\":\"parser\"}],\"crons\":[{\"id\":\"c1\",\"schedule\":\"*/5 * * * *\",\"prompt\":\"poll\"}],\"refs\":[{\"key\":\"spec\",\"value\":\"local/briefs/spec.md\"}],\"ctx_use\":{\"at\":\"2026-11-18T11:19Z\",\"active\":40,\"stale\":20,\"ctx\":150000,\"keep\":\"keep this\"}}}\n",
@@ -759,6 +824,14 @@
      "writes": {},
      "spawned": [],
      "applied": []
+    },
+    {
+     "id": "turn-record-stop",
+     "stdout": "",
+     "code": 0,
+     "writes": {},
+     "spawned": [],
+     "applied": []
     }
    ]
   },
@@ -769,7 +842,7 @@
    "stdin": "{\"session_id\": \"s1\", \"transcript_path\": \"<W>/t.jsonl\", \"cwd\": \"<W>\", \"hook_event_name\": \"Stop\"}",
    "files": {
     "ARCHITECT.md": "synthetic\n",
-    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Nothing to do.\"}]}}\n",
+    "t.jsonl": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 11:20Z] queue quiet\"}, \"uuid\": \"u1\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Nothing to do.\"}], \"id\": \"msg-2\", \"usage\": {\"input_tokens\": 3, \"output_tokens\": 22, \"cache_read_input_tokens\": 100, \"cache_creation_input_tokens\": 5}}, \"uuid\": \"a2\"}\n",
     "inbox/pm-messages.jsonl": "",
     "local/architect.json": "{\"owner_name\": \"QQQ\"}",
     "local/il/.trusty-mpm/datg/state.json": "{\"code\":\"fx\",\"v\":25,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":3},\"goals\":[{\"id\":\"fx-G01\",\"rank\":1,\"title\":\"Ship the thing\",\"finish\":\"v1 is out\",\"status\":\"active\",\"maps\":\"G9\"},{\"id\":\"fx-G02\",\"rank\":2,\"title\":\"Handle ad-hoc tasks (standing)\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"},{\"id\":\"fx-G03\",\"rank\":8,\"title\":\"Later: tidy the docs\",\"finish\":\"\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[{\"id\":\"fx-D01\",\"kind\":\"question\",\"status\":\"answered\",\"goal\":\"fx-G01\",\"title\":\"Which path? café ✓\",\"opts\":[{\"l\":\"Fast\",\"rec\":true},{\"l\":\"Slow\",\"rec\":false}],\"answer\":\"Fast\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-A01\",\"kind\":\"action\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"QQQ: sign the form\",\"opts\":[{\"l\":\"done\",\"rec\":true}],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D02\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"drift: scope creeping\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":\"architect\"},{\"id\":\"fx-D03\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision one\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D04\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision two\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D05\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision three\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D06\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G02\",\"title\":\"Extra decision four\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null},{\"id\":\"fx-D07\",\"kind\":\"question\",\"status\":\"open\",\"goal\":\"fx-G01\",\"title\":\"Extra decision five\",\"opts\":[],\"answer\":\"\",\"outcome\":\"\",\"esc\":null}],\"tasks\":[{\"id\":\"fx-T01\",\"goal\":\"fx-G01\",\"title\":\"Write the spec\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:13Z\",\"done_when\":\"spec merged; see local/briefs/2026-11-01-spec.md\",\"pulse\":\"drafting\",\"progress_at\":\"2026-11-18T11:18:40Z\",\"pct\":40,\"est\":\"2h\",\"remaining\":\"1h\",\"progress_note\":\"outline done\",\"est_in\":20000,\"est_out\":5000,\"act_in\":12500,\"act_out\":3200,\"act_models\":\"opus\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-19T12:00Z\",\"every\":null,\"note\":\"check CI\",\"state\":\"pending\"}]},{\"id\":\"fx-T02\",\"goal\":\"fx-G02\",\"title\":\"Port the parser\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:14Z\",\"done_when\":\"tests green\",\"reminders\":[{\"n\":1,\"at\":\"2026-11-18T12:00Z\",\"every\":\"14d\",\"note\":\"nudge the reviewer\",\"state\":\"pending\"}]},{\"id\":\"fx-T04\",\"goal\":\"fx-G01\",\"title\":\"Review the parser output against the spec examples\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:15Z\",\"done_when\":\"examples reviewed; notes filed in the brief\"},{\"id\":\"fx-T05\",\"goal\":\"fx-G02\",\"title\":\"Draft the migration plan for the old ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"plan reviewed by the owner\"},{\"id\":\"fx-T06\",\"goal\":\"fx-G01\",\"title\":\"Benchmark the digest on the large ledger\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"numbers in the report\"},{\"id\":\"fx-T07\",\"goal\":\"fx-G02\",\"title\":\"Write the runbook for lock timeouts\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"runbook merged\"},{\"id\":\"fx-T08\",\"goal\":\"fx-G03\",\"title\":\"Audit the log rotation edge cases\",\"status\":\"open\",\"to\":\"\",\"outcome\":\"\",\"created\":\"2026-11-18T11:16Z\",\"done_when\":\"edge cases listed with tests\"}],\"next\":{\"G\":\"04\",\"D\":\"08\",\"A\":\"02\",\"T\":\"09\"},\"session\":{\"written_at\":\"2026-11-18T11:20Z\",\"written_epoch\":1795000840,\"task\":\"Ship the thing\",\"next\":\"write the spec\",\"waiting_on\":[{\"who\":\"owner\",\"what\":\"review\",\"since\":\"2026-11-18T11:19Z\"}],\"owed\":[{\"check\":\"ci\",\"expect\":\"green\",\"ref\":\"run 12\"}],\"owed_none\":false,\"agents\":[{\"id\":\"agt\",\"goal\":\"fx-G01\",\"what\":\"parser\"}],\"crons\":[{\"id\":\"c1\",\"schedule\":\"*/5 * * * *\",\"prompt\":\"poll\"}],\"refs\":[{\"key\":\"spec\",\"value\":\"local/briefs/spec.md\"}],\"ctx_use\":{\"at\":\"2026-11-18T11:19Z\",\"active\":40,\"stale\":20,\"ctx\":150000,\"keep\":\"keep this\"}}}\n",
@@ -802,6 +875,16 @@
      },
      "spawned": [],
      "applied": []
+    },
+    {
+     "id": "turn-record-stop",
+     "stdout": "",
+     "code": 0,
+     "writes": {
+      "local/ilio/turns.jsonl": "{\"ts\": \"2026-11-18T11:21:40Z\", \"session\": \"tm-architect\", \"transcript\": \"t.jsonl\", \"turn\": \"a2\", \"tasks\": [], \"primary\": null, \"owner_turn\": false, \"tokens\": {\"input\": 3, \"output\": 22, \"cache_read\": 100, \"cache_create\": 5}}\n"
+     },
+     "spawned": [],
+     "applied": []
     }
    ]
   },
@@ -829,7 +912,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: unread check failed (FileNotFoundError: [Errno 2] No such file or directory: '<W>/inbox/pm-escalation.json.tmp')\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: unread check failed (FileNotFoundError: [Errno 2] No such file or directory: '<W>/inbox/pm-escalation.json.tmp')\"}}\n",
      "code": 0,
      "writes": {
       "local/model-compare/tick.json": "{\"last\": 1795000900.5}",
@@ -871,7 +954,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -914,7 +997,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: unread check failed (IsADirectoryError: [Errno 21] Is a directory: '<W>/inbox/pm-escalation.json.tmp')\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: unread check failed (IsADirectoryError: [Errno 21] Is a directory: '<W>/inbox/pm-escalation.json.tmp')\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -957,7 +1040,7 @@
    "entries": [
     {
      "id": "pending-answers-post-tool",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: away (away: manual setting, no owner signal in 15 min)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"away\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",
@@ -993,7 +1076,7 @@
    "entries": [
     {
      "id": "pending-answers-prompt",
-     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nREMINDERS: check failed (IsADirectoryError: [Errno 21] Is a directory: '<W>/local/il/.trusty-mpm/datg/.lock')\"}}\n",
+     "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (active: turn in tm-architect 0 min ago)\\nOWNER ANSWERS PENDING (relay now, r-183): S14:D01 (answered): Use the short name\\nTECH LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nREMINDERS: check failed (IsADirectoryError: [Errno 21] Is a directory: '<W>/local/il/.trusty-mpm/datg/.lock')\"}}\n",
      "code": 0,
      "writes": {
       "inbox/pending-hook-state.json": "{\"s1\": {\"fp\": \"[[\\\"D01\\\", \\\"answered\\\", \\\"2026-11-18T11:00:00Z\\\"]]\", \"last\": 1795000900.5, \"us\": \"active\", \"us_last\": 1795000900.5, \"tl\": \"engineer\", \"tl_last\": 1795000900.5}}",

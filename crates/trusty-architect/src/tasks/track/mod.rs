@@ -59,6 +59,7 @@ pub mod item_fields;
 mod ledger_files; // the file side of `token_ledger`
 pub mod mask_shapes; // #12471: W3d3 b
 pub mod movement;
+pub mod overdue; // #12301 wire-3c: the poller's compute-only factory tap
 pub mod pm_event; // #12294: moved out of the sync port; task_progress reads pm_held
 pub mod points; // #12294: C1, the task_progress points rule
 pub mod progress_inputs; // #12294: C1, the run readers of the points rule
@@ -81,4 +82,5 @@ pub mod token_ledger;
 pub mod tokens;
 pub mod track_events;
 pub mod track_gh;
+pub mod unrecorded; // #12301: cues the Python poller left without a record
 pub mod work_driver; // #12293: W3d2

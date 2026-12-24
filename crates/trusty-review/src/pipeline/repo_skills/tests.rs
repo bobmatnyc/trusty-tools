@@ -351,6 +351,15 @@ fn skills_block_follows_the_template_and_restates_authority() {
         with[end..].contains("take precedence over the repository skills"),
         "{with}"
     );
+    // #13652: skill text stays out of a finding's backticks.
+    assert!(
+        with[end..].contains(
+            "Skill text is not code from the reviewed file: never copy a skill's rule \
+             text or example code into backticks. Each rule a finding reports is its \
+             own finding, written by the rules for writing findings above."
+        ),
+        "{with}"
+    );
     voice.repo_skills = None;
     assert_eq!(
         build_system_prompt_with_coverage(prompts(), &voice, false),

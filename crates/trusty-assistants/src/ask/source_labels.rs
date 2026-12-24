@@ -47,18 +47,26 @@
 //!   OKG file, the note names those figures and credits them to the user's
 //!   message (its correction, when that turn says `correct…`). Dates, times
 //!   and years (`1900`–`2099`) are not figures.
-//! - When the OKG holds more than [`MAX_FILES_SCANNED`] files, cannot be
-//!   walked (a missing directory is an empty OKG; a permission or I/O error
-//!   is not), or holds a markdown file that could not be read for its title,
-//!   the answer is returned byte for byte: a scan that stopped early or
-//!   missed a title proves no label false. When an OKG file cannot be read whole
-//!   (unreadable, or over [`FIGURE_SCAN_BYTES`]), no figure is credited to
-//!   the user. Checking a checked answer again changes nothing.
-//! - Cost: [`checked`] does all its file reads in one blocking task, off the
-//!   async runtime. The figure pass runs only when a label is replaced and a
-//!   figure is a candidate; it reads each OKG file at most once, at most
-//!   [`FIGURE_SCAN_BYTES`] + 1 bytes each, over at most [`MAX_FILES_SCANNED`]
-//!   files, whatever the number of figures.
+//! - #13620: the OKG files and titles known are those a search of the
+//!   assistant's own index returns for each label and for the answer's
+//!   figures ([`OkgIndex`]); no folder is walked. A label is replaced only
+//!   after a rank-free look: the index files that hold a label piece as a
+//!   phrase, or that a `name.md` piece names, are added whatever their rank
+//!   ([`OkgIndex::grep_files`]), so a real lower-ranked document keeps its
+//!   label; a refused or over-long grep leaves the answer alone (H3). When a
+//!   search is refused, or a hit markdown file could not be read for its
+//!   title, the answer is returned byte for byte: a missed title proves no
+//!   label false. When a hit
+//!   file cannot be read whole (unreadable, or over [`FIGURE_SCAN_BYTES`]),
+//!   no figure is credited to the user. Checking a checked answer again
+//!   changes nothing.
+//! - Cost: one search per label and one for the figures, only when the
+//!   answer has a label, and, only when a label would be replaced, one grep
+//!   for the phrases and one per file-name piece; [`checked`] does all its
+//!   file reads in blocking tasks, off the async runtime: one head read per
+//!   hit markdown file, and,
+//!   only when a label is replaced and a figure is a candidate, each hit file
+//!   at most once, at most [`FIGURE_SCAN_BYTES`] + 1 bytes each.
 //!
 //! What it cannot catch: a label that mixes a real source with an invented
 //! one (`Source: Q3 Budget Memo and the Orchard addendum`); a label whose
@@ -79,7 +87,8 @@ use regex::Regex;
 
 use super::live_state::{ToolCallRecord, fenced};
 use super::okg_docs::{self, normalize};
-use super::okg_search::{MAX_FILES_SCANNED, OKG_SEARCH_TOOL_NAME};
+use super::okg_index::{self, OkgIndex};
+use super::okg_search::OKG_SEARCH_TOOL_NAME;
 use super::turn_log::TurnRecord;
 use crate::assistants::AssistantHome;
 
@@ -156,39 +165,31 @@ pub struct Knowledge {
 }
 
 impl Knowledge {
-    /// The OKG under `okg`; `None` when it holds more than `budget` files,
-    /// cannot be walked, or holds a markdown file whose title could not be
-    /// read, so a truncated scan never makes a real label look false. A
-    /// missing `okg` is an empty, complete OKG.
-    /// Test: `super::tests::source_labels_tests::a_scan_over_the_cap_leaves_the_answer_alone`,
-    /// `super::tests::source_labels_tests::an_unreadable_knowledge_base_leaves_the_answer_alone`,
+    /// What the OKG files `files` (search hits, absolute paths under `okg`)
+    /// name: their paths, file names, stems and document titles; `None` when
+    /// a markdown file's title could not be read, so a missed title never
+    /// makes a real label look false. The search already dropped hits whose
+    /// file is gone.
+    ///
+    /// Why: #13620 — a walk over the whole OKG cost tens of seconds per ask.
+    /// What: one head read per markdown file ([`okg_docs::documents_of`]),
+    /// no walk and no stat.
+    /// Test: `super::tests::source_labels_tests::each_label_form_is_kept_or_replaced_by_the_rule`,
     /// `super::tests::source_labels_tests::an_unreadable_markdown_file_leaves_the_answer_alone`.
-    pub fn scan(okg: &Path, budget: usize) -> Option<Self> {
+    pub fn of_files(okg: &Path, files: &[PathBuf]) -> Option<Self> {
         let mut kb = Self::default();
-        // #12860: `exists()` is false on a permission error; only a clean "no" is empty.
-        if !okg.try_exists().ok()? {
-            return Some(kb);
+        // #12860: an unreadable markdown file may hold a title, so no label is proved false.
+        let (docs, skipped) = okg_docs::documents_of(okg, files);
+        if skipped > 0 {
+            return None;
         }
-        for entry in walkdir::WalkDir::new(okg).follow_links(false) {
-            let entry = entry.ok()?;
-            if !entry.file_type().is_file() {
-                continue;
-            }
-            if kb.files.len() == budget {
-                return None;
-            }
-            let path = entry.path();
+        for path in files {
             let rel = okg_docs::rel_path(okg, path);
             kb.names.insert(normalize(&rel));
             for part in [path.file_name(), path.file_stem()].into_iter().flatten() {
                 kb.names.insert(normalize(&part.to_string_lossy()));
             }
-            kb.files.push(path.to_path_buf());
-        }
-        // #12860: an unreadable markdown file may hold a title, so no label is proved false.
-        let (docs, skipped) = okg_docs::documents_with_skips(okg, budget);
-        if skipped > 0 {
-            return None;
+            kb.files.push(path.clone());
         }
         kb.names.extend(
             docs.iter()
@@ -229,11 +230,12 @@ impl Knowledge {
 /// Why: the one call site, in the ask engine after [`super::cited_sources`],
 /// so a plain ask and a thread ask both get it before any log write.
 /// What: returns `answer` unchanged, without touching the disk, when it has
-/// no label; else scans the OKG and applies [`check`] with the question and
+/// no label; else searches the bound index ([`searched_files`], #13620),
+/// builds [`Knowledge::of_files`] and applies [`check`] with the question and
 /// the window's user turns, both in one blocking task off the async runtime.
 /// Test: `super::tests::source_labels_tests::an_invented_title_after_a_chat_correction_is_credited_to_the_user`,
 /// `super::tests::source_labels_tests::a_thread_ask_gets_the_same_check`,
-/// `super::tests::source_labels_tests::checked_leaves_the_answer_alone_over_the_scan_cap`.
+/// `super::tests::source_labels_tests::a_refused_search_leaves_the_answer_alone`.
 pub async fn checked(
     answer: &str,
     home: &AssistantHome,
@@ -244,30 +246,141 @@ pub async fn checked(
     if labels(answer).is_empty() {
         return answer.to_string();
     }
-    let okg = home.okg_dir();
+    // #13620: the files to judge labels against come from the bound index.
+    let Some(mut files) = searched_files(home, answer).await else {
+        return answer.to_string();
+    };
     let mut user: Vec<String> = window.iter().map(|t| t.question.clone()).collect();
     user.push(question.to_string());
-    let (text, calls) = (answer.to_string(), calls.to_vec());
+    let mut verdict = judged(home, &files, &user, answer, calls).await;
+    // #13620 H3: a label is replaced only after a rank-free look for the
+    // documents it names; the top hits alone are not the whole index.
+    if matches!(verdict, Some(Some(_))) {
+        let Some(named) = named_files(home, answer).await else {
+            return answer.to_string();
+        };
+        let before = files.len();
+        files.extend(named);
+        if files.len() > before {
+            verdict = judged(home, &files, &user, answer, calls).await;
+        }
+    }
+    match verdict {
+        Some(Some(out)) => {
+            tracing::warn!(instance = %home.id(), "ask: source labels naming no document were replaced");
+            out
+        }
+        Some(None) => answer.to_string(),
+        None => {
+            tracing::debug!(instance = %home.id(), "ask: OKG not fully scanned; source labels left alone");
+            answer.to_string()
+        }
+    }
+}
+
+/// [`check`] of `answer` against [`Knowledge::of_files`] over `files`, in
+/// one blocking task: `Some(Some(out))` when a label is replaced,
+/// `Some(None)` when none is, `None` when the files could not be read.
+async fn judged(
+    home: &AssistantHome,
+    files: &BTreeSet<PathBuf>,
+    user: &[String],
+    answer: &str,
+    calls: &[ToolCallRecord],
+) -> Option<Option<String>> {
+    let okg = home.okg_dir();
+    let files: Vec<PathBuf> = files.iter().cloned().collect();
+    let (user, text, calls) = (user.to_vec(), answer.to_string(), calls.to_vec());
     // #12860: the figure reads in `check` run here too, never on the runtime.
     let task = tokio::task::spawn_blocking(move || {
-        let kb = Knowledge::scan(&okg, MAX_FILES_SCANNED)?;
+        let kb = Knowledge::of_files(&okg, &files)?;
         let user: Vec<&str> = user.iter().map(String::as_str).collect();
         match check(&text, &kb, &user, &calls) {
             Cow::Borrowed(_) => Some(None),
             Cow::Owned(out) => Some(Some(out)),
         }
     });
-    match task.await {
-        Ok(Some(Some(out))) => {
-            tracing::warn!(instance = %home.id(), "ask: source labels naming no document were replaced");
-            out
-        }
-        Ok(Some(None)) => answer.to_string(),
-        _ => {
-            tracing::debug!(instance = %home.id(), "ask: OKG not fully scanned; source labels left alone");
-            answer.to_string()
+    task.await.ok().flatten()
+}
+
+/// Every index file that holds a label piece of `answer` as a phrase, or is
+/// named by a piece that is a file name, whatever its search rank; `None`
+/// when a grep is refused or lists too many files (#13620 H3).
+///
+/// What: a piece's words, less [`FILLER_WORDS`] at either end, match as a
+/// whole-word phrase across any non-word characters; one grep holds every
+/// phrase. A piece shaped `name.md` (`.markdown`, `.txt`), with an optional
+/// `:line`, is one grep of that basename.
+/// Test: `super::tests::source_labels_tests::a_label_naming_a_lower_ranked_document_is_kept`.
+async fn named_files(home: &AssistantHome, answer: &str) -> Option<BTreeSet<PathBuf>> {
+    // #13620: `\p{N}`, not `\p{Numeric}` (no such class: the grep never
+    // compiled, so every label was left alone); with `\p{Alphabetic}` it is
+    // `char::is_alphanumeric`, the word test of `normalize`.
+    const SEP: &str = r"[^\p{Alphabetic}\p{N}]";
+    let (mut phrases, mut names) = (BTreeSet::new(), BTreeSet::new());
+    for range in labels(answer) {
+        for piece in pieces(&answer[range]) {
+            let words = normalize(piece);
+            let mut words: Vec<&str> = words.split(' ').filter(|w| !w.is_empty()).collect();
+            while words.first().is_some_and(|w| FILLER_WORDS.contains(w)) {
+                words.remove(0);
+            }
+            while words.last().is_some_and(|w| FILLER_WORDS.contains(w)) {
+                words.pop();
+            }
+            if !words.is_empty() {
+                let escaped: Vec<String> = words.iter().map(|w| regex::escape(w)).collect();
+                phrases.insert(escaped.join(&format!("{SEP}+")));
+            }
+            if let Some(name) = file_name_pattern().captures(piece.trim()) {
+                names.insert(name[1].to_string());
+            }
         }
     }
+    let index = OkgIndex::for_home(home);
+    let mut files = BTreeSet::new();
+    let mut greps: Vec<(String, Option<String>)> =
+        names.into_iter().map(|n| (".".into(), Some(n))).collect();
+    if !phrases.is_empty() {
+        let all = phrases.into_iter().collect::<Vec<_>>().join("|");
+        greps.push((format!("(?:^|{SEP})(?:{all})(?:{SEP}|$)"), None));
+    }
+    for (pattern, glob) in greps {
+        match index.grep_files(&pattern, glob.as_deref()).await {
+            Ok(found) => files.extend(found),
+            Err(e) => {
+                tracing::debug!(instance = %home.id(), error = %e, "ask: source labels left alone");
+                return None;
+            }
+        }
+    }
+    Some(files)
+}
+
+/// The hit files of one search per label of `answer` and one for its
+/// figures; `None` when any search is refused (#13620).
+/// Test: `super::tests::source_labels_tests::a_refused_search_leaves_the_answer_alone`.
+async fn searched_files(home: &AssistantHome, answer: &str) -> Option<BTreeSet<PathBuf>> {
+    let index = OkgIndex::for_home(home);
+    let mut queries: Vec<String> = labels(answer)
+        .into_iter()
+        .map(|r| answer[r].to_string())
+        .collect();
+    let figures = figures(answer);
+    if !figures.is_empty() {
+        queries.push(figures.into_iter().collect::<Vec<_>>().join(" "));
+    }
+    let mut files: BTreeSet<PathBuf> = BTreeSet::new();
+    for query in queries {
+        match index.search(&query, okg_index::TOP_K).await {
+            Ok(hits) => files.extend(hits.into_iter().map(|h| h.path)),
+            Err(e) => {
+                tracing::debug!(instance = %home.id(), error = %e, "ask: source labels left alone");
+                return None;
+            }
+        }
+    }
+    Some(files)
 }
 
 /// `answer` with each label that names no known source, against `kb`, the
@@ -542,6 +655,15 @@ fn item_pattern() -> &'static Regex {
     PATTERN.get_or_init(|| {
         Regex::new(r"^[ \t]*(?:[-*+]|\d+[.)])[ \t]+([^\n]*?)[ \t]*$")
             .expect("item pattern is a valid static regex")
+    })
+}
+
+/// A label piece that is a file name, with an optional `:line` suffix.
+fn file_name_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"(?i)^`?([\w.-]+\.(?:md|markdown|txt))`?(?::\d+)?$")
+            .expect("file name pattern is a valid static regex")
     })
 }
 

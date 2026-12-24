@@ -308,7 +308,7 @@ pub struct WakeContext<'a> {
     pub messages: Option<&'a Path>,
     /// `alerts.jsonl`, named by the digest's `+N more -> path`.
     pub alerts: Option<&'a Path>,
-    /// The self-clear marker: while it is fresh, no wake is typed (ar-T0c).
+    /// The self-clear marker: while it is fresh, no wake is typed.
     pub suppress: Option<&'a Path>,
     /// `pm-wake-alert.json`: failed wakes counted, a sent one clears it (D39).
     pub wake_alert: Option<&'a Path>,
@@ -421,7 +421,7 @@ pub fn dispatch_wake_with<C: Clock + ?Sized>(
         return "none".to_owned();
     }
     let now = clock.now_unix();
-    // ar-T0c: alerts stay pending; the first wake after the marker carries them.
+    // Alerts stay pending; the first wake after the marker carries them.
     if ctx.suppress.is_some_and(|m| wake_suppressed(m, now)) {
         return "suppressed: self-clear waiting for idle".to_owned();
     }
@@ -447,6 +447,25 @@ pub fn dispatch_wake_with<C: Clock + ?Sized>(
     result
 }
 
+/// The wake phrases that are designed holds, retried next cycle.
+pub const WAKE_INFO_SKIPS: [&str; 2] = ["skipped: dialog open", "skipped: no input box found"];
+
+/// `wake_level(result)`: the log level of a wake phrase (#12294 C4a).
+///
+/// Why: a wake held by an open dialog or a missing input box is designed and
+/// retried; only a failed wake or an unexpected skip is worth a warning.
+/// What: `warning` for a phrase starting `failed`, or starting `skipped` but
+/// not with a [`WAKE_INFO_SKIPS`] entry; `info` otherwise. The cycle line
+/// carries it as `wake_level=` before `wake=`.
+/// Test: `test_wake_level_marks_designed_skips_as_info`.
+pub fn wake_level(result: &str) -> &'static str {
+    let designed = WAKE_INFO_SKIPS.iter().any(|s| result.starts_with(s));
+    if result.starts_with("failed") || (result.starts_with("skipped") && !designed) {
+        return "warning";
+    }
+    "info"
+}
+
 #[cfg(test)]
 #[path = "wake_live_tests.rs"]
 mod live_tests;
@@ -456,6 +475,24 @@ mod tests {
     use super::*;
     use crate::poller::NoMessages;
     use crate::{FakeClock, ScriptedTmux};
+
+    /// Python: `test_wake_level_marks_designed_skips_as_info` (#12294 C4a).
+    #[test]
+    fn test_wake_level_marks_designed_skips_as_info() {
+        for (result, level) in [
+            ("skipped: no input box found", "info"),
+            ("skipped: dialog open", "info"),
+            ("sent to %1", "info"),
+            ("none", "info"),
+            (
+                "failed: text not confirmed in the input box; cleaned up, box empty",
+                "warning",
+            ),
+            ("skipped: input typed", "warning"),
+        ] {
+            assert_eq!(wake_level(result), level, "{result}");
+        }
+    }
 
     #[test]
     fn pointer_text_stamps_utc_minutes() {

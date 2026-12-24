@@ -17,7 +17,8 @@
 //! directories, each `rm`/`rmdir`/`unlink` operand ([`AnchorWrite::Delete`],
 //! #8454), each `truncate` operand ([`AnchorWrite::File`], #8433), each
 //! `chmod`/`chown`/`chgrp` operand ([`AnchorWrite::Delete`], #11463), and a
-//! `cd`/`pushd`/`popd` ([`AnchorWrite::DirChange`]), after
+//! `cd`/`pushd`/`popd` ([`AnchorWrite::DirChange`]) or a wrapper's directory
+//! option ([`AnchorWrite::ProgramDir`]), after
 //! which the caller cannot place a relative path. A verb segment that will not
 //! tokenize, and a Q2 write run by `xargs` (which appends operands the guard
 //! never sees), is an [`UnplaceableWrite`]; the one exception is `xargs cp -t
@@ -38,7 +39,9 @@ use super::heredoc::split_heredoc_bodies;
 use super::write_targets::{
     UnplaceableWrite, input_redirect, segment_write_targets, write_segments_map,
 };
-use crate::commands::hook_rewrite::{first_command_token, strip_wrapper_prefix};
+// #13078: the program past a `case` arm or body keyword, shared with the boundary.
+use super::write_verbs::{lead_program_word, program_lead};
+use crate::commands::hook_rewrite::strip_wrapper_prefix;
 
 /// One write a command makes, for the trust-anchor rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,21 +70,30 @@ pub(crate) enum AnchorWrite {
     /// (`xargs cp -t DIR`).
     IntoUnnamed(String),
     /// A `cd`, `pushd` or `popd`: relative paths no longer name the hook cwd.
-    /// #12419: the directory it moves to, when its operand names one.
-    DirChange(Option<String>),
+    /// #12419: the directory it moves to, at each spelling the command gives
+    /// its operand; empty when the command does not show it.
+    DirChange(Vec<String>),
+    /// The directory option of a wrapper (`env -C DIR`, `sudo -D DIR`), read as
+    /// [`Self::DirChange`] is: its program's relative paths start there, the
+    /// shell's own do not.
+    ProgramDir {
+        /// The directory at each spelling the command gives it.
+        dirs: Vec<String>,
+        /// The directory has a value that `dirs` leaves out.
+        unread: bool,
+    },
     /// An `rm`, `rmdir` or `unlink` operand (#8454): a glob in it deletes
     /// entries of its literal parent.
     Delete(String),
 }
 
+// The directory `env -C` or `sudo -D` runs its program in.
+#[path = "program_dir.rs"]
+mod program_dir;
+
 /// A verb segment the guard could not lex (#8878).
 const UNLEXABLE_VERB: UnplaceableWrite =
     "a `cp`/`mv`/`ln`/`install`/`sed`/`cd` whose arguments do not lex";
-
-/// Shell keywords that open a body whose next word is a program (#12419).
-const BODY_KEYWORDS: [&str; 9] = [
-    "!", "{", "if", "then", "else", "elif", "do", "while", "until",
-];
 
 /// A Q2 write run by `xargs` (#8878 finding 4).
 const XARGS_WRITE: UnplaceableWrite = "a `cp`/`mv`/`ln`/`install`/`sed -i` run by `xargs`, \
@@ -118,6 +130,20 @@ pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, Unplaceab
     assigned::with_assigned_readings(command, written_writes(command)?)
 }
 
+impl AnchorWrite {
+    /// Whether this writes nothing and only names a directory.
+    pub(crate) fn moves_only(&self) -> bool {
+        matches!(self, Self::DirChange(_) | Self::ProgramDir { .. })
+    }
+
+    /// [`anchor_writes`] as the presence, taint and question-table rules
+    /// read `command` (#13033): a script argument a `for` name takes is a reading too.
+    /// Test: `an_unread_destination_needs_a_grant_13033`.
+    pub(crate) fn with_arguments(command: &str) -> Result<Vec<Self>, UnplaceableWrite> {
+        assigned::with_argument_readings(command, written_writes(command)?)
+    }
+}
+
 /// [`anchor_writes`] with no assigned-variable readings: the words as written.
 fn written_writes(command: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
     write_segments_map(command, &segment_anchor_writes)
@@ -129,6 +155,14 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
         .into_iter()
         .map(AnchorWrite::File)
         .collect();
+    // Read whatever the program is, so a wrapped shell string is placed too.
+    if let Ok(argv) = tokenize(&split_heredoc_bodies(segment).0) {
+        let dirs = program_dir::program_dirs(&argv).into_iter();
+        out.extend(dirs.map(|dir| AnchorWrite::ProgramDir {
+            unread: dir.is_none(),
+            dirs: dir.into_iter().collect(),
+        }));
+    }
     let Some((argv, at)) = program_argv(segment)? else {
         return Ok(out);
     };
@@ -141,7 +175,10 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
     };
     let args = operands(&argv[at + 1..]);
     match verb {
-        Verb::Cd => out.push(AnchorWrite::DirChange(cd_target(&argv[at], &args))),
+        Verb::Cd => {
+            let target = cd_target(&argv[at], &args);
+            out.push(AnchorWrite::DirChange(target.into_iter().collect()));
+        }
         Verb::Rm => out.extend(delete_operands(&args).map(AnchorWrite::Delete)),
         // #8433: each operand is written; `-s`'s value is read as one too.
         Verb::Truncate => out.extend(delete_operands(&args).map(AnchorWrite::File)),
@@ -171,7 +208,7 @@ fn program_argv(segment: &str) -> Result<Option<(Vec<String>, usize)>, Unplaceab
     let argv = match tokenize(&split_heredoc_bodies(segment).0) {
         Ok(argv) => argv,
         Err(_)
-            if first_command_token(segment)
+            if lead_program_word(segment)
                 .as_deref()
                 .is_some_and(|word| verb_of(word).is_some() || is_xargs(word)) =>
         {
@@ -180,11 +217,9 @@ fn program_argv(segment: &str) -> Result<Option<(Vec<String>, usize)>, Unplaceab
         Err(_) => return Ok(None),
     };
     // #12419 fix round: a loop or branch body (`do sed -i … $f`) runs the word
-    // after its keyword, so the keyword is not the program.
-    let lead = argv
-        .iter()
-        .take_while(|word| BODY_KEYWORDS.contains(&word.as_str()))
-        .count();
+    // after its keyword, so the keyword is not the program. #13078: so does a
+    // `case … in x)` arm.
+    let lead = program_lead(&argv);
     let at = strip_wrapper_prefix(&argv[lead..])
         .map(|at| at + lead)
         .or_else(|| {
@@ -565,4 +600,4 @@ pub(super) fn sed_edits(args: &[String]) -> Option<Vec<String>> {
 // A destination spelled through a variable the command assigns.
 #[path = "assigned_dest.rs"]
 mod assigned;
-pub(crate) use assigned::{assigned_write_readings, mktemp_value, opaque_dest};
+pub(crate) use assigned::{Assigned, assigned_write_readings, mktemp_value, opaque_dest};

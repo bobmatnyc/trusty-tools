@@ -33,6 +33,7 @@
 //! `tests/ilsync_fail_closed.rs`.
 
 pub mod cli;
+pub mod close; // #12294: close_task and datg.close_on_dashboard (Architect b9538e34a3..9f42dfee19)
 pub mod docs;
 mod mirror; // #12294: run_mirror and --only, out of sync.rs
 mod owner_uncut; // #12294: owner_item_check.uncut and the PM-doc alerts (2b2096bf06)
@@ -259,14 +260,21 @@ pub fn acquire(
                 crate::writers::errno_text(&e, &path.to_string_lossy()),
             )
         })?;
+    Ok(lock_within(f, wait))
+}
+
+/// An exclusive `flock` on `f`, retried every 200 ms; `None` when another
+/// process held it for `wait`. The returned file holds the lock.
+// #12087: the runtime selftest takes the lock of a file it must not make.
+pub(crate) fn lock_within(f: File, wait: Duration) -> Option<File> {
     let end = Instant::now() + wait;
     loop {
         // SAFETY: the descriptor is open for the life of `f`; flock touches nothing else.
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Ok(Some(f));
+            return Some(f);
         }
         if Instant::now() >= end {
-            return Ok(None);
+            return None;
         }
         std::thread::sleep(Duration::from_millis(200));
     }

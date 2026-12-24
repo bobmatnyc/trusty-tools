@@ -26,6 +26,10 @@ use crate::pyjson::Json;
 
 /// Socket timeout (`TIMEOUT`).
 pub const TIMEOUT: Duration = Duration::from_secs(30);
+/// #13486: the read timeout of a `page_timing` reply, which comes after its window (at most 30 s).
+pub const TIMING_TIMEOUT: Duration = Duration::from_secs(70);
+/// #13580: the read timeout of a `page_capture_network` reply: a window of at most 60 s, then the batches.
+pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(180);
 /// `ServiceUnavailable` message.
 pub const UNAVAILABLE: &str = "The Trusty Browser service is not reachable on agent.sock; start it, then call browser_connect again";
 /// `NotConnected` message.
@@ -255,7 +259,21 @@ impl CodeSession {
         for (k, v) in fields {
             frame.insert(k, v);
         }
-        let reply = self.send(&frame)?;
+        // #13486: page_timing answers after its observation window.
+        let slow = match op {
+            "page_timing" => Some(TIMING_TIMEOUT),
+            "page_capture_network" => Some(CAPTURE_TIMEOUT), // #13580
+            _ => None,
+        };
+        let wait = |wire: Option<&UnixStream>, t: Duration| {
+            if let Some(w) = wire.filter(|_| slow.is_some()) {
+                let _ = w.set_read_timeout(Some(t));
+            }
+        };
+        wait(self.wire.as_ref(), slow.unwrap_or(TIMEOUT));
+        let reply = self.send(&frame);
+        wait(self.wire.as_ref(), TIMEOUT);
+        let reply = reply?;
         if reply.get("ok") != Some(&Json::Bool(true)) {
             if reply.get("error").and_then(Json::as_str) == Some("GrantEnded") {
                 self.wire = None; // The broker closes the socket after this frame.

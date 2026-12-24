@@ -12,7 +12,9 @@ const OKG_EXCLUDE_GLOBS: [&str; 2] = ["_sources/**", "_state/**"];
 async fn call(socket: &Path, method: &str, params: Value) -> anyhow::Result<Value> {
     search_rpc::call_at(socket, method, params, Duration::from_secs(3)).await
 }
-fn matches(root: &Path, value: &Value) -> bool {
+/// Whether `value`'s `root_path` and `root` resolve to one folder.
+// #13620: shared with the ask's bound search (`ask::okg_index`).
+pub(crate) fn matches(root: &Path, value: &Value) -> bool {
     value
         .get("root_path")
         .and_then(Value::as_str)

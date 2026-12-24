@@ -207,7 +207,8 @@ struct TaskRunRequestParams {
     /// precedence source, above `.claude/settings.json` and below
     /// `TRUSTY_CODE_MODE`). Leniently parsed by
     /// `crate::mode::resolve_mode` — an unrecognised string here degrades
-    /// to "this source does not contribute", NOT a request error.
+    /// to "this source does not contribute", NOT a request error. #13775:
+    /// `micro` is strict, see `crate::mode::resolve_run_mode`.
     #[serde(default)]
     mode: Option<String>,
     /// #2207: per-call wall-clock deadline override, in seconds, applied to
@@ -437,6 +438,22 @@ async fn task_run_with_permissions(
         },
         (None, None) => None,
     };
+    // #13775: settled before a session is minted, so a refusal starts nothing.
+    let session_mode = existing.as_ref().and_then(|session| session.mode);
+    let mode = crate::mode::resolve_run_mode(p.mode.as_deref(), binding.root(), session_mode)
+        .map_err(|e| RpcError::invalid_argument(format!("task.run: {e}")))?;
+    let micro = mode == crate::mode::HarnessMode::Micro;
+    effective_no_delegate |= micro;
+    let run_binding = match &existing {
+        // A micro session's prompt names its project, so every run stays there.
+        Some(session) if micro => session.binding.clone(),
+        _ => binding.clone(),
+    };
+    if micro {
+        super::micro::check_request(&run_binding, &agents_dir, &agent_name)
+            .await
+            .map_err(|e| RpcError::invalid_argument(format!("task.run: {e}")))?;
+    }
     let session_id = match existing {
         Some(existing) => {
             // Project (PR #3189), workstream (#3298) and agent shape (#8184)
@@ -446,13 +463,17 @@ async fn task_run_with_permissions(
                 &existing,
                 project_given.then_some(&binding),
                 p.workstream_id.as_deref(),
-                if p.no_delegate {
+                if effective_no_delegate {
                     crate::session::managed_id::ShapeRequest::Solo
                 } else {
                     crate::session::managed_id::ShapeRequest::Unstated
                 },
             )?;
             effective_no_delegate = existing.no_delegate;
+            // #12707: adopted under a managed id, so later runs are guarded.
+            if managed.is_some() {
+                registry.mark_managed(&existing.id);
+            }
             existing.id
         }
         None => {
@@ -472,15 +493,16 @@ async fn task_run_with_permissions(
                     // so a later turn against the same session inherits it.
                     let task = p.task_description.clone();
                     let agent = Some(agent_name.clone());
+                    let solo = effective_no_delegate;
                     match &managed {
                         // #12518: mint under the managed id. A concurrent call
                         // that minted it first is `already_exists`, returned
                         // before any workstream bind.
                         Some(id) => registry
-                            .create_with_id(id.clone(), task, agent, binding.clone(), p.no_delegate)
+                            .create_with_id(id.clone(), task, agent, binding.clone(), solo)
                             .map(|s| s.id),
                         None => Ok(registry
-                            .create_with_delegation(task, agent, binding.clone(), p.no_delegate)
+                            .create_with_delegation(task, agent, binding.clone(), solo)
                             .id),
                     }
                 },
@@ -494,7 +516,6 @@ async fn task_run_with_permissions(
         }
     };
 
-    let mode = crate::mode::resolve_mode(p.mode.as_deref(), binding.root());
     registry.set_mode(&session_id, mode)?;
     // #12518: the record and a running `/job` are durable before the run.
     registry
@@ -506,7 +527,7 @@ async fn task_run_with_permissions(
         session_id: session_id.clone(),
         task: p.task_description,
         agent_name,
-        binding: binding.clone(),
+        binding: run_binding.clone(),
         agents_dir,
         model_override: p.model_override,
         // #12518: applied per delegate by `run_task::pin_delegates`.
@@ -524,6 +545,9 @@ async fn task_run_with_permissions(
         // request, so a caller cannot widen its own permissions.
         permission_broker: permissions,
         permission_mode: crate::permissions::PermissionMode::resolve(None),
+        // #12707: a tm-managed run is checked by tm's pm-guard.
+        managed_session_id: managed.clone(),
+        pm_guard_path: None,
         // #8031: a single-agent run. #8184: on the reuse path this is the
         // SESSION's persisted shape (the guard above rejects a call that
         // would differ), on the mint path this call's own param, which the
@@ -540,7 +564,7 @@ async fn task_run_with_permissions(
         "session_id": session_id,
         "status": "running",
         "mode": mode.as_str(),
-        "binding": binding.to_json(),
+        "binding": run_binding.to_json(),
         "result": crate::session::TaskResult::pending(),
     }))
 }

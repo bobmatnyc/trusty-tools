@@ -524,6 +524,123 @@ async fn rpc_drawer_delete_reports_not_found_for_an_unknown_id() {
     daemon.shutdown().await;
 }
 
+/// Why (#13438 criteria 1, 2): `memory.drawer_get` reads a stored drawer back
+/// over the socket, and after `memory_forget` answers `found: false` — a
+/// success, not an error.
+/// Test: itself. Fails while the route is unbound (`-32601`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rpc_drawer_get_reads_a_drawer_then_misses_it_after_a_forget() {
+    let state = test_state();
+    let palace = seed_palace(&state, "getme");
+    let daemon = Daemon::start(state).await;
+    let content = "a folded drawer read back by its id";
+    let created = daemon
+        .ok(
+            "memory.drawer_create",
+            json!({"palace_id": palace, "content": content}),
+        )
+        .await;
+    let drawer_id = created["id"].as_str().expect("an id").to_string();
+
+    let got = daemon
+        .ok(
+            "memory.drawer_get",
+            json!({"palace_id": palace, "drawer_id": drawer_id}),
+        )
+        .await;
+    assert_eq!(got["found"], true, "{got}");
+    assert_eq!(got["drawer"]["drawer_id"], json!(drawer_id), "{got}");
+    assert_eq!(got["drawer"]["content"], json!(content), "{got}");
+
+    let forgotten = daemon
+        .ok(
+            "memory_forget",
+            json!({"palace": palace, "drawer_id": drawer_id}),
+        )
+        .await;
+    assert_eq!(forgotten["status"], "deleted", "{forgotten}");
+
+    let missed = daemon
+        .ok(
+            "memory.drawer_get",
+            json!({"palace_id": palace, "drawer_id": drawer_id}),
+        )
+        .await;
+    assert_eq!(missed["found"], false, "{missed}");
+    assert!(missed["drawer"].is_null(), "{missed}");
+    daemon.shutdown().await;
+}
+
+/// Why (#13438 criterion 5): only an id absent from an opened palace is a
+/// miss. An unparsable id and an absent palace answer errors, never
+/// `found: false`.
+/// Test: itself. Fails while the route is unbound (`-32601` on both).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rpc_drawer_get_reports_a_bad_id_and_an_absent_palace_as_errors() {
+    let state = test_state();
+    let palace = seed_palace(&state, "getbad");
+    let daemon = Daemon::start(state).await;
+
+    let bad_id = daemon
+        .call(
+            "memory.drawer_get",
+            json!({"palace_id": palace, "drawer_id": "not-a-uuid"}),
+        )
+        .await;
+    assert!(bad_id.result.is_none(), "{:?}", bad_id.result);
+    let error = bad_id.error.expect("an unparsable id must be an error");
+    assert_eq!(
+        error.code,
+        trusty_common::uds::server::CODE_INVALID_PARAMS,
+        "{}",
+        error.message
+    );
+
+    let absent = daemon
+        .call(
+            "memory.drawer_get",
+            json!({"palace_id": "no-such-palace", "drawer_id": uuid::Uuid::new_v4().to_string()}),
+        )
+        .await;
+    assert!(absent.result.is_none(), "{:?}", absent.result);
+    let error = absent.error.expect("an absent palace must be an error");
+    assert_eq!(
+        error.code,
+        crate::transport::CODE_NOT_FOUND,
+        "{}",
+        error.message
+    );
+    daemon.shutdown().await;
+}
+
+/// Why (#13438): the read-by-id is a socket method for first-party clients,
+/// not a tool. It must be in the folded table and absent from what
+/// `tools/list` shows a model.
+/// Test: itself. Fails until `FOLDED_METHODS` lists `memory.drawer_get`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rpc_drawer_get_is_folded_and_not_a_model_tool() {
+    assert!(
+        FOLDED_METHODS.contains(&"memory.drawer_get"),
+        "FOLDED_METHODS must list memory.drawer_get"
+    );
+    let daemon = Daemon::start(test_state()).await;
+    let listed = daemon.ok("tools/list", json!({})).await;
+    let names: Vec<&str> = listed["tools"]
+        .as_array()
+        .expect("a tools array")
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(!names.is_empty(), "{listed}");
+    assert!(
+        !names
+            .iter()
+            .any(|n| n.contains("drawer_get") || *n == "memory_get"),
+        "the read-by-id must not be listed to models: {names:?}"
+    );
+    daemon.shutdown().await;
+}
+
 /// Why: `memory.palace_get` names a palace by id, and #5549 (ADR-0045) turns on
 /// telling a genuine absence apart from an open that failed. An id nobody has
 /// is the absence half.

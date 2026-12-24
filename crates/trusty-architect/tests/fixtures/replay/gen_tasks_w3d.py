@@ -323,7 +323,7 @@ def work_driver():
         case("repeat-episode", ["--cycle", "local/cycle.json"],
              files=driver_files(base, state={"pm-alpha": {"sent": [CLOCK - 600], "episode": IDLE, "sent_ep": True},
                                             "pm-gone": {"sent": [CLOCK - 100]}, "pm-old": {"sent": [CLOCK - 90000]}})),
-        case("cap-alert", ["--cycle", "local/cycle.json"], files=driver_files(base, state=capped)),
+        case("cap-info", ["--cycle", "local/cycle.json"], files=driver_files(base, state=capped)),
         case("band-closed", ["--cycle", "local/cycle.json"], files=driver_files(gated(band="closed"))),
         case("projection-high", ["--cycle", "local/cycle.json"], files=driver_files(gated(projection=97.4))),
         case("projection-unknown", ["--cycle", "local/cycle.json"], files=driver_files(gated(projection=None))),

@@ -22,8 +22,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
+use super::owner_origin::AskIdentity;
 use super::{
-    AskOrigin, AskReply, AskRequest, FilesSession, ReplyErrorKind, ReplyOutcome, sent_protocol,
+    AskKind, AskReply, AskRequest, FilesSession, ReplyDraft, ReplyErrorKind, ReplyOutcome,
+    request_protocol, sent_protocol,
 };
 
 /// Bound on dialling the socket.
@@ -134,6 +136,8 @@ pub struct Answered {
     pub answer: String,
     /// The files the ask saved, in call order (#12832 Dc4).
     pub files: Vec<String>,
+    /// #13525: the answer's reply drafts, as the daemon sent them.
+    pub drafts: Vec<ReplyDraft>,
 }
 
 /// Ask the daemon serving `socket` one question; never starts a daemon.
@@ -164,23 +168,30 @@ pub async fn ask_socket(
         thread_key,
         None,
         None,
+        AskIdentity::UNNAMED,
         limits,
     )
     .await
 }
 
 /// [`ask_socket`] with the client's reported surface (#12945), sent as the
-/// request's `client_surface`; the caller has checked it. `origin` (#12453)
-/// goes as the request's `origin`; only `owner_origin::ask_origin` sets it.
+/// request's `client_surface`; the caller has checked it. #13525: `kind`
+/// goes as the request's `kind`, at protocol 2 or above, so a daemon that
+/// cannot honour it refuses the ask. `identity` (#12453) goes as the
+/// request's `origin` and, #12975, `owner_channel` at protocol 5 or above;
+/// only `owner_origin::ask_origin` picks it.
 /// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`),
-/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`.
+/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
+/// `ask_forwards_kind_digest_and_refuses_any_other_kind` (`tests/assistants_ask.rs`).
+#[allow(clippy::too_many_arguments)] // #13525: the request's kind.
 pub(crate) async fn ask_socket_with_surface(
     socket: &Path,
     question: &str,
     files_session: Option<&FilesSession>,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
-    origin: Option<AskOrigin>,
+    kind: Option<AskKind>,
+    identity: AskIdentity,
     limits: AskLimits,
 ) -> Result<Answered, AskFailure> {
     let run = async {
@@ -195,7 +206,8 @@ pub(crate) async fn ask_socket_with_surface(
             files_session,
             thread_key,
             client_surface,
-            origin,
+            kind,
+            identity,
             max_reply,
         )
         .await
@@ -239,31 +251,39 @@ async fn connect(socket: &Path) -> Result<UnixStream, AskFailure> {
 /// What: the write half is held until the reply is read (#11748: EOF earlier
 /// cancels the ask). The read takes at most `max_reply + 1` bytes, so an
 /// endless reply is cut off instead of buffered.
+#[allow(clippy::too_many_arguments)] // #13525: the request's kind.
 async fn exchange(
     stream: UnixStream,
     question: &str,
     files_session: Option<&FilesSession>,
     thread_key: Option<&str>,
     client_surface: Option<&str>,
-    origin: Option<AskOrigin>,
+    kind: Option<AskKind>,
+    identity: AskIdentity,
     max_reply: usize,
 ) -> Result<Answered, AskFailure> {
     let (read, mut write) = stream.into_split();
-    // #12453: no kind, so version 1, which every daemon build accepts;
+    // #12453: no kind is version 1, which every daemon build accepts;
     // #12832 Dc4: version 4 with a files session.
-    let sent = sent_protocol(files_session);
+    // #13525: a kind goes at protocol 2 or above; an older daemon refuses it.
+    // #12975: the owner goes at protocol 5; an older daemon refuses it.
+    let sent = sent_protocol(files_session)
+        .max(request_protocol(kind))
+        .max(identity.protocol_floor());
     let request = AskRequest {
         protocol: sent,
         question: question.to_owned(),
         usage_log: None,
-        kind: None,
+        kind,
         files_session: files_session.cloned(),
         // #12453: any protocol version carries it; absent keeps the old bytes.
         thread_key: thread_key.map(str::to_owned),
         // #12945: display only; absent keeps the old bytes.
         client_surface: client_surface.map(str::to_owned),
         // #12453: the route's decision, never a client value; absent keeps the old bytes.
-        origin,
+        origin: identity.origin(),
+        // #12975: only the verified owner's; absent keeps the old bytes.
+        owner_channel: identity.wire_owner_channel(),
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');
@@ -322,6 +342,7 @@ pub(crate) fn parse_reply(line: &[u8], sent: u32) -> Result<Answered, AskFailure
         ReplyOutcome::Answer { answer } => Ok(Answered {
             answer,
             files: reply.files,
+            drafts: reply.drafts,
         }),
         ReplyOutcome::Error { kind, message } => Err(AskFailure::Daemon { kind, message }),
     }

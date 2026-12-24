@@ -110,6 +110,7 @@ pub mod relay;
 // #12026: record-then-replay parity tool for the script ports.
 pub mod replay;
 pub mod ruling_pack; // See #12028 P1i
+pub mod runtime_selftest; // See #12087
 mod scripted;
 pub mod secondary; // See #12286
 pub mod secrets_client; // See #12295 W3f-1
@@ -138,13 +139,13 @@ pub mod writers; // See #12028 P1e
 pub use classify::input_state_for_send;
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use error::{
-    ConfigError, CycleError, LedgerError, MessageSinkError, NotifyError, RunError, SelfCtxError,
-    SendError, StateError, TmuxError, UsageError, WakeError,
+    ConfigError, CycleError, LedgerError, MessageSinkError, NotifyError, RcStateError, RunError,
+    SelfCtxError, SendError, StateError, TmuxError, TriageWriteError, UsageError, WakeError,
 };
 pub use fake::FakeTmux;
 pub use input::{
-    InputState, SendReading, UnknownInputState, box_holds_text, classify_input, classify_turn,
-    send_guarded, send_line_guarded,
+    InputState, Recheck, SendReading, UnknownInputState, box_holds_text, classify_input,
+    classify_turn, send_guarded, send_line_guarded,
 };
 pub use pyjson::to_python_json;
 pub use scripted::ScriptedTmux;

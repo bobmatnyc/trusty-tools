@@ -143,8 +143,8 @@ TUI when a TTY is attached.
 **Key properties:**
 
 - **tmux session per session.** A dedicated tmux session is created with the naming
-  convention `tm:<project-id>:<sessionNo>` (§5.2), so operators can `tmux attach -t
-  tm:foo:0` directly.
+  convention `tm_<project-id>_<sessionNo>` (§5.2), so operators can `tmux attach -t
+  tm_foo_0` directly.
 - **send-keys input injection.** The daemon drives the Claude Code TUI by piping
   send-keys via `tmux send-keys` — NOT via subprocess stdin/stdout. This preserves the
   interactive readline UI that Claude Code provides when it detects a tty.
@@ -286,9 +286,9 @@ automatically).
 
 **Behavior (tmux backend only, alpha-1):**
 
-1. The auth prompt is visible in the tmux pane named `tm:<project-id>:<sessionNo>`.
+1. The auth prompt is visible in the tmux pane named `tm_<project-id>_<sessionNo>`.
    No daemon action is needed — the operator attaches via `tmux attach -t
-   tm:<project-id>:<sessionNo>` and completes Max OAuth login interactively.
+   tm_<project-id>_<sessionNo>` and completes Max OAuth login interactively.
 2. Once auth is detected as complete (tmux pane output resumes normal patterns), the
    actor transitions from `AwaitingAuth` to `Running`. Detection uses the same
    §8.2 regex layer applied to pane-capture output.
@@ -374,14 +374,17 @@ per project and per daemon lifetime. Examples: `trusty-tools-0`, `trusty-tools-1
 For sessions using the tmux backend, the tmux session is named:
 
 ```
-tm:<project-id>:<sessionNo>
+tm_<project-id>_<sessionNo>
 ```
 
+Any `:` or `.` in the name is mapped to `_`: tmux 3.7 splits a `-t` target at
+the first `:`. See #13643.
+
 This ensures:
-- `tmux attach -t tm:trusty-tools:0` works directly from any terminal.
-- tmux names are distinct from user-created tmux sessions (the `tm:` prefix is reserved
+- `tmux attach -t tm_trusty-tools_0` works directly from any terminal.
+- tmux names are distinct from user-created tmux sessions (the `tm_` prefix is reserved
   by trusty-mpm).
-- The daemon can discover and adopt existing tmux sessions by scanning for the `tm:`
+- The daemon can discover and adopt existing tmux sessions by scanning for the `tm_`
   prefix (via `POST /sessions/discover`).
 
 ### 5.3 Project registry
@@ -771,7 +774,7 @@ On session termination (any `StopReason`):
 The daemon runs a periodic orphan-GC task (interval: `orphan_gc_interval_secs`,
 default: `60`) that:
 
-1. Scans for tmux sessions matching `tm:*` that are NOT in the `SessionRegistry`.
+1. Scans for tmux sessions matching `tm_*` that are NOT in the `SessionRegistry`.
 2. Kills any discovered orphans via `tmux kill-session`.
 3. Scans for orphaned child processes using a **PID-file registry** (not `comm`-name
    scanning): at spawn, `StreamJsonBackend` writes the child PID to a file at
@@ -849,13 +852,13 @@ The following acceptance tests gate promotion from alpha-1 to beta:
 | # | Criterion | How to verify |
 |---|-----------|---------------|
 | AC-1 | `tm run trusty-tools` spawns a stream-JSON session; `tm list` shows it as `Running`. | Manual + integration test. |
-| AC-2 | `tm run --tmux trusty-tools` spawns a tmux session named `tm:trusty-tools:0`; `tmux attach -t tm:trusty-tools:0` shows the Claude Code TUI. | Manual. |
+| AC-2 | `tm run --tmux trusty-tools` spawns a tmux session named `tm_trusty-tools_0`; `tmux attach -t tm_trusty-tools_0` shows the Claude Code TUI. | Manual. |
 | AC-3 | `tm connect <id>` from a second terminal receives output events while a first terminal holds the write lock; second terminal cannot send. | Integration test. |
 | AC-4 | `tm stop <id>` drains in-flight work and removes the session within `stop_timeout`; no orphan process remains. | Integration test + `ps` / `tmux ls` check. |
 | AC-5 | Spawned sessions are launched with `ANTHROPIC_API_KEY` unset; `claude` uses `~/.claude` credentials. | Environment inspection in session startup log. |
 | AC-6 | Regex parse layer (§8.2) correctly identifies `AwaitingInput`, `AuthPrompt`, and `SessionComplete` from representative stream-JSON fixtures. | Unit test with fixture files. |
 | AC-7 | Daemon restarts a crashed stream-JSON session up to `max_restarts`; beyond that marks it `Failed`. | Integration test with forced child process kill. |
-| AC-8 | Orphan-GC cleans up a manually created `tm:*` tmux session not in the registry. | Integration test. |
+| AC-8 | Orphan-GC cleans up a manually created `tm_*` tmux session not in the registry. | Integration test. |
 | AC-9 | `OPENROUTER_API_KEY` absent + `llm_classifier = false` (default): no OpenRouter call is made during any session lifecycle. | Assert no outbound HTTP to openrouter.ai in test. |
 
 ---

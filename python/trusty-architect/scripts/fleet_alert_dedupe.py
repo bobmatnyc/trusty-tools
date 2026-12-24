@@ -6,7 +6,7 @@ What: swap_alert/load_alert/disk_alert build a host alert with a severity (info,
 value bucket; its key is kind|severity|bucket. Swap counts only while swap-in/out is active (ruling
 Df4); leftover swap is "info", which is logged and never alerts. dedup() keys these classes by
 session|pane|kind and re-fires only on a severity rise, a bucket rise, a recurrence after >= 2 clear
-cycles, or the 24 h reminder (not while held); every other kind keeps the pre-ar-T8a rule. gate()
+cycles (not swap: it waits out its 24 h interval, D0e), or the 24 h reminder (not while held); every other kind keeps the pre-ar-T8a rule. gate()
 holds non-urgent new alerts while the Architect is held (alert_triage.is_urgent always wakes) and
 emits one held_digest on release. fleet-classify.py loads this file by path; its dedup() calls here.
 Test: tests/test_fleet_poll_alert_dedupe.py
@@ -121,6 +121,19 @@ def _decide_classed(prev, a, now, every, held):
     return False, {**prev, "last": now, "clear_n": 0}
 
 
+def _swap_quiet(k, entry, now, reemit):
+    """True while a cleared swap entry still holds its place (D0e). Swap flaps active/leftover minute to
+    minute, so a clear is a quiet minute, not an end: the entry stays until its repeat interval passes
+    since the last wake, and a recurrence in that time re-fires only on a severity or bucket rise.
+    Test: test_a_flapping_swap_day_is_one_alert_plus_one_per_severity_step"""
+    if k.rsplit("|", 1)[-1] != "swap":
+        return False
+    try:
+        return now - entry["last_wake"] < reemit.get("swap", REMIND_S)
+    except (KeyError, TypeError):
+        return False
+
+
 def dedup(state, candidates, now, reemit, held=False):
     """Split candidates into (new, suppressed_count) and update state['alerts'].
 
@@ -165,7 +178,7 @@ def dedup(state, candidates, now, reemit, held=False):
     for k, v in seen.items():
         if k not in active and isinstance(v, dict) and "clear_n" in v:
             n = v["clear_n"] + 1 if isinstance(v["clear_n"], int) else CLEAR_CYCLES
-            if n < CLEAR_CYCLES:
+            if n < CLEAR_CYCLES or _swap_quiet(k, v, now, reemit):
                 active[k] = {**v, "clear_n": n}
     state["alerts"] = active
     return new, suppressed

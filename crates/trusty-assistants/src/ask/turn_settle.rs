@@ -12,6 +12,8 @@
 //! that never denies the tool; any other turn gets [`artifact_claims::checked`]
 //! alone, as on main. #12832 crit 10: a thread turn then gets
 //! [`writing_flow::settled`] over its own saves in [`AskEngine::file_session`].
+//! #13419: the post-model checks ([`AskEngine::checked_answer`]) and the plain
+//! ask's settle chain ([`AskEngine::settle_plain`]) live here too.
 //! Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
 //! `super::tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`.
 
@@ -25,9 +27,11 @@ use super::ask_timing::{self, AskClock};
 use super::live_state::ToolCallRecord;
 use super::prompt::profile_time_line;
 use super::{
-    AskEngine, AskError, AskLimits, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef, ThreadStore,
-    approval, artifact_claims, live_state, memory_forget, owner_turns, replay_window,
-    save_markdown, store_claims, threads, turn_for, turn_prompt_in, writing, writing_flow,
+    AskEngine, AskError, AskLimits, AskOutcome, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef,
+    ThreadStore, TurnLog, TurnRecord, approval, artifact_claims, cited_sources, coverage_totals,
+    live_state, memory_forget, owner_turns, relayed_status, replay_window, reply_drafts,
+    save_markdown, source_labels, source_lookup, step_timing, store_claims, threads, turn_for,
+    writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -35,7 +39,8 @@ use crate::assistants::AssistantHome;
 /// bare answer.
 #[cfg(test)] // #13178: the asks call `settle_turn_saves` with the request.
 pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCallRecord]) -> String {
-    settle_turn_saves(answer, "", home, calls)
+    // #13526: as in a turn that offered a Slack tool.
+    settle_turn_saves(answer, "", home, calls, true)
 }
 
 /// `answer` with this turn's saves settled (#12832 D1).
@@ -44,8 +49,9 @@ pub(crate) fn settle_saves(answer: &str, home: &AssistantHome, calls: &[ToolCall
 /// [`save_markdown::settle_files`], then [`artifact_claims::checked_with`]
 /// under [`save_markdown::NO_FILE_SAVED`]; a turn without one gets
 /// [`artifact_claims::checked`], as on main. #13178: then
-/// [`store_claims::checked_for`] over the answer and the owner's `question`,
-/// so no save claim or save request stands without a write.
+/// [`store_claims::qualified`] over the answer and the owner's `question`,
+/// so no save claim or save request stands without a write; #13526:
+/// `slack_offered` is [`live_state::Turn::slack_offered`].
 /// Test: `super::tests::save_markdown_tests::a_failed_save_shows_one_notice_that_never_denies_the_tool`,
 /// `super::tests::store_claims_tests::a_save_claim_with_no_write_call_gets_the_not_saved_line`,
 /// `super::tests::store_claims_tests::a_thread_turn_reads_the_request_too`.
@@ -54,7 +60,27 @@ pub(crate) fn settle_turn_saves(
     question: &str,
     home: &AssistantHome,
     calls: &[ToolCallRecord],
+    slack_offered: bool,
 ) -> String {
+    // #13309: a thread turn's prompt carries no state block.
+    settled_saves(answer, question, "", home, calls, slack_offered).0
+}
+
+/// [`settle_turn_saves`], and whether the claim guard found an unbacked
+/// Slack claim and gave the answer a no-Slack line ([`store_claims::qualified`], #13309).
+/// #13309: `state` is the saved-state block the turn's prompt carried ("" for
+/// none); a count it states needs no tool ([`store_claims::qualified_with_state`]).
+/// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
+/// `super::tests::turn_left_out_tests::a_replaced_slack_claim_is_not_logged_and_says_why`,
+/// `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
+pub(crate) fn settled_saves(
+    answer: &str,
+    question: &str,
+    state: &str,
+    home: &AssistantHome,
+    calls: &[ToolCallRecord],
+    slack_offered: bool,
+) -> (String, bool) {
     let answer = if calls.iter().any(|c| c.name == SAVE_MARKDOWN_TOOL_NAME) {
         let answer = save_markdown::settle_files(answer, calls);
         artifact_claims::checked_with(&answer, home, calls, save_markdown::NO_FILE_SAVED)
@@ -63,7 +89,52 @@ pub(crate) fn settle_turn_saves(
         artifact_claims::checked(answer, home, calls).into_owned()
     };
     // #13178: last, so a claim the checks above kept still needs a write.
-    store_claims::checked_for(&answer, question, calls).into_owned()
+    let (answer, slack) =
+        store_claims::qualified_with_state(&answer, question, state, calls, slack_offered);
+    (answer.into_owned(), slack)
+}
+
+/// A settled plain answer with its saved files and its reply drafts over the
+/// turn's own calls (#13525); moved here for the `ask/mod.rs` SLOC cap.
+/// Test: `super::daemon::tests::a_reply_with_a_draft_carries_its_flagged_drafts_on_the_wire`.
+pub(super) fn answered(answer: String, calls: &[ToolCallRecord]) -> AskOutcome {
+    let drafts = step_timing::sync("reply_drafts", || reply_drafts::for_answer(&answer, calls));
+    (answer, save_markdown::saved_names(calls), drafts)
+}
+
+/// Whether a plain-ask turn stays out of the turn log (#13309).
+///
+/// Why: replay and recall must never feed a later ask an answer built on a
+/// failed model call or on a Slack result no Slack call backs.
+/// What: true when the claim guard gave the answer a no-Slack line, or
+/// replaced an unbacked match or count (`slack`, #13309), or a call in `turn` failed that is not the engine's own read
+/// ([`engine_read_at`]) and that no later call of the same tool name
+/// succeeded. Read from the call records and the guard's decision, never
+/// the text.
+/// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
+/// `super::tests::turn_left_out_tests::a_successful_call_and_an_unqualified_answer_is_logged`,
+/// `super::tests::turn_left_out_tests::a_failure_recovered_by_the_same_tool_is_logged`,
+/// `super::tests::turn_left_out_tests::a_failed_engine_read_alone_is_logged_but_a_failed_model_call_is_not`.
+pub(crate) fn left_out(turn: &live_state::Turn, slack: bool) -> bool {
+    let calls = &turn.calls;
+    // #13309: the engine's own read is not a model call, and a later
+    // success of the same tool recovers a failure.
+    let stays_failed = |(i, call): (usize, &ToolCallRecord)| {
+        !call.ok
+            && !engine_read_at(turn, i)
+            && !calls[i + 1..].iter().any(|c| c.ok && c.name == call.name)
+    };
+    slack || calls.iter().enumerate().any(stays_failed)
+}
+
+/// Whether `turn.calls[i]` is the engine's own connector read: the first
+/// record of the tool [`live_state::Turn::engine_read`] names, since that
+/// read runs before the model's first call (#13309).
+/// Test: `super::tests::turn_left_out_tests::a_failed_engine_read_alone_is_logged_but_a_failed_model_call_is_not`.
+fn engine_read_at(turn: &live_state::Turn, i: usize) -> bool {
+    turn.engine_read
+        .as_deref()
+        .is_some_and(|tool| turn.calls.iter().position(|c| c.name == tool) == Some(i))
 }
 
 impl AskEngine {
@@ -122,13 +193,17 @@ impl AskEngine {
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
         clock: &Arc<AskClock>,
-    ) -> Result<(String, Vec<String>), AskError> {
+    ) -> Result<AskOutcome, AskError> {
         // #12453 M48: the thread history read is this path's pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=thread");
         let recall_started = clock.elapsed_ms();
         let store = ThreadStore::for_home(&self.home);
         let open = match store.begin(thread, question, self.open_turns)? {
-            threads::Begin::Answered(reply) => return Ok((reply, Vec::new())),
+            // #13525: a stored reply's drafts, with no source text to read.
+            threads::Begin::Answered(reply) => {
+                let drafts = reply_drafts::for_answer(&reply, &[]);
+                return Ok((reply, Vec::new(), drafts));
+            }
             threads::Begin::Run(open) => open,
         };
         let history = open.history();
@@ -143,12 +218,15 @@ impl AskEngine {
         // #12453: the turn is open, so a load error is not returned here:
         // `run_turns` below meets it again and settles the turn failed; this
         // prompt then names no MCP tool.
-        let loaded = self.loaded_mcp(project_root).await.unwrap_or_default();
-        let mut system = turn_prompt_in(
+        let loaded = step_timing::timed("mcp_load", self.loaded_mcp(project_root)).await;
+        let loaded = loaded.unwrap_or_default();
+        // #13525: the turn's kind cuts the prompt as it cuts the registry.
+        let mut system = super::prompt::turn_prompt_for(
             &self.home,
             instructions,
             self.origin,
             Some(thread.origin),
+            self.kind,
             &loaded,
         );
         system.push_str(&threads::instruction_block(thread.origin));
@@ -162,29 +240,42 @@ impl AskEngine {
         let run = self.run_turns(&system, window, &text, project_root, limits, cancel, clock);
         let settled = match owner_turns::in_turn(ask_turn, run).await {
             Ok((answer, turn)) => {
-                // #12830: as in a plain ask.
-                let answer = live_state::guard_answer(&answer, &turn, &text, instructions);
+                // #12830: as in a plain ask. #13419: each settle step is timed.
+                let answer = step_timing::sync("guard_answer", || {
+                    live_state::guard_answer(&answer, &turn, &text, instructions)
+                });
                 // #12832: as in a plain ask.
-                let answer = writing::settle(&answer, &text, &turn.calls, &self.home).await;
+                let settle = writing::settle(&answer, &text, &turn.calls, &self.home);
+                let answer = step_timing::timed("writing_settle", settle).await;
                 // #12832, #12841: as in a plain ask.
                 // #13178: the owner's request is read too.
-                let answer = settle_turn_saves(&answer, &text, &self.home, &turn.calls);
+                let answer = step_timing::sync("settle_turn_saves", || {
+                    settle_turn_saves(&answer, &text, &self.home, &turn.calls, turn.slack_offered)
+                });
                 // #12832 crit 10: as in a plain ask.
                 let session = self.file_session();
-                let answer =
-                    writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session);
+                let answer = step_timing::sync("writing_flow", || {
+                    writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session)
+                });
                 // See #12453: an unread pending action fails the turn.
                 let saved = save_markdown::saved_names(&turn.calls);
-                self.with_pending_action(answer, pending_turn, &turn.calls)
+                let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
+                step_timing::timed("pending_action", pending)
                     .await
-                    .map(|answer| (answer, saved))
+                    .map(|answer| {
+                        // #13525: the settled answer's drafts, over this turn's sources.
+                        let drafts = step_timing::sync("reply_drafts", || {
+                            reply_drafts::for_answer(&answer, &turn.calls)
+                        });
+                        (answer, saved, drafts)
+                    })
             }
             Err(e) => Err(e),
         };
         match settled {
-            Ok((answer, saved)) => {
-                open.done(&answer)?;
-                Ok((answer, saved))
+            Ok((answer, saved, drafts)) => {
+                step_timing::sync("open_done", || open.done(&answer))?;
+                Ok((answer, saved, drafts))
             }
             Err(e) => {
                 if let Err(write) = open.failed(&e.to_string()) {
@@ -193,6 +284,88 @@ impl AskEngine {
                 Err(e)
             }
         }
+    }
+
+    /// The settle chain of a plain ask's `answer`, after its model loop: the
+    /// settled answer and whether the claim guard gave it a no-Slack line.
+    ///
+    /// Why: #13419 — a plain chat ask spent 50 s after its model reply with
+    /// no step named; the thread ask's chain was already timed.
+    /// What: moved out of `mod.rs` for the SLOC cap, unchanged but for each
+    /// call being a [`step_timing`] step named as in [`Self::ask_thread`]:
+    /// #12830 the guard, #12832 the writing settle, #12832/#12841/#13178/#13309
+    /// the save settle, #12832 crit 10 the handoff flow, then the pending action.
+    /// #13309: `state` is the saved-state block the turn's prompt carried
+    /// ("" for none), passed to the save settle ([`settled_saves`]).
+    /// Test: `super::daemon::tests::turn_steps_tests::a_plain_turn_names_its_settle_steps`,
+    /// `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
+    pub(super) async fn settle_plain(
+        &self,
+        answer: &str,
+        turn: &live_state::Turn,
+        question: &str,
+        state: &str,
+        instructions: &str,
+        pending_turn: owner_turns::AskTurn,
+    ) -> Result<(String, bool), AskError> {
+        let answer = step_timing::sync("guard_answer", || {
+            live_state::guard_answer(answer, turn, question, instructions)
+        });
+        let settle = writing::settle(&answer, question, &turn.calls, &self.home);
+        let answer = step_timing::timed("writing_settle", settle).await;
+        let (answer, slack) = step_timing::sync("settle_turn_saves", || {
+            settled_saves(
+                &answer,
+                question,
+                state,
+                &self.home,
+                &turn.calls,
+                turn.slack_offered,
+            )
+        });
+        let session = self.file_session();
+        let answer = step_timing::sync("writing_flow", || {
+            writing_flow::settled(&answer, question, &turn.calls, &self.home, &session)
+        });
+        let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
+        let answer = step_timing::timed("pending_action", pending).await?;
+        Ok((answer, slack))
+    }
+
+    /// The post-model checks of [`Self::run_turns`] over the model's `content`,
+    /// in order; [`AskError::EmptyAnswer`] when nothing is left before the
+    /// source-lookup settle. #13419: moved out of `mod.rs` for the SLOC cap,
+    /// unchanged but for each check being a [`step_timing`] step.
+    /// Test: `super::tests::step_timing_tests::a_slow_thread_ask_with_a_save_logs_its_slowest_step_once`.
+    pub(super) async fn checked_answer(
+        &self,
+        content: &str,
+        question: &str,
+        window: &[TurnRecord],
+        lookup: &source_lookup::Lookup,
+        calls: &[ToolCallRecord],
+    ) -> Result<String, AskError> {
+        // #12831: a cited file this ask could not read is not a source.
+        let answer = step_timing::sync("cited_sources", || {
+            cited_sources::checked(content, &self.home, question, calls)
+        });
+        // #12860: a source label naming no document is credited to the conversation.
+        let labels = source_labels::checked(&answer, &self.home, question, window, calls);
+        let answer = step_timing::timed("source_labels", labels).await;
+        // #12881: a coverage total no source read states is dropped.
+        let answer = step_timing::sync("coverage_totals", || {
+            coverage_totals::checked(&answer, calls)
+        });
+        // #12881: a relayed task's status is the source's, never the model's words.
+        let answer =
+            step_timing::sync("relayed_status", || relayed_status::checked(&answer, calls));
+        if answer.is_empty() {
+            return Err(AskError::EmptyAnswer);
+        }
+        // #12841: an answer ignoring the looked-up source never stands as built on it.
+        Ok(step_timing::sync("source_lookup_settle", || {
+            source_lookup::settle(&answer, lookup, question, calls).to_string()
+        }))
     }
 
     /// The attachments session this ask's files go to: the UI thread named by
@@ -208,6 +381,66 @@ impl AskEngine {
             Some(thread) => threads::thread_id(thread.origin, &thread.key),
             None => crate::handoff::architect::ask_thread_id(self.home.id()),
         }
+    }
+
+    /// Append this plain-ask turn to `log`, unless it must not be replayed.
+    ///
+    /// Why: #13309 — a turn whose Slack call failed was logged, and replay
+    /// and recall fed its answer to the next Slack asks, which made no call
+    /// and copied it.
+    /// What: the record of `question` (without the window's naming request,
+    /// #13225), `answer`, `asked_at`, the window key and the origin, unless
+    /// [`left_out`] holds for `turn` and `slack`. Such a turn is still
+    /// logged while a write action of its thread is open at it
+    /// ([`approval::open_at_turn`]), or that cannot be read, so no proposal's
+    /// owner-turn position moves.
+    /// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
+    /// `super::tests::turn_left_out_tests::a_successful_call_and_an_unqualified_answer_is_logged`,
+    /// `super::tests::turn_left_out_tests::a_failed_turn_at_an_open_proposal_is_still_logged`,
+    /// `super::tests::turn_left_out_tests::a_failure_recovered_by_the_same_tool_is_logged`.
+    pub(super) async fn log_plain_turn(
+        &self,
+        log: &TurnLog,
+        question: &str,
+        answer: &str,
+        asked_at: String,
+        turn: &live_state::Turn,
+        slack: bool,
+    ) -> Result<(), AskError> {
+        // #13309: a failed or Slack-qualified turn is never replayed or recalled.
+        if left_out(turn, slack) && !self.action_open_at(question).await {
+            tracing::info!(
+                instance = %self.home.id(),
+                calls = turn.calls.len(),
+                slack,
+                "ask: turn not logged: a tool call failed or the reply was qualified",
+            );
+            return Ok(());
+        }
+        let record = TurnRecord::now(owner_turns::owner_part(question), answer)
+            .with_asked_at(asked_at)
+            .with_thread_key(self.thread_key.clone())
+            // #13138: the origin the daemon parsed from the request, never client text.
+            .with_origin(self.origin);
+        log.append(&record)
+    }
+
+    /// Whether a write action of this plain-ask thread is open at the turn
+    /// asking `question` ([`approval::open_at_turn`]); `true` when that
+    /// cannot be read, so the turn is logged as before (#13309).
+    async fn action_open_at(&self, question: &str) -> bool {
+        let key = self.thread_key.as_deref();
+        let turn = turn_for(self.home.id(), None, key, question, self.origin);
+        let home = self.home.path().to_path_buf();
+        let instance = self.home.id().as_str().to_string();
+        tokio::task::spawn_blocking(move || approval::open_at_turn(&home, &instance, &turn))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()))
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "ask: open write actions unreadable; turn logged");
+                true
+            })
     }
 
     /// `answer`, then the engine's block for the action proposed in `turn`.
@@ -279,6 +512,40 @@ pub fn ask_log_line(
     model: &str,
 ) -> String {
     format!("ask: instance={instance} kind={kind} model={model}")
+}
+
+/// The answer of one model-loop run: its final assistant message (#13526).
+///
+/// Why: trusty-code's `AgentOutput::content` joins every assistant text of
+/// the run, so text the model wrote beside a tool call ("Let me read a
+/// sample...") led the printed answer.
+/// What: the last assistant text recorded since `mark`
+/// ([`Transcript::assistant_text_mark`] before the run). The earlier texts
+/// are logged at debug level, never dropped unseen. A `finish_task` run
+/// (`summary`) or a run with no text since `mark` keeps `content`.
+/// Test: `super::tests::final_message_tests::a_tool_turn_then_an_answer_prints_only_the_final_message`,
+/// `super::tests::final_message_tests::the_interim_text_is_in_the_debug_log`.
+pub(super) fn final_message(
+    transcript: &Transcript,
+    mark: usize,
+    content: &str,
+    summary: bool,
+) -> String {
+    let end = transcript.assistant_text_mark();
+    if summary || end <= mark {
+        return content.to_string();
+    }
+    let last = transcript.assistant_text_since(end - 1);
+    if end - 1 > mark {
+        let all = transcript.assistant_text_since(mark);
+        let interim = all.strip_suffix(last.as_str()).unwrap_or(&all).trim_end();
+        tracing::debug!(
+            texts = end - 1 - mark,
+            interim = %interim,
+            "ask: interim model text left out of the answer",
+        );
+    }
+    last
 }
 
 /// The assistant messages in `transcript`: one per model round.

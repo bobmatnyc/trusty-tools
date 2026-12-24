@@ -33,14 +33,15 @@ fn provider_fromstr() {
 
 #[test]
 fn role_models_precedence_defaults() {
-    // No CLI, no env, no file → built-in defaults (Bedrock as of #548).
+    // No CLI, no env, no file → built-in defaults. #13701: Bedrock is only the
+    // placeholder provider here; with no connector no provider is ever built.
     let env = RoleEnv::default();
     let roles = RoleModels::from_env(&env);
     assert_eq!(
         roles.reviewer.model,
         crate::llm::models::DEFAULT_REVIEWER_MODEL
     );
-    // Default provider is now Bedrock (changed from OpenRouter in #548).
+    // Placeholder provider with no OpenRouter key (#548, #13701).
     assert_eq!(roles.reviewer.provider, Provider::Bedrock);
     assert!((roles.reviewer.temperature - 0.3_f32).abs() < f32::EPSILON);
     assert_eq!(
@@ -53,6 +54,8 @@ fn role_models_precedence_defaults() {
         crate::llm::models::DEFAULT_SUMMARIZER_MODEL
     );
     assert_eq!(roles.summarizer.provider, Provider::Bedrock);
+    // #13701: the placeholder is not an opt-in — no layer named a provider.
+    assert_eq!(roles.explicit_provider, None);
 }
 
 #[test]
@@ -134,9 +137,49 @@ fn reviewer_max_tokens_configured_reads_the_config_file() {
         ..Default::default()
     };
     let roles = RoleModels::resolve(None, &env, Some(&file));
-    assert_eq!(roles.reviewer_max_tokens_configured, Some(16_000));
+    assert_eq!(roles.reviewer_output_caps.configured, Some(16_000));
     let roles = RoleModels::resolve(None, &env, None);
-    assert_eq!(roles.reviewer_max_tokens_configured, None);
+    assert_eq!(roles.reviewer_output_caps, ReviewerOutputCaps::default());
+}
+
+/// #13849: `[models.reviewer.max_tokens_by_model]` parses into the reviewer
+/// caps; an absent or empty table is valid and leaves the caps empty.
+#[test]
+fn reviewer_output_caps_read_the_config_file() {
+    let env = RoleEnv::default();
+    let parse = |text: &str| -> FileModels {
+        toml::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+    let file = parse(
+        "[reviewer]\nmax_tokens = 16000\n\n[reviewer.max_tokens_by_model]\n\
+         \"bedrock/us.anthropic.claude-opus-4-7\" = 32000\n",
+    );
+    let roles = RoleModels::resolve(None, &env, Some(&file));
+    let caps = &roles.reviewer_output_caps;
+    assert_eq!(caps.configured, Some(16_000));
+    assert_eq!(
+        caps.per_model("bedrock/us.anthropic.claude-opus-4-7"),
+        Some(32_000)
+    );
+    for text in ["[reviewer]\n", "[reviewer.max_tokens_by_model]\n", ""] {
+        let roles = RoleModels::resolve(None, &env, Some(&parse(text)));
+        assert!(roles.reviewer_output_caps.by_model.is_empty(), "{text:?}");
+    }
+}
+
+/// #13849: the lookup takes the exact id only, and a zero entry is unset.
+#[test]
+fn reviewer_output_caps_per_model_matches_the_exact_id() {
+    let caps = ReviewerOutputCaps {
+        configured: None,
+        by_model: [("bedrock/m".to_string(), 9000), ("z".to_string(), 0)]
+            .into_iter()
+            .collect(),
+    };
+    assert_eq!(caps.per_model("bedrock/m"), Some(9000));
+    assert_eq!(caps.per_model("m"), None);
+    assert_eq!(caps.per_model("BEDROCK/M"), None);
+    assert_eq!(caps.per_model("z"), None);
 }
 
 #[test]
@@ -1005,4 +1048,78 @@ fn authorized_models_env_beats_config_file() {
         file.authorized
     );
     assert!(role_models::resolve_authorized_models(None, None).is_empty());
+}
+
+/// #13849: a bad `reasoning_by_model` value leaves the rest of the config
+/// file in force; the bad entry surfaces only when the model is looked up.
+#[test]
+fn reasoning_table_parses_without_touching_other_config() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "[models.reviewer]\nmax_tokens = 9000\n\n\
+         [models.reviewer.reasoning_by_model]\n\"m\" = { effort = 5 }\n\n\
+         [verification]\nconcurrency = 3\n",
+    )
+    .expect("write config");
+    let config = ReviewConfig::from_env_and_file_inner(Some(&path), None, None, None);
+    assert_eq!(
+        config.role_models.reviewer_output_caps.configured,
+        Some(9000)
+    );
+    assert_eq!(config.verification.concurrency, 3);
+    let reasoning = &config.role_models.reviewer_reasoning;
+    assert!(reasoning.setting_for("m").is_err());
+    assert_eq!(reasoning.setting_for("other"), Ok(None));
+    let file: TomlFile = toml::from_str("[models.reviewer]\nreasoning_by_model = 7\n")
+        .expect("a non-table value still parses");
+    let reviewer = file.models.reviewer.expect("reviewer table");
+    let reasoning = ReviewerReasoning::from_raw(reviewer.reasoning_by_model);
+    assert!(reasoning.setting_for("any").is_err());
+}
+
+/// #13849: each malformed entry is an error naming the model and the shape.
+#[test]
+fn reasoning_setting_shape_errors_name_the_model() {
+    for entry in [
+        "{ budget_tokens = 2048, effort = \"low\" }",
+        "{}",
+        "{ budget = 2048 }",
+        "{ budget_tokens = 0 }",
+        "{ budget_tokens = -5 }",
+        "{ budget_tokens = 1.5 }",
+        "{ budget_tokens = \"2048\" }",
+        "{ effort = \"extreme\" }",
+        "{ effort = 3 }",
+        "5",
+    ] {
+        let raw: toml::Value = toml::from_str(&format!("\"x/m\" = {entry}")).expect(entry);
+        let err = ReviewerReasoning::from_raw(Some(raw))
+            .setting_for("x/m")
+            .expect_err(entry);
+        assert_eq!(err.model, "x/m", "{entry}");
+        assert!(
+            err.reason.contains("exactly one of `budget_tokens"),
+            "{entry}: {err}"
+        );
+    }
+}
+
+/// #13849: each valid entry reads as its kind; no table or no entry is none.
+#[test]
+fn reasoning_setting_reads_each_kind() {
+    use crate::llm::reasoning::{ReasoningEffort as E, ReasoningSetting as S};
+    for (entry, want) in [
+        ("{ budget_tokens = 2048 }", S::BudgetTokens(2048)),
+        ("{ effort = \"low\" }", S::Effort(E::Low)),
+        ("{ effort = \"medium\" }", S::Effort(E::Medium)),
+        ("{ effort = \"high\" }", S::Effort(E::High)),
+    ] {
+        let raw: toml::Value = toml::from_str(&format!("\"m\" = {entry}")).expect(entry);
+        let table = ReviewerReasoning::from_raw(Some(raw));
+        assert_eq!(table.setting_for("m"), Ok(Some(want)), "{entry}");
+        assert_eq!(table.setting_for("M"), Ok(None), "exact id only");
+    }
+    assert_eq!(ReviewerReasoning::default().setting_for("m"), Ok(None));
 }

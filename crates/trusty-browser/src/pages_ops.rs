@@ -37,7 +37,8 @@ pub struct Session {
     pub journal: Journal,
     /// Screenshots a coordinate action may name, oldest first (#11211).
     pub captures: Vec<Capture>,
-    /// Tabs this session opened with `open_tab`, by worker generation; only these close (#11208).
+    /// Tabs this session opened with `open_tab`, by `pages_capture::opener_key`; only these
+    /// close (#11208, #13361).
     pub opened: Vec<(String, i64)>,
 }
 
@@ -49,6 +50,7 @@ const FRAME_OPS: &[&str] = &[
     "page_click",
     "page_hover",
     "page_type",
+    "page_replace_text",
     "page_press",
     "page_select",
     "page_scroll",
@@ -77,6 +79,12 @@ const KEEP_LEASE: &[&str] = &[
     "CaptureTooLarge",
     // #12246, #12437: a focus the keys cannot reach keeps the lease.
     "NotTypable",
+    // #14053: the tab still shows the lease's document, changed or not.
+    "TextNotFound",
+    "AmbiguousText",
+    "LinkInRange",
+    "EmbeddedContent",
+    "TextDamaged",
 ];
 
 pub(crate) fn hosted(origin: Option<&str>) -> Result<Option<String>, Stop> {
@@ -107,7 +115,8 @@ pub(crate) fn peer_of(core: &Core, grant: &Grant) -> Result<Arc<Peer>, Refusal> 
 /// One page command with the contract's grant and lease fate on refusal (`Pages.send`).
 ///
 /// Test: `an_unknown_click_naming_its_reason_keeps_the_lease`,
-/// `an_unknown_navigate_naming_its_reason_drops_the_lease` in `tests/parity_pages.rs`.
+/// `an_unknown_navigate_naming_its_reason_drops_the_lease`,
+/// `a_read_the_worker_never_answers_keeps_the_lease_and_the_browser_link` in `tests/parity_pages.rs`.
 pub(crate) async fn send(
     core: &Core,
     grant: &Grant,
@@ -139,9 +148,9 @@ pub(crate) async fn send(
     }
     let mut inner = core.lock();
     // #12660: a click the worker answered OutcomeUnknown itself (it names a `reason`) ended
-    // before the reply, so its lease stays usable for a read of what happened. Any other op,
-    // or a lost reply (no `reason`), still drops it.
-    let answered = crate::refusal::unknown_click_keeps_lease(op, &exc);
+    // before the reply, and a read the broker stopped waiting for changed nothing, so the
+    // lease stays usable. Any other op, or a lost reply (no `reason`), still drops it.
+    let answered = crate::refusal::unfinished_keeps_lease(op, &exc);
     if let Some((generation, tab)) = claim.as_ref().filter(|_| !answered) {
         inner
             .claims
@@ -281,29 +290,17 @@ pub async fn run(
     if session.journal.len() >= JOURNAL_LIMIT {
         return Err(Refusal::new("SessionFull").into());
     }
-    let field = |k: &str| request.get(k).cloned().unwrap_or(Json::Null);
-    let mut args = vec![("tab", Json::Int(tab))];
-    if op == "page_navigate" {
-        args.push(("url", field("url")));
-    } else if !HISTORY.contains(&op) {
-        let document = claim.document.clone().map_or(Json::Null, Json::from);
-        args.extend([("document", document), ("ref", field("ref"))]);
-        match op {
-            "page_click" => args.extend(pages::controls(request)?),
-            "page_type" => args.push(("text", field("text"))),
-            "page_scroll" => args.extend([("to", field("to")), ("wait_ms", field("wait_ms"))]),
-            "page_upload" => args.push(("files", field("files"))),
-            "page_press" => args.extend([("key", field("key")), ("modifiers", field("modifiers"))]),
-            "page_select" => args.push(("value", field("value"))),
-            "page_drag" => args.push(("target", field("target"))),
-            _ => {}
-        }
-    }
+    let args = crate::pages_args::action(op, request, tab, claim.document.as_deref())?;
     let raw = match send(core, grant, claim.key(), &claim.peer, op, args).await {
         Ok(raw) => raw,
         Err(exc) => {
             // #11352: TextDropped reports typing that ran, so a retry must not type again.
-            if matches!(exc.code.as_str(), "OutcomeUnknown" | "TextDropped") {
+            // #14053: so does TextDamaged.
+            let exc = crate::refusal::with_reload_next(op, exc);
+            if matches!(
+                exc.code.as_str(),
+                "OutcomeUnknown" | "TextDropped" | "TextDamaged"
+            ) {
                 let copy = pages::remembered(request);
                 session.journal.insert(rid, (copy, exc.response()));
             }
@@ -330,6 +327,7 @@ pub async fn run(
         };
         let cut = matches!(op, "page_type" | "page_press") && raw.get("truncated").is_some();
         let shape: Shape = match op {
+            "page_replace_text" => pages::REPLACED,
             "page_scroll" => pages::SCROLLED,
             "page_select" => pages::SELECTED,
             "page_drag" => pages::DRAGGED,

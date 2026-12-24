@@ -46,6 +46,8 @@ pub const DEFAULT_HTTP: &str = "127.0.0.1:7788";
 pub const DEFAULT_PORT: u16 = 7788;
 
 pub mod bind;
+// #13064: the commit `GET /health` reports.
+pub(crate) mod build_info;
 // #6285: the console's own SPA, split out of `server` at the 500-SLOC cap.
 pub mod connector;
 // #11074: the token gate on every TCP route (DOC-90 §4).
@@ -86,9 +88,10 @@ pub mod routes;
 // `search_uds`. Each maps one dashboard's REST-shaped paths onto that daemon's
 // own `<domain>.*` methods.
 pub mod analyze_uds;
-// #12302: the Architect dashboard's routes over the in-process port. Shadow
-// only: compiled under the non-default `architect-dashboard` feature and not
-// mounted by `build_router`.
+// #12302: the Architect dashboard's routes over the in-process port, compiled
+// under the default `architect-dashboard` feature (#12717 PR3d). #12717 PR2:
+// `build_router` mounts them when `run_serve` built a mount, which needs
+// `ARCHITECT_PROJECT_DIR`; unset, `/tools/architect/` answers 404.
 #[cfg(feature = "architect-dashboard")]
 pub mod architect_dashboard;
 // #11747: the Trusty Assistants list and turn-history routes, and the ask wire.
@@ -436,6 +439,8 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
         tracing::info!("assistants: owner login configured; tailnet plan writes are the owner's");
     }
     let state = server::AppState::new(connectors).with_owner_settings(owner);
+    // #13414: name the ask-socket directory once; warn when it holds no socket.
+    assistants_uds::socket_dir_report::log_startup_report(&state);
     // #9066: a bridge that cannot be built leaves every secrets route refusing.
     #[cfg(unix)]
     let state = match secrets_uds::SecretsBridge::for_home() {
@@ -444,6 +449,13 @@ pub async fn run_serve(args: ServeArgs) -> Result<()> {
             tracing::warn!("secrets bridge disabled: {e}");
             state
         }
+    };
+
+    // #12717 PR2: the Architect dashboard, when the feature is on and configured.
+    #[cfg(feature = "architect-dashboard")]
+    let state = match architect_dashboard::mount::from_process_env(port).await {
+        Some(mount) => state.with_architect_dashboard(mount),
+        None => state,
     };
 
     // Kick off an eager first poll so the cache is warm before the first

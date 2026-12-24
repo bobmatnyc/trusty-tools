@@ -2,8 +2,9 @@
 //!
 //! Why: an event turn carries untrusted input (arriving mail) and an unknown
 //! origin is not trusted either, so neither may reach a write, a send or a
-//! proposal, whatever the instance's `[grants]` say. `Cli`, `Mcp`, `Plan` and
-//! a turn with no origin keep the registry they had before this change. No
+//! proposal, whatever the instance's `[grants]` say; #13461: nor may a
+//! non-owner console (`chat`) turn; #12975: nor may a turn with no origin.
+//! `Cli`, `Mcp` and `Plan` keep the registry they had before this change. No
 //! MCP server runs and no account is bound; the registry is built over an
 //! empty tool set. The system prompt follows the registry: an event turn's
 //! prompt names only the tools it can call, and every other origin's prompt
@@ -21,6 +22,8 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_names, unbound, without_turn_lines};
 use crate::ask::about_me::{AboutTurn, is_read_class};
+use crate::ask::agenda_tool::AGENDA_TOOL_NAME;
+use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
@@ -29,6 +32,7 @@ use crate::ask::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use crate::ask::skills::catalog::{TRAIN_ALERTS_TOOL, TRAIN_SCHEDULE_TOOL};
 use crate::ask::skills::{INSTRUCTIONS_FILE, MANIFEST_FILE, SKILLS_DIR};
 use crate::ask::tasks::TASKS_TOOL_NAME;
+use crate::ask::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
 use crate::ask::tools::{ToolScope, build_registry_bound, reads_only, scope_for, scope_for_turn};
 use crate::ask::{
     ABOUT_ME_TOOL_NAME, AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin,
@@ -36,26 +40,36 @@ use crate::ask::{
     WEB_SEARCH_TOOL_NAME, system_prompt, turn_prompt, turn_prompt_in,
 };
 use crate::assistants::AssistantHome;
+use crate::tasks::TASK_LISTS_TOOL_NAME;
 
 /// The tools a full registry holds with no `[grants]` row.
-const UNGRANTED: &[&str] = &[
+pub(super) const UNGRANTED: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13773: read class, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,
     FIND_TOOL_NAME,
+    // #12797: the owner's read of a keyed handoff's state.
+    HANDOFF_STATUS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
     // #12832 crit 7: the saved-file read, offered beside `save_markdown`.
     "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
+    // #13783: read class, registered with no grant.
+    AGENDA_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
+    // #13437: the read-only native task lists.
+    TASK_LISTS_TOOL_NAME,
     WEB_SEARCH_TOOL_NAME,
 ];
 
 /// The tools a `[grants]` row adds: the two own-write tools, and (#12453)
 /// `send_email`, absent without its `approve` row.
-const GRANTED_EXTRA: &[&str] = &[CALENDAR_TOOL_NAME, TASKS_TOOL_NAME, SEND_EMAIL_TOOL_NAME];
+pub(super) const GRANTED_EXTRA: &[&str] =
+    &[CALENDAR_TOOL_NAME, TASKS_TOOL_NAME, SEND_EMAIL_TOOL_NAME];
 
 /// The tools an event or unknown-origin turn must never hold.
 const NEVER_ON_EVENT: &[&str] = &[
@@ -64,26 +78,34 @@ const NEVER_ON_EVENT: &[&str] = &[
     SAVE_MARKDOWN_TOOL_NAME,
     SEND_EMAIL_TOOL_NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
+    // #12797: an owner-only read of the owner's handoffs.
+    HANDOFF_STATUS_TOOL_NAME,
 ];
 
 /// The read tools a granted `Cli` registry holds over an empty tool set.
 /// #12453 F2: `web_search` is not one; its query text leaves the machine.
-const READS: &[&str] = &[
+pub(super) const READS: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13773: read class, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
+    // #13783: read class, registered with no grant.
+    AGENDA_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
+    // #13437: read class, so an event turn keeps it.
+    TASK_LISTS_TOOL_NAME,
 ];
 
 /// `names`, owned and sorted.
-fn sorted(names: &[&str]) -> Vec<String> {
+pub(super) fn sorted(names: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = names.iter().map(|n| n.to_string()).collect();
     out.sort();
     out
 }
 
 /// Grant both own-write tools and `send_email` in `home`'s seeded `config.toml`.
-fn grant_all(home: &AssistantHome) {
+pub(super) fn grant_all(home: &AssistantHome) {
     let path = home.config_path();
     let seeded = std::fs::read_to_string(&path).expect("seeded config.toml");
     let rows = "[grants]\nown_tasks = \"free\"\nown_calendar = \"free\"\nsend_email = \"approve\"";
@@ -209,12 +231,52 @@ async fn a_plan_turn_registry_is_unchanged() {
     assert_unchanged(Some(AskOrigin::Plan));
 }
 
-/// A turn with no origin keeps today's full registry, grants included.
-/// Known limit, closed by #12975 PR 2; that PR changes this test on purpose.
+/// #12975: a turn with no origin gets the read-only set an unknown origin
+/// gets, granted or not. Before #12975 it kept the full registry.
 #[tokio::test]
-async fn a_turn_with_no_origin_keeps_todays_registry() {
-    assert_eq!(scope_for(None), ToolScope::Full);
-    assert_unchanged(None);
+async fn a_turn_with_no_origin_gets_the_read_only_set() {
+    assert_eq!(scope_for(None), ToolScope::ReadOnly);
+    assert_eq!(scope_for(None), scope_for(Some(AskOrigin::Unknown)));
+    for granted in [false, true] {
+        assert_eq!(names_for(None, granted), sorted(READS), "granted={granted}");
+    }
+}
+
+/// #12975: a turn with no origin (the wire default) holds no write, send or
+/// propose tool, even with every write grant on. The registry is the
+/// read-only set, and the model is offered and told of nothing more.
+#[tokio::test]
+async fn a_turn_with_no_origin_holds_no_write_or_send_tool() {
+    let names = names_for(None, true);
+    for tool in NEVER_ON_EVENT {
+        assert!(!names.iter().any(|n| n == tool), "holds {tool}: {names:?}");
+    }
+    assert_eq!(names, sorted(READS));
+
+    let (_tmp, _home, prompt, offered) = received(None, false, true).await;
+    assert_eq!(offered, sorted(READS));
+    for tool in NEVER_ON_EVENT.iter().chain(&[WEB_SEARCH_TOOL_NAME]) {
+        assert!(!prompt.contains(&format!("`{tool}`")), "names {tool}");
+    }
+    assert_eq!(scope_for(None), ToolScope::ReadOnly);
+}
+
+/// #13461: a non-owner console turn (`chat`) gets the read-only set an event
+/// turn gets, grants or not, and no saved-file read; #12975: so does a turn
+/// with no origin.
+#[tokio::test]
+async fn a_chat_turn_gets_the_read_only_tool_scope() {
+    let chat = Some(AskOrigin::Chat);
+    assert_eq!(scope_for(chat), ToolScope::ReadOnly);
+    assert_eq!(scope_for(chat), scope_for(None));
+    assert_read_only(AskOrigin::Chat).await;
+    for granted in [false, true] {
+        let names = names_for(chat, granted);
+        assert!(
+            !names.iter().any(|n| n == "read_saved_markdown"),
+            "granted={granted}: {names:?}"
+        );
+    }
 }
 
 /// A stand-in tool; only its name matters.
@@ -375,6 +437,7 @@ async fn an_event_thread_is_read_only_whatever_the_origin() {
         Some(AskOrigin::Mcp),
         Some(AskOrigin::Plan),
         Some(AskOrigin::Event),
+        Some(AskOrigin::Chat),
         Some(AskOrigin::Unknown),
         None,
     ];
@@ -511,7 +574,7 @@ async fn an_event_turn_prompt_names_only_registered_tools() {
     }
 }
 
-/// #12453 M24: `Cli`, `Mcp`, `Plan` and no origin, granted or not, get the
+/// #12453 M24: `Cli`, `Mcp` and `Plan`, granted or not, get the
 /// prompt the code at 2fa2f34224 built, byte for byte, both from
 /// `turn_prompt` and as the model receives it with no MCP server; so does
 /// `system_prompt`. #12453: with `memory_recall` loaded, `turn_prompt` is
@@ -520,11 +583,11 @@ async fn an_event_turn_prompt_names_only_registered_tools() {
 async fn a_full_turn_prompt_is_unchanged() {
     let loaded = [recall_name()];
     for granted in [false, true] {
+        // #12975: no origin is read-only, so its prompt is not this one.
         for origin in [
             Some(AskOrigin::Cli),
             Some(AskOrigin::Mcp),
             Some(AskOrigin::Plan),
-            None,
         ] {
             let (_tmp, home, prompt, _) = received(origin, false, granted).await;
             // #12453: every turn also carries the date line; pin the rest.
@@ -605,7 +668,7 @@ fn recall_name() -> String {
 /// `okg_search` receives it.
 fn palace() -> String {
     format!(
-        "Facts the owner told you earlier live in your memory palace. Call `{}` for them \
+        "Facts the owner told you earlier live in your memory. Call `{}` for them \
          before `{OKG_SEARCH_TOOL_NAME}`, and before you say you do not know.\n",
         recall_name()
     )
@@ -661,15 +724,20 @@ async fn a_home_without_trusty_memory_shows_no_palace_passage() {
 
 /// The system prompt exactly as `ask/mod.rs` built it at 2fa2f34224, copied
 /// verbatim, except #13178's one change: the static "Apart from ..., your
-/// tools are read-only" line is now "You cannot run commands.", and #12795's:
-/// "you cannot edit an existing file" became the `replace` revise sentence;
+/// tools are read-only" line is now "You cannot run commands.", #12795's:
+/// "you cannot edit an existing file" became the `replace` revise sentence,
+/// and #13439's: the memory-wording rule follows the Primary OKG line and
+/// `about_me` is for "memory settings", not "palace", and #12797's
+/// `handoff_status` passage after the proposal passage, and #12453 M66's: the
+/// shared rules come first and the local instructions stand under a heading;
 /// the pin for `a_full_turn_prompt_is_unchanged`.
 fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
     format!(
-        "{instructions}\n\n---\n\
+        "{shared}\n## Local assistant instructions\n\n{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
+         {memory_words}\
          You cannot run commands.\n\
          The one way to save a file is `{SAVE_MARKDOWN_TOOL_NAME}`: when the user asks you to write, \
          draft or save a document, save it with that tool (markdown text only, never a \
@@ -677,7 +745,7 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          document, pass its title or OKG path as `source`: the tool copies the document's own \
          text. Never retype or paraphrase a document into `content`; `content` is only for \
          text you wrote.\n\
-         For your model, tools, limits or palace, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
+         For your model, tools, limits or memory settings, call `{ABOUT_ME_TOOL_NAME}`; do not guess.\n\
          For a local Trusty service or its health, call `service_directory`; do not guess.\n\
          For a simple lookup of public facts, you may call `{WEB_SEARCH_TOOL_NAME}` and cite the \
          URLs it returns.\n\
@@ -687,12 +755,15 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          next message is that yes, call `{SEND_EMAIL_TOOL_NAME}` again with the same draft and the \
          approval id. Never say it was sent until a call with the approval id returns status \
          `sent`.\n\
-         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
-         Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
+         For coding tasks call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `tc` for Trusty Code. \
+         Use target `architect` only when asked to route through the Architect. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
          the call, tell the user the request is proposed and awaiting their approval, give the \
          `approve_command` it returned, and say you did not do the work yourself. Never say it \
          was handed off.\n\
+         When asked how a proposed or handed-off task stands, call `{HANDOFF_STATUS_TOOL_NAME}` \
+         with its key and give the state and result it returns. It only reads: never propose \
+         the task again to check on it, and never suggest a command for it.\n\
          Earlier turns are a record of what was said then, not current state. To report anything \
          a tool reads (tasks, messages, files, calendars), call that tool in this turn and quote \
          only what it returns; if you cannot call it, say you cannot read live state.\n\
@@ -721,9 +792,16 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          time; never add a time zone. A weekly rule takes one weekday; for several days, say \
          that is not supported yet and write no block. The block only proposes the task: say \
          it is scheduled only once the owner confirms it. Write no block unless the owner \
-         asked to schedule something, and never more than one.\n",
+         asked to schedule something, and never more than one. You cannot change a scheduled \
+         task. To edit one, propose a new one and ask the owner to delete the old one.\n",
+        // #13439: describe memory in plain words only.
+        memory_words = "In your reply, describe your memory in plain words: never name a \
+         palace, drawer, OKG, internal id or tool name. When a memory tool fails, say so in the \
+         plain words of its result.\n",
         // #12981: the instructions of this home's own skills; empty when none.
         skills = crate::ask::skills::skills_prompt(home),
+        // #12453 M66: the rules every assistant gets from the package.
+        shared = super::shared_rules_tests::shared_rules(),
         instructions = instructions.trim_end(),
         // #12832 (Dc4 UAT at 553b75d7e3): two short saves, a save before a claim.
         two_saves = crate::ask::save_markdown::TWO_SAVES,

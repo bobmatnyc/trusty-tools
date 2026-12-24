@@ -205,9 +205,16 @@ pub enum Begin {
 impl ThreadStore {
     /// The store of `home`. Touches no filesystem.
     pub fn for_home(home: &AssistantHome) -> Self {
+        Self::in_stores(&home.stores_dir(), home.id().as_str())
+    }
+
+    // #13876: the plan tick knows its store's directory, not its home.
+    /// The store of `assistant` inside its home's `stores` directory. Touches
+    /// no filesystem.
+    pub(crate) fn in_stores(stores: &Path, assistant: &str) -> Self {
         Self {
-            dir: home.stores_dir().join(THREADS_DIR),
-            assistant: home.id().to_string(),
+            dir: stores.join(THREADS_DIR),
+            assistant: assistant.to_string(),
         }
     }
 
@@ -225,6 +232,23 @@ impl ThreadStore {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(source) => Err(AskError::ThreadIo { path, source }),
         }
+    }
+
+    /// Whether the daemon finished the turn of `text` in `thread`. Reads only.
+    ///
+    /// Why: a poster that never got its reply must learn how the turn ended
+    /// without a re-post, which runs an unfinished turn again (#13876).
+    /// What: true only for a last turn that is `done`, holds a reply and has
+    /// this text, the turn [`Self::begin`] would answer. No file is `false`;
+    /// an unreadable one is an error, never an answer.
+    /// Test: `crate::plan::tests::late_reply_tests::a_turn_without_a_finished_record_is_settled_failed_as_before`.
+    pub(crate) fn is_answered(&self, thread: &ThreadRef, text: &str) -> Result<bool, AskError> {
+        let found = self.load(thread)?;
+        Ok(found.is_some_and(|thread| {
+            thread.turns.last().is_some_and(|turn| {
+                turn.state == TurnState::Done && turn.reply.is_some() && turn.text == text
+            })
+        }))
     }
 
     /// Open the key's turn for running, or return its stored reply.
@@ -375,6 +399,8 @@ impl OpenTurn {
                     answer: reply.clone(),
                     thread_key: None,
                     origin: None,
+                    // See #12453 R2: the thread turn's own id.
+                    turn_id: Some(t.turn_id.clone()),
                 })
             })
             .collect()

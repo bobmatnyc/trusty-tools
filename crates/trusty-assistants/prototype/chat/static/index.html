@@ -48,21 +48,29 @@ body { background: var(--trusty-content-bg); color: var(--trusty-text-primary); 
    #chrome by the script); its text and icons are --ta-ink, black or white by WCAG contrast. Bar 2 is the
    thread header with a 3 px line in the same colour. Outside bar 1 the colour is only that line. */
 #chrome { flex: none; --ta-color: var(--trusty-surface-raised); --ta-ink: var(--trusty-text-primary); }
-#assistant-bar { display: flex; align-items: center; gap: var(--trusty-space-3); min-height: 44px; box-sizing: border-box; padding: env(safe-area-inset-top) var(--side-r) 0 var(--side-l); background: var(--ta-color); color: var(--ta-ink); transition: background-color .2s ease, color .2s ease; }
-#ab-current { flex: 0 1 auto; display: flex; align-items: center; gap: var(--trusty-space-2); min-width: 0; }
+#assistant-bar { position: relative; display: flex; justify-content: center; align-items: center; gap: var(--trusty-space-3); min-height: 44px; box-sizing: border-box; padding: env(safe-area-inset-top) var(--side-r) 0 var(--side-l); background: var(--ta-color); color: var(--ta-ink); transition: background-color .2s ease, color .2s ease; }
+#usage-link { position: absolute; right: var(--side-r); display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: inherit; text-decoration: none; font-weight: 600; font-size: 21px; }
+#usage-link:hover, #usage-link:focus-visible { outline: 1px solid currentColor; outline-offset: -4px; }
+#ab-current { all: unset; cursor: pointer; min-height: 44px; max-width: calc(100% - 88px); flex: 0 1 auto; display: flex; align-items: center; gap: var(--trusty-space-2); min-width: 0; }
 .ab-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; font-family: var(--trusty-font); font-size: 15px; font-weight: 700; line-height: 1; }
 /* issue 12453: glyphs in bar 1 sit on the assistant colour itself (a ring, never a tint), so ink keeps its 4.5:1. */
 #ab-current .ab-icon { box-shadow: inset 0 0 0 1.5px currentColor; }
 #ab-name { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#assistant { flex: 0 1 auto; display: flex; gap: var(--trusty-space-1); min-width: 0; margin-left: auto; padding: 4px 2px; overflow-x: auto; scrollbar-width: none; }
-.ab-tab { --tab-color: var(--trusty-surface-raised); --tab-ink: var(--trusty-text-primary); all: unset; position: relative; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 4px; border-radius: var(--trusty-radius-lg); color: inherit; font-family: var(--trusty-font); font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: box-shadow .2s ease; }
-.ab-tab .ab-icon { width: 26px; height: 26px; font-size: 13px; background: var(--tab-color); color: var(--tab-ink); box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent); }
-.ab-tab:hover { box-shadow: 0 0 0 1px currentColor; }
-/* The selected tab is a card-coloured chip with the mark: a 3 px underline in the assistant's colour. */
-.ab-tab[aria-selected="true"] { background: var(--trusty-card-bg); color: var(--trusty-text-primary); font-weight: 700; box-shadow: inset 0 -3px 0 var(--ta-color), 0 0 0 1px var(--ta-ink); }
-.ab-tab:focus-visible { outline: 2px solid var(--ta-ink); outline-offset: 2px; }
-.ab-state { width: 7px; height: 7px; border-radius: 50%; background: currentColor; overflow: hidden; text-indent: 100%; white-space: nowrap; }
-.ab-state[hidden] { display: none; }
+#ab-current:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; border-radius: var(--trusty-radius-lg); }
+#ab-current:disabled { cursor: default; }
+#ab-current:disabled svg { display: none; }
+#ab-current svg { flex: none; }
+#assistant { position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 16; box-sizing: border-box; width: min(18rem, calc(100vw - 24px)); max-height: min(65dvh, calc(100dvh - 64px)); overflow-y: auto; padding: 6px; background: var(--trusty-card-bg); color: var(--trusty-text-primary); border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius-lg); box-shadow: var(--trusty-shadow-lg); }
+#assistant[hidden], .ab-state[hidden] { display: none; }
+.ab-item { all: unset; box-sizing: border-box; display: flex; width: 100%; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border-radius: var(--trusty-radius); --tab-color: var(--trusty-surface-raised); --tab-ink: var(--trusty-text-primary); cursor: pointer; font-size: 15px; transition: box-shadow .2s ease; }
+.ab-item .ab-icon { width: 26px; height: 26px; font-size: 13px; background: var(--tab-color); color: var(--tab-ink); }
+.ab-item:hover { box-shadow: inset 0 0 0 1px var(--trusty-border); }
+.ab-item:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.ab-item[aria-checked="true"] { font-weight: 700; }
+.ab-item[aria-checked="true"]::after { content: ""; width: 6px; height: 11px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); margin: 0 4px 3px 0; flex: none; }
+.ab-label { flex: 1; overflow-wrap: anywhere; }
+.ab-state { flex: none; font-size: 12px; }
+#ab-notice { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty-space-2); align-items: center; padding: var(--trusty-space-2) var(--side-r) var(--trusty-space-2) var(--side-l); border-top: 3px solid var(--ta-color); transition: border-color .2s ease; }
 .icon-btn { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; color: var(--trusty-text-primary); background: var(--trusty-surface-raised); cursor: pointer; }
 .icon-btn svg { width: 20px; height: 20px; }
@@ -206,7 +214,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #tasks { font-size: 13px; }
 #activity { flex-basis: 100%; font-size: 12px; color: var(--trusty-text-muted); }
 #activity[data-state="failed"] { color: var(--trusty-danger); }
-@media (prefers-reduced-motion: reduce) { #drawer, #assistant-bar, header, .ab-tab { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #drawer, #assistant-bar, header, .ab-item { transition: none; } }
 .chips { display: flex; flex-wrap: wrap; gap: var(--trusty-space-1); margin-top: var(--trusty-space-1); }
 .chip { font-size: 12px; padding: 1px var(--trusty-space-2); border-radius: var(--trusty-radius-sm); border: 1px solid var(--trusty-border-strong); background: var(--trusty-card-bg); color: var(--trusty-text-secondary); }
 .chip button { all: unset; cursor: pointer; margin-left: 6px; color: var(--trusty-text-muted); }
@@ -286,6 +294,22 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #project-list { list-style: none; margin: 0; padding: var(--trusty-space-1) var(--trusty-space-3); max-height: 50dvh; overflow-y: auto; }
 #project-list li button { all: unset; cursor: pointer; display: block; padding: 6px 0; color: var(--trusty-accent); }
 #project-list li button[aria-current="true"] { font-weight: 700; }
+/* issue 13525: the editable reply dialog. Page memory only; the marks are display only. */
+.draft-edit { margin: 4px var(--trusty-space-2) 0 0; }
+#draft-dialog { width: min(40rem, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
+#draft-dialog[open] { display: flex; flex-direction: column; }
+#draft-dialog::backdrop { background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
+#draft-dialog h2 { font-family: var(--trusty-display); font-size: 14px; margin: 0; padding: var(--trusty-space-2) var(--trusty-space-3); border-bottom: 1px solid var(--trusty-border); }
+#draft-dialog .draft-body { overflow-y: auto; padding: var(--trusty-space-2) var(--trusty-space-3); display: flex; flex-direction: column; gap: var(--trusty-space-2); }
+#draft-text { width: 100%; min-height: 10rem; box-sizing: border-box; font: inherit; font-size: 14px; resize: vertical; }
+#draft-marks { white-space: pre-wrap; font-size: 13px; padding: var(--trusty-space-2); border: 1px dashed var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); }
+#draft-marks mark { background: color-mix(in srgb, var(--trusty-warning) 30%, transparent); color: inherit; }
+.draft-label { font-size: 12px; color: var(--trusty-text-muted); margin: 0; }
+#draft-source { font-size: 12px; margin: 0; }
+#draft-source dt { color: var(--trusty-text-muted); }
+#draft-source dd { margin: 0 0 4px; overflow-wrap: anywhere; }
+#draft-mailto { color: var(--trusty-accent); font-size: 13px; }
+.draft-foot .spacer { margin-right: auto; }
 /* issue 12616: thread selection covers the whole screen; back returns to the open thread. */
 #threads-screen { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--trusty-content-bg); padding-top: env(safe-area-inset-top); }
 #threads-screen[hidden] { display: none; }
@@ -298,6 +322,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #threads-list h3 { font-family: var(--trusty-display); font-size: 13px; margin: var(--trusty-space-3) 0 var(--trusty-space-1); }
 #threads-list ul { list-style: none; margin: 0; padding-left: 0; }
 #threads-list ul ul { padding-left: var(--trusty-space-4); border-left: 1.5px solid var(--trusty-border); }
+.thread-line { display: flex; align-items: center; gap: 8px; }
+.thread-line .trow { flex: 1; min-width: 0; }
+.trow:focus-visible, .delete-thread:focus-visible { outline: 2px solid var(--trusty-accent); outline-offset: 2px; }
+.delete-thread { all: unset; cursor: pointer; flex: none; display: grid; place-items: center; width: 44px; height: 44px; color: var(--trusty-text-muted); border-radius: 50%; }
+.delete-thread:hover, .delete-thread:focus-visible { color: var(--trusty-danger); background: var(--trusty-danger-soft); }
+#delete-dialog { box-sizing: border-box; width: min(25rem, calc(100vw - 32px)); border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius-lg); background: var(--trusty-card-bg); color: var(--trusty-text-primary); padding: 22px; box-shadow: var(--trusty-shadow-lg); }
+#delete-dialog::backdrop { background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
+#delete-dialog h2 { margin: 0; font-size: 20px; }
+#delete-target { overflow-wrap: anywhere; font-weight: 600; }
+#delete-error, #delete-confirm { color: var(--trusty-danger); }
+#delete-confirm { border-color: currentColor; }
+.delete-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .trow { all: unset; cursor: pointer; display: block; padding: 6px 0; overflow-wrap: anywhere; }
 .trow .tname { color: var(--trusty-text-primary); }
 .trow .tsub { display: block; font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-muted); }
@@ -318,10 +354,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .sched-note { margin: var(--trusty-space-2) 0 0; font-size: 13px; font-style: italic; color: var(--trusty-text-muted); }
 /* A scheduled run shown in the thread whose card made its plan. */
 .sched-sent { margin: 0 0 var(--trusty-space-1); font-family: var(--trusty-mono); font-size: 12px; color: var(--trusty-text-muted); }
-/* issue 12453 (MB183c): at 820 px and below a tab shows its icon only; its name stays for assistive tech. */
 @media (max-width: 820px) {
-  .ab-tab { padding: 0 4px; }
-  .ab-tab .ab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .ab-item { min-height: 48px; padding-inline: 12px; font-size: 16px; }
 }
 @media (max-width: 640px) {
   body { font-size: 16px; }
@@ -333,11 +367,16 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 </style>
 </head>
 <body>
-<!-- #12453 (MB183c): bar 1 names the selected assistant and holds the switch, one tab per assistant; bar 2 is the thread. -->
+<!-- #12453: the centered menu follows the iPhone assistant picker. -->
 <div id="chrome">
 <div id="assistant-bar">
-  <div id="ab-current"><span id="ab-icon" class="ab-icon" aria-hidden="true"></span><span id="ab-name"></span></div>
-  <div id="assistant" role="tablist" aria-label="Assistant"></div>
+  <button id="ab-current" type="button" aria-haspopup="menu" aria-controls="assistant" aria-expanded="false" disabled>
+    <span id="ab-icon" class="ab-icon" aria-hidden="true"></span><span id="ab-name">Choose assistant</span>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg>
+    <span id="ab-notice" hidden aria-hidden="true"></span>
+  </button>
+  <a id="usage-link" href="/usage" title="Usage costs" aria-label="Usage costs">$</a>
+  <div id="assistant" role="menu" aria-label="Choose assistant" hidden></div>
 </div>
 <header>
   <button type="button" class="icon-btn" id="menu-btn" aria-label="Threads" title="All threads" aria-controls="threads-screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
@@ -365,7 +404,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   </div>
 </header>
 </div>
-<div id="events" role="tabpanel"></div>
+<div id="events" role="region" aria-labelledby="ab-name"></div>
 <section id="drawer" aria-label="Briefs, delegated tasks and scheduled plans" inert>
   <div class="inner">
     <h2>Briefs</h2>
@@ -386,7 +425,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   <div id="compose-box">
     <button type="button" class="btn btn-ghost" id="attach-btn" aria-label="Attach file" title="Attach a file, or drop or paste one (kept on this machine, 5 MB max)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
     <button type="button" class="btn btn-ghost" id="docs-btn" aria-label="Attach from documents" title="Attach from your document folders (read-only, 5 MB max)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
-    <textarea id="text" rows="1" aria-label="Message" placeholder="Message the assistant…" title="Enter sends, Shift+Enter inserts a newline"></textarea>
+    <textarea id="text" rows="1" aria-label="Message" placeholder="Message the assistant…" title="Enter sends, Shift+Enter inserts a newline. Start with /digest to ask for a digest with reply drafts (never sent)."></textarea>
     <button type="submit" class="btn btn-primary" id="send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
   </div>
 </form>
@@ -403,6 +442,16 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   </div>
   <div id="threads-list"></div>
 </section>
+<dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-target delete-description">
+  <h2 id="delete-title">Delete thread?</h2>
+  <p id="delete-target"></p>
+  <p id="delete-description">This removes the thread from your list. A local recovery copy remains. Branches, files and scheduled tasks are kept.</p>
+  <p id="delete-error" role="alert" hidden></p>
+  <div class="delete-actions">
+    <button type="button" class="btn" id="delete-cancel" autofocus>Cancel</button>
+    <button type="button" class="btn" id="delete-confirm">Delete thread</button>
+  </div>
+</dialog>
 <dialog id="project-dialog" aria-labelledby="project-title">
   <h2 id="project-title">Move this thread to a project</h2>
   <ul id="project-list" aria-label="Projects"></ul>
@@ -420,6 +469,25 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     <span id="docs-count" class="mono"></span>
     <button type="button" class="btn btn-sm" id="docs-cancel">Cancel</button>
     <button type="button" class="btn btn-sm btn-primary" id="docs-attach" disabled>Attach</button>
+  </div>
+</dialog>
+<dialog id="draft-dialog" aria-labelledby="draft-title">
+  <h2 id="draft-title">Edit draft (not sent)</h2>
+  <div class="draft-body">
+    <textarea id="draft-text" aria-label="Draft text" spellcheck="true"></textarea>
+    <p class="draft-label" id="draft-flag-note"></p>
+    <div id="draft-marks" aria-label="The draft as written, flagged spans marked"></div>
+    <dl id="draft-source" aria-label="Source">
+      <dt>Thread</dt><dd id="draft-thread" class="mono"></dd>
+      <dt>Messages</dt><dd id="draft-messages" class="mono"></dd>
+    </dl>
+  </div>
+  <div class="docs-foot draft-foot">
+    <span class="draft-label spacer">Kept on this page only; a reload drops the edit.</span>
+    <button type="button" class="btn btn-sm" id="draft-discard">Discard</button>
+    <button type="button" class="btn btn-sm" id="draft-copy">Copy</button>
+    <a id="draft-mailto" href="mailto:">Open in mail client</a>
+    <button type="button" class="btn btn-sm btn-primary" id="draft-close">Close</button>
   </div>
 </dialog>
 <script>
@@ -485,6 +553,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const restorable = (t, aid, tid) => !!t && t.id === tid && t.assistant === aid && Array.isArray(t.turns) &&
     !t.turns.some((x) => x && x.state === "open");
   let listRequest = 0;
+  // Ignore late reads of a thread removed in this window.
+  const removedThreads = new Set();
 
   function view(aid) {
     let v = views.get(aid);
@@ -1080,6 +1150,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     let t;
     try { t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(tid))); }
     catch (e) { say("request refresh failed: " + e.message, aid); return; }
+    if (removedThreads.has(threadURL(aid, tid))) return;
     const saved = snapshots.get(threadURL(aid, tid)); // #12453: the finished turn into the snapshot, never an older read
     if (t && t.id === tid && t.assistant === aid && Array.isArray(t.turns) && !(saved && saved.updated > t.updated)) {
       remember(threadURL(aid, tid), t);
@@ -1420,9 +1491,69 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     sub.textContent = [t.assistant, t.project, when(t.updated)].filter(Boolean).join(" \u00b7 ");
     b.append(name, ...(waitingOf(t) ? [waitBadge(waitingOf(t))] : []), sub); // #12453: nothing at 0
     b.onclick = () => openThread(t.assistant, t.id);
-    const li = document.createElement("li"); li.append(b);
+    const remove = el("button", "delete-thread");
+    remove.type = "button"; remove.title = "Delete thread";
+    remove.setAttribute("aria-label", "Delete " + threadName(t) + " · " + t.assistant);
+    remove.setAttribute("aria-haspopup", "dialog");
+    const icon = svgEl("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
+      "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+    icon.append(svgEl("path", { d: "M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7" }));
+    remove.append(icon);
+    remove.onclick = () => {
+      deleteTarget = t;
+      $("delete-target").textContent = threadName(t) + " · " + t.assistant;
+      $("delete-error").hidden = true;
+      $("delete-dialog").showModal();
+    };
+    const row = el("div", "thread-line"); row.append(b, remove);
+    const li = document.createElement("li"); li.append(row);
     return li;
   }
+
+  let deleteTarget = null;
+  const deleteDialog = $("delete-dialog"), confirmDelete = $("delete-confirm");
+  deleteDialog.oncancel = (event) => { if (confirmDelete.disabled) event.preventDefault(); };
+  deleteDialog.onclose = () => { deleteTarget = null; };
+  $("delete-cancel").onclick = () => deleteDialog.close();
+  confirmDelete.onclick = async () => {
+    if (!deleteTarget || confirmDelete.disabled) return;
+    const { assistant: aid, id: tid } = deleteTarget;
+    confirmDelete.disabled = $("delete-cancel").disabled = true;
+    $("delete-error").hidden = true;
+    try {
+      const result = await api(aid, "/api/threads/" + encodeURIComponent(tid) + "/delete", {});
+      if (result.deleted !== tid) throw new Error("Deletion was not confirmed.");
+    } catch (error) {
+      $("delete-error").textContent = error.message.startsWith("409 ")
+        ? "Finish or stop the active reply before deleting this thread."
+        : "Couldn’t confirm deletion. Reopen the list to check before trying again.";
+      $("delete-error").hidden = false;
+      return;
+    } finally {
+      confirmDelete.disabled = $("delete-cancel").disabled = false;
+    }
+    deleteDialog.close();
+    ++listRequest;
+    removedThreads.add(threadURL(aid, tid));
+    const selected = snapshots.get("selected");
+    if (selected?.aid === aid && selected.tid === tid) snapshots.delete("selected");
+    snapshots.delete("/api/threads");
+    snapshots.delete("/api/threads?assistant=" + encodeURIComponent(aid));
+    remember(threadURL(aid, tid), undefined);
+    tv.items = tv.items.filter(t => t.assistant !== aid || t.id !== tid);
+    const v = views.get(aid);
+    if (v && v.threadId === tid) {
+      v.openRequest = (v.openRequest || 0) + 1;
+      v.opening = v.unconfirmed = false;
+      v.thread.replaceChildren(); v.threadInfo = v.threadId = null; v.bubbles.clear();
+      v.status = ""; v.unread = false;
+      if (aid === current) { refreshHeader(); paintStatus(); }
+      renderSelector();
+    }
+    paintThreads();
+    $("tab-" + tv.tab).focus();
+  };
+
   function paintThreads() {
     const list = $("threads-list"), items = tv.items;
     $("tab-projects").setAttribute("aria-selected", String(tv.tab === "projects"));
@@ -1582,6 +1713,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try { fresh = await getJson(url); } catch (e) { failed = e; }
     if (v.openRequest !== request) return;
     v.opening = false;
+    if (removedThreads.has(url)) { refreshHeader(); return; }
     const confirmed = !failed && fresh.id === tid && fresh.assistant === aid;
     if (confirmed) v.unconfirmed = false; // the composer frees before the thread draws, as a plain open leaves it
     if (failed && failed.status === 404) { // #12453: the thread is gone; its snapshot goes with it
@@ -1640,7 +1772,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     v.loaded = true;
     let items = [];
     const url = "/api/threads?assistant=" + encodeURIComponent(aid);
-    try { const d = await getJson(url); remember(url, d); items = Array.isArray(d.threads) ? d.threads : []; }
+    try {
+      const d = await getJson(url);
+      items = (Array.isArray(d.threads) ? d.threads : []).filter(t => !removedThreads.has(threadURL(aid, t.id)));
+      remember(url, { ...d, threads: items });
+    }
     catch (e) { items = []; }
     if (v.openRequest !== request || v.inflight || aid !== current) { if (!v.threadId) v.loaded = false; return; } // #12453
     const newest = items.find((t) => t.assistant === aid);
@@ -1673,42 +1809,38 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // The colour reaches the page only as these two custom properties, both validated hex.
   const paintLook = (node, look, name) => { node.style.cssText = "--" + name + "-color:" + look.color + ";--" + name + "-ink:" + look.ink; };
 
-  // #12453 (MB183c): one tab per assistant in bar 1. A tab is built once and updated in place, so a
-  // keyboard user keeps focus across a switch. Icons and names are textContent only.
+  // Keep menu items stable while streaming so progress updates preserve focus.
+  const picker = $("ab-current"), menu = $("assistant");
   function renderSelector() {
+    const notices = [];
     views.forEach((v, aid) => {
       if (!v.info) return;
-      if (!v.tab) {
-        const tab = el("button", "ab-tab"), icon = el("span", "ab-icon"), label = el("span", "ab-label"), state = el("span", "ab-state");
-        tab.type = "button"; tab.id = "ab-tab-" + aid; tab.dataset.aid = aid;
-        tab.setAttribute("role", "tab"); tab.setAttribute("aria-controls", "events"); icon.setAttribute("aria-hidden", "true");
-        tab.append(icon, label, state);
-        $("assistant").append(tab);
-        v.tab = { tab, icon, label, state };
+      if (!v.choice) {
+        const item = el("button", "ab-item"), icon = el("span", "ab-icon"), label = el("span", "ab-label"), state = el("span", "ab-state");
+        item.type = "button"; item.dataset.aid = aid; item.tabIndex = -1;
+        item.setAttribute("role", "menuitemradio"); icon.setAttribute("aria-hidden", "true");
+        item.append(icon, label, state);
+        menu.append(item);
+        v.choice = { item, icon, label, state };
       }
-      const t = v.tab, on = aid === current, note = v.inflight ? "answering" : v.unread ? "new reply" : "";
+      const t = v.choice, note = v.inflight ? "answering" : v.unread ? "new reply" : "";
       v.look = lookOf(v.info);
-      paintLook(t.tab, v.look, "tab");
-      t.icon.textContent = v.look.icon; t.label.textContent = v.info.name;
-      t.state.textContent = note ? ", " + note : ""; t.state.hidden = !note;
-      t.tab.title = v.info.name + (note ? " · " + note : "");
-      t.tab.setAttribute("aria-selected", on ? "true" : "false"); t.tab.tabIndex = on ? 0 : -1;
+      paintLook(t.item, v.look, "tab");
+      t.icon.textContent = v.look.icon; t.label.textContent = v.info.name || aid;
+      t.state.textContent = note; t.state.hidden = !note;
+      t.item.setAttribute("aria-checked", String(aid === current));
+      if (note) notices.push(t.label.textContent + " " + note);
     });
-    const v = current && views.get(current);
-    if (!current) return;
-    if (!v || !v.tab) {
-      // #12453: an assistant missing from the list (a thread of one registered later) gets a neutral bar 1
-      // carrying its id; it never keeps the previous assistant's look, and the first tab stays reachable.
-      $("chrome").style.cssText = "";
-      $("ab-icon").textContent = "?"; $("ab-name").textContent = current;
-      $("events").setAttribute("aria-labelledby", "ab-name");
-      const first = [...views.values()].find((x) => x.tab);
-      if (first) first.tab.tab.tabIndex = 0;
-      return;
-    }
-    paintLook($("chrome"), v.look, "ta");
-    $("ab-icon").textContent = v.look.icon; $("ab-name").textContent = v.info.name;
-    $("events").setAttribute("aria-labelledby", v.tab.tab.id);
+    const v = views.get(current);
+    if (v && v.choice) paintLook($("chrome"), v.look, "ta");
+    else $("chrome").style.cssText = "";
+    $("ab-icon").textContent = v && v.choice ? v.look.icon : "?";
+    $("ab-name").textContent = v?.info?.name || current || "Choose assistant";
+    $("ab-notice").hidden = !notices.length;
+    picker.disabled = !menu.children.length;
+    if (picker.disabled) closePicker();
+    picker.setAttribute("aria-label", ["Choose assistant", $("ab-name").textContent, ...notices].join(", "));
+    picker.title = notices.join(", ") || "Choose assistant";
   }
 
   async function api(aid, path, body, raw) {
@@ -1934,6 +2066,70 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (ok) { b.dataset.done = "1"; setTimeout(() => { delete b.dataset.done; }, 1500); }
     });
   }
+
+  // #13525 draft dialog begin: a reply's drafts, edited in page memory only. Nothing here stores or sends.
+  // A draft is { text, source: { thread_id, message_ids }, flags: [{ start, end, rule, match }] };
+  // start and end are code point indices into text (Array.from), end exclusive. A reload drops every edit.
+  const draftEdits = new Map(); // draft key -> the owner's edited text
+  let draftOpen = null; // the key of the draft in the dialog
+  // The draft cut into plain and flagged runs. A flag out of range or overlapping an earlier one is not marked.
+  function draftRuns(text, flags) {
+    const cps = Array.from(text), runs = [];
+    const ok = (f) => f && Number.isInteger(f.start) && Number.isInteger(f.end) && f.start >= 0 && f.start < f.end && f.end <= cps.length;
+    const sorted = (Array.isArray(flags) ? flags : []).filter(ok).sort((a, b) => a.start - b.start);
+    let at = 0;
+    for (const f of sorted) {
+      if (f.start < at) continue;
+      if (f.start > at) runs.push({ text: cps.slice(at, f.start).join("") });
+      runs.push({ text: cps.slice(f.start, f.end).join(""), rule: String(f.rule || "flagged") });
+      at = f.end;
+    }
+    if (at < cps.length) runs.push({ text: cps.slice(at).join("") });
+    return runs;
+  }
+  const draftMailto = (text) => "mailto:?body=" + encodeURIComponent(text);
+  function openDraft(key, d) {
+    draftOpen = key;
+    const text = draftEdits.has(key) ? draftEdits.get(key) : d.text;
+    $("draft-text").value = text;
+    $("draft-mailto").href = draftMailto(text);
+    const runs = draftRuns(d.text, d.flags), box = $("draft-marks");
+    box.replaceChildren();
+    for (const r of runs) {
+      if (!r.rule) { box.append(document.createTextNode(r.text)); continue; }
+      const m = el("mark"); m.title = r.rule; m.textContent = r.text; box.append(m);
+    }
+    const n = runs.filter((r) => r.rule).length;
+    $("draft-flag-note").textContent = n ? n + " flagged span" + (n === 1 ? "" : "s") + " in the draft as written (hover for the rule):"
+      : "No flagged spans in the draft as written:";
+    const src = d.source || {}, ids = Array.isArray(src.message_ids) ? src.message_ids.map(String) : [];
+    $("draft-thread").textContent = typeof src.thread_id === "string" && src.thread_id ? src.thread_id : "none";
+    $("draft-messages").textContent = ids.length ? ids.join(", ") : "none";
+    $("draft-dialog").showModal();
+  }
+  // One Edit control per draft, under the reply; a draft without text is skipped.
+  function addDraftControls(ev, turnId, drafts) {
+    if (!Array.isArray(drafts)) return;
+    const shown = drafts.filter((d) => d && typeof d.text === "string");
+    shown.forEach((d, i) => {
+      const b = el("button", "btn btn-sm draft-edit");
+      b.type = "button"; b.textContent = shown.length > 1 ? "Edit draft " + (i + 1) : "Edit draft";
+      b.onclick = () => openDraft(turnId + "/" + i, d);
+      (ev.extra || ev).append(b);
+    });
+  }
+  $("draft-text").oninput = () => {
+    if (draftOpen === null) return;
+    draftEdits.set(draftOpen, $("draft-text").value);
+    $("draft-mailto").href = draftMailto($("draft-text").value);
+  };
+  $("draft-copy").onclick = async () => { say(await copyText($("draft-text").value) ? "draft copied" : "copy failed"); };
+  $("draft-discard").onclick = () => {
+    if (draftOpen !== null) draftEdits.delete(draftOpen);
+    draftOpen = null; $("draft-text").value = ""; $("draft-dialog").close();
+  };
+  $("draft-close").onclick = () => { draftOpen = null; $("draft-dialog").close(); };
+  // #13525 draft dialog end
 
   // Client-side only: puts text on the clipboard; no request is made.
   async function copyText(text) {
@@ -2162,7 +2358,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   };
 
   // aid is fixed when the owner presses send; switching assistant later does not change it.
-  async function send(aid, text, atts) {
+  // #13525: a message typed as "/digest <text>" asks for a digest turn: the prefix is stripped and the
+  // turn carries kind "digest". Any other message carries no kind.
+  const DIGEST_PREFIX = "/digest ";
+  async function send(aid, text, atts, kind) {
     const v = view(aid);
     v.openRequest = (v.openRequest || 0) + 1; // #12453: an open still loading does not replace this thread
     v.submitting = true; // #12453: Send reads "Sending message" until the server takes the turn
@@ -2174,6 +2373,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     let turnId, turnThread = v.threadId;
     try {
       const body = { text, attachments: atts.map((a) => a.id) };
+      if (kind) body.kind = kind; // #13525
       if (v.threadId) body.thread_id = v.threadId; // #12617: the turn lands in the open thread; none makes one
       const d = await api(aid, "/api/chat/turn", body);
       turnId = d.turn_id; setThread(aid, d.thread); turnThread = d.thread && d.thread.id;
@@ -2184,7 +2384,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
       // #12453: the text and attachments go back into the message box, unless the owner moved on or typed again.
       if (aid === current && v.threadId === turnThread && !$("text").value) {
-        $("text").value = text; fitText();
+        $("text").value = (kind === "digest" ? DIGEST_PREFIX : "") + text; fitText(); // #13525: as typed
         const pendingIDs = new Set(v.pending.map((a) => a.id));
         v.pending.unshift(...atts.filter((a) => !pendingIDs.has(a.id)));
         renderPending();
@@ -2261,6 +2461,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     es.addEventListener("delegation", delegated);
     es.addEventListener("handoff", delegated);
     es.addEventListener("no_write_tools", () => noWriteNote(ev)); // #13193: sent only for owner false
+    es.addEventListener("drafts", (e) => { // #13525: display only; the drafts never go back to the server
+      let d = null;
+      try { d = JSON.parse(e.data); } catch (err) { return; }
+      addDraftControls(ev, turnId, d && d.drafts);
+    });
     const finish = (msg) => {
       if (settled) return; // #12984: one settle per turn, whichever paths reach it
       es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
@@ -2466,7 +2671,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     v.pending = [];
     renderPending();
     $("text").value = ""; fitText();
-    send(current, text, atts);
+    const digest = text.startsWith(DIGEST_PREFIX) && text.slice(DIGEST_PREFIX.length).trim(); // #13525
+    if (digest) send(current, digest, atts, "digest");
+    else send(current, text, atts);
   };
   $("text").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("compose").requestSubmit(); }
@@ -2483,18 +2690,42 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     clearDrawer(); if (drawerOpen) loadDrawer(aid);
     scrollEnd(v.thread);
   }
-  // #12453 (MB183c): a tab click (or Enter / Space on it) does what the old dropdown did; arrows,
-  // Home and End move focus along the tabs without switching (manual activation).
-  $("assistant").onclick = (e) => {
-    const tab = e.target && e.target.closest ? e.target.closest('[role="tab"]') : null;
-    if (tab && tab.dataset.aid && tab.dataset.aid !== current) select(tab.dataset.aid);
+  function closePicker(restore = false) {
+    menu.hidden = true;
+    picker.setAttribute("aria-expanded", "false");
+    if (restore && picker.focus) picker.focus();
+  }
+  function openPicker(last = false) {
+    if (picker.disabled) return;
+    menu.hidden = false;
+    picker.setAttribute("aria-expanded", "true");
+    const items = menu.children;
+    (last ? items[items.length - 1] : views.get(current)?.choice?.item || items[0]).focus();
+  }
+  picker.onclick = () => menu.hidden ? openPicker() : closePicker(true);
+  picker.onkeydown = (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault(); openPicker(e.key === "ArrowUp");
   };
-  $("assistant").onkeydown = (e) => {
-    const tabs = [...views.values()].filter((v) => v.tab).map((v) => v.tab.tab), at = tabs.indexOf(document.activeElement);
-    const to = at < 0 ? undefined : { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  menu.onclick = (e) => {
+    const item = e.target.closest('[role="menuitemradio"]');
+    if (!item) return;
+    closePicker(true);
+    if (item.dataset.aid !== current) select(item.dataset.aid);
+  };
+  menu.onkeydown = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); closePicker(true); return; }
+    const items = [...menu.children], at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key];
     if (to === undefined) return;
-    e.preventDefault(); tabs[(to + tabs.length) % tabs.length].focus();
+    e.preventDefault(); items[(to + items.length) % items.length].focus();
   };
+  if (document.addEventListener) {
+    const outside = (e) => { if (!menu.hidden && !$("assistant-bar").contains(e.target)) closePicker(); };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    if (window.addEventListener) window.addEventListener("blur", () => closePicker());
+  }
 
   // The selector lists what the backend serves (live: the console's instance list).
   async function loadAssistants() {
@@ -2508,7 +2739,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       remember("assistants", d.assistants.map(({ id, name, look }) => ({ id, name, look }))); // #12453
       d.assistants.forEach((a) => { view(a.id).info = a; });
       const ids = d.assistants.map((a) => a.id);
-      for (const [id, v] of views) if (!ids.includes(id)) { v.thread.remove(); if (v.tab) v.tab.tab.remove(); views.delete(id); }
+      for (const [id, v] of views) if (!ids.includes(id)) { v.thread.remove(); if (v.choice) v.choice.item.remove(); views.delete(id); }
       if (!ids.length) { current = null; remember("selected", undefined); refreshHeader(); renderSelector(); return; }
       select(current && ids.includes(current) ? current : ids.includes(d.default) ? d.default : ids[0]);
     } catch (e) {

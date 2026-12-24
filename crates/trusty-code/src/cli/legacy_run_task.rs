@@ -40,8 +40,10 @@ use anyhow::Result;
 use tracing::info;
 
 use trusty_code::llm::{DispatchingLlmClient, InferenceAdapter};
+use trusty_code::mode::{HarnessMode, resolve_run_mode};
 use trusty_code::plugins::is_valid_namespaced_name;
 use trusty_code::run_task::{ExitCode, RunTaskParams, execute_run_task};
+use trusty_code::session::managed_id::MANAGED_SESSION_ID_ENV;
 
 /// Environment variable that overrides the engineer model for a single run (#1035).
 // #12707: one constant, shared with the daemon-path resolver.
@@ -94,6 +96,7 @@ pub async fn run(
     max_turns_flag: Option<u32>,
     pm_provider: Option<trusty_code::provider::RouteProvider>,
     engineer_provider: Option<trusty_code::provider::RouteProvider>,
+    mode: Option<&str>,
 ) -> Result<()> {
     // #8030/#8128: resolve the two top-level overrides' flag-then-env tiers
     // here, so `RunTaskParams` carries an already-settled value. A zero turn
@@ -110,6 +113,12 @@ pub async fn run(
         eprintln!("tcode run-task: {e}");
         process::exit(ExitCode::ConfigError.code());
     }
+    // #12707: this path has no tm pm-guard, so it refuses a managed pane.
+    let managed = std::env::var(MANAGED_SESSION_ID_ENV).ok();
+    if let Err(e) = refuse_managed_session(managed.as_deref()) {
+        eprintln!("tcode run-task: {e}");
+        process::exit(ExitCode::ConfigError.code());
+    }
 
     // Resolve canonical project root (path-traversal-safe: canonicalize collapses
     // any `..` so the project root is a real, existing directory).
@@ -123,6 +132,12 @@ pub async fn run(
             process::exit(ExitCode::ConfigError.code());
         }
     };
+
+    // #13775: this path has no micro mode, and the sandbox must not be missed.
+    if let Err(e) = refuse_micro_mode(mode, &project_root) {
+        eprintln!("tcode run-task: {e}");
+        process::exit(ExitCode::ConfigError.code());
+    }
 
     // #2074: same materialization the daemon path runs in `serve::build_router`,
     // so the in-process legacy path does not silently skip provenance.
@@ -277,11 +292,54 @@ fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>> {
     Ok(Arc::new(DispatchingLlmClient::new()))
 }
 
+/// Refuse to run in a tm-managed session (fail-closed).
+///
+/// Why (#12707): this in-process path builds its permission gate with no tm
+/// pm-guard, so in a managed pane its tool calls would skip tm's policy.
+/// What: `Err` when `value` (the [`MANAGED_SESSION_ID_ENV`] value) is set and
+/// not blank, whether or not it parses; `Ok` otherwise.
+/// Test: `tests::legacy_path_refuses_a_managed_session`.
+fn refuse_managed_session(value: Option<&str>) -> Result<()> {
+    match value {
+        Some(id) if !id.trim().is_empty() => anyhow::bail!(
+            "--legacy-in-process cannot run in a tm-managed session \
+             ({MANAGED_SESSION_ID_ENV} is set): this path has no tm pm-guard check. \
+             Drop --legacy-in-process to run through the daemon, which checks every tool call"
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// Refuse a run for which micro mode is selected (#13775).
+///
+/// Test: `tests/cli_e2e.rs::the_in_process_path_refuses_micro_mode`.
+fn refuse_micro_mode(requested: Option<&str>, project_root: &Path) -> Result<()> {
+    let mode = resolve_run_mode(requested, Some(project_root), None)?;
+    if mode == HarnessMode::Micro {
+        anyhow::bail!("--legacy-in-process has no micro mode; drop it to run through the daemon");
+    }
+    Ok(())
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
-    use super::{build_llm_client, validate_agent_name};
+    use super::{build_llm_client, refuse_managed_session, validate_agent_name};
+
+    /// (#12707, fail-closed) A set `TM_MANAGED_SESSION_ID` refuses the
+    /// legacy path, valid id or not; unset or blank runs as before.
+    /// Test: this test.
+    #[test]
+    fn legacy_path_refuses_a_managed_session() {
+        for value in [None, Some(""), Some("  ")] {
+            assert!(refuse_managed_session(value).is_ok(), "{value:?}");
+        }
+        for value in ["0b8f6a52-1c3d-4e5f-8a9b-0c1d2e3f4a5b", "not-a-uuid"] {
+            let err = refuse_managed_session(Some(value)).expect_err(value);
+            assert!(err.to_string().contains("TM_MANAGED_SESSION_ID"), "{err}");
+        }
+    }
 
     /// `build_llm_client` must succeed even when `OPENROUTER_API_KEY` is unset
     /// — a pure-Bedrock run (`TCODE_ENGINEER_MODEL=bedrock/...`) must not be

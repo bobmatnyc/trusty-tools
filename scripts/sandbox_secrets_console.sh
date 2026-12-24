@@ -17,8 +17,11 @@
 #            <secrets-bin> serve --idle-timeout-secs <N> --socket <socket>
 #     env -i HOME=<dir>/home PATH=/usr/bin:/bin TRUSTY_SANDBOX=1 \
 #            TRUSTY_DATA_DIR_OVERRIDE=<dir>/data TRUSTY_MPM_ROOT=<dir>/mpm \
-#            TRUSTY_SECRETS_EXTERNAL=1 \
+#            TRUSTY_SECRETS_EXTERNAL=1 [ARCHITECT_PROJECT_DIR=<caller's>] \
 #            <console-bin> serve --http <bind>
+#   ARCHITECT_PROJECT_DIR (#12717) reaches the console only when the caller
+#   set it non-empty; it names the Architect directory the console's
+#   `architect-dashboard` mount serves. The secrets server never gets it.
 #   <socket> is <dir>/home/.trusty-tools/trusty-secrets/secrets.sock, where
 #   the console dials. No other variable reaches either child. Under these
 #   variables trusty-secrets reads `file` consent from
@@ -393,6 +396,12 @@ CONSOLE_PATH="$SANDBOX_PATH"
 [ -z "$TM_DIR" ] || CONSOLE_PATH="$TM_DIR:$SANDBOX_PATH"
 SECRETS_ENV=("${COMMON[@]}" "PATH=$SANDBOX_PATH")
 CONSOLE_ENV=("${COMMON[@]}" "PATH=$CONSOLE_PATH" "TRUSTY_MPM_ROOT=$SANDBOX/mpm" "TRUSTY_SECRETS_EXTERNAL=1")
+CONSOLE_NAMES="HOME PATH TRUSTY_SANDBOX TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MPM_ROOT TRUSTY_SECRETS_EXTERNAL"
+# #12717: the Architect dashboard's directory, passed only when the caller set it.
+if [ -n "${ARCHITECT_PROJECT_DIR:-}" ]; then
+  CONSOLE_ENV+=("ARCHITECT_PROJECT_DIR=$ARCHITECT_PROJECT_DIR")
+  CONSOLE_NAMES="$CONSOLE_NAMES ARCHITECT_PROJECT_DIR"
+fi
 SECRETS_ARGV=("$SECRETS_BIN" serve --idle-timeout-secs "$IDLE" --socket "$SOCKET")
 CONSOLE_ARGV=("$CONSOLE_BIN" serve --http "$BIND")
 EVENTS_SOCKET="$SANDBOX/data/$EVENTS_SUBPATH"
@@ -409,7 +418,7 @@ fi
 echo "$ME: console: http://$BIND/"
 echo "$ME: secrets env -i (names): HOME PATH TRUSTY_SANDBOX TRUSTY_DATA_DIR_OVERRIDE"
 echo "$ME: console PATH: $CONSOLE_PATH"
-echo "$ME: console env -i (names): HOME PATH TRUSTY_SANDBOX TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MPM_ROOT TRUSTY_SECRETS_EXTERNAL"
+echo "$ME: console env -i (names): $CONSOLE_NAMES"
 echo "$ME: secrets argv: ${SECRETS_ARGV[*]}"
 echo "$ME: console argv: ${CONSOLE_ARGV[*]}"
 

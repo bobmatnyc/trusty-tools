@@ -45,9 +45,9 @@ pub use state::{StateError, Thresholds, TokenState};
 use super::config::Config;
 use crate::classify::{Alert, alert};
 use discover::{agent_type, discover};
-// #12299: the dashboard feed maps session ids to tmux names the same way;
-// crate-internal, no test crate reads it.
-pub(crate) use discover::session_names;
+// #12299: the dashboard feed maps session ids to tmux names the same way.
+// #12294 C4a: public for `token_names_parity` (architect e9549f0413).
+pub use discover::{full_session_name, live_tmux_sessions, session_names};
 use fleet::{degraded, fleet_rules, strip_user_prefix};
 use scan::Scan;
 use state::FileState;
@@ -166,7 +166,8 @@ pub fn step(
         state::save(&mode.state, &st)?;
     }
     let mut st = state::load(&mode.state)?;
-    let names = names.unwrap_or_else(|| session_names(paths.sessions));
+    // `None`: the registry names with no live list (no cut name restored).
+    let names = names.unwrap_or_else(|| session_names(paths.sessions, &[]));
     let th = Thresholds::load(&paths.thresholds);
     let base = paths.base.to_string_lossy().into_owned();
     let mut sc = Scan::new(&mut st, th, now, base, names, paths.schedule);
@@ -270,8 +271,14 @@ pub fn to_alert(r: &TokenAlert, now: f64) -> Alert {
     a
 }
 
-/// The cycle's token step: alerts, plus a log line on failure.
-pub fn token_alerts(config: &Config, now: f64, hands_off: bool) -> (Vec<Alert>, Vec<String>) {
+/// The cycle's token step: alerts, plus a log line on failure. `live` is the
+/// live tmux session list a cut registry name is restored from.
+pub fn token_alerts(
+    config: &Config,
+    now: f64,
+    hands_off: bool,
+    live: &[String],
+) -> (Vec<Alert>, Vec<String>) {
     let mode = mode_for(config, hands_off);
     let paths = Paths {
         base: &config.transcript_base,
@@ -279,7 +286,9 @@ pub fn token_alerts(config: &Config, now: f64, hands_off: bool) -> (Vec<Alert>, 
         thresholds: config.root.join("local/usage/token-thresholds.json"),
         schedule: &config.il_schedule,
     };
-    match step(now, &mode, &paths, None) {
+    // #12294 C4a: architect e9549f0413, full session names from live tmux.
+    let names = session_names(&config.sessions_dir, live);
+    match step(now, &mode, &paths, Some(names)) {
         Ok(found) => (found.iter().map(|r| to_alert(r, now)).collect(), Vec::new()),
         Err(e) => (Vec::new(), vec![format!("token watcher ERROR {e}")]),
     }

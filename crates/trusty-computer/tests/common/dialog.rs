@@ -7,7 +7,7 @@
 //! Test: `tests/consent_fail_closed.rs`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use trusty_computer::app_identity::{AppResolver, ResolvedApp};
@@ -19,6 +19,53 @@ pub enum Answer {
     Say(DialogOutcome),
     /// Sleep this long, then confirm (a dialog that ignores its timeout).
     Hang(Duration),
+    /// Signal entry, block until the test releases the hold, then confirm.
+    // #13718: orders a race by explicit release, never by wall-clock sleeps.
+    Hold(Arc<Hold>),
+}
+
+/// How long a [`Hold`] wait may block before the test fails instead of hanging.
+const HOLD_LIMIT: Duration = Duration::from_secs(30);
+
+/// A dialog the test holds open: [`Hold::wait_entered`], then [`Hold::release`].
+#[derive(Debug, Default)]
+pub struct Hold {
+    /// (entered, released), guarded together.
+    state: Mutex<(bool, bool)>,
+    changed: Condvar,
+}
+
+impl Hold {
+    /// A new, unentered, unreleased hold.
+    pub fn new() -> Arc<Hold> {
+        Arc::new(Hold::default())
+    }
+
+    /// Block until the dialog is showing.
+    pub fn wait_entered(&self) {
+        self.wait_for(|s| s.0, "the dialog to open");
+    }
+
+    /// Let the held dialog confirm.
+    pub fn release(&self) {
+        self.state.lock().expect("hold").1 = true;
+        self.changed.notify_all();
+    }
+
+    fn enter_and_wait(&self) {
+        self.state.lock().expect("hold").0 = true;
+        self.changed.notify_all();
+        self.wait_for(|s| s.1, "the test to release the dialog");
+    }
+
+    fn wait_for(&self, done: impl Fn(&(bool, bool)) -> bool, what: &str) {
+        let guard = self.state.lock().expect("hold");
+        let (guard, _) = self
+            .changed
+            .wait_timeout_while(guard, HOLD_LIMIT, |s| !done(s))
+            .expect("hold");
+        assert!(done(&guard), "timed out waiting for {what}");
+    }
 }
 
 /// The fake dialog.
@@ -71,6 +118,10 @@ impl ConsentDialog for FakeDialog {
             Answer::Say(outcome) => outcome,
             Answer::Hang(d) => {
                 std::thread::sleep(d);
+                DialogOutcome::Confirmed
+            }
+            Answer::Hold(hold) => {
+                hold.enter_and_wait();
                 DialogOutcome::Confirmed
             }
         }

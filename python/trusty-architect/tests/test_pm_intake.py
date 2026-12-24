@@ -147,6 +147,37 @@ def test_pm_notify_requires_kind(tmp_path):
     assert r.returncode == 2 and not (tmp_path / "pm-messages.jsonl").exists()
 
 
+def test_pm_notify_without_the_binary_exits_2_and_appends_nothing(tmp_path):
+    """#13477: a missing trusty-architect-inbox keeps the #10723 contract: exit 2, nothing appended."""
+    env = {**os.environ, "ARCHITECT_INBOX_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    r = subprocess.run([os.path.join(HERE, "pm-notify.sh"), "--kind", "fyi", "--session", "s", "x"],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 2 and "not queued" in r.stderr
+    assert not (tmp_path / "pm-messages.jsonl").exists()
+
+
+def test_pm_notify_defaults_the_inbox_to_its_own_checkout(tmp_path):
+    """#13477: a PM runs pm-notify.sh from its own project; the binary must still get <checkout>/inbox."""
+    (tmp_path / "scripts").mkdir()
+    shim = tmp_path / "scripts" / "pm-notify.sh"
+    shim.write_text(open(os.path.join(HERE, "pm-notify.sh")).read())
+    shim.chmod(0o755)
+    (tmp_path / "bin").mkdir()
+    fake = tmp_path / "bin" / "trusty-architect-inbox"
+    # One `[arg]` per argument, so a split, dropped or globbed argument shows.
+    fake.write_text('#!/bin/sh\nprintf "%s|" "$ARCHITECT_INBOX_DIR"\nfor a in "$@"; do printf "[%s]" "$a"; done\n'
+                    'echo\nexit 3\n')
+    fake.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in ("ARCHITECT_INBOX_DIR", "SUPERVISOR_INBOX_DIR")}
+    env["PATH"] = f"{tmp_path / 'bin'}{os.pathsep}/usr/bin:/bin"
+    odd = ["a  b", "*", "", "line one\nline two"]  # two spaces, a glob, empty, two lines
+    r = subprocess.run([str(shim), "--kind", "fyi", *odd], capture_output=True, text=True, env=env,
+                       cwd=str(tmp_path / "scripts"))
+    real = os.path.realpath(tmp_path)
+    args = "".join(f"[{a}]" for a in ["pm-notify", "--kind", "fyi", *odd])
+    assert (r.returncode, r.stdout) == (3, f"{real}/inbox|{args}\n")
+
+
 def test_different_decision_texts_from_one_session_both_wake(tmp_path):
     p = tmp_path / "pm.jsonl"
     _write(p, M("decision", text="pick A or B"), M("decision", text="rotate the key now"))

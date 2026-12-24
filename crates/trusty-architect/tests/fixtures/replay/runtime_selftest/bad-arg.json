@@ -1,0 +1,38 @@
+{
+  "version": 3,
+  "argv": [
+    "--nope"
+  ],
+  "stdin": "",
+  "env": {
+    "QUESTIONS_RC_KICK": "off",
+    "TZ": "UTC"
+  },
+  "files": {
+    "case.json": "{}\n"
+  },
+  "reads": [
+    "case.json"
+  ],
+  "stdout": "",
+  "stderr": "usage: runtime_selftest.py [-h] [--only ONLY] [--no-state]\nruntime_selftest.py: error: unrecognized arguments: --nope\n",
+  "exit": 2,
+  "writes": {},
+  "fakes": {
+    "stubs": {
+      "ps": [
+        {
+          "argv": [
+            "-axo",
+            "command"
+          ],
+          "stdout": "COMMAND\n/usr/bin/python3 /opt/example/scripts/fleet-poll.py --interval 60\n",
+          "stderr": "",
+          "exit": 0
+        }
+      ]
+    },
+    "calls": []
+  },
+  "clock": 1795784400
+}

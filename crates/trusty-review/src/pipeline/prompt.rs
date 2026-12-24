@@ -23,6 +23,7 @@
 //! `prompt_includes_context_blocks`.
 
 use crate::{
+    config::ReviewerOutputCaps,
     coverage::CoverageVerdictContrib,
     integrations::{
         analyze_client::{ComplexityHotspot, Smell},
@@ -124,10 +125,11 @@ pub fn review_response_schema() -> ResponseSchema {
                         "title": {"type": "string"},
                         // #10964: a backtick span in `body` reads as a quote of
                         // the file; an unlabelled one that is not there
-                        // withholds the finding.
+                        // withholds the finding. #13652: same wording as the
+                        // prompt's "Writing findings" rules.
                         "body": {
                             "type": "string",
-                            "description": "Detailed description. Text in backticks means code copied verbatim from `file`. Put a proposed fix in `suggested_replacement`. Label an exploit payload, example input or fix you quote in backticks, right before it: \"a payload such as\", \"an input such as\", \"e.g.\", \"replace with\", \"should be\", \"Fix:\"."
+                            "description": "Detailed description of one issue at the cited line. Text in backticks means code copied verbatim from `file`; never put fix code, replacement code or review-rule text in backticks. Put an exact replacement for the cited line in `suggested_replacement`; otherwise describe the fix in plain words. Label an exploit payload or example input you quote in backticks, right before it: \"a payload such as\", \"an input such as\", \"e.g.\"."
                         },
                         "severity": {
                             "type": "string",
@@ -182,7 +184,7 @@ pub fn review_response_schema() -> ResponseSchema {
                         // default `None`. See `LlmFinding.suggested_replacement`.
                         "suggested_replacement": {
                             "type": ["string", "null"],
-                            "description": "EXACT replacement code for the line(s) at `line`, suitable for a one-click GitHub suggestion block. Provide ONLY when the fix is a concrete code replacement that maps to specific line(s) at this location; otherwise null and describe the fix in `body`. Do NOT include a code fence or surrounding prose — just the literal replacement line(s)."
+                            "description": "EXACT replacement code for the line(s) at `line`, suitable for a one-click GitHub suggestion block. Provide ONLY when the fix is a concrete code replacement that maps to specific line(s) at this location; otherwise null and describe the fix in plain words in `body`. Do NOT include a code fence or surrounding prose — just the literal replacement line(s)."
                         },
                         // `code_provable` (#PR84) is a plain boolean added to
                         // `required` by `enforce_strict_mode` for OpenAI strict.
@@ -433,11 +435,12 @@ pub fn build_review_prompt_with_coverage(
 /// What: `extra_sections` is rendered markdown placed after `## Referenced
 /// Code` and before `## Related code`; an empty string renders nothing, so
 /// the request equals the public builder's.
-/// #13226: `configured_max_tokens` is `[models.reviewer].max_tokens`; see
+/// #13226, #13849: `caps` are the configured reviewer output caps; see
 /// [`reviewer_max_tokens`].
 /// Test: `an_empty_extra_section_renders_nothing`,
 /// `supplied_issue_doc_reaches_the_reviewer_prompt`,
-/// `configured_max_tokens_reaches_the_reviewer_request`.
+/// `configured_max_tokens_reaches_the_reviewer_request`,
+/// `per_model_cap_reaches_the_reviewer_request`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_review_prompt_with_sections(
     prompts: &ReviewerPrompts,
@@ -451,7 +454,7 @@ pub(crate) fn build_review_prompt_with_sections(
     voice_config: &VoiceConfig,
     coverage_gating_enabled: bool,
     extra_sections: &str,
-    configured_max_tokens: Option<u32>,
+    caps: &ReviewerOutputCaps,
 ) -> LlmRequest {
     let mut req = build_review_prompt_inner(
         prompts,
@@ -466,8 +469,8 @@ pub(crate) fn build_review_prompt_with_sections(
         coverage_gating_enabled,
         extra_sections,
     );
-    // #13226: the configured reviewer ceiling wins over the per-model default.
-    req.max_tokens = reviewer_max_tokens(configured_max_tokens, reviewer_model);
+    // #13226, #13849: configured reviewer caps win over the built-in default.
+    req.max_tokens = reviewer_max_tokens(caps, reviewer_model);
     req
 }
 
@@ -510,6 +513,7 @@ fn build_review_prompt_inner(
         temperature: REVIEWER_TEMPERATURE,
         max_tokens: max_tokens_for_model(reviewer_model),
         response_schema: Some(review_response_schema()),
+        reasoning: None,
     }
 }
 
@@ -531,17 +535,19 @@ fn max_tokens_for_model(reviewer_model: &str) -> u32 {
     }
 }
 
-/// The reviewer call's output-token ceiling (#13226).
+/// The reviewer call's output-token ceiling (#13226, #13849).
 ///
 /// Why: `[models.reviewer].max_tokens` was ignored, so a large diff hit the
-/// fixed 4096 ceiling and the review came back truncated.
-/// What: `configured` when it is set and non-zero, else
-/// [`max_tokens_for_model`]. A zero ceiling would disable the truncation guard,
-/// so it reads as unset.
-/// Test: `reviewer_max_tokens_prefers_the_configured_ceiling`.
-pub(crate) fn reviewer_max_tokens(configured: Option<u32>, reviewer_model: &str) -> u32 {
-    configured
-        .filter(|&n| n > 0)
+/// fixed 4096 ceiling and the review came back truncated; one role-wide value
+/// then could not give one model a larger cap than another.
+/// What: the per-model entry for exactly `reviewer_model`, else
+/// `[models.reviewer].max_tokens`, else [`max_tokens_for_model`]. A zero
+/// ceiling would disable the truncation guard, so it reads as unset.
+/// Test: `reviewer_max_tokens_prefers_the_configured_ceiling`,
+/// `reviewer_max_tokens_prefers_the_per_model_entry`.
+pub(crate) fn reviewer_max_tokens(caps: &ReviewerOutputCaps, reviewer_model: &str) -> u32 {
+    caps.per_model(reviewer_model)
+        .or(caps.configured.filter(|&n| n > 0))
         .unwrap_or_else(|| max_tokens_for_model(reviewer_model))
 }
 

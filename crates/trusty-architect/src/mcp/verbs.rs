@@ -4,9 +4,10 @@
 //! agent's `architect_get_reply` reads, then the ack), reads a full body with
 //! `show`, and clears MCP messages it will not answer with `ack`. Each
 //! refusal is a `sys.exit(<text>)`: the text on stderr, exit 1.
-//! What: [`reply`] (`reply_cmd`: id, length and second-reply checks, the
-//! reply row appended FIRST, then `pm_cursor.ack`; a `tm-` sender gets the
-//! pane-pointer line), [`show`] (`show_cmd`: `mcp-messages.jsonl`, then the
+//! What: [`reply`] (`reply_cmd`: id and length checks, the same text again
+//! is a no-op, a changed second reply is a follow-up, the reply row appended
+//! FIRST, then `pm_cursor.ack`; a `tm-` sender gets the pane-pointer line),
+//! [`show`] (`show_cmd`: `mcp-messages.jsonl`, then the
 //! queue), [`list`] (`list_cmd`: one line per MCP message, filtered by
 //! `--unread`, `--kind`, `--older-than`) and [`ack`] (`ack_cmd`: acks with
 //! `no_reply_needed`, so no reply row is written).
@@ -22,7 +23,8 @@ use super::tools::append;
 use super::{Deps, MIN_REPLY, id_ok};
 use crate::classify::alerts::iso;
 use crate::inbox::cursor::{Inbox, Message, text_lines};
-use crate::profiles::odict::{dict, text};
+use crate::poller::row_text::{line_text, render_kind_py, render_ts, row_text_py};
+use crate::profiles::odict::{as_str, dict, text};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::{collapse_space, strip};
 use crate::pyval::{get, py_str, truthy};
@@ -43,11 +45,13 @@ fn field(v: &PyValue, k: &str) -> String {
     get(v, k).map_or_else(|| "None".to_owned(), py_str)
 }
 
-/// `_has_reply(mid)`: `Err` is the crash text of an unreadable file.
-fn has_reply(path: &Path, mid: &str) -> Result<bool, String> {
+/// `_reply_texts(mid)`: every reply text already written for `mid`, oldest
+/// first, each `str(r.get("text") or "")`. `Err` is the crash text of an
+/// unreadable file.
+fn reply_texts(path: &Path, mid: &str) -> Result<Vec<String>, String> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(os_error(&e, &path.to_string_lossy())),
     };
     let Ok(t) = String::from_utf8(bytes) else {
@@ -56,13 +60,23 @@ fn has_reply(path: &Path, mid: &str) -> Result<bool, String> {
     Ok(crate::writers::universal_newlines(t)
         .split('\n')
         .filter_map(|l| loads(l).ok())
-        .any(|v| matches!(get(&v, "id"), Some(PyValue::Str(s)) if s == mid)))
+        .filter(|v| matches!(get(v, "id"), Some(PyValue::Str(s)) if s == mid))
+        .map(|v| {
+            get(&v, "text")
+                .filter(|t| truthy(t))
+                .map_or_else(String::new, py_str)
+        })
+        .collect())
 }
 
 /// Why: `reply_cmd(mid, text, force)`; the Architect's answer to an outside agent.
-/// What: as the module doc says.
+/// What: as the module doc says. The same text again (compared stripped)
+/// prints `already replied`, writes no row and acks nothing, exit 0; the
+/// stored row already holds that answer, so none is lost. Every refusal
+/// (bad id, short text, unknown id, unreadable replies file) still exits 1.
 /// Test: `reply-ok-pane-pointer`, `reply-short`, `reply-second`, `reply-force`,
-/// `reply-unknown`, `reply-bad-id`.
+/// `reply-identical`, `reply-unknown`, `reply-bad-id`,
+/// `a_changed_second_reply_is_a_follow_up_and_the_same_text_writes_nothing`.
 pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) -> Outcome {
     if !id_ok(mid) {
         return exit_msg("architect-mcp: id must be the 12-hex message id".to_owned());
@@ -73,17 +87,24 @@ pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) ->
         ));
     }
     let replies = inbox.path("mcp-replies.jsonl");
-    if !force {
-        match has_reply(&replies, mid) {
-            Ok(false) => {}
-            Ok(true) => {
-                return exit_msg(format!(
-                    "architect-mcp: {mid} already has a reply; no second reply written (use --force)"
-                ));
-            }
-            Err(crash) => return exit_msg(crash),
-        }
+    // #13503: a second reply is a follow-up, not a refusal (Architect
+    // ed5ef9b910, IN0077); only the same text again is a no-op. The file is
+    // read even with --force, as the script does, so a bad file still crashes.
+    let earlier = match reply_texts(&replies, mid) {
+        Ok(earlier) => earlier,
+        Err(crash) => return exit_msg(crash),
+    };
+    let want = strip(body);
+    if !force && earlier.iter().any(|t| strip(t) == want) {
+        return printed(format!(
+            "already replied {mid}: identical text, nothing written"
+        ));
     }
+    let follow_up = if earlier.is_empty() {
+        ""
+    } else {
+        " (follow-up)"
+    };
     let msgs = inbox.messages();
     let Some(msg) = msgs.iter().find(|m| m.id == mid) else {
         return exit_msg(format!(
@@ -102,9 +123,12 @@ pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) ->
     }
     let acks = inbox.path("pm-acks.jsonl").to_string_lossy().into_owned();
     let mut status = match inbox.ack(&[mid.to_owned()], "replied via architect-mcp", now, false) {
-        Ok(Ok(_)) => format!("replied and acked {mid}"),
-        Ok(Err(e)) => format!("replied {mid}; ack NOT written: {e}"),
-        Err(e) => format!("replied {mid}; ack NOT written: {}", errno_text(&e, &acks)),
+        Ok(Ok(_)) => format!("replied and acked {mid}{follow_up}"),
+        Ok(Err(e)) => format!("replied {mid}; ack NOT written: {e}{follow_up}"),
+        Err(e) => format!(
+            "replied {mid}; ack NOT written: {}{follow_up}",
+            errno_text(&e, &acks)
+        ),
     };
     let sender = msg
         .field("sender")
@@ -119,8 +143,12 @@ pub fn reply(mid: &str, body: &str, force: bool, d: &Deps<'_>, inbox: &Inbox) ->
 
 /// Why: `show_cmd(mid)`; the full body the queue line may have cut.
 /// What: the first line of `mcp-messages.jsonl`, then of `pm-messages.jsonl`,
-/// whose `id` (or, with no `id` key, `sha1(line)[:12]`) is `mid`.
-/// Test: `show-body-store`, `show-queue-fallback`, `show-unknown`.
+/// whose `id` (or, with no `id` key, `sha1(line)[:12]`) is `mid`. Every
+/// field renders through the #13300 rules (`poller::row_text`).
+/// Test: `show-body-store`, `show-queue-fallback`, `show-unknown`,
+/// `show_and_list_render_forged_panel_text_safely`,
+/// `show_keeps_newlines_but_drops_other_control_characters`,
+/// `show_and_list_render_ts_kind_and_sender`.
 pub fn show(mid: &str, inbox: &Inbox) -> Outcome {
     for name in ["mcp-messages.jsonl", "pm-messages.jsonl"] {
         let Ok(bytes) = std::fs::read(inbox.path(name)) else {
@@ -135,12 +163,15 @@ pub fn show(mid: &str, inbox: &Inbox) -> Outcome {
                 None => crate::sha1::sha1_hex(line.as_bytes()).get(..12) == Some(mid),
             };
             if hit {
+                // #13300: ISO ts or `?`, a one-line sender, `kind?` for an
+                // odd kind; the body keeps `\n` and `\t`, drops other
+                // controls, and an owner-panel row shows its tag line.
                 return printed(format!(
                     "id={mid} ts={} sender={} kind={}\n{}",
-                    field(&m, "ts"),
-                    field(&m, "sender"),
-                    field(&m, "kind"),
-                    field(&m, "text")
+                    render_ts(as_str(get(&m, "ts"))),
+                    line_text(&field(&m, "sender")),
+                    render_kind_py(get(&m, "kind")),
+                    row_text_py(&m, true)
                 ));
             }
         }
@@ -183,7 +214,9 @@ fn age(m: &Message, now: f64) -> f64 {
 /// Why: `list_cmd(unread, kind, older_than)`; the Architect's view of the MCP channel.
 /// What: `id ts sender kind text80` per MCP message in queue order; nothing
 /// printed for an empty list.
-/// Test: `list-all`, `list-unread`, `list-kind`, `list-older-than`.
+/// Test: `list-all`, `list-unread`, `list-kind`, `list-older-than`,
+/// `show_and_list_render_forged_panel_text_safely`,
+/// `show_and_list_render_ts_kind_and_sender`.
 pub fn list(
     unread: bool,
     kind: Option<&str>,
@@ -214,18 +247,21 @@ pub fn list(
         if older_than.is_some_and(|o| age(&m, now) / 60.0 <= o) {
             continue;
         }
-        let raw = m
-            .field("text")
-            .filter(|t| truthy(t))
-            .map_or_else(String::new, py_str);
-        let t: String = collapse_space(&raw).chars().take(80).collect();
+        // #13300: the text is `row_text` (an owner-panel row shows its tag
+        // line), the sender one line, the kind `kind?` and the ts `?` when
+        // they do not match their pattern.
+        let t: String = collapse_space(&row_text_py(&m.msg, false))
+            .chars()
+            .take(80)
+            .collect();
         let who = m
             .field("sender")
             .filter(|s| truthy(s))
             .or_else(|| m.field("session"))
             .map_or_else(|| "None".to_owned(), py_str);
-        let kind_orig = k.map_or_else(|| "None".to_owned(), py_str);
-        let ts = m.field("ts").map_or_else(|| "None".to_owned(), py_str);
+        let who = line_text(&who);
+        let kind_orig = render_kind_py(k);
+        let ts = render_ts(as_str(m.field("ts")));
         lines.push(format!("{} {ts} {who} {kind_orig} {t}", m.id));
     }
     if lines.is_empty() {

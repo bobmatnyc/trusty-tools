@@ -107,9 +107,11 @@ pub(crate) fn evaluate_fleet_relaunch(command: &str) -> Option<String> {
 /// Test: `every_spelling_of_tm_fleet_relaunch_is_denied`,
 /// `every_spelling_of_a_presence_verb_is_found_8878`.
 pub(crate) fn find_tm_verb(command: &str, verbs: Verbs) -> Option<VerbHit> {
-    // #10033 critic r1: read once on the root, so `T=tm; echo $($T …)` counts.
-    let named = names_tm(&without_data_bodies(command));
-    shell(command, 0, named, verbs)
+    crate::commands::pm_guard_text_clock::reading(|| {
+        // #10033 critic r1: read once on the root, so `T=tm; echo $($T …)` counts.
+        let named = names_tm(&without_data_bodies(command));
+        shell(command, 0, named, verbs)
+    })
 }
 
 /// Read `command` as shell text; the first hit wins. `named` says whether
@@ -142,6 +144,7 @@ fn shell(command: &str, depth: usize, named: bool, verbs: Verbs) -> Option<VerbH
         let read = shell_words(&seg.text, with_dynamics(&seg.text, argv));
         let texts: Vec<String> = read.words.iter().map(|w| w.text.clone()).collect();
         for program in positions(&texts) {
+            crate::commands::pm_guard_work_budget::spend(64 * texts.len());
             if let Some(reason) = judge_program(&read.words, &texts, &program, named, verbs) {
                 return Some(reason);
             }

@@ -469,6 +469,47 @@ Departures from the Python:
     keeps the 8 KB default bar with a per-session `size_bar`; the bundled
     copy prints the session and size against `datg_store`'s bar (32 KB).
 
+## Runtime selftest (`runtime_selftest`, `trusty-architect-il-jobs runtime-selftest`)
+
+The port of `runtime_selftest.py` (#12087): ten checks of the running
+Architect system, one line per failure, exit 1 on any failure, and
+`inbox/selftest-state.json` for the poller.
+
+```sh
+trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-root DIR]
+```
+
+- The canary creates and deletes ledger and dashboard records, so it runs
+  only with `--canary-root DIR`, and only on stores under `DIR`, laid out as
+  a checkout's: `DIR/local/il`, `DIR/local/owner-queue`,
+  `DIR/local/owner-queue-archive`, `DIR/local/ilio` and `DIR/local/cache`,
+  whose `tasks.db` is the one its sync reads (#13850). The caller's
+  `DASHBOARD_ROOT`, `DATG_STATE_DIR`, `ILIO_DIR` and `IL_SYNC_LOG` do not
+  move them. Without `DIR`, with a `DIR` that is, holds or lies in a live
+  store (the checkout, the dashboard store, the inbox, or a store those
+  variables name), or with a symlink in `DIR` that leads out of it, the
+  canary is a failure line and nothing is written. Its temporary files go to
+  a directory in `DIR` that it removes at the end.
+- `DIR` needs a ledger with one goal before the first run (`<code>` is the ledger's id prefix, `<goal-id>` the goal's id):
+  `trusty-architect-il datg --project DIR/local/il init --code <code>`, then
+  `trusty-architect-il datg --project DIR/local/il add G --title "selftest canary" --maps <goal-id>`.
+- The canary item is deleted on every path; a failed delete is a failure line.
+- The poller check follows `local/meta/cutover.json`: `fleet-poll.py` while
+  the marker is absent or `shadow`, the `trusty-architect-sched` daemon once
+  it is `live`.
+- `python3` runs two parts that stay Python, both in the Architect's own
+  checkout: `ilio.py` (the il-block apply) and `ledger_spec_check.py`.
+- The poller starts it every 300 s (#13850) as
+  `trusty-architect-il-jobs runtime-selftest --canary-root DIR`, with the
+  Architect root as its working directory, where it finds its checkout. The
+  binary is the one beside the running poller executable, else
+  `trusty-architect-il-jobs` on `PATH`. `DIR` comes from
+  `ARCHITECT_SELFTEST_CANARY_ROOT`, which has no default: unset, relative, or
+  overlapping the Architect root or the inbox, the step does not start, the
+  poller logs `runtime selftest not started: <reason>` once, and the
+  `script_clocks` alert `selftest:not-configured` stays open until a usable
+  `DIR` is set. `RUNTIME_SELFTEST=off` turns the step off and raises no alert.
+
 ## Dashboard sync (`ilsync`, `trusty-architect-il-jobs il-dashboard-sync`)
 
 The port of `il_dashboard_sync.py`: the one-way sync from
@@ -592,7 +633,9 @@ trusty-architect-mcp ack <id> [<id> ...] --note NOTE
   stdio and the exit code are the binary's. With no binary it exits 127 and
   writes nothing to stdout. Running server processes keep the old code until
   their sessions restart.
-- Parity: `tests/replay_architect_mcp.rs` replays 52 recordings of the frozen
+- `reply` writes a second reply to the same id as a follow-up; the same
+  text again (stripped) writes nothing and exits 0, unless `--force` (#13503).
+- Parity: `tests/replay_architect_mcp.rs` replays 53 recordings of the frozen
   script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included.
 - Departures: a run that ends in a Python traceback (an unhashable tool name
   or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
@@ -656,8 +699,10 @@ session is `ARCHITECT_SESSION` (default `tm-architect`), probed through
 with a usage line or the `architect_config:` error.
 
 `init` copies the templates without overwriting, links `inbox/briefs` to
-`local/briefs`, sets `env.TRUSTY_MPM_PM_UNRESTRICTED=1` and the status line
-in `.claude/settings.json` only when absent, installs the notify hook
+`local/briefs`, sets the status line in `.claude/settings.json` only when
+absent, and sets `env.TRUSTY_MPM_PM_UNRESTRICTED=1` there only with
+`--guard-lift` or `ARCHITECT_GUARD_LIFT=1` (#13749; an existing value is
+kept), installs the notify hook
 (the architect repo's install-notify-hook.sh) in each watch-set project tmux can show,
 prints the tm supervisor grant, then runs the doctor (whose failure does not
 stop it). The poller and RC steps run the checkout's
@@ -826,12 +871,102 @@ joined cycles (default 120) and both percentages at or above
 verdict. A wake is a cycle whose triage woke (`woken` > 0), never the dry
 run's `would send` phrase, which repeats a backlog a dry run cannot clear.
 
+The tool has no `--help`. Its flags:
+
+| Flag | Default | Effect |
+|---|---|---|
+| `--root DIR` | the Architect root | where `inbox/` and `local/meta/` live |
+| `--since <N>[smhd]` | `2h` | report window: shadow records and live rows at or after now minus N |
+| `--min-cycles N` | `120` | joined cycles PASS needs |
+| `--min-match-pct P` | `95` | alert and wake match percent PASS needs |
+| `--by-kind` | off | adds the per-kind section |
+| `--examples N` | 0 | as `--by-kind`, with up to N unmatched rows per kind |
+
+A row leaves the match percent only when logged times prove its race
+(#11826). The excluded rows, each always counted in its own line:
+
+- `pm_message`, scheduler-only (`observed`): the live triage held it as
+  answered and the earliest ack or reply came 0-120 s after the shadow
+  cycle start.
+- `pm_message`, poller-only (`proven`): the session is `mcp:*` and the
+  earliest ack or reply (`pm-acks.jsonl`, `mcp-replies.jsonl`) is at or
+  after the message's `pm-messages.jsonl` `ts` and predates the start of
+  the first ok shadow cycle that started after that `ts`.
+- `owner_answer`, scheduler-only (`proven`): `answered_at` is later than the
+  latest owner read of the last live cycle that may have started by the
+  shadow cycle start. That bound comes from `inbox/poll-phases.jsonl`: the
+  record's `ts` + 1 s minus the laps after `owner_alerts`. `answered_at` is
+  also no later than the shadow cycle's `runs.jsonl` end, when logged, and
+  that live cycle ended within one poll interval of the shadow start. With
+  no phases record, or across a gap in it, the row stays counted.
+- `idle`, scheduler-only (`proven`, idle adopt): the shadow cycle started
+  inside a live cycle (after its latest possible start, at or before its
+  `poll-phases.jsonl` end), and the pane's next live `idle_since` is the
+  start of a later live cycle. The shadow had adopted the stale epoch from
+  the live `poll-state.json`, which the live poll saves only at cycle end.
+- `dialog`, poller-only (`proven`, dialog overrun): captured strictly
+  between two consecutive ok shadow captures, bounded by their cycle starts
+  (capture times are not logged), a slot between them logged as
+  `overrun` in `runs.jsonl`, and no dialog for the session in either
+  capture.
+
+The listed rows stay counted. `listed, still counted` gives their numbers:
+
+- possible race: a poller-only `pm_message` acked between the start and the
+  `runs.jsonl` end of that shadow cycle (the intake second is not logged)
+  or acked before it arrived, and every one-sided `owner_answer`, `idle` or
+  `dialog` row its rule does not prove, with the condition it failed.
+- window edge: an unmatched row within one poll interval of the window end.
+- not compared (failed shadow run): a live row in a slot whose shadow run
+  failed (a failed record, or a `runs.jsonl` `poll` run neither `ok` nor
+  `skipped`); no ok cycle covers it, so it was never in the counts.
+
+A `poll-phases.jsonl` line or file, or an ok shadow record `ts`, that does
+not parse is counted on the `proof inputs unreadable` line. While either
+count is above 0 no `owner_answer` or `idle` row is proven; each is listed
+as a possible race and stays counted. Times parse as RFC 3339 UTC, with an
+optional fraction and `Z` or `+00:00`.
+
+The plain report prints every excluded row with the times that prove it,
+and every listed row with the times that place it; nothing is capped:
+
+```
+owner_answer raced proof record (#11826): 1 rows excluded
+  alerts scheduler-only Dsh@2023-11-15T00:02:52.380Z@2023-11-15T00:03:00Z -: proven: answered 2023-11-15T00:02:52.380Z; the live cycle that started no earlier than 2023-11-15T00:02:29.990Z read the owner queue no later than 2023-11-15T00:02:49.010Z (poll-phases end 2023-11-15T00:02:55Z + 1 s - 7.000 s of laps after owner_alerts); the shadow cycle starting 2023-11-15T00:03:00Z raised it
+listed rows, still counted (#11826): 4
+  possible race: alerts poller-only ce683ab6c4f9@2023-11-15T00:03:05Z mcp:z: message arrived 2023-11-15T00:03:20Z; earliest ack or reply 2023-11-15T00:04:10Z, between the start 2023-11-15T00:04:05Z and the end 2023-11-15T00:04:25Z of the first ok shadow cycle after the arrival; the intake second is not logged
+  window edge: alerts poller-only q1@2023-11-15T00:04:30Z tm-q: within one poll interval (60 s) of the window end 2023-11-15T00:05:00Z
+```
+
 The poll cycle ports `pm_intake.py` (`pm_message`) and `alert_triage.py`'s
-rules; `runtime_selftest.py` stays a Python job the poller only reads
-(`selftest_fail`). A shadow reads those queues from the live inbox
+rules. The poller starts the Rust runtime selftest and reads its state file
+(`selftest_fail`; see "Runtime selftest"). A shadow reads those queues from the live inbox
 (`ARCHITECT_READ_INBOX_DIR`) and writes nothing there. Alerts the prototype
 sends to its Haiku gate wake in the port, as they do in a Python dry run, so
 those wakes can differ from live (MB1595).
+
+The five timed scripts (`task_ingest.py`, `task_progress.py`,
+`il_dashboard_sync.py`, `track_gh.py`, and the runtime selftest, whose run
+files keep the name `runtime_selftest`) run detached.
+Each leaves `inbox/script-runs/<script>.status` (`<start> <exit code>`) and
+`<script>.stderr` (the last 64 KiB of the last run that failed or wrote to
+stderr; owner-only, it may hold message text). These alerts of kind
+`script_clocks` name the script and not its output (#13834, #13847):
+
+| Fingerprint | Raised after | Cleared by |
+|---|---|---|
+| `start:<script>` | 3 failed starts in a row | a start |
+| `exit:<script>` | 3 non-zero exits in a row | a run that exits 0 |
+| `silent:<script>` | 10 starts with no exit status | any exit status |
+| `stale:runtime selftest` | 4 selftest starts that left `selftest-state.json` unchanged | a new state |
+
+Exit 1 of the runtime selftest means a check failed, which `selftest_fail`
+reports. `task_ingest.py --sweep` and `task_progress.py` exit 0 on most of
+their own errors: only their stderr file shows those.
+
+Each shadow record in `inbox/shadow-wakes.jsonl` carries `band_load15`
+(`<load15>/<cores>`, one decimal as the band display prints it) when its
+cycle raised a `band` row, so a later window can prove band rows.
 
 ## License
 

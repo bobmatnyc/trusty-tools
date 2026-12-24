@@ -92,6 +92,29 @@
 #      `codesign_scripts` in crates/trusty-common/src/launchd_labels/tests.rs,
 #      read by `codesign_scripts_name_identifiers_by_convention`; change the
 #      two together.
+#   Plus (#12648), for a path of ANY class: a file in trusty-common's
+#      launchd label scan (`no_stray_launchd_label_literals_in_workspace_sources`)
+#      — basename in LAUNCHD_SCAN_NAMES, no directory segment in
+#      LAUNCHD_SCAN_SKIP_DIRS — whose on-disk content names a
+#      LAUNCHD_SCAN_PREFIXES token -> trusty-common, direct only. A deleted
+#      file, or one naming no label, cannot add a stray and selects nothing.
+#      The selftest's drift guard fails when these lists and the test differ.
+#   Plus (#12648 part 2), for a `.rs` path, from the diff's ADDED lines only
+#      (a removed or unchanged line never triggers; `--files` mode has no diff,
+#      so these rules stay silent there):
+#      R1: a non-comment added line naming a LAUNCHD_SCAN_PREFIXES token, in a
+#          `.rs` file the label scan walks (no LAUNCHD_SCAN_SKIP_DIRS segment,
+#          not a `tests.rs` / `*_test(s).rs`)        -> trusty-common, direct.
+#      R4: per file: the file's added lines name a credential-test mutation
+#          (CRED_MUTATIONS) on any line and an upper-case credential name
+#          (TOKEN, SECRET, PASSWORD, API_KEY, _KEY) on any line, in ANY `.rs`
+#          file
+#          -> trusty-mpm (`every_credential_test_is_serial_and_sandboxed`),
+#          direct. Mirrors MUTATIONS / MARKERS in
+#          crates/trusty-mpm/src/credential_test_scan_tests.rs.
+#      R2, R3 (trusty-search source sweeps) and R5, R6 (manifest add/delete/
+#      rename read by trusty-mpm's component labels test) add NO rule: the
+#      selftest's anchor cases pin that they select nothing extra today.
 #   5. `docs/**`, `website/**`, a root-level `*.md`
 #                                    -> NO crates.
 #   6. anything else                -> ALL crates (fail open on an
@@ -291,6 +314,18 @@ declare -A CARGO_ARGS_FEATURE_OVERRIDES=(
 CANARY_CRATES="trusty-common trusty-mpm"
 # The crate whose test scans every codesign script (rule 4, codesign_script).
 CODESIGN_CRATE="trusty-common"
+# #12648: the build/deploy-file half of trusty-common's launchd label scan
+# (`collect_scannable_files` and `extract_labels` in
+# crates/trusty-common/src/launchd_labels/tests.rs). One line each: the
+# selftest drift guard reads them back.
+LAUNCHD_SCAN_CRATE="trusty-common"
+LAUNCHD_SCAN_SKIP_DIRS="target tests benches node_modules docs .git .claude test-data testdata vmtest-harness"
+LAUNCHD_SCAN_NAMES="Makefile *.sh *.plist *.yml"
+LAUNCHD_SCAN_PREFIXES="com.trusty. com.bobmatnyc."
+# #12648 part 2, R4: the crate whose test scans every credential test, and the
+# env-mutation words (whole identifiers) that scan keys on.
+CRED_SCAN_CRATE="trusty-mpm"
+CRED_MUTATIONS="set_var remove_var load_env_local_once EnvVarGuard with_env in_sandbox CredentialSandbox"
 # #12023: the ONE declaration of which scripts a crate's tests read or run
 # WITHOUT a `scripts/<name>` literal in Rust source (rule 4's scan cannot see
 # a path built with `.join(name)`). One `<crate> <path>` pair per line.
@@ -341,6 +376,7 @@ trusty-mpm scripts/lib/sandbox_sweep.sh
 # read); their literals are exemption lists. A line ending in `# <why>` is a
 # read the scan cannot see, kept by hand.
 SOURCE_READERS="
+trusty-architect crates/trusty-mpm/src/assets/architect/scripts
 trusty-common crates/trusty-analyze/help.yaml
 trusty-common crates/trusty-memory/help.yaml
 trusty-common crates/trusty-mpm/help.yaml
@@ -348,11 +384,14 @@ trusty-common crates/trusty-search/help.yaml
 trusty-console crates/trusty-agents-common/src/health.rs
 trusty-console crates/trusty-analyze/src/service/rpc.rs
 trusty-console crates/trusty-architect/tests/fixtures/serve
+trusty-console crates/trusty-architect/tests/fixtures/serve/tree
 trusty-console crates/trusty-assistants/Cargo.toml
 trusty-console crates/trusty-assistants/src/ask/config.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/run.rs
 trusty-console crates/trusty-assistants/src/ask/owner_turns.rs
+trusty-console crates/trusty-assistants/src/ask/reply_drafts.rs
+trusty-console crates/trusty-assistants/src/ask/reply_drafts/filter.rs
 trusty-console crates/trusty-assistants/src/ask/save_markdown.rs
 trusty-console crates/trusty-assistants/src/ask/threads.rs
 trusty-console crates/trusty-assistants/src/ask/turn_log.rs
@@ -381,6 +420,7 @@ trusty-mcp crates/trusty-search/src/service/socket.rs
 trusty-mpm crates/trusty-architect/src/ledger/limits.rs
 trusty-mpm crates/trusty-architect/tests/fixtures/a4
 trusty-mpm crates/trusty-architect/tests/fixtures/ledger/pm-small
+trusty-mpm crates/trusty-code/tests/fixtures/micro_pm_guard_payload.json
 trusty-mpm crates/trusty-memory/src/engine/filter.rs
 trusty-console crates/trusty-analyze/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-memory/src # linux_lifecycle/tests.rs joins a bare crate name
@@ -706,6 +746,33 @@ codesign_script() {
   [[ "$base_body" == *codesign* ]]
 }
 
+# launchd_scan_file <path> — #12648: true when <path> is a build/deploy file
+# trusty-common's launchd label scan reads AND its on-disk content names a
+# label prefix. Keep in step with LAUNCHD_SCAN_* above.
+launchd_scan_file() {
+  local path="$1" base="${1##*/}" dir seg name prefix hit=0
+  local -a segs=() names=()
+  # read -a, not an unquoted expansion: `*.sh` must not glob against the cwd.
+  read -r -a names <<<"$LAUNCHD_SCAN_NAMES"
+  for name in "${names[@]}"; do
+    # shellcheck disable=SC2053  # unquoted on purpose: a name may be a glob
+    [[ "$base" == $name ]] && hit=1 && break
+  done
+  [ "$hit" = "1" ] || return 1
+  dir="${path%/*}"
+  if [ "$dir" != "$path" ]; then
+    IFS=/ read -r -a segs <<<"$dir"
+    for seg in "${segs[@]}"; do
+      [[ " ${LAUNCHD_SCAN_SKIP_DIRS} " == *" ${seg} "* ]] && return 1
+    done
+  fi
+  [ -f "${WORKSPACE_ROOT}/${path}" ] || return 1
+  for prefix in $LAUNCHD_SCAN_PREFIXES; do
+    grep -qF "$prefix" "${WORKSPACE_ROOT}/${path}" 2>/dev/null && return 0
+  done
+  return 1
+}
+
 # declared_readers <path> — rule 4b (#12023): prints each crate SCRIPT_READERS
 # declares as reading <path>. Matches by name, so a deleted or renamed script
 # still selects its reader.
@@ -749,14 +816,73 @@ relevant_ui_crates() {
   done
 }
 
+# added_line_hits — #12648 part 2: reads the change set's ADDED lines and
+# prints `R1 <path>` / `R4 <path>` for each `.rs` file an added-lines rule
+# fires on. `--files` has no diff, so it prints nothing there. Prints nothing
+# on a clean miss; a git failure returns 1 (the caller fails open).
+added_line_hits() {
+  local diff_text
+  case "$MODE" in
+    range) diff_text="$(git -c core.quotePath=false diff -U0 --no-renames "$RANGE_SPEC" -- '*.rs' 2>/dev/null)" || return 1 ;;
+    staged)
+      diff_text="$(git -c core.quotePath=false diff -U0 --staged --no-renames -- '*.rs' 2>/dev/null)" || return 1
+      # An untracked file is all added lines.
+      local f
+      while IFS= read -r f; do
+        [ -f "$f" ] || continue
+        diff_text+=$'\n'"diff --git a/${f} b/${f}"$'\n'"+++ b/${f}"$'\n@@ -0,0 +1 @@\n'"$(sed 's/^/+/' "$f")"
+      done < <(git ls-files --others --exclude-standard -- '*.rs' 2>/dev/null)
+      ;;
+    *) return 0 ;;
+  esac
+  [ -n "$diff_text" ] || return 0
+  printf '%s\n' "$diff_text" | awk -v prefixes="$LAUNCHD_SCAN_PREFIXES" \
+    -v skip=" ${LAUNCHD_SCAN_SKIP_DIRS} " -v muts="$CRED_MUTATIONS" '
+    function label_scanned(p,   n, a, i, base) {
+      n = split(p, a, "/"); base = a[n]
+      if (base == "tests.rs" || base ~ /_tests?\.rs$/) return 0
+      for (i = 1; i < n; i++) if (index(skip, " " a[i] " ")) return 0
+      return 1
+    }
+    BEGIN {
+      np = split(prefixes, pre, " ")
+      split(muts, m, " ")
+      mre = ""
+      for (i in m) mre = mre (mre == "" ? "" : "|") m[i]
+      mre = "(^|[^[:alnum:]_])(" mre ")([^[:alnum:]_]|$)"
+      kre = "(TOKEN|SECRET|PASSWORD|API_KEY|_KEY)"
+    }
+    /^diff --git / { hdr = 1; file = ""; next }
+    hdr && /^\+\+\+ / { file = ($0 == "+++ /dev/null") ? "" : substr($0, 7); next }
+    /^@@/ { hdr = 0; next }
+    hdr || file == "" || substr($0, 1, 1) != "+" { next }
+    {
+      line = substr($0, 2)
+      if (!(("R1" SUBSEP file) in seen) && line !~ /^[ \t]*\/\// && label_scanned(file))
+        for (i = 1; i <= np; i++) if (index(line, pre[i])) { seen["R1" SUBSEP file] = 1; print "R1 " file; break }
+      if (line ~ mre) mut[file] = 1
+      if (line ~ kre) mark[file] = 1
+    }
+    END { for (f in mut) if (f in mark) print "R4 " f }'
+}
+
+ADDED_HITS=""
+ADDED_HITS="$(added_line_hits)" || fail_open "git could not read the added lines of the change set"
+
 declare -A DIRECT_SET=()
 # Rules 3 and 4 select crates directly, never through the reverse closure.
 declare -A EXTRA_SET=()
 ANY_ALL=0
 CANARY_HIT=0
 CODESIGN_HIT=0
+LAUNCHD_HIT=0
+CRED_HIT=0
+case "$ADDED_HITS" in *R1\ *) LAUNCHD_HIT=1 ;; esac
+case "$ADDED_HITS" in *R4\ *) CRED_HIT=1 ;; esac
 while IFS= read -r path; do
   [ -n "$path" ] || continue
+  # #12648: trusty-common's launchd label scan reads build files of any class.
+  launchd_scan_file "$path" && LAUNCHD_HIT=1
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     [ -n "${IS_MEMBER[$c]:-}" ] || fail_open "source-reader crate '${c}' is not a workspace member"
@@ -810,6 +936,18 @@ if [ "$CODESIGN_HIT" = "1" ]; then
   [ -n "${IS_MEMBER[$CODESIGN_CRATE]:-}" ] ||
     fail_open "codesign crate '${CODESIGN_CRATE}' is not a workspace member"
   EXTRA_SET["$CODESIGN_CRATE"]=1
+fi
+
+if [ "$LAUNCHD_HIT" = "1" ]; then
+  [ -n "${IS_MEMBER[$LAUNCHD_SCAN_CRATE]:-}" ] ||
+    fail_open "launchd scan crate '${LAUNCHD_SCAN_CRATE}' is not a workspace member"
+  EXTRA_SET["$LAUNCHD_SCAN_CRATE"]=1
+fi
+
+if [ "$CRED_HIT" = "1" ]; then
+  [ -n "${IS_MEMBER[$CRED_SCAN_CRATE]:-}" ] ||
+    fail_open "credential scan crate '${CRED_SCAN_CRATE}' is not a workspace member"
+  EXTRA_SET["$CRED_SCAN_CRATE"]=1
 fi
 
 # Nothing owns a crate (docs, website, root md, an unreferenced script): print

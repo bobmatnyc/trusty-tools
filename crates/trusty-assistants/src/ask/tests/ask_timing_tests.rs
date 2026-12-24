@@ -18,7 +18,7 @@ use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME};
 use crate::assistants::AssistantInstanceId;
 
 /// Install an info-level capture as this thread's default subscriber.
-fn capture() -> (
+pub(crate) fn capture() -> (
     crate::test_env::CaptureWriter,
     tracing::subscriber::DefaultGuard,
     tracing::Dispatch,
@@ -73,14 +73,14 @@ async fn a_mocked_ask_logs_each_phase_in_order() {
     let home = instance(&tmp);
     let llm = Arc::new(Scripted::new(vec![
         tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "x" })),
-        text("Done."),
+        text("Here it is."),
     ]));
     let answer = AskEngine::new(home, llm)
         .with_mcp_config(empty_servers(&tmp))
         .ask("Find x")
         .await
         .expect("the ask answers");
-    assert_eq!(answer, "Done.");
+    assert_eq!(answer, "Here it is.");
 
     let out = capture.contents();
     let lines: Vec<&str> = out.lines().collect();

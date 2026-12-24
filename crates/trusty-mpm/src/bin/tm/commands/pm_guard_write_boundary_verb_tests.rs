@@ -256,3 +256,74 @@ fn reads_a_substitution_write_in_an_unquoted_heredoc_body() {
         &t.worktree,
     );
 }
+
+// #13078: `touch`, `tar -x -C`, `curl -o`/`-O` and a `find -exec` command each
+// name the file they write, so a source write into a main checkout denies.
+#[test]
+fn denies_touch_tar_curl_and_find_exec_into_a_main_checkout_13078() {
+    let t = tree();
+    let main = t.main.display();
+    assert_denied(
+        &[
+            format!("touch {main}/src/lib.rs"),
+            format!("touch -c -t 202601010000 {main}/src/new.rs"),
+            format!("tar -xf a.tar -C {main} src/lib.rs"),
+            format!("tar xf a.tar --directory={main}/src lib.rs"),
+            format!("curl -sSL -o {main}/src/lib.rs https://example.com/x"),
+            format!("curl --output {main}/src/lib.rs https://example.com/x"),
+            format!("curl --output-dir {main}/src -O https://example.com/a/lib.rs"),
+            format!("find . -name lib.rs -exec cp {{}} {main}/src/lib.rs ';'"),
+            format!("find . -name x -exec sh -c 'cp \"$1\" {main}/src/lib.rs' sh {{}} +"),
+        ],
+        &t.worktree,
+    );
+    // The PM in the checkout itself, by relative path.
+    assert_denied(
+        &[
+            "touch src/lib.rs".to_string(),
+            "curl -O https://example.com/a/lib.rs".to_string(),
+        ],
+        &t.main,
+    );
+}
+
+// #13078: a write after `case … in x)`, `then`, `else` or `do` is judged as
+// the same write on its own; the `case`-arm redirect stays denied.
+#[test]
+fn denies_a_write_in_a_case_arm_or_body_into_a_main_checkout_13078() {
+    let t = tree();
+    let main = t.main.display();
+    assert_denied(
+        &[
+            format!("case x in x) cp src/lib.rs {main}/src/lib.rs ;; esac"),
+            format!("case x in a) : ;; x) touch {main}/src/lib.rs ;; esac"),
+            format!("case x in x) echo y > {main}/src/lib.rs ;; esac"),
+            format!("if true; then cp src/lib.rs {main}/src/lib.rs; fi"),
+            format!("if false; then :; else cp src/lib.rs {main}/src/lib.rs; fi"),
+            format!("for f in a; do cp src/lib.rs {main}/src/lib.rs; done"),
+            format!("if true; then tee {main}/src/lib.rs < a.rs; fi"),
+        ],
+        &t.worktree,
+    );
+}
+
+// #13078: what the new readers must not turn into a deny — a write in the
+// worktree, a non-source file, a read out of the checkout, standard output,
+// and a create-mode `tar` that only reads from `-C`.
+#[test]
+fn allows_new_write_verbs_outside_a_main_checkouts_source_13078() {
+    let t = tree();
+    let main = t.main.display();
+    assert_allowed(
+        &[
+            "touch src/lib.rs".to_string(),
+            format!("touch {main}/docs/notes.md"),
+            format!("curl -o {main}/docs/x.md https://example.com/x"),
+            "curl -o - https://example.com/a/lib.rs".to_string(),
+            format!("tar -czf /tmp/13078-probe.tgz -C {main} src"),
+            format!("find {main}/src -name '*.rs' -exec cat {{}} +"),
+            format!("case x in x) cp {main}/src/lib.rs src/lib.rs ;; esac"),
+        ],
+        &t.worktree,
+    );
+}

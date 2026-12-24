@@ -51,6 +51,9 @@
 /// reset, each gated by that workspace's OWN resolved harness plan (so an
 /// agent one project's manifest excludes is never resurrected there — the
 /// #2462 cross-warning). Only takes effect when `reset_agents` is `Some`.
+///
+/// `install_mcp_servers` (#13504) lets the MCP auto-setup `cargo install` a
+/// missing trusty-browser; without it the auto-setup builds nothing and says so.
 /// What: resolves `FrameworkPaths::default`, calls [`install_to`], removes a
 /// stale pre-#4752 `instructions/INSTRUCTIONS.md`, deploys agents and skills,
 /// optionally resets the requested agent scope (user-level, then every intact
@@ -62,12 +65,15 @@
 /// `seed_once_artifact_is_not_clobbered_without_force`,
 /// `seed_once_artifact_force_resets_to_shipped_default`,
 /// `install_claude_hooks_is_idempotent`,
-/// `remove_stale_bundled_instructions_deletes_a_leftover`.
+/// `remove_stale_bundled_instructions_deletes_a_leftover`,
+/// `tm_install_runs_cargo_install_only_with_the_flag_13504`,
+/// `cli_parses_install_mcp_servers_opt_in_13504`.
 pub(crate) async fn install(
     force: bool,
     reset_agents: Option<Vec<String>>,
     reset_agents_workspaces: bool,
     reconcile_skills: bool,
+    install_mcp_servers: bool,
 ) -> anyhow::Result<()> {
     let paths = trusty_mpm::core::paths::FrameworkPaths::default();
     let report = install_to(&paths, force)?;
@@ -275,11 +281,39 @@ pub(crate) async fn install(
 
     // See G0b auto-setup: a server failure prints and never aborts the install.
     // #11587: a failed trusty-browser sign does fail it, after the hooks verdict.
-    let signing = crate::commands::auto_setup::run_and_print();
+    // #13504: `cargo install` runs only with `--install-mcp-servers`.
+    use crate::commands::auto_setup::{CargoInstall, run_and_print};
+    let signing = run_and_print(CargoInstall::for_install(install_mcp_servers));
 
     let done = finish_install(hooks, signing)?;
     println!("{done}");
     Ok(())
+}
+
+/// `tm install`: unpack the whole `Command::Install` into [`install`].
+///
+/// Why: `main.rs` sits at the SLOC cap; taking the variant keeps a new flag
+/// out of it (#13504, as `run_tui` does for #10966).
+/// Test: CLI glue; `cli_parses_install_with_force` covers the parse.
+pub(crate) async fn run_cli(cmd: crate::cli::Command) -> anyhow::Result<()> {
+    let crate::cli::Command::Install {
+        force,
+        reset_agents,
+        reset_agents_workspaces,
+        reconcile_skills,
+        install_mcp_servers,
+    } = cmd
+    else {
+        anyhow::bail!("run_cli needs `tm install` arguments");
+    };
+    install(
+        force,
+        reset_agents,
+        reset_agents_workspaces,
+        reconcile_skills,
+        install_mcp_servers,
+    )
+    .await
 }
 
 /// The closing verdict of `tm install`: the hooks result first, then signing.

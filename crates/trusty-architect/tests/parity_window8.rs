@@ -209,6 +209,8 @@ fn ack_race_fixture(dir: &std::path::Path, raced: bool) -> TestResult<parity::Re
     fs::write(dir.join("inbox/mcp-replies.jsonl"), replies)?;
     // #13234: the poller-only arm joins `c` to its message's arrival.
     fs::write(dir.join("inbox/pm-messages.jsonl"), format!("{C_MSG}\n"))?;
+    // #11826: the shadow's recorded PM-intake reads (lap log).
+    common::write_shadow_laps(dir, &common::SHADOW_LAPS_60_120)?;
     let inbox = Inbox {
         dir: dir.join("inbox"),
     };
@@ -238,7 +240,7 @@ fn verdict_lines(text: &str) -> Vec<&str> {
 /// and are listed in the proof record; `a`, `e` and `f` stay in. Red on
 /// origin/main: the report had no such line. Red on 4d31d49674: it timed
 /// the triage row, not the ack, and counted `a` and `e`. Red on 2576574357:
-/// the rows were counted, not excluded.
+/// the rows were counted, not excluded. Red on 9186fc5eff: `c` said `inferred`.
 #[test]
 fn window8_ack_raced_pm_messages_are_excluded_with_a_proof_record() -> TestResult {
     let (with, without) = (tempfile::tempdir()?, tempfile::tempdir()?);
@@ -270,13 +272,14 @@ fn window8_ack_raced_pm_messages_are_excluded_with_a_proof_record() -> TestResul
         full.contains(&format!("  alerts poller-only {C}@")),
         "{full}"
     );
-    // #11826 Architect ruling (b): sched-only observed, poller-only inferred.
+    // #11826 Architect ruling (b), and 2026-12-12: sched-only observed,
+    // poller-only proven by the ack and the shadow's recorded intake read.
     let label = |id: &str| full.lines().find(|l| l.contains(id)).map(str::to_owned);
     let b = label("bbbbbbbbbbbb@").unwrap_or_default();
     let c = label(&format!("{C}@")).unwrap_or_default();
     assert!(b.contains(": observed: "), "{full}");
     assert!(
-        c.contains(": inferred: ") && !c.contains("observed"),
+        c.contains(": proven: ") && !c.contains("observed"),
         "{full}"
     );
     for id in ["aaaaaaaaaaaa@", "eeeeeeeeeeee@", "ffffffffffff@"] {

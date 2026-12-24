@@ -1,4 +1,4 @@
-//! `owner_item_check.uncut` and the PM-doc alerts of `il_dashboard_sync.py` (#12294, freeze 2b2096bf06).
+//! `owner_item_check.uncut` and the PM-doc alerts of `il_dashboard_sync.py` (#12294, freeze 052219389e).
 //!
 //! Why: a PM decision or blocker reaches the owner whole: a title the PM
 //! ledger cut at an ellipsis loses its cut tail (never a half word), and a
@@ -47,7 +47,7 @@ pub fn uncut(text: &str) -> (String, bool) {
 }
 
 /// Why: the owner runs no command written inline, and the ask is never dropped.
-/// What: the `new_pm_decision` loop at 2b2096bf06: per field of `title`,
+/// What: the `new_pm_decision` loop at 052219389e: per field of `title`,
 /// `summary`, `detail` present in `doc`, a refusal replaces it with a pointer
 /// to PM item `id` (the title keeps `<session>: `) and adds an alert.
 /// Test: `guard_fields_replaces_a_command_with_a_pointer`.
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn uncut_matches_owner_item_check() {
-        // Expected values: owner_item_check.uncut at 2b2096bf06.
+        // Expected values: owner_item_check.uncut at 052219389e.
         let cases = [
             ("  Pick a parser  ", ("Pick a parser", false)),
             (

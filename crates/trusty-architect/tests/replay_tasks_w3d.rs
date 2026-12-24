@@ -174,7 +174,7 @@ fn work_driver_recordings_replay_clean_against_the_port() {
         [
             "bad-pane.json",
             "band-closed.json",
-            "cap-alert.json",
+            "cap-info.json",
             "dry-run.json",
             "missing-cycle.json",
             "multi-gates.json",

@@ -125,19 +125,21 @@ pub enum Builtin {
     SecondaryGuard,
     /// #12599 PR 3: `datg-hook.sh` on SessionStart (`hooks::datg_start`).
     DatgStart,
+    /// #12599: the Architect's `turn_record.py` on Stop (`hooks::turn_record`).
+    TurnRecord,
 }
 
 impl Builtin {
     /// The `trusty-architect-hooks` verb (`hooks::cli::HOOKS`); `None` for
     /// the secondary guard, which runs `secondary::cli::run`, and for
-    /// `datg_start`, which only the router runs (`hooks::datg_start`).
+    /// `datg_start` and `turn_record`, which only the router runs.
     pub fn hook(self) -> Option<&'static str> {
         Some(match self {
             Self::PendingDedupe => "pending-hook-dedupe",
             Self::IlioStart => "ilio-start",
             Self::IlioStop => "ilio-stop",
             Self::DashFooter => "dash-footer-stop",
-            Self::SecondaryGuard | Self::DatgStart => return None,
+            Self::SecondaryGuard | Self::DatgStart | Self::TurnRecord => return None,
         })
     }
 }
@@ -284,6 +286,10 @@ fn check(r: &RawRule) -> Result<(), String> {
         // #12599 PR 3: the datg hook ports only its SessionStart arm.
         (Action::Run, Some(Builtin::DatgStart)) if r.event != Event::SessionStart => {
             return refuse("datg_start runs on SessionStart only");
+        }
+        // #12599: turn_record.py was a Stop entry, and reads a Stop payload.
+        (Action::Run, Some(Builtin::TurnRecord)) if r.event != Event::Stop => {
+            return refuse("turn_record runs on Stop only");
         }
         (Action::Run, Some(_)) | (_, None) => {}
         (_, Some(_)) => return refuse("run is only for action run"),

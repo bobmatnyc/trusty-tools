@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Trusty Browser",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "background": {
     "service_worker": "worker.js"
   },
@@ -17,8 +17,12 @@
     "activeTab",
     "downloads",
     "debugger",
-    "tabGroups"
+    "tabGroups",
+    "sidePanel"
   ],
+  "side_panel": {
+    "default_path": "architect_panel.html"
+  },
   "short_name": "Trusty Browser",
   "icons": {
     "16": "icons/trusty-browser-16.png",

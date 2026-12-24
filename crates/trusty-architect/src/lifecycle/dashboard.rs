@@ -11,6 +11,10 @@
 //! (`dashboard_secrets.refusal`: Origin, Host, Content-Type, CSRF) belongs to
 //! the dashboard server (W5b) and is passed in. A run that panics is a
 //! failed job (the script's `except Exception`), never a job left running.
+//! The console dashboard serves these routes behind the ported guard
+//! (#12717 PR3b). "One run at a time" holds per [`Lifecycle`]: the Python
+//! server and the console each keep their own jobs, so two-server lifecycle
+//! runs are UNSUPPORTED until PR3d (no lockfile is taken).
 //! Test: `lifecycle_dashboard_matches_the_goldens`, `a_panicking_run_is_a_failed_job`,
 //! `a_panicking_factory_leaves_no_running_job`, `a_non_text_confirm_is_no_typed_name`.
 
@@ -311,6 +315,7 @@ pub fn body_object(raw: &[u8]) -> Result<Map<String, Value>, Refused> {
 ///
 /// `guard(kind)` is `dashboard_secrets.refusal` for the request, called with
 /// `"session"`, `"list"` (a lifecycle verb) or `""` (no such verb).
+/// What: [`admit`], then [`answer`] over `raw_body`.
 pub fn handle(
     mode: &str,
     parts: &[&str],
@@ -319,9 +324,26 @@ pub fn handle(
     csrf: &str,
     lifecycle: &Lifecycle,
 ) -> Reply {
+    match admit(mode, parts, guard) {
+        Ok(verb) => answer(verb, raw_body, csrf, lifecycle),
+        Err(reply) => reply,
+    }
+}
+
+/// Why: the server must not read a request body the guard refuses (#14001).
+/// What: the mode check and the guard of [`handle`], in its order: `Ok(verb)`
+/// when the request may go on (`verb` is `""` for a path with no single
+/// verb), else the refusal [`Reply`].
+/// Test: `a_refused_lifecycle_write_reads_no_body` (`live_views/tests.rs`).
+// #14001: split from `handle` so the caller reads the body after the guard.
+pub fn admit<'a>(
+    mode: &str,
+    parts: &[&'a str],
+    guard: impl FnOnce(&str) -> Option<(u16, String, String)>,
+) -> Result<&'a str, Reply> {
     let verb = if parts.len() == 1 { parts[0] } else { "" };
     if mode != "architect" {
-        return err(404, "not_found", "no such path");
+        return Err(err(404, "not_found", "no such path"));
     }
     let kind = if verb == "session" {
         "session"
@@ -331,8 +353,14 @@ pub fn handle(
         ""
     };
     if let Some((status, code, message)) = guard(kind) {
-        return err(status, &code, &message);
+        return Err(err(status, &code, &message));
     }
+    Ok(verb)
+}
+
+/// `verb`'s answer once [`admit`] let the request on: the session token, or
+/// the lifecycle verb over the body.
+pub fn answer(verb: &str, raw_body: &[u8], csrf: &str, lifecycle: &Lifecycle) -> Reply {
     if verb == "session" {
         return Reply {
             status: 200,

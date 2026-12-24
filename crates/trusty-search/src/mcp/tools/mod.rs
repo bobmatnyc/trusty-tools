@@ -22,6 +22,8 @@
 //!   charged to the caller's context
 //! - [`byte_cap`]    — the serialized-response byte ceiling (#7493): fold an
 //!   oversized result body to whole hits that fit, and say what was withheld
+//! - [`document_read`] — `document_read` (#13630): one document read in the
+//!   pinned index, served by a `trusty-summarizer open` child process
 //! - [`descriptors`] — static `tool_descriptors()` for `tools/list`
 //! - [`not_ready`]   — the `INDEX_NOT_READY` contract (issue #4715): a daemon
 //!   404 on the index this session ADVERTISED means "not built yet", which is
@@ -53,6 +55,8 @@ pub use trusty_mcp::{error_codes, initialize_response, JsonRpcError, Request, Re
 pub(crate) mod byte_cap;
 pub(crate) mod compact;
 pub(crate) mod descriptors;
+// #13630: one document read, scoped to the pinned index, served by trusty-summarizer.
+pub(crate) mod document_read;
 pub(crate) mod health;
 // #9059: the pure verdict helpers split out of `health` for the SLOC cap.
 mod health_verdicts;
@@ -126,6 +130,9 @@ pub struct McpServer {
     /// preserves the legacy behaviour (callers must supply `index_id`; fan-out
     /// sweeps all). See [`McpServer::resolve_index_id`].
     pub(crate) pinned_index: Option<String>,
+    /// #13630: the `trusty-summarizer` binary `document_read` runs; `None`
+    /// is `$TRUSTY_SUMMARIZER_BIN`, else `PATH`.
+    pub(crate) summarizer_bin: Option<std::path::PathBuf>,
 }
 
 impl McpServer {
@@ -144,6 +151,7 @@ impl McpServer {
         Self {
             daemon: daemon.with_timeout(budget),
             pinned_index: None,
+            summarizer_bin: None,
         }
     }
 
@@ -162,6 +170,12 @@ impl McpServer {
     pub fn with_pinned_index(mut self, index_id: impl Into<String>) -> Self {
         let id = index_id.into();
         self.pinned_index = if id.trim().is_empty() { None } else { Some(id) };
+        self
+    }
+
+    /// Use `bin` as the `trusty-summarizer` that `document_read` runs (#13630).
+    pub fn with_summarizer_bin(mut self, bin: impl Into<std::path::PathBuf>) -> Self {
+        self.summarizer_bin = Some(bin.into());
         self
     }
 
@@ -423,6 +437,9 @@ impl McpServer {
         if let Some(result) = typeahead::dispatch_typeahead_tool(self, tool, args).await {
             return result;
         }
+        if let Some(result) = document_read::dispatch(self, tool, args).await {
+            return result;
+        }
         Err(DispatchError::UnknownTool)
     }
 }
@@ -487,3 +504,6 @@ mod tests_project;
 // #10375: `console_metrics` reports the daemon's version.
 #[cfg(test)]
 mod tests_console_version_10375;
+// #13630: `document_read` scope checks and the reader_unavailable fallback.
+#[cfg(test)]
+mod tests_document_read;

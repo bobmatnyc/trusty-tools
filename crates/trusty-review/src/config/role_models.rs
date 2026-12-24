@@ -9,11 +9,14 @@
 //! Test: unit tests live in `config/mod.rs` (they access `role_models` from
 //! the same module tree); resolution unit tests are `role_models_precedence_*`.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 use trusty_common::inference::ModelTier;
 
 use super::Provider;
+pub use super::reasoning::ReviewerReasoning;
 
 // ─── Per-role config ──────────────────────────────────────────────────────────
 
@@ -51,6 +54,47 @@ pub struct RoleConfigOverride {
     pub model: Option<String>,
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
+    /// `[models.reviewer.max_tokens_by_model]`: output cap per exact model id
+    /// (#13849). Read for the reviewer role only; empty when absent.
+    #[serde(default)]
+    pub max_tokens_by_model: BTreeMap<String, u32>,
+    /// `[models.reviewer.reasoning_by_model]` (#13849), kept raw so a bad
+    /// value fails the review, not the whole file; see [`ReviewerReasoning`].
+    #[serde(default)]
+    pub reasoning_by_model: Option<toml::Value>,
+}
+
+/// The reviewer's configured output caps (#13226, #13849).
+///
+/// Why: one model-wide `[models.reviewer].max_tokens` cannot give a model with a
+/// larger output window a larger cap without raising every other model's cap.
+/// What: `configured` is `[models.reviewer].max_tokens`; `by_model` is the
+/// `[models.reviewer.max_tokens_by_model]` table. A zero in either reads as
+/// unset. `prompt::reviewer_max_tokens` resolves the cap from both.
+/// Test: `reviewer_output_caps_per_model_matches_the_exact_id`,
+/// `reviewer_output_caps_read_the_config_file`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewerOutputCaps {
+    /// `[models.reviewer].max_tokens` when the config file sets it.
+    pub configured: Option<u32>,
+    /// Exact model id → output cap.
+    pub by_model: BTreeMap<String, u32>,
+}
+
+impl ReviewerOutputCaps {
+    /// Caps with no per-model table; `const` so a test can hold one in a `static`.
+    pub const fn new(configured: Option<u32>) -> Self {
+        Self {
+            configured,
+            by_model: BTreeMap::new(),
+        }
+    }
+
+    /// The per-model cap for exactly `model`, if the table names it with a
+    /// non-zero value. No prefix stripping and no case folding.
+    pub fn per_model(&self, model: &str) -> Option<u32> {
+        self.by_model.get(model).copied().filter(|&n| n > 0)
+    }
 }
 
 /// All three per-role model configurations, fully resolved.
@@ -74,10 +118,14 @@ pub struct RoleModels {
     /// CLI, manifest, env, or config-file model named (#11527). Only then may
     /// the startup liveness gate fall back to `FALLBACK_VERIFIER_MODEL`.
     pub verifier_from_builtin_default: bool,
-    /// `[models.reviewer].max_tokens` when the config file sets it (#13226).
-    /// `None` leaves the reviewer call on its per-model ceiling
-    /// (`prompt::reviewer_max_tokens`); `reviewer.max_tokens` always holds a value.
-    pub reviewer_max_tokens_configured: Option<u32>,
+    /// `[models.reviewer].max_tokens` and `[models.reviewer.max_tokens_by_model]`
+    /// as the config file sets them (#13226, #13849). Empty leaves the reviewer
+    /// call on its built-in ceiling (`prompt::reviewer_max_tokens`);
+    /// `reviewer.max_tokens` always holds a value.
+    pub reviewer_output_caps: ReviewerOutputCaps,
+    /// `[models.reviewer.reasoning_by_model]` as the config file sets it
+    /// (#13849); validated per call by `pipeline::reasoning`.
+    pub reviewer_reasoning: ReviewerReasoning,
     /// Model slugs the operator's account is authorized to invoke (#10757).
     /// Empty when neither `TRUSTY_REVIEW_AUTHORIZED_MODELS` nor
     /// `[models] authorized` names any; see [`resolve_authorized_models`].
@@ -85,6 +133,11 @@ pub struct RoleModels {
     /// #10757: set when the config file declares `[models] authorized` but it
     /// cannot be parsed and no env list overrides it; `compare` must refuse.
     pub authorized_models_error: Option<AuthorizedModelsError>,
+    /// The first parseable provider an explicit layer named — `--provider`,
+    /// manifest, `TRUSTY_REVIEW_PROVIDER`, or any `[models.*].provider`.
+    /// `None` when every role took the built-in default. #13701: only an
+    /// explicit `bedrock` here turns the Bedrock connector on.
+    pub explicit_provider: Option<Provider>,
 }
 
 /// A `[models] authorized` key that is present but unparseable (#10757).
@@ -160,6 +213,32 @@ impl RoleModels {
         file_models: Option<&FileModels>,
     ) -> Self {
         let manifest_provider = manifest.and_then(|m| m.provider.as_deref());
+        let explicit_provider = [
+            cli_overrides.and_then(|c| c.provider.as_deref()),
+            manifest_provider,
+            env.provider.as_deref(),
+            file_models
+                .and_then(|f| f.reviewer.as_ref())
+                .and_then(|r| r.provider.as_deref()),
+            file_models
+                .and_then(|f| f.verifier.as_ref())
+                .and_then(|r| r.provider.as_deref()),
+            file_models
+                .and_then(|f| f.summarizer.as_ref())
+                .and_then(|r| r.provider.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|s| s.parse::<Provider>().ok());
+        // #13701: every role's built-in provider is the connector's provider, so
+        // a role reaches Bedrock only when Bedrock is the connector or that role
+        // names it. With no connector, Bedrock is a placeholder never built.
+        let default_provider = super::connector::connector_from(
+            explicit_provider.as_ref(),
+            env.openrouter_key_present,
+            env.fireworks_key_present,
+        )
+        .map_or(Provider::Bedrock, super::connector::Connector::provider);
         let reviewer = resolve_role(
             cli_overrides.and_then(|c| c.reviewer_model.as_deref()),
             cli_overrides.and_then(|c| c.provider.as_deref()),
@@ -170,7 +249,7 @@ impl RoleModels {
             file_models.and_then(|f| f.reviewer.as_ref()),
             |p| ModelTier::Analysis.resolve(p.provider_id()),
             crate::llm::models::DEFAULT_REVIEWER_MODEL,
-            Provider::Bedrock,
+            default_provider.clone(),
             0.3,
             4096,
         );
@@ -194,7 +273,7 @@ impl RoleModels {
             // #11527: a different model family from the reviewer, not the tier.
             cross_family_verifier_default,
             crate::llm::models::DEFAULT_VERIFIER_MODEL,
-            Provider::Bedrock,
+            default_provider.clone(),
             1.0,
             128,
         );
@@ -208,7 +287,7 @@ impl RoleModels {
             file_models.and_then(|f| f.summarizer.as_ref()),
             |p| ModelTier::Classification.resolve(p.provider_id()),
             crate::llm::models::DEFAULT_SUMMARIZER_MODEL,
-            Provider::Bedrock,
+            default_provider,
             0.0,
             4096,
         );
@@ -217,16 +296,26 @@ impl RoleModels {
             verifier,
             summarizer,
             verifier_from_builtin_default,
-            // #13226: the reviewer call honors an explicit ceiling only.
-            reviewer_max_tokens_configured: file_models
+            // #13226, #13849: the reviewer call honors explicit ceilings only.
+            reviewer_output_caps: file_models
                 .and_then(|f| f.reviewer.as_ref())
-                .and_then(|r| r.max_tokens),
+                .map(|r| ReviewerOutputCaps {
+                    configured: r.max_tokens,
+                    by_model: r.max_tokens_by_model.clone(),
+                })
+                .unwrap_or_default(),
+            reviewer_reasoning: ReviewerReasoning::from_raw(
+                file_models
+                    .and_then(|f| f.reviewer.as_ref())
+                    .and_then(|r| r.reasoning_by_model.clone()),
+            ),
             // #10757: model access comes from config, not a hard-coded list.
             authorized_models: resolve_authorized_models(
                 env.authorized_models.as_deref(),
                 file_models,
             ),
             authorized_models_error: None,
+            explicit_provider,
         };
         // #11527: surface a reviewer/verifier pair that shares one model.
         if let Some(message) = roles.same_model_warning() {
@@ -308,6 +397,12 @@ pub struct RoleEnv {
     pub provider: Option<String>,
     /// `TRUSTY_REVIEW_AUTHORIZED_MODELS` — comma-separated slugs (#10757).
     pub authorized_models: Option<String>,
+    /// #13701: `OPENROUTER_API_KEY` is set and non-blank. Makes OpenRouter the
+    /// built-in provider; the key itself is never held here.
+    pub openrouter_key_present: bool,
+    /// #13701: `FIREWORKS_API_KEY` is set and non-blank; with an explicit
+    /// `fireworks` it makes Fireworks every role's built-in provider.
+    pub fireworks_key_present: bool,
 }
 
 /// Per-role model ids a report manifest declares (#6135).
@@ -347,6 +442,10 @@ impl RoleEnv {
             summarizer_model: std::env::var("TRUSTY_REVIEW_SUMMARIZER_MODEL").ok(),
             provider: std::env::var("TRUSTY_REVIEW_PROVIDER").ok(),
             authorized_models: std::env::var("TRUSTY_REVIEW_AUTHORIZED_MODELS").ok(),
+            openrouter_key_present: std::env::var(trusty_common::env_vars::ENV_OPENROUTER_API_KEY)
+                .is_ok_and(|k| !k.trim().is_empty()),
+            fireworks_key_present: std::env::var("FIREWORKS_API_KEY")
+                .is_ok_and(|k| !k.trim().is_empty()),
         }
     }
 }

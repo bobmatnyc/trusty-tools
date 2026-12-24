@@ -235,6 +235,8 @@ pub(crate) async fn dispatch_deferred(
 /// `tools::tests`.
 pub async fn build_review_state() -> Result<AppState> {
     let config = ReviewConfig::load(None);
+    // #13701: an embedding host gets the same refusal, roles included.
+    config.require_runnable(None)?;
 
     let reviewer_model = config.role_models.reviewer.model.clone();
     let default_provider = config.role_models.reviewer.provider.clone();

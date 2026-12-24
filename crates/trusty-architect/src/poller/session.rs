@@ -37,6 +37,11 @@ pub struct PollSession {
     /// Per-transcript token counts (the prototype's `_transcript_cache`).
     pub transcripts: TranscriptCtx,
     save_blocked: bool,
+    /// #12301: save the `/usage` probe's record before the probe starts. Set
+    /// only by a live single run, whose next cycle is another process.
+    pub(crate) record_probes: bool,
+    /// The lap log already warned of a failed write (#13397).
+    pub phase_log_warned: bool,
 }
 
 /// The outcome of reading the state file: a state the loop may run on and

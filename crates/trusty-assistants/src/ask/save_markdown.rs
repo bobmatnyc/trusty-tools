@@ -9,7 +9,8 @@
 //! name and its bytes are copied, never retyped.
 //! What: [`SaveMarkdownTool`] takes exactly one of `content` (the model's own
 //! text) or `source` (a document title or OKG path, matched only against
-//! [`okg_docs::documents`], whose source file's bytes are copied unchanged),
+//! the assistant's own index (#13620, [`found`]), whose source file's bytes
+//! are copied unchanged),
 //! and an optional `title`; any other argument (`path`, `file_name`, …) is
 //! ignored, never used (Dc4 UAT at 553b75d7e3). It calls [`AttachmentStore::save_markdown`] for the
 //! session the engine bound it to, logs the stored file name, and returns the
@@ -25,7 +26,7 @@
 //! rewrites that file in place ([`revise`]) and returns `status: "revised"`;
 //! a new save under the title of a file this ask read is refused and told to
 //! use `replace` ([`revise::use_replace`]).
-//! #12795: `category` saves into a named category of the project tree and
+//! #12795: `category` saves to `media/<kind>/<doc-id>.md` of the project tree and
 //! `restore` (with `replace`) puts a kept revision back; both write only after
 //! the owner's yes through the approval gate ([`gated`]).
 //! Test: `super::tests::save_markdown_tests`, `super::tests::approved_save_tests`.
@@ -36,7 +37,7 @@ pub mod gated;
 pub mod revise;
 mod source;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -46,11 +47,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolResult};
 
-pub use source::{Exported, provenance, read_source};
+use source::found;
+pub use source::{Exported, Found, provenance, read_source, retyped_document};
 
 use super::live_state::{ToolCallRecord, ToolCalls};
-use super::okg_docs::{self, Document, normalize};
-use super::okg_search::{MAX_FILES_SCANNED, OKG_SEARCH_TOOL_NAME};
+use super::okg_index::OkgIndex;
 use super::save_claims::unsaved_artifacts;
 use super::writing::append_note;
 use crate::assistants::AssistantHome;
@@ -174,7 +175,8 @@ impl From<FilesSession> for String {
 /// `super::tests::save_markdown_tests::a_source_export_copies_the_doc_store_file_not_the_stale_okg_copy`.
 pub struct SaveMarkdownTool {
     root: PathBuf,
-    okg: PathBuf,
+    /// #13620: the assistant's own document index.
+    index: OkgIndex,
     session: String,
     writes: AtomicUsize,
     /// This ask's tool calls so far, for [`retyped_document`].
@@ -192,7 +194,7 @@ impl SaveMarkdownTool {
     pub fn new(home: &AssistantHome, session: impl Into<String>) -> Self {
         Self {
             root: home.attachments_dir(),
-            okg: home.okg_dir(),
+            index: OkgIndex::for_home(home),
             session: session.into(),
             writes: AtomicUsize::new(0),
             calls: ToolCalls::default(),
@@ -291,68 +293,6 @@ fn labelled(content: &str) -> String {
     format!("{ASSISTANT_WRITTEN}\n\n{}", written_body(content))
 }
 
-/// The first `#` heading of `content`, without its `#`s.
-fn first_heading(content: &str) -> Option<&str> {
-    content
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with('#'))
-        .map(|l| l.trim_start_matches('#').trim())
-}
-
-/// The title of the existing document a `content` save with `title` retypes.
-///
-/// Why: #12832 crit 7 (owner UAT at 6c575d4cf9) — on the natural prompt the
-/// model passed invented `content` for an existing document, so the saved
-/// file held neither its text nor its source.
-/// What: the `title` and the first heading of `content`, each [`normalize`]d,
-/// name a document when one equals any title in [`okg_docs::documents`], or
-/// holds, as whole words, a title of two or more words of a document a
-/// successful `okg_search` (or other `okg` tool) call of this ask returned a
-/// `rel:` line for. Returns that document's first title; `None` otherwise.
-/// Test: `super::tests::save_markdown_tests::inline_content_for_a_known_document_is_refused`.
-pub fn retyped_document(
-    okg: &Path,
-    title: Option<&str>,
-    content: &str,
-    calls: &[ToolCallRecord],
-) -> Option<String> {
-    let names: Vec<String> = [title, first_heading(content)]
-        .into_iter()
-        .flatten()
-        .map(normalize)
-        .filter(|n| !n.is_empty())
-        .collect();
-    if names.is_empty() {
-        return None;
-    }
-    let docs = okg_docs::documents(okg, MAX_FILES_SCANNED);
-    let first = |d: &Document| d.titles.first().cloned();
-    if let Some(doc) = docs
-        .iter()
-        .find(|d| d.titles.iter().any(|t| names.contains(&normalize(t))))
-    {
-        return first(doc);
-    }
-    let read = |d: &Document| {
-        let line = format!("{}:", d.rel);
-        calls.iter().any(|c| {
-            c.ok && (c.name == OKG_SEARCH_TOOL_NAME || c.name.contains("okg"))
-                && c.text.contains(&line)
-        })
-    };
-    let holds = |t: &String| {
-        let t = normalize(t);
-        t.contains(' ')
-            && names
-                .iter()
-                .any(|n| format!(" {n} ").contains(&format!(" {t} ")))
-    };
-    docs.iter()
-        .find(|d| read(d) && d.titles.iter().any(holds))
-        .and_then(first)
-}
-
 #[async_trait]
 impl ToolExecutor for SaveMarkdownTool {
     fn name(&self) -> &str {
@@ -374,9 +314,12 @@ impl ToolExecutor for SaveMarkdownTool {
                      file's name and path. To revise a file you saved in this conversation, read \
                      it with `read_saved_markdown`, then pass its name as `replace` with the full \
                      new `content`: the same file is rewritten, never copied; the result lists \
-                     its kept `revisions`. To save into the project instead, add `category` (one \
-                     folder name such as `briefs`): nothing is written until the owner replies \
-                     yes; then call again with the same arguments plus `approval_id`. To put a \
+                     its kept `revisions`. To save into the project instead, add `category` (the \
+                     kind, one lower-case folder name such as `briefs`): the file is saved at \
+                     `media/<kind>/<doc-id>.md`, where the doc id is made from the title and the \
+                     text, and the result returns `doc_id`. Nothing is written until the owner \
+                     replies yes; then call again with the same arguments plus `approval_id`. \
+                     The same text saved twice in one kind is refused. To put a \
                      kept revision back, pass `replace` and `restore` (a revision name such as \
                      `1.md`); it also needs the owner's yes and `approval_id`. {TWO_SAVES}"
                 ),
@@ -400,7 +343,7 @@ impl ToolExecutor for SaveMarkdownTool {
                         // #12795: approval-gated writes.
                         "category": {
                             "type": "string",
-                            "description": "One folder name in the project (letters, digits, `-`, `_`), never a path. Saves a new file there after the owner's yes."
+                            "description": "The kind: one lower-case folder name (letters, digits, `-`, `_`) such as `briefs`, never a path. After the owner's yes the file is saved at `media/<kind>/<doc-id>.md` in the project."
                         },
                         "restore": {
                             "type": "string",
@@ -426,6 +369,12 @@ impl ToolExecutor for SaveMarkdownTool {
             Ok(parsed) => parsed,
             Err(why) => return fail(&why),
         };
+        // #13620: the documents are read from the index before the write.
+        let found = if replace.is_none() {
+            found(&self.index, &body, title.as_deref()).await
+        } else {
+            Found::default()
+        };
         // #12832: a slot is reserved before the write and given back on failure.
         // #12795: a revise takes a slot too.
         if self.writes.fetch_add(1, Ordering::SeqCst) >= MAX_ATTACHMENTS_PER_TURN {
@@ -434,7 +383,7 @@ impl ToolExecutor for SaveMarkdownTool {
                 "at most {MAX_ATTACHMENTS_PER_TURN} files per ask; this one was not saved"
             ));
         }
-        let (root, okg, session) = (self.root.clone(), self.okg.clone(), self.session.clone());
+        let (root, index, session) = (self.root.clone(), self.index.clone(), self.session.clone());
         let calls = self.calls.snapshot();
         let saved = tokio::task::spawn_blocking(move || {
             if let Some(name) = replace {
@@ -448,7 +397,9 @@ impl ToolExecutor for SaveMarkdownTool {
             let (title, content) = match body {
                 Body::Content(content) => {
                     // #12832 crit 7: an existing document is exported, never retyped.
-                    if let Some(doc) = retyped_document(&okg, title.as_deref(), &content, &calls) {
+                    if let Some(doc) =
+                        retyped_document(&found.docs, title.as_deref(), &content, &calls)
+                    {
                         return Err(format!(
                             "existing document: pass source=\"{doc}\" to export it unchanged. \
                              Never retype a document into `content`; `content` is only for new \
@@ -468,7 +419,7 @@ impl ToolExecutor for SaveMarkdownTool {
                     (title, labelled(&content))
                 }
                 Body::Source(source) => {
-                    let exported = read_source(&okg, &source)?;
+                    let exported = read_source(&index, &found, &source)?;
                     (title.or(exported.heading.clone()), provenance(&exported))
                 }
             };
@@ -486,6 +437,9 @@ impl ToolExecutor for SaveMarkdownTool {
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
                 tracing::info!(session = %row.session_id, %file, bytes = row.size, %status, "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote a file");
+                // #13620 step 5: a write under the OKG is searchable at once;
+                // the attachment store lies outside it, so this dials nothing today.
+                self.index.wrote(&row.stored_path).await;
                 // #12795: the kept revisions `restore` can name.
                 let revisions: Vec<&str> =
                     row.revisions.iter().map(|r| r.stored.as_str()).collect();
@@ -551,7 +505,8 @@ pub fn saved_names(calls: &[ToolCallRecord]) -> Vec<String> {
 /// with or without a subject, is a claim. With no file saved, each paragraph
 /// holding a claim ([`claims_a_save`]) is replaced by [`NO_FILE_SAVED`], once
 /// (#12832, Dc4 UAT at 553b75d7e3: an appended note left the false claim
-/// standing). With a file saved, each claimed name no `save_markdown` call of
+/// standing), except a paragraph citing a refused duplicate save's existing
+/// file ([`cites_existing`], #13345). With a file saved, each claimed name no `save_markdown` call of
 /// this turn wrote, and each artifact claimed by noun that no saved file
 /// covers ([`unsaved_artifacts`]), gets a "Not saved" note, then a [`SAVED_FILES_HEAD`] note
 /// lists each saved file as `` `file` at `path` ``. Any other answer is
@@ -559,11 +514,19 @@ pub fn saved_names(calls: &[ToolCallRecord]) -> Vec<String> {
 /// Test: `super::tests::save_markdown_tests::the_reply_names_each_saved_file_and_path`,
 /// `super::tests::save_markdown_tests::a_claimed_file_that_was_not_written_is_corrected`,
 /// `super::tests::save_markdown_tests::a_false_save_claim_paragraph_is_replaced_not_appended_to`,
-/// `super::tests::save_markdown_tests::an_unnamed_artifact_claim_beside_one_save_is_flagged`.
+/// `super::tests::save_markdown_tests::an_unnamed_artifact_claim_beside_one_save_is_flagged`,
+/// `super::tests::source_lookup_tests::a_refused_duplicate_save_keeps_its_path_through_both_settles`,
+/// `super::tests::source_lookup_tests::a_new_save_claim_beside_a_refused_duplicate_is_still_replaced`.
 pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
     let saved = saved_files(calls);
     if saved.is_empty() {
-        return replace_claims(answer);
+        // #13345: a refused duplicate save's own result names a file on disk.
+        let existing: Vec<&str> = calls
+            .iter()
+            .filter(|c| !c.ok && c.name == SAVE_MARKDOWN_TOOL_NAME)
+            .filter_map(|c| gated::already_saved(&c.text))
+            .collect();
+        return replace_claims(answer, &existing);
     }
     let mut out = answer.to_string();
     let folded = answer.replace(['\u{2019}', '\u{2018}'], "'");
@@ -600,16 +563,24 @@ pub fn settle_files(answer: &str, calls: &[ToolCallRecord]) -> String {
     out
 }
 
+/// Longest excerpt of a replaced paragraph the debug log carries (#13345).
+const LOGGED_PARAGRAPH_CHARS: usize = 500;
+
 /// `answer` with each paragraph claiming a save replaced by one
-/// [`NO_FILE_SAVED`]; for a turn that saved no file (#12832 crit 9).
-fn replace_claims(answer: &str) -> String {
+/// [`NO_FILE_SAVED`]; for a turn that saved no file (#12832 crit 9). A
+/// paragraph citing a file a refused duplicate save named (`existing`) is
+/// kept ([`cites_existing`], #13345).
+fn replace_claims(answer: &str, existing: &[&str]) -> String {
     let mut kept: Vec<&str> = Vec::new();
     let mut replaced = 0usize;
     for paragraph in answer.split("\n\n") {
-        if !claims_a_save(paragraph) {
+        if !claims_a_save(paragraph) || cites_existing(paragraph, existing) {
             kept.push(paragraph);
             continue;
         }
+        // #13345: the replaced words are the evidence a wrong replacement needs.
+        let excerpt: String = paragraph.chars().take(LOGGED_PARAGRAPH_CHARS).collect();
+        tracing::debug!(paragraph = %excerpt, "ask: a save claim paragraph was replaced");
         if replaced == 0 {
             kept.push(NO_FILE_SAVED);
         }
@@ -623,6 +594,41 @@ fn replace_claims(answer: &str) -> String {
         "ask: the reply claimed a save this turn did not make; the claim was replaced"
     );
     kept.join("\n\n")
+}
+
+/// Whether `paragraph` cites a file a refused duplicate save named and
+/// claims no other file.
+///
+/// Why: #13345 — a turn whose save was refused as a duplicate has saved no
+/// file, so the reply's truthful "already saved at `<path>`" paragraph was
+/// replaced by [`NO_FILE_SAVED`] and the existing path was lost.
+/// What: `existing` holds the `media/<kind>/<file>` paths the refused calls'
+/// results name ([`gated::already_saved`]). The paragraph is split on
+/// [`SENTENCE_END`]. True when at least one sentence claims a save
+/// ([`claims_a_save`]) and every such sentence holds one of the `existing`
+/// paths and claims ([`claimed_files`]) only their base names; any other
+/// claiming sentence keeps the paragraph a false claim.
+/// Test: `super::tests::source_lookup_tests::a_refused_duplicate_save_keeps_its_path_through_both_settles`,
+/// `super::tests::source_lookup_tests::a_new_save_claim_beside_a_refused_duplicate_is_still_replaced`,
+/// `super::tests::source_lookup_tests::a_noun_only_save_claim_beside_a_refused_duplicate_is_replaced`,
+/// `super::tests::source_lookup_tests::a_name_before_its_save_verb_beside_a_refused_duplicate_is_replaced`.
+fn cites_existing(paragraph: &str, existing: &[&str]) -> bool {
+    let folded = paragraph.replace(['\u{2019}', '\u{2018}'], "'");
+    let refused = |file: &String| {
+        existing
+            .iter()
+            .any(|path| path.rsplit('/').next() == Some(file.as_str()))
+    };
+    // #13345: each claiming sentence on its own, so a new claim beside the citation fails.
+    let claims: Vec<&str> = SENTENCE_END
+        .split(&folded)
+        .filter(|sentence| claims_a_save(sentence))
+        .collect();
+    !claims.is_empty()
+        && claims.iter().all(|sentence| {
+            existing.iter().any(|path| sentence.contains(path))
+                && claimed_files(sentence).iter().all(refused)
+        })
 }
 
 /// Whether `paragraph` says a file was saved: a first-person save, a passive

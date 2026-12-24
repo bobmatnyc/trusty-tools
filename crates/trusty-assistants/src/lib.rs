@@ -45,6 +45,8 @@ pub mod channels;
 pub mod cli;
 // #12453: `ta stop`, `ta agenda` and `ta handoff --resolve`.
 mod cli_lifecycle;
+// #13064: `ta status`, the build each running daemon reports.
+mod cli_status;
 // #11742: per-verb help and `ta list`.
 mod cli_verbs;
 // #12453: `ta okg ingest`, a model-free doc-store ingest.
@@ -87,6 +89,12 @@ pub mod runner;
 // #11632: the project registry the knowledge pipeline reads its sources from.
 pub mod registry;
 pub mod rpc;
+// #14063: `ta settings`, the configuration routes the console serves.
+pub mod settings;
+// #13437: native task lists, their store, `ta tasks` and the `task_lists` ask tool.
+pub mod tasks;
+// #13436: native work and personal contact tables, their tiers and `ta contacts`.
+pub mod contacts;
 // #11632: only the skill catalog the memory-tool grant check reads.
 pub mod skills;
 pub mod state_writer;

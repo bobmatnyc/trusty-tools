@@ -19,7 +19,7 @@
     "inbox/pm-acks.jsonl",
     "inbox/pm-messages.jsonl"
   ],
-  "stdout": "ba5459af89c0 2026-11-27T10:00:00Z codex question Which branch should the release use?\n564b10bb266b 2026-11-27T12:50:00Z pm-proj-01 fyi build is green on main xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n78beba932854 not a time mcp:legacy fyi queued before the body store\n",
+  "stdout": "ba5459af89c0 2026-11-27T10:00:00Z codex question Which branch should the release use?\n564b10bb266b 2026-11-27T12:50:00Z pm-proj-01 fyi build is green on main xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n78beba932854 ? mcp:legacy fyi queued before the body store\n",
   "stderr": "",
   "exit": 0,
   "writes": {},

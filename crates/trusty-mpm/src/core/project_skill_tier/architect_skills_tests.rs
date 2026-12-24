@@ -330,8 +330,8 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "trusty-tools",
-            // #12441: the install order names `tm fleet init --no-launch`.
-            "5b5412b2531c682cfc56a1f26e64581e680f19aad3657cf0d44ec8ff9e4277e2",
+            // #12441: the two memory-limit defaults are 25% / 75% of host RAM.
+            "201d52dde9033faee3f43d3cc45ada2202e82a1d28c6fa7bc78743591b97c2fb",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first

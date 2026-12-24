@@ -1,6 +1,9 @@
 """Records the routed-hook parity goldens for tests/hooks_route_parity.rs (#12599 PR 4, AC4).
 
-Run: env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> <sha> > golden_route.json
+Run: env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> <sha> \
+     <trusty-tools checkout> <bundled commit> [--live-path <abs>] [--base-datg <dir>] > golden_route.json
+(README.md names the values)
+#12291: technical_level.py in the export is the bundled copy at <bundled commit> (bundled_source).
 AC4: "Every current hook keeps its output, proved by a before-and-after comparison on recorded inputs." Exports
 scripts/ at <sha> (freeze_source.py) into a synthetic Architect checkout <W> and, per case, runs every hook entry the
 Architect's .claude/settings.json runs for the case's event, each as settings runs it (`/bin/sh <W>/scripts/<x>.sh
@@ -30,20 +33,48 @@ sys.path.insert(0, os.path.dirname(HERE))
 import freeze_source  # noqa: E402
 
 CHECKOUT, SHA = sys.argv[1], sys.argv[2]
+# #12599 AC4: `--live-path <abs>` names the checkout root the wrappers hard-code, so <checkout> can be a scratch clone.
+# It is only the text the export repoints; it is never opened, listed or written.
+# `--base-datg <dir>` reads the ledger input from <dir> instead of ../il/base_datg (a frozen copy: that fixture
+# changed in #13011 after golden_route.json was recorded).
+LIVE_ROOT = os.path.realpath(CHECKOUT)
+BASE = os.path.join(os.path.dirname(HERE), "il", "base_datg")
+# #12291: argv 3 and 4 are always the bundled source; the `--` options follow them.
+USAGE = ("usage: gen_route.py <architect checkout> <sha> <trusty-tools checkout> <bundled commit> "
+         "[--live-path <abs>] [--base-datg <dir>]")
+TOOLS_ARGS, OPTS = sys.argv[3:5], sys.argv[5:]
+assert len(TOOLS_ARGS) == 2 and not any(a.startswith("--") for a in TOOLS_ARGS), USAGE
+assert len(OPTS) % 2 == 0, USAGE
+for flag, value in zip(OPTS[::2], OPTS[1::2]):
+    if flag == "--live-path":
+        assert os.path.isabs(value), "--live-path takes an absolute path"
+        LIVE_ROOT = value
+    elif flag == "--base-datg":
+        BASE = value
+    else:
+        raise SystemExit(f"unknown option {flag}")
 NOW = 1795000900.5
 NOW_ISO = _dt.datetime.fromtimestamp(NOW, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 OWNER = "QQQ"
-BASE = os.path.join(os.path.dirname(HERE), "il", "base_datg")
 
 SRC = freeze_source.extract(CHECKOUT, SHA)
+# #12291: technical_level.py comes from the bundled copy at <bundled commit> (argv 3 and 4).
+BUNDLED = freeze_source.overlay_bundled(SRC, *TOOLS_ARGS)
 with open(os.path.join(SRC, "datg.py"), encoding="utf-8") as f:
     REAL = re.search(r"act on them this turn; (\S+) acks with", f.read()).group(1)
-LIVE = os.path.realpath(CHECKOUT) + "/scripts/"
+LIVE = LIVE_ROOT.rstrip("/") + "/scripts/"
 ROOT = os.path.realpath(tempfile.mkdtemp())
 W_LEN = 120   # the 1400-character datg cut lands in text that names <W>; the Rust test rebuilds a path this long
 W = os.path.join(ROOT, "w")
 W = W + "x" * (W_LEN - len(W))
 shutil.copytree(SRC, os.path.join(W, "scripts"))
+# #12599 AC4: turn_record.py postdates <sha>; it is taken from the commit that added it (unchanged since). Its imports,
+# task_tag.py and pending_hook_dedupe.py, are the same blobs at <sha> and at that commit.
+TURN_COMMIT = "3b43ab7f1e0cfbc54e929a37c20f87e5d55f910b"
+OVERLAY = {"turn_record.py": TURN_COMMIT}
+for fn, commit in OVERLAY.items():
+    with open(os.path.join(W, "scripts", fn), "wb") as f:
+        f.write(freeze_source._git(CHECKOUT, "show", f"{commit}:scripts/{fn}"))
 NAME = re.compile(r"\b" + re.escape(REAL) + r"\b")
 REPOINTED = {}
 for fn in sorted(os.listdir(os.path.join(W, "scripts"))):
@@ -149,6 +180,21 @@ def u(content):
     return {"type": "user", "message": {"role": "user", "content": content}}
 
 
+def stamped(*recs):
+    """A Stop transcript as Claude Code writes one (#12599 AC4): every record a uuid, every assistant message an id
+    and a usage, so turn_record.py records a turn."""
+    out = []
+    for i, r in enumerate(recs, 1):
+        r = json.loads(json.dumps(r))
+        r["uuid"] = f"{r['type'][0]}{i}"
+        if r["type"] == "assistant":
+            r["message"]["id"] = f"msg-{i}"
+            r["message"]["usage"] = {"input_tokens": 3, "output_tokens": 20 + i, "cache_read_input_tokens": 100,
+                                     "cache_creation_input_tokens": 5}
+        out.append(r)
+    return j(*out)
+
+
 def a(text):
     return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
 
@@ -213,7 +259,10 @@ ENTRIES = {
                       {"DATG_HOOK_CAP": "1400"}),
                      ("ilio-start", [SH, "<W>/scripts/ilio-start.sh"], {})],
     "Stop": [("dash-footer-stop", [SH, "<W>/scripts/dash-footer-stop.sh"], {}),
-             ("ilio-stop", [SH, "<W>/scripts/ilio-stop.sh"], {})],
+             ("ilio-stop", [SH, "<W>/scripts/ilio-stop.sh"], {}),
+             # #12599 AC4: the turn record entry the Architect added on 2026-12-06, as its settings.json runs it.
+             ("turn-record-stop", [SH, "-c", "cd <W> || exit 0; python3 scripts/turn_record.py 2>/dev/null; exit 0"],
+              {})],
 }
 
 
@@ -251,21 +300,21 @@ CASES = [
     ("start-other-session", "SessionStart", payload("SessionStart", source="startup"), "tm-other", None, None),
     ("start-no-tmux", "SessionStart", payload("SessionStart", source="startup"), None, None, None),
     ("stop-owner-no-footer", "Stop", payload("Stop"), "tm-architect", None,
-     j(u("how is the build today?"), a("It is green."))),
+     stamped(u("how is the build today?"), a("It is green."))),
     ("stop-owner-footer", "Stop", payload("Stop"), "tm-architect", None,
-     j(u("how is the build today?"), a("It is green.\n" + FOOTER))),
-    ("stop-poll-no-block", "Stop", payload("Stop"), "tm-architect", None, j(u(POLL), a("Nothing to do."))),
+     stamped(u("how is the build today?"), a("It is green.\n" + FOOTER))),
+    ("stop-poll-no-block", "Stop", payload("Stop"), "tm-architect", None, stamped(u(POLL), a("Nothing to do."))),
     ("stop-hook-active", "Stop", payload("Stop", stop_hook_active=True), "tm-architect", None,
-     j(u(POLL), a("Nothing to do."))),
+     stamped(u(POLL), a("Nothing to do."))),
     # #12599 PR 5: an owner ack of a due reminder writes remind_done to the ledger.
     ("prompt-owner-ack", "UserPromptSubmit", payload("UserPromptSubmit", prompt="ack fx-T02#1"), "tm-architect",
      "due", None),
     # #12599 PR 5: a poll turn ending in a valid il block: a metrics row and the ledger apply.
     ("stop-poll-valid-block", "Stop", payload("Stop"), "tm-architect", "full",
-     j(u(POLL), a(VALID_BLOCK))),
+     stamped(u(POLL), a(VALID_BLOCK))),
     # #12599 PR 5 fail-open arms: the cases above with one write target broken (FAULTS).
-    ("stop-fault-ilio-file", "Stop", payload("Stop"), "tm-architect", "full", j(u(POLL), a("Nothing to do."))),
-    ("stop-fault-rejects-dir", "Stop", payload("Stop"), "tm-architect", "full", j(u(POLL), a("Nothing to do."))),
+    ("stop-fault-ilio-file", "Stop", payload("Stop"), "tm-architect", "full", stamped(u(POLL), a("Nothing to do."))),
+    ("stop-fault-rejects-dir", "Stop", payload("Stop"), "tm-architect", "full", stamped(u(POLL), a("Nothing to do."))),
     ("post-fault-no-inbox", "PostToolUse", payload("PostToolUse", tool_name="Bash", tool_input={"command": "ls"}),
      "tm-architect", None, None),
     ("post-fault-store-lock-dir", "PostToolUse",
@@ -384,9 +433,14 @@ for name, event, stdin, tmux, users, transcript in CASES:
 
 ran = ["datg-hook.sh", "ilio-start.sh", "ilio-stop.sh", "dash-footer-stop.sh", "pending-answers-hook.sh",
        "secondary-guard.sh", "secondary-guard.py", "datg.py", "ilio-start.py", "ilio-stop.py", "dash-footer-stop.py",
-       "pending_hook_dedupe.py"]
+       "pending_hook_dedupe.py", "task_tag.py"]
 src = freeze_source.source(CHECKOUT, SHA, ran, os.path.join(W, "scripts"))
-json.dump({"source": src, "now": NOW, "w_len": W_LEN, "now_iso": NOW_ISO, "owner": OWNER, "repointed": REPOINTED,
+# #12599 AC4: the overlaid scripts, by the commit each came from.
+src["overlay"] = {fn: {"commit": c, "blob": freeze_source._git(CHECKOUT, "rev-parse", f"{c}:scripts/{fn}").decode().strip()}
+                  for fn, c in OVERLAY.items()}
+for n in freeze_source.OVERLAID:   # #12291: recorded under bundled_source
+    src["scripts"].pop(n, None)
+json.dump({"source": src, "bundled_source": BUNDLED, "now": NOW, "w_len": W_LEN, "now_iso": NOW_ISO, "owner": OWNER, "repointed": REPOINTED,
            "env": ENV, "tmux_env": TMUX_ENV,
            "cases": out}, sys.stdout, indent=1, ensure_ascii=False)
 sys.stdout.write("\n")

@@ -177,8 +177,9 @@ impl LlmProvider for FakeLlm {
             input_tokens: 100,
             output_tokens: self.output_tokens.unwrap_or(50),
             latency_ms: 42,
-            cost_usd: 0.000042,
+            cost_usd: Some(0.000042),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -206,8 +207,9 @@ impl LlmProvider for FakeVerifier {
             input_tokens: 5,
             output_tokens: 3,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -3028,3 +3030,11 @@ mod repo_skills;
 // #11899 step 2: hosted repo skills read through the Contents API, end to end.
 #[path = "runner_hosted_skills_tests.rs"]
 mod hosted_repo_skills;
+
+// #13456: `--skills-repo`/`--skills-base-sha` skills for a diff file, end to end.
+#[path = "runner_skills_pin_tests.rs"]
+mod skills_pin;
+
+// #13849: the reviewer's reasoning setting on both review paths, end to end.
+#[path = "runner_reasoning_tests.rs"]
+mod reasoning_setting;

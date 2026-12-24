@@ -95,10 +95,19 @@ fn state_round_trips_and_a_shared_file_is_refused() {
     ));
 }
 
+/// Ask the production gate whether `email`, on an active port, is an owner.
+fn owner_for(owners: &OwnerList, email: &str) -> bool {
+    ConfigOwnerGate.is_owner(&OwnerQuery {
+        port_active: true,
+        paired_email: email,
+        owners,
+    })
+}
+
 #[test]
 fn owner_gate_fails_closed() {
     let gate = ConfigOwnerGate;
-    let owner = OwnerList::One("Owner@Example.com".into());
+    let owner = OwnerList::Listed(vec!["Owner@Example.com".into()]);
     let ask = |active, email, owners: &OwnerList| {
         gate.is_owner(&OwnerQuery {
             port_active: active,
@@ -114,11 +123,10 @@ fn owner_gate_fails_closed() {
     let parse = |v: serde_json::Value| parse_owner_list(&v);
     assert_eq!(
         parse(serde_json::json!(["owner@example.com"])),
-        OwnerList::One("owner@example.com".into())
+        OwnerList::Listed(vec!["owner@example.com".into()])
     );
     for bad in [
         serde_json::json!([]),
-        serde_json::json!(["a@example.com", "b@example.com"]),
         serde_json::json!("owner@example.com"),
         serde_json::json!([""]),
         serde_json::json!(["no-at-sign"]),
@@ -128,6 +136,53 @@ fn owner_gate_fails_closed() {
     ] {
         assert_eq!(parse(bad.clone()), OwnerList::Corrupt, "{bad}");
     }
+}
+
+#[test]
+fn owner_list_accepts_n_addresses() {
+    let parse = |v: serde_json::Value| parse_owner_list(&v);
+    let one = parse(serde_json::json!(["a@example.com"]));
+    assert!(owner_for(&one, "a@example.com"));
+    assert!(!owner_for(&one, "b@example.com"));
+    let two = parse(serde_json::json!(["a@example.com", "B@Example.com"]));
+    assert_eq!(
+        two,
+        OwnerList::Listed(vec!["a@example.com".into(), "B@Example.com".into()])
+    );
+    assert!(owner_for(&two, "a@example.com"));
+    assert!(owner_for(&two, "b@example.com"));
+    assert!(!owner_for(&two, "c@example.com"));
+    let dup = parse(serde_json::json!(["a@example.com", "a@example.com"]));
+    assert_ne!(dup, OwnerList::Corrupt);
+    assert!(owner_for(&dup, "a@example.com"));
+    assert!(!owner_for(&dup, "b@example.com"));
+}
+
+#[test]
+fn owner_list_malformed_refuses_everyone() {
+    let parse = |v: serde_json::Value| parse_owner_list(&v);
+    for bad in [
+        serde_json::json!([]),
+        serde_json::json!(["a@example.com", 7]),
+        serde_json::json!(["a@example.com", null]),
+        serde_json::json!(["a@example.com", "no-at-sign"]),
+        serde_json::json!("a@example.com"),
+        serde_json::json!({"a": "a@example.com"}),
+    ] {
+        let owners = parse(bad.clone());
+        assert_eq!(owners, OwnerList::Corrupt, "{bad}");
+        assert!(!owner_for(&owners, "a@example.com"), "{bad}");
+    }
+    // Unparseable JSON never reaches the gate: the config load refuses.
+    let dir = private_dir();
+    let path = dir.path().join(crate::panel::CONFIG_FILE);
+    let body = r#"{"architect_inbox":"/tmp/x","owner_emails":["a@example.com",]"#;
+    fs::write(&path, body).expect("write");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("chmod");
+    assert!(matches!(
+        load_config(dir.path()),
+        Err(PanelError::NotConfigured)
+    ));
 }
 
 #[test]
@@ -183,7 +238,10 @@ fn config_needs_both_keys_and_a_private_file() {
     ));
     write(good, 0o600);
     let config = load_config(dir.path()).expect("configured");
-    assert_eq!(config.owners, OwnerList::One("owner@example.com".into()));
+    assert_eq!(
+        config.owners,
+        OwnerList::Listed(vec!["owner@example.com".into()])
+    );
     write("{oops", 0o600);
     assert!(matches!(
         load_config(dir.path()),

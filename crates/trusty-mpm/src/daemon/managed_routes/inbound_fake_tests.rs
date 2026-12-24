@@ -216,13 +216,14 @@ fn inbound_route_has_no_production_source() {
         );
     }
     // #9923 (plan item 8): the Socket Mode loop's daemon env is the one
-    // production caller; it adds no route.
+    // production caller; it adds no route. #13417: it calls `inbound_op`
+    // through the channel router's owner path, so the call site moved.
     ops.sort();
     assert_eq!(
         ops,
         [
-            routes.join("inbound_fake.rs"),
-            routes.join("socket_mode.rs")
+            routes.join("channel_router.rs"),
+            routes.join("inbound_fake.rs")
         ],
         "inbound_op callers"
     );

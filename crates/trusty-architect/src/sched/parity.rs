@@ -23,11 +23,20 @@
 //! any other since the scheduler raises them (#11881). Unmatched `pm_message`
 //! alerts and wakes an MCP ack raced leave the comparison, each on its own
 //! evidence, and are kept in `ack_races` as the proof record
-//! ([`super::parity_ack`], #11826 Dfp ruling). `idle` pairs on the
-//! screen hash, since-epochs within 300 s; `idle_relaxed` counts those. The report
+//! ([`super::parity_ack`], #11826 Dfp ruling); likewise the
+//! `owner_answer` rows the live owner read proves raced, kept in
+//! `owner_races`, while possible races, window-edge rows and live rows in a
+//! failed shadow slot stay counted and are kept in `listed`
+//! ([`super::parity_race`], #11826); `idle` and `dialog`
+//! rows the live state proves raced are kept in `state_races`
+//! ([`super::parity_live`]). `idle` pairs on the
+//! screen hash, since-epochs within 300 s; `idle_relaxed` counts those;
+//! `relaxed` counts each [`super::parity_relax`] rule, with the strict
+//! numbers printed beside (#11826 read B). The report
 //! keeps both numbers, identity-only and identity plus fallback, and the
 //! pairs each method made; [`Report::passes`] uses identity plus fallback
-//! against [`Thresholds`] (default 120 cycles and 95% for alerts and wakes).
+//! against [`Thresholds`] (default 120 cycles and 95% for alerts and wakes),
+//! and every per-step row (#12301 wire-3e).
 //! [`load`] reads the files from a [`Layout`] since a time; [`render`]
 //! prints it, [`render_by_kind`] adds the per-kind section. Rows with no
 //! readable timestamp are counted in `unread`.
@@ -42,18 +51,24 @@
 //! `window6_excludes_kinds_a_dry_run_poll_never_raises`,
 //! `window6_fixture_moves_toward_the_projection`,
 //! `window8_owner_kinds_join_as_matched_or_one_sided_rows`,
-//! `window8_ack_raced_pm_messages_are_excluded_with_a_proof_record`.
+//! `window8_ack_raced_pm_messages_are_excluded_with_a_proof_record`,
+//! `race_rules_list_edge_and_failed_run_rows_without_excluding_them`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value;
 
 use super::cutover::Thresholds;
 use super::parity_ack::{self, AckRace};
+use super::parity_intake;
 use super::parity_join::{
-    CTXWATCH, Event, FALLBACK_CYCLES, IDLE_EPOCH_TOLERANCE_S, IL_CRON, Joined, join,
+    CTXWATCH, Event, FALLBACK_CYCLES, IDLE_EPOCH_TOLERANCE_S, IL_CRON, Joined, join_with,
 };
-use super::parity_kind::{self, ByKind};
+use super::parity_kind::{self, ByKind, unraised_row};
+use super::parity_live;
+use super::parity_race::{self, Listed};
+use super::parity_relax::{self, Relax, RelaxReport};
+use super::parity_step;
 use super::shadow::{EventKey, ShadowAlert, ShadowRecord};
 use super::slot::parse_iso;
 use super::{Layout, SchedError};
@@ -101,9 +116,17 @@ pub struct Report {
     pub ctxwatch_excluded: u64,
     /// Alert and wake `idle` pairs made on (session, kind, screen hash).
     pub idle_relaxed: (u64, u64),
+    /// Strict counts, each relaxed rule's count, relaxed-only rows (#11826).
+    pub relaxed: RelaxReport,
     /// [`UNRAISED`] alerts and wakes on either side, per kind, left out
     /// (#11826).
-    pub unraised_excluded: [u64; 3],
+    pub unraised_excluded: [u64; 4],
+    /// One proof line per [`UNRAISED`] row left out:
+    /// `<kind> <side> <id>@<at> <session>` (#11826).
+    pub unraised_rows: Vec<String>,
+    /// Shadow lap-log lines (and files) that did not parse; their cycles
+    /// prove no read ([`super::parity_intake`], #11826).
+    pub shadow_laps_unreadable: u64,
     /// `idle` events folded into their episode's previous event (a transient
     /// screen within two polls), alerts plus wakes: (shadow, live) (#11826).
     pub idle_folded: (u64, u64),
@@ -115,13 +138,35 @@ pub struct Report {
     /// [`parity_ack::classify`], left out of every count above: the proof
     /// record (#11826 Dfp ruling).
     pub ack_races: Vec<AckRace>,
+    /// Unmatched `owner_answer` rows the live owner read proves raced, left
+    /// out like `ack_races` (#11826, 2026-11-28 ruling).
+    pub owner_races: Vec<AckRace>,
+    /// Unmatched `idle` and `dialog` rows the live state proves raced, left
+    /// out like `ack_races` (#11826, [`parity_live`]).
+    pub state_races: Vec<AckRace>,
+    /// Rows still counted but listed: possible races, window-edge rows and
+    /// live rows in a failed shadow slot (#11826).
+    pub listed: Vec<Listed>,
+    /// `poll-phases.jsonl` lines (and unreadable files) and ok shadow start
+    /// times that did not parse; while either is above 0 no `owner_answer`
+    /// or `idle` row is proven (#11826 critic round).
+    pub proof_unreadable: (u64, u64),
+    /// The per-step section (`parity_step`, #12301 wire-3d).
+    pub steps: parity_step::StepReport,
 }
 
 /// Kinds a dry-run poll never raises, left out of parity (#11826):
 /// `meta_due` and `meta_miss` are appended by `scripts/meta_due.py:41,55,222`,
 /// not a poll step; `factory_send_maxed` comes only from a live auto-send
-/// (`fleet-poll.py:967-981`), which a dry run skips.
-pub const UNRAISED: [&str; 3] = ["meta_due", "meta_miss", "factory_send_maxed"];
+/// (`fleet-poll.py:967-981`), which a dry run skips; `account_change` only
+/// outside a dry run (`fleet-poll.py:2908`, `cycle_host::account_step`).
+/// Test: `window6_excludes_kinds_a_dry_run_poll_never_raises`.
+pub const UNRAISED: [&str; 4] = [
+    "meta_due",
+    "meta_miss",
+    "factory_send_maxed",
+    "account_change",
+];
 
 /// One live `alerts.jsonl` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,12 +219,23 @@ fn key_event(ts: i64, interval: i64, key: EventKey) -> Event {
 }
 
 /// The report from records, live alerts, live rule wakes and live Haiku
-/// wake times; see the module doc.
+/// wake times; see the module doc. No Architect transcript is known.
 pub fn compute_full(
     records: &[ShadowRecord],
     live: &[LiveAlert],
     live_wakes: &[LiveWake],
     live_haiku: &[i64],
+) -> Report {
+    compute_sids(records, live, live_wakes, live_haiku, &BTreeSet::new())
+}
+
+/// [`compute_full`], `sids` the Architect's transcript ids (#11826 R2).
+pub fn compute_sids(
+    records: &[ShadowRecord],
+    live: &[LiveAlert],
+    live_wakes: &[LiveWake],
+    live_haiku: &[i64],
+    sids: &BTreeSet<String>,
 ) -> Report {
     let mut rep = Report::default();
     let ok: Vec<&ShadowRecord> = records.iter().filter(|r| r.ok).collect();
@@ -262,7 +318,8 @@ pub fn compute_full(
     // MB1595 window 4: ctxwatch shares live debounce state (C4), likewise out.
     // #11826: and the kinds a dry-run poll never raises (UNRAISED).
     // #11881: the window-8 owner kinds are raised now, so they join.
-    let mut excluded = [0u64; 5];
+    let mut excluded = [0u64; 6];
+    let mut unraised_rows = Vec::new();
     let mut drop_il = |v: Vec<Event>, live_side: bool| -> Vec<Event> {
         let mut rest = Vec::with_capacity(v.len());
         for e in v {
@@ -277,27 +334,43 @@ pub fn compute_full(
                     continue;
                 }
             };
-            excluded[slot] += u64::from(!live_side || in_scope(e.ts));
+            let counted = !live_side || in_scope(e.ts);
+            excluded[slot] += u64::from(counted);
+            // #11826: each never-raised row left out keeps a proof line.
+            if let (true, Some(i)) = (counted, unraised) {
+                unraised_rows.push(unraised_row(UNRAISED[i], &e, live_side));
+            }
         }
         rest
     };
     let (sa, la) = (drop_il(sa, false), drop_il(la, true));
     let (sw, lw) = (drop_il(sw, false), drop_il(lw, true));
     [rep.il_cron_excluded, rep.ctxwatch_excluded] = [excluded[0], excluded[1]];
-    rep.unraised_excluded = [excluded[2], excluded[3], excluded[4]];
-    let both = |s: &[Event], l: &[Event]| -> (Joined, Joined) {
-        (join(s, l, &in_scope, false), join(s, l, &in_scope, true))
+    rep.unraised_excluded = [excluded[2], excluded[3], excluded[4], excluded[5]];
+    rep.unraised_rows = unraised_rows;
+    // #11826 critic: identity-only and per-kind are strict; relaxed apart.
+    let none = BTreeSet::new();
+    let all = |s: &[Event], l: &[Event]| -> [Joined; 3] {
+        let j = |f, r, ids| join_with(s, l, &in_scope, f, r, ids);
+        [
+            j(false, Relax::NONE, &none),
+            j(true, Relax::NONE, &none),
+            j(true, Relax::ALL, sids),
+        ]
     };
-    let (ai, af) = both(&sa, &la);
-    let (wi, wf) = both(&sw, &lw);
+    let ([ai, afs, af], [wi, wfs, wf]) = (all(&sa, &la), all(&sw, &lw));
     rep.idle_folded = (af.folded.0 + wf.folded.0, af.folded.1 + wf.folded.1);
-    rep.alerts_by_kind = parity_kind::tally(&sa, &la, &af, &in_scope);
-    rep.wakes_by_kind = parity_kind::tally(&sw, &lw, &wf, &in_scope);
+    rep.alerts_by_kind = parity_kind::tally(&sa, &la, &afs, &in_scope);
+    rep.wakes_by_kind = parity_kind::tally(&sw, &lw, &wfs, &in_scope);
+    let (a, w) = ((&sa[..], &la[..], &afs, &af), (&sw[..], &lw[..], &wfs, &wf));
+    rep.relaxed = parity_relax::report(a, w, &in_scope);
     (rep.alerts_identity, rep.alerts) = (ai.counts, af.counts);
     (rep.wakes_identity, rep.wakes) = (wi.counts, wf.counts);
     rep.alert_pairs = (af.by_identity, af.by_fallback);
     rep.wake_pairs = (wf.by_identity, wf.by_fallback);
     rep.idle_relaxed = (af.by_relaxed, wf.by_relaxed);
+    // #12301 wire-3d: alerts, state and tap per ledger step.
+    rep.steps = parity_step::tally(&ok, live);
     rep
 }
 
@@ -331,8 +404,11 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
     let mut unread = 0;
     let mut live = Vec::new();
     let mut ids: HashMap<String, EventKey> = HashMap::new();
+    let mut sids = BTreeSet::new();
     for line in read_lines(&layout.alerts()) {
         let row: Option<Value> = serde_json::from_str(&line).ok();
+        // #11826 R2: the Architect's own transcripts, from its token rows.
+        sids.extend(row.as_ref().and_then(parity_relax::architect_sid));
         let parsed = row.as_ref().and_then(|v| {
             let raw_ts = v["ts"].as_str()?;
             let key = ShadowAlert {
@@ -423,21 +499,39 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
             None => unread += 1,
         }
     }
-    let mut rep = compute_full(&records, &live, &wakes, &haiku);
+    let mut rep = compute_sids(&records, &live, &wakes, &haiku, &sids);
     rep.unread = unread;
-    let windows: Vec<(i64, i64)> = records
-        .iter()
-        .filter(|r| r.ok)
-        .map(|r| (r.slot, r.slot + r.interval_s as i64))
-        .collect();
     // #11826 fix round: the ack time is the earliest ack or reply row.
     let inbox = layout.root.join("inbox");
     let acked =
         parity_ack::earliest_acks(&[inbox.join("pm-acks.jsonl"), inbox.join("mcp-replies.jsonl")]);
     // #13234: the poller-only arm needs each message's arrival.
     let arrived = parity_ack::arrivals(&inbox);
+    // #11826: cycle starts and ends, failed slots, and
+    // the live owner reads (poll-phases.jsonl, rotated once to `.1`).
+    let phases = [
+        inbox.join("poll-phases.jsonl.1"),
+        inbox.join("poll-phases.jsonl"),
+    ];
+    let mut t = parity_race::timeline(&records, &layout.runs(), &phases);
+    t.live_idle = parity_live::idle_epochs(&live);
+    // #11826: the shadow's own lap log bounds each cycle's PM-intake and
+    // owner reads; the owner items carry `relayed_at`.
+    let shadow = layout.shadow_dir();
+    let laps = [
+        shadow.join("poll-phases.jsonl.1"),
+        shadow.join("poll-phases.jsonl"),
+    ];
+    parity_intake::fill(&mut t, &laps);
+    t.items_dir = layout.root.join("local/owner-queue/items");
+    rep.shadow_laps_unreadable = t.shadow_laps_unreadable;
     // #11826: Dfp ruling: ack-raced rows leave the comparison, with proof.
-    parity_ack::apply(&mut rep, &answered, &acked, &arrived, &windows);
+    parity_ack::apply(&mut rep, &answered, &acked, &arrived, &t);
+    // #11826: listed, never silently dropped.
+    let edges = parity_race::edges(&rep.alerts_by_kind, &rep.wakes_by_kind, &t);
+    rep.listed.extend(edges);
+    rep.listed
+        .extend(parity_race::uncompared(&live, &wakes, &t));
     Ok(rep)
 }
 
@@ -470,7 +564,9 @@ fn counts_line(what: &str, c: &Counts) -> String {
 
 /// The report as text: the identity-plus-fallback counts the verdict uses,
 /// the identity-only counts, the pairs per method, the exclusions, the match
-/// percentages and the verdict against `th`.
+/// percentages and the verdict against `th`, then every excluded row with
+/// its proof and every listed row (#11826 follow-up A).
+/// Test: `race_rules_print_every_row_without_by_kind`.
 pub fn render_with(r: &Report, th: &Thresholds) -> String {
     let verdict = if r.passes(th) { "PASS" } else { "FAIL" };
     let mut s = format!(
@@ -493,6 +589,8 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "idle re-alerts folded into the previous one (a transient screen, within {} polls): shadow {}, live {}\n",
         FALLBACK_CYCLES, r.idle_folded.0, r.idle_folded.1
     );
+    // #11826 read B: each relaxed rule's count; strict beside relaxed.
+    s += &parity_relax::summary(&r.alerts, &r.wakes, &r.relaxed);
     s += &format!("live rows unread: {}\n", r.unread);
     s += &format!("haiku-path wakes excluded: {}\n", r.haiku_excluded);
     s += &format!(
@@ -503,16 +601,27 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "ctxwatch excluded: {} (shared debounce state: the first poller to run raises it)\n",
         r.ctxwatch_excluded
     );
-    let [due, miss, maxed] = r.unraised_excluded;
+    let [due, miss, maxed, account] = r.unraised_excluded;
     s += &format!(
-        "never raised by a dry-run poll, excluded: {} ({} {due}, {} {miss}, {} {maxed}: meta_due.py writes them; a dry run skips auto-send)\n",
-        due + miss + maxed,
+        "never raised by a dry-run poll, excluded: {} ({} {due}, {} {miss}, {} {maxed}, {} {account}: meta_due.py writes them; a dry run skips auto-send and the account check)\n",
+        due + miss + maxed + account,
         UNRAISED[0],
         UNRAISED[1],
         UNRAISED[2],
+        UNRAISED[3],
     );
+    for row in &r.unraised_rows {
+        s += &format!("  never raised: {row}\n");
+    }
     // #11826: Dfp ruling: the excluded count, always printed.
     s += &parity_ack::summary(&r.ack_races);
+    s += &format!(
+        "shadow lap-log lines unreadable (#11826): {} (a cycle they cover proves no read)\n",
+        r.shadow_laps_unreadable
+    );
+    // #11826: owner_answer exclusions, listed counts.
+    s += &parity_race::summary(&r.owner_races, &r.listed, r.proof_unreadable);
+    s += &parity_live::summary(&r.state_races);
     s += &format!(
         "alert match: {:.1}% (identity only {:.1}%)\nwake match: {:.1}% (identity only {:.1}%)\n",
         r.alert_pct(),
@@ -524,6 +633,16 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "verdict: {verdict} (identity plus fallback; needs at least {} cycles and {:.1}% for alerts and for wakes)\n",
         th.min_cycles, th.min_match_pct,
     );
+    // #12301 wire-3e: the per-step rows are part of the verdict.
+    s += &parity_step::gate_line(&r.steps, th);
+    // #11826 follow-up A: every excluded and listed row, never capped.
+    s += &parity_ack::render_record(&r.ack_races);
+    s += &parity_live::render(&r.state_races);
+    s += &parity_race::render(&r.owner_races, &r.listed);
+    // #12301 wire-3d: only once a record carries a ledger trace.
+    if r.steps.traced > 0 {
+        s += &parity_step::render(&r.steps, th);
+    }
     s
 }
 
@@ -532,16 +651,14 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
 ///
 /// Why: `parity --by-kind` / `--examples N` (#11826); without the flags the
 /// output is exactly [`render_with`]'s.
-/// What: `None` adds nothing; `Some(n)` appends the ack-race proof record
-/// (every excluded row, #11826 Dfp ruling), then [`parity_kind::render`] for
-/// alerts then wakes, listing up to `n` unmatched rows per kind.
+/// What: `None` adds nothing; `Some(n)` appends [`parity_kind::render`] for
+/// alerts then wakes, listing up to `n` unmatched rows per kind. The proof
+/// records and listed rows are in [`render_with`], complete (#11826).
 /// Test: `parity_by_kind_flag_prints_per_kind_rows_and_examples`,
 /// `dfp_proof_record_lists_each_excluded_row_with_its_evidence`.
 pub fn render_by_kind(r: &Report, th: &Thresholds, by_kind: Option<usize>) -> String {
     let mut s = render_with(r, th);
     if let Some(n) = by_kind {
-        // #11826: Dfp ruling: the proof record, every excluded row.
-        s += &parity_ack::render_record(&r.ack_races);
         s += &parity_kind::render("alerts", &r.alerts_by_kind, n);
         s += &parity_kind::render("wakes", &r.wakes_by_kind, n);
     }
@@ -569,11 +686,16 @@ impl Report {
         pct(&self.wakes)
     }
 
-    /// PASS: at least `th.min_cycles` joined cycles, and both the alert and
-    /// the wake match (identity plus fallback) at least `th.min_match_pct`.
+    /// PASS: at least `th.min_cycles` joined cycles, both the alert and the
+    /// wake match (identity plus fallback) at least `th.min_match_pct`, and
+    /// every per-step row passes `parity_step::StepReport::passes`.
+    /// Test: `parity_verdict_fails_on_a_differed_step_cycle`,
+    /// `parity_verdict_fails_with_fewer_than_min_cycles`.
     pub fn passes(&self, th: &Thresholds) -> bool {
         self.cycles >= th.min_cycles
             && self.alert_pct() >= th.min_match_pct
             && self.wake_pct() >= th.min_match_pct
+            // #12301 wire-3e: the per-step rows count by default.
+            && self.steps.passes(th)
     }
 }

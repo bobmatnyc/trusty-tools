@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use trusty_channels::policy::{Channel, HostChannel, parse_host};
 use trusty_common::credential_registry::env_var_for;
-use trusty_common::credentials::Secret;
+use trusty_common::credentials::{Secret, SecretResolveError};
 
 /// The production Slack Web API base. Never read from the environment.
 pub const SLACK_API_BASE: &str = "https://slack.com/api";
@@ -96,15 +96,48 @@ impl SlackPost for SlackBot {
         channel: &str,
         text: &str,
     ) -> Result<Posted, SendFailure> {
+        self.send(
+            token,
+            &serde_json::json!({ "channel": channel, "text": text }),
+        )
+    }
+}
+
+impl SlackBot {
+    /// `chat.postMessage` `text` to `channel`, in `thread_ts` when it is not
+    /// empty, else at top level. Blocking.
+    ///
+    /// Why: #13417: a routed DM's answer goes back to the DM and thread it
+    /// came from, through the same client and classification as a question.
+    /// Test: `slack_bot_post_reply_names_the_thread` (`channel_router_tests.rs`).
+    pub fn post_reply(
+        &self,
+        token: &Secret<String>,
+        channel: &str,
+        thread_ts: &str,
+        text: &str,
+    ) -> Result<Posted, SendFailure> {
+        let mut body = serde_json::json!({ "channel": channel, "text": text });
+        if !thread_ts.is_empty() {
+            body["thread_ts"] = serde_json::Value::from(thread_ts);
+        }
+        self.send(token, &body)
+    }
+
+    /// POST `body` to `chat.postMessage` and classify the reply. Blocking.
+    fn send(
+        &self,
+        token: &Secret<String>,
+        body: &serde_json::Value,
+    ) -> Result<Posted, SendFailure> {
         let client = reqwest::blocking::Client::builder()
             .timeout(POST_TIMEOUT)
             .build()
             .map_err(|_| SendFailure::Rejected("client_build".into()))?;
-        let body = serde_json::json!({ "channel": channel, "text": text });
         let sent = client
             .post(format!("{}/chat.postMessage", self.base))
             .bearer_auth(token.expose())
-            .json(&body)
+            .json(body)
             .send();
         let resp = match sent {
             Ok(resp) => resp,
@@ -203,11 +236,7 @@ pub fn bot_ref(home: Option<&Path>) -> Result<String, String> {
 /// `daemon_holds_app_token_via_app_ref_only`.
 pub fn host_slack(home: Option<&Path>) -> Result<HostChannel, String> {
     let home = home.ok_or("no home directory, so no host ceiling")?;
-    // #11821 P3: under the configured config dir of `home`.
-    let path = trusty_common::crate_config::crate_config_path_at(
-        &crate::core::config_base::config_base_under(home),
-        "trusty-mpm",
-    );
+    let path = host_file(home);
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("host ceiling {} unreadable: {}", path.display(), e.kind()))?;
     let ceiling = parse_host(&text, Some(home)).map_err(|e| e.to_string())?;
@@ -216,6 +245,17 @@ pub fn host_slack(home: Option<&Path>) -> Result<HostChannel, String> {
         .filter(|c| c.enabled())
         .cloned()
         .ok_or_else(|| "slack is not enabled in the host ceiling".to_owned())
+}
+
+/// The host file, trusty-mpm's `config.yaml`, under `home`.
+///
+/// What: #11821 P3: under the configured config dir of `home`. #13417: the
+/// channel router's `channel_router:` key is read from the same file.
+pub fn host_file(home: &Path) -> std::path::PathBuf {
+    trusty_common::crate_config::crate_config_path_at(
+        &crate::core::config_base::config_base_under(home),
+        "trusty-mpm",
+    )
 }
 
 /// Resolve `bot_ref`'s token through the credential registry.
@@ -230,11 +270,28 @@ pub fn host_slack(home: Option<&Path>) -> Result<HostChannel, String> {
 /// Test: `resolve_bot_token_refuses_the_user_token`,
 /// `slack_refs_resolve_the_store_before_the_environment_9936`.
 pub fn resolve_bot_token(bot_ref: &str) -> Result<Secret<String>, String> {
+    // #9936: store first, so a session's env cannot pick the daemon's Slack app.
+    resolve_bot_token_with(bot_ref, crate::secret_source::resolve_store_first_gated)
+}
+
+/// [`resolve_bot_token`] with the credential door a parameter.
+///
+/// Why: #13417 C3: a routed reply's token must come from the host's
+/// `bot_ref` through the daemon's door alone, never from the retired
+/// unit's `com.trusty.agents.slack.*` Keychain items; a test proves which
+/// name the door is asked for without reaching a store.
+/// What: refuses any key but [`SLACK_BOT_REF`] before `resolve` runs, maps
+/// the key to its registry variable, then calls `resolve` with that name
+/// alone. The error names the kind, never a value.
+/// Test: `routed_reply_bot_token_comes_from_bot_ref_without_keychain`.
+pub fn resolve_bot_token_with(
+    bot_ref: &str,
+    resolve: impl FnOnce(&str) -> Result<String, SecretResolveError>,
+) -> Result<Secret<String>, String> {
     check_bot_ref(bot_ref)?;
     let var = env_var_for(bot_ref)
         .ok_or_else(|| format!("bot_ref {bot_ref:?} is not in the credential registry"))?;
-    // #9936: store first, so a session's env cannot pick the daemon's Slack app.
-    crate::secret_source::resolve_store_first_gated(var)
+    resolve(var)
         .map(Secret::new)
         .map_err(|e| format!("{var} could not be resolved: {}", e.kind()))
 }

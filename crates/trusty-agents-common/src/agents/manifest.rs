@@ -119,9 +119,12 @@ pub fn temp_path(path: &std::path::Path) -> std::path::PathBuf {
 /// any POSIX filesystem (both paths on the same mount point).
 /// What: writes `content` to a [`temp_path`] unique to this process and
 /// attempt, then renames onto `path`. A failed write removes the scratch file
-/// rather than leaving it behind.
+/// rather than leaving it behind. When `path` already holds exactly `content`
+/// (and no exec bit), nothing is written and its inode and mtime stay put
+/// (#12443).
 /// Test: `atomic_write_leaves_old_intact_on_interrupted_write`,
-/// `atomic_write_temp_names_are_unique_per_attempt`.
+/// `atomic_write_temp_names_are_unique_per_attempt`,
+/// `atomic_write_identical_bytes_keeps_inode_and_mtime`.
 pub fn atomic_write(path: &std::path::Path, content: &str) -> Result<()> {
     write_then_rename(path, content, None)
 }
@@ -143,6 +146,10 @@ pub const EXECUTABLE_MODE: u32 = 0o755;
 
 /// Shared body of [`atomic_write`] and [`atomic_write_executable`].
 fn write_then_rename(path: &std::path::Path, content: &str, mode: Option<u32>) -> Result<()> {
+    // #12443: a second install must write nothing — identical bytes keep the inode and mtime.
+    if already_current(path, content, mode) {
+        return Ok(());
+    }
     let tmp = temp_path(path);
     if let Err(e) = std::fs::write(&tmp, content).and_then(|()| apply_mode(&tmp, mode)) {
         let _ = std::fs::remove_file(&tmp);
@@ -153,6 +160,64 @@ fn write_then_rename(path: &std::path::Path, content: &str, mode: Option<u32>) -
         return Err(ManifestError::Io(e));
     }
     Ok(())
+}
+
+/// Whether `path` already holds exactly what [`write_then_rename`] would publish.
+///
+/// Why (#12443): the swap always minted a new inode, so an idempotent caller
+/// (a second `tm install`) still rewrote every ledger it saved.
+/// What: `true` only for a regular file (not a symlink) whose bytes equal
+/// `content` and whose mode matches what the write would leave — exactly `mode`
+/// when given, otherwise no exec bit. Any read failure answers `false`, so the
+/// caller falls back to writing.
+/// Test: `atomic_write_identical_bytes_keeps_inode_and_mtime`,
+/// `atomic_write_executable_identical_bytes_still_restores_the_mode`.
+fn already_current(path: &std::path::Path, content: &str, mode: Option<u32>) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != content.len() as u64 || !mode_matches(&meta, mode) {
+        return false;
+    }
+    std::fs::read(path).is_ok_and(|bytes| bytes == content.as_bytes())
+}
+
+/// Whether `meta`'s permission bits are what a write with `mode` would leave.
+#[cfg(unix)]
+fn mode_matches(meta: &std::fs::Metadata, mode: Option<u32>) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let perm = meta.permissions().mode() & 0o777;
+    match mode {
+        Some(mode) => perm == mode,
+        None => perm & 0o111 == 0,
+    }
+}
+
+#[cfg(not(unix))]
+fn mode_matches(_meta: &std::fs::Metadata, _mode: Option<u32>) -> bool {
+    true
+}
+
+/// Serialize a string-keyed map in sorted key order.
+///
+/// Why (#12443): `HashMap` iteration order is randomized per process, so two
+/// saves of the same ledger produced different bytes and defeated the
+/// identical-bytes skip in [`atomic_write`]. Keeping the field a `HashMap`
+/// leaves the public API unchanged.
+/// What: a `serialize_with` adapter that emits the map through a `BTreeMap`.
+/// Test: `manifest_serializes_managed_in_sorted_key_order`,
+/// `crate::skills::manifest::tests::skill_manifest_serializes_managed_in_sorted_key_order`.
+pub(crate) fn serialize_sorted<V, S>(
+    map: &HashMap<String, V>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error>
+where
+    V: Serialize,
+    S: serde::Serializer,
+{
+    map.iter()
+        .collect::<std::collections::BTreeMap<_, _>>()
+        .serialize(serializer)
 }
 
 /// Set `mode` on `path` when given; a no-op for `None` and off Unix.
@@ -349,6 +414,8 @@ pub struct AgentManifest {
     /// On-disk schema version.
     pub version: u32,
     /// Managed files keyed by filename (e.g. `engineer.md`).
+    // #12443: sorted on disk so an unchanged ledger serializes to identical bytes.
+    #[serde(serialize_with = "serialize_sorted")]
     pub managed: HashMap<String, ManifestEntry>,
 }
 
@@ -440,9 +507,11 @@ impl AgentManifest {
     /// manifest on disk — that could silently reclassify managed files as
     /// user-owned on the next deploy. Writing to a `.tmp` sibling in the same
     /// directory then renaming atomically eliminates this window.
-    /// What: creates `target_dir` if needed, serializes to pretty JSON, writes
-    /// to `<manifest>.tmp`, then atomically renames onto the final path.
-    /// Test: `manifest_round_trip`, `manifest_save_is_atomic`.
+    /// What: creates `target_dir` if needed, serializes to pretty JSON with
+    /// `managed` in sorted key order, and publishes it with [`atomic_write`] —
+    /// which writes nothing when the bytes on disk already match (#12443).
+    /// Test: `manifest_round_trip`, `manifest_save_is_atomic`,
+    /// `manifest_save_twice_keeps_inode_and_mtime`.
     pub fn save(&self, target_dir: &Path) -> Result<()> {
         std::fs::create_dir_all(target_dir)?;
         let path = target_dir.join(MANIFEST_FILE);
@@ -738,6 +807,97 @@ mod tests {
             .filter(|n| n.ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "stale scratch files: {leftovers:?}");
+    }
+
+    /// A file's inode and mtime — what a rewrite by `rename` would change.
+    #[cfg(unix)]
+    fn identity(path: &std::path::Path) -> (u64, std::time::SystemTime) {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::metadata(path).unwrap();
+        (meta.ino(), meta.modified().unwrap())
+    }
+
+    /// A manifest of `n` entries, inserted in forward or reverse key order.
+    fn manifest_of(n: usize, reverse: bool) -> AgentManifest {
+        let mut keys: Vec<String> = (0..n).map(|i| format!("agent-{i:03}.md")).collect();
+        if reverse {
+            keys.reverse();
+        }
+        let mut manifest = AgentManifest::default();
+        for key in keys {
+            manifest.managed.insert(key, sample_entry());
+        }
+        manifest
+    }
+
+    /// #12443: identical bytes are not republished; different bytes are.
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_identical_bytes_keeps_inode_and_mtime() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("ledger.json");
+        atomic_write(&path, "{}\n").unwrap();
+        let before = identity(&path);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        atomic_write(&path, "{}\n").unwrap();
+        assert_eq!(identity(&path), before, "identical bytes were rewritten");
+
+        atomic_write(&path, "{\"a\":1}\n").unwrap();
+        assert_ne!(identity(&path).0, before.0, "changed bytes must publish");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\":1}\n");
+    }
+
+    /// #12443: the skip never leaves a mode the write would have changed — a
+    /// lost exec bit comes back (#10211), and a plain write drops a stray one.
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_executable_identical_bytes_still_restores_the_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("run.sh");
+        let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let chmod = |m: u32| fs::set_permissions(&path, fs::Permissions::from_mode(m)).unwrap();
+
+        atomic_write_executable(&path, "#!/bin/sh\n").unwrap();
+        chmod(0o644);
+        atomic_write_executable(&path, "#!/bin/sh\n").unwrap();
+        assert_eq!(mode(&path), EXECUTABLE_MODE, "lost exec bit not restored");
+
+        atomic_write(&path, "#!/bin/sh\n").unwrap();
+        assert_eq!(mode(&path) & 0o111, 0, "plain write must drop the exec bit");
+    }
+
+    /// #12443: `managed` serializes in sorted key order whatever the
+    /// insertion order, so equal ledgers are equal bytes.
+    #[test]
+    fn manifest_serializes_managed_in_sorted_key_order() {
+        let forward = serde_json::to_string_pretty(&manifest_of(64, false)).unwrap();
+        let reverse = serde_json::to_string_pretty(&manifest_of(64, true)).unwrap();
+        assert_eq!(forward, reverse, "equal ledgers serialized differently");
+
+        let positions: Vec<usize> = (0..64)
+            .map(|i| forward.find(&format!("\"agent-{i:03}.md\"")).unwrap())
+            .collect();
+        assert!(
+            positions.windows(2).all(|w| w[0] < w[1]),
+            "keys are not in sorted order"
+        );
+    }
+
+    /// #12443: saving an unchanged ledger a second time writes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn manifest_save_twice_keeps_inode_and_mtime() {
+        let tmp = TempDir::new().unwrap();
+        manifest_of(64, false).save(tmp.path()).unwrap();
+        let path = tmp.path().join(MANIFEST_FILE);
+        let (before, bytes) = (identity(&path), fs::read(&path).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        manifest_of(64, true).save(tmp.path()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes, "manifest bytes changed");
+        assert_eq!(identity(&path), before, "unchanged manifest was rewritten");
     }
 
     #[test]

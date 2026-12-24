@@ -50,11 +50,20 @@ pub mod mcp_tools;
 pub mod mcp_upload;
 pub mod native_host;
 pub mod pages;
+mod pages_args;
 pub mod pages_capture;
 mod pages_frames;
+// #13580: page_capture_network, its redaction pass and its capture file.
+mod pages_netcap;
+mod pages_netcap_file;
+mod pages_netcap_names;
+mod pages_netcap_redact;
+mod pages_netcap_scan;
 mod pages_ops;
 mod pages_orphans;
 mod pages_shapes;
+// #13486: the rendering timing observer `page_timing`.
+mod pages_timing;
 // #13300: the Architect side panel on the paired extension port.
 pub mod pages_url;
 pub mod pairing;
@@ -72,6 +81,8 @@ pub mod proof;
 pub mod pyjson;
 pub mod refusal;
 pub mod registry;
+// #13767: `serve` rotates its own launchd stderr log.
+pub mod stderr_rotation;
 pub mod vault;
 pub mod wire;
 

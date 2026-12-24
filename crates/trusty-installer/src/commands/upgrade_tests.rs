@@ -33,6 +33,8 @@ fn outcome(member: &str, ok: bool, detail: &str) -> UpgradeOutcome {
         detail: detail.to_owned(),
         shadow_ok: true,
         shadow_detail: String::new(),
+        service_ok: true,
+        service_detail: String::new(),
         installed: None,
         applied: None,
         size_bytes: 0,
@@ -85,6 +87,8 @@ fn applied_report_all_ok_reflects_shadow_failure() {
                             /x/.local/bin/tm, but the shell resolves `tm` to \
                             /x/.cargo/bin/tm (0.19.26)"
                 .to_owned(),
+            service_ok: true,
+            service_detail: String::new(),
             installed: Some("0.19.26".to_owned()),
             applied: Some("0.19.29".to_owned()),
             size_bytes: 0,
@@ -948,5 +952,73 @@ async fn a_cli_only_cargo_fallback_fails_the_upgrade_naming_the_converter() {
     assert!(
         e.to_string().contains("trusty-summarizer-convert"),
         "the error must name the converter: {e:#}"
+    );
+}
+
+/// Why (#13675): a broker that still runs the old trusty-browser after
+/// `tctl upgrade` placed a new one must not read as a clean upgrade, and it
+/// must not fail the other members' rows.
+/// What: a trusty-browser outcome with `service_ok: false` beside a clean
+/// member keeps both `ok`, flips `all_ok` and exits 2; the same report with
+/// the step clean is `all_ok`.
+/// Test: This is the test.
+#[test]
+fn a_broker_left_on_the_old_binary_is_not_clean_13675() {
+    let browser = |service_ok| UpgradeOutcome {
+        service_ok,
+        service_detail: "trusty-browser: the com.trusty.browser broker was NOT restarted"
+            .to_owned(),
+        ..outcome("trusty-browser", true, "upgraded 0.12.0 → 0.13.0")
+    };
+    let report = UpgradeReport::applied(
+        vec![candidate()],
+        vec![outcome("tga", true, ""), browser(false)],
+    );
+    assert!(report.members.iter().all(|m| m.ok), "no member row fails");
+    assert!(!report.all_ok, "a broker on the old binary is not clean");
+    assert_eq!(report.exit_code(), 2);
+    let clean = UpgradeReport::applied(
+        vec![candidate()],
+        vec![outcome("tga", true, ""), browser(true)],
+    );
+    assert!(clean.all_ok);
+}
+
+/// Why (#13770): a bare `tctl upgrade` treated an absent trusty-review as an
+/// install and put it on every host. A present but broken review binary must
+/// still be repaired.
+/// What: over the bare scope with review's binary absent, no candidate names
+/// trusty-review. Over the scope with it present but answering no version
+/// (`installed` is `None`), review is an install candidate, as before.
+/// Test: This is the test.
+#[tokio::test]
+async fn bare_upgrade_skips_an_absent_review_and_repairs_a_broken_one_13770() {
+    use crate::commands::stable_set::{default_scope_with, stable_set, StableMember};
+    async fn check(set: Vec<StableMember>) -> CheckOutcome {
+        crate::commands::update_engine::check_candidates_with(
+            &set,
+            |_| None,
+            |_| async { Ok(Some("99.0.0".to_owned())) },
+        )
+        .await
+    }
+    let absent = check(default_scope_with(stable_set(), |m| !m.is_opt_in())).await;
+    let offered: Vec<&str> = absent
+        .candidates
+        .iter()
+        .map(|c| c.crate_name.as_str())
+        .collect();
+    assert!(!offered.contains(&"trusty-review"), "{offered:?}");
+    assert!(offered.contains(&"trusty-search"), "{offered:?}");
+
+    let broken = check(default_scope_with(stable_set(), |_| true)).await;
+    let review = broken
+        .candidates
+        .iter()
+        .find(|c| c.crate_name == "trusty-review")
+        .expect("a present but broken review is still upgraded");
+    assert!(
+        review.is_install && review.installed.is_none(),
+        "{review:?}"
     );
 }

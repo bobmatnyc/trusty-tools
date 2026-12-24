@@ -1,5 +1,6 @@
-//! The approval-gated writes of `save_markdown` (#12795): a save into a
-//! named category of the project tree, and a restore of a kept revision.
+//! The approval-gated writes of `save_markdown` (#12795): a save to
+//! `media/<kind>/<doc-id>.md` of the project tree (`category` names the
+//! kind), and a restore of a kept revision.
 //!
 //! Why: #12795 criteria 1 and 3 — a finished answer may land in the
 //! instance's project tree only after the owner's yes, and an operation
@@ -22,10 +23,10 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use trusty_code::tools::ToolResult;
 
-use super::category::{ProjectTarget, project_root, write_new};
+use super::category::{ALREADY_SAVED, ProjectTarget, project_root, write_new};
 use super::{
-    Body, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, labelled, provenance, read_source,
-    retyped_document, text_arg,
+    Body, Found, SAVE_MARKDOWN_TOOL_NAME, SaveMarkdownTool, found, labelled, provenance,
+    read_source, retyped_document, text_arg,
 };
 use crate::ask::approval::{self, ApprovalCtx, AskTurn};
 use crate::ask::read_saved::{is_saved_name, path_like, stored_name};
@@ -128,11 +129,33 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// What follows the tool name in every [`not_saved`] message.
+const NOT_SAVED_HEAD: &str = ": not saved: ";
+
 /// A gated write that was not made.
 fn not_saved(why: &str) -> ToolResult {
     ToolResult::err(format!(
-        "{SAVE_MARKDOWN_TOOL_NAME}: not saved: {why}. No file was written"
+        "{SAVE_MARKDOWN_TOOL_NAME}{NOT_SAVED_HEAD}{why}. No file was written"
     ))
+}
+
+/// The `media/<kind>/<file>` path a duplicate-save refusal names, read from
+/// the refused call's `text`; `None` for any other text.
+///
+/// Why: #12831 — the refusal fires only when [`ProjectTarget::check_free`]
+/// found the file on disk, so its path is evidence the file exists.
+/// What: `text` must be exactly [`not_saved`] over the
+/// [`super::category::ALREADY_SAVED`] refusal; the path is the backticked
+/// span before that phrase and holds no backtick.
+/// Test: `crate::ask::tests::cited_sources_tests::an_already_saved_refusal_is_evidence_only_for_the_path_it_names`,
+/// `crate::ask::tests::approved_save_tests::a_refused_duplicate_save_cites_the_existing_file_without_a_no_file_note`.
+pub fn already_saved(text: &str) -> Option<&str> {
+    let why = text
+        .strip_prefix(SAVE_MARKDOWN_TOOL_NAME)?
+        .strip_prefix(NOT_SAVED_HEAD)?
+        .strip_prefix('`')?;
+    let (path, _) = why.split_once(ALREADY_SAVED)?;
+    (!path.is_empty() && !path.contains('`')).then_some(path)
 }
 
 /// Run one gated call of `tool`.
@@ -155,9 +178,14 @@ pub async fn execute(tool: &SaveMarkdownTool, args: Value) -> ToolResult {
         Err(why) => return not_saved(&why),
     };
     let home = tool.home.clone();
-    let (session, okg, calls) = (
+    // #13620: a project save's documents are read from the index first.
+    let found = match &request {
+        Gated::Project { body, title, .. } => found(&tool.index, body, title.as_deref()).await,
+        Gated::Restore { .. } => Found::default(),
+    };
+    let (session, index, calls) = (
         tool.session.clone(),
-        tool.okg.clone(),
+        tool.index.clone(),
         tool.calls.snapshot(),
     );
     let attachments = tool.root.clone();
@@ -180,7 +208,7 @@ pub async fn execute(tool: &SaveMarkdownTool, args: Value) -> ToolResult {
                 let (title, text) = match body {
                     Body::Content(content) => {
                         if let Some(doc) =
-                            retyped_document(&okg, title.as_deref(), &content, &calls)
+                            retyped_document(&found.docs, title.as_deref(), &content, &calls)
                         {
                             return Err(format!(
                                 "existing document: pass source=\"{doc}\" to export it unchanged"
@@ -189,7 +217,7 @@ pub async fn execute(tool: &SaveMarkdownTool, args: Value) -> ToolResult {
                         (title, labelled(&content))
                     }
                     Body::Source(source) => {
-                        let exported = read_source(&okg, &source)?;
+                        let exported = read_source(&index, &found, &source)?;
                         (title.or(exported.heading.clone()), provenance(&exported))
                     }
                 };
@@ -250,7 +278,10 @@ fn gate(
     }
 }
 
-/// A category save: propose, or write after permission.
+/// A category save to `media/<kind>/<doc-id>.md`: propose, or write after
+/// permission (#12795).
+/// Test: `crate::ask::tests::approved_save_tests::an_approved_save_lands_in_the_home_media_kind_folder`,
+/// `crate::ask::tests::approved_save_tests::a_second_save_of_the_same_text_is_refused_before_any_proposal`.
 fn project(
     ctx: &ApprovalCtx,
     root: std::path::PathBuf,
@@ -259,13 +290,14 @@ fn project(
     text: &str,
     approval: Option<String>,
 ) -> Result<Value, String> {
-    let target = ProjectTarget::new(root, category, title)?;
     if text.len() as u64 > MAX_MARKDOWN_BYTES {
         return Err(format!("the file is over {MAX_MARKDOWN_BYTES} bytes"));
     }
     check_markdown(text)?;
-    target.check_free()?;
     let sha = sha256_hex(text.as_bytes());
+    // #12795: the doc id is minted from the saved bytes, so it is in the approved path.
+    let target = ProjectTarget::new(root, category, title, &sha)?;
+    target.check_free()?;
     // #12795: the payload binds the tool, root, category, path and bytes.
     let payload = json!({
         "action": "save_project_file",
@@ -282,8 +314,10 @@ fn project(
     let path = write_new(&target, text.as_bytes())
         .map_err(|e| format!("{e}; the permission was used; a new approval is needed"))?;
     tracing::info!(category = %target.category, file = %target.file, bytes = text.len(), "ask: {SAVE_MARKDOWN_TOOL_NAME} wrote an approved project file");
+    // #12795: the reply names the doc id, the saved file's stem.
     Ok(json!({
         "status": "saved",
+        "doc_id": target.doc_id,
         "file": target.file,
         "category": target.category,
         "path": path.display().to_string(),

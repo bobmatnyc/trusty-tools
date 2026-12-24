@@ -84,6 +84,15 @@
       "run": "dash_footer",
       "message": "dashboard footer check (dash-footer-stop.py port)",
       "on_error": "fail_open"
+    },
+    {
+      "id": "turn-record-stop",
+      "event": "Stop",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "turn_record",
+      "message": "per-turn record in local/ilio/turns.jsonl (turn_record.py port, #12599)",
+      "on_error": "fail_open"
     }
   ]
 }

@@ -29,17 +29,17 @@ Cargo crate** (`crates/<name>/`), so a component label names a crate or one of
 the subsystem labels below. Resolve abbreviations against `CLAUDE.md`'s
 "Abbreviations & Aliases" table first.
 
-Crate labels: `trusty-agents` (the trusty-assistants crate; #11632 renamed the
-crate, and the GitHub label keeps the old name until it is renamed),
+Crate labels: `trusty-assistants`, `trusty-agents` (the trusty-assistants
+crate's label before #11632 renamed the crate; older issues still carry it),
 `trusty-agents-common`, `trusty-agents-local`,
-`trusty-analyze`,
-`trusty-bm25-daemon`, `trusty-channels`, `trusty-code`, `trusty-code-gui`,
-`trusty-code-tui`, `trusty-common`, `trusty-console`, `trusty-controller`,
+`trusty-analyze`, `trusty-architect`,
+`trusty-bm25-daemon`, `trusty-browser`, `trusty-channels`, `trusty-code`, `trusty-code-gui`,
+`trusty-code-tui`, `trusty-common`, `trusty-computer`, `trusty-console`, `trusty-controller`,
 `trusty-crate-contracts`, `trusty-embedderd`,
-`trusty-embedderd-py`, `trusty-gworkspace`, `trusty-installer`,
-`trusty-mcp`, `trusty-memory`, `trusty-mpm`, `trusty-review`,
+`trusty-embedderd-py`, `trusty-events`, `trusty-gworkspace`, `trusty-installer`,
+`trusty-mcp`, `trusty-memory`, `trusty-mpm`, `trusty-okf`, `trusty-review`,
 `trusty-progress`, `trusty-publish-guard`, `trusty-search`, `trusty-secrets`, `trusty-sld-lint`,
-`trusty-websearch`, `tc-services`, `cto-assistant`.
+`trusty-summarizer`, `trusty-websearch`, `tc-services`, `cto-assistant`.
 
 trusty-git-analytics and trusty-audit are tracked in bobmatnyc/trusty-git-analytics.
 
@@ -80,11 +80,14 @@ created. Run `tm issue seed-labels` first; it is idempotent and creates the four
 Live titles, as of generation:
 
 - Crate backlogs: `Backlog · agents`, `Backlog · analyze/review`,
-  `Backlog · code`, `Backlog · console`,
+  `Backlog · architect`, `Backlog · browser`, `Backlog · code`,
+  `Backlog · console`,
   `Backlog · embedderd`, `Backlog · installer`, `Backlog · mcp`,
   `Backlog · memory (triaged)`, `Backlog · mpm/core`, `Backlog · search`,
   `Backlog · tc-services`.
-- Version milestones: `1.7.1`, `1.7.2`, `trusty-mpm 2.0.0`.
+- Version milestones: `trusty-mpm 2.0.0`, `trusty-mpm 2.1.0`,
+  `trusty-mpm 2.1.0 · cleanup`, `trusty-mpm 2.2.0`, `trusty-mpm 2.3.0`,
+  `trusty-mpm 2.4.0`.
 - Epic milestones: `Issue management` (#94) — issue-management work and its
   follow-ups; `Instructional content` (#95).
 - Themed: `Advisory exception review — 2026-09`,
@@ -104,7 +107,14 @@ filing; never hand-type a title neither source printed.
 
 1. The parent's milestone, when the issue is a sub-issue.
 2. Otherwise the owning crate's `Backlog · <crate>` milestone.
-3. Otherwise the one `tm issue standard` names for the repository.
+
+There is no default milestone setting; this rule decides.
+
+**A bug never inherits a feature milestone.** When the parent's milestone is a
+feature milestone (an even trusty-mpm minor, such as 2.2.0 or 2.4.0), a new
+`bug` issue goes to the next odd trusty-mpm minor if users meet the bug and it
+needs an early fix, and otherwise to the owning crate's `Backlog · <crate>`
+milestone.
 
 **Unset milestone:** file with none and post `no-milestone: <reason>` as a
 comment in the same dispatch. An issue holds many labels and exactly one
@@ -112,11 +122,13 @@ milestone, so a workstream parked there evicts the real slot.
 
 ## Release milestones (odd = bugfix, even = feature)
 
+**trusty-mpm minor versions:** odd minors carry bug fixes and even minors carry features. 2.1.0 and 2.3.0 are bug-fix releases; 2.2.0 (compression) and 2.4.0 are feature releases. The rule covers the minor versions of trusty-mpm only: it does not govern patch numbers or the release lines of other crates. The patch-number rules below stay as they are.
+
 Each crate maintains two types of patch-release milestones (owner convention 2026-09-24):
 
-**Bugfix milestones** use the next odd patch: `<crate> <version> · bugfix`. The `<version>` is the next odd patch above the crate's current `Cargo.toml` version — an even patch goes up by 1, and an odd patch goes up by 2. Examples: 1.7.2 → 1.7.3, 0.52.1 → 0.52.3. A `bug`-labelled issue moves into the bugfix milestone only when it has no milestone or sits in a `Backlog · …` milestone. A bug already in any other milestone (epic, feature release, cross-harness) stays there and is listed as HELD for the owner. An odd-patch release ships from its bugfix milestone.
+**Bugfix milestones** use the next odd patch: `<crate> <version> · bugfix`. The `<version>` is the next odd patch above the crate's current `Cargo.toml` version — an even patch goes up by 1, and an odd patch goes up by 2. Examples: 0.57.0 → 0.57.1, 0.52.1 → 0.52.3. A `bug`-labelled issue moves into the bugfix milestone only when it has no milestone or sits in a `Backlog · …` milestone. A bug already in any other milestone (epic, feature release, cross-harness) stays there and is listed as HELD for the owner. An odd-patch release ships from its bugfix milestone.
 
-**Feature milestones** use the next even patch: `<crate> <version> · feature`. Examples: trusty-search 0.54.3 → 0.54.4, trusty-mpm 1.7.2 → 1.7.4. Feature and enhancement issues go here.
+**Feature milestones** use the next even patch: `<crate> <version> · feature`. Examples: trusty-search 0.54.3 → 0.54.4, trusty-code 0.8.3 → 0.8.4. Feature and enhancement issues go here.
 
 **Rollover rule (PM default):** when an odd-patch release ships, bugs still open in its bugfix milestone move to the next odd patch's bugfix milestone.
 

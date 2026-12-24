@@ -21,6 +21,10 @@
 #     alias_key            row key differs from its directory          -> FAIL
 #     missing_member       member Cargo.toml absent                    -> FAIL
 #     bad_operator         a requirement shape the gate does not model -> FAIL
+#     pre_equal            2.0.0-rc.1 vs 2.0.0-rc.1 (exact, #13578)    -> PASS
+#     pre_mismatch         2.0.0-rc.1 vs 2.0.0-rc.2                    -> FAIL
+#     pre_plain_req        2.0.0 vs 2.0.0-rc.1                         -> FAIL
+#     pre_caret_req        ^2.0.0 vs 2.0.0-rc.1                        -> FAIL
 #     scan_floor           table present but zero internal rows        -> FAIL
 #   Plus a final case asserting the LIVE repo manifest passes, so the gate and
 #   the tree it guards cannot disagree silently.
@@ -177,6 +181,25 @@ cat >"${bo}/Cargo.toml" <<'EOF'
 trusty-thing = { path = "crates/trusty-thing", version = ">=0.1, <0.5" }
 EOF
 want_case bad_operator fail "${bo}" 'unmodelled version shape'
+
+# ── prerelease rows (#13578): exact equality or a named mismatch ─────────────
+# pre_fixture <case> <requirement> <crate-version>
+pre_fixture() {
+  local d="${TMPROOT}/$1"
+  mkdir -p "${d}"
+  member "${d}" trusty-mpm trusty-mpm "$3"
+  printf '[workspace.dependencies]\ntrusty-mpm = { path = "crates/trusty-mpm", version = "%s" }\n' \
+    "$2" >"${d}/Cargo.toml"
+  printf '%s' "${d}"
+}
+want_case pre_equal      pass "$(pre_fixture pre_equal 2.0.0-rc.1 2.0.0-rc.1)" \
+  'req 2.0.0-rc.1 accepts crate 2.0.0-rc.1'
+want_case pre_mismatch   fail "$(pre_fixture pre_mismatch 2.0.0-rc.1 2.0.0-rc.2)" \
+  'prerelease mismatch'
+want_case pre_plain_req  fail "$(pre_fixture pre_plain_req 2.0.0 2.0.0-rc.1)" \
+  'prerelease mismatch'
+want_case pre_caret_req  fail "$(pre_fixture pre_caret_req ^2.0.0 2.0.0-rc.1)" \
+  'prerelease mismatch'
 
 # ── scan_floor: a table with no internal rows must not report success ────────
 sf="${TMPROOT}/scan_floor"

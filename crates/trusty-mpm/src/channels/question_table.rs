@@ -397,6 +397,23 @@ impl QuestionTable {
         found.next().is_none().then_some(id)
     }
 
+    /// Whether any question, open or answered, was posted in `conversation`;
+    /// `None` on a poisoned table.
+    ///
+    /// Why: #13417: a DM in a question's thread stays on the owner-answer
+    /// path, even where [`Self::find_by_conversation`] fails closed on two.
+    /// Test: `has_conversation_names_question_threads_and_fails_closed`.
+    pub fn has_conversation(&self, conversation: &Conversation) -> Option<bool> {
+        let state = self.lock().ok()?;
+        Some(
+            state
+                .book
+                .questions
+                .values()
+                .any(|e| e.question.ask.conversation == *conversation),
+        )
+    }
+
     /// The first answer to question `id`; `None` when unanswered, unknown or
     /// poisoned. #9873: a second answer reports who won, and when.
     pub fn answer(&self, id: QuestionId) -> Option<Answer> {

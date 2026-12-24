@@ -468,6 +468,8 @@ pub(crate) fn is_persistence_escape(
     tool_name: &str,
     tool_input: Option<&serde_json::Value>,
 ) -> bool {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     use trusty_mpm::core::agent_cost::is_persistence_tool;
 
     if is_persistence_tool(tool_name) {

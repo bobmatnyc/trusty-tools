@@ -54,6 +54,43 @@ output of `ilio.py check` at `57cb71a473` (`OK`, `IL-WARN LONG done: 306 > 240`)
 `generate.py` no longer runs at that commit (its base ledger step is refused),
 so only that step was re-recorded.
 
+## #12294: `golden_w3c2.json` at the T20 freeze `8f07e79e0f`
+
+`golden_w3c2.json` is re-recorded at `8f07e79e0f` (in `FREEZES`).
+`ilio.py` `d6e298de5f` writes one `warn` row per block (`field` is the first
+long line, `lines` all of them, `block` a hash of the parsed block) and none for
+a block another verb already warned; `pending_hook_dedupe.py` `46b4c60a96`
+drops an interactive item already queued while the questions session runs.
+`gen_w3c2.py` fakes `questions_rc` per `decide` case (`q`) and adds the
+`interactive-*` cases, plus `long-warned-before` and `long-warned-other-block`
+(a seeded `metrics.jsonl`). `golden.json` stays at `57cb71a473`.
+
+Regenerate: `python3 -I gen_w3c2.py <architect checkout> 8f07e79e0f <trusty-tools checkout> 6ef3c3d5ad > golden_w3c2.json`.
+
+## #12291: `technical_level.py` from the bundled copy
+
+The bundled `python/trusty-architect/scripts` is the truth (#12433). Its
+`technical_level.py` prints `TECH LEVEL`; the Architect checkout's printed
+`TECHNICAL LEVEL`, and the port had copied it.
+
+- `gen_level_bundled.py` exports the bundled scripts at a `BUNDLED` commit
+  and records `technical_level.line()` per level (`line`) and the
+  `level_line()` throttle cases (`level`, moved here from `gen_w3c2.py`) into
+  `golden_level_bundled.json`, with a `bundled_source` record.
+- `gen_w3c2.py`, `gen_w3c5.py` and `gen_route.py` take two more arguments,
+  `<trusty-tools checkout> <bundled commit>`, right after the freeze commit
+  (`gen_route.py` takes its `--` options after them), and copy the bundled
+  `technical_level.py` over the freeze export (`freeze_source.overlay_bundled`);
+  the golden names it under `bundled_source`, not `source`
+  (`golden_route.json` keeps `source.overlay` beside it). Re-recorded at the
+  same freezes with bundled `6ef3c3d5ad`, each golden differs from the last
+  recording only in the label, those records and the moved `level` cases.
+
+Regenerate:
+`python3 -I gen_level_bundled.py <trusty-tools checkout> 6ef3c3d5ad > golden_level_bundled.json`;
+the `gen_w3c2.py`, `gen_w3c5.py` and `gen_route.py` commands stand in their own
+sections of this file.
+
 ## W3c-4 (#12291): hook latency, AC3 of #12034
 
 AC3: "Hook latency stays under today's shell start time, measured and recorded;
@@ -140,7 +177,7 @@ Goldens for `tests/hooks_live_sources.rs`, the parity test of
 - Ids are synthetic `aq-` ids. Error arms are the `e-*` cases.
 
 Regenerate (a clean environment, a temp home):
-`env -i HOME=<tmp> TZ=UTC PATH=<path with git and python3> TMPDIR=/tmp python3 -I gen_w3c5.py <architect checkout> 703709e56f > golden_w3c5.json`.
+`env -i HOME=<tmp> TZ=UTC PATH=<path with git and python3> TMPDIR=/tmp python3 -I gen_w3c5.py <architect checkout> 703709e56f <trusty-tools checkout> 6ef3c3d5ad > golden_w3c5.json`.
 
 ## #12599 PR 3: `datg-hook.sh` SessionStart (baseline `46b4c60a96`)
 
@@ -206,6 +243,17 @@ output, proved by a before-and-after comparison on recorded inputs."
   `writer <class> <coll>` claim lines in `owner-queue/.lock` (#12029 AC2) are
   dropped before the comparison. `tests/hooks_live_writes.rs` runs the fault
   cases one by one.
+- #12599 AC4: the Stop event also runs the turn record entry
+  (`turn-record-stop`, `python3 scripts/turn_record.py`). The script postdates
+  the baseline; it is overlaid from `3b43ab7f1e`, the commit that added it
+  (`source.overlay`), and its imports are the same blobs at both commits. The
+  Stop transcripts give every record a uuid and every assistant message an id
+  and a usage, so the entry writes one `local/ilio/turns.jsonl` line.
+- `base_datg` changed in #13011 after this golden was first recorded; record
+  from the frozen copy (`git show 8d0ba47f41:crates/trusty-architect/tests/fixtures/il/base_datg/state.json`
+  into `<dir>/state.json`). The Rust tests rebuild each world from the golden's
+  own `files`, so they do not see that drift.
 
-Regenerate:
-`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> 46b4c60a96 > golden_route.json`.
+Regenerate, from a scratch clone of the Architect repo (`--live-path` is only
+the text the wrappers carry; it is never opened):
+`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <scratch clone> 46b4c60a96 <trusty-tools checkout> 6ef3c3d5ad --live-path <live checkout root> --base-datg <dir> > golden_route.json`.

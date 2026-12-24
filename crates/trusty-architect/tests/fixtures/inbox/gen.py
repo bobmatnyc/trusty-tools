@@ -11,6 +11,15 @@ a path), the full freeze sha, and every script that ran with its blob id.
 from that repo's `python/trusty-architect/scripts/` at that sha (the port's
 source of truth, see #12320); their `source.scripts`
 entries name that repo and sha instead of the freeze.
+#13477: a `main` op runs `pm_intake.py ARGV` as a process (its own top-level
+usage, which exits 1); no `main` op appends, since that process has no pinned clock.
+#13300: with a render repo and sha as well (`... <render repo> <render sha>`),
+`scripts/architect_panel.py` comes from that pin, `pm_cursor._line` is the
+pin's, the injection block drops its own `[MCP] ` prefix (`_line` carries the
+tag) and `_dashboard_sync` renders the session and `[pm]` title as the pin
+does. The pm_cursor.py `source` entry names that pin under `render`.
+Regenerated for #13300 with: gen.py <architect> 0fbbc81eed <trusty-tools>
+9a363295a6 <architect> 3422ecff.
 """
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -33,6 +42,43 @@ if len(sys.argv) > 4:
             f.write(subprocess.check_output(["git", "-C", B_REPO, "show", f"{B_SHA}:{rel}"]))
         blob = subprocess.check_output(["git", "-C", B_REPO, "rev-parse", f"{B_SHA}:{rel}"], text=True).strip()
         OVERLAY["scripts/" + name] = (B_LABEL, B_SHA, blob)
+RENDER = None  # #13300: the pin the cursor render comes from, when given
+if len(sys.argv) > 6:
+    import ast
+    R_REPO = sys.argv[5]
+    R_SHA = subprocess.check_output(["git", "-C", R_REPO, "rev-parse", sys.argv[6] + "^{commit}"], text=True).strip()
+    R_LABEL = os.path.basename(subprocess.check_output(["git", "-C", R_REPO, "rev-parse", "--show-toplevel"], text=True).strip())
+
+    def r_show(rel):
+        return subprocess.check_output(["git", "-C", R_REPO, "show", f"{R_SHA}:{rel}"], text=True)
+
+    def r_blob(rel):
+        return subprocess.check_output(["git", "-C", R_REPO, "rev-parse", f"{R_SHA}:{rel}"], text=True).strip()
+
+    def fn_src(src, name):
+        node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == name)
+        return ast.get_source_segment(src, node)
+
+    with open(os.path.join(SCRIPTS, "architect_panel.py"), "w", encoding="utf-8") as f:
+        f.write(r_show("scripts/architect_panel.py"))
+    OVERLAY["scripts/architect_panel.py"] = (R_LABEL, R_SHA, r_blob("scripts/architect_panel.py"))
+    cur_path = os.path.join(SCRIPTS, "pm_cursor.py")
+    cur = open(cur_path, encoding="utf-8").read()
+    # The pin's `_line`, the `[MCP]` tag `_line` now carries, and the pin's summary session and title renders.
+    for old, new in [
+        (fn_src(cur, "_line"), fn_src(r_show("scripts/pm_cursor.py"), "_line")),
+        ("import pm_intake  # noqa: E402\n", "import pm_intake  # noqa: E402\nimport architect_panel as apn  # noqa: E402\n"),
+        ('["[MCP] " + _line(m) for m in shown_mcp]', "[_line(m) for m in shown_mcp]"),
+        ('"session": str(o.get("session") or os.environ.get("ARCHITECT_SESSION") or "tm-architect")',
+         '"session": apn.render_session(o.get("session") or os.environ.get("ARCHITECT_SESSION") or "tm-architect")'),
+        ("\"title\": f\"{summary['count']} PM messages unacked 30+ min: oldest {o['id']} {o.get('session')}\"",
+         "\"title\": f\"[pm] {summary['count']} PM messages unacked 30+ min: oldest {o['id']} {apn.render_session(o.get('session'))}\""),
+    ]:
+        assert cur.count(old) == 1, f"render overlay anchor not found once: {old[:60]!r}"
+        cur = cur.replace(old, new)
+    with open(cur_path, "w", encoding="utf-8") as f:
+        f.write(cur)
+    RENDER = {"repo": R_LABEL, "sha": R_SHA, "blob": r_blob("scripts/pm_cursor.py")}
 sys.path.insert(0, SCRIPTS)
 TMP = os.path.realpath(tempfile.mkdtemp())
 INBOX = os.path.join(TMP, "inbox")
@@ -87,6 +133,13 @@ def cli(argv):
             if not isinstance(e.code, int) and e.code is not None:
                 err.write(str(e.code) + "\n")
     return {"stdout": name_ids(out.getvalue()), "stderr": name_ids(err.getvalue()), "code": code}
+
+
+def main_cli(argv):
+    """#13477: `python3 pm_intake.py ARGV` as a process, for its own top-level usage (`sys.exit(str)`, exit 1)."""
+    p = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pm_intake.py"), *argv], capture_output=True,
+                       text=True, env=dict(os.environ, ARCHITECT_INBOX_DIR=INBOX), timeout=30)
+    return {"stdout": name_ids(p.stdout), "stderr": name_ids(p.stderr), "code": p.returncode}
 
 
 def iso(t):
@@ -156,6 +209,14 @@ OPS = [
     {"op": "cli", "argv": ["ack", "@last", "--outcome", "picked"], "now": NOW + 8220},
     {"op": "cli", "argv": ["receipt", "@last"], "now": NOW + 8230},
     {"op": "cli", "argv": ["pm-notify", "--kind", "blocker", "--session", "tm-x-02", "stuck"], "now": NOW + 8300, "inbox": "blocked"},
+    # #13477: pm_intake.py's own command line, which the exec shim hands to the binary unchanged.
+    {"op": "main", "argv": [], "now": NOW + 8400},
+    {"op": "main", "argv": ["bogus"], "now": NOW + 8400},
+    {"op": "main", "argv": ["-h"], "now": NOW + 8400},
+    {"op": "main", "argv": ["receipt"], "now": NOW + 8400},
+    {"op": "main", "argv": ["receipt", "@1", "@2"], "now": NOW + 8400},
+    {"op": "main", "argv": ["notify"], "now": NOW + 8400},
+    {"op": "main", "argv": ["receipt", "@last"], "now": NOW + 8400},
 ]
 
 
@@ -178,6 +239,8 @@ def run_ops():
                 os.environ["ARCHITECT_INBOX_DIR"] = INBOX
         elif op["op"] == "cli":
             row["got"] = cli([expand(a) for a in op["argv"]])
+        elif op["op"] == "main":
+            row["got"] = main_cli([expand(a) for a in op["argv"]])
         elif op["op"] == "inject":
             calls, script = [], list(op["sync"])
 
@@ -302,7 +365,10 @@ def source(ran):
     def entry(rel):
         if rel in OVERLAY:
             label, sha, b = OVERLAY[rel]
-            return {"repo": label, "sha": sha, "blob": b}
+            e = {"repo": label, "sha": sha, "blob": b}
+            if rel == "scripts/pm_cursor.py" and RENDER:
+                e["render"] = RENDER  # #13300: `_line` and the summary renders come from this pin
+            return e
         return {"repo": LABEL, "sha": SHA, "blob": blob(rel)}
     return {"repo": LABEL, "sha": SHA, "scripts": {rel: entry(rel) for rel in sorted(ran)}}
 

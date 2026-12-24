@@ -681,45 +681,114 @@ fn max_tokens_default_for_non_gemini() {
     );
 }
 
+/// Caps with a `[models.reviewer.max_tokens_by_model]` table (#13849).
+fn caps_with(configured: Option<u32>, by_model: &[(&str, u32)]) -> ReviewerOutputCaps {
+    ReviewerOutputCaps {
+        configured,
+        by_model: by_model.iter().map(|(m, n)| (m.to_string(), *n)).collect(),
+    }
+}
+
+/// Build the single-pass reviewer request under `caps`.
+fn reviewer_request(caps: &ReviewerOutputCaps, model: &str) -> LlmRequest {
+    build_review_prompt_with_sections(
+        prompts(),
+        "acme",
+        "backend",
+        &sample_meta(),
+        "+fn a() {}\n",
+        &empty_context(),
+        "",
+        model,
+        &stock_voice(),
+        false,
+        "",
+        caps,
+    )
+}
+
 /// #13226: a configured ceiling wins; unset or zero keeps the per-model default.
 #[test]
 fn reviewer_max_tokens_prefers_the_configured_ceiling() {
+    let set = ReviewerOutputCaps::new(Some(16_000));
+    assert_eq!(reviewer_max_tokens(&set, "openai/gpt-5.4-mini"), 16_000);
+    assert_eq!(reviewer_max_tokens(&set, "google/gemini-2.5-pro"), 16_000);
+    let unset = ReviewerOutputCaps::new(None);
+    assert_eq!(reviewer_max_tokens(&unset, "openai/gpt-5.4-mini"), 4096);
+    assert_eq!(reviewer_max_tokens(&unset, "google/gemini-2.5-pro"), 8192);
+    let zero = ReviewerOutputCaps::new(Some(0));
+    assert_eq!(reviewer_max_tokens(&zero, "google/gemini-2.5-pro"), 8192);
+}
+
+/// #13849: per-model entry for the exact id > role-wide value > built-in
+/// default. A prefixed or differently-cased id is a different id, and a zero
+/// entry reads as unset.
+#[test]
+fn reviewer_max_tokens_prefers_the_per_model_entry() {
+    let model = "bedrock/us.anthropic.claude-opus-4-7";
+    let caps = caps_with(
+        Some(16_000),
+        &[(model, 32_000), ("google/gemini-2.5-pro", 0)],
+    );
+    assert_eq!(reviewer_max_tokens(&caps, model), 32_000);
     assert_eq!(
-        reviewer_max_tokens(Some(16_000), "openai/gpt-5.4-mini"),
+        reviewer_max_tokens(&caps, "us.anthropic.claude-opus-4-7"),
         16_000
     );
+    assert_eq!(reviewer_max_tokens(&caps, "openai/gpt-5.4-mini"), 16_000);
+    assert_eq!(reviewer_max_tokens(&caps, "google/gemini-2.5-pro"), 16_000);
+    let no_role_cap = caps_with(None, &[(model, 32_000)]);
+    assert_eq!(reviewer_max_tokens(&no_role_cap, model), 32_000);
     assert_eq!(
-        reviewer_max_tokens(Some(16_000), "google/gemini-2.5-pro"),
-        16_000
+        reviewer_max_tokens(&no_role_cap, "openai/gpt-5.4-mini"),
+        4096
     );
-    assert_eq!(reviewer_max_tokens(None, "openai/gpt-5.4-mini"), 4096);
-    assert_eq!(reviewer_max_tokens(None, "google/gemini-2.5-pro"), 8192);
-    assert_eq!(reviewer_max_tokens(Some(0), "google/gemini-2.5-pro"), 8192);
+    assert_eq!(
+        reviewer_max_tokens(&no_role_cap, "google/gemini-2.5-pro"),
+        8192
+    );
 }
 
 /// #13226: the runner's builder puts the configured ceiling on the request.
 #[test]
 fn configured_max_tokens_reaches_the_reviewer_request() {
-    let build = |configured: Option<u32>, model: &str| {
-        build_review_prompt_with_sections(
-            prompts(),
-            "acme",
-            "backend",
-            &sample_meta(),
-            "+fn a() {}\n",
-            &empty_context(),
-            "",
-            model,
-            &stock_voice(),
-            false,
-            "",
-            configured,
-        )
-        .max_tokens
+    let build = |configured, model| {
+        reviewer_request(&ReviewerOutputCaps::new(configured), model).max_tokens
     };
     assert_eq!(build(Some(16_000), "openai/gpt-5.4-mini"), 16_000);
     assert_eq!(build(None, "openai/gpt-5.4-mini"), 4096);
     assert_eq!(build(None, "google/gemini-2.5-pro"), 8192);
+}
+
+/// #13849: the per-model entry reaches the single-pass reviewer request.
+#[test]
+fn per_model_cap_reaches_the_reviewer_request() {
+    let caps = caps_with(Some(16_000), &[("openai/gpt-5.4-mini", 40_000)]);
+    let req = reviewer_request(&caps, "openai/gpt-5.4-mini");
+    assert_eq!(req.max_tokens, 40_000);
+}
+
+/// #13849: a model with no per-model entry sends the same request bytes as a
+/// config with no table at all.
+#[test]
+fn a_model_without_a_per_model_entry_sends_todays_request() {
+    for (configured, model) in [
+        (None, "openai/gpt-5.4-mini"),
+        (None, "google/gemini-2.5-pro"),
+        (Some(16_000), "openai/gpt-5.4-mini"),
+    ] {
+        let today = reviewer_request(&ReviewerOutputCaps::new(configured), model);
+        let caps = caps_with(
+            configured,
+            &[("bedrock/us.anthropic.claude-opus-4-7", 32_000)],
+        );
+        let with_table = reviewer_request(&caps, model);
+        assert_eq!(
+            serde_json::to_string(&today).ok(),
+            serde_json::to_string(&with_table).ok(),
+            "{model} {configured:?}"
+        );
+    }
 }
 
 // ── source_citation instruction (#1419) ──────────────────────────────────────
@@ -811,8 +880,9 @@ fn review_schema_requires_a_quote_and_offers_questions() {
 }
 
 /// #10964: the schema tells the reviewer that backticks in `body` quote the
-/// file, and that a payload or fix goes in `suggested_replacement` or is
-/// labelled with a cue the citation checks read.
+/// file, and that a payload is labelled with a cue the citation checks read.
+/// #13652: a fix goes in `suggested_replacement` or in plain words, never in
+/// backticks, as the prompt's "Writing findings" rules say.
 #[test]
 fn review_schema_says_body_backticks_quote_the_file() {
     let schema = review_response_schema().schema;
@@ -820,9 +890,10 @@ fn review_schema_says_body_backticks_quote_the_file() {
     let body = items["body"]["description"].as_str().unwrap_or_default();
     for phrase in [
         "Text in backticks means code copied verbatim from `file`",
+        "never put fix code, replacement code or review-rule text in backticks",
         "suggested_replacement",
+        "describe the fix in plain words",
         "a payload such as",
-        "Fix:",
     ] {
         assert!(body.contains(phrase), "{phrase:?} missing from {body:?}");
     }

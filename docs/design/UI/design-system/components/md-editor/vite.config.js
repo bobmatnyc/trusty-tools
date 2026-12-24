@@ -1,4 +1,24 @@
-import { defineConfig } from 'vite';
+import { defineConfig, transformWithEsbuild } from 'vite';
+
+// Why: Vite's `minify: 'esbuild'` keeps every newline and indent in an ES
+// library build (it guards `/*#__PURE__*/` notes for downstream bundlers).
+// This bundle is served as-is, never bundled again, and with temml (TeX
+// math) the kept whitespace pushed it over the 200 KiB gzip budget.
+// What: after Vite's own minify, each chunk's whitespace is removed with
+// esbuild. Identifiers and syntax are already minified; only layout changes.
+// Test: `pnpm build` (fails over budget) and `pnpm test`.
+const minifyWhitespace = {
+  name: 'md-editor-minify-whitespace',
+  apply: 'build',
+  async generateBundle(_options, bundle) {
+    for (const chunk of Object.values(bundle)) {
+      if (chunk.type !== 'chunk') continue;
+      const out = await transformWithEsbuild(chunk.code, chunk.fileName,
+        { loader: 'js', format: 'esm', target: 'es2022', minifyWhitespace: true, legalComments: 'inline' });
+      chunk.code = out.code;
+    }
+  },
+};
 
 // Why: pages with no build step (the TA docs page) load the editor as one
 // prebuilt ES module served at `/design/md-editor.js` (#13102).
@@ -9,6 +29,7 @@ import { defineConfig } from 'vite';
 // Tests run in jsdom with at most 4 workers.
 // Test: `pnpm build` then `pnpm check:bundle`; `pnpm test`.
 export default defineConfig({
+  plugins: [minifyWhitespace],
   build: {
     lib: { entry: 'src/index.js', formats: ['es'], fileName: () => 'md-editor.js' },
     outDir: 'bundle',

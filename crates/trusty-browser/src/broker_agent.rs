@@ -22,7 +22,7 @@ use crate::entropy::token_urlsafe;
 use crate::grants::{Grant, gone, with};
 use crate::leases::clear;
 use crate::pages::{self, Stop};
-use crate::pages_ops::{Session, run};
+use crate::pages_ops::{Ran, Session, run};
 use crate::pages_url::floor_host;
 use crate::pairing::{self, Fault};
 use crate::pyjson::Json;
@@ -242,7 +242,13 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
         Ok(op) => run(core, session, &grant, op, request).await,
         Err(r) => Err(r.into()),
     };
-    let after = current(core, &grant.ident)?;
+    // #13580 C2: a capture file is kept only beside a recorded success.
+    let discard = |ran: &Result<Ran, Stop>| {
+        if let Ok((reply, _, _)) = ran {
+            crate::pages_netcap::discard(name, reply);
+        }
+    };
+    let after = current(core, &grant.ident).inspect_err(|_| discard(&ran))?;
     let (reply, tab, origin) = match ran {
         Ok(ran) => ran,
         Err(Stop::Close) => return Err(Stop::Close),
@@ -274,6 +280,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
         }
     };
     if !after.active {
+        crate::pages_netcap::discard(name, &reply);
         let extra = vec![
             ("op", Some(name.into())),
             ("outcome", Some("grant_ended".into())),
@@ -303,6 +310,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
     ];
     if core.audit.write("operation", &line(&after, extra)).is_err() {
         // The op ran but is unrecorded: end the grant and release no result.
+        crate::pages_netcap::discard(name, &reply);
         core.retire(&mut core.lock(), &grant.ident, "audit");
         let ended = current(core, &grant.ident).unwrap_or(after);
         return unknown(session, name, request).ok_or_else(|| gone(&ended).into());

@@ -26,7 +26,7 @@ pub const IDLE_AFTER: f64 = 600.0;
 pub const CTX_WARN: u64 = 31;
 /// Context percent whose `ctx` alert carries the higher fingerprint.
 pub const CTX_HIGH: u64 = 35;
-/// Sessions idle by design: never an `idle` alert (ar-T63, df-T7i P1b).
+/// Sessions idle by design: never an `idle` alert (df-T7i P1b).
 pub const IDLE_EXEMPT_SESSIONS: [&str; 1] = ["tm-architect-questions"];
 /// Plan usage percent that raises the fleet-wide `plan-limit` alert.
 pub const PLAN_HIGH: u64 = 90;
@@ -34,7 +34,8 @@ pub const PLAN_HIGH: u64 = 90;
 pub const DETAIL_MAX: usize = 200;
 
 /// One alert, in the key order `alerts.jsonl` rows carry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+// #12301: Deserialize so the script clock file's carried failures read back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Alert {
     /// UTC `YYYY-MM-DDTHH:MM:SSZ`.
     pub ts: String,

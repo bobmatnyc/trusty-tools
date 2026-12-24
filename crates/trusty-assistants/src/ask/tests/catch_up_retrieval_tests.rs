@@ -270,7 +270,11 @@ async fn an_answer_naming_a_fewer_terms_result_path_is_kept() {
         let reply = format!("Deadline: \"{INBOX_LINE}\" ({cite}).");
         let (answer, seen) = turn("thursday june dietary", &reply).await;
         assert!(
-            seen.starts_with("note: no file holds all 3 terms"),
+            // #13322: the model sees the result inside the outside-tool fence.
+            seen.contains(&format!(
+                "{}\nnote: no file holds all 3 terms",
+                crate::untrusted::TOOL_RESULT_FENCE.open()
+            )),
             "{seen}"
         );
         assert_eq!(answer, reply, "{cite}");

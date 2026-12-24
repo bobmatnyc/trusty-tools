@@ -153,6 +153,9 @@ struct AskBody {
     /// [`valid_client_surface`] and refused, never forwarded, when it fails.
     #[serde(default)]
     client_surface: Option<String>,
+    /// #13525: `"digest"` or absent; any other value is refused, never forwarded.
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 /// Longest `client_surface` accepted; the longest known value is 6 bytes.
@@ -196,7 +199,8 @@ struct AskLog {
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
 /// What: `{"question":"…", "thread_id"?:"thr_…", "thread_key"?:"…",
-/// "client_surface"?:"…"}` in; `200 {"instance","answer","files"}` out,
+/// "client_surface"?:"…", "kind"?:"digest"}` in (#13525: `digest` alone is
+/// accepted and forwarded); `200 {"instance","answer","files"}` out,
 /// `files` naming what the ask saved into that thread's store (#12832 Dc4).
 /// `thread_key` (#12453) names the window
 /// thread; it is forwarded to the daemon. `client_surface` (#12945) is
@@ -237,13 +241,13 @@ pub(crate) async fn ask_handler(
         outcome: "unknown",
     };
     // #12453, #13070: the listener mark, the whois login and the owner token header.
-    let (origin, owner_token) = super::owner_origin::ask_origin(
+    let (identity, owner_token) = super::owner_origin::ask_origin(
         admitted.as_ref().map(|e| &e.0),
         state.assistants_owner(),
         &headers,
     );
     let response = if admitted.is_some() {
-        ask(&state, &raw_id, body, origin, &mut log).await
+        ask(&state, &raw_id, body, identity, &mut log).await
     } else {
         // #11748 review: fail closed even if the route layer is ever lost.
         log.outcome = "ungated";
@@ -261,7 +265,8 @@ pub(crate) async fn ask_handler(
         peer_login = %login,
         peer_node = %node,
         // #12453: whether this ask went to the daemon as the owner's.
-        owner = origin.is_some(),
+        // #12975: only `chat` plus the owner flag counts.
+        owner = super::owner_origin::is_owner(identity),
         owner_token = owner_token.as_str(),
         question_bytes = log.question_bytes,
         outcome = log.outcome,
@@ -275,15 +280,20 @@ pub(crate) async fn ask_handler(
 /// The ask itself; records its outcome in `log`.
 ///
 /// What: a `200` answer is `{"instance","answer","files","owner"}`; `owner`
-/// is `true` only when `origin` was set, i.e. the daemon ran the ask as the
-/// owner's, with its write tools (#13193).
+/// is `true` only when `identity` is `chat` plus the owner flag (#12975),
+/// i.e. the daemon ran the ask as the owner's, with its write tools behind a
+/// presence check (#13193); a plain `chat` ask is `false` (#13140).
+/// #13525: plus `drafts`, the engine's reply drafts unchanged, only when it
+/// sent some.
 /// Test: `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
-/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`.
+/// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`,
+/// `ask_passes_the_engines_drafts_through_unchanged` (`tests/assistants_ask.rs`).
 async fn ask(
     state: &AppState,
     raw_id: &str,
     body: Body,
-    origin: Option<super::AskOrigin>,
+    identity: super::owner_origin::AskIdentity,
     log: &mut AskLog,
 ) -> Response {
     // #11748: validate before any filesystem or socket access.
@@ -360,24 +370,30 @@ async fn ask(
     };
     let socket = socket_path_in(&data_dir, &id);
     let limits = state.assistants_ask_limits;
-    // #13193: read before `origin` moves into the dial; the reply names it.
-    let owner = origin.is_some();
+    // #13193: the reply names it. #12975: only `chat` plus the flag counts.
+    let owner = super::owner_origin::is_owner(identity);
     let pending = ask_socket_with_surface(
         &socket,
         &parsed.question,
         files_session.as_ref(),
         parsed.thread_key.as_deref(),
         parsed.client_surface.as_deref(),
-        origin,
+        // #13525: checked by `parse_question`; only `digest` gets this far.
+        parsed.kind.as_ref().map(|_| super::AskKind::Digest),
+        identity,
         limits,
     );
     match pending.await {
         Ok(answered) => {
             log.outcome = "answer";
             // #13193: additive `owner` says whether the ask ran with the owner's write tools.
-            let body = json!({
+            let mut body = json!({
                 "instance": id, "answer": answered.answer, "files": answered.files, "owner": owner
             });
+            // #13525: the reply drafts pass through unchanged; none, no key.
+            if !answered.drafts.is_empty() {
+                body["drafts"] = json!(answered.drafts);
+            }
             Json(body).into_response()
         }
         Err(failure) => {
@@ -427,7 +443,8 @@ async fn read_body(body: Body) -> Result<Bytes, Refusal> {
 /// Test: `ask_with_an_oversize_question_is_413`, `ask_with_a_blank_question_is_400`,
 /// `ask_with_a_bad_thread_id_is_400_before_the_daemon`,
 /// `ask_with_a_bad_thread_key_is_400`,
-/// `ask_with_a_bad_client_surface_is_400_and_never_dials` (`tests/assistants_ask.rs`).
+/// `ask_with_a_bad_client_surface_is_400_and_never_dials`,
+/// `ask_forwards_kind_digest_and_refuses_any_other_kind` (`tests/assistants_ask.rs`).
 fn parse_question(
     body: Result<Bytes, Refusal>,
 ) -> Result<(AskBody, Option<FilesSession>), Refusal> {
@@ -436,7 +453,10 @@ fn parse_question(
         (
             StatusCode::BAD_REQUEST,
             "bad_body",
-            format!("the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\"}}: {e}"),
+            format!(
+                "the body must be {{\"question\": \"…\", \"thread_id\"?: \"thr_…\", \
+                 \"kind\"?: \"digest\"}}: {e}"
+            ),
         )
     })?;
     if parsed.question.trim().is_empty() {
@@ -486,6 +506,14 @@ fn parse_question(
                 "client_surface must be 1 to {MAX_CLIENT_SURFACE_LEN} lower-case ASCII letters, \
                  digits, `_` or `-`"
             ),
+        ));
+    }
+    // #13525: the page may ask for a digest turn and nothing else.
+    if parsed.kind.as_deref().is_some_and(|k| k != "digest") {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_kind",
+            "kind must be \"digest\" or absent".into(),
         ));
     }
     Ok((parsed, files_session))

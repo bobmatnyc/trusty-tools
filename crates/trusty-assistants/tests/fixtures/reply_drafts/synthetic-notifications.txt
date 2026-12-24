@@ -1,0 +1,36 @@
+### Decision requests for you
+none
+
+### Launch pricing: A or B?
+- Asks: Dana asks you to pick Option A or B [id: f01a]; Dana asks whether the legal review is done [id: f01a]
+- Decisions: none
+- Commitments: none
+- Owed replies: Dana's pricing question [id: f01a]
+
+### Skipped notifications
+| Message | Title |
+|---|---|
+| [n01] | Build done: acme-web #41 |
+| [n02] | Your order shipped |
+| [n03] | Ticket ACME-7 completed |
+| [n04] | Incident handled by on-call |
+| [n05] | Release 2.4 on track for Friday |
+| [n06] | Reminder: standup tomorrow at 9:30 am |
+
+### Draft reply (you send this yourself)
+
+**For: Launch pricing: A or B?**
+
+> Dana, Eli, Priya —
+>
+> On pricing: [your answer — Option A or Option B].
+>
+> On legal review: [your answer].
+
+*Draft, not sent. I cannot send this — copy and send it yourself when ready.*
+
+### Coverage
+- Account: fixture; 6 messages listed; 1 group thread in the digest.
+- Skipped: build, order, ticket, incident, release and calendar notices.
+
+No memory of earlier runs; changes since last time are not tracked.

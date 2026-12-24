@@ -31,7 +31,7 @@ pub mod archctx;
 // #12299: W4b slice 5, board_feed.py.
 pub mod board;
 pub mod board_gh;
-mod brief_scan;
+pub(crate) mod brief_scan; // #12717: PR3a-2, `list_briefs` reads `_DATE`
 pub mod briefs;
 // #12299: W4b slice 5, dashboard_feed.py.
 pub mod feed;

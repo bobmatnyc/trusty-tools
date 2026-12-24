@@ -13,20 +13,36 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+use super::memory_read_tests::{
+    assert_logged, assert_plain_error, with_error_flags, with_error_log,
+};
 use super::memory_write_tests::{home, rows};
 use super::{Scripted, empty_servers, text, tool_call};
+use crate::ask::memory_forget::{FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND, UNREADABLE};
 use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
+use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin};
 use crate::assistants::AssistantHome;
-use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
+use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
+use crate::tools::assistant_memory::m47_tests::{
+    Drawers, Lists, failing_forget_daemon, listing_daemon, slot_daemon, unaudited_daemon,
+};
 
 /// The current marker and an older one, as in the live report.
 const CURRENT: &str = "Test marker is CEDAR-OTTER-1209-B";
 const OLDER: &str = "Test marker is AMBER-WREN-1209";
 
+/// The model's reply in these asks: it states no outcome, as the forget
+/// tool tells it (#13439).
+const REPLY: &str = "Okay, I'm on it.";
+/// A reply that claims the forget is done before it is: no such claim may
+/// hide a failure line (#13439 review, fail-open check).
+const CLAIMED: &str = "Done, I forgot it.";
+
 /// One owner-channel ask of `home` asking `question`, whose model makes each
-/// of `calls`. Returns the tool results, in call order, and the answer.
+/// of `calls` and replies [`REPLY`]. Returns the tool results, in call order,
+/// and the answer.
 async fn ask(
     tmp: &tempfile::TempDir,
     home: &AssistantHome,
@@ -34,11 +50,23 @@ async fn ask(
     socket: &Path,
     calls: &[(&str, Value)],
 ) -> (Vec<String>, String) {
+    ask_saying(tmp, home, question, socket, calls, REPLY).await
+}
+
+/// [`ask`], whose model replies `reply`.
+async fn ask_saying(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    question: &str,
+    socket: &Path,
+    calls: &[(&str, Value)],
+    reply: &str,
+) -> (Vec<String>, String) {
     let mut script: Vec<_> = calls
         .iter()
         .map(|(name, args)| tool_call(name, args.clone()))
         .collect();
-    script.push(text("Done, I forgot it."));
+    script.push(text(reply));
     let llm = Arc::new(Scripted::new(script));
     let engine = AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(tmp))
@@ -86,6 +114,31 @@ async fn store(
         .collect()
 }
 
+/// Asserts `reply` holds none of the internal terms #13439 keeps out of a
+/// reply: no drawer, palace, queue, slot, id or list wording.
+pub(super) fn assert_plain(reply: &str) {
+    let lower = reply.to_lowercase();
+    for term in [
+        "drawer",
+        "palace",
+        "queue",
+        "slot",
+        " id ",
+        " ids",
+        " id.",
+        "list",
+        "turn ends",
+    ] {
+        assert!(!lower.contains(term), "`{term}` in: {reply}");
+    }
+}
+
+/// The part of `answer` above the engine's pending-action block, which
+/// shows the stored payload as it is (#12453).
+fn above_pending(answer: &str) -> &str {
+    answer.split("Pending action ").next().unwrap_or(answer)
+}
+
 /// The pending action id the answer shows.
 fn pending_id(answer: &str) -> String {
     let rest = answer
@@ -124,11 +177,19 @@ async fn two_forgets_in_one_turn_delete_nothing_and_list_both() {
         vec![(own.clone(), CURRENT.into()), (own, OLDER.into())],
         "nothing is deleted on that turn"
     );
-    assert!(answer.contains("Nothing was forgotten"), "{answer}");
+    // #13439: the question reads plainly: each memory's text, no id.
+    let notice = above_pending(&answer);
+    assert!(
+        notice.contains("I haven't forgotten anything yet"),
+        "{answer}"
+    );
+    assert!(notice.contains("Which one did you mean?"), "{answer}");
     for (id, text) in ids.iter().zip([CURRENT, OLDER]) {
-        assert!(answer.contains(id.as_str()), "{answer}");
-        assert!(answer.contains(text), "{answer}");
+        assert!(!notice.contains(id.as_str()), "{answer}");
+        assert!(notice.contains(text), "{answer}");
     }
+    assert_plain(notice);
+    assert!(!notice.contains(FORGOTTEN), "{answer}");
     assert!(answer.contains("Pending action "), "{answer}");
 }
 
@@ -154,11 +215,239 @@ async fn one_forget_deletes_that_drawer_and_the_answer_says_so() {
     .await;
 
     assert_eq!(rows(&drawers), vec![(own, OLDER.into())]);
-    assert!(
-        answer.contains(&format!("Forgot drawer {}", ids[0])),
-        "{answer}"
-    );
+    // #13439: one plain line, no id.
+    assert_eq!(answer, format!("{REPLY}\n\n{FORGOTTEN}"));
+    assert!(!answer.contains(ids[0].as_str()), "{answer}");
     assert!(!answer.contains("Pending action"), "{answer}");
+}
+
+/// Why: #13439 criterion 2 — the live reply said "Done" and the footer then
+/// said "Forgot drawer <id>." A confirmed forget is stated once, in plain
+/// words: a model reply that already says it is done gets no second line,
+/// and a reply that says nothing about it gets [`FORGOTTEN`].
+#[tokio::test]
+async fn a_confirmed_forget_is_stated_once_in_plain_words() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (_, said) = ask_saying(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+        CLAIMED,
+    )
+    .await;
+    assert_eq!(said, CLAIMED, "no second completion line");
+    assert_eq!(rows(&drawers).len(), 1, "{said}");
+
+    let (_, quiet) = ask_saying(
+        &tmp,
+        &a,
+        "Forget the AMBER-WREN marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[1]}))],
+        "Okay.",
+    )
+    .await;
+    assert!(rows(&drawers).is_empty(), "{quiet}");
+    assert_eq!(quiet.matches(FORGOTTEN).count(), 1, "{quiet}");
+    assert!(!quiet.contains(ids[1].as_str()), "{quiet}");
+    assert_plain(&quiet);
+}
+
+/// Why: #13439 criterion 3 — the model was told the forget was "queued" and
+/// replied "Done" before anything was deleted. The pending result says it is
+/// not forgotten yet and not to say it is, uses no queue wording, and keeps
+/// the ids in their own field for a request for details.
+#[tokio::test]
+async fn a_pending_forget_tells_the_model_it_is_not_done_yet() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
+
+    let (results, _) = ask(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+    )
+    .await;
+
+    // #13322: the model reads the result inside the untrusted-text fence.
+    let result: Value = serde_json::from_str(fenced_body(&results[0])).expect("a JSON result");
+    assert_eq!(result["status"], "pending", "{result}");
+    assert_eq!(result["forgotten"], false, "{result}");
+    assert_eq!(result["drawer_ids"], json!([ids[0]]), "{result}");
+    let note = result["note"].as_str().expect("a note");
+    assert!(note.starts_with("Not forgotten yet"), "{note}");
+    assert!(
+        note.contains("do not say it is forgotten or done"),
+        "{note}"
+    );
+    assert!(!results[0].to_lowercase().contains("queue"), "{result}");
+}
+
+/// Why: #12453 R2 — the daemon log must show each real removal with its
+/// drawer id: the queued call's `result=ok` line deleted nothing, so only
+/// this line says which drawer went. Ids only, no drawer text.
+/// Test: this test.
+#[tokio::test]
+async fn a_real_removal_logs_one_line_with_the_drawer_id_and_no_text() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+    let (capture, _guard, _second) = capture_logs();
+
+    ask(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+    )
+    .await;
+
+    let out = capture.contents();
+    let line = format!(
+        "ask: memory forget removal instance=izzie drawer={} result=audited",
+        ids[0]
+    );
+    assert_eq!(out.matches(&line).count(), 1, "missing `{line}` in: {out}");
+    assert!(!out.contains("CEDAR-OTTER"), "drawer text leaked: {out}");
+}
+
+/// Install an info-level capture as this thread's default subscriber. The
+/// second live dispatcher and `rebuild_interest_cache` keep a sibling test
+/// from caching "never" for these callsites (see `crate::test_env::CaptureWriter`).
+fn capture_logs() -> (
+    crate::test_env::CaptureWriter,
+    tracing::subscriber::DefaultGuard,
+    tracing::Dispatch,
+) {
+    let capture = crate::test_env::CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    tracing::callsite::rebuild_interest_cache();
+    (capture, guard, second)
+}
+
+/// One queued forget of `id` by `home` on `socket`, whose model replies
+/// `reply`, with the turn's log; asserts it logged `not removed` for `id` and
+/// no `removal` line.
+async fn assert_no_removal_logged(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    socket: &Path,
+    id: &str,
+    reply: &str,
+) -> String {
+    let (capture, _guard, _second) = capture_logs();
+    let (_, answer) = ask_saying(
+        tmp,
+        home,
+        "Forget that fact",
+        socket,
+        &[("memory_forget", json!({"drawer_id": id}))],
+        reply,
+    )
+    .await;
+    let out = capture.contents();
+    assert!(
+        !out.contains("ask: memory forget removal"),
+        "a removal was logged: {out}"
+    );
+    let line = format!(
+        "ask: memory forget not removed instance={} drawer={id}",
+        home.id().as_str()
+    );
+    assert_eq!(out.matches(&line).count(), 1, "missing `{line}` in: {out}");
+    answer
+}
+
+/// Why: #12453 R2 — a forget of a drawer the own palace does not hold (the
+/// daemon answers `not_found`) removed nothing, so it logs no `removal` line.
+#[tokio::test]
+async fn a_not_found_forget_logs_no_removal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let b = home(&tmp, "home-b");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's fact"]).await;
+
+    let answer = assert_no_removal_logged(&tmp, &b, daemon.socket(), &ids[0], REPLY).await;
+
+    assert_eq!(rows(&drawers).len(), 1, "{answer}");
+}
+
+/// Why: #12453 R2 — a delete the daemon answers with an error removed
+/// nothing, so it logs no `removal` line.
+#[tokio::test]
+async fn a_failed_delete_logs_no_removal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = failing_forget_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
+
+    let answer = assert_no_removal_logged(&tmp, &a, daemon.socket(), &ids[0], CLAIMED).await;
+
+    assert_eq!(rows(&drawers).len(), 1, "{answer}");
+    // #13439: plain "not done", no id or daemon error, under a done claim too.
+    assert!(answer.ends_with(NOT_FORGOTTEN), "{answer}");
+    assert_eq!(answer, format!("{CLAIMED}\n\n{NOT_FORGOTTEN}"));
+}
+
+/// Why: #13439 criterion 4 — a forget that finds nothing, and one that
+/// fails, each say so plainly with no internal term, each with its own "not
+/// done" line, and neither reads as done. Details stay on request: a
+/// `memory_list` in the next turn shows the drawer and its id.
+#[tokio::test]
+async fn a_not_found_or_failed_forget_says_so_plainly_and_details_stay_on_request() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let b = home(&tmp, "home-b");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = failing_forget_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
+    let forget = [("memory_forget", json!({"drawer_id": ids[0]}))];
+
+    let (_, failed) = ask(&tmp, &a, "Forget that fact", daemon.socket(), &forget).await;
+    let ok_daemon = slot_daemon(drawers.clone()).await;
+    let (_, missing) = ask(&tmp, &b, "Forget that fact", ok_daemon.socket(), &forget).await;
+
+    assert!(failed.ends_with(NOT_FORGOTTEN), "{failed}");
+    assert!(missing.ends_with(NOT_FOUND), "{missing}");
+    for reply in [&failed, &missing] {
+        assert_plain(reply);
+        assert!(!reply.contains(ids[0].as_str()), "{reply}");
+        assert!(!reply.contains(FORGOTTEN), "{reply}");
+    }
+    assert_eq!(rows(&drawers).len(), 1, "nothing was deleted");
+    let (listed, _) = ask(
+        &tmp,
+        &a,
+        "What exactly is stored? Give me the details.",
+        ok_daemon.socket(),
+        &[("memory_list", json!({}))],
+    )
+    .await;
+    assert!(listed[0].contains(ids[0].as_str()), "{listed:?}");
 }
 
 /// Why: #13152 — the owner can still forget several drawers: a forget naming
@@ -203,9 +492,81 @@ async fn the_owners_yes_forgets_every_listed_drawer() {
     )
     .await;
 
-    assert!(results[0].contains("refused"), "{results:?}");
+    // #13439: the refusal is plain words; "refused: ..." is logged only.
+    assert!(results[0].contains("nothing was forgotten"), "{results:?}");
+    assert!(!results[0].contains("refused"), "{results:?}");
     assert!(results[1].contains("deleted"), "{results:?}");
     assert!(rows(&drawers).is_empty(), "{:?} in {own}", rows(&drawers));
+}
+
+/// Why: #13439 — the owner approves the memories' text, not drawer ids,
+/// and his yes still deletes exactly the drawers the approval binds. A third
+/// marker with near-identical text is not shown and survives; a yes call
+/// naming it too is refused and deletes nothing.
+#[tokio::test]
+async fn approving_the_shown_memories_deletes_exactly_those() {
+    const SIMILAR: &str = "Test marker is CEDAR-OTTER-1209-C";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(
+        &tmp,
+        &a,
+        daemon.socket(),
+        &drawers,
+        &[CURRENT, OLDER, SIMILAR],
+    )
+    .await;
+    let (_, asked) = ask(
+        &tmp,
+        &a,
+        "Forget both test markers",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_ids": [ids[0], ids[1]]}))],
+    )
+    .await;
+
+    let block = asked
+        .split_once("Pending action ")
+        .map(|(_, block)| block)
+        .unwrap_or_else(|| panic!("no pending action in: {asked}"));
+    assert!(block.contains(&format!("| - {CURRENT}")), "{block}");
+    assert!(block.contains(&format!("| - {OLDER}")), "{block}");
+    assert!(!block.contains(SIMILAR), "{block}");
+    // The account line names the palace; the shown lines and fields hold no id.
+    let shown: Vec<&str> = block.lines().filter(|l| l.starts_with("| ")).collect();
+    assert_eq!(shown.len(), 2, "{block}");
+    for id in &ids {
+        assert!(shown.iter().all(|l| !l.contains(id.as_str())), "{block}");
+    }
+    assert!(!block.contains("drawer"), "{block}");
+    let approval = pending_id(&asked);
+
+    let (results, _) = ask(
+        &tmp,
+        &a,
+        "yes",
+        daemon.socket(),
+        &[
+            (
+                "memory_forget",
+                json!({"drawer_ids": ids, "approval_id": approval}),
+            ),
+            (
+                "memory_forget",
+                json!({"drawer_ids": [ids[0], ids[1]], "approval_id": approval}),
+            ),
+        ],
+    )
+    .await;
+
+    // #13439: the refusal is plain words; "refused: ..." is logged only.
+    assert!(results[0].contains("nothing was forgotten"), "{results:?}");
+    assert!(!results[0].contains("refused"), "{results:?}");
+    assert!(results[1].contains("deleted"), "{results:?}");
+    assert_eq!(rows(&drawers), vec![(own, SIMILAR.into())], "{results:?}");
 }
 
 /// Why: #13152 fail-open check — a queued forget whose delete fails when the
@@ -222,21 +583,230 @@ async fn a_queued_forget_that_fails_says_so_in_the_answer() {
     let daemon = slot_daemon(drawers.clone()).await;
     let ids = store(&tmp, &a, daemon.socket(), &drawers, &["A's fact"]).await;
 
-    let (_, answer) = ask(
+    let (_, answer) = ask_saying(
         &tmp,
         &b,
         "Forget that fact",
         daemon.socket(),
         &[("memory_forget", json!({"drawer_id": ids[0]}))],
+        CLAIMED,
     )
     .await;
 
     assert_eq!(rows(&drawers), vec![(palace_a, "A's fact".into())]);
-    assert!(
-        answer.contains(&format!("Drawer {} was not forgotten", ids[0])),
-        "{answer}"
+    // #13439: the own palace does not hold it, so it was not found; the
+    // model's done claim does not hide that.
+    assert!(answer.ends_with(NOT_FOUND), "{answer}");
+    assert_eq!(answer, format!("{CLAIMED}\n\n{NOT_FOUND}"));
+}
+
+/// Why: #13235 — trusty-memory answers `-32008` when it removed the drawer but
+/// could not write its audit record. The answer must not say the drawer was
+/// forgotten, and must not read as a failed forget either: it says the forget
+/// is not confirmed because the removal could not be audited.
+#[tokio::test]
+async fn a_forget_the_daemon_could_not_audit_is_neither_done_nor_failed() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = unaudited_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (_, answer) = ask_saying(
+        &tmp,
+        &a,
+        "Forget the CEDAR-OTTER marker",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_id": ids[0]}))],
+        CLAIMED,
+    )
+    .await;
+
+    assert_eq!(
+        rows(&drawers),
+        vec![(own, OLDER.into())],
+        "the daemon removed it"
     );
-    assert!(answer.contains("refused"), "{answer}");
+    // #13439: neither done nor failed, in plain words, with no id; the
+    // model's done claim does not drop the line.
+    assert!(!answer.contains(FORGOTTEN), "{answer}");
+    assert!(!answer.contains(NOT_FORGOTTEN), "{answer}");
+    assert!(answer.ends_with(NOT_CONFIRMED), "{answer}");
+    assert_eq!(answer, format!("{CLAIMED}\n\n{NOT_CONFIRMED}"));
+    assert!(!answer.contains(ids[0].as_str()), "{answer}");
+}
+
+/// Why: #13235 — on the owner's yes to forget several drawers, a removal
+/// trusty-memory could not audit stops the run: that call is an error naming
+/// the lost audit, not "deleted", and the next drawer is not attempted.
+#[tokio::test]
+async fn an_approved_forget_stops_at_a_removal_that_could_not_be_audited() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = unaudited_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+    let (_, asked) = ask(
+        &tmp,
+        &a,
+        "Forget both test markers",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_ids": ids}))],
+    )
+    .await;
+    let approval = pending_id(&asked);
+
+    let ((results, _), flags, log) = with_error_log(ask(
+        &tmp,
+        &a,
+        "yes",
+        daemon.socket(),
+        &[(
+            "memory_forget",
+            json!({"drawer_ids": ids, "approval_id": approval}),
+        )],
+    ))
+    .await;
+
+    assert!(
+        !results[0].contains("\"status\":\"deleted\""),
+        "{results:?}"
+    );
+    // #13439: plain words with no id; the lost audit and the ids not
+    // attempted go to the log only.
+    let named: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let lead = assert_plain_error(&results[0], flags[0], &named, "Not attempted");
+    assert!(!results[0].contains("could not be audited"), "{results:?}");
+    assert_logged(&log, "could not be audited");
+    assert_logged(&log, "Not attempted");
+    // #13439 review: nothing was confirmed forgotten before it, so not known.
+    assert!(lead.contains("can't confirm"), "{lead}");
+    assert_eq!(rows(&drawers).len(), 1, "one drawer is left: {results:?}");
+}
+
+/// Why: #13439 criterion 4 — a refused forget call reached the model as raw
+/// text naming drawer ids and the approval id. It is now one plain sentence
+/// holding no id; the raw reason goes to the log only (#13439).
+#[tokio::test]
+async fn a_refused_forget_leads_plainly_and_logs_the_details() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = ["d-17", "wa-404"];
+
+    let ((results, _), flags, log) = with_error_log(ask(
+        &tmp,
+        &a,
+        "Forget my test marker",
+        daemon.socket(),
+        &refused_forgets(),
+    ))
+    .await;
+
+    assert_eq!(results.len(), 2, "{results:?}");
+    let detail = "approval_id goes with drawer_ids";
+    assert_plain_error(&results[0], flags[0], &ids, detail);
+    assert_logged(&log, detail);
+    assert_plain_error(&results[1], flags[1], &ids, "refused:");
+    assert_logged(&log, "wa-404");
+}
+
+/// Two forget calls refused before any delete: an `approval_id` beside one
+/// `drawer_id`, and an approval id the owner never gave.
+fn refused_forgets() -> [(&'static str, Value); 2] {
+    [
+        (
+            "memory_forget",
+            json!({"drawer_id": "d-17", "approval_id": "wa-404"}),
+        ),
+        (
+            "memory_forget",
+            json!({"drawer_ids": ["d-17"], "approval_id": "wa-404"}),
+        ),
+    ]
+}
+
+/// Why: #13439 review, criteria 3 and 4 — a forget refused before any
+/// delete led "I can't confirm that was forgotten", though nothing ran. Its
+/// lead now says plainly that nothing was forgotten; it is still an error.
+#[tokio::test]
+async fn a_forget_refused_before_any_delete_says_nothing_was_forgotten() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT]).await;
+
+    let ((results, _), flags) = with_error_flags(ask(
+        &tmp,
+        &a,
+        "Forget my test marker",
+        daemon.socket(),
+        &refused_forgets(),
+    ))
+    .await;
+
+    assert_eq!(results.len(), 2, "{results:?}");
+    for (result, flag) in results.iter().zip(flags) {
+        let lead = assert_plain_error(result, flag, &["d-17", "wa-404"], "refused:");
+        assert!(lead.contains("nothing was forgotten"), "{lead}");
+        assert!(!lead.contains("can't confirm"), "{lead}");
+    }
+    assert_eq!(rows(&drawers).len(), ids.len(), "nothing was deleted");
+}
+
+/// Why: #13439 review, criterion 3 — an approved forget that removed one
+/// memory and then failed on the next led "I can't confirm that was
+/// forgotten". Its lead now says some of it was forgotten and then something
+/// went wrong, and claims neither that the rest is forgotten nor that it is
+/// not (#13439 delta review: the last removal may have run); still an error.
+#[tokio::test]
+async fn an_approved_forget_that_stops_partway_says_some_was_forgotten() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+    let (_, asked) = ask(
+        &tmp,
+        &a,
+        "Forget both test markers",
+        daemon.socket(),
+        &[("memory_forget", json!({"drawer_ids": ids}))],
+    )
+    .await;
+    let approval = pending_id(&asked);
+    // The second delete, in sorted order, finds nothing: the run stops there.
+    let last = ids.iter().max().expect("two ids").clone();
+    drawers.lock().expect("lock").retain(|r| r.1 != last);
+
+    let ((results, _), flags, log) = with_error_log(ask(
+        &tmp,
+        &a,
+        "yes",
+        daemon.socket(),
+        &[(
+            "memory_forget",
+            json!({"drawer_ids": ids, "approval_id": approval}),
+        )],
+    ))
+    .await;
+
+    assert_eq!(results.len(), 1, "{results:?}");
+    let named: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let lead = assert_plain_error(&results[0], flags[0], &named, "Deleted before it");
+    assert_logged(&log, "Deleted before it");
+    assert!(lead.contains("some of it"), "{lead}");
+    assert!(lead.contains("went wrong"), "{lead}");
+    assert!(lead.contains("can't confirm the rest"), "{lead}");
+    assert!(!lead.contains("not all of it"), "{lead}");
+    assert!(!lead.contains("nothing was forgotten"), "{lead}");
+    assert!(
+        rows(&drawers).is_empty(),
+        "the first one is gone: {results:?}"
+    );
 }
 
 /// Why: #13152 review — a correction's `replaces` deletes drawers too. On
@@ -272,7 +842,10 @@ async fn a_replaces_of_two_drawers_deletes_nothing_and_asks() {
         ],
         "neither marker is deleted on that turn"
     );
-    assert!(answer.contains("Nothing was forgotten"), "{answer}");
+    assert!(
+        answer.contains("I haven't forgotten anything yet"),
+        "{answer}"
+    );
     assert!(answer.contains("Pending action "), "{answer}");
 }
 
@@ -312,10 +885,130 @@ async fn a_queued_forget_plus_a_replaces_deletes_nothing_and_asks() {
         ],
         "neither marker is deleted on that turn"
     );
-    assert!(answer.contains("Nothing was forgotten"), "{answer}");
+    let notice = above_pending(&answer);
+    assert!(
+        notice.contains("I haven't forgotten anything yet"),
+        "{answer}"
+    );
     for (id, text) in ids.iter().zip([CURRENT, OLDER]) {
-        assert!(answer.contains(id.as_str()), "{answer}");
-        assert!(answer.contains(text), "{answer}");
+        assert!(!notice.contains(id.as_str()), "{answer}");
+        assert!(notice.contains(text), "{answer}");
     }
     assert!(answer.contains("Pending action "), "{answer}");
+}
+
+/// Why: #13439 criterion 1 — on "my test colour is now orange, not teal" the
+/// live reply read "Updated: … replacing teal." and then "I've forgotten
+/// that.": two completion statements for one correction. A correction whose
+/// `replaces` removal is confirmed keeps the model's save line as its only
+/// completion statement; the old fact is still removed.
+#[tokio::test]
+async fn a_confirmed_correction_states_its_completion_once() {
+    const UPDATED: &str = "Updated: your test marker is now CEDAR-OTTER-1209-B, replacing \
+         the older one.";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[OLDER]).await;
+
+    let (_, answer) = ask_saying(
+        &tmp,
+        &a,
+        "Correction: my test marker is now CEDAR-OTTER-1209-B. Please update it.",
+        daemon.socket(),
+        &[(
+            "memory_remember",
+            json!({"text": CURRENT, "replaces": [ids[0]]}),
+        )],
+        UPDATED,
+    )
+    .await;
+
+    assert_eq!(rows(&drawers), vec![(own, CURRENT.into())], "{answer}");
+    assert_eq!(answer, UPDATED, "one completion statement");
+    assert!(!answer.contains(FORGOTTEN), "{answer}");
+    assert_plain(&answer);
+}
+
+/// Two queued forgets of `ids` in one turn against `socket`; the notice above
+/// the pending line. The forget schema takes only `drawer_id` and refuses
+/// any other property, so the model has no way to ask for retired drawers.
+async fn ask_which(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    socket: &Path,
+    ids: &[String],
+) -> String {
+    let calls: Vec<_> = ids
+        .iter()
+        .map(|id| ("memory_forget", json!({"drawer_id": id})))
+        .collect();
+    let (_, answer) = ask(tmp, home, "Forget my test marker", socket, &calls).await;
+    above_pending(&answer).to_string()
+}
+
+/// Why: #13432 criterion 1 — the forget labels list hides retired drawers on
+/// its own; the model's forget call cannot change that.
+#[tokio::test]
+async fn forget_labels_hide_retired_whatever_the_model_asks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let lists = Lists::default();
+    let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let notice = ask_which(&tmp, &a, daemon.socket(), &ids).await;
+
+    let hide = lists.hide_retired();
+    assert!(!hide.is_empty(), "no labels list: {notice}");
+    assert!(hide.iter().all(|h| *h == json!(true)), "{hide:?}");
+    assert!(
+        notice.contains(CURRENT) && notice.contains(OLDER),
+        "{notice}"
+    );
+}
+
+/// Why: #13432 criterion 3 — a labels list whose reply lacks the
+/// `hide_retired` echo is a failed read: the owner is shown no memory text,
+/// only the existing unread wording, and the log names the trusty-memory
+/// version needed. Nothing is deleted.
+#[tokio::test]
+async fn forget_labels_without_the_daemon_echo_show_no_memory() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let lists = Lists {
+        no_echo: true,
+        ..Lists::default()
+    };
+    let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (capture, _guard, _second) = capture_logs();
+    let notice = ask_which(&tmp, &a, daemon.socket(), &ids).await;
+    let out = capture.contents();
+
+    assert!(!lists.hide_retired().is_empty(), "no labels list: {notice}");
+    assert!(
+        !notice.contains(CURRENT) && !notice.contains(OLDER),
+        "{notice}"
+    );
+    assert_eq!(notice.matches(UNREADABLE).count(), 2, "{notice}");
+    assert!(notice.contains("Which one did you mean?"), "{notice}");
+    assert_plain(&notice);
+    let needed = format!("trusty-memory {HIDE_RETIRED_SINCE}");
+    assert!(
+        out.lines()
+            .any(|l| l.contains("ask: memory forget labels unread") && l.contains(&needed)),
+        "`{needed}` not logged: {out}"
+    );
+    assert_eq!(
+        rows(&drawers),
+        vec![(own.clone(), CURRENT.into()), (own, OLDER.into())],
+        "nothing is deleted"
+    );
 }

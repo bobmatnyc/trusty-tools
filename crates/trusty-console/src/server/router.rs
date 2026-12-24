@@ -139,6 +139,11 @@ fn build_router_inner(
     let secrets = state.secrets();
     #[cfg(not(unix))]
     let secrets = ();
+    // #13963: the presence page's state, read before `with_state`.
+    #[cfg(unix)]
+    let presence = super::presence_uds::router(state.presence_state());
+    #[cfg(not(unix))]
+    let presence = Router::new();
     // #10907: taken before `with_state` consumes the state.
     let request_metrics = state.request_metrics();
     let core = Router::new()
@@ -305,6 +310,11 @@ fn build_router_inner(
             self_origins.clone(),
             state.assistants_plan_owner_login.clone(),
         ))
+        // #14063: the configuration routes, behind the same guards as the plan writes.
+        .merge(crate::assistants_uds::config_routes::router(
+            self_origins.clone(),
+            state.assistants_plan_owner_login.clone(),
+        ))
         .route(
             "/api/console/metrics/analyze/indexes",
             get(analyze_indexes_handler),
@@ -455,6 +465,13 @@ fn build_router_inner(
         .route("/ui", get(crate::console_ui::spa_index_handler))
         .route("/ui/", get(crate::console_ui::spa_index_handler))
         .route("/ui/{*path}", get(crate::console_ui::spa_asset_handler))
+        // #12717 PR2: the Architect dashboard, or its paths answered 404. Its
+        // `architect` segment is static, so matchit never hands these paths to
+        // the `/api/{service}/{*path}` proxy above.
+        .merge(crate::routes::architect::dashboard_routes(
+            &state,
+            &self_origins,
+        ))
         .with_state(state);
 
     // Webhook ingress (#5089 step 3, ADR-0034). Merged as its own state-typed
@@ -515,6 +532,8 @@ fn build_router_inner(
         // #9066 A6: merged after the write-origin guard, so it does not apply
         // to `/api/secrets/*`; the bridge has its own.
         .merge(secrets_routes(secrets))
+        // #13963: the presence page has its own guard (https serve front only).
+        .merge(presence)
         // #10907: counts every request, merged sub-routers and the 404
         // fallback included; `Router::layer` runs after routing, so the
         // matched template is visible to it.

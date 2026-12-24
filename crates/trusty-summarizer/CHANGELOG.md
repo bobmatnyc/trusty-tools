@@ -14,6 +14,18 @@ Pending entries live in `changelog.d/` and land in the next released section
 
 ---
 
+## [0.2.2] — 2026-12-12
+
+Version 0.2.1 was tagged (`trusty-summarizer-v0.2.1`) but never released: release run 49014072383 failed because this file had no `## [0.2.1]` section. 0.2.2 carries its changes.
+
+### Added
+
+- `worker::locate_worker_from` takes the executable's directory so a test can exercise the beside-the-executable lookup under any Cargo build-dir layout; `locate_worker` behaves as before (#13001)
+
+### Fixed
+
+- The release binaries use rustls instead of native-tls (fastembed `ort-download-binaries-rustls-tls` and `hf-hub-rustls-tls`, ureq `rustls`), so the Linux build no longer needs the system `libssl.so.3` to start (#12262)
+
 ## [0.2.0] — 2026-12-05
 
 ### Added

@@ -15,26 +15,33 @@
 //! the datg spill), writes the files the entry wrote with the same bytes,
 //! and starts the same children (`spawned`, `applied`); with every embedded
 //! rule, the event prints its entries' outputs as one document
-//! (`route::merge`) and writes the union of their files. The one named
-//! difference: the Rust store's writer-class claim lines in
-//! `owner-queue/.lock` (#12029 AC2), which the Python never writes or reads.
+//! (`route::merge`) and writes the union of their files. Two named
+//! differences: the Rust store's writer-class claim lines in
+//! `owner-queue/.lock` (#12029 AC2), which the Python never writes or reads,
+//! and the footer-cycle counter (`footer_cycle::STATE_REL`), which the
+//! Python never keeps; the per-entry test pins the counter on its own.
 //! Test: `every_hook_entry_keeps_its_output_through_its_rule`,
 //! `every_event_prints_its_entries_as_one_document`,
 //! `route_golden_records_its_source`, `route_golden_holds_every_settings_entry`.
 
+mod golden_source;
 mod hooks_support;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Map, Value};
+use trusty_architect::hooks::footer_cycle::STATE_REL;
 use trusty_architect::hooks::rules::load;
 
+use golden_source::bundled_source_problems;
 use hooks_support::{entries, fill, golden, routed, text, world};
 
 const SPILL: &str = ".trusty-mpm/datg-session-start.txt";
 /// The Architect checkout commit the golden was recorded from (#12599 PR 3's baseline).
 const BASELINE: &str = "46b4c60a9634907b57897135798bdf241256ca70";
+/// The Architect commit that added `turn_record.py`, overlaid on the baseline (#12599 AC4).
+const TURN_RECORD_COMMIT: &str = "3b43ab7f1e0cfbc54e929a37c20f87e5d55f910b";
 
 /// The golden's writes of one entry, `<W>` filled.
 fn golden_writes(e: &Value, w: &Path) -> BTreeMap<String, Option<String>> {
@@ -104,6 +111,15 @@ fn every_hook_entry_keeps_its_output_through_its_rule() {
                 let want = spill.as_str().map(|s| fill(s, &w));
                 if got != want {
                     misses.push(format!("{name} {id}: spill\n got: {got:?}\nwant: {want:?}"));
+                }
+            }
+            // The footer-cycle counter, the second named difference: only the
+            // non-owner il-block turn is counted.
+            if id == "dash-footer-stop" {
+                let got = std::fs::read_to_string(w.join(STATE_REL)).ok();
+                let want = (name == "stop-poll-valid-block").then(|| "{\"n\": 1}\n".to_owned());
+                if got != want {
+                    misses.push(format!("{name} {id}: counter {got:?}, want {want:?}"));
                 }
             }
             let want = golden_writes(e, &w);
@@ -179,7 +195,8 @@ fn keeps_every_reason(v: &Value, docs: &[String]) -> bool {
 
 /// Why: AC1 and AC4 together: one binary per event replaces the event's
 /// entries, and Claude Code reads one document per hook command.
-/// What: per case, a fresh world and every embedded rule. No entry prints:
+/// What: per case, a fresh world and every embedded rule, turn-record-stop
+/// included (its `turns.jsonl` line is one of the Stop writes). No entry prints:
 /// nothing. One entry prints: its bytes. More: one JSON object equal to the
 /// entries' outputs merged in rule order, ending in a newline.
 /// Test: this test.
@@ -190,8 +207,11 @@ fn every_event_prints_its_entries_as_one_document() {
     for case in g["cases"].as_array().expect("cases") {
         let name = text(case, "name");
         let (_d, w) = world(&g, case);
+        // #12599 AC4: the replay keeps turn-record-stop; every Stop case must
+        // still print and write exactly what the recorded entries did.
         let set = load(Some(&w)).0;
         let order: Vec<&str> = set.rules.iter().map(|r| r.id.as_str()).collect();
+        assert!(order.contains(&"turn-record-stop"), "{name}: {order:?}");
         let mut printed: Vec<(usize, String)> = entries(case)
             .iter()
             .map(|e| {
@@ -242,13 +262,25 @@ fn every_event_prints_its_entries_as_one_document() {
 
 /// Why: a golden is parity evidence only against the frozen scripts it came from.
 /// What: `source` names the baseline commit and every wrapper and script
-/// the entries run; only the two wrappers that name the live checkout by
-/// path were pointed at the world, once each.
+/// the entries run; `turn_record.py`, which postdates the baseline, is
+/// recorded as an overlay from the commit that added it; `bundled_source`
+/// names the bundled `technical_level.py` (#12291); only the two
+/// wrappers that name the live checkout by path were pointed at the world,
+/// once each.
 /// Test: this test.
 #[test]
 fn route_golden_records_its_source() {
     let g = golden();
     assert_eq!(g["source"]["commit"], BASELINE);
+    // #12599 AC4: the turn record entry runs the script from its own commit.
+    let overlay = &g["source"]["overlay"]["turn_record.py"];
+    assert_eq!(overlay["commit"], TURN_RECORD_COMMIT);
+    assert!(overlay["blob"].as_str().is_some_and(|b| b.len() == 40));
+    // #12291: technical_level.py ran from the bundled copy, so only `bundled_source` names it.
+    assert_eq!(bundled_source_problems(&g), Vec::<String>::new());
+    let bundled = g["bundled_source"]["scripts"].as_object().expect("scripts");
+    assert_eq!(bundled.keys().collect::<Vec<_>>(), ["technical_level.py"]);
+    assert!(g["source"]["scripts"].get("technical_level.py").is_none());
     for s in [
         "datg-hook.sh",
         "ilio-start.sh",
@@ -262,6 +294,7 @@ fn route_golden_records_its_source() {
         "ilio-stop.py",
         "dash-footer-stop.py",
         "pending_hook_dedupe.py",
+        "task_tag.py",
     ] {
         assert!(g["source"]["scripts"].get(s).is_some(), "{s} has no source");
     }
@@ -285,7 +318,7 @@ fn route_golden_records_its_source() {
     }
 }
 
-/// The Architect's eight `.claude/settings.json` entries, by the rule id that
+/// The Architect's nine `.claude/settings.json` entries, by the rule id that
 /// replaces each, per event.
 const SETTINGS_ENTRIES: [(&str, &[&str]); 5] = [
     ("PreToolUse", &["secondary-guard-pre-tool"]),
@@ -295,15 +328,23 @@ const SETTINGS_ENTRIES: [(&str, &[&str]); 5] = [
         &["pending-answers-prompt", "secondary-guard-prompt"],
     ),
     ("SessionStart", &["datg-session-start", "ilio-start"]),
-    ("Stop", &["dash-footer-stop", "ilio-stop"]),
+    // #12599 AC4: the turn record entry, last in settings order.
+    (
+        "Stop",
+        &["dash-footer-stop", "ilio-stop", "turn-record-stop"],
+    ),
 ];
+
+/// The entries that print nothing by design (they only write).
+const SILENT: [&str; 1] = ["turn-record-stop"];
 
 /// Why: #12599 PR 4 critic MEDIUM: parity over a golden that lost an entry,
 /// or recorded only empty outputs for one, proves nothing for that entry.
 /// What: every case records exactly its event's settings entries, in
-/// settings order; all eight entry ids appear; each prints non-empty stdout
-/// in at least one case; ilio-stop and both pending-answers entries record a
-/// file written in at least one case; and criterion 3 is pinned: in
+/// settings order; all nine entry ids appear; each prints non-empty stdout
+/// in at least one case, except turn-record-stop, which prints nothing in
+/// every case; ilio-stop, both pending-answers entries and turn-record-stop
+/// record a file written in at least one case; and criterion 3 is pinned: in
 /// stop-poll-no-block the routed Stop blocks with the IL-REJECT first and
 /// every blocking entry's golden reason present (#12599 PR 5 M1).
 /// Test: this test.
@@ -335,17 +376,23 @@ fn route_golden_holds_every_settings_entry() {
         .iter()
         .flat_map(|(_, ids)| ids.iter().copied())
         .collect();
-    assert_eq!(all.len(), 8);
+    assert_eq!(all.len(), 9);
     for id in &all {
-        assert!(
-            printed.get(id).is_some_and(|n| *n > 0),
-            "{id}: no case prints anything"
-        );
+        if SILENT.contains(id) {
+            // #12599 AC4: the routed Stop's stdout is a decision; the record adds none.
+            assert!(!printed.contains_key(id), "{id}: prints in some case");
+        } else {
+            assert!(
+                printed.get(id).is_some_and(|n| *n > 0),
+                "{id}: no case prints anything"
+            );
+        }
     }
     for id in [
         "ilio-stop",
         "pending-answers-post-tool",
         "pending-answers-prompt",
+        "turn-record-stop",
     ] {
         assert!(
             wrote.get(id).is_some_and(|n| *n > 0),

@@ -280,6 +280,84 @@ async fn send_unknown_session_maps_to_session_not_found() {
     assert_eq!(err.code, -32007);
 }
 
+/// A model that answers every request with plain text and no tool calls, so
+/// a loop ends on its first turn (#12707).
+struct StopLlm;
+
+#[async_trait::async_trait]
+impl crate::llm::InferenceAdapter for StopLlm {
+    crate::llm::mock_adapter_identity!("mock-stop");
+
+    async fn chat(
+        &self,
+        _req: &crate::llm::ChatRequest,
+    ) -> Result<crate::llm::ChatResponse, crate::llm::InferenceError> {
+        let fixture = json!({
+            "id": "gen-stop",
+            "choices": [{
+                "message": { "role": "assistant", "content": "done", "tool_calls": [] },
+                "finish_reason": "stop"
+            }],
+            "usage": { "prompt_tokens": 7, "completion_tokens": 5, "total_tokens": 12 }
+        });
+        Ok(serde_json::from_value(fixture).expect("valid ChatResponse fixture"))
+    }
+}
+
+/// #12707: a `session.send` after the run's loop has exited, but before
+/// `finish_execution`, is refused rather than queued for a reader that is
+/// gone, and the response says so.
+///
+/// Why: the execution stays registered past the loop's last turn boundary
+/// (result capture, `durable_end_run`); a send in that window was answered
+/// `acknowledged` and never read.
+/// What: begins an execution, runs a loop on its inbox to completion, then
+/// sends. Asserts `queued: false`, an empty inbox, and a recorded
+/// `Event::SessionInput`.
+/// Test: this test.
+#[tokio::test]
+async fn send_after_the_loop_exits_is_refused_not_queued() {
+    let registry = SessionRegistry::new();
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    let _cancel = registry
+        .begin_execution(&session.id)
+        .expect("execution begins");
+    let inbox = registry
+        .steer_inbox(&session.id)
+        .expect("a running execution has an inbox");
+    let agent = crate::agent_loop::AgentLoop::new(
+        crate::agent_loop::AgentLoopConfig::default(),
+        Arc::new(StopLlm),
+        Arc::new(crate::tools::ToolRegistry::new()),
+    )
+    .with_steer_inbox(inbox.clone());
+    agent.run("sys", "task").await.expect("run completes");
+
+    // The loop has exited; the execution is still registered.
+    assert!(registry.steer_inbox(&session.id).is_some());
+    let response = send(
+        &registry,
+        json!({"session_id": session.id, "input": "too late"}),
+        test_ctx(),
+    )
+    .await
+    .expect("send answers");
+
+    assert_eq!(response, json!({"acknowledged": true, "queued": false}));
+    assert!(
+        inbox.is_empty(),
+        "a send after the loop exits must not queue"
+    );
+    let replay = registry.replay(&session.id).expect("replay");
+    assert!(
+        replay.iter().any(|e| matches!(
+            &e.event,
+            crate::events::Event::SessionInput { input, .. } if input == "too late"
+        )),
+        "a refused send must still be recorded as SessionInput"
+    );
+}
+
 /// `session.attach` on an unknown id must map to `session_not_found`.
 #[tokio::test]
 async fn attach_unknown_session_maps_to_session_not_found() {

@@ -115,6 +115,68 @@ timeout, RPC error, or a reply that does not decode. The output says when the
 data directory is overridden, and names a socket only relative to the data
 directory. The "may do" part lists the turn's registered tools for that service.
 
+### Write classes
+
+The `[write_classes]` table of an instance's `config.toml` decides how each
+outside write runs: `free` runs it, `approve` records it until the owner runs
+`ta approve <instance> <id> --yes` (with Touch ID), and `refused` never runs it.
+The file is read on every call, so a change applies to the next one.
+
+In the owner's chat, verified by the console, a `yes <wa-id>` reply also
+approves a gated write: the assistant shows a Touch ID or password prompt at
+this Mac and runs the write once, only after the prompt is answered. A pending
+write action (`pa-` id) is still approved with `ta approve` only.
+
+`own_tasks`, `own_calendar` and `workspace_edit` are classed per action, with a
+row for each action. A whole-tool row such as `own_calendar = "free"` refuses
+the whole table, and every write with it; the error names the rows to write
+instead. This includes a row written before per-action rows: an existing
+`own_tasks = "free"` refuses every write of that instance until it is
+rewritten per action. An action with no row takes its default, and an action
+with neither a row nor a default is refused.
+
+```toml
+[write_classes]
+gmail_draft = "free"
+own_tasks.delete = "free"
+"own_calendar.create_with_guests" = "approve"
+```
+
+- An `own_calendar` create or update with `attendees` (or any notification
+  argument) is the `create_with_guests` or `update_with_guests` action. Guests
+  are added to the event, but no invitation email is sent.
+- `gmail_draft`, `drive_create` and `workspace_edit` are offered only to an
+  instance with a bound `[gworkspace] account` whose `[write_classes]` names
+  the tool. `own_tasks` and `own_calendar` still need their `[grants]` row.
+- Every Google write runs only as the instance's bound account. An approve-class
+  write records that account, and `ta approve` refuses it if the binding has
+  changed since.
+- A row for a write no tool runs yet (`gmail_send`, `drive_share`,
+  `drive_upload`) does nothing.
+
+### Slack read channels
+
+An instance whose `[mcp]` table lists `slack-mcp` can read every public or
+private channel the Slack bot can list, but never a direct message. A
+`[slack_read]` table in its `config.toml` limits it to the channels named
+there (#13538):
+
+```toml
+[slack_read]
+channels = ["CEXAMPLEAAA"]
+```
+
+- Only `slack_read_channel` and `slack_read_thread` are offered. The search,
+  list and user tools are not registered.
+- A read of any other channel is refused with an error before Slack is
+  called. A thread is readable only in a listed channel.
+- `channels = []` reads no channel.
+- A channel id must start with `C` or `G`, followed by upper-case letters and
+  digits. A bad id, a missing or non-list `channels`, or any other key in the
+  table refuses every Slack read until it is fixed. The error is in the log
+  and in each refusal.
+- With no `[slack_read]` table, the seven read tools work as before.
+
 ## `ta runner`
 
 `ta runner run` serves every assistant instance in one process (#12951). It
@@ -159,6 +221,19 @@ ta handoff izzie --to tc -- "add a --dry-run flag to the export script"
 ```
 
 An assistant can also propose a handoff to the Architect (`propose_handoff` target `architect`, no `project_dir` needed); `ta approve <instance> <key> --yes` sends it once with the assistant id, thread, channel and the instance's `[architect] authority` (only `advisory`, the default, is accepted; any other value is refused when `config.toml` loads).
+
+To refuse a proposal instead, run `ta decline <instance> <key>`, or reply
+`decline <key>` or `cancel <key>` in the owner's chat. The decline is
+recorded in the instance's approvals ledger, so it holds across a restart.
+The proposal is never handed off, and a later `ta approve` of the key is
+refused. Declining it again records nothing and prints the same line. A
+proposal that was already dispatched cannot be declined.
+
+A pending write action (`pa-` id) is declined the same way: `ta decline
+<instance> <pa-id>`, or the chat reply `decline <pa-id>`. The decline is
+recorded in the instance's `pending_actions.jsonl`; the write never runs,
+and a later `ta approve` of the id is refused. An action that was already
+approved cannot be declined.
 
 ## Where it keeps data
 

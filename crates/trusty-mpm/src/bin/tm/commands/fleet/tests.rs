@@ -1757,6 +1757,37 @@ fn every_dashboard_asset_is_seeded() {
     );
 }
 
+/// Why: #12718 — the Live page showed "All sources live." over a stale or
+/// failed snapshot because it never read the server's `meta`.
+/// What: the seeded Live page reads `meta.age_s`, `meta.stale`, `meta.error`
+/// and `meta.last_ok_epoch`, carries the age tag and the alert banner, writes
+/// the error with `textContent`, and suppresses "All sources live." when bad.
+#[test]
+fn the_live_page_shows_snapshot_age_and_build_error() {
+    let page = seeded_files()
+        .into_iter()
+        .find(|f| f.dest == "templates/dashboard/live.html")
+        .expect("live.html is seeded")
+        .contents;
+    for needle in [
+        r#"<span class="tag" id="age""#,
+        r#"<div id="stalebar" class="stalebar" role="alert" hidden></div>"#,
+        "m.age_s",
+        "m.stale === true",
+        "m.error",
+        "m.last_ok_epoch",
+        "bar.textContent =",
+        "if (st !== metaState) { console.warn(",
+        r#": bad ? "Source status is from an old snapshot." : "All sources live.""#,
+    ] {
+        assert!(page.contains(needle), "live.html lacks {needle:?}");
+    }
+    assert!(
+        !page.contains("bar.innerHTML"),
+        "the error must not be HTML"
+    );
+}
+
 /// #9997 AC5: a seed carrying one more skill writes it with no change to
 /// `seed.rs`; the table is built from the seed's skills.
 #[test]
@@ -2018,4 +2049,53 @@ fn every_path_an_architect_agent_names_exists_after_init() {
         }
     }
     assert!(total >= 10, "only {total} paths found in the agents");
+}
+
+/// Why: #13477. The seeded scripts and hook text now send the Architect to the
+/// Rust verbs, which find the checkout by a marker file; `init` seeds no
+/// `ARCHITECT.md`, so a fresh install must be found by a file `init` seeds.
+/// What: a real `init` into a temp home; from the seeded `scripts/`,
+/// `find_checkout` returns the Architect directory, and the inbox verb run with
+/// that checkout and no inbox variable exits 0 with nothing on stderr.
+/// Test: this test.
+#[test]
+fn a_fresh_init_is_a_checkout_the_rust_verbs_find() {
+    use std::sync::Arc;
+    use trusty_architect::inbox::cli::{Options, run};
+    use trusty_architect::inbox::cursor::Message;
+    use trusty_architect::inbox::escalate::SummarySync;
+    use trusty_architect::writers::{CHECKOUT_MARKER, find_checkout};
+    // `trusty_architect::writers::SEEDED_MARKER`, spelled out so this test
+    // fails, rather than fails to build, without the #13477 marker.
+    const SEEDED_MARKER: &str = "local/architect.json";
+
+    struct NoSync;
+    impl SummarySync for NoSync {
+        fn sync(&self, _: Option<&str>, _: usize, _: Option<&Message>, _: f64) -> Option<String> {
+            None
+        }
+    }
+    let fx = Fixture::new();
+    fx.init().unwrap();
+    let dir = std::fs::canonicalize(fx.dir()).unwrap();
+    assert!(
+        dir.join(SEEDED_MARKER).is_file(),
+        "init seeds {SEEDED_MARKER}"
+    );
+    assert!(
+        !dir.join(CHECKOUT_MARKER).exists(),
+        "init seeds no {CHECKOUT_MARKER}"
+    );
+    let found = find_checkout(&dir.join("scripts"));
+    assert_eq!(found.as_deref(), Some(dir.as_path()));
+    let hook = |p: &Path| p.display().to_string();
+    let opts = Options {
+        checkout: found,
+        environ: Vec::new(),
+        clock: Arc::new(trusty_architect::FakeClock::new(0.0)),
+        hook_command: &hook,
+        sync: &NoSync,
+    };
+    let out = run(&["unread".to_owned()], &opts);
+    assert_eq!((out.code, out.stderr.as_str()), (0, ""), "{}", out.stdout);
 }

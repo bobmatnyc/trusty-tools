@@ -66,6 +66,9 @@ use install_report::{
 mod install_member;
 #[path = "install_start.rs"]
 mod install_start;
+// #14016: the running installer keeps itself in a bulk install.
+#[path = "install_self.rs"]
+mod install_self;
 pub(super) use install_member::{binary_size, select_prebuilt_bin_path};
 use install_member::{install_one, is_integrity_failure};
 
@@ -193,6 +196,22 @@ pub fn run(
         return print_dry_run(&selected, service_enabled, json);
     }
 
+    // #13349: `tm fleet init` runs python3; refuse before any prereq install,
+    // download or placement, so a host without it is left untouched.
+    let mpm_selected = selected.iter().any(|m| m.crate_name == "trusty-mpm");
+    if super::python_prereq::required(mpm_selected, service_enabled) {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let path_var = std::env::var_os("PATH");
+        if let Err(msg) = super::python_prereq::check(path_var.as_deref(), &cwd) {
+            if json {
+                let _ = render_json(&serde_json::json!({"command": "install", "error": msg}));
+            } else {
+                eprintln!("{msg}");
+            }
+            return 3;
+        }
+    }
+
     // Phase 6: detect and optionally install external prerequisites.
     // Prints ✓ lines for found tools and offers interactive install for missing ones.
     {
@@ -209,7 +228,6 @@ pub fn run(
         // If trusty-mpm is selected and tmux is still missing after the phase,
         // decide (via the pure #3821 gate) whether to prompt, warn, or abort
         // BEFORE installing anything else.
-        let mpm_selected = selected.iter().any(|m| m.crate_name == "trusty-mpm");
         let tmux_missing = phase_result
             .still_missing
             .iter()
@@ -271,6 +289,17 @@ pub fn run(
                 }
                 return 3;
             }
+        }
+        // #14000: `tm fleet init` runs `git init`; refuse before placement if
+        // git is still missing after the phase (it has no auto-install command).
+        let git_required = super::python_prereq::required(mpm_selected, service_enabled);
+        if let Some(msg) = super::git_prereq::refusal(git_required, &phase_result.still_missing) {
+            if json {
+                let _ = render_json(&serde_json::json!({"command": "install", "error": msg}));
+            } else {
+                eprintln!("{msg}");
+            }
+            return 3;
         }
     }
 
@@ -472,9 +501,12 @@ async fn install_all(
                     service_enabled,
                     force,
                 };
+                // #13675: the attested gate, so the browser broker restarts
+                // only over attested binaries, or unsigned ones on a host with
+                // no identity; never after a failed sign.
                 let (service_ok, service_detail) = signer
-                    .sign_then_start(&installed.path, &m.binaries(), || {
-                        install_start::start_member(m, &installed.path, &ctx)
+                    .sign_then_start_attested(&installed.path, &m.binaries(), |signing| {
+                        install_start::start_member(m, &installed, signing, &ctx)
                     })
                     .unwrap_or_else(|why| {
                         // The sign failure itself gates the exit via `with_signing`.
@@ -631,3 +663,8 @@ async fn install_all(
 #[cfg(test)]
 #[path = "install_tests.rs"]
 mod tests;
+
+// #13727: install runs outside a project folder.
+#[cfg(test)]
+#[path = "install_no_project_tests.rs"]
+mod no_project_tests;

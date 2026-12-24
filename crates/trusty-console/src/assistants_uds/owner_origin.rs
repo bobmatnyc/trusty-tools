@@ -14,15 +14,18 @@
 //! [`OWNER_TOKEN_HEADER`]. Owner means: admitted by the tailnet peer gate, an
 //! untagged node, a whois login equal to the configured owner login, and a
 //! header equal to the owner token file's content, compared in constant time.
-//! Every other case is not owner; the ask still proceeds.
+//! Every other case is not owner: the ask still proceeds, as `chat` (#13140).
+//! #12975: the owner's ask goes as `chat` plus the owner flag at protocol 5
+//! ([`AskIdentity`]), which the daemon runs behind a per-action presence
+//! check; `cli`, its typed-yes channel, is not a console value.
 //! Test: `owner_origin_tests.rs` and `owner_token_tests.rs` beside this file.
 
 use std::sync::Arc;
 
 use axum::http::HeaderMap;
 
-use super::AskOrigin;
 use super::owner_config::{OWNER_TOKEN_HEADER, OwnerConfig, OwnerSettings};
+use super::{AskOrigin, MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION};
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
 
@@ -52,6 +55,89 @@ impl OwnerToken {
             Self::Unavailable => "unavailable",
             Self::Accepted => "accepted",
         }
+    }
+}
+
+/// The three identities an ask can carry; private, so only this module
+/// picks one (#12975).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// No origin and no flag.
+    Unnamed,
+    /// `chat`, no flag: every console ask not tied to the owner.
+    Chat,
+    /// `chat` plus the owner flag: the verified owner.
+    Owner,
+}
+
+/// How an ask names itself to the daemon: its origin and the owner flag.
+///
+/// Why: #12975 — the daemon runs the verified owner's ask as `chat_owner`,
+/// which needs a per-action presence proof to grant, only for `chat` plus
+/// `owner_channel: true` at protocol 5; `cli` would grant on a typed yes
+/// alone. A struct with open fields let crate code build `cli` plus the flag,
+/// or the flag with no origin.
+/// What: a closed type over three states. [`AskIdentity::UNNAMED`] is
+/// `ask_socket`'s, with no origin; [`AskIdentity::CHAT`] is every non-owner
+/// console ask; the owner state is private, so only [`ask_origin`]'s accept
+/// arm names it (tests use a `cfg(test)` constant). There is no `Default`
+/// and no constructor; the getters give the wire pair.
+/// Test: `owner_token_tests::the_ask_identity_is_closed`,
+/// `owner_token_tests::the_decision_table`,
+/// `ask_tests::an_owner_request_is_sent_at_protocol_5`,
+/// `owner_origin_tests::no_other_console_source_names_the_owner_identity`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AskIdentity(Kind);
+
+impl AskIdentity {
+    /// No origin and no flag: the bytes `ask::ask_socket` has always sent.
+    pub(crate) const UNNAMED: Self = Self(Kind::Unnamed);
+
+    /// The console's non-owner channel (#13140).
+    pub(crate) const CHAT: Self = Self(Kind::Chat);
+
+    /// The verified owner (#12975); private, so only [`ask_origin`] names it.
+    const OWNER: Self = Self(Kind::Owner);
+
+    /// The owner identity, for tests only (#12975).
+    #[cfg(test)]
+    pub(crate) const OWNER_FOR_TESTS: Self = Self::OWNER;
+
+    /// The request's `origin`: `chat` for the console's asks, none for
+    /// [`AskIdentity::UNNAMED`]. Never `cli` (#12975).
+    /// Test: `owner_token_tests::the_ask_identity_is_closed`.
+    pub(crate) fn origin(self) -> Option<AskOrigin> {
+        match self.0 {
+            Kind::Unnamed => None,
+            Kind::Chat | Kind::Owner => Some(AskOrigin::Chat),
+        }
+    }
+
+    /// The request's `owner_channel`: `Some(true)` for the owner, else
+    /// absent from the wire.
+    /// Test: `ask_tests::an_owner_request_is_sent_at_protocol_5`.
+    pub(crate) fn wire_owner_channel(self) -> Option<bool> {
+        self.is_owner().then_some(true)
+    }
+
+    /// The lowest version this identity may be sent at:
+    /// [`OWNER_PROTOCOL_VERSION`] for the owner, so a daemon without the
+    /// flag refuses the ask instead of answering it as plain `chat`.
+    /// Test: `ask_tests::an_owner_request_is_sent_at_protocol_5`,
+    /// `owner_origin_tests::an_owner_ask_to_an_older_daemon_is_refused_not_answered_as_chat`.
+    pub(crate) fn protocol_floor(self) -> u32 {
+        if self.is_owner() {
+            OWNER_PROTOCOL_VERSION
+        } else {
+            MIN_PROTOCOL_VERSION
+        }
+    }
+
+    /// Whether this is the verified owner: `chat` plus the owner flag, the
+    /// pair the daemon reads as `chat_owner`.
+    /// Test: `owner_token_tests::the_ask_identity_is_closed`.
+    pub(crate) fn is_owner(self) -> bool {
+        self.0 == Kind::Owner
     }
 }
 
@@ -88,27 +174,34 @@ pub(crate) fn is_owner_login(admitted: Option<&AdmittedBy>, owner_login: Option<
     )
 }
 
-/// The origin the console sends with an ask admitted as `admitted`, given
+/// The identity the console sends with an ask admitted as `admitted`, given
 /// the configured `owner` and the request's `headers`.
 ///
 /// Why: #12453 controls 1 and 2 and owner ruling Dkg — the console acts as the
 /// owner only for the owner's own node AND the holder of the shared secret.
-/// What: [`AskOrigin::Cli`] only for [`AdmittedBy::Tailnet`] with an untagged
+/// What: #12975: `chat` plus the owner flag ([`AskIdentity`]) only for
+/// [`AdmittedBy::Tailnet`] with an untagged
 /// whois identity whose login equals `owner.login`, and a single
 /// [`OWNER_TOKEN_HEADER`] that equals the token in `owner.token_file`
 /// (`trusty_common::console_token::load_from_path`: a regular file, no group
 /// or other permission bit, 32 to 4096 visible ASCII bytes). The file is read
 /// per ask, only once every other check passed, so a rotated secret needs no
-/// restart. Any other case is `None`, with the [`OwnerToken`] fact for the log.
+/// restart. Any other case is [`AskIdentity::CHAT`] (#13140), with the
+/// [`OwnerToken`] fact for the log. The origin is always `Some(Chat)`; no
+/// request field or header other than the token header moves the flag.
 /// Test: `owner_token_tests::the_decision_table`,
 /// `owner_token_tests::the_token_file_must_be_usable`,
-/// `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`.
+/// `owner_token_tests::every_console_ask_resolves_to_chat_never_none`,
+/// `owner_origin_tests::the_owner_on_the_tailnet_with_the_token_is_forwarded_as_owner`,
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`,
+/// `owner_origin_tests::a_client_origin_or_surface_never_sets_the_forwarded_origin`.
 pub(crate) fn ask_origin(
     admitted: Option<&AdmittedBy>,
     owner: Option<&OwnerConfig>,
     headers: &HeaderMap,
-) -> (Option<AskOrigin>, OwnerToken) {
-    let not_owner = |token| (None, token);
+) -> (AskIdentity, OwnerToken) {
+    // #13140: a non-owner ask names the console's non-owner channel.
+    let not_owner = |token| (AskIdentity::CHAT, token);
     // #12453 controls 1 and 2, shared with the plan writes (#13133).
     let Some(owner) = owner.filter(|o| is_owner_login(admitted, Some(&o.login))) else {
         return not_owner(OwnerToken::NotChecked);
@@ -128,10 +221,26 @@ pub(crate) fn ask_origin(
         }
     };
     if token.matches(presented) {
-        (Some(AskOrigin::Cli), OwnerToken::Accepted)
+        // #12975: `chat` plus the flag, never `cli`: the daemon asks for presence.
+        (AskIdentity::OWNER, OwnerToken::Accepted)
     } else {
         not_owner(OwnerToken::Rejected)
     }
+}
+
+/// Whether an ask forwarded as `identity` runs as the owner's.
+///
+/// Why: #13140 — a non-owner ask carries `chat`, so "has an origin" does not
+/// mean "is the owner's"; #12975 — neither does `chat` alone.
+/// What: true only for `chat` plus the owner flag, the pair the daemon reads
+/// as `chat_owner`; the ask log line and the reply's `owner` field (#13193)
+/// both read it.
+/// Test: `owner_origin_tests::the_ask_log_line_marks_only_the_owner_ask_as_owner`,
+/// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`,
+/// `owner_token_tests::the_ask_identity_is_closed`.
+pub(crate) fn is_owner(identity: AskIdentity) -> bool {
+    // #12975: the closed type holds the one owner state.
+    identity.is_owner()
 }
 
 impl AppState {

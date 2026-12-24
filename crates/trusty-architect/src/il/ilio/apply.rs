@@ -20,7 +20,7 @@ use crate::il::Ledger;
 use crate::il::error::{IlError, IlResult, invalid};
 use crate::il::json::{Json, obj};
 use crate::il::limits::TITLE_MAX;
-use crate::il::ops::Ctx;
+use crate::il::ops::{Ctx, Ev};
 use crate::il::time::fmt_sec;
 use crate::pystr::{py_repr, strip};
 
@@ -519,7 +519,8 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
     })
 }
 
-/// `apply_block`: plans and writes; returns the summary line and the notes for stderr.
+/// `apply_block`: plans and writes; returns the summary line and the events the write logged
+/// (#12294: `ilio.apply_block` hands them to `datg.close_on_dashboard`).
 ///
 /// # Errors
 /// Planning refusals (the problems' details joined by `; `, as `str(Rejected)`) and every `write_ops` failure.
@@ -529,7 +530,7 @@ pub fn apply_block(
     text: &str,
     who: &str,
     no_dashboard: bool,
-) -> IlResult<String> {
+) -> IlResult<(String, Vec<Ev>)> {
     let st = ledger.load_for_write()?;
     let plan = plan(text, &st, who, ctx.epoch(), no_dashboard)?;
     if !plan.problems.is_empty() {
@@ -538,15 +539,15 @@ pub fn apply_block(
         return invalid(details.join("; "));
     }
     if plan.ops.is_empty() {
-        return Ok("nothing to write".to_owned());
+        return Ok(("nothing to write".to_owned(), Vec::new()));
     }
     let n = plan.ops.len();
     // #12294: only a `new:` D/A reaches the owner-item check, so its refusal names the escapes (`_problem`, 2b2096bf06).
-    ledger.write_ops(ctx, &plan.ops).map_err(|e| match e {
+    let (evs, _) = ledger.write_ops(ctx, &plan.ops).map_err(|e| match e {
         IlError::Invalid(m) if m.contains("outside a copy block") => IlError::Invalid(format!(
             "{m}; in a new: line ~~~ is a fence, backslash-n a newline"
         )),
         e => e,
     })?;
-    Ok(format!("wrote {n} op(s)"))
+    Ok((format!("wrote {n} op(s)"), evs))
 }

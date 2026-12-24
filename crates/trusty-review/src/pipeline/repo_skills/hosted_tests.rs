@@ -26,17 +26,23 @@ pub(crate) const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"; // pra
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; // pragma: allowlist secret
 const CONFIG: &str = ".trusty-review.toml";
 
-type Reply = Result<Option<ContentsEntry>, DocFetchError>;
+pub(crate) type Reply = Result<Option<ContentsEntry>, DocFetchError>;
 
 /// A scripted Contents API: path → reply; an unscripted path is a 404.
+/// Like GitHub for an unknown repository, the commit probe answers 404
+/// unless [`Fake::readable`] was called (#13456).
 #[derive(Default)]
 pub(crate) struct Fake {
     replies: HashMap<String, Reply>,
     calls: Mutex<Vec<(String, String)>>,
+    readable: bool,
 }
 
+/// The path [`Fake::calls`] records for a commit probe (#13456).
+pub(crate) const PROBE: &str = "<commit probe>";
+
 impl Fake {
-    fn reply(mut self, path: &str, reply: Reply) -> Self {
+    pub(crate) fn reply(mut self, path: &str, reply: Reply) -> Self {
         self.replies.insert(path.to_string(), reply);
         self
     }
@@ -59,6 +65,11 @@ impl Fake {
     pub(crate) fn skill(self, name: &str, body: &str) -> Self {
         self.file(&skill_path(name), &skill_text(name, body))
     }
+    /// The repository and commit are readable with the token (#13456).
+    pub(crate) fn readable(mut self) -> Self {
+        self.readable = true;
+        self
+    }
     pub(crate) fn calls(&self) -> Vec<(String, String)> {
         self.calls.lock().expect("calls").clone()
     }
@@ -75,6 +86,17 @@ impl DocFetcher for Fake {
         let mut calls = self.calls.lock().expect("calls");
         calls.push((path.to_string(), sha.to_string()));
         self.replies.get(path).cloned().unwrap_or(Ok(None))
+    }
+    async fn commit_readable(&self, sha: &str) -> Result<(), DocFetchError> {
+        let mut calls = self.calls.lock().expect("calls");
+        calls.push((PROBE.to_string(), sha.to_string()));
+        if self.readable {
+            return Ok(());
+        }
+        Err(DocFetchError::Api {
+            status: 404,
+            body: "Not Found".into(),
+        })
     }
 }
 

@@ -240,6 +240,12 @@ mod tests_12365;
 // #12810: a lazy load that outlasts the deadline never latches failed.
 #[cfg(test)]
 mod tests_12810;
+// #13387: a cold load past the query deadline answers `index_loading`.
+#[cfg(test)]
+mod tests_13387;
+// #13392: a query queued on the loading gate answers `index_loading`.
+#[cfg(test)]
+mod tests_13392;
 // #13216: a park closes the corpus or rolls back.
 #[cfg(test)]
 mod tests_13216;
@@ -323,6 +329,9 @@ mod tests_8348;
 // #10194: a cold embedder waits at most the query-embed deadline.
 #[cfg(test)]
 mod tests_10194;
+// #13406: a semantic query whose vector lane cannot run is refused.
+#[cfg(test)]
+mod semantic_refusal_13406_tests;
 // #10195: stage timings, logged deadline cancellations, the search_all line.
 #[cfg(test)]
 mod tests_10195;

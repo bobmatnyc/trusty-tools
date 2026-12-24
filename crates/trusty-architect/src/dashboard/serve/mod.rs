@@ -19,9 +19,9 @@
 //! production [`Views`] with the store-backed readers.
 //! Known gaps: the SSE stream `GET /api/events` is not served (it answers
 //! 404 `no such path`; the [`Broker`] stays for the slice that serves it),
-//! and the brief listing (`list_briefs`), the project allowlist reader
-//! (`load_projects`), tailscale lookup, the discovery file and the command
-//! line are not ported in this slice.
+//! and the tailscale lookup, the discovery file and the command line are
+//! not ported in this slice (the brief listing and the project allowlist
+//! reader are in `live_views`, #12717).
 //! Test: `tests/dashboard_serve_parity.rs` (goldens from the frozen Python),
 //! `src/dashboard/serve/tests.rs`.
 
@@ -39,8 +39,12 @@ mod gzip;
 mod harness_cache;
 mod http;
 mod items;
+#[cfg(test)]
+mod list_memo_tests; // #13585: the shared items list read
 mod live;
+pub mod live_views; // #12717: PR1, the production `Views` and `production()`
 pub(crate) mod page;
+mod prefix; // #12717: PR3a-1, the page under a mount prefix
 mod reader;
 mod route;
 mod seam;
@@ -48,6 +52,7 @@ mod swr;
 #[cfg(test)]
 mod tests;
 mod url;
+mod view_memo; // #13585: the early ETag check and the view body memo
 mod views;
 
 use std::path::PathBuf;
@@ -64,6 +69,7 @@ pub use guard::{
 pub use harness_cache::HarnessCache;
 pub use http::{DashRequest, DashResponse};
 pub use page::session_config;
+pub use prefix::{Prefix, PrefixError};
 pub use seam::{Attachment, ChatMount, Exchange, OwnRoute, PaneOutcome, ViewError, Views};
 pub use swr::SwrCache;
 
@@ -163,6 +169,8 @@ pub(crate) type HarnessBody = (Arc<PyValue>, Vec<u8>, Vec<u8>);
 /// The server's shared state, explicit (no globals).
 pub(crate) struct State {
     pub(crate) opts: ServeOptions,
+    /// #12717: the mount the page is served under; `None` serves it as is.
+    pub(crate) prefix: Option<Prefix>,
     pub(crate) views: Arc<dyn Views>,
     pub(crate) store: Arc<PyStore>,
     pub(crate) revs: page::RevCache,
@@ -175,6 +183,8 @@ pub(crate) struct State {
     pub(crate) harness_state: Arc<crate::dashboard::harness::HarnessState>,
     pub(crate) hbody: Mutex<Option<HarnessBody>>,
     pub(crate) doc_put: Mutex<()>,
+    /// #13585: `GET /api/<coll>` bodies per list generation.
+    pub(crate) view_memo: view_memo::ViewMemo,
 }
 
 impl State {
@@ -217,6 +227,16 @@ impl Dashboard {
         Ok(Self {
             state: api::new_state(opts, views)?,
         })
+    }
+
+    /// Serves the page under `prefix` (the console mount): the page and the
+    /// Live page are adapted as [`Prefix::adapt`] says. Not called, the
+    /// served bytes are the Python server's.
+    // #12717: PR3a-1.
+    #[must_use]
+    pub fn with_prefix(mut self, prefix: Prefix) -> Self {
+        self.state.prefix = Some(prefix);
+        self
     }
 
     /// Answers one request whose body is `body`.

@@ -107,6 +107,55 @@ async fn send_publishes_input_event() {
     assert!(matches!(envelope.event, Event::SessionInput { input, .. } if input == "hello"));
 }
 
+/// #12707: a `send` while a task runs queues the text for that run's loop,
+/// and still records `Event::SessionInput`.
+///
+/// Why: before #12707 `send` only recorded the event, so the running agent
+/// never saw the message.
+/// What: begins an execution, sends, and reads the run's inbox and the ring.
+/// Test: this test.
+#[tokio::test]
+async fn send_during_a_running_task_reaches_its_inbox() {
+    let registry = SessionRegistry::new();
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    let _cancel = registry.begin_execution(&session.id).unwrap();
+    let inbox = registry
+        .steer_inbox(&session.id)
+        .expect("a running execution has an inbox");
+
+    registry.send(&session.id, "use the other file").unwrap();
+
+    assert_eq!(inbox.take_all(), vec!["use the other file".to_string()]);
+    let replay = registry.replay(&session.id).unwrap();
+    assert!(
+        replay.iter().any(|e| matches!(
+            &e.event,
+            Event::SessionInput { input, .. } if input == "use the other file"
+        )),
+        "the send must still be recorded as SessionInput"
+    );
+}
+
+/// #12707: a `send` with no task running keeps the pre-#12707 behaviour and
+/// queues nothing a later run could read.
+///
+/// Why: a message sent while idle was answered as input to no run; replaying
+/// it into the next `task.run` would inject stale text.
+/// What: sends while idle, begins a run, and checks its inbox is empty.
+/// Test: this test.
+#[tokio::test]
+async fn send_to_an_idle_session_queues_nothing_for_a_later_run() {
+    let registry = SessionRegistry::new();
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    assert!(registry.steer_inbox(&session.id).is_none());
+
+    registry.send(&session.id, "early").unwrap();
+    let _cancel = registry.begin_execution(&session.id).unwrap();
+
+    let inbox = registry.steer_inbox(&session.id).expect("run inbox");
+    assert!(inbox.is_empty(), "an idle send must not reach a later run");
+}
+
 /// `send` on an unknown session must error, not panic.
 #[tokio::test]
 async fn send_unknown_session_errors() {

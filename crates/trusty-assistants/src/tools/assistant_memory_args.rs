@@ -7,8 +7,13 @@
 //! Test: `super::m47_tests` and `super::tests`.
 
 use super::operation;
+use crate::ask::own_hits::Held;
 use crate::assistants::memory_policy::MemoryPolicy;
 use serde_json::{Value, json};
+
+/// The start of a forget error for a drawer the own palace does not hold;
+/// `ask::memory_forget` reads it as "not found" (#13439).
+pub(crate) const NOT_IN_PALACE: &str = "refused: that drawer is not in this assistant's palace";
 
 pub(super) fn arguments(
     policy: &MemoryPolicy,
@@ -137,12 +142,40 @@ pub(super) fn arguments(
         &["palace", "query", "q", "top_k", "room", "wing"]
     };
     map.retain(|key, _| permitted.contains(&key.as_str()));
+    if method == "memory_list" {
+        // #13432: an assistant never lists a retired drawer; the model cannot opt out.
+        map.insert("hide_retired".into(), json!(true));
+    }
     if remember {
         map.remove("allow_secret_like");
         map.insert("force".into(), json!(true));
         fact_slot(map)?;
     }
     Ok((method.into(), args))
+}
+
+/// The first `trusty-memory` release whose `memory_list` honours
+/// `hide_retired` and echoes it (#13432).
+// #13432: the release step must confirm this is the trusty-memory version that ships the argument.
+pub(crate) const HIDE_RETIRED_SINCE: &str = "1.2.0";
+
+/// Whether `reply`, a `memory_list` answer, confirms it hid retired drawers.
+///
+/// Why: #13432 — an older `trusty-memory` ignores `hide_retired` and lists
+/// retired drawers, so a reply without the echo must not reach the assistant.
+/// What: `Ok` only when `reply` carries `"hide_retired": true`; a missing,
+/// false or non-boolean echo is an error naming [`HIDE_RETIRED_SINCE`].
+/// Test: `crate::ask::tests::memory_write_tests::an_owner_list_without_the_daemon_echo_shows_no_memory`,
+/// `crate::ask::tests::memory_forget_tests::forget_labels_without_the_daemon_echo_show_no_memory`,
+/// `crate::ask::tests::memory_read_tests::a_wrapped_list_without_the_daemon_echo_shows_no_memory`.
+pub(crate) fn hid_retired(reply: &Value) -> Result<(), String> {
+    if reply.get("hide_retired") == Some(&Value::Bool(true)) {
+        return Ok(());
+    }
+    Err(format!(
+        "trusty-memory did not confirm hide_retired on memory_list, so retired memories may be \
+         listed; the assistant needs trusty-memory {HIDE_RETIRED_SINCE} or newer"
+    ))
 }
 
 /// How long a corrected fact stays current when the model names no expiry.
@@ -249,40 +282,90 @@ pub(super) fn write_plan(raw: &Value) -> Result<WritePlan, String> {
 impl WritePlan {
     /// The plain statement of what a stored write did, for the tool result.
     ///
-    /// What: names the new drawer, the slot (a slot write replaces that
-    /// slot's earlier fact) or "no earlier fact was replaced", the drawers
-    /// `removed`, or left for the ask turn's end (#13152), and the expiry the caller named or "no expiry was set".
-    /// Test: `crate::ask::tests::memory_write_tests::a_write_result_states_what_was_replaced_and_whether_it_expires`.
-    pub(super) fn outcome(&self, drawer: &str, removed: bool) -> String {
+    /// Why: #13439 — the model repeated this text to the owner, so drawer ids
+    /// and slot names reached the reply; the ids stay in the result's own
+    /// fields for a request for details.
+    /// What: says the fact was saved, whether it replaces an earlier version
+    /// (a slot write does) or sits beside it, whether its earlier versions
+    /// were `removed` or are left for the ask turn's end (#13152), and the
+    /// expiry the caller named or none. No drawer, id, slot or palace term;
+    /// it ends with how to word the reply.
+    /// Test: `crate::ask::tests::memory_write_tests::a_write_result_states_what_was_replaced_and_whether_it_expires`,
+    /// `crate::ask::tests::memory_write_tests::a_saved_fact_result_reads_plainly_and_keeps_the_id_apart`.
+    pub(super) fn outcome(&self, removed: bool) -> String {
         let mut out = match &self.slot {
-            Some(slot) => format!(
-                "Stored as drawer {drawer} in slot `{slot}`; it replaces any earlier fact in \
-                 that slot."
-            ),
-            None if self.replaces.is_empty() => format!(
-                "Added as new drawer {drawer}. No earlier fact was replaced; any earlier \
-                 version is still stored beside it."
-            ),
-            None => format!("Added as new drawer {drawer}."),
+            Some(_) => "Saved. It replaces any earlier version of this fact.".to_string(),
+            None if self.replaces.is_empty() => "Saved as a new fact. No earlier version was \
+                 replaced; any earlier version is still kept beside it."
+                .to_string(),
+            None => "Saved.".to_string(),
         };
         if !self.replaces.is_empty() && !removed {
-            // #13152: the ask turn's end removes them, one drawer at most.
-            out.push_str(&format!(
-                " Earlier drawer {} is removed when this turn ends; if this turn names more \
-                 than one drawer to remove, none is removed and the owner is asked.",
-                self.replaces.join(", ")
-            ));
+            // #13152: the ask turn's end removes them, one at most.
+            out.push_str(
+                " The earlier version is removed after your reply, and a line then tells the \
+                 owner whether that worked, so do not say it is removed; if this turn names \
+                 more than one memory to remove, none is removed and the owner is asked.",
+            );
         } else if !self.replaces.is_empty() {
-            out.push_str(&format!(
-                " Removed earlier drawer {}.",
-                self.replaces.join(", ")
-            ));
+            out.push_str(" The earlier version was removed.");
         }
         match &self.expiry {
-            Some(at) => out.push_str(&format!(" Expires at {at}.")),
-            None => out.push_str(" No expiry was set."),
+            Some(at) => out.push_str(&format!(" It expires at {at}.")),
+            None => out.push_str(" It does not expire."),
         }
-        out.push_str(" Tell the user only what this result states.");
+        // #13439: plain words, one confirmation; ids only on request.
+        out.push_str(PLAIN_REPLY);
         out
     }
 }
+
+/// How the model words a memory reply to the owner (#13439).
+const PLAIN_REPLY: &str = " Tell the owner in plain words what you saved, once. \
+     Do not mention drawers, ids, slots, palaces or tools unless the owner asks for details; the \
+     ids are in this result.";
+
+/// The palace whose hits alone a recall by daemon `method` may return.
+///
+/// Why: #13549 — the daemon folds other palaces' rulings into a recall, so a
+/// read that is not an explicit cross-palace one must be held to one palace.
+/// What: `None` (no filter) for a method that is not a recall, and for
+/// `memory_recall_all` with the setting on. A single-palace recall is held to
+/// `requested`, the palace [`arguments`] put on the call: the own one, or with
+/// the setting on the one the caller named. With the setting off it is always
+/// the own one. #13550: the own palace is held to the id the sharing check
+/// approved (`policy.reached`; without one, the namespace itself), a palace the
+/// caller named to whatever the daemon resolves it to.
+/// Test: `cross_palace_tests` — the whole module.
+pub(super) fn held_palace<'a>(
+    policy: &'a MemoryPolicy,
+    method: &str,
+    requested: &'a Value,
+) -> Option<Held<'a>> {
+    let namespace = policy.namespace.as_str();
+    let own = Held {
+        palace: namespace,
+        reaches: Some(policy.reached.as_deref().unwrap_or(namespace)),
+    };
+    // #13549: docs/specs/agent-config-five-sections.md §4.1 — reads stay in the
+    // own palace; the setting permits explicit cross-palace reads only.
+    match (method, policy.cross_palace_query) {
+        ("memory_recall_all", true) => None,
+        ("memory_recall" | "memory_recall_deep", true) => {
+            Some(match requested.as_str().filter(|p| *p != namespace) {
+                Some(named) => Held {
+                    palace: named,
+                    reaches: None,
+                },
+                None => own,
+            })
+        }
+        ("memory_recall" | "memory_recall_deep" | "memory_recall_all", false) => Some(own),
+        _ => None,
+    }
+}
+
+// #13549: declared here, not in `assistant_memory.rs`, for its SLOC cap.
+#[cfg(test)]
+#[path = "assistant_memory_cross_palace_tests.rs"]
+mod cross_palace_tests;

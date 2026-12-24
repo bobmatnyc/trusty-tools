@@ -290,3 +290,40 @@ def test_poll_interval_defaults_to_60_and_is_read_from_the_file(tmp_path):
 def test_a_bad_poll_interval_fails_and_names_the_key(tmp_path, value):
     text = _error(tmp_path, json.dumps({"poll_interval_s": value}))
     assert "poll_interval_s" in text
+
+
+# #12289: behaviour the Architect's own copy has (helper-drift report, PR-B).
+def test_briefs_archive_root_reads_the_file_then_the_env_and_is_a_known_key(tmp_path):
+    env = {"HOME": str(tmp_path / "h")}
+    assert ac.load(root=str(tmp_path), environ=env).briefs_archive_root == ""
+    _write(tmp_path, json.dumps({"briefs_archive_root": "/data/arch/../briefs/"}))
+    cfg = ac.load(root=str(tmp_path), environ=env)
+    assert cfg.briefs_archive_root == "/data/briefs" and "briefs_archive_root" not in cfg.unknown
+    tilde = ac.load(root=str(tmp_path), environ=dict(env, ARCHITECT_BRIEFS_ARCHIVE="~/e"))
+    assert tilde.briefs_archive_root == os.path.expanduser("~/e")
+    assert ac.load(root=str(tmp_path), environ=dict(env, ARCHITECT_BRIEFS_ARCHIVE="")).briefs_archive_root == "/data/briefs"
+
+
+def test_briefs_archive_root_env_hides_a_bad_file_value(tmp_path):
+    _write(tmp_path, json.dumps({"briefs_archive_root": 5}))
+    env = {"HOME": str(tmp_path / "h"), "ARCHITECT_BRIEFS_ARCHIVE": "/e"}
+    assert ac.load(root=str(tmp_path), environ=env).briefs_archive_root == "/e"
+    assert "briefs_archive_root: must be a string" in _error(tmp_path, json.dumps({"briefs_archive_root": 5}),
+                                                            {"HOME": str(tmp_path / "h")})
+
+
+def test_the_plain_install_default_constants_are_exported():
+    # The shared resolver names the paths; a fixed HOME turns its answers into the `~/` form.
+    spec = importlib.util.spec_from_file_location(
+        "install_paths_t", os.path.join(os.path.dirname(os.path.dirname(ROOT)), "scripts", "lib", "install_paths.py"))
+    ip = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = ip  # the module's dataclasses resolve their own module by name
+    spec.loader.exec_module(ip)
+    env = {"HOME": "/fixture-home"}
+    assert ac.DEFAULT_PROJECTS_ROOT == ip.projects_root(env).replace("/fixture-home", "~", 1)
+    assert ac.DEFAULT_CLAUDE_CONFIG_DIR == ip.managed_claude_config_dir(env).replace("/fixture-home", "~", 1)
+
+
+def test_install_mpm_root_is_the_config_dir_tm_root_task_tag_reads(tmp_path):
+    env = {"HOME": str(tmp_path), "TRUSTY_MPM_CONFIG_DIR": str(tmp_path / "cfg")}
+    assert ac.install_mpm_root(env) == str(tmp_path / "cfg" / ".trusty-mpm")

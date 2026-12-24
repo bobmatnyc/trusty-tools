@@ -213,9 +213,10 @@ fn notify(args: &[String], inbox: &Inbox, now: f64) -> Outcome {
         .chars()
         .take(12)
         .collect();
+    // #13477: the receipt hint names the Rust verb.
     outcome(
         format!(
-            "queued-local {mid}: appended to {}, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt {mid})\n",
+            "queued-local {mid}: appended to {}, delivery unconfirmed (not yet acked by the Architect; do not resend; check: trusty-architect-inbox receipt {mid})\n",
             path.display()
         ),
         String::new(),
@@ -366,9 +367,20 @@ fn cursor(cmd: &str, args: &[String], inbox: &Inbox, now: f64) -> Outcome {
     }
 }
 
+/// `pm_intake.py`'s own usage line (`sys.exit(str)`); #13477: the exec shim passes argv through, so the binary prints it.
+const PY_USAGE: &str = "usage: pm_intake.py notify --kind K --session S [--pr N --head SHA --urgent] text | receipt <id> | unread [--wake-only] | ack <id>... --outcome T [--no-reply-needed] | ack-through <id> --outcome T [--no-reply-needed] | push-due [--mark]\n";
+
+/// `pm_intake.py`'s top-level usage error: [`PY_USAGE`] on stderr, exit 1 (#13477).
+fn py_usage() -> Outcome {
+    outcome(String::new(), PY_USAGE.to_owned(), 1)
+}
+
 /// Why: one entry for the inbox verbs, shared by the binary and the parity tests.
-/// What: as the module doc says; an unknown command is a usage error, exit 2.
-/// Test: `inbox_cursor_matches_python_goldens`.
+/// What: as the module doc says; `notify` is `pm-notify` (`pm_intake.py`'s
+/// verb, #13477). No command, an unknown one or a `receipt` of the wrong
+/// arity prints `pm_intake.py`'s usage line and exits 1, as the script does.
+/// Test: `inbox_cursor_matches_python_goldens`,
+/// `pm_intake_top_level_usage_exits_1_like_python`.
 pub fn run(args: &[String], opts: &Options<'_>) -> Outcome {
     let env = |k: &str| {
         opts.environ
@@ -377,13 +389,25 @@ pub fn run(args: &[String], opts: &Options<'_>) -> Outcome {
             .map(|(_, v)| v.clone())
     };
     let now = opts.clock.now_unix();
+    // #13477: `pm_intake.py`'s top-level usage error exits 1, not 2.
     let Some((cmd, rest)) = args.split_first() else {
-        return outcome(
-            String::new(),
-            "usage: trusty-architect-inbox <command> [args]\n".to_owned(),
-            2,
-        );
+        return py_usage();
     };
+    // The usage error needs no inbox, as in the script.
+    let known = [
+        "pm-notify",
+        "notify",
+        "unread",
+        "ack",
+        "ack-through",
+        "push-due",
+        "inject",
+        "record-wake",
+        "install-hook",
+    ];
+    if !(known.contains(&cmd.as_str()) || (cmd == "receipt" && rest.len() == 1)) {
+        return py_usage();
+    }
     if cmd == "install-hook" {
         let Some(inbox) = Inbox::locate(&env, opts.checkout.as_deref()) else {
             return crate::writers::no_checkout("install-hook", "");
@@ -394,18 +418,15 @@ pub fn run(args: &[String], opts: &Options<'_>) -> Outcome {
         return crate::writers::no_checkout(cmd, "");
     };
     match cmd.as_str() {
-        "pm-notify" => notify(rest, &inbox, now),
+        // #13477: `notify` is `pm_intake.py`'s name for the verb.
+        "pm-notify" | "notify" => notify(rest, &inbox, now),
         // #12320: `pm_intake.py receipt <id>`; any other arity is a usage error.
         "receipt" => match rest {
             [mid] => match receipt(&inbox, mid) {
                 (2, line) => outcome(String::new(), format!("{line}\n"), 2),
                 (code, line) => outcome(format!("{line}\n"), String::new(), code),
             },
-            _ => outcome(
-                String::new(),
-                "usage: trusty-architect-inbox receipt <id>\n".to_owned(),
-                2,
-            ),
+            _ => py_usage(),
         },
         "unread" | "ack" | "ack-through" | "push-due" => cursor(cmd, rest, &inbox, now),
         "inject" => match inject_block(&inbox, now, opts.sync) {
@@ -419,10 +440,6 @@ pub fn run(args: &[String], opts: &Options<'_>) -> Outcome {
                 Err(e) => outcome(String::new(), format!("{e}\n"), 1),
             }
         }
-        other => outcome(
-            String::new(),
-            format!("trusty-architect-inbox: unknown command {other}\n"),
-            2,
-        ),
+        _ => py_usage(),
     }
 }

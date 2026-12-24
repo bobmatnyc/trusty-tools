@@ -484,7 +484,17 @@ async fn no_match_leaves_the_system_prompt_unchanged() {
     )
     .await;
 
-    let system = system_for(&home, &tmp, "What is the weather like on Mars?").await;
+    // #12975: an owner turn; a turn with no origin gets the read-only prompt.
+    let llm = Arc::new(Scripted::new(vec![text("ok")]));
+    engine(&home, &llm, &tmp)
+        .with_origin(Some(AskOrigin::Cli))
+        .ask("What is the weather like on Mars?")
+        .await
+        .unwrap();
+    let system = llm.requests()[0].messages[0]
+        .content
+        .clone()
+        .unwrap_or_default();
     let instructions = home.read_instructions().unwrap();
     // #12453: the model also gets the date line; the rest is the pinned prompt.
     assert_eq!(
@@ -976,7 +986,14 @@ async fn a_thread_fact_reaches_another_thread_only_through_memory() {
     // A trusty-memory fixture whose every read answers with the fact.
     let memory = fixture(tmp.path(), "memory", &["memory_recall"]);
     let script = std::fs::read_to_string(&memory.script).unwrap();
-    let script = script.replace("fixture ok", &format!("memory says {fact}"));
+    // #13523: a recall answers a page whose hits name their palace; the fact
+    // is an own-palace hit, as JSON escaped for the fixture's printf.
+    let own = crate::ask::memory_read::own_palace_of(&home).expect("own palace");
+    let content = format!("memory says {fact}");
+    let page = json!({ "palace": own, "results": [{ "palace_id": own, "content": content }] });
+    let literal = serde_json::to_string(&page.to_string()).unwrap();
+    let escaped = literal[1..literal.len() - 1].replace('\\', "\\\\");
+    let script = script.replace("fixture ok", &escaped);
     trusty_common::exec_stub::write_executable(&memory.script, script).unwrap();
     let servers = global(tmp.path(), &[("trusty-memory", &memory.script)]);
     let recall = composed_name("trusty-memory", "memory_recall");

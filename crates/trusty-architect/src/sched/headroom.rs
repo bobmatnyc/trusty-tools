@@ -9,8 +9,10 @@
 //! [`HARD_MARGIN`] free now or under the 289 floor after retire.
 //! [`verdict`] opens the store at a root and answers `(ok, detail)`; an
 //! unreadable store is a failure, never a pass. Read-only: it never retires,
-//! deletes or writes.
-//! Test: `headroom_verdict_matches_the_freeze_goldens`.
+//! deletes or writes. [`poll`] is the script's `poll` (#12294 C4a, goldens
+//! re-recorded at freeze 052219389e): the `ids_low` alerts.
+//! Test: `headroom_verdict_matches_the_freeze_goldens`,
+//! `headroom_poll_matches_the_freeze_goldens`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -100,6 +102,66 @@ pub fn verdict_of(checked: Result<Vec<Row>, String>) -> (bool, String) {
     (false, format!("{}. Run: {COMMAND}", bad.join("; ")))
 }
 
+/// `check(root, now)`: the rows of the store at `store_root`, or the
+/// `Class: message` line of the store error.
+fn check(
+    store_root: &Path,
+    schema_dir: PathBuf,
+    env: &dyn Fn(&str) -> Option<String>,
+    now: f64,
+) -> Result<Vec<Row>, String> {
+    let line = |e: PyStoreError| format!("{}: {e}", e.class());
+    let cwd = store_root.parent().unwrap_or(Path::new("/"));
+    let clock = Arc::new(FakeClock::new(now));
+    PyStore::new(
+        &store_root.to_string_lossy(),
+        Options::default(),
+        env,
+        cwd,
+        schema_dir,
+        clock,
+    )
+    .and_then(|store| snapshot(&store))
+    .map(|snap| rows(&snap, now))
+    .map_err(line)
+}
+
+/// `id_headroom.poll(now, make_alert)`: one `ids_low` alert per prefix under
+/// [`HARD_MARGIN`] free ids now (#12294 C4a).
+///
+/// Why: the `ids_low` alarm must come from the Rust poller before the Python
+/// one is deleted; `alert_triage` wakes on it.
+/// What: [`check`] at `now` (the script reads the wall clock, the poll's `now`
+/// in practice); per row with `below_margin`, alert kind `ids_low`,
+/// fingerprint the prefix. No state, no write; `fleet-poll.py`'s `dedup()`
+/// keeps a repeat silent. Unwired until the poller cutover (#12301).
+/// Test: `headroom_poll_matches_the_freeze_goldens`.
+///
+/// # Errors
+/// The store error's `Class: message` line, which `fleet-poll.py` logs as
+/// `id_headroom ERROR <line>` and raises nothing for.
+pub fn poll(
+    store_root: &Path,
+    schema_dir: PathBuf,
+    env: &dyn Fn(&str) -> Option<String>,
+    now: f64,
+) -> Result<Vec<crate::classify::Alert>, String> {
+    Ok(check(store_root, schema_dir, env, now)?
+        .into_iter()
+        .filter(|r| r.below_margin)
+        .map(|r| {
+            let detail = format!(
+                "id prefix {} has {} free ids (hard margin {HARD_MARGIN}, floor {KEEP_FREE}); {} free after retire. Run: {COMMAND}",
+                r.prefix, r.free, r.after
+            );
+            crate::classify::alert(IDS_LOW, &r.prefix, &detail, "", "", now)
+        })
+        .collect())
+}
+
+/// The alert kind of [`poll`].
+pub const IDS_LOW: &str = "ids_low";
+
 /// `verdict(root, now)`: `(ok, detail)` for the store at `store_root`.
 ///
 /// Why: the scheduler's `ids_headroom` check (`meta_registry.freshness`).
@@ -113,19 +175,5 @@ pub fn verdict(
     env: &dyn Fn(&str) -> Option<String>,
     now: f64,
 ) -> (bool, String) {
-    let line = |e: PyStoreError| format!("{}: {e}", e.class());
-    let cwd = store_root.parent().unwrap_or(Path::new("/"));
-    let clock = Arc::new(FakeClock::new(now));
-    let checked = PyStore::new(
-        &store_root.to_string_lossy(),
-        Options::default(),
-        env,
-        cwd,
-        schema_dir,
-        clock,
-    )
-    .and_then(|store| snapshot(&store))
-    .map(|snap| rows(&snap, now))
-    .map_err(line);
-    verdict_of(checked)
+    verdict_of(check(store_root, schema_dir, env, now))
 }

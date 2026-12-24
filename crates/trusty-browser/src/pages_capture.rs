@@ -180,6 +180,10 @@ pub async fn route(
         "close_orphans" => crate::pages_orphans::close(core, session, grant, request).await,
         "page_screenshot" => screenshot(core, session, grant, request).await,
         "page_click_at" | "page_type_at" => act_at(core, session, grant, op, request).await,
+        // #13486: read-only; routed here because pages_ops.rs is at its SLOC cap.
+        "page_timing" => crate::pages_timing::run(core, session, grant, request).await,
+        // #13580: the network capture; routed here because pages_ops.rs is at its SLOC cap.
+        "page_capture_network" => crate::pages_netcap::run(core, session, grant, request).await,
         _ => return None,
     })
 }
@@ -232,7 +236,7 @@ async fn open_tab(
     let (reply, tab, origin) = match leased {
         Ok(done) => {
             // #11208: record the tab so close_tab may close it; no other tab closes.
-            session.opened.push((peer.generation.clone(), done.1));
+            session.opened.push((opener_key(&peer), done.1));
             done
         }
         Err(exc) => {
@@ -242,6 +246,22 @@ async fn open_tab(
     };
     journal(session, request, &reply)?;
     Ok((reply, Some(tab), hosted(origin.as_deref())?))
+}
+
+/// The key `Session.opened` records a tab under: the browser incarnation, else the generation.
+///
+/// Why: Chrome stops an idle MV3 worker and wakes it under a new generation, but
+/// the browser and its tab ids stay, so a generation key lost every opener link (#13361).
+/// What: a non-empty incarnation, which a worker restart keeps and a browser restart
+/// replaces, as `peer_back` rebinds grants; an empty one never rebinds, so its
+/// generation is used.
+/// Test: `an_opener_closes_its_tab_after_a_worker_restart` in `tests/broker_grants.rs`.
+pub(crate) fn opener_key(peer: &crate::peer_conn::Peer) -> String {
+    if peer.incarnation.is_empty() {
+        peer.generation.clone()
+    } else {
+        peer.incarnation.clone()
+    }
 }
 
 /// Lease the tab a worker opened: the reply, the tab and its origin when readable.
@@ -338,7 +358,8 @@ async fn close_tab(
     };
     tab_scope(grant, Some(tab))?;
     let peer = peer_of(core, grant)?;
-    let mine = (peer.generation.clone(), tab);
+    // #13361: matched by opener key, so a worker restart keeps the link.
+    let mine = (opener_key(&peer), tab);
     let opened = session.opened.contains(&mine);
     let token = may_close(core, &session.owner, opened, &peer.generation, tab)?;
     if session.journal.len() >= JOURNAL_LIMIT {

@@ -37,6 +37,30 @@
 #                 copied; a copy of the launcher whose tree
 #                 has no content/, or whose packaging fails, exits 1 naming the
 #                 cause and starts nothing
+#     default-path (#12707) with no opt-in the daemon PATH is /usr/bin:/bin
+#                 and no tm resolves on it
+#     provider-key* (#12707) `--provider-key KEY` reads OPENROUTER_API_KEY
+#                 through a stub `tm secrets exec` (a fake value, never a real
+#                 secret); the value reaches the daemon only, never an argv,
+#                 the output or a file; an unknown key or a locked vault exits
+#                 1 and starts nothing; a malformed or connector name, or no
+#                 tm, refuses; a dry run reads no vault
+#     provider-key-stop-noterm (#12707) under --provider-key a daemon that
+#                 ignores TERM is gone after `--stop`, and so is the stub tm:
+#                 no pid that held the fake key survives
+#     tm-bin*     (#12707) TM_BIN puts <dir>/bin/tm on the daemon PATH; a
+#                 missing or non-executable TM_BIN refuses
+#     with-memory* (#12707 G2) a stub trusty-memory (a test-owned process
+#                 serving palace_info on its socket): with no flag the daemon
+#                 keeps the unserved memory socket and no <dir>/memory is made;
+#                 --with-memory points TRUSTY_MEMORY_SOCKET at a live socket
+#                 under <dir>/memory that answers palace_info, gives the memory
+#                 no caller secret, and --stop ends both; after a KILLed
+#                 launcher --stop still ends both; a daemon that dies at start
+#                 takes the memory with it; a memory that dies at start refuses
+#                 before the daemon starts; a foreign recorded memory pid and a
+#                 symlinked <dir>/memory refuse, and a lookalike decoy outside
+#                 the sandbox is never signalled
 #
 # Usage: ./scripts/sandbox_code_daemon_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -52,8 +76,11 @@ LAUNCHER="$SCRIPT_DIR/sandbox_code_daemon.sh"
 WORK="$(mktemp -d /tmp/tcsb.XXXXXX)"
 WORK="$(cd "$WORK" && pwd -P)"
 DECOY=""
+ORPHAN=""
 cleanup() {
   [ -z "$DECOY" ] || kill "$DECOY" 2>/dev/null || true
+  # A failing provider-key-stop-noterm leaves its daemon; it ignores TERM.
+  [ -z "$ORPHAN" ] || kill -KILL "$ORPHAN" 2>/dev/null || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -80,6 +107,8 @@ cat > "$STUB" <<STUB_EOF
 env > "\$HOME/../stub.env"
 printf '%s\n' "\$@" > "\$HOME/../stub.argv"
 pwd -P > "\$HOME/../stub.cwd"
+command -v tm > "\$HOME/../stub.tm" 2>/dev/null || :
+echo "\$\$" > "\$HOME/../stub.pid"
 exec "$PY" -c 'import os, signal, socket, sys, time
 p = os.path.join(os.environ["TRUSTY_DATA_DIR_OVERRIDE"], "trusty-code", "trusty-code.sock")
 os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -91,9 +120,16 @@ while True:
     time.sleep(0.2)' "\$@"
 STUB_EOF
 chmod +x "$STUB"
+# #12707: the same stub, but it ignores TERM (provider-key-stop-noterm).
+STUB_NOTERM="$WORK/bin/tcode-noterm"
+sed 's/lambda \*_: sys.exit(0)/signal.SIG_IGN/' "$STUB" > "$STUB_NOTERM"
+chmod +x "$STUB_NOTERM"
+grep -q 'SIGTERM, signal.SIG_IGN' "$STUB_NOTERM" || { echo "sandbox_code_daemon_selftest: cannot build the TERM-ignoring stub" >&2; exit 1; }
 
 export GITHUB_TOKEN=fake-gh OPENROUTER_API_KEY=fake-or TELEGRAM_BOT_TOKEN=fake-tg
 export TCODE_MOCK_LLM=echo
+# #12707: an ambient tm choice must not change the default cases.
+unset TM_BIN SANDBOX_TM_BIN
 
 # verify_content NAME CACHE: CACHE holds a content-lock.toml (only `tag` and
 # `sha256`) whose sha256 is that of CACHE/<tag>.tar.gz, a bundle whose first
@@ -174,6 +210,7 @@ start_stubbed() {
 # allowlist + argv (dry run)
 D1="$WORK/d1"; mkdir -p "$D1"
 out="$("$LAUNCHER" --bin "$STUB" --dir "$D1" --dry-run 2>&1)" || fail "dry-run exit"
+OUT1="$out"
 case "$out" in *fake-gh*|*fake-or*|*fake-tg*|*GITHUB_TOKEN*|*OPENROUTER*|*TELEGRAM*) fail "allowlist (dry run leaks a secret name or value)" ;; esac
 case "$out" in *"TRUSTY_SANDBOX=1"*) ;; *) fail "allowlist (TRUSTY_SANDBOX=1 missing)" ;; esac
 case "$out" in *"TCODE_MOCK_LLM=echo"*) ;; *) fail "allowlist (TCODE_MOCK_LLM not forwarded)" ;; esac
@@ -349,6 +386,309 @@ grep -q "package_content: source directory for 'skills' holds no files" "$WORK/r
 [ ! -e "$D9/stub.env" ] || fail "content-pack-fail (the daemon started)"
 [ ! -e "$D9/home/.trusty-mpm/content/content-lock.toml" ] || fail "content-pack-fail (a lock was written)"
 LAUNCHER="$LAUNCHER_REAL"
+
+# --- default-path / provider-key-* / tm-bin-* (#12707) --------------------
+# default-path: with neither opt-in the daemon PATH is exactly /usr/bin:/bin
+# and no tm resolves on it (D2's stubbed run above).
+grep -qx 'PATH=/usr/bin:/bin' "$D2/stub.env" || fail "default-path (daemon PATH is not /usr/bin:/bin)"
+[ ! -s "$D2/stub.tm" ] || fail "default-path (tm resolved on the daemon PATH: $(cat "$D2/stub.tm"))"
+case "$OUT1" in *"PATH=/usr/bin:/bin"$'\n'*) ;; *) fail "default-path (dry run PATH)" ;; esac
+case "$OUT1" in *"tm: "*) fail "default-path (dry run names a tm)" ;; esac
+
+# A stub vault: `tm secrets exec --env NAME=KEY -- CMD...` as the real one
+# does. It logs its argv, refuses key `missing-key` (unknown) and `locked-key`
+# (locked vault) with exit 1, else sets NAME to a fake value and runs CMD.
+# Like real tm (crates/trusty-mpm/src/bin/tm/commands/secrets/exec.rs) it
+# forks CMD into its own process group, forwards TERM, INT and HUP to that
+# group and exits with CMD's status. Real tm also KILLs the group 5 s after a
+# signal; the stub does not, standing in for a tm that stalls past it.
+# The fake value is no real credential.
+FAKE_KEY=sk-or-stubfake
+VAULT="$WORK/vault"
+mkdir -p "$VAULT"
+cat > "$VAULT/tm" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "${0%/*}/tm.argv"
+[ "$1 $2 $3" = "secrets exec --env" ] || { echo "stub tm: unexpected argv" >&2; exit 64; }
+spec="$4"
+[ "$5" = "--" ] || exit 64
+shift 5
+case "${spec#*=}" in
+  missing-key) echo "tm secrets exec: key missing-key does not resolve; nothing run" >&2; exit 1 ;;
+  locked-key) echo "tm secrets exec: the vault is locked; nothing run" >&2; exit 1 ;;
+esac
+export "${spec%%=*}=sk-or-stubfake"
+# Job control: the background job gets its own process group, as
+# process_group(0) gives real tm's child.
+set -m
+"$@" &
+child=$!
+for sig in TERM INT HUP; do
+  # shellcheck disable=SC2064  # bind sig and child now
+  trap "kill -$sig -- -$child 2>/dev/null || :" "$sig"
+done
+rc=0
+while :; do
+  wait "$child" && rc=0 || rc=$?
+  kill -0 "$child" 2>/dev/null || break
+done
+exit "$rc"
+STUB
+chmod +x "$VAULT/tm"
+
+# provider-key-dry-run: names the key and the reference, reads no vault.
+D10="$WORK/d10"; mkdir -p "$D10"
+rc=0; out10="$(PATH="$VAULT:$PATH" "$LAUNCHER" --bin "$STUB" --dir "$D10" --provider-key or-key --dry-run 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "provider-key-dry-run (exit $rc): $out10"
+case "$out10" in *"OPENROUTER_API_KEY=<from vault key or-key at launch; value not printed>"*) ;; *) fail "provider-key-dry-run (no key line): $out10" ;; esac
+case "$out10" in *fake-or*|*"$FAKE_KEY"*) fail "provider-key-dry-run (a value was printed)" ;; esac
+[ ! -e "$VAULT/tm.argv" ] || fail "provider-key-dry-run (the dry run read the vault)"
+
+# provider-key: the stubbed daemon gets OPENROUTER_API_KEY from the vault stub
+# (not the caller's exported fake-or); the value is in no argv, output or file.
+D11="$WORK/d11"; mkdir -p "$D11"
+PATH="$VAULT:$PATH" start_stubbed "$WORK/run11.out" "$D11" --provider-key or-key
+grep -q "serving socket" "$WORK/run11.out" || fail_out "provider-key (no socket)" "$WORK/run11.out"
+# The default run's names (D2, which forwards whatever of the allowlist the
+# caller exported) plus OPENROUTER_API_KEY, and nothing else.
+want="$({ sed 's/=.*//' "$D2/stub.env"; echo OPENROUTER_API_KEY; } | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ' || true)"
+names="$(sed 's/=.*//' "$D11/stub.env" 2>/dev/null | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ' || true)"
+[ "$names" = "$want" ] || fail "provider-key (stub saw [$names], want [$want])"
+grep -qx "OPENROUTER_API_KEY=$FAKE_KEY" "$D11/stub.env" 2>/dev/null || fail "provider-key (the vault value did not reach the daemon)"
+grep -qE 'fake-gh|fake-or|fake-tg' "$D11/stub.env" 2>/dev/null && fail "provider-key (a caller secret reached the daemon)"
+grep -qx 'OPENROUTER_API_KEY=or-key' "$VAULT/tm.argv" 2>/dev/null || fail "provider-key (tm got [$(tr '\n' ' ' < "$VAULT/tm.argv" 2>/dev/null)])"
+grep -q "$FAKE_KEY" "$VAULT/tm.argv" "$D11/stub.argv" "$WORK/run11.out" 2>/dev/null && fail "provider-key (the value reached an argv or the output)"
+grep -rq "$FAKE_KEY" "$D11" --exclude=stub.env 2>/dev/null && fail "provider-key (the value was written to a file under the sandbox)"
+grep -q 'OPENROUTER_API_KEY=<from vault key or-key at launch; value not printed>' "$WORK/run11.out" || fail_out "provider-key (no key line)" "$WORK/run11.out"
+"$LAUNCHER" --stop "$D11" >/dev/null 2>&1 || fail "provider-key (--stop failed)"
+wait "$SS_PID" 2>/dev/null || true
+[ ! -f "$D11/sandbox.pid" ] || fail "provider-key (sandbox.pid kept)"
+
+# provider-key-stop-noterm: tm's child ignores TERM. `--stop` must still leave
+# neither the daemon nor tm alive; both are checked by pid.
+D15="$WORK/d15"; mkdir -p "$D15"
+PATH="$VAULT:$PATH" start_stubbed "$WORK/run15.out" "$D15" --provider-key or-key --bin "$STUB_NOTERM"
+grep -q "serving socket" "$WORK/run15.out" || fail_out "provider-key-stop-noterm (no socket)" "$WORK/run15.out"
+tm15="$(cat "$D15/sandbox.pid" 2>/dev/null || true)"
+ORPHAN="$(cat "$D15/stub.pid" 2>/dev/null || true)"
+if [ -z "$tm15" ] || [ -z "$ORPHAN" ] || [ "$tm15" = "$ORPHAN" ]; then
+  fail "provider-key-stop-noterm (tm pid [$tm15], daemon pid [$ORPHAN]: the stub tm did not fork)"
+fi
+grep -qx "OPENROUTER_API_KEY=$FAKE_KEY" "$D15/stub.env" 2>/dev/null || fail "provider-key-stop-noterm (the daemon did not hold the fake key)"
+"$LAUNCHER" --stop "$D15" > "$WORK/stop15.out" 2>&1 || fail_out "provider-key-stop-noterm (--stop failed)" "$WORK/stop15.out"
+wait "$SS_PID" 2>/dev/null || true
+for p in $tm15 $ORPHAN; do
+  # A dead pid answers kill -0 with ESRCH; a zombie (unreaped) holds no env.
+  st="$(ps -p "$p" -o stat= 2>/dev/null || true)"
+  case "$st" in ''|Z*) ;; *) fail "provider-key-stop-noterm (pid $p, which held the fake key, is alive: $st)" ;; esac
+done
+[ ! -f "$D15/sandbox.pid" ] || fail "provider-key-stop-noterm (sandbox.pid kept)"
+
+# provider-key-refused: an unknown key or a locked vault exits 1 with tm's
+# message, starts no daemon and prints no value; a malformed or connector
+# name, or no tm for the vault, refuses before anything runs.
+for k in missing-key locked-key; do
+  D12="$WORK/d12-$k"; mkdir -p "$D12"
+  PATH="$VAULT:$PATH" run_bounded "$WORK/run12-$k.out" --bin "$STUB" --dir "$D12" --provider-key "$k"
+  [ "$RB_RC" -eq 1 ] || fail_out "provider-key-refused $k (exit $RB_RC, want 1)" "$WORK/run12-$k.out"
+  [ ! -e "$D12/stub.env" ] || fail "provider-key-refused $k (the daemon started)"
+  grep -q "tm secrets exec: " "$WORK/run12-$k.out" || fail_out "provider-key-refused $k (tm's message not shown)" "$WORK/run12-$k.out"
+  grep -q "refused: the vault did not supply OPENROUTER_API_KEY for key $k" "$WORK/run12-$k.out" || fail_out "provider-key-refused $k (no refusal line)" "$WORK/run12-$k.out"
+  grep -q "$FAKE_KEY" "$WORK/run12-$k.out" && fail "provider-key-refused $k (a value was printed)"
+done
+for k in 'bad key' 'slack-bot'; do
+  rc=0; out12="$(PATH="$VAULT:$PATH" "$LAUNCHER" --bin "$STUB" --dir "$D10" --provider-key "$k" --dry-run 2>&1)" || rc=$?
+  [ "$rc" -eq 1 ] || fail "provider-key-refused '$k' (exit $rc, want 1)"
+  case "$out12" in *"refused: --provider-key"*) ;; *) fail "provider-key-refused '$k' (no refusal): $out12" ;; esac
+done
+rc=0; out12="$(SANDBOX_TM_BIN="$WORK/no-such-tm" "$LAUNCHER" --bin "$STUB" --dir "$D10" --provider-key or-key --dry-run 2>&1)" || rc=$?
+[ "$rc" -eq 1 ] || fail "provider-key-no-tm (exit $rc, want 1)"
+case "$out12" in *"refused: --provider-key needs the tm binary"*) ;; *) fail "provider-key-no-tm (no refusal): $out12" ;; esac
+
+# tm-bin: TM_BIN puts tm (through <dir>/bin/tm) on the daemon PATH.
+TMB="$WORK/tmbin/tm"; mkdir -p "$WORK/tmbin"
+printf '#!/bin/sh\necho stub-tm\n' > "$TMB"; chmod +x "$TMB"
+D13="$WORK/d13"; mkdir -p "$D13"
+rc=0; out13="$(TM_BIN="$TMB" "$LAUNCHER" --bin "$STUB" --dir "$D13" --dry-run 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "tm-bin-dry-run (exit $rc): $out13"
+case "$out13" in *"PATH=$D13/bin:/usr/bin:/bin"$'\n'*) ;; *) fail "tm-bin-dry-run (PATH): $out13" ;; esac
+case "$out13" in *"tm: $D13/bin/tm -> $TMB"*) ;; *) fail "tm-bin-dry-run (no tm line): $out13" ;; esac
+TM_BIN="$TMB" start_stubbed "$WORK/run13.out" "$D13"
+grep -q "serving socket" "$WORK/run13.out" || fail_out "tm-bin (no socket)" "$WORK/run13.out"
+grep -qx "PATH=$D13/bin:/usr/bin:/bin" "$D13/stub.env" 2>/dev/null || fail "tm-bin (daemon PATH: $(grep '^PATH=' "$D13/stub.env" 2>/dev/null))"
+[ "$(cat "$D13/stub.tm" 2>/dev/null)" = "$D13/bin/tm" ] || fail "tm-bin (tm resolved to '$(cat "$D13/stub.tm" 2>/dev/null)')"
+[ "$("$D13/bin/tm" 2>/dev/null)" = stub-tm ] || fail "tm-bin ($D13/bin/tm does not run TM_BIN)"
+"$LAUNCHER" --stop "$D13" >/dev/null 2>&1 || fail "tm-bin (--stop failed)"
+wait "$SS_PID" 2>/dev/null || true
+
+# tm-bin-refused: a TM_BIN that is missing, or not executable, exits 1.
+printf '#!/bin/sh\n' > "$WORK/tmbin/noexec"
+for t in "$WORK/tmbin/missing" "$WORK/tmbin/noexec" "$WORK/tmbin"; do
+  rc=0; out14="$(TM_BIN="$t" "$LAUNCHER" --bin "$STUB" --dir "$D13" --dry-run 2>&1)" || rc=$?
+  [ "$rc" -eq 1 ] || fail "tm-bin-refused $t (exit $rc, want 1)"
+  case "$out14" in *"refused: TM_BIN is not an executable file: $t"*) ;; *) fail "tm-bin-refused $t (no refusal): $out14" ;; esac
+done
+
+# --- with-memory-* (#12707 G2): a sandbox trusty-memory beside the daemon ---
+# A stub trusty-memory: a bash process (argv `<x>/bin/trusty-memory serve
+# --foreground`, the token sandbox_memory_daemon.sh checks) that records its
+# env and pid and serves newline-framed JSON-RPC on the socket the real daemon
+# binds, answering every call with `palace not found` as trusty-memory does
+# for an unknown palace. A test-owned process only; no real daemon starts.
+MSTUB="$WORK/bin/trusty-memory"
+cat > "$MSTUB" <<MSTUB_EOF
+#!/bin/bash
+env > "\$HOME/../mem.env"
+echo "\$\$" > "\$HOME/../mem.pid"
+"$PY" -I -c 'import json, os, socket
+d = os.path.join(os.environ["TRUSTY_DATA_DIR_OVERRIDE"], "trusty-memory")
+os.makedirs(d, exist_ok=True)
+s = socket.socket(socket.AF_UNIX)
+s.bind(os.path.join(d, "trusty-memory.sock"))
+s.listen(4)
+log = os.path.join(os.environ["HOME"], "..", "mem.requests")
+while True:
+    c, _ = s.accept()
+    buf = b""
+    while b"\n" not in buf:
+        part = c.recv(65536)
+        if not part:
+            break
+        buf += part
+    with open(log, "a") as f:
+        f.write(buf.decode(errors="replace").strip() + "\n")
+    try:
+        rid = json.loads(buf).get("id")
+    except ValueError:
+        rid = None
+    reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32004, "message": "palace not found"}}
+    c.sendall((json.dumps(reply) + "\n").encode())
+    c.close()' &
+kid=\$!
+trap 'kill "\$kid" 2>/dev/null; exit 0' TERM INT
+wait "\$kid"
+MSTUB_EOF
+chmod +x "$MSTUB"
+# mem_probe SOCKET: 0 when SOCKET answers tools/call palace_info with JSON-RPC.
+mem_probe() {
+  "$PY" -I -c 'import json, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(5)
+s.connect(sys.argv[1])
+s.sendall(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"palace_info\",\"arguments\":{\"palace\":\"selftest\"}}}\n")
+s.shutdown(socket.SHUT_WR)
+buf = b""
+while b"\n" not in buf:
+    part = s.recv(65536)
+    if not part:
+        break
+    buf += part
+r = json.loads(buf)
+sys.exit(0 if r.get("jsonrpc") == "2.0" and ("result" in r or "error" in r) else 1)' "$1" 2>/dev/null
+}
+# gone PID: PID is dead or an unreaped zombie.
+gone() {
+  local st
+  st="$(ps -p "$1" -o stat= 2>/dev/null || true)"
+  case "$st" in ''|Z*) return 0 ;; *) return 1 ;; esac
+}
+# A decoy outside every sandbox whose argv looks like a memory daemon's. No
+# case may signal it; the trap at the top does not cover it, so it is ended here.
+mkdir -p "$WORK/decoy/bin"
+printf '#!/bin/sh\nwhile :; do sleep 1; done\n' > "$WORK/decoy/bin/trusty-memory"
+chmod +x "$WORK/decoy/bin/trusty-memory"
+"$WORK/decoy/bin/trusty-memory" serve --foreground &
+MDECOY=$!
+trap 'kill "$MDECOY" 2>/dev/null || :; cleanup' EXIT
+
+# with-memory-off: no flag keeps the unreachable memory socket and makes no
+# <dir>/memory (D2's run above).
+grep -qx "TRUSTY_MEMORY_SOCKET=$D2/no-memory-daemon.sock" "$D2/stub.env" || fail "with-memory-off (daemon TRUSTY_MEMORY_SOCKET: $(grep '^TRUSTY_MEMORY_SOCKET=' "$D2/stub.env" 2>/dev/null))"
+[ ! -e "$D2/memory" ] || fail "with-memory-off (<dir>/memory was created)"
+case "$OUT1" in *"memory"*"sandbox_memory_daemon"*) fail "with-memory-off (dry run names a sandbox memory)" ;; esac
+
+# with-memory-dry-run: names the sandbox socket and the memory launcher, and
+# creates and starts nothing.
+D16="$WORK/d16"; mkdir -p "$D16"
+rc=0; out16="$("$LAUNCHER" --bin "$STUB" --dir "$D16" --with-memory --memory-bin "$MSTUB" --dry-run 2>&1)" || rc=$?
+[ "$rc" -eq 0 ] || fail "with-memory-dry-run (exit $rc): $out16"
+case "$out16" in *"TRUSTY_MEMORY_SOCKET=$D16/memory/data/trusty-memory/trusty-memory.sock"$'\n'*) ;; *) fail "with-memory-dry-run (socket): $out16" ;; esac
+case "$out16" in *"sandbox_memory_daemon.sh --bin $MSTUB --dir $D16/memory"*) ;; *) fail "with-memory-dry-run (no memory launch line): $out16" ;; esac
+[ ! -e "$D16/memory" ] && [ ! -e "$D16/home" ] || fail "with-memory-dry-run (the dry run created a dir)"
+rc=0; "$LAUNCHER" --bin "$STUB" --dir "$D16" --memory-bin "$MSTUB" --dry-run >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "with-memory-bin-alone (--memory-bin without --with-memory: exit $rc, want 2)"
+
+# with-memory: the daemon's TRUSTY_MEMORY_SOCKET is a live socket under
+# <dir>/memory that answers palace_info; the memory got no caller secret; the
+# launcher probed it before starting the daemon; --stop ends both.
+D17="$WORK/d17"; mkdir -p "$D17"
+MS17="$D17/memory/data/trusty-memory/trusty-memory.sock"
+start_stubbed "$WORK/run17.out" "$D17" --with-memory --memory-bin "$MSTUB"
+grep -q "serving socket" "$WORK/run17.out" || fail_out "with-memory (no socket)" "$WORK/run17.out"
+grep -qx "TRUSTY_MEMORY_SOCKET=$MS17" "$D17/stub.env" 2>/dev/null || fail "with-memory (daemon TRUSTY_MEMORY_SOCKET: $(grep '^TRUSTY_MEMORY_SOCKET=' "$D17/stub.env" 2>/dev/null))"
+[ -S "$MS17" ] || fail "with-memory (no socket at $MS17)"
+mem_probe "$MS17" || fail "with-memory (the sandbox memory does not answer palace_info)"
+grep -q '"palace_info"' "$D17/memory/mem.requests" 2>/dev/null || fail "with-memory (the launcher did not probe palace_info)"
+grep -qx "TRUSTY_DATA_DIR_OVERRIDE=$D17/memory/data" "$D17/memory/mem.env" 2>/dev/null || fail "with-memory (memory data dir override)"
+grep -qx "HOME=$D17/memory/home" "$D17/memory/mem.env" 2>/dev/null || fail "with-memory (memory HOME)"
+grep -qE 'fake-gh|fake-or|fake-tg|GITHUB_TOKEN|OPENROUTER|TELEGRAM' "$D17/memory/mem.env" 2>/dev/null && fail "with-memory (a caller secret reached the memory)"
+c17="$(cat "$D17/stub.pid" 2>/dev/null || true)"
+m17="$(cat "$D17/memory/mem.pid" 2>/dev/null || true)"
+"$LAUNCHER" --stop "$D17" > "$WORK/stop17.out" 2>&1 || fail_out "with-memory-stop (--stop failed)" "$WORK/stop17.out"
+wait "$SS_PID" 2>/dev/null || true
+for p in $c17 $m17; do gone "$p" || fail "with-memory-stop (pid $p is alive after --stop)"; done
+[ -n "$c17" ] && [ -n "$m17" ] || fail "with-memory-stop (no pid recorded: daemon [$c17], memory [$m17])"
+[ ! -f "$D17/sandbox.pid" ] && [ ! -f "$D17/memory/sandbox.pid" ] || fail "with-memory-stop (a pidfile was kept)"
+gone "$MDECOY" && fail "with-memory-stop (the decoy outside the sandbox was signalled)"
+
+# with-memory-kill: the launcher dies by KILL (no teardown runs); --stop DIR
+# still ends the daemon and the memory, by their recorded pids.
+D18="$WORK/d18"; mkdir -p "$D18"
+start_stubbed "$WORK/run18.out" "$D18" --with-memory --memory-bin "$MSTUB"
+grep -q "serving socket" "$WORK/run18.out" || fail_out "with-memory-kill (no socket)" "$WORK/run18.out"
+kill -KILL "$SS_PID" 2>/dev/null || true
+wait "$SS_PID" 2>/dev/null || true
+c18="$(cat "$D18/stub.pid" 2>/dev/null || true)"
+m18="$(cat "$D18/memory/mem.pid" 2>/dev/null || true)"
+if [ -z "$c18" ] || gone "$c18" || [ -z "$m18" ] || gone "$m18"; then
+  fail "with-memory-kill (daemon [$c18] or memory [$m18] not running after the KILL)"
+fi
+"$LAUNCHER" --stop "$D18" > "$WORK/stop18.out" 2>&1 || fail_out "with-memory-kill (--stop failed)" "$WORK/stop18.out"
+for p in $c18 $m18; do gone "$p" || fail "with-memory-kill (pid $p orphaned after --stop)"; done
+
+# with-memory-daemon-fails: a daemon that exits at start takes the memory
+# with it; nothing is left running.
+printf '#!/bin/sh\nexit 3\n' > "$WORK/bin/tcode-dies"; chmod +x "$WORK/bin/tcode-dies"
+D19="$WORK/d19"; mkdir -p "$D19"
+run_bounded "$WORK/run19.out" --bin "$WORK/bin/tcode-dies" --dir "$D19" --with-memory --memory-bin "$MSTUB"
+[ "$RB_RC" -eq 3 ] || fail_out "with-memory-daemon-fails (exit $RB_RC, want 3)" "$WORK/run19.out"
+m19="$(cat "$D19/memory/mem.pid" 2>/dev/null || true)"
+[ -n "$m19" ] || fail "with-memory-daemon-fails (the memory never started)"
+for p in $m19; do gone "$p" || fail "with-memory-daemon-fails (memory pid $p orphaned)"; done
+[ ! -f "$D19/memory/sandbox.pid" ] || fail "with-memory-daemon-fails (memory sandbox.pid kept)"
+
+# with-memory-memory-fails: a memory that exits at start refuses with exit 1
+# before the daemon starts.
+printf '#!/bin/sh\nexit 1\n' > "$WORK/bin/tmem-dies"; chmod +x "$WORK/bin/tmem-dies"
+D20="$WORK/d20"; mkdir -p "$D20"
+run_bounded "$WORK/run20.out" --bin "$STUB" --dir "$D20" --with-memory --memory-bin "$WORK/bin/tmem-dies"
+[ "$RB_RC" -eq 1 ] || fail_out "with-memory-memory-fails (exit $RB_RC, want 1)" "$WORK/run20.out"
+grep -q "refused: the sandbox trusty-memory" "$WORK/run20.out" || fail_out "with-memory-memory-fails (no refusal line)" "$WORK/run20.out"
+[ ! -e "$D20/stub.env" ] || fail "with-memory-memory-fails (the daemon started)"
+
+# with-memory-stop-foreign: a recorded memory pid that is not this sandbox's
+# memory, and a <dir>/memory symlinked to the decoy's dir, both refuse with
+# exit 1 and signal nothing.
+D21="$WORK/d21"; mkdir -p "$D21/memory"
+echo "$MDECOY" > "$D21/memory/sandbox.pid"
+rc=0; "$LAUNCHER" --stop "$D21" > "$WORK/stop21.out" 2>&1 || rc=$?
+[ "$rc" -eq 1 ] || fail_out "with-memory-stop-foreign (exit $rc, want 1)" "$WORK/stop21.out"
+D22="$WORK/d22"; mkdir -p "$D22"
+ln -s "$WORK/decoy" "$D22/memory"
+echo "$MDECOY" > "$WORK/decoy/sandbox.pid"
+rc=0; "$LAUNCHER" --stop "$D22" > "$WORK/stop22.out" 2>&1 || rc=$?
+[ "$rc" -eq 1 ] || fail_out "with-memory-stop-symlink (exit $rc, want 1)" "$WORK/stop22.out"
+gone "$MDECOY" && fail "with-memory-stop-foreign (the decoy outside the sandbox was signalled)"
 
 if [ -n "$FAILED" ]; then
   echo "sandbox_code_daemon_selftest: FAILED:$FAILED" >&2

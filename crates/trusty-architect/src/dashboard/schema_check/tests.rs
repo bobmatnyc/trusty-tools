@@ -202,7 +202,7 @@ const SHIPPED: [&str; 17] = [
 #[test]
 fn status_brief_pattern_matches_python_whitespace() -> Result<(), String> {
     let brief = Pattern::compile(SHIPPED[15])?;
-    assert!(brief.search("cto/docs/briefs/2026-10-30-x.md") && brief.search("p/a/b.md\n"));
+    assert!(brief.search("cto/docs/notes/2026-10-30-x.md") && brief.search("p/a/b.md\n"));
     assert!(!brief.search("no-slash.txt") && !brief.search("/a.md") && !brief.search("p/.md"));
     let py_space = [
         0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x85, 0xa0, 0x1680, 0x2000,

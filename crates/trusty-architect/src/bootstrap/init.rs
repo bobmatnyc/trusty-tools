@@ -1,16 +1,20 @@
-//! `init.sh [--start]`: prepare an Architect checkout for first use; safe to re-run (#12290 W3b-1).
+//! `init.sh [--start] [--guard-lift]`: prepare an Architect checkout for first use; safe to re-run (#12290 W3b-1).
 //!
 //! Why: everything the Architect needs on a fresh machine comes from the repo
 //! plus this one step.
 //! What: [`run`] creates `inbox/`, `local/` and `owner/` (templates copied,
 //! never overwritten), links `inbox/briefs` to `local/briefs`, creates the
-//! ledgers and `local/.gitignore`, merges two keys into
-//! `.claude/settings.json` only when absent, installs the notify hook in each
+//! ledgers and `local/.gitignore`, merges into `.claude/settings.json` only
+//! when absent the `statusLine` and, on the owner's opt-in (`--guard-lift` or
+//! `ARCHITECT_GUARD_LIFT=1`, #13749), `env.TRUSTY_MPM_PM_UNRESTRICTED`, removes the `turn_record.py` Stop
+//! hook the router now runs (#12599, [`crate::hooks::settings_cut`]), installs the notify hook in each
 //! watch-set project tmux can show, prints (never writes) the tm supervisor
 //! grant, runs the doctor (its failure does not stop init) and, with
 //! `--start`, the architect start. A step that fails stops the run with its
 //! exit code, as `set -euo pipefail` does. Departures: see [`crate::bootstrap`].
-//! Test: `bootstrap_goldens_replay_against_the_port` (`init-*`).
+//! Test: `bootstrap_goldens_replay_against_the_port` (`init-*`),
+//! `init_without_the_opt_in_writes_no_guard_lift`, `init_lifts_the_guard_on_the_opt_in`,
+//! `init_without_the_opt_in_keeps_an_existing_key`, `init_starts_after_the_guard_lift_flag`.
 
 use std::path::Path;
 
@@ -47,6 +51,9 @@ const LEDGERS: [&str; 3] = [
     "local/usage/ledger.jsonl",
 ];
 const NEXT: &str = "\nNext (full checklist: README.md, \"Post-launch\"):\n  1. Edit local/state.md: fill in the watch set, then re-run scripts/init.sh.\n  2. Launch: tm sessions resume tm-architect (or tm fleet init), then scripts/architect-start.sh [--rc].\n  3. In the Architect session: /remote-control tm-architect; create the daily cron; arm one inbox Monitor.\n  4. Palaces: memory_palace_create \"supervisor\" and \"owner\" (MCP call, not shell).\n  5. Logins you complete yourself: Claude, gh, Full Disk Access for the claude binary.\n";
+
+/// The guard-lift key; set only on the owner's opt-in (#13749, ruling Dca A).
+const LIFT_KEY: &str = "TRUSTY_MPM_PM_UNRESTRICTED";
 
 /// A failed step: what the shell printed to stderr and its exit code.
 struct Stop(String, i32);
@@ -102,8 +109,12 @@ fn py_eq(a: &Json, b: &Json) -> bool {
     }
 }
 
-/// The settings merge: the two keys only when absent; one line of output.
-fn merge_settings(root: &Path, out: &mut String) -> Result<(), Stop> {
+/// Why: init must not lift the PM guard unless the owner asks (#13749, ruling Dca A).
+/// What: the settings merge: the `statusLine` when absent and, only when `lift`,
+/// the guard-lift key when not `"1"`; without `lift` the `env` entry is never
+/// added or changed. One line of output.
+/// Test: `init_without_the_opt_in_keeps_an_existing_key`, `init_lifts_the_guard_on_the_opt_in`.
+fn merge_settings(root: &Path, lift: bool, out: &mut String) -> Result<(), Stop> {
     let rel = ".claude/settings.json";
     let path = root.join(rel);
     // #12290: a settings file that cannot be read or parsed is one line naming it (the script prints a traceback).
@@ -126,17 +137,16 @@ fn merge_settings(root: &Path, out: &mut String) -> Result<(), Stop> {
         return Err(fail(crate::ilcron::no_get(&data).to_string()));
     }
     let mut changed = Vec::new();
-    if data.get("env").is_none() {
-        data.set("env", Json::Obj(Vec::new()));
-    }
-    let mut env = data.get("env").cloned().unwrap_or(Json::Null);
+    let mut env = data.get("env").cloned().unwrap_or(Json::Obj(Vec::new()));
+    // #13749: an `env` that is not an object still stops init, lift or not (the bundled script checks it under the lift only).
     if !matches!(env, Json::Obj(_)) {
         return Err(fail(crate::ilcron::no_get(&env).to_string()));
     }
-    if env.get("TRUSTY_MPM_PM_UNRESTRICTED") != Some(&Json::Str("1".into())) {
-        env.set("TRUSTY_MPM_PM_UNRESTRICTED", "1");
+    // #13749: the lift is the owner's opt-in; without it the key is neither added nor changed.
+    if lift && env.get(LIFT_KEY) != Some(&Json::Str("1".into())) {
+        env.set(LIFT_KEY, "1");
         data.set("env", env);
-        changed.push("TRUSTY_MPM_PM_UNRESTRICTED=1");
+        changed.push("TRUSTY_MPM_PM_UNRESTRICTED=1 (guard lift, owner's choice)");
     }
     let tee = root.join("scripts").join("statusline-tee.sh");
     let want = Json::Obj(vec![
@@ -199,6 +209,7 @@ fn hook(
     out: &mut String,
     err: &mut String,
 ) -> Result<(), Stop> {
+    // #13643: a dotted watch-set name lists as `=<s>:`, not as pane `y` of `tm-x`.
     let target = ExactTarget::session(s);
     let pane = tmux(
         d.environ,
@@ -246,7 +257,13 @@ fn hook(
 }
 
 /// The steps up to the doctor; `Err` stops the run as `set -e` does.
-fn prepare(root: &Path, d: &Deps<'_>, out: &mut String, err: &mut String) -> Result<(), Stop> {
+fn prepare(
+    root: &Path,
+    lift: bool,
+    d: &Deps<'_>,
+    out: &mut String,
+    err: &mut String,
+) -> Result<(), Stop> {
     for dir in DIRS {
         std::fs::create_dir_all(root.join(dir))
             .map_err(|e| Stop(format!("mkdir: {dir}: {}\n", strerror(&e)), 1))?;
@@ -288,7 +305,17 @@ fn prepare(root: &Path, d: &Deps<'_>, out: &mut String, err: &mut String) -> Res
     }
     std::fs::create_dir_all(root.join(".claude"))
         .map_err(|e| Stop(format!("mkdir: .claude: {}\n", strerror(&e)), 1))?;
-    merge_settings(root, out)?;
+    merge_settings(root, lift, out)?;
+    // #12599: AC1, the router's turn-record rule replaces the Python Stop hook;
+    // a cut it cannot make stops init (fail closed).
+    match crate::hooks::settings_cut::apply(root) {
+        Ok(None) => {}
+        Ok(Some(n)) => out.push_str(&format!(
+            "updated  .claude/settings.json (removed {n} {} Stop hook(s))\n",
+            crate::hooks::settings_cut::PYTHON_HOOK
+        )),
+        Err(e) => return Err(Stop(format!("init: .claude/settings.json: {e}\n"), 1)),
+    }
     let watch = if root.join("local/state.md").is_file() {
         watch_set(root)
     } else {
@@ -305,7 +332,11 @@ fn prepare(root: &Path, d: &Deps<'_>, out: &mut String, err: &mut String) -> Res
     Ok(())
 }
 
-/// `init.sh [--start]`: see the module doc.
+/// Why: the `trusty-architect-session init` entry point.
+/// What: `--start` and `--guard-lift` in any position (other arguments are
+/// ignored, as before); `ARCHITECT_GUARD_LIFT=1` is the same opt-in as
+/// `--guard-lift`. See the module doc.
+/// Test: `init_lifts_the_guard_on_the_opt_in`, `init_starts_after_the_guard_lift_flag`.
 pub fn run(args: &[String], d: &Deps<'_>) -> Outcome {
     let root = match root(d, "init") {
         Ok(r) => r,
@@ -315,14 +346,18 @@ pub fn run(args: &[String], d: &Deps<'_>) -> Outcome {
         Ok(c) => c,
         Err(e) => return done(String::new(), e, 1),
     };
+    // #13749: the guard lift is the owner's opt-in (ruling Dca A), as in the bundled init.sh.
+    let lift = args.iter().any(|a| a == "--guard-lift")
+        || (d.env)("ARCHITECT_GUARD_LIFT").as_deref() == Some("1");
+    let start = args.iter().any(|a| a == "--start");
     let (mut out, mut err) = (String::new(), String::new());
-    if let Err(Stop(msg, code)) = prepare(root, d, &mut out, &mut err) {
+    if let Err(Stop(msg, code)) = prepare(root, lift, d, &mut out, &mut err) {
         err.push_str(&msg);
         return done(out, err, code);
     }
     // `scripts/doctor.sh || true`: the doctor reports; its failure does not stop init.
     let _ = super::doctor::report(root, true, d, &datg, &mut out);
-    if args.first().map(String::as_str) == Some("--start") {
+    if start {
         let code = super::start::report(root, false, d, &mut out, &mut err);
         if code != 0 {
             return done(out, err, code);
