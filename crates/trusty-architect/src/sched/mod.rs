@@ -177,6 +177,18 @@ impl Layout {
     pub fn shadow_dir(&self) -> PathBuf {
         self.meta("shadow")
     }
+    /// `local/meta/merge-check.json`, the merge-to-check job's memory (#14154).
+    pub fn merge_check(&self) -> PathBuf {
+        self.meta("merge-check.json")
+    }
+    /// `local/meta/merge-check-list.md`, the list its last alert names.
+    pub fn merge_check_list(&self) -> PathBuf {
+        self.meta("merge-check-list.md")
+    }
+    /// `local/meta/merge-check.lock`.
+    pub fn merge_check_lock(&self) -> PathBuf {
+        self.meta("merge-check.lock")
+    }
     /// `local/meta/stamps/<id>.json`.
     pub fn stamp(&self, id: &str) -> PathBuf {
         self.meta("stamps").join(format!("{id}.json"))
