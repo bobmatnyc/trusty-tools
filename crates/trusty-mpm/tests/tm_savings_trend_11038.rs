@@ -4,16 +4,20 @@
 //! keeps its own aggregate, so only the built binary can show that both agree,
 //! also after `tm repair savings-ledger` has rewritten the file.
 //! What: a daemon under a scratch home answers `savings_trend` over its socket
-//! while the CLI reads the same ledger, across an append and a repair.
+//! while the CLI reads the same ledger, across an append and a repair. The
+//! Savings view of `tm tui` asks the same daemon and must show those figures.
 //! Test: `cargo test -p trusty-mpm --test integration tm_savings_trend_11038::`.
 
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::common;
 use crate::disk_survey_mcp_smoke::{socket_call, spawn_daemon};
+use trusty_mpm::tui::architect::Fetch;
+use trusty_mpm::tui::home::savings::{fetch_trend, savings_lines};
 
 /// `tools/call savings_trend`: the whole MCP result object.
 fn call_trend(socket: &Path, arguments: Value) -> Value {
@@ -37,6 +41,25 @@ fn trend_totals(socket: &Path) -> [u64; 3] {
     let tm = &trend["totals"]["tm"];
     ["compress_rows", "tokens_compressed", "tokens_saved"]
         .map(|key| tm[key].as_u64().unwrap_or_else(|| panic!("{key}: {trend}")))
+}
+
+/// Assert that the Savings view of `tm tui` shows `rows`, `tokens` and `saved`.
+fn assert_tui_shows(socket: &Path, [rows, tokens, saved]: [&str; 3]) {
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let trend = runtime
+        .block_on(fetch_trend(Some(socket), Duration::from_secs(30)))
+        .expect("the daemon answers");
+    let lines: Vec<String> = savings_lines(&Fetch::Ready(trend), 78, 40)
+        .iter()
+        .map(|line| line.to_string())
+        .collect();
+    for want in [
+        format!("Tokens saved       {saved}"),
+        format!("Tokens compressed  {tokens}"),
+        format!("Compressed results {rows}"),
+    ] {
+        assert!(lines.contains(&want), "no {want:?} in {lines:#?}");
+    }
 }
 
 /// Run `tm` under `home` and return its stdout.
@@ -109,6 +132,7 @@ fn the_tool_and_the_cli_agree_also_after_a_repair() {
     let (_daemon, socket) = spawn_daemon(&home, &repos);
     assert_eq!(trend_totals(&socket), [1, 1000, 700]);
     assert_eq!(cli_totals(&home), [1, 1000, 700]);
+    assert_tui_shows(&socket, ["1", "1,000", "700"]);
 
     append(&ledger, &format!("{}\n", row(100, 50)));
     assert_eq!(trend_totals(&socket), [2, 1100, 750]);
@@ -122,6 +146,7 @@ fn the_tool_and_the_cli_agree_also_after_a_repair() {
     );
     assert_eq!(cli_totals(&home), [4, 1130, 753]);
     assert_eq!(trend_totals(&socket), [4, 1130, 753]);
+    assert_tui_shows(&socket, ["4", "1,130", "753"]);
 
     let refused = call_trend(&socket, json!({ "days": 15 }));
     assert_eq!(refused["isError"], true, "{refused}");

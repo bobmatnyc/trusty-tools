@@ -83,7 +83,8 @@ fn render_tabs(frame: &mut Frame, area: Rect, state: &ArchitectState) {
     );
 }
 
-fn panel(title: &str) -> Block<'static> {
+/// A bordered panel with `title`; the Savings view (#11038) draws in it too.
+pub(in crate::tui) fn panel(title: &str) -> Block<'static> {
     let p = palette();
     Block::default()
         .borders(Borders::ALL)

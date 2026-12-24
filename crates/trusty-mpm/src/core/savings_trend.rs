@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::NaiveDate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::folded_file::{FoldedFile, LineFold, Refresh};
@@ -49,7 +49,7 @@ pub fn trend_days(arg: Option<&Value>) -> Result<u32, String> {
 }
 
 /// One surface's `compress` figures, for one day or for the window.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SurfaceFigures {
     /// `compress` rows.
     pub compress_rows: u64,
@@ -71,6 +71,17 @@ impl SurfaceFigures {
         unknown_saved_rows: 0,
     };
 
+    /// The figures of several surfaces or days as one.
+    ///
+    /// Test: `the_text_shows_the_figures_of_tm_savings_status`,
+    /// `unknown_savings_read_unknown_or_at_least`.
+    pub fn sum<'a>(figures: impl IntoIterator<Item = &'a Self>) -> Self {
+        figures.into_iter().fold(Self::ZERO, |mut sum, other| {
+            sum.add(other);
+            sum
+        })
+    }
+
     /// Add `other`'s rows. Unknown is `null` only while no row is known.
     fn add(&mut self, other: &Self) {
         self.compress_rows = self.compress_rows.saturating_add(other.compress_rows);
@@ -91,7 +102,7 @@ impl SurfaceFigures {
 }
 
 /// One day of the trend.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrendDay {
     /// UTC date, `YYYY-MM-DD`.
     pub day: String,
@@ -104,7 +115,9 @@ pub struct TrendDay {
 }
 
 /// The answer of the `savings_trend` tool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+///
+/// #11038: `tm tui` reads the tool's JSON back into this type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavingsTrend {
     /// Oldest day first, one entry per day of the window.
     pub days: Vec<TrendDay>,
@@ -114,7 +127,7 @@ pub struct SavingsTrend {
     pub rewrite: RewriteState,
     /// Set when the ledger exists and could not be read: there are no figures,
     /// which is not a zero.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read_errors: Vec<String>,
 }
 

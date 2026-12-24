@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use chrono::NaiveDate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::core::folded_file::LineFold;
 use crate::core::savings_opportunity::{
@@ -64,7 +64,7 @@ pub fn window_totals(report: &StatusReport) -> WindowTotals {
 ///
 /// Why: the switch is an environment variable of the hook process, which the
 /// doctor's own environment does not show; the hook's rows do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", content = "as_of", rename_all = "snake_case")]
 pub enum RewriteState {
     /// The hook considered Bash calls for the rewrite on this day.
