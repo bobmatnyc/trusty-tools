@@ -325,9 +325,9 @@ whenever `<base>` advanced after the merge.
 ## Rollup Merge — Reviewed PRs Land as One
 
 Reviewed PRs waiting for a pin reach main as ONE rollup: one PR, one CI run,
-one remote build gate, one pin (owner ruling). Review stays per PR; only delivery is
-batched. The CI run covers the tests the batch affects plus every required merge
-check. A batch owes no full regression run; that belongs to the release
+one pin (owner ruling). Review stays per PR; only delivery is batched. The CI run
+covers the tests the batch affects plus every required merge check, once. A
+remote run holds only what CI does not run ("CI and the gate" below). A batch owes no full regression run; that belongs to the release
 candidate (`references/test-scope.md`, "When the Full Regression Runs").
 
 **Roles.** The Architect sends the member list in merge order: PR number,
@@ -362,8 +362,15 @@ in the same rollup.
 **CI and the gate.** One CI wait per head. Confirm every required context by
 name from `scripts/required-checks.sh` (8 on main, including "CI gate"); a
 duplicate CI run at the same head can hold `mergeStateStatus` BLOCKED until it
-settles. Run one remote build gate per head, only on the Architect's GO, scoped to the
-crates the members touch plus their direct dependents. Wait with one
+settles. A remote run never repeats a test or check that CI runs. It holds only
+what CI does not run, for example:
+
+- ignored or live tests that the members change;
+- another platform or runtime version;
+- the named new tests on their failing commit.
+
+It runs at most once per head, only on the Architect's GO. When CI covers
+everything, there is no remote run. Wait with one
 background loop at a 60 s interval and one blocking wait, not a turn per read.
 A red check: name the failing member from the log, drop it, re-run once; a
 second red goes to the Architect.
@@ -375,7 +382,7 @@ read the resolution, scan the delta, and push once.
 **Landing.** Main requires linear history. The rollup branch holds the member
 merge commits, but it lands as ONE squash commit whose message lists every
 member PR and its reviewed commit; member commits do not land by id. The pin
-ask carries the head, member table, checks and gate result.
+ask carries the head, member table, checks and any remote run's result.
 
 **After the merge,** each owner session closes its member PRs with a pointer to
 the squash commit and moves its issues to Merged. Left-out members go to the

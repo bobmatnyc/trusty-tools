@@ -38,21 +38,34 @@ build):
 
 - The serial `cargo test --no-fail-fast` harness, a release-profile build and
   `cargo install --locked` are the evidence.
-- Nextest-only runs, targeted-only runs and a debug binary are never proof.
+- The full `ci.yml` run ([step 4a](#release-steps)) counts as test evidence at
+  the exact candidate commit. It runs nextest over the workspace, plus the doc
+  tests.
+- The release gate adds what that run leaves out:
+  - the ignored and live tests;
+  - `trusty-code-gui`, which the workspace run excludes: its tests and its
+    minimum-toolchain (MSRV) check;
+  - the Python suite, on the Python version the users run.
+- A targeted run and a debug binary are never proof.
 
 ### Release scale: SMALL or LARGE
 
 The larger class wins whenever any condition matches. The scale changes the
 gate set only, not what a release must prove.
 
-🔴 **Both scales: the full regression is green at the exact candidate commit
-before publish** (#14240). The candidate commit is the commit
-that is tagged and published. A changed commit needs a new run, and the squash
-merge of a release PR makes a new commit. Without passing evidence at that
-commit, do not publish. The run is the full `ci.yml` run in
-[step 4a](#release-steps). The rule for every project is in
+🔴 **LARGE: the full regression is green at the exact candidate commit before
+publish** (#14240). It is the full `ci.yml` run plus the additions listed under
+"Release lane" above. The candidate commit is the commit that is tagged and
+published. A changed commit needs a new run, and the squash merge of a release
+PR makes a new commit. Without passing evidence at that commit, do not publish.
+Only the owner may waive this evidence. The rule for every project is in
 [test-scope.md](../../content/skills/tm-workflow/references/test-scope.md),
 "When the Full Regression Runs".
+
+**SMALL: open question.** Today a SMALL release runs the gate set in its row
+below, and step 4a asks for the full `ci.yml` run on every crate release.
+Whether the full regression, additions included, applies to SMALL is not
+decided.
 
 | Release scale | Gate set |
 |---|---|
@@ -166,6 +179,11 @@ The SMALL/LARGE classification above is the current release gate.
    step of phase 1, not after the first red `--check-only` run — evidence:
    identical `prepublish-gate` FAIL across all 7 crates on branch
    `chore/release-trusty-mpm-2026-09-13` at `3951537e2` (2026-09-13).
+4c. 🔴 **Check the green regression result at the release commit by hand before
+   you push a release tag** (#14240). The release scripts and workflows do not
+   yet enforce this in every case. Until they do, push no release tag without
+   that check. A reason in `PREFLIGHT_GATE_UNVERIFIED` is not a waiver; only the
+   owner waives regression evidence.
 5. Create the tag: `git tag <crate-name>-v<version>`.
 6. Push the tag: `git push origin <crate-name>-v<version>`.
 7. Run `scripts/check-publish-ready.sh <crate-name>` (or
@@ -217,6 +235,8 @@ The SMALL/LARGE classification above is the current release gate.
 
 Every numbered build of the iOS app in `assistants-app-native/` goes to internal
 TestFlight. It runs on a Mac with a team in Local.xcconfig; CI has none.
+Today no full regression run is part of these steps. Whether it applies to
+internal TestFlight builds is an open question (#14240).
 
 1. Bump `CURRENT_PROJECT_VERSION` in `assistants-app-native/project.yml` in a
    PR, then run `xcodegen generate` on the release Mac after it merges.

@@ -46,7 +46,9 @@ A full regression run is the project's whole test corpus. These rules hold for
 every project (#14240):
 
 1. **Compatible PRs land as a batch.** The batch gets one combined CI run: the
-   tests its changes affect, plus every required merge check. `SKILL.md`,
+   tests its changes affect, plus every required merge check. A lock file or
+   toolchain change affects every package, so its CI run covers all of them.
+   `SKILL.md`,
    "Rollup Merge", holds the procedure.
 2. **The full regression runs before a version is published.** It runs on the
    exact release candidate commit. Publishing needs passing regression evidence
