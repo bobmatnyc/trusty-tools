@@ -152,7 +152,7 @@ name        = "trusty-review"
 # 0.42.5 -> 0.43.0 (#13701): MINOR for a feature (review is off unless the user
 # configured a model connector). 0.42.5 is live on crates.io and on main. The
 # root `[workspace.dependencies]` row is widened to `version = "0.43"`.
-version     = "0.43.0"
+version     = "0.44.0"
 edition     = "2024"
 rust-version.workspace = true
 license.workspace      = true

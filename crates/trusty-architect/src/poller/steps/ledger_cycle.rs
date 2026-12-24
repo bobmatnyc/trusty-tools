@@ -93,7 +93,11 @@ pub fn ledger_step<T: Tmux + ?Sized>(
         let live = live_trace(&cfg.read_inbox, now);
         run.log.push(live_line(&live));
     }
-    steps.set_shim_failing(&run.failing);
+    // #13834: logged here, so a cycle that then fails still shows it.
+    if !steps.set_shim_failing(&run.failing) {
+        let line = "ledger shim ERROR its failures were not saved; the next process reads old ones";
+        run.log.push(line.to_owned());
+    }
     run
 }
 

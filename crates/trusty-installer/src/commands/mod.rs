@@ -36,6 +36,7 @@ pub mod archive_plist;
 pub mod events_plist;
 // #12443: `tm install` and `tm fleet init --no-launch` once trusty-mpm lands.
 pub mod fleet_init_step;
+pub mod git_prereq; // #14000
 pub mod install;
 pub mod install_gate;
 pub mod lifecycle;
@@ -82,6 +83,8 @@ pub mod python_prereq; // #13349
 pub mod test_support;
 pub mod tmux_gap;
 pub mod ui;
+// #13842: `tctl uninstall trusty-review`.
+pub mod uninstall;
 pub mod up;
 pub mod update_engine;
 pub mod updates;

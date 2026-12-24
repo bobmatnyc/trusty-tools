@@ -983,3 +983,42 @@ fn a_broker_left_on_the_old_binary_is_not_clean_13675() {
     );
     assert!(clean.all_ok);
 }
+
+/// Why (#13770): a bare `tctl upgrade` treated an absent trusty-review as an
+/// install and put it on every host. A present but broken review binary must
+/// still be repaired.
+/// What: over the bare scope with review's binary absent, no candidate names
+/// trusty-review. Over the scope with it present but answering no version
+/// (`installed` is `None`), review is an install candidate, as before.
+/// Test: This is the test.
+#[tokio::test]
+async fn bare_upgrade_skips_an_absent_review_and_repairs_a_broken_one_13770() {
+    use crate::commands::stable_set::{default_scope_with, stable_set, StableMember};
+    async fn check(set: Vec<StableMember>) -> CheckOutcome {
+        crate::commands::update_engine::check_candidates_with(
+            &set,
+            |_| None,
+            |_| async { Ok(Some("99.0.0".to_owned())) },
+        )
+        .await
+    }
+    let absent = check(default_scope_with(stable_set(), |m| !m.is_opt_in())).await;
+    let offered: Vec<&str> = absent
+        .candidates
+        .iter()
+        .map(|c| c.crate_name.as_str())
+        .collect();
+    assert!(!offered.contains(&"trusty-review"), "{offered:?}");
+    assert!(offered.contains(&"trusty-search"), "{offered:?}");
+
+    let broken = check(default_scope_with(stable_set(), |_| true)).await;
+    let review = broken
+        .candidates
+        .iter()
+        .find(|c| c.crate_name == "trusty-review")
+        .expect("a present but broken review is still upgraded");
+    assert!(
+        review.is_install && review.installed.is_none(),
+        "{review:?}"
+    );
+}

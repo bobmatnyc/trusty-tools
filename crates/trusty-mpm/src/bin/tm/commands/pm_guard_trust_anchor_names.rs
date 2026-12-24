@@ -136,6 +136,7 @@ impl Anchors {
     /// Whether one pattern segment could spell an anchor component name, or
     /// end in a protected extension (#12419).
     fn pattern_could_be(&self, seg: &[Tok]) -> bool {
+        crate::commands::pm_guard_work_budget::spend(seg.len() * (self.names.len() + 1));
         let folded = fold_tokens(seg);
         let tail: String = seg
             .iter()
@@ -282,9 +283,14 @@ fn read_tokens(word: &str, plain_only: bool) -> Vec<Tok> {
     let chars: Vec<char> = word.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
+    crate::commands::pm_guard_work_budget::spend(word.len());
     while i < chars.len() {
         let c = chars[i];
         i += 1;
+        // Each of these may read the rest of the word.
+        if matches!(c, '[' | '`' | '{' | '$') {
+            crate::commands::pm_guard_work_budget::spend(chars.len() - i);
+        }
         let tok = match c {
             '/' => Tok::Slash,
             '*' => Tok::Many,

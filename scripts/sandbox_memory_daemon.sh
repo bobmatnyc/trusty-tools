@@ -17,7 +17,9 @@
 #            <dir>/bin/trusty-memory serve --foreground
 #   No other variable reaches the daemon: no token, no API key, no OPENROUTER*,
 #   ANTHROPIC*, GITHUB* or SLACK* name. KNOBS (pass through only when the
-#   caller exported them): RUST_LOG.
+#   caller exported them): RUST_LOG, and TRUSTY_MEMORY_RULINGS_PALACES (#13551;
+#   a comma list of palace ids whose rulings the daemon folds into recall, so a
+#   live check can prove a folded ruling; unset, the daemon sees no such name).
 #   Data dir and socket: trusty-common's `resolve_data_dir("trusty-memory")`
 #   (crates/trusty-common/src/data_dir.rs) returns
 #   `$TRUSTY_DATA_DIR_OVERRIDE/trusty-memory`, and the daemon binds
@@ -42,7 +44,8 @@
 #   `--stop DIR`, the script signals that pid after checking that its argv
 #   holds the token `<dir>/bin/trusty-memory serve --foreground`. It sends TERM,
 #   waits up to 10 s, sends KILL only if the argv check still holds, and waits
-#   up to 5 s more. It reports success only when the process is dead. It never
+#   up to 5 s more. `--stop` first drops <dir>/sandbox.stopping so the launcher
+#   reports a stop, not "exited before binding" (#13893). It reports success only when the process is dead. It never
 #   uses pkill, killall, a name match, launchctl or `trusty-memory stop`.
 #   Readiness: the script waits up to 60 s (SANDBOX_SOCKET_WAIT_SECS) for the
 #   socket and prints its path, or says it timed out.
@@ -81,7 +84,7 @@ case "${BASH_SOURCE[0]}" in */*) SIP_DIR="${BASH_SOURCE[0]%/*}" ;; *) SIP_DIR=. 
 . "$SIP_DIR/lib/sandbox_install_paths.sh"
 
 # Passed through from the caller only when exported — never a credential.
-KNOBS="RUST_LOG"
+KNOBS="RUST_LOG TRUSTY_MEMORY_RULINGS_PALACES"
 # The sbin dirs hold `sysctl`; without it the daemon misreads RAM and picks
 # the Degraded tier. Neither holds a credential.
 SANDBOX_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
@@ -194,7 +197,9 @@ stop_recorded() {
     echo "sandbox_memory_daemon: pid $pid already dead; removed sandbox.pid"
     return 0
   fi
-  terminate_owned "$pid" "$dir" || return 1
+  # #13893: tell the launcher this exit is a requested stop, not a failed start.
+  : > "$dir/sandbox.stopping" 2>/dev/null || true
+  terminate_owned "$pid" "$dir" || { rm -f "$dir/sandbox.stopping"; return 1; }
   rm -f "$pidfile"
   echo "sandbox_memory_daemon: stopped pid $pid"
 }
@@ -355,6 +360,7 @@ if [ -f "$SANDBOX/sandbox.pid" ]; then
 fi
 
 mkdir -p "$SANDBOX/home" "$SANDBOX/data" "$SANDBOX/bin"
+rm -f "$SANDBOX/sandbox.stopping"
 ln -sfn "$BIN" "$LINK"
 
 CHILD=""
@@ -390,6 +396,11 @@ if [ -S "$SOCKET" ]; then
   echo "sandbox_memory_daemon: listening on $SOCKET"
 elif is_alive "$CHILD"; then
   echo "sandbox_memory_daemon: no socket at $SOCKET after ${SOCKET_WAIT_SECS}s; the daemon is still starting" >&2
+elif [ -e "$SANDBOX/sandbox.stopping" ]; then
+  # #13893: a `--stop` ended the daemon while this poll ran (the socket may have
+  # been bound and removed between two polls); that is a stop, not a failed start.
+  rm -f "$SANDBOX/sandbox.stopping"
+  echo "sandbox_memory_daemon: the daemon was stopped by --stop during start-up"
 else
   echo "sandbox_memory_daemon: the daemon exited before binding $SOCKET" >&2
 fi

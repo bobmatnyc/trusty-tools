@@ -4,12 +4,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::ErrorStore;
-use crate::error_capture::rotation::RotationPolicy;
+use crate::error_capture::rotation::{RotationPolicy, rotate_if_due};
 use crate::error_capture::test_hook::{self, Point};
 use crate::error_capture::types::CapturedError;
+use crate::file_lock::LockTimeout;
 
 fn record(msg: &str) -> CapturedError {
     CapturedError {
@@ -56,8 +57,8 @@ fn append_releases_the_store_lock_before_touching_disk() {
 }
 
 /// #8028 fail-open arm: another descriptor holds the rotation lock and never
-/// lets go. The append returns within the hot-path bound, refuses and counts
-/// the disk write, keeps the record in memory, and leaves the file as it was.
+/// lets go. The append gives up at the hot-path bound, refuses and counts the
+/// disk write, keeps the record in memory, and leaves the file as it was.
 #[test]
 fn a_held_rotation_lock_refuses_the_write_without_blocking() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -69,18 +70,23 @@ fn a_held_rotation_lock_refuses_the_write_without_blocking() {
     std::fs::write(&path, vec![b'\n'; 128]).expect("seed a due file");
     let store = ErrorStore::with_path_and_rotation(Some(path.clone()), 10, policy);
 
-    let elapsed = crate::file_lock::with_exclusive_lock(&path, || {
-        let started = Instant::now();
+    let refusal = crate::file_lock::with_exclusive_lock(&path, || {
         store.append(record("while wedged"));
-        started.elapsed()
+        rotate_if_due(&path, policy).expect_err("a held lock refuses the rotation")
     })
     .expect("test holds the rotation lock");
 
-    // The pre-fix wait was 2 s; the bound is 50 ms. 1 s leaves slack for a
-    // loaded test host without accepting the old wait.
+    // #13743: `append` waits only in `rotate_if_due`, so check the bound that
+    // call gave up at, not elapsed time, which includes host stalls. The
+    // pre-fix bound was 2 s.
+    let timeout = refusal
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<LockTimeout>())
+        .expect("the refusal is a lock timeout");
     assert!(
-        elapsed < Duration::from_secs(1),
-        "append waited {elapsed:?}"
+        timeout.waited <= Duration::from_millis(50),
+        "append may wait {:?} for the rotation lock",
+        timeout.waited
     );
     assert_eq!(store.refused_disk_writes(), 1);
     assert_eq!(store.len(), 1, "the record is kept in memory");

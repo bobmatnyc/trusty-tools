@@ -11,7 +11,10 @@
 //! [`verify_and_grant`] runs: key, ceremony, challenge age, request, action
 //! hash, live `claude`, device record, verifier, user verification, counter,
 //! counter persist, ceremony finish, claim, mint. Pure orchestration: no
-//! WebAuthn types.
+//! WebAuthn types. #13963: every step before the mint is
+//! [`verify_assertion`], which also refuses a request of another kind; only
+//! a `claude` request reaches the mint, and `presence_computer` records an
+//! approval instead.
 //! Test: `presence_verify_tests.rs`, `presence_verify_failopen_tests.rs`.
 
 use std::collections::HashMap;
@@ -20,9 +23,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::core::presence;
-use crate::core::presence_device::{self, Device, DeviceError};
+use crate::core::presence_device::{self, Device, DeviceError, StoreLock};
 use crate::core::presence_key::GrantKey;
-use crate::core::presence_request::{self, Pending, RequestError};
+use crate::core::presence_request::{self, Kind, Pending, RequestError};
 use crate::core::presence_store::random_bytes;
 use crate::core::twin_identity::ClaudeProcess;
 
@@ -220,6 +223,9 @@ pub enum VerifyError {
     /// No random bytes for a challenge.
     #[error("no random bytes for a challenge: {0}")]
     NoRandom(String),
+    /// The request is of another kind than this path serves (#13963).
+    #[error("the request is of another kind than this approval path serves")]
+    WrongKind,
     /// The grant could not be written; the request is already consumed.
     #[error("the grant could not be written (the request is consumed): {0}")]
     Grant(String),
@@ -242,6 +248,54 @@ pub fn verify_and_grant(
     verifier: &dyn AssertionVerifier,
     assertion: &Assertion,
 ) -> Result<Granted, VerifyError> {
+    // #13963: only a `claude` request reaches the mint.
+    let checked = verify_assertion(env, ceremonies, verifier, assertion, Kind::Claude)?;
+    let claude = ClaudeProcess {
+        pid: checked.pending.pid,
+        start_time: checked.pending.start_time,
+    };
+    let method = checked.device.method();
+    let path = presence::mint(env.root, &claude, &method, &checked.key, env.now)
+        .map_err(VerifyError::Grant)?;
+    drop(checked);
+    Ok(Granted {
+        path,
+        claude,
+        method,
+    })
+}
+
+/// A verified, claimed request, with the device store still locked.
+pub(crate) struct Checked {
+    /// The request, already consumed.
+    pub(crate) pending: Pending,
+    /// The approving device, its counter saved.
+    pub(crate) device: Device,
+    /// The key read once at the start, so no second read can fail after
+    /// the claim.
+    pub(crate) key: GrantKey,
+    /// Held until the caller has recorded the outcome (#8878: a revoke
+    /// either runs first or sweeps what the caller wrote).
+    _lock: StoreLock,
+}
+
+/// Every check of [`verify_and_grant`] up to and including the claim.
+///
+/// Why: #13963 — the `computer_grant` path needs the same checks but must
+/// never reach `presence::mint`.
+/// What: key, ceremony, challenge age, request, kind (a request whose kind
+/// is not `expected` is [`VerifyError::WrongKind`], refused before anything
+/// changes), action hash, live process, device, verifier, user
+/// verification, counter, counter persist, ceremony finish, claim.
+/// Test: `a_claude_verify_refuses_a_computer_request_13963`,
+/// `computer_verify_never_writes_an_architect_grant_13963`.
+pub(crate) fn verify_assertion(
+    env: &VerifyEnv<'_>,
+    ceremonies: &Ceremonies,
+    verifier: &dyn AssertionVerifier,
+    assertion: &Assertion,
+    expected: Kind,
+) -> Result<Checked, VerifyError> {
     let key = (env.key)().ok_or(VerifyError::NoKey)?;
     let challenge = ceremonies
         .current(&assertion.request_id)
@@ -251,6 +305,9 @@ pub fn verify_and_grant(
     }
     let pending: Pending = presence_request::load(env.root, &key, &assertion.request_id, env.now)
         .map_err(VerifyError::Request)?;
+    if pending.kind() != expected {
+        return Err(VerifyError::WrongKind);
+    }
     if pending.action_hash != assertion.action_hash {
         return Err(VerifyError::WrongRequest);
     }
@@ -290,18 +347,11 @@ pub fn verify_and_grant(
         return Err(VerifyError::NoCeremony);
     }
     presence_request::claim(env.root, &key, &pending).map_err(VerifyError::Request)?;
-    let claude = ClaudeProcess {
-        pid: pending.pid,
-        start_time: pending.start_time,
-    };
-    let method = device.method();
-    let path =
-        presence::mint(env.root, &claude, &method, &key, env.now).map_err(VerifyError::Grant)?;
-    drop(lock);
-    Ok(Granted {
-        path,
-        claude,
-        method,
+    Ok(Checked {
+        pending,
+        device,
+        key,
+        _lock: lock,
     })
 }
 

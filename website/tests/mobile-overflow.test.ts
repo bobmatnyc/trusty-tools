@@ -484,3 +484,77 @@ describe('the home section groups use flexible columns', () => {
 		});
 	}
 });
+
+/**
+ * #14150: `@vercel/analytics/sveltekit` subscribed to `$app/stores`, which
+ * SvelteKit 3 replaced with a stub that throws `app_stores_removed`. The throw
+ * ran during hydration, so every page logged a pageerror and the client app
+ * never started: the theme toggle did nothing and links did full page loads.
+ * The checks below load the production build in a real browser and need the
+ * client app running: no pageerror on any page kind, the toggle switches the
+ * theme, a nav link navigates without a document reload, and each navigation
+ * queues a Vercel pageview.
+ */
+const RUNTIME_ROUTES = [
+	'/',
+	'/articles/the-architect',
+	'/tools/trusty-search',
+	'/docs',
+	'/docs/getting-started/install',
+	'/whats-new'
+];
+
+type QueuedCall = [string, { path?: string; route?: string }?];
+
+describe('the client app runs on the production build', () => {
+	for (const route of RUNTIME_ROUTES) {
+		it(`${route} raises no page error`, async () => {
+			const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+			const errors: string[] = [];
+			page.on('pageerror', (error) => errors.push(error.message));
+			try {
+				await page.goto(baseUrl + route, { waitUntil: 'networkidle' });
+				expect(errors, `${route}: ${errors.join(' | ')}`).toEqual([]);
+			} finally {
+				await page.close();
+			}
+		});
+	}
+
+	it('switches the theme from the header toggle', async () => {
+		const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+		try {
+			await page.goto(baseUrl + '/', { waitUntil: 'networkidle' });
+			const isDark = () => page.evaluate(() => document.documentElement.classList.contains('dark'));
+			await page.click('header [role="radio"][aria-label="Dark theme"]');
+			expect(await isDark()).toBe(true);
+			await page.click('header [role="radio"][aria-label="Light theme"]');
+			expect(await isDark()).toBe(false);
+		} finally {
+			await page.close();
+		}
+	});
+
+	it('navigates client-side and queues a pageview for each navigation', async () => {
+		const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+		try {
+			await page.goto(baseUrl + '/', { waitUntil: 'networkidle' });
+			// A full page load discards this marker; a client-side navigation keeps it.
+			await page.evaluate(() => ((window as unknown as { __noReload: boolean }).__noReload = true));
+			await page.click('header nav[aria-label="Main"]:not(details nav) a[href="/docs"]');
+			await page.waitForURL(baseUrl + '/docs');
+			await page.waitForLoadState('networkidle');
+			const state = await page.evaluate(() => {
+				const w = window as unknown as { __noReload?: boolean; vaq?: unknown[] };
+				return { noReload: w.__noReload === true, queue: (w.vaq ?? []) as QueuedCall[] };
+			});
+			expect(state.noReload, 'clicking /docs reloaded the document').toBe(true);
+			// The beacon script 404s on this local server, so every call stays in
+			// `window.vaq`, the queue `@vercel/analytics` fills before it loads.
+			const paths = state.queue.filter(([kind]) => kind === 'pageview').map(([, e]) => e?.path);
+			expect(paths, JSON.stringify(state.queue)).toEqual(['/', '/docs']);
+		} finally {
+			await page.close();
+		}
+	});
+});
