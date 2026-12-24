@@ -719,7 +719,10 @@ fn follow(s: &Store, msg: &str) -> R {
         s.ok(json!([{"op": "prune", "answered_hours": 0}]))?;
         return Ok(());
     }
-    assert!(msg.contains("run close <id> on each"), "no step in: {msg}");
+    assert!(
+        msg.contains("run close <id> --outcome <text> on each"),
+        "no step in: {msg}"
+    );
     let named = ids_in(msg);
     assert!(!named.is_empty(), "no record named: {msg}");
     for id in named {
@@ -860,22 +863,43 @@ fn ledger_writer_size_refusal_says_when_one_item_can_never_fit() -> R {
     Ok(())
 }
 
-/// #12622: when goals fill the store, which neither prune nor close removes,
-/// the refusal blames them and not a small write.
-#[test]
-fn ledger_writer_size_refusal_says_when_goals_fill_the_store() -> R {
+/// A store that goals fill, just under the 16 KB bar.
+fn store_of_goals() -> Result<Store, Box<dyn std::error::Error>> {
     let s = Store::new()?;
     let goals = (0..40).map(
         |_| json!({"op": "add", "kind": "G", "title": "g".repeat(120), "finish": "f".repeat(160)}),
     );
     s.ok(Value::Array(goals.collect()))?;
+    Ok(s)
+}
+
+/// #12622: when goals fill the store, which neither prune nor close removes,
+/// the refusal blames them and not a small write, and does not promise that
+/// shortening them is enough: no command changes `finish` or `maps`.
+#[test]
+fn ledger_writer_size_refusal_says_when_goals_fill_the_store() -> R {
+    let s = store_of_goals()?;
     let msg = refuse(&s, &wide_adds(4, 160))?;
     assert_named_ids_are_real(&s, &msg);
     assert!(
-        msg.contains("the goals and the session record alone take ")
+        msg.contains("the goals and the session record take ")
+            && msg.contains("this write cannot fit in the store as it is")
+            && msg.contains("may not be enough")
             && !msg.contains("too large by itself"),
         "{msg}"
     );
+    Ok(())
+}
+
+/// #12622: the size the refusal gives for the goals and the session record
+/// counts a session record the write itself changes; here that is all of it.
+#[test]
+fn ledger_writer_size_refusal_counts_the_session_record_it_writes() -> R {
+    let s = store_of_goals()?;
+    let msg = refuse(&s, &wide_session())?;
+    let size = msg.split(' ').nth(3).ok_or("no size in the refusal")?;
+    let want = format!("the goals and the session record take {size} B,");
+    assert!(msg.contains(&want), "{msg}");
     Ok(())
 }
 
@@ -909,7 +933,7 @@ fn ledger_writer_size_refusal_says_when_no_record_is_prunable() -> R {
         "{msg}"
     );
     assert!(
-        msg.contains("run close <id> on each, then repeat this write: th-D01 open ("),
+        msg.contains("<text> on each, then repeat this write: th-D01 open ("),
         "{msg}"
     );
     assert!(!msg.contains("prunable now"), "{msg}");
@@ -934,7 +958,10 @@ fn ledger_writer_size_refusal_does_not_offer_the_done_records() -> R {
     for done in ["th-D21", "th-D22", "th-T0"] {
         assert!(!msg.contains(done), "{done} frees nothing more: {msg}");
     }
-    assert!(msg.contains("run close <id> on each"), "{msg}");
+    assert!(
+        msg.contains("run close <id> --outcome <text> on each"),
+        "{msg}"
+    );
     Ok(())
 }
 

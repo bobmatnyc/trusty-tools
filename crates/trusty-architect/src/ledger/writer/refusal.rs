@@ -83,7 +83,7 @@ impl Refused<'_> {
             left = self.size_without(&gone, gone.len())?;
             if self.fits(left) {
                 return Ok(format!(
-                    "{head}; prune alone cannot make this write fit; finish the records below, run close <id> on each, then repeat this write: {}",
+                    "{head}; prune alone cannot make this write fit; finish the records below, run close <id> --outcome <text> on each, then repeat this write: {}",
                     named.join(", ")
                 ));
             }
@@ -129,6 +129,8 @@ impl Refused<'_> {
     /// Why nothing helps, when `left` bytes remain with every closable record
     /// gone: the write itself, or the goals and session record, which neither
     /// prune nor close removes. The larger of the two is the one to shorten.
+    /// No command changes a goal's `finish` or `maps`, so shortening the
+    /// goals and session record is never promised to be enough.
     fn too_large(&self, on_disk: &BTreeMap<String, String>, left: usize) -> String {
         let mut wrote: Vec<(usize, String)> = records(self.st)
             .into_iter()
@@ -144,12 +146,15 @@ impl Refused<'_> {
                 Some(_) => None,
             })
             .collect();
+        let mut session = 0;
         if self.ops.iter().any(|op| matches!(op, Op::Session(_))) {
-            let bytes = to_python_json(&self.st.session, false).map_or(0, |t| t.len());
-            wrote.push((bytes, format!("the session record ({bytes} B)")));
+            session = to_python_json(&self.st.session, false).map_or(0, |t| t.len());
+            wrote.push((session, format!("the session record ({session} B)")));
         }
         let written: usize = wrote.iter().map(|(bytes, _)| bytes).sum();
         let rest = left.saturating_sub(written);
+        // The text names the session record, so it counts one this write changes.
+        let kept = rest + session;
         let parts = wrote.len();
         match wrote.into_iter().max() {
             Some((_, largest)) if written >= rest => {
@@ -159,7 +164,7 @@ impl Refused<'_> {
                 )
             }
             _ => format!(
-                "the goals and the session record alone take {rest} B; shorten goal titles or the session record first"
+                "the goals and the session record take {kept} B, so this write cannot fit in the store as it is; shortening goal titles or the session record may not be enough, since no command changes a goal's finish or maps"
             ),
         }
     }

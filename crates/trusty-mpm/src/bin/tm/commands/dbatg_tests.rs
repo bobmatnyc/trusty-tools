@@ -274,6 +274,53 @@ async fn dbatg_cli_show_warns_on_stderr_past_the_size_bar_only() {
     }
 }
 
+/// A batch that brings an empty store near the 16 KB bar, and one that store
+/// then refuses.
+fn size_bar_ops() -> (Value, Value) {
+    let mut ops = vec![serde_json::json!({"op": "add", "kind": "G", "title": "g"})];
+    ops.extend((0..60).map(|i| {
+        serde_json::json!({"op": "add", "kind": "D", "goal": "th-G01",
+            "title": format!("open {i:02} {}", "t".repeat(100))})
+    }));
+    let seed = Value::Array(ops.clone());
+    (seed, Value::Array(ops.split_off(41)))
+}
+
+/// #12622: the `close` command a size-bar refusal gives parses as
+/// `tm dbatg` arguments once its placeholders are filled, so a required flag
+/// it leaves out fails here; run as given, it closes the record.
+#[tokio::test]
+async fn dbatg_size_refusal_close_command_parses_and_runs() {
+    let (_dir, root) = project();
+    let own = Some("pm-a");
+    let (seed, write) = size_bar_ops();
+    let out = offline(&root, own, &["batch"], &seed.to_string()).await;
+    assert_eq!(out.error, None);
+    let out = offline(&root, own, &["batch"], &write.to_string()).await;
+    let (_, msg) = out.error.expect("refused");
+    let command = msg
+        .split_once("run ")
+        .and_then(|(_, rest)| rest.split_once(" on each"))
+        .map(|(command, _)| command)
+        .expect("a command in the refusal");
+    let argv: Vec<&str> = command
+        .split(' ')
+        .map(|word| match word {
+            "<id>" => "th-D01",
+            "<text>" => "merged",
+            _ => word,
+        })
+        .collect();
+    let full: Vec<&str> = ["dbatg"].iter().chain(&argv).copied().collect();
+    let verb = match DbatgOnly::try_parse_from(full) {
+        Ok(only) => only.args.verb,
+        Err(e) => panic!("{command:?} does not parse: {e}"),
+    };
+    assert!(matches!(verb, DbatgVerb::Close { .. }), "{command:?}");
+    let out = offline(&root, own, &argv, "").await;
+    assert_eq!((out.stdout.as_str(), out.error), ("th-D01\n", None));
+}
+
 /// #12622 criterion 3: the CLI (daemon up and down) and the MCP tool give the
 /// same size-bar refusal, which names records of the store and leaves
 /// `state.json` as it was.
@@ -281,18 +328,12 @@ async fn dbatg_cli_show_warns_on_stderr_past_the_size_bar_only() {
 async fn dbatg_cli_and_mcp_give_the_same_size_refusal() {
     let (_dir, root) = project();
     let own = Some("pm-a");
-    let mut ops = vec![serde_json::json!({"op": "add", "kind": "G", "title": "g"})];
-    ops.extend((0..60).map(|i| {
-        serde_json::json!({"op": "add", "kind": "D", "goal": "th-G01",
-            "title": format!("open {i:02} {}", "t".repeat(100))})
-    }));
-    let seed = Value::Array(ops.clone()).to_string();
-    let out = offline(&root, own, &["batch"], &seed).await;
+    let (seed, write) = size_bar_ops();
+    let out = offline(&root, own, &["batch"], &seed.to_string()).await;
     assert_eq!(out.error, None);
     let path = root.join(".trusty-mpm/dbatg/pm-a/state.json");
     let before = std::fs::read(&path).expect("state");
 
-    let write = Value::Array(ops.split_off(41));
     let stdin = write.to_string();
     let (code, msg) = offline(&root, own, &["batch"], &stdin)
         .await
@@ -300,7 +341,7 @@ async fn dbatg_cli_and_mcp_give_the_same_size_refusal() {
         .expect("refused");
     assert_eq!(code, 2, "{msg}");
     assert!(
-        msg.contains("run close <id> on each, then repeat this write: th-D01 open ("),
+        msg.contains("<text> on each, then repeat this write: th-D01 open ("),
         "{msg}"
     );
     let params = serde_json::json!({"op": "batch", "request_id": "r1", "ops": write,
