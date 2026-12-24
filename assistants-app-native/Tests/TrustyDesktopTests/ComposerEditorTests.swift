@@ -138,6 +138,32 @@ private final class RefusingTransport: URLProtocol, @unchecked Sendable {
         }
     }
 
+    func testTheOpenEditorIsNeverNarrowerThanTheBoxAtRest() async throws {
+        for (size, sidebar) in [(CGSize(width: 770, height: 570), true), (CGSize(width: 960, height: 650), false),
+                                (CGSize(width: 1600, height: 900), true), (CGSize(width: 2560, height: 1300), true)] {
+            UserDefaults.standard.set(sidebar, forKey: "desktop.sidebarVisible")
+            defer { UserDefaults.standard.removeObject(forKey: "desktop.sidebarVisible") }
+            store.drafts[one] = "Synthetic"
+            try await mount(size: size)
+            let resting = try field()
+            click(CGPoint(x: resting.minX + 40, y: resting.midY))
+            try await settle()
+            let open = try field()
+            XCTAssertGreaterThan(open.width, resting.width, "\(size)") // the field no longer shares its row
+            XCTAssertGreaterThan(open.height, resting.height * 3, "\(size)")
+            XCTAssertEqual(open.midX, size.width / 2, accuracy: 8, "\(size)")
+            XCTAssertGreaterThanOrEqual(open.minX, 0)
+            XCTAssertLessThanOrEqual(open.maxX, size.width)
+            window.orderOut(nil)
+        }
+        for width in stride(from: CGFloat(320), through: 3000, by: 40) {
+            let rest = CGSize(width: ChatColumn(referenceWidth: DesktopComposer.maxWidth, minimumInset: 16).contentWidth(in: width), height: 48)
+            let open = ComposerStage.openSize(resting: rest, window: CGSize(width: width, height: 800))
+            XCTAssertGreaterThanOrEqual(open.width, rest.width)
+            XCTAssertLessThanOrEqual(open.width, max(ComposerStage.widest, rest.width))
+        }
+    }
+
     func testAFailedSendClosesTheEditorAndKeepsTheDraftAndThreadsKeepTheirOwn() async throws {
         store.drafts[one] = "Keep these words"
         store.drafts[two] = "Other words"

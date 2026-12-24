@@ -9,6 +9,16 @@ struct ComposerStage: Layout {
     let expanded: Bool
     /// Window width to the left of this view (the Mac sidebar), so the editor centres on the window.
     var leading: CGFloat = 0
+    /// The composer's own width at rest inside a given chat width.
+    let restingWidth: (CGFloat) -> CGFloat
+
+    static let margin: CGFloat = 8
+    static let widest: CGFloat = 1100
+    /// Never smaller than the box at rest: up to `widest` across, and beyond that only as wide as the box itself.
+    static func openSize(resting: CGSize, window: CGSize) -> CGSize {
+        CGSize(width: max(resting.width, min(widest, window.width - 2 * margin)),
+               height: min(window.height - 2 * margin, max(380, window.height * 0.55, resting.height + 160)))
+    }
 
     struct Cache { var restingHeight: CGFloat = 64 }
     func makeCache(subviews: Subviews) -> Cache { Cache() }
@@ -29,7 +39,8 @@ struct ComposerStage: Layout {
         let window = CGRect(x: bounds.minX - leading, y: bounds.minY, width: bounds.width + leading, height: bounds.height)
         subviews[1].place(at: window.origin, proposal: .init(window.size))
         if expanded {
-            subviews[2].place(at: CGPoint(x: window.midX, y: window.midY), anchor: .center, proposal: .init(window.size))
+            let size = Self.openSize(resting: CGSize(width: restingWidth(bounds.width), height: rest), window: window.size)
+            subviews[2].place(at: CGPoint(x: window.midX, y: window.midY), anchor: .center, proposal: .init(size))
         } else {
             subviews[2].place(at: CGPoint(x: bounds.minX, y: bounds.maxY - rest), proposal: .init(width: bounds.width, height: rest))
         }

@@ -36,7 +36,7 @@ struct PhoneChat: View {
     private var thread: ThreadItem? { store.threads.first { $0.key == store.selection } }
 
     var body: some View {
-        ComposerStage(expanded: editorOpen) {
+        ComposerStage(expanded: editorOpen, restingWidth: composerWidth) {
         VStack(spacing: 0) {
             HStack {
                 WorkspaceMenu(assets: assets, settings: settings) {
@@ -98,7 +98,7 @@ struct PhoneChat: View {
             }
         }.accessibilityHidden(editorOpen)
         ComposerScrim(shown: editorOpen) { setEditor(false) }.ignoresSafeArea()
-        VStack(spacing: 0) { if let thread { chatColumn(phoneInset: 14) { composer(thread) } } }
+        VStack(spacing: 0) { if let thread { chatColumn(phoneInset: 14, fills: editorOpen) { composer(thread) } } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onDisappear { voiceChat.disconnect() }
@@ -126,15 +126,27 @@ struct PhoneChat: View {
     }
 
     @ViewBuilder
-    private func chatColumn<Content: View>(phoneInset: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+    private func chatColumn<Content: View>(phoneInset: CGFloat, fills: Bool = false, @ViewBuilder content: () -> Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             content()
-                .frame(maxWidth: 960)
-                .padding(.horizontal, widthClass == .compact ? 32 : 64)
+                .frame(maxWidth: fills ? .infinity : 960)
+                .padding(.horizontal, fills ? 0 : padInset)
                 .frame(maxWidth: .infinity)
         } else {
-            ChatColumn(referenceWidth: 820) { content().padding(.horizontal, phoneInset) }
+            (fills ? ChatColumn.full : ChatColumn(referenceWidth: 820)) { content().padding(.horizontal, fills ? 0 : phoneInset) }
         }
+    }
+
+    private var padInset: CGFloat { widthClass == .compact ? 32 : 64 }
+
+    private func composerWidth(in width: CGFloat) -> CGFloat {
+        Self.composerWidth(in: width, padInset: UIDevice.current.userInterfaceIdiom == .pad ? padInset : nil)
+    }
+
+    /// The message box's width at rest, as `chatColumn` lays it out; `padInset` is nil on an iPhone.
+    static func composerWidth(in width: CGFloat, padInset: CGFloat?) -> CGFloat {
+        if let padInset { return min(960, width - 2 * padInset) }
+        return ChatColumn(referenceWidth: 820).contentWidth(in: width) - 28
     }
 
     private func conversation(_ thread: ThreadItem) -> some View {
@@ -298,10 +310,9 @@ struct PhoneChat: View {
                 }
             } catch { store.errors[key] = error.localizedDescription }
         }
-        .padding(editorOpen ? EdgeInsets(top: 4, leading: 10, bottom: 10, trailing: 10) : EdgeInsets(top: 8, leading: 0, bottom: 5, trailing: 0))
-        .frame(maxWidth: editorOpen ? 720 : nil, maxHeight: editorOpen ? 440 : nil)
+        .padding(editorOpen ? EdgeInsets(top: 4, leading: 6, bottom: 6, trailing: 6) : EdgeInsets(top: 8, leading: 0, bottom: 5, trailing: 0))
+        .frame(maxHeight: editorOpen ? .infinity : nil)
         .background(editorOpen ? Foundry.card : Foundry.canvas, in: .rect(cornerRadius: editorOpen ? 30 : 0))
-        .padding(.vertical, editorOpen ? 8 : 0)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(editorOpen ? .isModal : [])
         .accessibilityAction(.escape) { setEditor(false) }

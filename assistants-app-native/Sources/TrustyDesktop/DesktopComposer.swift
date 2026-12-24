@@ -93,7 +93,7 @@ struct DesktopComposer: View {
             }
             inputRow
         }
-        .frame(maxWidth: expanded.wrappedValue ? 760 : .infinity, minHeight: 48, maxHeight: expanded.wrappedValue ? 380 : nil)
+        .frame(maxWidth: .infinity, minHeight: 48, maxHeight: expanded.wrappedValue ? .infinity : nil)
         .background {
             RoundedRectangle(cornerRadius: 24).fill(messageActive ? inputAccent.opacity(0.14) : .clear)
         }
@@ -105,7 +105,6 @@ struct DesktopComposer: View {
             }
         }
         .shadow(color: .black.opacity(expanded.wrappedValue ? 0.25 : 0), radius: 24, y: 8)
-        .padding(expanded.wrappedValue ? 20 : 0)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(expanded.wrappedValue ? .isModal : [])
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: messageActive)

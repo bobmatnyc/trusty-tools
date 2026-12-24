@@ -99,6 +99,7 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         try await settle()
         XCTAssertTrue(original.isFirstResponder)
         XCTAssertGreaterThan(try frame().height, 120)
+        XCTAssertGreaterThan(try frame().width, resting.width)
         XCTAssertEqual(try frame().midX, window.bounds.midX, accuracy: 2)
         original.selectedRange = NSRange(location: 6, length: 9)
 
@@ -119,6 +120,16 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(original.selectedRange, NSRange(location: 6, length: 9))
         XCTAssertEqual(store.drafts[one], "First synthetic line\nSecond synthetic line")
         XCTAssertEqual(store.attachments[one]?.count, 1)
+    }
+
+    func testTheOpenEditorIsWiderThanTheBoxOnEveryScreen() {
+        for (width, inset) in [(320, nil), (390, nil), (440, nil), (932, nil), (507, 32), (744, 64), (820, 64), (1024, 64), (1376, 64)] as [(CGFloat, CGFloat?)] {
+            let rest = CGSize(width: PhoneChat.composerWidth(in: width, padInset: inset), height: 66)
+            let open = ComposerStage.openSize(resting: rest, window: CGSize(width: width, height: 800))
+            XCTAssertGreaterThan(open.width, rest.width, "\(width)")
+            XCTAssertGreaterThan(open.height, rest.height * 3, "\(width)")
+            XCTAssertLessThanOrEqual(open.width, width - 2 * ComposerStage.margin)
+        }
     }
 
     func testEachThreadKeepsItsOwnTextAndSelection() async throws {

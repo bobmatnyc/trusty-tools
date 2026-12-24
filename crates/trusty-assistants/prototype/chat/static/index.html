@@ -208,7 +208,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #editor-scrim.open { display: block; position: fixed; inset: 0; z-index: 59; background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
 #editor-space.open { display: block; flex: none; }
 #compose.editor { --vv-top: 0px; --vv-height: 100dvh; position: fixed; z-index: 60; left: 50%; top: calc(var(--vv-top) + var(--vv-height) / 2); transform: translate(-50%, -50%);
-  width: min(45rem, calc(100vw - 24px)); height: min(26rem, calc(var(--vv-height) - 24px)); display: flex; flex-direction: column; padding: var(--trusty-space-3);
+  /* Wider than the closed box by this card's padding, so the field inside is as wide as the box was. */
+  width: calc(100vw - var(--side-l) - var(--side-r) + 2 * var(--trusty-space-3)); height: min(max(26rem, var(--vv-height) * .55), calc(var(--vv-height) - 24px)); display: flex; flex-direction: column; padding: var(--trusty-space-3);
   border: 1.5px solid var(--trusty-border-strong); border-radius: 28px; background: var(--trusty-card-bg); animation: editor-in .16s ease-out; }
 @keyframes editor-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.96); } }
 #compose.editor #editor-bar { display: flex; flex: none; align-items: center; justify-content: space-between; margin: 0 0 var(--trusty-space-2) var(--trusty-space-2); font-weight: 700; }

@@ -24,7 +24,7 @@ const size = async (w, h) => { F().style.width = w + "px"; F().style.height = h 
 const rect = (id) => { const r = $(id).getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
 const seen = () => ({ open: $("compose").className === "editor", text: $("text").value, sel: [$("text").selectionStart, $("text").selectionEnd],
   chips: $("pending").children.length, focus: D().activeElement && D().activeElement.id });
-const shot = () => ({ ...seen(), vw: W().innerWidth, vh: W().innerHeight, form: rect("compose"), field: rect("text"), send: rect("send"), attach: rect("attach-btn"), close: rect("editor-close") });
+const shot = () => ({ ...seen(), vw: W().innerWidth, vh: W().innerHeight, form: rect("compose"), box: rect("compose-box"), field: rect("text"), send: rect("send"), attach: rect("attach-btn"), close: rect("editor-close") });
 const open = async () => { $("text").focus(); $("text").click(); await sleep(250); };
 const key = (k, x) => { const e = new (W().KeyboardEvent)("keydown", { key: k, bubbles: true, cancelable: true, ...x }); $("text").dispatchEvent(e); return e.defaultPrevented; };
 const attach = async (name) => { const dt = new (W().DataTransfer)(); dt.items.add(new (W().File)(["x"], name)); $("file").files = dt.files; $("file").onchange();
@@ -34,6 +34,9 @@ finish(async () => {
   $("text").focus(); await sleep(50); out.focus_only = seen();
   $("text").value = "Synthetic draft text"; $("text").setSelectionRange(3, 9); await attach("one.txt");
   out.before = seen(); out.events_before = rect("events");
+  out.sizes = {};
+  const both = async (name, w, h) => { await size(w, h); const closed = rect("compose-box"); await open(); out.sizes[name] = { closed, open: rect("compose"), inner: rect("compose-box"), vw: w }; key("Escape"); };
+  await both("phone", 390, 844); await both("small", 320, 568); await both("tablet", 820, 1180); await both("laptop", 1280, 800); await both("wide", 2560, 1200); await size(1000, 900);
   await open(); out.desktop = shot(); out.events_open = rect("events");
   out.modal = { role: $("compose").getAttribute("role"), events_inert: $("events").inert };
   await size(390, 844); out.phone = shot();
@@ -93,6 +96,15 @@ class EditorTests(unittest.TestCase):
                     self.assertGreaterEqual(s[part]["t"], 0)
                     self.assertLessEqual(s[part]["b"], s["vh"], part)
                     self.assertLessEqual(s[part]["r"], s["vw"], part)
+
+    def test_the_open_editor_is_larger_than_the_closed_box_at_every_size(self) -> None:
+        for name, s in self.got["sizes"].items():
+            with self.subTest(name):
+                self.assertGreater(s["open"]["w"], s["closed"]["w"])
+                self.assertGreaterEqual(s["inner"]["w"], s["closed"]["w"] - 4)
+                self.assertGreater(s["open"]["h"], s["closed"]["h"] * 1.8)
+                self.assertGreaterEqual(s["open"]["l"], 0)
+                self.assertLessEqual(s["open"]["r"], s["vw"])
 
     def test_no_way_of_closing_loses_text_selection_or_files(self) -> None:
         want = {k: self.got["before"][k] for k in ("text", "sel", "chips")}

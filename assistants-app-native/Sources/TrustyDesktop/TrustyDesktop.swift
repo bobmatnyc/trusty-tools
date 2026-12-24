@@ -172,7 +172,8 @@ struct DesktopView: View {
 
     @ViewBuilder private var conversation: some View {
         if let thread = store.threads.first(where: { $0.key == store.selection }) {
-            ComposerStage(expanded: editorOpen, leading: sidebarVisible ? sidebarWidth : 0) {
+            ComposerStage(expanded: editorOpen, leading: sidebarVisible ? sidebarWidth : 0,
+                          restingWidth: DesktopChatColumn.layout().contentWidth) {
                 VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     ThreadTitle(name: thread.name) { title in
@@ -236,7 +237,7 @@ struct DesktopView: View {
                                 },
                                 selection: store.draftBox.selection(thread.key), expanded: $editorOpen)
                 .id(thread.key)
-                .modifier(DesktopChatColumn()).padding(.bottom, editorOpen ? 0 : 24)
+                .modifier(DesktopChatColumn(fills: editorOpen)).padding(.bottom, editorOpen ? 0 : 24)
             }.background(Foundry.canvas)
         } else if let agent = store.activeAssistant, store.assistants.contains(agent) {
             VStack {
@@ -479,7 +480,13 @@ struct TrustyDesktopApp: App {
 }
 
 private struct DesktopChatColumn: ViewModifier {
+    /// The opened editor takes the width `ComposerStage` gives it.
+    var fills = false
+    static func layout(fills: Bool = false) -> ChatColumn {
+        fills ? .full : ChatColumn(referenceWidth: DesktopComposer.maxWidth, minimumInset: 16)
+    }
     func body(content: Content) -> some View {
-        ChatColumn(referenceWidth: DesktopComposer.maxWidth, minimumInset: 16) { content }
+        let column = Self.layout(fills: fills)
+        column { content }
     }
 }
