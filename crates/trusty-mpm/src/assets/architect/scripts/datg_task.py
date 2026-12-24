@@ -32,7 +32,7 @@ def wip_count(st):
 
 
 def wip_check(st, new_id):
-    """Adding one more task over the cap: warn (default) or, in refuse mode, raise. The new task is not yet in st."""
+    """Adding one more task over the cap: raise in refuse mode (the default, #13308), else warn. The new task is not yet in st."""
     n, cap = wip_count(st) + 1, wip_cap(st)
     if n <= cap:
         return
@@ -50,7 +50,7 @@ def task_mmdd(task):
 
 
 def task_mode(st):
-    """warn (default) or refuse for the Task check: `[pm] task_ref_mode` in tm's config.toml, the one setting
+    """refuse (default, #13308) or warn for the Task check: `[pm] task_ref_mode` in tm's config.toml, the one setting
     (#12897); a state's config.task_mode is no longer read."""
     return task_tag.mode()
 

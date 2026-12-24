@@ -20,7 +20,8 @@
 # owner-turn record (scripts/relay_provenance.py, which logs every check).
 # #12897: then, before the box is touched, checks for a `Task: <id>` token
 # with an Intent Ledger id (scripts/task_tag.py relay-check; `T93` is not one).
-# The mode is `[pm] task_ref_mode` in tm's config.toml, default warn. Warn:
+# The mode is `[pm] task_ref_mode` in tm's config.toml, default refuse
+# (#13308; 2.0.0 shipped warn). Warn:
 # one stderr line, and the relay goes on. Refuse: exit 1, NO-TASK, nothing
 # typed. If the check itself fails, warn goes on and refuse (or a mode that
 # cannot be read) types nothing (TASK-CHECK). --no-task (a framework cue) and

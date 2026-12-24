@@ -53,7 +53,8 @@ fn task_tag_recordings_replay_clean_against_the_port() {
     // Failure paths (#12897): a refused task-assign relay (exit 3) under
     // `[pm] task_ref_mode = "refuse"`, a dashboard id, and the text that no
     // longer exempts (`URGENT`, a voice marker); a malformed config and each
-    // removed setting are named and give warn.
+    // removed setting are named. #13308: no config, or a malformed one,
+    // refuses (the default); the warn cases set `task_ref_mode = "warn"`.
     assert_eq!(
         replay_all("task_tag"),
         [
@@ -62,6 +63,7 @@ fn task_tag_recordings_replay_clean_against_the_port() {
             "has-tag-none.json",
             "relay-bad-config.json",
             "relay-dash-id.json",
+            "relay-no-config.json",
             "relay-no-task.json",
             "relay-other-kind.json",
             "relay-owner.json",

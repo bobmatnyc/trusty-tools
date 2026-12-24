@@ -61,6 +61,9 @@ class Stub:
             (self.dir / f"capture.{i}").write_text(text)
         self.cwd = tmp_path / "elsewhere"  # never the project root
         self.cwd.mkdir()
+        # #13308: refuse is the default; these tests relay untagged text, so they opt out with warn
+        # unless one sets its own mode. test_task_tag.py checks the default.
+        self.task_ref_mode("warn")
 
     def fail_literal_send(self):
         (self.dir / "fail_literal").write_text("")
@@ -262,7 +265,8 @@ def test_relay_names_a_config_it_cannot_use_on_stderr_12897(tmp_path):
     stub.task_ref_mode("refuse")
     (stub.dir / "cfg" / ".trusty-mpm" / "config.toml").write_text('pm.task_ref_mode = "Refuse"\n')
     out = stub.run(RELAY, "tm-api", TEXT)
-    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    # #13308: a value the reader refuses takes the default, refuse: named on stderr, nothing typed.
+    assert out.returncode == 1 and "tm-api NO-TASK" in out.stdout and stub.calls() == [], out
     assert '[pm] task_ref_mode is "Refuse"' in out.stderr, out
 
 
@@ -278,9 +282,10 @@ def test_relay_dotted_key_refuse_types_nothing_12897(tmp_path):
 def test_relay_check_failure_never_claims_the_file_says_warn_12897(tmp_path):
     stub = Stub(tmp_path, [box(), box(TEXT)])
     stub.task_ref_mode("Refuse")
-    stub.fail_python_from(2, only=True)   # relay-check fails; `task_tag.py mode` falls back to warn
+    stub.fail_python_from(2, only=True)   # relay-check fails; `task_tag.py mode` falls back to the default
     out = stub.run(RELAY, "tm-api", TEXT)
-    assert out.returncode == 0 and out.stdout.startswith("tm-api sent "), out
+    # #13308: the default is refuse, so a check failure on a bad value types nothing.
+    assert out.returncode == 1 and "tm-api TASK-CHECK input=error" in out.stdout and stub.calls() == [], out
     assert '[pm] task_ref_mode is "Refuse"' in out.stderr, out
     assert "(task_ref_mode warn)" not in out.stderr, out
 

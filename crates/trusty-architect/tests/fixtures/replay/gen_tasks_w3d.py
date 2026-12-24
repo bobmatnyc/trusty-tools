@@ -26,6 +26,8 @@ STORE = "local/owner-queue"
 LEDGER = "local/il/.trusty-mpm/datg/state.json"
 # #12897: tm's config.toml under the sandbox HOME, refuse mode for the relay check (task_tag).
 REFUSE = {".trusty-mpm/config.toml": '[pm]\ntask_ref_mode = "refuse"\n'}
+# #13308: refuse is the default, so a warn case names the opt-out.
+WARN = {".trusty-mpm/config.toml": '[pm]\ntask_ref_mode = "warn"\n'}
 
 
 def dump(v):
@@ -62,13 +64,14 @@ def task_tag():
         case("has-tag-il", ["has-tag", "please run it\nTask: aq-T0b@1127"]),
         case("has-tag-dash", ["has-tag", "Task: T1a"]),
         case("has-tag-none", ["has-tag", "no task token here; Task:aq-T0bx is glued"]),
-        case("relay-warn", relay + ["build the parser"]),
-        case("relay-warn-appends", relay + ["build the parser"], files=old),
+        case("relay-warn", relay + ["build the parser"], files=WARN),
+        case("relay-warn-appends", relay + ["build the parser"], files={**old, **WARN}),
+        case("relay-no-config", relay + ["build the parser"]),   # #13308: the default refuses
         case("relay-refuse-config", relay + ["build the parser"], files=REFUSE),
         case("relay-bad-config", relay + ["build the parser"],
              files={".trusty-mpm/config.toml": '[pm]\ntask_ref_mode = "strict"\n'}),
-        case("relay-removed-env", relay + ["build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-        case("relay-removed-file", relay + ["build the parser"], files={"local/task-mode": "refuse\n"}),
+        case("relay-removed-env", relay + ["build the parser"], files=WARN, env={"TASK_TAG_MODE": "refuse"}),
+        case("relay-removed-file", relay + ["build the parser"], files={"local/task-mode": "refuse\n", **WARN}),
         case("relay-tagged", relay + ["Task: aq-T0b build the parser"], files=REFUSE),
         case("relay-dash-id", relay + ["Task: T1a build the parser"], files=REFUSE),
         case("relay-no-task", relay + ["--no-task", "build the parser"], files=REFUSE),

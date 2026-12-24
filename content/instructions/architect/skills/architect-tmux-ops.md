@@ -62,9 +62,10 @@ text: clear it on the next pass only after you capture and confirm that.
 A relay names the task it serves: put `Task: <id>` with an Intent Ledger id
 anywhere in the text, such as `Task: zz-T0x@0101` or `Task: zz-T0x`. A
 dashboard id (`T93`) does not count. Before typing, `relay.sh` checks for it.
-The setting is `[pm] task_ref_mode` in tm's config.toml. In `warn` (the 2.0
-default) a relay without one is sent with one `WARN` line on stderr. In
-`refuse` it exits 1 with `NO-TASK` and types nothing. Two flags, before the
+The setting is `[pm] task_ref_mode` in tm's config.toml. In `refuse` (the
+default from 2.0.1; no setting means refuse) a relay without one exits 1 with
+`NO-TASK` and types nothing. `warn` is the opt-out: the relay is sent with one
+`WARN` line on stderr. Two flags, before the
 session name, skip the check: `--no-task` for a framework cue and `--owner`
 for the owner's own words relayed. No text in the relay skips it.
 

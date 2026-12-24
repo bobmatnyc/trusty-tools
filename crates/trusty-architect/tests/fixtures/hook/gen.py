@@ -9,6 +9,8 @@ fresh temp dir (a project at `{tmp}/proj`, a transcript at `{tmp}/t.jsonl`), set
 and each `task_tag.log_miss(kind, reason, who)` call (stubbed: the real one stamps the wall clock and writes
 the Architect inbox). `task_ref_mode` is the case's ambient task mode: the freeze reads it from
 $TASK_TAG_MODE, which this sets; the Rust port reads `[pm] task_ref_mode` (#12897), which its test sets.
+A case that names no mode records `warn`, the freeze's default: the port's default is `refuse` (#13308), so
+every case states the mode it ran in; tests/hook_fail_open.rs covers the port's default.
 The export's directory is written as `{checkout}` and the temp dir as `{tmp}`; the owner's name in the
 reminders line is written as `<OWNER>` and read from the frozen script, never written here. Every id and
 text is made up; `base-datg` copies tests/fixtures/il/base_datg.
@@ -127,7 +129,7 @@ LS = jl({"type": "user", "message": {"content": "go"}},
             {"type": "tool_use", "name": "Bash", "input": {"command": "ls -la"}}]}})
 
 
-def case(name, files, stdin, env=None, task_ref_mode=None, cwd=None):
+def case(name, files, stdin, env=None, task_ref_mode="warn", cwd=None):   # #13308: warn is the freeze's default
     return {"name": name, "files": files, "stdin": stdin, "env": PROJ if env is None else env,
             "task_ref_mode": task_ref_mode, "cwd": cwd}
 
