@@ -14,10 +14,15 @@
 #                `--mock-llm echo-wait` to the console launcher; each
 #                --doc-root reaches the server argv resolved, none without it
 #                (#13102)
-#     refusals   a relative python, a bad port, an invalid instance and a
+#     refusals   a bad port, an invalid instance and a
 #                --dir under a dot-env-local file, an unknown --mock-llm and a
 #                missing or non-directory --doc-root exit 1; an unknown argument, an unknown backend, console
 #                without binaries and --mock-llm with --backend mock exit 2
+#     python     a --python that is relative, missing, not executable,
+#                unparseable, fails its probe, hangs past the 5 s probe
+#                bound, or is 3.9 or 3.10 exits 1
+#                naming MIN_PYTHON; a 3.11 stub is admitted; the header
+#                states MIN_PYTHON (#14121)
 #     url        the printed URL is 127.0.0.1 and GET / answers 200
 #     threads    GET /api/threads answers 200
 #     cancel     a turn cancelled before its stream is saved `interrupted`,
@@ -108,7 +113,6 @@ expect_refusal() {
 }
 mkdir -p "$TMP_ROOT/envlocal/inner"
 printf 'X=1\n' > "$TMP_ROOT/envlocal/.env.local"
-expect_refusal rel-python 1 --backend mock --python python3 --dir "$DRY"
 expect_refusal bad-port 1 --backend mock --python "$PY" --dir "$DRY" --port 70000
 expect_refusal bad-instance 1 --backend mock --python "$PY" --dir "$DRY" --instance OKG
 expect_refusal env-local 1 --backend mock --python "$PY" --dir "$TMP_ROOT/envlocal/inner"
@@ -120,6 +124,41 @@ expect_refusal two-word-mock-llm 1 --python "$PY" --console-bin "$PY" --ta-bin "
 expect_refusal mock-backend-mock-llm 2 --backend mock --python "$PY" --dir "$DRY" --mock-llm echo
 expect_refusal missing-doc-root 1 --backend mock --python "$PY" --dir "$DRY" --doc-root "$TMP_ROOT/no-such" --dry-run
 expect_refusal file-doc-root 1 --backend mock --python "$PY" --dir "$DRY" --doc-root "$TMP_ROOT/envlocal/.env.local" --dry-run
+
+# ── python version (#14121) ──────────────────────────────────────────────
+# Stub interpreters in the mktemp dir print a fixed version and ignore argv.
+MIN_PY="$(sed -n 's/^MIN_PYTHON="\([0-9.]*\)"$/\1/p' "$LAUNCHER")"
+NEED="needs Python $MIN_PY or later"
+STUBS="$TMP_ROOT/py"
+mkdir -p "$STUBS"
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$STUBS/$1"; chmod +x "$STUBS/$1"; }
+stub py39 'echo 3.9'
+stub py310 'echo 3.10'
+stub py311 'echo 3.11'
+stub garbage 'echo not-a-version'
+stub fails 'exit 1'
+printf '#!/bin/sh\necho 3.12\n' > "$STUBS/noexec"
+# expect_python_refusal NAME PYTHON: exit 1 and a message naming MIN_PY.
+expect_python_refusal() {
+  run "py-$1" --backend mock --python "$2" --dir "$DRY" --dry-run
+  if [ "$RC" -eq 1 ] && grep -q -- "$NEED" "$TMP_ROOT/py-$1.out"; then pass "python $1 refused"
+  else fail "python $1 refused" "exit $RC: $(tail -n 1 "$TMP_ROOT/py-$1.out")"; fi
+}
+expect_eq "header states MIN_PYTHON" "$(grep -c "^#   --python PATH .* $MIN_PY or later" "$LAUNCHER")" 1
+expect_python_refusal relative python3
+expect_python_refusal missing "$STUBS/no-such-python"
+expect_python_refusal not-executable "$STUBS/noexec"
+expect_python_refusal unparseable "$STUBS/garbage"
+expect_python_refusal probe-fails "$STUBS/fails"
+expect_python_refusal old-3.9 "$STUBS/py39"
+expect_python_refusal old-3.10 "$STUBS/py310"
+# A probe that hangs is refused within the launcher's 5 s bound (15 s slack).
+stub hangs 'exec sleep 60'
+T0=$SECONDS
+expect_python_refusal probe-hangs "$STUBS/hangs"
+expect_eq "python probe-hangs bounded" "$(( SECONDS - T0 < 15 ))" 1
+run py-min --backend mock --python "$STUBS/py311" --dir "$DRY" --dry-run
+expect_eq "python $MIN_PY admitted" "$RC" 0
 
 # ── live, mock backend ───────────────────────────────────────────────────
 OUT="$TMP_ROOT/live.out"

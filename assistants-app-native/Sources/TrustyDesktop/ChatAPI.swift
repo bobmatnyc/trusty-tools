@@ -52,6 +52,7 @@ struct TurnStep: Codable {
     var agent: String? = nil
     var text: String? = nil
     var ms: Int? = nil
+    var failed: Bool? = nil
 
     var label: String? {
         switch kind {
@@ -185,7 +186,7 @@ struct ChatAPI {
 
     func move(_ key: ThreadKey, to project: String) async throws -> ThreadItem {
         let item: ThreadItem = try await json(["assistants", key.assistant, "threads", key.thread, "project"], body: ["project": project])
-        guard item.key == key else { throw ChatError("Unexpected thread in project response.") }
+        guard item.key == key, item.project == project else { throw ChatError("Trusty couldn’t confirm the thread move. Refresh to check.") }
         return item
     }
 

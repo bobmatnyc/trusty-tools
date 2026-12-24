@@ -153,7 +153,9 @@ class SessionRequests(unittest.TestCase):
             for method, tail, payload in (
                 ("GET", "writer/project", b""), ("GET", "writer/search-indexes", b""),
                 ("GET", "writer/skills", b""), ("GET", "writer/sign-ins", b""),
-                ("GET", "settings/profile", b""),
+                ("GET", "settings/profile", b""), ("GET", "settings/projects", b""),
+                ("POST", "settings/projects", b'{"id":"demo"}'),
+                ("PATCH", "settings/projects", b'{"id":"demo","action":"link","assistant":"writer","revision":"v1"}'),
                 ("PUT", "writer/project", b'{"project_dir":"/tmp/test"}'),
                 ("PATCH", "settings/profile", b'{"name":"Test"}'),
             ):
@@ -185,6 +187,35 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request("PATCH", "/api/secrets/set", {}, payload), 404)
             self.assertEqual(self.request("POST", path, {}, payload), 404)
             self.upstream.assert_not_called()
+
+    def test_configuration_routes_exclude_remote_and_arbitrary_writes(self):
+        for method, tail in [("GET", "settings/projects"), ("POST", "settings/projects"),
+                             ("PATCH", "settings/projects"), ("PATCH", "writer/hooks"), ("GET", "writer/hooks"), ("GET", "writer/memory"),
+                             ("POST", "writer/media/share"), ("PATCH", "writer/connectors")]:
+            path = "/api/console/assistants/" + tail
+            self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.server.owner_admin = True
+        for tail in ["writer/hooks", "writer/memory", "writer/channels", "writer/connectors/new"]:
+            path = "/api/console/assistants/" + tail
+            self.assertEqual(self.request("PUT", path, self.headers("PUT", path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_hooks_are_local_only(self):
+        self.server.owner_admin = True
+        path = "/api/console/assistants/writer/hooks"
+        for method in ("GET", "PATCH"):
+            self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_unavailable_settings_do_not_reach_console_even_for_owner(self):
+        self.server.owner_admin = True
+        for route in ("instructions", "instructions/suggest", "channels", "connectors",
+                      "assistant-skills", "memory", "media/share"):
+            path = "/api/console/assistants/writer/" + route
+            for method in ("GET", "POST", "PUT", "PATCH"):
+                with self.subTest(route=route, method=method):
+                    self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.upstream.assert_not_called()
 
     def test_console_discovery_requires_advertised_ipv4_loopback(self):
         reply = self.upstream.return_value.getresponse.return_value
