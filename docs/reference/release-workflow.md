@@ -43,9 +43,10 @@ build):
   tests.
 - The release gate adds what that run leaves out:
   - the ignored and live tests;
-  - `trusty-code-gui`, which the workspace run excludes: its tests and its
-    minimum-toolchain (MSRV) check;
-  - the Python suite, on the Python version the users run.
+  - the minimum-toolchain (MSRV) check of `trusty-code-gui`, which the CI job
+    excludes; its tests run in their own CI job;
+  - the `python/trusty-architect` suite on Python 3.14, the version its users
+    run; CI runs it on 3.12.
 - A targeted run and a debug binary are never proof.
 
 ### Release scale: SMALL or LARGE
