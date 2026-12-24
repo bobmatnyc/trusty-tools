@@ -18,7 +18,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{Basis, MessageFacts, Preview, Shown, Signal};
+use super::transactions::{html_text, transaction_of};
+use super::{Basis, MessageFacts, Preview, Shown, Signal, Transaction};
 
 /// The largest decoded body read as a complete preview, in bytes.
 pub const PREVIEW_CAP: usize = 16 * 1024;
@@ -39,7 +40,6 @@ const ACTION_PHRASES: &[&str] = &[
     "respond by",
     "payment due",
     "rsvp",
-    "refund",
 ];
 /// Preview phrases that carry information the owner needs. Keep only.
 const IMPORTANT_PHRASES: &[&str] = &[
@@ -62,8 +62,11 @@ pub struct ProviderMessage {
     pub headers: Vec<(String, String)>,
     /// The message text code read; empty when none was read.
     pub preview: String,
-    /// Whether `preview` holds the whole body.
+    /// Whether `preview` holds the whole body and every text part was read.
     pub preview_complete: bool,
+    /// #13772: the text of the other text parts, HTML with its tags removed,
+    /// so an HTML body unlike the plain one cannot hide a transaction.
+    pub other_text: String,
 }
 
 impl ProviderMessage {
@@ -86,6 +89,8 @@ pub enum Fact {
     Important,
     Preview,
     Evidence,
+    /// #13772: the state of a transaction the message is about.
+    Transaction,
 }
 
 /// One provider field a fact rests on, such as `label:IMPORTANT`,
@@ -103,8 +108,9 @@ pub struct BuiltFacts {
     pub provenance: Vec<Provenance>,
 }
 
-/// SHA-256 hex of everything [`build_facts`] reads: labels, headers and the
-/// preview with its completeness. Any change forces a recheck.
+/// SHA-256 hex of everything [`build_facts`] reads: labels, headers, the
+/// preview with its completeness and the other text parts. Any change forces
+/// a recheck.
 /// Test: `crate::ask::tests::provider_facts_tests::a_changed_preview_forces_a_recheck`.
 pub fn preview_digest(msg: &ProviderMessage) -> String {
     let mut h = Sha256::new();
@@ -124,6 +130,7 @@ pub fn preview_digest(msg: &ProviderMessage) -> String {
     }
     field(b'c', &[u8::from(msg.preview_complete)]);
     field(b'p', msg.preview.as_bytes());
+    field(b'o', msg.other_text.as_bytes());
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -166,8 +173,11 @@ fn phrase_in(preview: &str, phrases: &[&'static str]) -> Option<&'static str> {
 /// important phrase in the subject or body. Code never sets either to `No`:
 /// the absence of a phrase does not prove a message is unimportant, so both
 /// stay `Unknown` otherwise and the rule answers Review (#13772). The
-/// promotions label and bulk headers are recorded as evidence only. Each
-/// fact pushes the provider field it rests on into the provenance.
+/// promotions label and bulk headers are recorded as evidence only.
+/// #13772: the transaction state is `transaction_of` the senders, subjects
+/// and every text part; with an incomplete preview it is `Unclear`, unless
+/// what was read is already `Unresolved`. Each fact pushes the provider field
+/// it rests on into the provenance.
 /// Test: `crate::ask::tests::provider_facts_tests::the_four_cases_hold_through_the_real_source`,
 /// `crate::ask::tests::provider_facts_tests::each_fact_records_its_provider_field`.
 pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
@@ -219,6 +229,21 @@ pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
     } else {
         Signal::Unknown
     };
+    // #13772: a repeated header is read in full, not only its first value.
+    let mut texts: Vec<&str> = msg
+        .headers
+        .iter()
+        .filter(|(n, _)| n.eq_ignore_ascii_case("From") || n.eq_ignore_ascii_case("Subject"))
+        .map(|(_, v)| v.as_str())
+        .collect();
+    texts.extend([msg.preview.as_str(), msg.other_text.as_str()]);
+    let (mut transaction, phrase) = transaction_of(&texts);
+    if let Some(p) = phrase {
+        push(Fact::Transaction, format!("text:phrase:{p}"));
+    }
+    if preview != Preview::Complete && transaction != Transaction::Unresolved {
+        transaction = Transaction::Unclear;
+    }
     if promo {
         push(Fact::Evidence, format!("label:{PROMO_LABEL}"));
         basis.push(Basis::ProviderLabels);
@@ -234,6 +259,7 @@ pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
             important,
             preview,
             basis,
+            transaction,
         },
         provenance: prov,
     }
@@ -258,12 +284,35 @@ fn find_body(part: &Value, mime: &str) -> Option<String> {
         .find_map(|p| find_body(p, mime))
 }
 
+/// Every text part under `part`: whether it is HTML, and its body, or `None`
+/// for one that came without its body or does not decode.
+// #13772: an unread text part makes the preview incomplete.
+fn text_parts(part: &Value, out: &mut Vec<(bool, Option<String>)>) {
+    let mime = part.get("mimeType").and_then(Value::as_str).unwrap_or("");
+    let mime = mime.to_ascii_lowercase();
+    if mime.starts_with("text/") {
+        let filename = part.get("filename").and_then(Value::as_str).unwrap_or("");
+        let empty = part.pointer("/body/size").and_then(Value::as_u64) == Some(0);
+        match part.pointer("/body/data").and_then(Value::as_str) {
+            Some(data) => out.push((mime == "text/html", decode_part(data))),
+            // A named file is an attachment, not a body the owner reads inline.
+            None if !filename.is_empty() || empty => {}
+            None => out.push((false, None)),
+        }
+    }
+    let children = part.get("parts").and_then(Value::as_array);
+    for child in children.into_iter().flatten() {
+        text_parts(child, out);
+    }
+}
+
 /// The [`ProviderMessage`] of a Gmail `format=full` message, or `None`
 /// when `v` is not one (no `id`).
 ///
 /// What: `labelIds`, `payload.headers`, and as preview the first inline
 /// `text/plain` body (else `text/html`) up to [`PREVIEW_CAP`]; a longer body
-/// or a message with only a `snippet` is an incomplete preview.
+/// or a message with only a `snippet` is an incomplete preview. #13772: the
+/// other text parts go to `other_text`; an unread one is incomplete too.
 /// Test: `crate::ask::tests::provider_facts_tests::a_gmail_message_parses_labels_headers_and_preview`.
 pub fn parse_gmail_message(v: &Value) -> Option<ProviderMessage> {
     v.get("id").and_then(Value::as_str)?;
@@ -292,6 +341,23 @@ pub fn parse_gmail_message(v: &Value) -> Option<ProviderMessage> {
         .unwrap_or_default();
     let payload = v.get("payload").cloned().unwrap_or(Value::Null);
     let body = find_body(&payload, "text/plain").or_else(|| find_body(&payload, "text/html"));
+    let mut parts = Vec::new();
+    text_parts(&payload, &mut parts);
+    let all_read = parts.iter().all(|(_, text)| text.is_some());
+    let mut other_text = String::new();
+    for (html, text) in &parts {
+        let Some(text) = text else { continue };
+        if *html {
+            // A tag may stand between two words or inside one: read both ways.
+            for gap in [" ", ""] {
+                other_text.push_str(&html_text(text, gap));
+                other_text.push_str(" . ");
+            }
+        } else if body.as_ref() != Some(text) {
+            other_text.push_str(text);
+            other_text.push_str(" . ");
+        }
+    }
     let (preview, preview_complete) = match body {
         Some(b) if b.len() <= PREVIEW_CAP => (b, true),
         Some(b) => {
@@ -310,6 +376,7 @@ pub fn parse_gmail_message(v: &Value) -> Option<ProviderMessage> {
         label_ids,
         headers,
         preview,
-        preview_complete,
+        preview_complete: preview_complete && all_read,
+        other_text,
     })
 }

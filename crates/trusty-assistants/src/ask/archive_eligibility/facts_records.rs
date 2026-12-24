@@ -28,9 +28,9 @@ use super::provider_facts::{
     BuiltFacts, ProviderMessage, build_facts, parse_gmail_message, preview_digest, shown_of,
 };
 use super::{
-    Decision, Evaluated, FactsCheck, MessageFacts, MessageFactsSource, SharedFacts,
-    archive_eligibility, archive_path, is_archive_or_label, message_ids, no_code_facts,
-    selection_refusal,
+    Decision, Evaluated, FactsCheck, MessageFacts, MessageFactsSource, Preview, SharedFacts,
+    archive_eligibility, archive_path, change_refusal, is_archive_or_label, message_ids,
+    no_code_facts, selection_refusal, transaction_refusal,
 };
 use crate::ask::bound_account::forced_account;
 use crate::ask::gw_backend::GWORKSPACE_PROVIDER;
@@ -226,8 +226,10 @@ pub fn facts_for(loaded: &ToolRegistry, binding: SharedBinding, assistant: &str)
 /// still eligible. #13772: a `gmail_archive` message must instead still be
 /// in `INBOX`, carry the sender and subject recorded for the owner, and pass
 /// [`selection_refusal`] with the rest of the selection, the rule its screen
-/// used. Anything else is a JSON body with `status: "not_run"` and the
-/// message's `decision: "review"` and reason.
+/// used. A message whose transaction is now unresolved or unclear, and a call
+/// `change_refusal` names (such as a move to trash), do not run. Anything
+/// else is a JSON body with `status: "not_run"` and the message's
+/// `decision: "review"` and reason.
 /// Test: `crate::ask::tests::provider_facts_tests::a_message_changed_after_approval_does_not_run`,
 /// `crate::ask::tests::provider_facts_tests::an_approved_run_with_no_recorded_check_or_reader_does_not_run`,
 /// `crate::ask::tests::gmail_archive_tests::cut_off_important_and_action_mail_is_refused_on_both_paths`,
@@ -252,6 +254,9 @@ pub async fn recheck_approved(
         })
         .to_string()
     };
+    if let Some(reason) = change_refusal(args) {
+        return Err(refuse("", reason));
+    }
     let Some(check) = check else {
         return Err(refuse("", "no facts were recorded with the proposal"));
     };
@@ -286,10 +291,17 @@ pub async fn recheck_approved(
                 "the message could not be read again before the run",
             ));
         };
+        let facts = build_facts(&msg).facts;
+        // #13772: before the digest, so the owner reads this reason for a
+        // message whose transaction reopened since the proposal.
+        if facts.preview == Preview::Complete
+            && let Some(reason) = transaction_refusal(&facts)
+        {
+            return Err(refuse(&id, reason));
+        }
         if preview_digest(&msg) != *was {
             return Err(refuse(&id, "the message changed since the proposal"));
         }
-        let facts = build_facts(&msg).facts;
         if archive {
             // #13772: the owner approved this sender and subject; a stored
             // line naming others is not what he saw.

@@ -31,7 +31,7 @@ use crate::ask::archive_eligibility::provider_facts::{
 };
 use crate::ask::archive_eligibility::{Basis, Evaluated, FactsCheck, MessageFacts, Signal};
 use crate::ask::archive_eligibility::{
-    Decision, MAIL_LABEL_TOOLS, MessageFactsSource, Preview, screen_proposal,
+    Decision, MAIL_LABEL_TOOLS, MessageFactsSource, Preview, Transaction, screen_proposal,
 };
 use crate::ask::bound_account::{AccountBinding, AccountError};
 use crate::ask::gw_scope::SharedBinding;
@@ -67,6 +67,7 @@ pub(super) fn promo() -> ProviderMessage {
         ]),
         preview: "Spring sale: 20% off garden tools this weekend.".into(),
         preview_complete: true,
+        other_text: String::new(),
     }
 }
 
@@ -77,6 +78,7 @@ pub(super) fn fyi() -> ProviderMessage {
         headers: headers(&[("From", "status@hosting.example.net")]),
         preview: "Service interruption on Tuesday 02:00-04:00 UTC for your account.".into(),
         preview_complete: true,
+        other_text: String::new(),
     }
 }
 
@@ -86,6 +88,7 @@ pub(super) fn signature_due() -> ProviderMessage {
         headers: headers(&[("From", "legal@partner.example.org")]),
         preview: "Please sign the renewal; signature due Friday.".into(),
         preview_complete: true,
+        other_text: String::new(),
     }
 }
 
@@ -500,6 +503,7 @@ impl MessageFactsSource for EligibleAsRead {
             important: Signal::No,
             preview: Preview::Complete,
             basis: vec![Basis::MailHeaders],
+            transaction: Transaction::NotMentioned,
         };
         let evaluated = Evaluated {
             account: ACCT_A.into(),
@@ -636,6 +640,7 @@ fn promo_by_headers(subject: &str, body: &str) -> ProviderMessage {
         ]),
         preview: body.into(),
         preview_complete: true,
+        other_text: String::new(),
     }
 }
 
