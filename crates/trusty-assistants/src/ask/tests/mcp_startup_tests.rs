@@ -17,7 +17,7 @@ use crate::ask::{AskEngine, SharedMcp};
 /// A server script that answers `initialize` and advertises `tool`, after
 /// sleeping `delay_secs`. Ids follow a fresh client: `initialize`=1,
 /// `tools/list`=2.
-fn answering_server(tool: &str, delay_secs: u32) -> String {
+pub(super) fn answering_server(tool: &str, delay_secs: u32) -> String {
     format!(
         r#"#!/bin/sh
 sleep {delay_secs}
@@ -37,7 +37,7 @@ done
 
 /// Write `scripts` (server name, script body) as executables and a
 /// `servers.toml` naming them; returns the `servers.toml` path.
-fn servers_toml(dir: &Path, scripts: &[(&str, String)]) -> std::path::PathBuf {
+pub(super) fn servers_toml(dir: &Path, scripts: &[(&str, String)]) -> std::path::PathBuf {
     let mut toml = String::new();
     for (name, body) in scripts {
         let script = dir.join(format!("{name}.sh"));
@@ -55,14 +55,14 @@ fn servers_toml(dir: &Path, scripts: &[(&str, String)]) -> std::path::PathBuf {
 
 /// [`answering_server`] that first appends one line to `spawns`, so a test
 /// counts how many times the server was started.
-fn counting_server(spawns: &Path, tool: &str, delay_secs: u32) -> String {
+pub(super) fn counting_server(spawns: &Path, tool: &str, delay_secs: u32) -> String {
     let body = answering_server(tool, delay_secs);
     let body = body.trim_start_matches("#!/bin/sh\n");
     format!("#!/bin/sh\necho spawned >> '{}'\n{body}", spawns.display())
 }
 
 /// How many times the server logging to `spawns` was started.
-fn spawn_count(spawns: &Path) -> usize {
+pub(super) fn spawn_count(spawns: &Path) -> usize {
     std::fs::read_to_string(spawns).map_or(0, |s| s.lines().count())
 }
 

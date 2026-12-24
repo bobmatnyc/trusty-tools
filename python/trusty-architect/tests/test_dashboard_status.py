@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dashboard_harness as h  # noqa: E402
@@ -52,6 +53,9 @@ class TestSessionStatus(unittest.TestCase):
     def test_tmux_sessions_parses_and_degrades(self):
         class R:
             def __init__(self, rc, out="", err=""): self.returncode, self.stdout, self.stderr = rc, out, err
+        env = mock.patch.dict(os.environ, {"TMUX_TMPDIR": "/nonexistent", "TMUX_SOCKET": ""})   # #13273: no host workspace server is probed
+        env.start()
+        self.addCleanup(env.stop)
         self.assertEqual(h.tmux_sessions(lambda *a, **k: R(0, "tm-a\ntm-b\n")), {"tm-a", "tm-b"})
         self.assertEqual(h.tmux_sessions(lambda *a, **k: R(1, "", "no server running on /tmp/x")), set())
         self.assertIsNone(h.tmux_sessions(lambda *a, **k: R(1, "", "boom")))

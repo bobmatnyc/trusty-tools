@@ -1,16 +1,22 @@
 //! [`SharedMcp`]: the MCP tool set one daemon starts once for all its asks
 //! (#12655), and the engine's load of it. Moved out of `ask/mod.rs` to keep
-//! that file under the SLOC cap; #13525 moved the load here too.
-//! Test: `super::tests::mcp_startup_tests`.
+//! that file under the SLOC cap; #13525 moved the load here too. #14134:
+//! [`retry`] retries, on a later ask, the servers that did not connect.
+//! Test: `super::tests::mcp_startup_tests`, `super::tests::mcp_retry_tests`.
+
+mod retry;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use trusty_code::mcp::McpToolSet;
 
-use super::tools::search_scope::pin_from_servers;
+use super::tools::search_scope::{SEARCH_SERVER, pin_from_servers};
 use super::{AskEngine, AskError, McpSource, mcp_scope};
 use crate::assistants::read_overrides;
+#[cfg(test)]
+pub(super) use retry::Backoff;
+pub(super) use retry::{McpRetryPolicy, McpSlot};
 
 /// The MCP tool set one daemon starts once and every ask of it reuses.
 ///
@@ -25,14 +31,20 @@ use crate::assistants::read_overrides;
 /// #12453: [`SharedMcp::reset`] swaps in an empty cell after a dropped ask,
 /// so the next caller loads a fresh set and the old one, with its stdio
 /// children, dies with its last holder.
+/// #14134: the cell holds an [`McpSlot`], whose set a later ask may widen
+/// with the servers that did not connect, under `policy`'s backoff.
 /// Test: `super::tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`,
 /// `super::tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`,
-/// `super::daemon::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`.
+/// `super::daemon::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`,
+/// `super::tests::mcp_retry_tests::a_server_that_times_out_first_joins_a_later_ask`.
 #[derive(Clone, Default)]
-pub struct SharedMcp(Arc<std::sync::Mutex<Arc<McpCell>>>);
+pub struct SharedMcp {
+    cell: Arc<std::sync::Mutex<Arc<McpCell>>>,
+    policy: McpRetryPolicy,
+}
 
 /// One load of the MCP set; [`SharedMcp`] holds the current one.
-pub(super) type McpCell = tokio::sync::OnceCell<Arc<LoadedMcp>>;
+pub(super) type McpCell = tokio::sync::OnceCell<Arc<McpSlot>>;
 
 /// One loaded MCP set and the trusty-search pin it was spawned with.
 ///
@@ -55,6 +67,32 @@ impl LoadedMcp {
     pub fn search_pin(&self) -> Option<&str> {
         self.search_pin.as_deref()
     }
+
+    /// This set widened by `retried`.
+    ///
+    /// What: the connected servers' clients are shared, never re-spawned.
+    /// #14134 / #13633 M2: when the retry spawned trusty-search, its pin is
+    /// read from the resolution of that spawn, so the pin is the two reads
+    /// [`settled`]: `None` (every search refused) when they differ. Otherwise
+    /// the first load's pin stays.
+    /// Test: `super::tests::mcp_retry_tests::a_retried_search_server_on_another_index_refuses_every_search`.
+    fn merged_with(&self, retried: LoadedMcp) -> LoadedMcp {
+        let respawned_search = retried
+            .set
+            .diagnostics()
+            .statuses
+            .iter()
+            .any(|s| s.name == SEARCH_SERVER);
+        let search_pin = if respawned_search {
+            settled(self.search_pin.clone(), retried.search_pin)
+        } else {
+            self.search_pin.clone()
+        };
+        LoadedMcp {
+            set: self.set.merged_with(retried.set),
+            search_pin,
+        }
+    }
 }
 
 impl std::ops::Deref for LoadedMcp {
@@ -75,7 +113,16 @@ impl SharedMcp {
     /// The current cell. A caller keeps it for its whole load, so a
     /// [`SharedMcp::reset`] meanwhile never hands it a half-filled cell.
     pub(super) fn cell(&self) -> Arc<McpCell> {
-        Arc::clone(&self.0.lock().unwrap_or_else(|e| e.into_inner()))
+        Arc::clone(&self.cell.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// A set retried under `policy` rather than the default.
+    #[cfg(test)]
+    pub(super) fn with_retry_policy(policy: McpRetryPolicy) -> Self {
+        Self {
+            policy,
+            ..Self::default()
+        }
     }
 
     /// Forget the current set; the next caller loads a fresh one.
@@ -87,15 +134,22 @@ impl SharedMcp {
     /// a load already running on the old cell finishes there.
     /// Test: `super::daemon::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`.
     pub fn reset(&self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Arc::default();
+        *self.cell.lock().unwrap_or_else(|e| e.into_inner()) = Arc::default();
     }
 
     /// A set already loaded with no server: an engine holding it never
-    /// loads, spawns or indexes an MCP server (#14169).
+    /// loads, spawns or indexes an MCP server (#14169). It names no
+    /// unconnected server, so no later ask retries one (#14134); only
+    /// [`SharedMcp::reset`], which no replay calls, would empty it.
     /// Test: `super::tests::replay_tests::a_replay_spawns_no_mcp_server_from_the_home_config`.
     pub(crate) fn loaded_empty() -> Self {
-        let cell = McpCell::new_with(Some(Arc::new(LoadedMcp::default())));
-        Self(Arc::new(std::sync::Mutex::new(Arc::new(cell))))
+        let policy = McpRetryPolicy::default();
+        let slot = McpSlot::new(LoadedMcp::default(), policy);
+        let cell = McpCell::new_with(Some(Arc::new(slot)));
+        Self {
+            cell: Arc::new(std::sync::Mutex::new(Arc::new(cell))),
+            policy,
+        }
     }
 }
 
@@ -107,13 +161,26 @@ impl AskEngine {
     /// waits for that load. The instance's `[mcp]` table and project root are
     /// read at that load, so a change to either reaches the next daemon.
     /// #12453 M39: a failed load leaves the cell empty, so the next ask retries.
+    /// #14134: a later caller first retries the servers that did not connect,
+    /// when their backoff allows ([`AskEngine::retry_unconnected`]).
+    /// Test: `super::tests::mcp_retry_tests::a_server_that_times_out_first_joins_a_later_ask`.
     pub(super) async fn mcp_tools(&self, project_root: &Path) -> Result<Arc<LoadedMcp>, AskError> {
         // #12453: the cell is taken once, so a reset cannot swap it mid-load.
         let cell = self.mcp_set.cell();
-        let set = cell
-            .get_or_try_init(|| async { self.load_mcp(project_root).await.map(Arc::new) })
+        let policy = self.mcp_set.policy;
+        let loaded_here = std::sync::atomic::AtomicBool::new(false);
+        let slot = cell
+            .get_or_try_init(|| async {
+                loaded_here.store(true, std::sync::atomic::Ordering::Relaxed);
+                let loaded = self.load_mcp(project_root, None).await?;
+                Ok::<_, AskError>(Arc::new(McpSlot::new(loaded, policy)))
+            })
             .await?;
-        Ok(Arc::clone(set))
+        // #14134: the caller that just loaded does not retry what just failed.
+        if !loaded_here.load(std::sync::atomic::Ordering::Relaxed) {
+            self.retry_unconnected(slot, project_root).await;
+        }
+        Ok(slot.current())
     }
 
     /// Load the MCP tool set from this engine's source.
@@ -135,7 +202,12 @@ impl AskEngine {
     /// `super::tests::connector_scope_tests::an_unresolvable_scope_refuses_the_ask`,
     /// `super::tests::connector_scope_tests::a_malformed_mcp_table_refuses_the_mcp_load`,
     /// `super::tests::connector_scope_tests::a_refusal_never_echoes_the_servers_file`.
-    async fn load_mcp(&self, project_root: &Path) -> Result<LoadedMcp, AskError> {
+    /// #14134: `only`, when set, narrows the spawn to those servers (a retry).
+    async fn load_mcp(
+        &self,
+        project_root: &Path,
+        only: Option<&[String]>,
+    ) -> Result<LoadedMcp, AskError> {
         let read = read_overrides(&self.home);
         if read.error.is_some() {
             // #12453 M39: was a warning and the global servers. The detail is
@@ -146,7 +218,10 @@ impl AskEngine {
             )));
         }
         let overrides = read.overrides;
-        let wanted = |server: &str| mcp_scope::ask_wants(server, &overrides);
+        let wanted = |server: &str| {
+            mcp_scope::ask_wants(server, &overrides)
+                && only.is_none_or(|only| only.iter().any(|name| name == server))
+        };
         let global = match &self.mcp {
             McpSource::Live if overrides.is_empty() => {
                 // #13633: the pin of the resolution `load_only` spawns from; none under a test.
@@ -174,7 +249,9 @@ impl AskEngine {
         let scoped = mcp_scope::scoped_servers(&global, &overrides).map_err(AskError::McpScope)?;
         // #13633: the pin of the very resolution the set spawns from.
         let before = pin_from_servers(scoped.path(), project_root);
-        let set = McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await;
+        let handshake = self.mcp_set.policy.handshake;
+        let set =
+            McpToolSet::load_at_only_within(scoped.path(), project_root, &wanted, handshake).await;
         let search_pin = settled(before, pin_from_servers(scoped.path(), project_root));
         Ok(LoadedMcp { set, search_pin })
     }
