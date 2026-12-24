@@ -93,7 +93,7 @@ use std::time::{Duration, Instant, SystemTime};
 // #13915: one directory's listing lives in its own file, for the SLOC cap.
 #[path = "size_index_listing.rs"]
 mod listing;
-use listing::{Listing, sum_entries};
+use listing::sum_entries;
 
 /// How long a cached ROOT total is served without touching the filesystem.
 ///
