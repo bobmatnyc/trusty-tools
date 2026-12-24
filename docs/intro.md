@@ -18,9 +18,15 @@ Setup takes three steps. You do not configure any crate by hand.
 1. **Run the installer.** It sets up the harness (`trusty-mpm` and the
    services it needs) and the Architect's files. It does not start a session.
 
+   Before you run the installer, install Claude Code, git, curl, tmux and python3 3.9 or newer. On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
+
    ```bash
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
+
+   Then open a new terminal, or run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`. On Linux, `trusty-search start` may print Terminated and exit with status 143; the service still starts, and `trusty-search health` confirms it.
 
 2. **Run `tm architect`.** The installer prints this as its next step. It
    starts the Architect and attaches to it:
