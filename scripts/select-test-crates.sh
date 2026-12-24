@@ -116,7 +116,8 @@
 #      rename read by trusty-mpm's component labels test) add NO rule: the
 #      selftest's anchor cases pin that they select nothing extra today.
 #   5. `docs/**`, `website/**`, a root-level `*.md`
-#                                    -> NO crates.
+#                                    -> NO crates, except a path that
+#                                       SOURCE_READERS declares (#14170).
 #   6. anything else                -> ALL crates (fail open on an
 #                                       unclassified path).
 #   Rules 2-4: owner ruling 2026-09-23 on #7777. A literal scan that cannot
@@ -426,6 +427,12 @@ trusty-console crates/trusty-analyze/src # linux_lifecycle/tests.rs joins a bare
 trusty-console crates/trusty-memory/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-mpm/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-console crates/trusty-search/src # linux_lifecycle/tests.rs joins a bare crate name
+trusty-installer crates/trusty-architect/src/bin # architect_release_12265.rs lists the bins through cargo metadata (#14170)
+trusty-mpm docs/reference/guard-policies.md # guard_policy_tests.rs compares it with the rendered table at run time (#14170)
+trusty-mpm docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md # instruction_safety_core_tests.rs reads its table at run time (#14170)
+trusty-architect docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md # dashboard_hardening.rs reads its method row at run time (#14170)
+trusty-secrets docs/specs/DOC-74-secrets-integration.md # granted_tests.rs reads it at run time (#14170)
+trusty-mpm CLAUDE.md # project_rules_tests.rs reads the root file at run time (#14170)
 trusty-assistants crates/trusty-console/ui-assistants/src/lib/scheduleBlock.js # prototype/chat/test_schedule_parity.py imports it
 "
 # The crates ci.yml's detect-ui step asks ci-crate-relevance.sh about. Same

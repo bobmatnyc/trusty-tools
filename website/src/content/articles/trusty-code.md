@@ -9,7 +9,7 @@ author: Bob
 
 Every project already carries its own setup: agents, skills, MCP connections, a `CLAUDE.md`, a set of permissions. A coding agent that ignores that setup makes you rebuild it, and one that half-reads it gives different answers than the one you tuned.
 
-trusty-code, with the binary `tcode`, is the coding harness in the trusty-tools family. It runs one orchestration server per project and reads the configuration you already wrote. A PM agent takes the task, follows a research, plan, implement, verify workflow, and hands the work to typed sub-agents. It is released, at version 0.8.2.
+trusty-code, with the binary `tcode`, is the coding harness in the trusty-tools family. It runs one orchestration server per project and reads the configuration you already wrote. A PM agent takes the task, follows a research, plan, implement, verify workflow, and hands the work to typed sub-agents. It is released, at version 0.8.4.
 
 ## Who It Is For
 
@@ -21,9 +21,9 @@ The README says Claude Code is optional but recommended, and that standalone use
 
 One `tcode serve` process runs per project. Clients talk to it from the CLI, a terminal UI, or over MCP.
 
-- **Claude Code compatibility.** It looks up agents, skills, plugins, `settings.json` and `CLAUDE.md` in `.trusty-code/` first, then `.claude/`, then the older `.open-mpm/`. It reads the last two and never writes to them. Writes go to `.trusty-code/` only, and a write that tries to escape through a symlink is refused.
+- **Claude Code compatibility.** It looks up agents, skills, plugins, `settings.json` and `CLAUDE.md` in `.trusty-code/` first, then `.claude/`, then the older `.open-mpm/`. It reads the last two and never writes to them. `tcode` writes its own configuration only under `.trusty-code/`, and refuses such a write if a symlink would carry it outside.
 - **Typed sub-agents.** The bundled roster includes `pm`, `engineer` and review and QA agents, plus four workflow specialists: `ticketing`, `version-control`, `local-ops` and `documentation`. The ticketing and version-control agents report the issue or pull request URL back so the PM can carry it into the next brief.
-- **Per-agent models.** Each agent can name its own model, routed through AWS Bedrock or OpenRouter. The built-in default is `anthropic/claude-sonnet-5` on OpenRouter. The aliases `opus`, `sonnet` and `haiku` work anywhere a slug does.
+- **Per-agent models.** Each agent can name its own model and provider: AWS Bedrock, OpenRouter, Fireworks, Together, Atlas Cloud or a local server. The built-in default is `anthropic/claude-sonnet-5` on OpenRouter. The aliases `opus`, `sonnet` and `haiku` work anywhere a slug does.
 - **Sessions you can inspect.** The CLI covers sessions, transcripts, workstreams and the TUI, and `tcode paths show` tells you which config root won for each entry.
 - **Local transport only.** The daemon speaks JSON-RPC over stdio or a Unix socket, with the socket at mode `0600`. There is no TCP listener.
 
@@ -50,11 +50,11 @@ An imported agent is gated to the tools its frontmatter grants. Claude Code tool
 
 ## How to Try It
 
-Prebuilt binaries exist for macOS on Apple Silicon and Linux on ARM64. Download the `trusty-code-v0.8.2` archive from GitHub Releases, then:
+Prebuilt binaries exist for macOS on Apple Silicon, and for Linux on x86_64 and ARM64. Download the archive for your platform from the `trusty-code-v0.8.4` release on GitHub, then:
 
 ```sh
-tar xzf trusty-code-*.tar.gz
-chmod +x tcode
+tar xzf trusty-code-0.8.4-*.tar.gz
+cd trusty-code-0.8.4-*/
 sudo mv tcode /usr/local/bin/
 tcode --version
 ```
@@ -65,12 +65,12 @@ Or build from source. This needs Rust 1.94 or later:
 cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-code --locked
 ```
 
-That builds the latest main. To pin this release, add `--tag trusty-code-v0.8.2`. You will also need an inference key. `tcode config keys list` shows what is configured, and `tcode config keys test <provider>` checks a key.
+That builds the latest main. To pin this release, add `--tag trusty-code-v0.8.4`. You will also need an inference key. `tcode config keys list` shows what is configured, and `tcode config keys test <provider>` checks a key.
 
 ## Limits
 
 - `tcode run-workflow` is reserved and not implemented yet.
-- Sessions are lost on restart.
+- A session you start yourself is lost when `tcode serve` restarts. A session that carries a trusty-mpm managed session ID is saved to trusty-memory and restored.
 - Provider API keys are stored in a `0600` file, `~/.trusty-tools/credentials.toml`, shared with other trusty binaries. The OS keychain is not used, and a key stored there by another tool is invisible to `tcode`.
 - Agent inspection (`agents.describe`) is JSON-RPC only. There is no `tcode agents` command.
 - Agents carry a flat tool allowlist. Finer grants for writes, shell, network and credentials are a later slice, and the output claims none.
@@ -80,7 +80,7 @@ That builds the latest main. To pin this release, add `--tag trusty-code-v0.8.2`
 
 ## What Is Coming
 
-Planned: parity with trusty-mpm, and session persistence so a session survives a restart. A Homebrew formula is planned too, and capability grants for agents are planned, not shipped. None of these has a date.
+Planned: parity with trusty-mpm. A Homebrew formula is planned too, and capability grants for agents are planned, not shipped. None of these has a date.
 
 ## Where to Go Next
 

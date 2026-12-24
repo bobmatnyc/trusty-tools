@@ -33,6 +33,7 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
   paste after `cargo test`/`cargo check`). CI's PR job
   `Rust tests (affected crates)` runs the same selection
   ([ci-gates.md](ci-gates.md)).
+- Test tiers and result reuse: [DOC-98](../specs/DOC-98-tiered-testing.md).
 - 🔴 **`cargo test --workspace` is not the default inner-loop proof for a
   localized change** — it belongs at the publish boundary; a rung-4 PR does not
   owe one to merge.
@@ -319,15 +320,17 @@ run to merge.
 a pre-build / pre-publish gate, not a pre-merge one, and it is not among `main`'s
 required status contexts — the authoritative, current list is always `gh api
 repos/bobmatnyc/trusty-tools/branches/main/protection --jq
-'.required_status_checks.contexts'`, not a copy enumerated here. It no longer runs
-on pull requests at all: it runs on every push to `main`, and on demand via
-`workflow_dispatch` (Actions → CI → "Run workflow"). `preflight-publish.sh` CHECK 1
-refuses to publish any commit that is not `origin/main`, so the tree that gets
-published is always a tree the shards have run against.
+'.required_status_checks.contexts'`, not a copy enumerated here. It runs
+neither on pull requests nor on a push to `main` (#14170): it runs nightly on
+`main` at 08:17 UTC, and on demand via `workflow_dispatch` (Actions → CI → "Run
+workflow"). A release commit needs its own full run: `pre-publish.yml` rejects a
+commit whose only run skipped the full tests, and `preflight-publish.sh` CHECK 8
+requires a green `pre-publish.yml` run. Dispatch it as in
+[release-workflow.md, step 4a](release-workflow.md#release-steps).
 
 **A failing check still blocks at every stage.** Deferring *when* the workspace
-suite runs changes nothing about what a red one means. On `main` a failure opens
-or updates the `ci-red-main` tracking issue via `ci.yml`'s `notify-main-failure`
+suite runs changes nothing about what a red one means. On `main` a failed push or
+nightly run opens or updates the `ci-red-main` tracking issue via `ci.yml`'s `notify-main-failure`
 job and fails the run. A sibling workflow's failure does the same through
 `.github/workflows/red-main-notify.yml`, which watches every other push-to-main
 workflow over `workflow_run` — `needs:` cannot cross workflow files (#5657).

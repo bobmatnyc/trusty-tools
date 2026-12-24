@@ -34,6 +34,12 @@
 //! `TM_MANAGED_SESSION_ID`. Reporting the failure is safe at any budget;
 //! recovering from it is not.
 //!
+//! **Not for `tcode-micro` (#13775).** The probe looks for a `claude` process,
+//! so `record_launch_outcome` never runs it on a `tcode-micro` launch. Plain
+//! `tcode` is still probed, and is marked errored when its pane is live,
+//! because no `claude` ever appears there. A micro launch is judged instead by
+//! the exit marker its launch line prints (`record_micro_outcome`, #13808).
+//!
 //! Test: `verify_launch_reports_running_when_the_runtime_comes_up`,
 //! `verify_launch_reports_not_started_when_the_pane_stays_bare`,
 //! `verify_launch_is_unverifiable_without_an_observable_session`,
@@ -304,7 +310,12 @@ pub(crate) async fn record_resume_outcome_in(
 ///
 /// Test: `not_delivered_and_ran_and_failed_are_worded_apart`,
 /// `an_undelivered_launch_is_reported_as_not_delivered`,
-/// `an_undelivered_launch_is_not_interrupted_while_the_runtime_may_come_up`.
+/// `an_undelivered_launch_is_not_interrupted_while_the_runtime_may_come_up`,
+/// `a_micro_launch_is_never_failed_for_a_missing_claude_process` (#13775: a
+/// `tcode-micro` record skips the `claude` probe),
+/// `a_micro_launch_that_fails_at_once_is_errored` (#13808: it is judged by
+/// [`record_micro_outcome`] instead),
+/// `every_other_launch_without_a_claude_process_is_still_errored`.
 async fn record_launch_outcome(
     mgr: &crate::session_manager::SessionManager,
     tmux: &dyn ManagedTmuxDriver,
@@ -312,6 +323,18 @@ async fn record_launch_outcome(
     workspace: Option<&std::path::Path>,
     spec_dir: Option<&std::path::Path>,
 ) -> Option<String> {
+    // #13775: the probe below sees only `claude`; see the module docs.
+    if record.runtime == crate::runtime::RuntimeKind::TcodeMicro {
+        // #13808: judge a micro launch by its exit marker instead.
+        return record_micro_outcome(
+            mgr,
+            tmux,
+            record,
+            RESUME_VERIFY_ATTEMPTS,
+            RESUME_VERIFY_INTERVAL,
+        )
+        .await;
+    }
     let outcome = verify_launch(
         tmux,
         &record.tmux_name,
@@ -340,19 +363,7 @@ async fn record_launch_outcome(
             delivered,
             "{msg}"
         );
-        // #8233 round 3, finding 2: a discarded store failure leaves the record
-        // `Active` with no runtime behind it — the exact state this whole check
-        // exists to prevent — and nothing anywhere says so. It cannot change the
-        // verdict (the launch failed either way), so it is logged, at the same
-        // level and for the same reason as `resume_breaker`'s sibling site.
-        if let Err(e) = mgr.mark_errored(&record.id, &msg).await {
-            tracing::error!(
-                id = %record.id,
-                name = %record.tmux_name,
-                "could not mark a launch that never came up as errored; the record stays \
-                 as it was and no runtime is behind it: {e}"
-            );
-        }
+        mark_launch_failed(mgr, record, &msg).await;
         return Some(msg);
     }
     if outcome == LaunchOutcome::Running
@@ -370,6 +381,131 @@ async fn record_launch_outcome(
         name = %record.tmux_name,
         ?outcome,
         "managed session launch verified"
+    );
+    None
+}
+
+/// Mark `record` errored with a failed launch's `msg`, logging a store failure.
+///
+/// Why (#8233 round 3, finding 2): a discarded store failure leaves the record
+/// `Active` with no runtime behind it, the exact state this whole check exists
+/// to prevent, and nothing anywhere says so. It cannot change the verdict (the
+/// launch failed either way), so it is logged at ERROR, as `resume_breaker`'s
+/// sibling site does. Shared by the `claude` and `tcode-micro` arms (#13808).
+/// Test: `a_failed_error_mark_is_logged_rather_than_discarded`.
+async fn mark_launch_failed(
+    mgr: &crate::session_manager::SessionManager,
+    record: &crate::session_manager::SessionRecord,
+    msg: &str,
+) {
+    if let Err(e) = mgr.mark_errored(&record.id, msg).await {
+        tracing::error!(
+            id = %record.id,
+            name = %record.tmux_name,
+            "could not mark a launch that never came up as errored; the record stays \
+             as it was and no runtime is behind it: {e}"
+        );
+    }
+}
+
+/// Lines of pane output [`record_micro_outcome`] reads per probe.
+const MICRO_CAPTURE_LINES: usize = 50;
+
+/// How much older than the check a micro exit marker may be and still belong
+/// to this launch (#13808).
+///
+/// Why: `date +%s` has whole-second resolution, and the line is sent just
+/// before the check starts. An older marker was printed by an earlier launch
+/// in the same pane (an operator resume) and says nothing about this one.
+const MICRO_MARKER_SLACK_SECS: u64 = 5;
+
+/// `tcode run-task` exit codes for a run that reached its task: success, no
+/// changes, deadline, partial (`trusty_code::run_task::ExitCode`). Any other
+/// status (a config error, a run failure, a shell's 126/127) is a failed launch.
+const MICRO_RUN_ENDED: [i32; 4] = [0, 4, 5, 6];
+
+/// The status in the latest fresh `tm-micro-exit:<status>:<secs>` marker in
+/// `pane`, or `None` when there is none (#13808).
+///
+/// What: a marker counts when its time is at least `since` minus
+/// [`MICRO_MARKER_SLACK_SECS`]. It is matched anywhere on a line, because
+/// `tcode` output without a final newline puts it mid-line. The echoed launch
+/// line holds the marker's format text (`%s`), never digits, so it never matches.
+/// Test: `micro_exit_status_reads_only_a_fresh_marker`.
+fn micro_exit_status(pane: &str, since: u64) -> Option<i32> {
+    let prefix = crate::runtime::MICRO_EXIT_PREFIX;
+    pane.lines().rev().find_map(|line| {
+        let rest = &line[line.rfind(prefix)? + prefix.len()..];
+        let (status, at) = rest.trim().split_once(':')?;
+        let at = at.parse::<u64>().ok()?;
+        let status = status.parse::<i32>().ok()?;
+        (at.saturating_add(MICRO_MARKER_SLACK_SECS) >= since).then_some(status)
+    })
+}
+
+/// Verify a just-sent `tcode-micro` launch by its exit marker (#13808).
+///
+/// Why: the `claude` probe cannot see `tcode`, and a micro run that fails at
+/// once (no sandbox, a config error) leaves the same bare shell as a finished
+/// run, which the runtime reaper reads as `Stopped`. The caller had already
+/// been told the launch succeeded, so no state ever showed the failure.
+/// What: a session the driver cannot see returns `None` and changes nothing,
+/// as on every runtime. Otherwise it captures the pane up to `attempts` times,
+/// `interval` apart, for the marker the micro launch line prints when `tcode`
+/// exits ([`micro_exit_status`]). A status outside [`MICRO_RUN_ENDED`] marks
+/// the record errored and returns the message: the same transition and reply
+/// as a `claude` that never came up. A normal end, or no marker within the
+/// budget (the run is still going), changes nothing and returns `None`.
+/// Test: `a_micro_launch_that_fails_at_once_is_errored`,
+/// `a_finished_or_stale_micro_marker_changes_nothing`,
+/// `a_micro_launch_is_never_failed_for_a_missing_claude_process`.
+async fn record_micro_outcome(
+    mgr: &crate::session_manager::SessionManager,
+    tmux: &dyn ManagedTmuxDriver,
+    record: &crate::session_manager::SessionRecord,
+    attempts: u32,
+    interval: Duration,
+) -> Option<String> {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let observable = tmux.session_exists(&record.tmux_name);
+    for attempt in 0..attempts.max(1) {
+        if !observable {
+            break;
+        }
+        if attempt > 0 {
+            tokio::time::sleep(interval).await;
+        }
+        let Ok(pane) = tmux.capture(&record.tmux_name, MICRO_CAPTURE_LINES) else {
+            continue;
+        };
+        let Some(status) = micro_exit_status(&pane, since) else {
+            continue;
+        };
+        if MICRO_RUN_ENDED.contains(&status) {
+            tracing::info!(
+                id = %record.id,
+                name = %record.tmux_name,
+                status,
+                "tcode-micro run ended within the launch check"
+            );
+            return None;
+        }
+        let msg = format!(
+            "tcode-micro launch failed: `tcode run-task --mode micro` exited with status \
+             {status} in pane '{}' before it ran its task; the pane printed why (#13808)",
+            record.tmux_name
+        );
+        tracing::error!(id = %record.id, name = %record.tmux_name, status, "{msg}");
+        mark_launch_failed(mgr, record, &msg).await;
+        return Some(msg);
+    }
+    tracing::info!(
+        id = %record.id,
+        name = %record.tmux_name,
+        observable,
+        "managed session launch line sent; tcode-micro had not exited when the check ended"
     );
     None
 }
@@ -840,6 +976,197 @@ mod tests {
             "the returned message and the recorded one must be the SAME failure; got: {}",
             after.task
         );
+    }
+
+    /// #13775: the probe looks for `claude`, so its answer says nothing about a
+    /// `tcode-micro` pane. Neither a live pane without `claude` nor one whose
+    /// session already ended (a run shorter than the first probe) is a failed
+    /// launch.
+    #[tokio::test]
+    async fn a_micro_launch_is_never_failed_for_a_missing_claude_process() {
+        let runtime = crate::runtime::RuntimeKind::TcodeMicro;
+        for session_live in [true, false] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let spec_dir = tempfile::tempdir().expect("spec dir");
+            let (mgr, mut record) = manager_with_session(dir.path()).await;
+            record.runtime = runtime;
+            let before = mgr.get(&record.id).await.expect("record");
+            let driver = ProbeDriver {
+                session_live,
+                runtime_up: false,
+            };
+            let spec = Some(spec_dir.path());
+
+            let spawned = record_spawn_outcome_in(&mgr, &driver, &record, spec).await;
+            let resumed = record_resume_outcome_in(&mgr, &driver, &record, dir.path(), spec).await;
+
+            assert_eq!((spawned, resumed), (None, None), "live: {session_live}");
+            let after = mgr.get(&record.id).await.expect("record");
+            assert_eq!(after.state, before.state, "{}", after.task);
+            assert_eq!(after.task, before.task, "live: {session_live}");
+        }
+    }
+
+    /// A live `tmpm-probe` session whose pane shows `pane` (#13808).
+    struct PaneDriver {
+        pane: String,
+    }
+
+    impl ManagedTmuxDriver for PaneDriver {
+        fn create_session(&self, _name: &str, _workdir: &str) -> Result<(), ManagedError> {
+            Ok(())
+        }
+        fn kill_session(&self, _name: &str) -> Result<(), ManagedError> {
+            Ok(())
+        }
+        fn send_line(&self, _name: &str, _text: &str) -> Result<(), ManagedError> {
+            Ok(())
+        }
+        fn capture(&self, _name: &str, _lines: usize) -> Result<String, ManagedError> {
+            Ok(self.pane.clone())
+        }
+        fn list_sessions(&self) -> Result<Vec<String>, ManagedError> {
+            Ok(vec!["tmpm-probe".to_string()])
+        }
+    }
+
+    /// The current time in Unix seconds, as `date +%s` prints it.
+    fn unix_now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock after 1970")
+            .as_secs()
+    }
+
+    /// What a micro pane shows after `tcode` exits with `status` at `at`.
+    fn micro_pane(status: i32, at: u64) -> String {
+        format!(
+            "$ export TM_MANAGED_SESSION_ID='x'; 'tcode' run-task engineer 'task' \
+             --mode micro; printf 'tm-micro-exit:%s:' \"$?\"; date +%s\n\
+             error: no sandbox is available for micro mode\n\
+             tm-micro-exit:{status}:{at}\n$ "
+        )
+    }
+
+    /// #13808 regression: a `tcode-micro` that exits at once with a failure
+    /// status is a failed launch on the spawn and the resume path: the call
+    /// returns the failure and the record is `Errored`, never a success that
+    /// later reads `Stopped`. Fails on c194f001, where every micro launch
+    /// returned `None` and left the record `Active`.
+    #[tokio::test]
+    async fn a_micro_launch_that_fails_at_once_is_errored() {
+        for (status, resume) in [(2, false), (3, true), (127, false)] {
+            let case = format!("status {status}, resume: {resume}");
+            let dir = tempfile::tempdir().expect("tempdir");
+            let spec_dir = tempfile::tempdir().expect("spec dir");
+            let (mgr, mut record) = manager_with_session(dir.path()).await;
+            record.runtime = crate::runtime::RuntimeKind::TcodeMicro;
+            let driver = PaneDriver {
+                pane: micro_pane(status, unix_now()),
+            };
+            let spec = Some(spec_dir.path());
+
+            let verdict = if resume {
+                record_resume_outcome_in(&mgr, &driver, &record, dir.path(), spec).await
+            } else {
+                record_spawn_outcome_in(&mgr, &driver, &record, spec).await
+            };
+
+            let msg = verdict.unwrap_or_else(|| panic!("{case}: reported as a success"));
+            assert!(msg.contains(&format!("status {status}")), "{case}: {msg}");
+            let after = mgr.get(&record.id).await.expect("record");
+            assert_eq!(
+                after.state,
+                crate::session_manager::ManagedSessionState::Errored,
+                "{case}"
+            );
+            assert!(after.task.contains(&msg), "{case}: {}", after.task);
+        }
+    }
+
+    /// #13808 control: a micro run that ended normally, and a failure marker
+    /// an earlier launch left in the same pane, change nothing.
+    #[tokio::test]
+    async fn a_finished_or_stale_micro_marker_changes_nothing() {
+        let now = unix_now();
+        for (status, at) in [(0, now), (4, now), (2, now - 3600)] {
+            let case = format!("status {status}, at {at}");
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (mgr, mut record) = manager_with_session(dir.path()).await;
+            record.runtime = crate::runtime::RuntimeKind::TcodeMicro;
+            let before = mgr.get(&record.id).await.expect("record");
+            let driver = PaneDriver {
+                pane: micro_pane(status, at),
+            };
+
+            let verdict = record_micro_outcome(&mgr, &driver, &record, 3, TEST_INTERVAL).await;
+
+            assert_eq!(verdict, None, "{case}");
+            let after = mgr.get(&record.id).await.expect("record");
+            assert_eq!(after.state, before.state, "{case}");
+            assert_eq!(after.task, before.task, "{case}");
+        }
+    }
+
+    /// #13808: only a fresh, numeric marker counts; the echoed launch line and
+    /// an old marker do not, and a marker after unterminated output does.
+    #[test]
+    fn micro_exit_status_reads_only_a_fresh_marker() {
+        let now = unix_now();
+        assert_eq!(micro_exit_status(&micro_pane(3, now), now), Some(3));
+        assert_eq!(micro_exit_status(&micro_pane(3, now - 60), now), None);
+        let echoed = "$ tcode --mode micro; printf 'tm-micro-exit:%s:' \"$?\"; date +%s";
+        assert_eq!(micro_exit_status(echoed, now), None);
+        let mid_line = format!("error: no sandboxtm-micro-exit:2:{now}\n$ ");
+        assert_eq!(micro_exit_status(&mid_line, now), Some(2));
+    }
+
+    /// #13775 control: Claude Code and plain `tcode` keep their verdict. A live
+    /// pane without `claude` is an errored record with the reason in its task,
+    /// on the spawn and the resume path; a session that is gone gives none.
+    #[tokio::test]
+    async fn every_other_launch_without_a_claude_process_is_still_errored() {
+        use crate::runtime::RuntimeKind::{ClaudeCode, Tcode};
+        for (runtime, resume, session_live) in [
+            (ClaudeCode, false, true),
+            (Tcode, false, true),
+            (Tcode, true, true),
+            (Tcode, false, false),
+            (Tcode, true, false),
+        ] {
+            let case = format!("{runtime:?}, resume: {resume}, live: {session_live}");
+            let dir = tempfile::tempdir().expect("tempdir");
+            let spec_dir = tempfile::tempdir().expect("spec dir");
+            let (mgr, mut record) = manager_with_session(dir.path()).await;
+            record.runtime = runtime;
+            let before = mgr.get(&record.id).await.expect("record");
+            let driver = ProbeDriver {
+                session_live,
+                runtime_up: false,
+            };
+            let spec = Some(spec_dir.path());
+
+            let verdict = if resume {
+                record_resume_outcome_in(&mgr, &driver, &record, dir.path(), spec).await
+            } else {
+                record_spawn_outcome_in(&mgr, &driver, &record, spec).await
+            };
+
+            let after = mgr.get(&record.id).await.expect("record");
+            if session_live {
+                let msg = verdict.expect("a runtime that never came up is a failed launch");
+                assert_eq!(
+                    after.state,
+                    crate::session_manager::ManagedSessionState::Errored,
+                    "{case}"
+                );
+                assert!(after.task.contains(&msg), "{case}: {}", after.task);
+            } else {
+                assert_eq!(verdict, None, "{case}");
+                assert_eq!(after.state, before.state, "{case}");
+                assert_eq!(after.task, before.task, "{case}");
+            }
+        }
     }
 
     /// #8233 round 3, finding 2: a store failure while recording the launch

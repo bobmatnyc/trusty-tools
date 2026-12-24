@@ -403,6 +403,7 @@ pub(super) fn thread_request_line(
         owner_channel: None,
         // #12945: `ta ask` reports no surface.
         client_surface: None,
+        reply_feedback: Vec::new(),
     };
     let mut line =
         serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;
