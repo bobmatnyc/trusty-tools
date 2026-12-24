@@ -238,7 +238,7 @@ final class ConversationTests: XCTestCase {
         editor.setSelectedRange(selection)
         let microphone = DesktopDictation()
         microphone.beginMessage { _ in XCTFail("Cancelled speech must not send") }
-        editor.cancelListening = { microphone.cancel(); return true }
+        editor.escape = { microphone.cancel(); return true }
         microphone.receiveManual("replacement", final: false)
         let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1b}",

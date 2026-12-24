@@ -10,6 +10,7 @@ struct DesktopView: View {
     @State private var handsFree = false
     @State private var speech = ReplySpeech()
     @State private var dictatingThread: ThreadKey?
+    @State private var editorOpen = false
     @AppStorage("desktop.sidebarVisible") private var sidebarVisible = true
     @AppStorage("desktop.threadOrder") private var order = ThreadOrder.modified
     @State private var showUsage = false
@@ -30,6 +31,7 @@ struct DesktopView: View {
             conversation
                 .foregroundStyle(Foundry.text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .zIndex(1) // the opened editor's scrim covers the sidebar
         }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
@@ -102,7 +104,7 @@ struct DesktopView: View {
             wakeOnly = enabled
             if !enabled { keepQueuedVoice(); speech.stop() }
         }
-        .onChange(of: store.selection) { _, _ in keepQueuedVoice() }
+        .onChange(of: store.selection) { _, _ in keepQueuedVoice(); editorOpen = false }
         .onChange(of: store.busy) { _, busy in
             guard let queuedVoice, !busy.contains(queuedVoice.key) else { return }
             self.queuedVoice = nil
@@ -170,7 +172,8 @@ struct DesktopView: View {
 
     @ViewBuilder private var conversation: some View {
         if let thread = store.threads.first(where: { $0.key == store.selection }) {
-            VStack(alignment: .leading, spacing: 0) {
+            ComposerStage(expanded: editorOpen, leading: sidebarVisible ? sidebarWidth : 0) {
+                VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     ThreadTitle(name: thread.name) { title in
                         try await store.rename(thread.key, to: title)
@@ -192,6 +195,8 @@ struct DesktopView: View {
                     HStack { Text(problem); Button("Reload") { Task { await store.load(thread.key) } } }
                         .padding(.horizontal, 16)
                 }
+                }.accessibilityHidden(editorOpen)
+                ComposerScrim(shown: editorOpen) { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { editorOpen = false } }
                 let draft = Binding(get: { store.drafts[thread.key, default: ""] }, set: { store.drafts[thread.key] = $0 })
                 DesktopComposer(draft: draft, pointSize: DesktopText.pointSize(step: textStep, base: 16),
                                 placeholder: "Message \(thread.assistant)…",
@@ -228,9 +233,10 @@ struct DesktopView: View {
                                     } else if dictatingThread == thread.key {
                                         dictatingThread = nil
                                     }
-                                })
+                                },
+                                selection: store.draftBox.selection(thread.key), expanded: $editorOpen)
                 .id(thread.key)
-                .modifier(DesktopChatColumn()).padding(.bottom, 24)
+                .modifier(DesktopChatColumn()).padding(.bottom, editorOpen ? 0 : 24)
             }.background(Foundry.canvas)
         } else if let agent = store.activeAssistant, store.assistants.contains(agent) {
             VStack {

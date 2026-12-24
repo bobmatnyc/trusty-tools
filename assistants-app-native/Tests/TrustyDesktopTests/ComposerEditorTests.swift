@@ -1,0 +1,181 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import TrustyDesktop
+
+private final class RefusingTransport: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        // Only a turn is refused; every other request stays open, so the fixture's threads stay in place.
+        guard request.url!.path.hasSuffix("/chat/turn") else { return }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"error":"unavailable"}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+/// Drives the real `DesktopView` with synthetic threads (#12453).
+@MainActor final class ComposerEditorTests: XCTestCase {
+    private let one = ThreadKey(assistant: "sample", thread: "one")
+    private let two = ThreadKey(assistant: "sample", thread: "two")
+    private var session: NativeSession!
+    private var window: NSWindow!
+    private var store: ChatStore!
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [RefusingTransport.self]
+        session = NativeSession(port: 1, signer: .init(), challenge: "editor", process: Process(),
+                                input: Pipe().fileHandleForWriting, configuration: config)
+        store = ChatStore(api: .init(session: session))
+        store.assistants = ["sample"]
+        store.defaultAgent = "sample"
+        store.threads = ["one", "two"].map {
+            ThreadItem(id: $0, assistant: "sample", name: "Sample thread " + $0, project: "Inbox", needs_user_input: nil, parent: nil)
+        }
+        for key in [one, two] {
+            store.messages[key] = [Message(id: "q", fromUser: true, text: "A synthetic question."),
+                                   Message(id: "a", fromUser: false, text: "A synthetic answer with enough words to fill one line.")]
+        }
+        store.selection = one
+    }
+
+    override func tearDown() async throws {
+        window?.orderOut(nil)
+        window?.contentView = nil
+        session.close()
+    }
+
+    private func mount(_ appearance: NSAppearance.Name = .aqua, size: CGSize = CGSize(width: 960, height: 650)) async throws {
+        window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -12000, y: -12000), size: size),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = NSHostingView(rootView: DesktopView(store: store, openSettings: {}))
+        window.orderBack(nil)
+        try await settle()
+    }
+
+    private func settle() async throws {
+        try await Task.sleep(for: .milliseconds(450))
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private var editor: DraftTextView {
+        get throws {
+            func find(_ view: NSView) -> DraftTextView? {
+                if let field = view as? DraftTextView { return field }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return try XCTUnwrap(find(try XCTUnwrap(window.contentView)))
+        }
+    }
+
+    private func field() throws -> CGRect {
+        let scroll = try XCTUnwrap(try editor.enclosingScrollView)
+        return scroll.convert(scroll.bounds, to: nil)
+    }
+
+    private func click(_ point: CGPoint) {
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        // The text view tracks the mouse until it reads the release from the queue.
+        NSApp.postEvent(event(.leftMouseUp), atStart: false)
+        window.sendEvent(event(.leftMouseDown))
+        window.sendEvent(event(.leftMouseUp))
+    }
+
+    private func key(_ code: UInt16, _ text: String) throws {
+        try editor.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+            isARepeat: false, keyCode: code)!)
+    }
+
+    private func snapshot(_ name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["TRUSTY_SNAPSHOT_DIR"], let view = window.contentView,
+              let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: image)
+        try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: name + ".png"))
+    }
+
+    func testAClickOpensTheSameEditorCentredAndEveryCloseKeepsTheDraft() async throws {
+        store.drafts[one] = "First synthetic line\nSecond synthetic line"
+        store.attachments[one] = [DraftAttachment(name: "notes.txt", data: Data([1]))]
+        try await mount()
+        let original = try editor
+        let resting = try field()
+        XCTAssertTrue(window.makeFirstResponder(original))
+        try await settle()
+        XCTAssertEqual(try field(), resting, "focus set by the app does not open the editor")
+
+        let closes: [(String, () throws -> Void)] = [
+            ("escape", { try self.key(53, "\u{1b}") }),
+            ("tap outside", { self.click(CGPoint(x: 120, y: 40)) })
+        ]
+        for (name, close) in closes {
+            click(CGPoint(x: resting.minX + 40, y: resting.midY))
+            try await settle()
+            let open = try field()
+            XCTAssertGreaterThan(open.height, 150, name)
+            XCTAssertEqual(open.midX, 480, accuracy: 2, name)
+            XCTAssertEqual(open.midY, 325, accuracy: 70, name)
+            XCTAssertTrue(try editor === original, "the text view, with its caret and undo, is moved and not copied")
+            original.setSelectedRange(NSRange(location: 6, length: 9))
+            try close()
+            try await settle()
+            XCTAssertEqual(try field(), resting, name)
+            XCTAssertTrue(try editor === original, name)
+            XCTAssertEqual(original.selectedRange(), NSRange(location: 6, length: 9), name)
+            XCTAssertEqual(store.drafts[one], "First synthetic line\nSecond synthetic line", name)
+            XCTAssertEqual(store.attachments[one]?.count, 1, name)
+        }
+    }
+
+    func testAFailedSendClosesTheEditorAndKeepsTheDraftAndThreadsKeepTheirOwn() async throws {
+        store.drafts[one] = "Keep these words"
+        store.drafts[two] = "Other words"
+        try await mount()
+        let resting = try field()
+        click(CGPoint(x: resting.minX + 40, y: resting.midY))
+        try await settle()
+        XCTAssertGreaterThan(try field().height, 150)
+        try key(36, "\r")
+        for _ in 0..<100 where store.errors[one] == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try await settle()
+        XCTAssertNotNil(store.errors[one])
+        XCTAssertLessThan(try field().height, 60)
+        XCTAssertEqual(store.drafts[one], "Keep these words")
+
+        try editor.setSelectedRange(NSRange(location: 5, length: 5))
+        store.selection = two
+        try await settle()
+        XCTAssertEqual(try editor.string, "Other words")
+        store.selection = one
+        try await settle()
+        XCTAssertEqual(try editor.string, "Keep these words")
+        XCTAssertEqual(try editor.selectedRange(), NSRange(location: 5, length: 5))
+    }
+
+    /// Writes images only when `TRUSTY_SNAPSHOT_DIR` names a folder.
+    func testTheEditorRendersInLightAndDark() async throws {
+        store.drafts[one] = "Synthetic draft for the editor.\n\nIt has several lines, so the larger box shows its room.\n- first point\n- second point"
+        store.attachments[one] = [DraftAttachment(name: "sample.txt", data: Data([1]))]
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try await mount(appearance)
+            try snapshot("mac-\(name)-closed")
+            let resting = try field()
+            click(CGPoint(x: resting.minX + 40, y: resting.midY))
+            try await settle()
+            XCTAssertGreaterThan(try field().height, resting.height + 40)
+            try snapshot("mac-\(name)-open")
+            window.orderOut(nil)
+        }
+    }
+}

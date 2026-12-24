@@ -24,6 +24,8 @@ struct PhoneChat: View {
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var showThreads = false
     @State private var editing = false
+    @State private var editorOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var composerActivity = 0
     @AppStorage("deviceBedrockTextOnly") private var deviceBedrockTextOnly = false
     @State private var voiceChat = PhoneVoiceChat()
@@ -34,6 +36,7 @@ struct PhoneChat: View {
     private var thread: ThreadItem? { store.threads.first { $0.key == store.selection } }
 
     var body: some View {
+        ComposerStage(expanded: editorOpen) {
         VStack(spacing: 0) {
             HStack {
                 WorkspaceMenu(assets: assets, settings: settings) {
@@ -84,7 +87,6 @@ struct PhoneChat: View {
             }
             if let thread {
                 conversation(thread)
-                chatColumn(phoneInset: 14) { composer(thread) }
             } else if !store.loaded && store.directoryError == nil {
                 chatColumn(phoneInset: 22) { ConversationLoadingView(directory: true).padding(.vertical, 22) }
             } else {
@@ -94,10 +96,13 @@ struct PhoneChat: View {
                 }
                 Spacer()
             }
+        }.accessibilityHidden(editorOpen)
+        ComposerScrim(shown: editorOpen) { setEditor(false) }.ignoresSafeArea()
+        VStack(spacing: 0) { if let thread { chatColumn(phoneInset: 14) { composer(thread) } } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onDisappear { voiceChat.disconnect() }
-        .onChange(of: store.selection) { voiceChat.disconnect() }
+        .onChange(of: store.selection) { voiceChat.disconnect(); editorOpen = false }
         .onChange(of: editing) { if editing { composerActivity += 1 } }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
@@ -111,6 +116,13 @@ struct PhoneChat: View {
             }
         }
 
+    }
+
+    /// #12453: the larger centred editor. Closing it also puts the keyboard away.
+    private func setEditor(_ open: Bool) {
+        if !open { editing = false }
+        guard editorOpen != open else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { editorOpen = open }
     }
 
     @ViewBuilder
@@ -176,6 +188,7 @@ struct PhoneChat: View {
         let ready = !shown.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             !store.busy.contains(key) && !importing.contains(key) && store.messages[key] != nil
         return VStack(alignment: .leading, spacing: 4) {
+            if editorOpen { ComposerHeader(title: "Message \(thread.assistant)") { setEditor(false) }.padding(.leading, 8) }
             if let issue = voice.issue {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
             }
@@ -194,21 +207,25 @@ struct PhoneChat: View {
                      : "Files stay in this conversation. The assistant receives your text.")
                     .font(.caption).foregroundStyle(Foundry.secondary)
             }
-            HStack(alignment: .bottom, spacing: 4) {
+            ComposerRow(expanded: editorOpen, spacing: 4) {
                 Button {
                     pickerKey = key
                     pickingFiles = true
                 } label: {
                     Image(systemName: "paperclip").font(.system(size: 19, weight: .medium)).foregroundStyle(Foundry.text).frame(width: 36, height: 44)
                 }.accessibilityLabel("Attach files").disabled(importing.contains(key))
-                PhoneDraftEditor(text: shown, editing: $editing, readOnly: !PhoneDictationLive.composerEditable(partial: voice.partial)) { receive($0, key: key) }
+                PhoneDraftEditor(text: shown, editing: $editing, readOnly: !PhoneDictationLive.composerEditable(partial: voice.partial),
+                                 selection: store.draftBox.selection(key), fills: editorOpen,
+                                 tapped: { setEditor(true) }, escape: { setEditor(false) }) { receive($0, key: key) }
+                    .id(key)
                     .overlay(alignment: .topLeading) {
                         if shown.wrappedValue.isEmpty && !(capturing && (voice.mode == .dictation || voice.detectsVoice)) {
                             Text(voice.requesting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
                                 .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
                         }
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 12).padding(.horizontal, editorOpen ? 8 : 0)
+            HStack(alignment: .bottom, spacing: 4) {
             voiceButtons(key)
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(Foundry.text)
@@ -227,7 +244,7 @@ struct PhoneChat: View {
             } else {
                 Button {
                     composerActivity += 1
-                    editing = false
+                    setEditor(false)
                     Task { await voiceChat.send(store: store, key: key) }
                 } label: {
                     Image(systemName: "arrow.up").font(.headline.weight(.bold))
@@ -237,13 +254,14 @@ struct PhoneChat: View {
                         .frame(width: 44, height: 44)
                 }.disabled(!ready).accessibilityLabel("Send message")
             }
+            }
         }
         .padding(5)
         .background {
             if capturing && PhoneDictationLive.showsWave(mode: voice.mode) {
                 PhoneInputWave(level: voice.level, active: voice.detectsVoice,
                                scrolling: voice.mode == .dictation)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .padding(.horizontal, 12).padding(.vertical, 8).frame(maxHeight: 60)
             }
         }
         .background(Foundry.raised, in: .rect(cornerRadius: 25))
@@ -280,7 +298,13 @@ struct PhoneChat: View {
                 }
             } catch { store.errors[key] = error.localizedDescription }
         }
-        .padding(.top, 8).padding(.bottom, 5).background(Foundry.canvas)
+        .padding(editorOpen ? EdgeInsets(top: 4, leading: 10, bottom: 10, trailing: 10) : EdgeInsets(top: 8, leading: 0, bottom: 5, trailing: 0))
+        .frame(maxWidth: editorOpen ? 720 : nil, maxHeight: editorOpen ? 440 : nil)
+        .background(editorOpen ? Foundry.card : Foundry.canvas, in: .rect(cornerRadius: editorOpen ? 30 : 0))
+        .padding(.vertical, editorOpen ? 8 : 0)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(editorOpen ? .isModal : [])
+        .accessibilityAction(.escape) { setEditor(false) }
     }
 
     @ViewBuilder

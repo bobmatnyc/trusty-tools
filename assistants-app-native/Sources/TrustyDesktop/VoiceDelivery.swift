@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// Unsent text and files, by thread.
 ///
@@ -9,6 +9,12 @@ import Foundation
 final class DraftBox {
     var drafts: [ThreadKey: String] = [:]
     var attachments: [ThreadKey: [DraftAttachment]] = [:]
+    /// The caret or selection to restore when a thread's box is built again.
+    @ObservationIgnored var selections: [ThreadKey: NSRange] = [:]
+
+    func selection(_ key: ThreadKey) -> Binding<NSRange?> {
+        Binding(get: { self.selections[key] }, set: { self.selections[key] = $0 })
+    }
 
     /// Adds spoken words after any text already in the thread's box.
     func append(_ words: String, to key: ThreadKey) {
