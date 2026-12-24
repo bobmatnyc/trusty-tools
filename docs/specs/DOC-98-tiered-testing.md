@@ -14,8 +14,8 @@
 | Tier | Applies to | Tests that run | May skip |
 |---|---|---|---|
 | 1 | one PR that changes one crate | the changed crate | tests of all other crates |
-| 2 | a combined merge row, on the combined commit | the changed crates and every crate that depends on them | crates outside that set |
-| 3 | nightly on `main`, and before every release | the full workspace, fresh build | nothing |
+| 2 | a combined merge row, on the combined commit | the changed crates and all their transitive dependents | crates outside that set |
+| 3 | nightly on `main`, and before every release | the full workspace, in a fresh full run (a restored Cargo cache is allowed) | nothing |
 
 Every tier also requires:
 
@@ -29,7 +29,7 @@ Every tier also requires:
 
 ## 2. Which dependents count
 
-GitHub CI selects all transitive reverse dependents, over normal, dev and build dependencies, with `scripts/select-test-crates.sh`. Rung 4 of the test ladder in `CLAUDE.md` says direct dependents. The two differ. See open question 1.
+GitHub CI selects all transitive reverse dependents, over normal, dev and build dependencies, with `scripts/select-test-crates.sh`. A combined merge row (tier 2) tests the same set. Rung 4 of the test ladder in `CLAUDE.md` still says direct dependents. That text is unchanged for now.
 
 A GitHub PR run therefore tests the dependents too, including for a one-crate change.
 
@@ -43,7 +43,7 @@ A pass of crate C at commit A may stand at commit B only if all of these hold:
 2. The command, features, toolchain, environment and host are equal.
 3. The pass at A was complete.
 
-On any doubt, run again. A selector run that exits non-zero is doubt, even if it lists nothing.
+The selector runs in a checkout of commit B. On any doubt, run again. A selector run that exits non-zero, or that prints nothing because of an error, is doubt, so the check runs again.
 
 A reused result is logged as reused, with the row it came from.
 
@@ -57,7 +57,9 @@ The selector reads the changed paths and the repository. It does not see:
 
 These stay part of the equality test in item 2.
 
-Known gap: the rule can reuse a `trusty-installer` pass wrongly. See [section 4.1](#41-known-selector-gap).
+A `trusty-search` pass is never reused across a source change in another crate, even when the selector does not list `trusty-search`. Its test `no_tcp_search_client_9214` scans the sources of all crates. The selector does not cover that scan; the nightly does.
+
+[Section 4.1](#41-closed-selector-gaps) lists the selector gaps that are closed, and what remains.
 
 ## 4. GitHub events
 
@@ -70,13 +72,22 @@ Known gap: the rule can reuse a `trusty-installer` pass wrongly. See [section 4.
 
 `fmt`, `clippy` and the MSRV check run on all four rows. On a docs-only change their Cargo steps are skipped. `schedule` and `workflow_dispatch` run every job in full.
 
-The CI jobs restore the Cargo cache. See open question 2.
+The nightly and dispatched runs may restore the Cargo cache. Such a run counts as the fresh full run of tier 3, because it reuses build output and no test result.
 
 A red push to `main` or a red nightly opens or updates the `ci-red-main` issue. A skipped full test job on the nightly does not count as green.
 
-### 4.1 Known selector gap
+### 4.1 Closed selector gaps
 
-A new file in `crates/trusty-architect/src/bin`, with no `Cargo.toml` edit, does not select `trusty-installer`. A `trusty-installer` test lists those binaries through `cargo metadata`, but the selector declares only the `trusty-architect` manifest as its input. So a gate row can reuse a `trusty-installer` pass wrongly, and a PR run does not run that test. The nightly run finds the failure.
+[#14170](https://github.com/bobmatnyc/trusty-tools/issues/14170) closed three gaps. `scripts/select-test-crates_selftest.sh` proves each one.
+
+A `trusty-installer` test, `architect_binaries_match_src_bin_and_release_yml`, lists the binaries of `trusty-architect` through `cargo metadata`. The selector declared only the `trusty-architect` manifest as its input, so a new file in `crates/trusty-architect/src/bin` did not select `trusty-installer`. Now any file added, edited, deleted or renamed under that directory selects it.
+
+Two `trusty-mpm` tests read a document at run time, and a change to it selected nothing. Now each document selects `trusty-mpm`:
+
+- `docs/reference/guard-policies.md`, read by `policy_doc_matches_table`;
+- the root `CLAUDE.md`, read by `this_repos_claude_md_carries_the_build_and_test_rules`.
+
+A PR that changes only documents still runs no crate tests in GitHub CI, because `ci.yml` classifies it as docs-only before it calls the selector. For such a PR the nightly finds a failure of these two tests.
 
 ## 5. Accepted limit
 
@@ -132,8 +143,7 @@ The replays ran the selection only. The test failures come from the historical l
 
 ## 9. Open questions
 
-1. Dependents: all transitive (GitHub CI) or direct (`CLAUDE.md`, rung 4)?
-2. Tier 3 asks for a fresh build. The nightly and dispatched runs restore the Cargo cache. Is that accepted?
-3. The selector misses some tests that read files at run time. Then the reuse rule in section 3 can allow a wrong reuse, and a PR run can skip the test. Two known cases:
-   - a change under `docs/` or to a root `.md` file selects nothing, but some crate tests read those files;
-   - the `trusty-search` test `no_tcp_search_client_9214` reads every crate's source, but a change in another crate does not select `trusty-search`.
+1. Three more tests read a document under `docs/specs/` at run time, and a change to that document alone selects nothing. Is each one declared to the selector too?
+   - `trusty-mpm`: `instruction_safety_core_tests.rs` reads `SPEC-PMINSTR-01-p1-p2-instruction-restructure.md`;
+   - `trusty-architect`: `dashboard_hardening.rs` reads `DOC-82-portfolio-intent-ledger-dashboard.md`;
+   - `trusty-secrets`: `granted_tests.rs` reads `DOC-74-secrets-integration.md`.
