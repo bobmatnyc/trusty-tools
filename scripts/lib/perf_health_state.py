@@ -15,6 +15,7 @@ Test: scripts/tests/test_perf_health_checks.py
 """
 
 import json
+import math
 import os
 from datetime import datetime, timezone
 
@@ -49,7 +50,7 @@ def new_state():
 
 
 def _number(value):
-    return isinstance(value, _NUM) and not isinstance(value, bool)
+    return isinstance(value, _NUM) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _well_formed(state):
@@ -65,7 +66,7 @@ def _well_formed(state):
                         and all(maybe(e[k]) for k in ("since", "streak_start", "last_alert"))
                         for e in state["checks"].values())
                 and all(isinstance(a["id"], str) for a in state["outbox"]))
-    except (KeyError, TypeError, AttributeError, IndexError):
+    except (KeyError, TypeError, AttributeError, IndexError, OverflowError):
         return False
 
 
