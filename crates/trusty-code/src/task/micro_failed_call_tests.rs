@@ -241,17 +241,18 @@ async fn a_counted_reply_that_is_replaced_keeps_known_totals() {
     }
 }
 
-/// Control: the other modes record a failed call as they always did, which is
-/// not at all, with the same number of requests.
+/// #14139: the other modes count a failed call as micro mode does, with the
+/// same number of requests as before. They used to leave the totals known.
 #[tokio::test]
-async fn the_other_modes_record_a_failed_call_as_before() {
+async fn the_other_modes_count_a_failed_call_as_micro_mode_does() {
     for mode in [HarnessMode::DailyDriver, HarnessMode::Parity] {
-        for (case, answers, status, calls, turns) in [
+        for (case, answers, status, calls, turns, failed) in [
             (
                 "retried",
                 vec![Answer::Fail(unavailable), Answer::Reply(say("done"))],
                 SessionStatus::Finished,
                 2,
+                1,
                 1,
             ),
             (
@@ -260,6 +261,7 @@ async fn the_other_modes_record_a_failed_call_as_before() {
                 SessionStatus::Failed,
                 4,
                 1,
+                3,
             ),
             (
                 "failed at once",
@@ -267,6 +269,7 @@ async fn the_other_modes_record_a_failed_call_as_before() {
                 SessionStatus::Failed,
                 3,
                 0,
+                3,
             ),
         ] {
             let chat = Chat::new(PLAIN_CARD);
@@ -281,10 +284,7 @@ async fn the_other_modes_record_a_failed_call_as_before() {
             assert_eq!(session.status, status, "{mode:?}: {case}");
             assert_eq!(llm.requests().len(), calls, "{mode:?}: {case}");
             let record = totals(&chat);
-            assert_known(&record, turns, case);
-            let recorded = record["turns"].as_array().map(Vec::len);
-            assert_eq!(recorded, Some(turns), "{mode:?}: {case}: {record}");
-            assert!(record.get("uncertain_calls").is_none(), "{record}");
+            assert_uncertain(&record, turns, failed, &format!("{mode:?}: {case}"));
         }
     }
 }

@@ -846,7 +846,8 @@ async fn the_output_and_the_response_state_the_mode() {
 }
 
 /// What a person reads and what the comparison reads show a figure that nobody
-/// reported as unknown. The model here has no listed price.
+/// reported as unknown. The model here has no listed price. (#14139) So does a
+/// daily-driver run.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_report_shows_an_unknown_figure_as_unknown() {
     let fx = Fixture::new();
@@ -898,12 +899,15 @@ async fn the_report_shows_an_unknown_figure_as_unknown() {
         assert_eq!(turn["prompt_tokens"], tokens, "{report}");
     }
 
-    // Control: another mode keeps its numbers.
+    // #14139: another mode shows an unreported figure as unknown too.
     let model = Model::new(move |_| answer(json!({}))).await;
     let output = run_task(&fx, &model, &["--mode", "daily-driver", "--json"], &[]);
     let report = report(&output);
-    assert!(report["cost_usd"].is_number(), "{report}");
-    assert!(report["usage"]["prompt_tokens"].is_number(), "{report}");
+    assert!(report["cost_usd"].is_null(), "{report}");
+    assert!(report["usage"]["prompt_tokens"].is_null(), "{report}");
+    let printed = run_task(&fx, &model, &["--mode", "daily-driver"], &[]);
+    let line = "unknown prompt / unknown completion tokens, cost unknown";
+    assert!(stdout(&printed).contains(line), "no {line:?}");
 }
 
 /// A reply whose tokens and cost the provider reports.

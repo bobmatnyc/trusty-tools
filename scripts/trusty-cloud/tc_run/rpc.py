@@ -1,0 +1,122 @@
+"""Line-delimited JSON-RPC 2.0 over a child process's stdio (#14140).
+
+Why: `tcode serve --stdio` speaks NDJSON JSON-RPC on one long-lived pipe:
+responses and `session.event` notifications interleave on stdout
+(`crates/trusty-code/src/serve/transport.rs`). The pipe dispatches one
+request at a time, so a call that blocks (`session.cancel` waits for the
+run to stop) holds the line until it answers.
+What: `RpcPipe` writes requests with rising ids, matches responses by id,
+and hands every notification to `on_notify` on the reader thread. At EOF
+every waiting call fails and `on_eof` runs once.
+Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow` (through the agent).
+"""
+# #14140: JSON-RPC pipe to the node.
+
+from __future__ import annotations
+
+import json
+import queue
+import subprocess
+import threading
+from typing import Any, Callable
+
+
+class RpcError(Exception):
+    """A JSON-RPC error answer, or a pipe that closed before answering."""
+
+    def __init__(self, message: str, code: int | None = None, data: Any = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
+class RpcPipe:
+    """A JSON-RPC client over `proc`'s stdin and stdout."""
+
+    def __init__(
+        self,
+        proc: subprocess.Popen[bytes],
+        on_notify: Callable[[dict[str, Any]], None],
+        on_eof: Callable[[int | None], None],
+    ) -> None:
+        self.proc = proc
+        self._on_notify = on_notify
+        self._on_eof = on_eof
+        self._next_id = 1
+        self._waiting: dict[int, queue.Queue[dict[str, Any]]] = {}
+        self._lock = threading.Lock()
+        self._wlock = threading.Lock()
+        self.closed = False
+        self._reader = threading.Thread(target=self._read_loop, name="rpc-reader", daemon=True)
+        self._reader.start()
+
+    def call(self, method: str, params: dict[str, Any], timeout: float = 60.0) -> Any:
+        """Send one request and wait for its answer; raise `RpcError` on an error."""
+        box: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
+        with self._lock:
+            if self.closed:
+                raise RpcError(f"{method}: the node pipe is closed")
+            req_id = self._next_id
+            self._next_id += 1
+            self._waiting[req_id] = box
+        line = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+        # The write lock is separate, so a blocked write never stops the reader.
+        with self._wlock:
+            try:
+                assert self.proc.stdin is not None
+                self.proc.stdin.write(line.encode() + b"\n")
+                self.proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError) as exc:
+                with self._lock:
+                    self._waiting.pop(req_id, None)
+                raise RpcError(f"{method}: write failed: {exc}") from exc
+        try:
+            answer = box.get(timeout=timeout)
+        except queue.Empty as exc:
+            with self._lock:
+                self._waiting.pop(req_id, None)
+            raise RpcError(f"{method}: no answer within {timeout:.0f}s") from exc
+        if "error" in answer:
+            err = answer["error"] or {}
+            raise RpcError(
+                f"{method}: {err.get('message', err)}", err.get("code"), err.get("data")
+            )
+        return answer.get("result")
+
+    def close(self) -> None:
+        """Close the child's stdin; `tcode serve --stdio` stops at EOF."""
+        with self._wlock:
+            if self.proc.stdin and not self.proc.stdin.closed:
+                try:
+                    self.proc.stdin.close()
+                except OSError:
+                    pass
+
+    def _read_loop(self) -> None:
+        assert self.proc.stdout is not None
+        for raw in self.proc.stdout:
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # not JSON-RPC; tcode logs only to stderr
+            if "id" in msg and msg.get("id") is not None and ("result" in msg or "error" in msg):
+                with self._lock:
+                    box = self._waiting.pop(msg["id"], None)
+                if box is not None:
+                    box.put(msg)
+            elif msg.get("method") == "session.event" and isinstance(msg.get("params"), dict):
+                try:
+                    self._on_notify(msg["params"])
+                except Exception as exc:  # a bad event must not stop the reader
+                    print(f"tc-run agent: event handler failed: {exc!r}", flush=True)
+        rc = self.proc.wait()
+        with self._lock:
+            self.closed = True
+            waiting = list(self._waiting.values())
+            self._waiting.clear()
+        for box in waiting:
+            box.put({"error": {"message": f"node pipe closed (exit {rc})"}})
+        self._on_eof(rc)

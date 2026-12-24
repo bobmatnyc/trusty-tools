@@ -1,0 +1,1 @@
+Also include nested blocks: if a block has a "children" list (as get_block_tree returns), put each child's text on its own line after its parent, indented two spaces per nesting level. Include children even when the parent has no text. Add a test with two levels of nesting.

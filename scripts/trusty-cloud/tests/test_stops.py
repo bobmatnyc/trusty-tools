@@ -1,0 +1,273 @@
+"""Stop-control proof, offline: each stop ends the run with no further spend (#14140).
+
+Why: the live run is paid; every stop must end it at once, without the
+operator noticing first.
+What: a real agent (`tc_run.agent.Agent`) with a fake node and a fake
+JSON-RPC pipe, a real signer (`signer/tc_signer.py`, in-process in front of a
+fake Bedrock, or as a process for the kill), the real forwarder
+(`signer/uds_forward.py`) and `signer/tests/fake_tunnel.py` in place of
+`ssh -R`. Each test fires one stop and asserts: no further call reaches
+upstream, the stop and the run state are recorded in `run.json`, and the
+coding, forwarder and test containers are removed in the fake node.
+No docker, ssh or AWS call.
+Test: this file.
+"""
+# #14140: stop-control tests.
+
+import http.client
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SIGNER_DIR = HERE.parent / "signer"
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(SIGNER_DIR))
+sys.path.insert(0, str(SIGNER_DIR / "tests"))
+
+import tc_signer  # noqa: E402
+from tc_run import cli, nodes  # noqa: E402
+from tc_run.agent import Agent  # noqa: E402
+from tc_run.local_node import LocalNode  # noqa: E402
+from tc_run.rundir import RunDir  # noqa: E402
+from test_tc_signer import ERGO, FakeBedrock, SilentSocket, body, cred_json, utcnow  # noqa: E402
+
+FAKE_TUNNEL = SIGNER_DIR / "tests" / "fake_tunnel.py"
+UDS_FORWARD = SIGNER_DIR / "uds_forward.py"
+STOP_BOUND_S = 5.0     # the driver must have ended the run within this after the stop fires
+
+
+def git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+class FakeNode(LocalNode):
+    """A local node with a signer link: the tunnel and forwarder are real local processes."""
+
+    def __init__(self, state, run_dir, sock, signer_port, silent=False, idle=30.0):
+        super().__init__(state, run_dir)
+        self.sock, self.signer_port, self.silent, self.idle = sock, signer_port, silent, idle
+        self.removed: list[str] = []
+        self.cleared = 0
+        self.fwd_proc = None
+
+    def has_link(self):
+        return True
+
+    def prepare_link(self):
+        pass
+
+    def spawn_tunnel(self):
+        if self.silent:  # the Studio-side ssh to node.example.invalid still runs; its listener is dead and silent
+            return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        return subprocess.Popen([sys.executable, "-I", str(FAKE_TUNNEL), self.sock, str(self.signer_port)],
+                                stdout=subprocess.PIPE)
+
+    def wait_socket(self, tunnel, limit_s=15.0):
+        if not self.silent:
+            assert tunnel.stdout.readline().strip() == b"ready"
+
+    def spawn_forwarder(self):
+        self.fwd_proc = subprocess.Popen([sys.executable, "-I", str(UDS_FORWARD), "--socket", self.sock,
+                                          "--port", "0", "--idle-timeout", str(self.idle)],
+                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return self.fwd_proc
+
+    def remove(self):
+        if self.fwd_proc is not None and self.fwd_proc.poll() is None:
+            self.fwd_proc.kill()      # removing the sidecar container ends the forwarder
+        self.removed += [self.container, f"{self.container}-fwd", f"{self.container}-test"]
+
+    def leftovers(self):
+        names = {self.container, f"{self.container}-fwd", f"{self.container}-test"}
+        return sorted(names - set(self.removed))
+
+    def clear_link(self):
+        self.cleared += 1
+
+
+class FakePipe:
+    """The node's JSON-RPC pipe: answers `session.cancel` and records every call."""
+
+    def __init__(self):
+        self.closed = False
+        self.calls: list[str] = []
+
+    def call(self, method, params, timeout=60.0):
+        self.calls.append(method)
+        return {"status": "cancelled"} if method == "session.cancel" else {}
+
+    def close(self):
+        self.closed = True
+
+
+class StopCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="tcs", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.sock = str(self.tmp / "signer.sock")
+        self.signer_log = self.tmp / "signer.jsonl"
+        self.upstream = None
+
+    # -- signers -------------------------------------------------------------
+    def signer_in_process(self, budget="3.00", deadline_s=60.0):
+        self.upstream = FakeBedrock()
+        self.addCleanup(self.upstream.server_close)
+        self.addCleanup(self.upstream.shutdown)
+        out = open(self.signer_log, "a", encoding="utf-8")
+        self.addCleanup(out.close)
+        creds = tc_signer.read_credentials(cred_json(), utcnow())
+        signer = tc_signer.Signer(creds, port=0, budget=Decimal(budget), deadline_s=deadline_s,
+                                  upstream=("http", "127.0.0.1", self.upstream.server_address[1]), out=out)
+        signer.start()
+        self.addCleanup(lambda: signer.stop.set())
+        threading.Thread(target=lambda: signer.close(signer.wait()), daemon=True).start()
+        return signer.port
+
+    def signer_process(self):
+        proc = subprocess.Popen([sys.executable, "-I", str(SIGNER_DIR / "tc_signer.py"), "--port", "0",
+                                 "--log", str(self.signer_log)], stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        proc.stdin.write(cred_json())
+        proc.stdin.close()
+        self.wait_for(lambda: self.signer_log.exists() and self.signer_log.stat().st_size, "signer start")
+        return proc, json.loads(self.signer_log.read_text().splitlines()[0])["port"]
+
+    # -- the run -------------------------------------------------------------
+    def agent(self, signer_port, silent=False, idle=30.0, model="fake-upstream"):
+        """#14140: the in-process signer forwards to a fake Bedrock, so its runs are `fake-upstream`."""
+        if silent and not self.signer_log.exists():
+            self.signer_log.write_text(json.dumps({"event": "start", "upstream_fake": model != "live"}) + "\n")
+        args = cli._parser().parse_args([
+            "start", "--node", "local", "--repo", str(self.tmp), "--sha", "HEAD", "--task", "t", "--test", "true",
+            "--model", model, "--signer-url", "http://127.0.0.1:8711", "--signer-log", str(self.signer_log)])
+        state = cli.new_state(args, "r20261223-220000-abcd")
+        state.update(session_id="s1", node_status="active",
+                     tasks=[{"text": "t", "started": state["times"]["started"], "ended": None, "status": "running"}])
+        rd = RunDir(self.tmp / "run")
+        rd.create()
+        rd.save(state)
+        agent = Agent(rd)
+        agent.node = FakeNode(agent.state, rd, self.sock, signer_port, silent, idle)
+        agent.pipe = FakePipe()
+        self.addCleanup(agent.stop.set)
+        self.addCleanup(agent.end_link)
+        work = Path(agent.node.workdir)
+        work.mkdir()
+        git("init", "-q", cwd=work)
+        (work / "base.txt").write_text("base\n")
+        git("add", "-A", cwd=work)
+        git("-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false",
+            "commit", "-qm", "base", cwd=work)
+        (work / "hello.txt").write_text("the coder's change\n")
+        agent.open_link()
+        agent.start_forwarder()
+        agent.watch_signer()
+        self.fwd_port = agent.forwarder_start["port"]
+        return agent
+
+    def post(self, max_tokens=1000):
+        conn = http.client.HTTPConnection("127.0.0.1", self.fwd_port, timeout=10)
+        try:
+            conn.request("POST", f"{ERGO}/converse", body(max_tokens), {"content-type": "application/json"})
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    def wait_for(self, predicate, what, limit=STOP_BOUND_S):
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            if predicate():
+                return
+            time.sleep(0.05)
+        self.fail(f"timed out waiting for {what}")
+
+    def assert_ended(self, agent, by, upstream_calls):
+        """The run ended: stop recorded, containers removed, patch kept, and nothing more reaches upstream."""
+        self.wait_for(lambda: agent.state.get("stop") and agent.stop.is_set(), f"the stop by {by}")
+        on_disk = json.loads(agent.rd.run_json.read_text())
+        self.assertEqual(on_disk["stop"]["by"], by, on_disk["stop"])
+        self.assertIs(on_disk["stop"]["patch_saved"], True)
+        self.assertIn("hello.txt", agent.rd.patch.read_text())
+        want_task = "cancelled" if by == "operator" else "failed"
+        self.assertEqual([t["status"] for t in on_disk["tasks"]], [want_task])
+        self.assertEqual(on_disk["node_status"], "decommissioning" if by == "operator" else "failed")
+        if by != "operator":
+            self.assertIn(f"stopped by {by}", on_disk["node_error"])
+        self.assertIn("session.cancel", agent.pipe.calls)
+        self.assertEqual(agent.node.leftovers(), [], "coder, forwarder and test containers are removed")
+        self.assertGreaterEqual(agent.node.cleared, 1, "the run's socket path is cleared")
+        self.assertIsNotNone(agent.tunnel.poll(), "the tunnel ssh is ended")
+        with self.assertRaises((ConnectionError, OSError, http.client.HTTPException)):
+            self.post()
+        if self.upstream is not None:
+            self.assertEqual(len(self.upstream.requests), upstream_calls, "no further call reaches upstream")
+        return on_disk
+
+
+class StopControlTests(StopCase):
+    def test_signer_budget_hit_ends_the_run(self):
+        agent = self.agent(self.signer_in_process(budget="0.01"))
+        status, data = self.post(max_tokens=10_000)
+        self.assertEqual(status, 400)
+        self.assertIn(b"TC-SIGNER-BUDGET-EXHAUSTED", data)
+        rec = self.assert_ended(agent, "signer", upstream_calls=0)
+        self.assertIn("budget_exhausted", rec["stop"]["reason"])
+
+    def test_signer_deadline_ends_the_run(self):
+        agent = self.agent(self.signer_in_process(deadline_s=0.5))
+        rec = self.assert_ended(agent, "signer", upstream_calls=0)
+        self.assertIn("deadline", rec["stop"]["reason"])
+
+    def test_signer_killed_ends_the_run(self):
+        proc, port = self.signer_process()
+        agent = self.agent(port, model="live")   # the signer process forwards to the real Bedrock URL
+        proc.send_signal(signal.SIGKILL)
+        proc.wait(timeout=5)
+        rec = self.assert_ended(agent, "signer", upstream_calls=0)
+        self.assertIn(f"signer process {proc.pid} is gone", rec["stop"]["reason"])
+
+    def test_tunnel_ssh_exit_ends_the_run_by_pid(self):
+        agent = self.agent(self.signer_in_process())
+        self.assertEqual(self.post()[0], 200)
+        pid = agent.tunnel.pid
+        self.assertEqual(agent.state["tunnel_pid"], pid)
+        agent.tunnel.send_signal(signal.SIGKILL)
+        rec = self.assert_ended(agent, "tunnel", upstream_calls=1)
+        self.assertIn(f"tunnel ssh (pid {pid}) exited", rec["stop"]["reason"])
+
+    def test_forwarder_idle_timeout_on_silent_upstream_ends_the_run(self):
+        silent = SilentSocket(self.sock)
+        self.addCleanup(silent.close)
+        agent = self.agent(signer_port=1, silent=True, idle=0.5)
+        start = time.monotonic()
+        with self.assertRaises((ConnectionError, http.client.HTTPException)):
+            self.post()
+        self.assertLess(time.monotonic() - start, 0.5 + STOP_BOUND_S)
+        rec = self.assert_ended(agent, "forwarder", upstream_calls=0)
+        self.assertIn("code 5 (idle timeout", rec["stop"]["reason"])
+        self.assertEqual(silent.accepted, 1, "no further connection reaches the dead tunnel")
+
+    def test_tc_run_stop_ends_the_run(self):
+        agent = self.agent(self.signer_in_process())
+        self.assertEqual(self.post()[0], 200)
+        answer = agent.handle({"op": "stop"})
+        self.assertEqual(answer["result"]["by"], "operator")
+        agent.stop.set()   # serve_conn sets it after the answer; handle() is called directly here
+        self.assert_ended(agent, "operator", upstream_calls=1)
+        self.assertEqual(agent.handle({"op": "stop"})["result"], answer["result"], "a second stop changes nothing")
+
+
+if __name__ == "__main__":
+    unittest.main()

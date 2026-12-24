@@ -705,6 +705,61 @@ impl SessionRegistry {
         Ok(())
     }
 
+    /// Record the start of one model call as `Event::LlmRequested` (#14139).
+    /// `role` is `pm` or `coder`; the prompt size is not known yet.
+    /// Test: `task::sink::tests::forwards_model_call_events_with_role`.
+    pub fn record_llm_requested(
+        &self,
+        id: &str,
+        role: &str,
+        call: &crate::agent_loop::LlmCall,
+    ) -> Result<(), RpcError> {
+        self.ensure_exists(id)?;
+        self.record(
+            id,
+            Event::LlmRequested {
+                session_id: id.to_string(),
+                agent_name: call.agent.clone(),
+                agent_id: call.agent_id.clone(),
+                role: role.to_string(),
+                call_id: call.call_id.clone(),
+                model: call.model.clone(),
+                prompt_tokens: crate::run_result::Figure::Unknown,
+            },
+        );
+        Ok(())
+    }
+
+    /// Record the end of one model call as `Event::LlmResponded` (#14139).
+    /// Test: `task::sink::tests::forwards_model_call_events_with_role`.
+    pub fn record_llm_responded(
+        &self,
+        id: &str,
+        role: &str,
+        call: &crate::agent_loop::LlmCall,
+        outcome: &crate::agent_loop::LlmCallOutcome,
+    ) -> Result<(), RpcError> {
+        self.ensure_exists(id)?;
+        self.record(
+            id,
+            Event::LlmResponded {
+                session_id: id.to_string(),
+                agent_name: call.agent.clone(),
+                agent_id: call.agent_id.clone(),
+                role: role.to_string(),
+                call_id: call.call_id.clone(),
+                model: outcome.model.clone(),
+                prompt_tokens: outcome.prompt_tokens,
+                completion_tokens: outcome.completion_tokens,
+                cache_read_tokens: outcome.cache_read_tokens,
+                cache_write_tokens: outcome.cache_write_tokens,
+                latency_ms: outcome.latency_ms,
+                result: outcome.result,
+            },
+        );
+        Ok(())
+    }
+
     /// Return `Ok(())` if `id` exists, `Err(session_not_found)` otherwise.
     ///
     /// Why: every `record_*` plumbing method needs the same existence guard
