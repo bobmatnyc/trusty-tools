@@ -107,6 +107,9 @@ mod idle_budget_sweep;
 mod query_activity;
 #[cfg(test)]
 mod query_idle_14094_tests;
+// #14094: an index with embedding queued or running is never unloaded.
+#[cfg(test)]
+mod embed_hold_14094_tests;
 mod resident_budget;
 #[cfg(test)]
 mod resident_budget_14094_tests;

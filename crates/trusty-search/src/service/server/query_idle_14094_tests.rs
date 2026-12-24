@@ -23,9 +23,9 @@ use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use crate::service::persistence::{save_index_registry_at, PersistedIndex};
 use crate::service::reindex::{ReindexProgress, ReindexStatus};
 
-const H12: u64 = 12 * 60 * 60;
+pub(super) const H12: u64 = 12 * 60 * 60;
 /// The injected wall clock: the last query is exactly `H12` before it.
-const QUERIED_AT: u64 = 1_000_000;
+pub(super) const QUERIED_AT: u64 = 1_000_000;
 
 fn bare_handle(id: &str) -> IndexHandle {
     let root = PathBuf::from(format!("/tmp/query-idle-14094-{id}"));
@@ -33,7 +33,11 @@ fn bare_handle(id: &str) -> IndexHandle {
     IndexHandle::bare(IndexId::new(id.to_string()), indexer, root)
 }
 
-fn entry(id: &str, last_queried: Option<u64>, last_indexed: Option<u64>) -> PersistedIndex {
+pub(super) fn entry(
+    id: &str,
+    last_queried: Option<u64>,
+    last_indexed: Option<u64>,
+) -> PersistedIndex {
     PersistedIndex {
         id: id.to_string(),
         root_path: PathBuf::from(format!("/tmp/query-idle-14094-{id}")),
@@ -43,7 +47,7 @@ fn entry(id: &str, last_queried: Option<u64>, last_indexed: Option<u64>) -> Pers
     }
 }
 
-fn isolate(entries: &[PersistedIndex]) -> tempfile::TempDir {
+pub(super) fn isolate(entries: &[PersistedIndex]) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
     unsafe { std::env::set_var("TRUSTY_DATA_DIR", tmp.path()) };
     let path = crate::service::persistence::indexes_toml_path().expect("indexes_toml_path");
@@ -51,13 +55,13 @@ fn isolate(entries: &[PersistedIndex]) -> tempfile::TempDir {
     tmp
 }
 
-fn clear_env() {
+pub(super) fn clear_env() {
     unsafe { std::env::remove_var("TRUSTY_DATA_DIR") };
 }
 
 /// A state with `entries` resident and the byte budget off, so only the
 /// query-idle rule can evict.
-fn state_with(entries: &[PersistedIndex]) -> Arc<SearchAppState> {
+pub(super) fn state_with(entries: &[PersistedIndex]) -> Arc<SearchAppState> {
     let mut state = SearchAppState::new(IndexRegistry::new());
     state.resident_budget = Arc::new(super::resident_budget::ResidentBudget::new(None));
     for e in entries {
@@ -66,7 +70,7 @@ fn state_with(entries: &[PersistedIndex]) -> Arc<SearchAppState> {
     Arc::new(state)
 }
 
-fn resident(state: &SearchAppState, id: &str) -> bool {
+pub(super) fn resident(state: &SearchAppState, id: &str) -> bool {
     state.registry.get(&IndexId::new(id.to_string())).is_some()
 }
 

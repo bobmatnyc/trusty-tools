@@ -1,0 +1,161 @@
+//! #14094: a pass whose vectors were not saved never reports `Ready`.
+//!
+//! Why: in bench5d the index was unloaded mid-pass, so the durable write was
+//! refused. The pass counted its vectors in memory, settled `Ready` and
+//! cleared the marker that would have re-armed it.
+//! What: the same fixtures as #10294, one wave long. The first case detaches
+//! the corpus mid-pass; the second fails every save, then resumes the stage
+//! the way the retry ticker does.
+//! Test: this file.
+
+use super::*;
+use crate::service::embed_missing::{resume_semantic, ResumeAction};
+use crate::service::embed_missing_support_tests::wait_for_stage;
+
+/// Chunks in one wave on every host.
+const N: usize = 3;
+
+fn marker_kept(id: &str) -> bool {
+    crate::service::persistence::load_index_registry()
+        .expect("indexes.toml")
+        .into_iter()
+        .find(|e| e.id == id)
+        .expect("row")
+        .deferred_embed_pending
+}
+
+/// A corpus detached while the wave embeds: the vectors reach the live store,
+/// the checkpoint is refused, and the pass settles `Failed` with its marker.
+///
+/// Fails before the fix: a refused write read as "nothing to save", so the
+/// pass settled `Ready` and cleared the marker.
+/// Test: this IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_refused_checkpoint_fails_the_pass_and_keeps_the_marker() {
+    if !isolate(
+        "service::reindex::defer_embed::tests_10294::refused_save_14094::\
+         a_refused_checkpoint_fails_the_pass_and_keeps_the_marker",
+    ) {
+        return;
+    }
+    let id = "refused-save-14094";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (reached_tx, reached_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let embedder = Arc::new(ParkingEmbedder {
+        park_at: 0,
+        park: Mutex::new(Some((reached_tx, release_rx))),
+        calls: AtomicUsize::new(0),
+        answered: Arc::default(),
+    });
+    let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch"));
+    let handle = handle_with(id, tmp.path(), embedder, Arc::clone(&store), N).await;
+    let pass = tokio::spawn(run_embed_catch_up(
+        Arc::clone(&handle),
+        Arc::new(ReindexProgress::new()),
+    ));
+    tokio::time::timeout(Duration::from_secs(20), reached_rx)
+        .await
+        .expect("the wave must start")
+        .expect("the parked call signals");
+
+    // What a park does to a pass that is still running.
+    let detached = handle.indexer.write().await.take_corpus_store();
+    assert!(detached.is_some(), "premise: a corpus was wired");
+    let _ = release_tx.send(());
+    tokio::time::timeout(Duration::from_secs(20), pass)
+        .await
+        .expect("the pass must end")
+        .expect("the pass task must not panic");
+
+    assert_eq!(
+        store.len().await.expect("len"),
+        N,
+        "premise: every vector is in memory, so only the save can fail the pass"
+    );
+    let semantic = handle.stages.read().await.semantic.clone();
+    assert_eq!(
+        semantic.status,
+        StageStatus::Failed,
+        "a refused durable write must not settle Ready: {semantic:?}"
+    );
+    assert!(
+        marker_kept(id),
+        "the marker must survive to re-arm the pass"
+    );
+}
+
+/// A pass that failed only on its save has every vector in memory and none on
+/// disk. A resume must save them, not settle the stage on the count alone.
+///
+/// What: every save fails, so the pass ends `Failed`. A resume while saves
+/// still fail queues a pass that fails again; once saves work, the next resume
+/// writes the snapshot, settles `Ready` and clears the marker.
+/// Fails before the fix: the first resume measured zero missing vectors,
+/// settled `Ready` and cleared the marker with nothing on disk.
+/// Test: this IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_resume_never_settles_vectors_that_were_not_saved() {
+    if !isolate(
+        "service::reindex::defer_embed::tests_10294::refused_save_14094::\
+         a_resume_never_settles_vectors_that_were_not_saved",
+    ) {
+        return;
+    }
+    let id = "unsaved-resume-14094";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let embedder = Arc::new(ParkingEmbedder {
+        park_at: usize::MAX,
+        park: Mutex::new(None),
+        calls: AtomicUsize::new(0),
+        answered: Arc::default(),
+    });
+    let saves = Arc::new(AtomicUsize::new(0));
+    let healed = Arc::new(AtomicBool::new(false));
+    let store: Arc<dyn VectorStore> = Arc::new(FailingSaveStore {
+        inner: UsearchStore::new(DIM).expect("usearch"),
+        saves: Arc::clone(&saves),
+        healed: Arc::clone(&healed),
+    });
+    let handle = handle_with(id, tmp.path(), embedder, Arc::clone(&store), N).await;
+    run_embed_catch_up(Arc::clone(&handle), Arc::new(ReindexProgress::new())).await;
+    wait_for_stage(&handle, StageStatus::Failed).await;
+    assert_eq!(
+        store.len().await.expect("len"),
+        N,
+        "premise: no vector is missing from memory"
+    );
+
+    let dry = resume_semantic(&handle, true).await.expect("dry run");
+    assert_eq!(dry.action, ResumeAction::WouldQueue, "{dry:?}");
+    let tried = saves.load(Ordering::SeqCst);
+    let resumed = resume_semantic(&handle, false).await.expect("resume");
+    assert_eq!(resumed.action, ResumeAction::Queued, "{resumed:?}");
+    wait_for_stage(&handle, StageStatus::Failed).await;
+    assert!(
+        saves.load(Ordering::SeqCst) > tried,
+        "a pass with nothing to embed still retries the owed save"
+    );
+    assert!(marker_kept(id), "still unsaved, so still owed");
+
+    healed.store(true, Ordering::SeqCst);
+    let resumed = resume_semantic(&handle, false).await.expect("resume");
+    assert_eq!(resumed.action, ResumeAction::Queued, "{resumed:?}");
+    wait_for_stage(&handle, StageStatus::Ready).await;
+    assert!(!marker_kept(id), "saved, so nothing is owed");
+    let path = StorageLayout::default()
+        .file(id, tmp.path(), HNSW_FILE)
+        .expect("hnsw path");
+    let on_disk = UsearchStore::load_from(&path)
+        .await
+        .expect("load snapshot")
+        .expect("the resumed pass wrote the snapshot");
+    assert_eq!(on_disk.len().await.expect("len"), N);
+
+    // Durable now: a later failure of anything else may settle on coverage.
+    handle.stages.write().await.semantic.status = StageStatus::Failed;
+    let settled = resume_semantic(&handle, false).await.expect("resume");
+    assert_eq!(settled.action, ResumeAction::Settled, "{settled:?}");
+}

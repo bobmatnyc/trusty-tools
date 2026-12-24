@@ -555,3 +555,96 @@ async fn a_stale_charge_never_refuses_a_load() {
     assert_eq!(state.resident_budget.charged_bytes("gone"), None);
     clear_env();
 }
+
+/// A queued embed job on a resident index; it ends when the guard drops.
+fn queue_embed_job(state: &SearchAppState, name: &str) -> crate::service::reindex::LiveJob {
+    let handle = state.registry.get(&id(name)).expect("resident");
+    let progress = Arc::new(crate::service::reindex::ReindexProgress::new());
+    crate::service::reindex::push_job(handle, progress, 1)
+}
+
+/// #14094: over budget with only embedding indexes left, the sweep unloads
+/// nothing and reports the overshoot; once one job ends it unloads that index.
+/// Fails before the fix: the sweep unloaded an index with a queued job.
+#[tokio::test]
+#[serial_test::serial]
+async fn budget_sweep_keeps_embedding_indexes_and_reports_the_overshoot() {
+    clear_env();
+    let _tmp = isolate(&[entry("sweep-emb-a", Some(1)), entry("sweep-emb-b", Some(2))]);
+    let state = state_with(Some(100 * MIB), &["sweep-emb-a", "sweep-emb-b"]);
+    let job_a = queue_embed_job(&state, "sweep-emb-a");
+    let _job_b = queue_embed_job(&state, "sweep-emb-b");
+
+    let held = run_idle_budget_tick_at(&state, NOW, NO_IDLE).await;
+    assert_eq!(held.budget_evicted, 0, "nothing is evictable");
+    assert_eq!(held.over_budget_bytes, 28 * MIB);
+    assert_eq!(state.registry.list().len(), 2);
+
+    drop(job_a);
+    let after = run_idle_budget_tick_at(&state, NOW, NO_IDLE).await;
+    assert_eq!((after.budget_evicted, after.over_budget_bytes), (1, 0));
+    assert!(state.registry.get(&id("sweep-emb-a")).is_none());
+    assert!(state.registry.get(&id("sweep-emb-b")).is_some());
+    clear_env();
+}
+
+/// #14094: admission passes over an embedding index: it evicts the next one,
+/// and refuses the load as a retryable `budget_full` when none is left. An
+/// embedding index is never unloaded for a load.
+/// Fails before the fix: the least recently queried index went first, job or not.
+#[tokio::test]
+#[serial_test::serial]
+async fn admission_never_evicts_an_embedding_index() {
+    clear_env();
+    let entries = [
+        entry("adm-emb-old", Some(10)),
+        entry("adm-emb-new", Some(20)),
+        entry("adm-emb-cold", None),
+    ];
+    let _tmp = isolate(&entries);
+    let state = state_with(Some(150 * MIB), &["adm-emb-old", "adm-emb-new"]);
+    let _job = queue_embed_job(&state, "adm-emb-old");
+    seed_known(&state.resident_budget, "adm-emb-cold", 64 * MIB);
+
+    let cold = id("adm-emb-cold");
+    let claim = admitted(admit_cold_load(&state, &cold, LoadAdmission::Request).await);
+    assert!(state.registry.get(&id("adm-emb-old")).is_some(), "held");
+    assert!(
+        state.registry.get(&id("adm-emb-new")).is_none(),
+        "the next least recently queried index made room"
+    );
+    drop(claim);
+
+    seed_known(&state.resident_budget, "adm-emb-cold", 100 * MIB);
+    let refused = match admit_cold_load(&state, &cold, LoadAdmission::Request).await {
+        Err(e) => e,
+        Ok(_) => panic!("a load over the budget must be refused"),
+    };
+    let (status, body) = capacity_response(&refused);
+    assert_eq!(status.as_u16(), 503);
+    assert_eq!(body.0["reason"], "budget_full");
+    assert_eq!(body.0["retryable"], true);
+    assert!(state.registry.get(&id("adm-emb-old")).is_some(), "held");
+    clear_env();
+}
+
+/// #14094: the registration check of a request's restore refuses rather than
+/// unload an embedding index. Fails before the fix: it unloaded the index.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_restore_at_registration_never_evicts_an_embedding_index() {
+    clear_env();
+    let _tmp = isolate(&[entry("reg-emb-busy", Some(10)), entry("reg-emb-new", None)]);
+    let state = state_with(Some(120 * MIB), &["reg-emb-busy"]);
+    run_idle_budget_tick_at(&state, NOW, NO_IDLE).await;
+    let _job = queue_embed_job(&state, "reg-emb-busy");
+
+    let new = id("reg-emb-new");
+    seed_known(&state.resident_budget, "reg-emb-new", 10 * MIB);
+    let claim = admitted(admit_cold_load(&state, &new, LoadAdmission::Request).await);
+    let res = admit_at_register(&state, &new, 0).await;
+    assert!(matches!(res, Err(CapacityError::Full { .. })), "{res:?}");
+    assert!(state.registry.get(&id("reg-emb-busy")).is_some(), "held");
+    drop(claim);
+    clear_env();
+}

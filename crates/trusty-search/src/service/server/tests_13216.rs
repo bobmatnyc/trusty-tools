@@ -57,6 +57,16 @@ async fn staged_swap_index(
         .await
         .expect("reindex task");
     assert_eq!(progress.status.load(), ReindexStatus::Complete);
+    // #14094: the reindex queued an embed pass, and a park is refused while it
+    // is live. These cases are about the corpus close, so let it end first.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while crate::service::reindex::deferred_embed_queue_depth() > 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the reindex's embed pass never ended"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     (dir, entry, handle)
 }
 
