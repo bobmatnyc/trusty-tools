@@ -39,6 +39,17 @@ The first figure is the **latest row** — what the most recent `compress` or
 `divert` saved on its own. The second is the **mean across this session's
 rows** (owner ruling 2026-09-15, #8063).
 
+### The link to the savings view
+
+The segment is a link to the savings view of the console
+(`/?view=savings`), on the same address as the `TM` version link. A terminal
+without link support shows the plain text.
+
+The link opens only while the console runs, and an address on `127.0.0.1` opens
+only on the machine that runs `tm`, not from another one. If the console asks for
+a login first, it opens its start page afterwards: choose Savings there, or click
+the link again.
+
 ### Why two per-row figures
 
 Until #8063 the left figure was a whole-session share, and it read as a defect:

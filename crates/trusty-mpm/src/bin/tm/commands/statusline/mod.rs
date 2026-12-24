@@ -10,7 +10,8 @@
 //! Code account, #6958 appended the estimated token-savings segment)
 //! to stdout. The leading `TM <ver>` text is an OSC 8 hyperlink to the
 //! trusty-console on its selected port, so Cmd-click opens the dashboard while
-//! the rendered columns stay exactly as wide as before. Missing or invalid
+//! the rendered columns stay exactly as wide as before. The savings segment links
+//! to the console's savings view the same way (#10973). Missing or invalid
 //! fields produce empty/omitted segments; nothing ever panics or blocks the
 //! render path.
 //! Test: `render_statusline_minimal_input`, `render_statusline_full_payload`,
@@ -183,7 +184,9 @@ fn render_statusline_from(
     // Lock-file read only — cheap and non-blocking; no HTTP session-count probe
     // is needed since the reformatted layout (#2011) no longer surfaces a count.
     let daemon = DaemonInfo::from_lock_file();
-    let version = version_segment(&daemon);
+    // #10973: one read of the console address serves both links.
+    let console_url = trusty_mpm::core::discovery::console_base_url();
+    let version = version_segment_linked(&daemon, &console_url);
 
     let project = project_segment(&input.cwd);
     let gh = gh_account_segment_probe();
@@ -226,7 +229,9 @@ fn render_statusline_from(
     // #6958: estimated tokens the harness avoided sending for THIS session,
     // folded from the usage ledger at render time. Absent whenever the ledger
     // is missing, unreadable, or sums to nothing.
-    let savings = savings_segment_probe(&input.session_id);
+    // #10973: the sign has no tooltip; it links to the figures behind it.
+    let savings = savings_segment_probe(&input.session_id)
+        .map(|sign| hyperlink(&sign, &format!("{console_url}{SAVINGS_VIEW}")));
 
     assemble_statusline(
         version, project, gh, account, model, ctx, cost, usage, savings,
@@ -279,6 +284,10 @@ fn assemble_statusline(
     .join(" | ")
 }
 
+/// The console page the savings segment links to (#10973).
+/// Test: `the_savings_sign_links_to_the_savings_view_of_the_recorded_console`.
+const SAVINGS_VIEW: &str = "/?view=savings";
+
 /// Build the leading `TM <ver> ●` segment as a link to the trusty-console.
 ///
 /// Why: the dashboard is one Cmd-click away from a bar the operator is already
@@ -290,24 +299,14 @@ fn assemble_statusline(
 /// connection attempts, and a hyperlink target resolved fresh on every render
 /// does not reintroduce that.
 /// What: [`version_text`] for the visible text, [`hyperlink`] for the wrapping,
-/// and `discovery::console_base_url()` for the target — the same
-/// discovery-file read the `tm` gateway resolver uses, so the URL carries the
-/// port the console is actually selected for. No probe, no network call, and a
-/// missing console config degrades to the default port.
+/// and `console_url` for the target. The caller passes
+/// `discovery::console_base_url()` — the same discovery-file read the `tm`
+/// gateway resolver uses, so the URL carries the port the console is actually
+/// selected for. No probe, no network call, and a missing console config
+/// degrades to the default port.
 /// Test: `version_segment_links_to_the_console_on_a_non_default_port`,
 /// `version_segment_links_to_the_default_console_port`,
 /// `version_segment_keeps_the_version_text_verbatim`.
-fn version_segment(daemon: &DaemonInfo) -> String {
-    version_segment_linked(daemon, &trusty_mpm::core::discovery::console_base_url())
-}
-
-/// [`version_segment`] with the console URL injected.
-///
-/// Why: lets the link tests pin a non-default port without a running console or
-/// a stubbed `$HOME`.
-/// What: wraps [`version_text`] in an OSC 8 link to `console_url`.
-/// Test: `version_segment_links_to_the_console_on_a_non_default_port`,
-/// `version_segment_links_to_the_default_console_port`.
 fn version_segment_linked(daemon: &DaemonInfo, console_url: &str) -> String {
     hyperlink(&version_text(daemon), console_url)
 }
