@@ -23,15 +23,23 @@ CI_YML = ".github/workflows/ci.yml"
 COMMON = "trusty-common"
 LANES = "./scripts/test_trusty_common_lanes.sh"
 ENV = {"SKIP_UI_BUILD": "1"}
+GIT_CONFIG = (("color.ui", "false"), ("color.diff", "false"), ("color.grep", "false"),
+              ("status.showUntrackedFiles", "all"), ("core.fsmonitor", "false"), ("core.excludesFile", os.devnull),
+              ("core.attributesFile", os.devnull), ("diff.noprefix", "false"), ("diff.mnemonicPrefix", "false"),
+              ("diff.srcPrefix", "a/"), ("diff.dstPrefix", "b/"), 
+              ("diff.algorithm", "myers"), ("diff.interHunkContext", "0"), ("diff.ignoreSubmodules", "none"),
+              ("grep.column", "false"), ("grep.fullName", "false"), ("grep.fallbackToNoIndex", "false"))
 TEST_ATTR = r"#\[([a-z_]+::)*test"
 
 
 def run(args, cwd, stdin=None):
-    """Run a helper without the caller's repository-selecting git variables."""
-    drop = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-            "GIT_PREFIX", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "DOCS_ONLY_BASE", "CDPATH")
-    env = {k: v for k, v in os.environ.items() if k not in drop}
-    env["LC_ALL"] = "C"
+    """Run a helper with fixed git settings and none of the caller's GIT_* variables."""
+    drop = ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "DOCS_ONLY_BASE", "CRATE_RELEVANCE_BASE", "CDPATH")
+    env = {k: v for k, v in os.environ.items() if k not in drop and not k.startswith("GIT_")}
+    env.update(LC_ALL="C", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_CONFIG_COUNT=str(len(GIT_CONFIG)))
+    for n, (key, value) in enumerate(GIT_CONFIG):  # these outrank the repository's own config
+        env[f"GIT_CONFIG_KEY_{n}"], env[f"GIT_CONFIG_VALUE_{n}"] = key, value
     return subprocess.run([str(a) for a in args], cwd=str(cwd), env=env, input=stdin,
                           stdin=subprocess.DEVNULL if stdin is None else None,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -63,7 +71,7 @@ def ci_jobs(text):
         found = re.search(r"uses: dtolnay/rust-toolchain@(\S+)", line)
         if found:
             job["toolchain"] = found.group(1)
-        found = re.match(r"\s+run: (cargo .+?)\s*$", line)
+        found = re.match(r"\s+run: ((?:cargo|bash scripts/check_\S+) .+?)\s*$", line)
         if found:
             job["commands"].append(found.group(1))
         elif re.match(r"\s+cargo \S", line):
@@ -116,6 +124,26 @@ def select(repo, base, head, paths, members):
     return crates, warnings, wide, causes
 
 
+def same_selector(repo, head):
+    """Hold when the tree under test carries other selection rules than this checkout."""
+    differ = []
+    for name in SELECTOR_FILES:
+        mine = git(repo, "hash-object", "--no-filters", "--", str(SCRIPTS / name)).strip()
+        theirs = run(["git", "-C", repo, "rev-parse", "-q", "--verify", f"{head}:scripts/{name}"], repo).stdout.strip()
+        if mine != theirs:
+            differ.append(f"scripts/{name}")
+    if differ:
+        raise Doubt("the tree under test has other selector files than the gate: " + ", ".join(differ)
+                    + "; run the gate from a checkout with the same files")
+
+
+def reuse_source(repo, source, head, members):
+    """What the selector says about the change since a commit whose results may be reused."""
+    paths = sorted(git(repo, "diff", "--name-only", "--no-renames", "-z", source, head).split("\0")[:-1])
+    return {"tree": git(repo, "rev-parse", f"{source}^{{tree}}").strip(), "changed_paths": paths,
+            "crates": select(repo, source, head, [], members)[0]}
+
+
 def crate_args(repo, paths):
     """Per crate the `-p` arguments of the selector's --cargo-args mode."""
     text = " ".join(call_selector(repo, "--cargo-args", "--files", "--", *paths)[0])
@@ -154,13 +182,13 @@ def workspace(repo):
     }
 
 
-def build_plan(repo, base, head, tier, proofs):
+def build_plan(repo, base, head, tier, proofs, sources=()):
     """Every field is a function of the two commits, the tier and the scripts here."""
     plan = {"schema": PLAN_SCHEMA, "tier": tier, "base": base, "head": head, "checks": [],
             "selector": {"script": "scripts/select-test-crates.sh",
                          "sha256": {f: file_sha(SCRIPTS / f) for f in (*SELECTOR_FILES, *GATE_FILES)}}}
     try:
-        fill_plan(plan, Path(repo).resolve(), base, head, tier, proofs)
+        fill_plan(plan, Path(repo).resolve(), base, head, tier, proofs, sources)
     except (Doubt, OSError, ValueError, LookupError) as err:
         plan["impact"] = {"state": "unknown", "reason": str(err) or type(err).__name__}
         plan["checks"] = []
@@ -175,8 +203,8 @@ def file_sha(path):
         return "absent"
 
 
-def fill_plan(plan, repo, base, head, tier, proofs):
-    for name, sha in (("base", base), ("head", head)):
+def fill_plan(plan, repo, base, head, tier, proofs, sources):
+    for name, sha in (("base", base), ("head", head), *(("reuse source", s) for s in sources)):
         if not SHA.fullmatch(sha):
             raise Doubt(f"{name} is not a full commit sha")
         git(repo, "cat-file", "-e", f"{sha}^{{commit}}")
@@ -184,10 +212,16 @@ def fill_plan(plan, repo, base, head, tier, proofs):
         raise Doubt("base is not an ancestor of head; pass their merge base")
 
     def pristine():
+        if run(["git", "-C", repo, "config", "--get", "diff.external"], repo).stdout.strip():
+            raise Doubt("the repository config sets diff.external, which changes what the selector reads")
         if git(repo, "rev-parse", "HEAD").strip() != head:
             raise Doubt("the checkout is not at the head commit")
-        if git(repo, "status", "--porcelain"):
+        # ls-files reads the committed .gitignore files only, so .git/info/exclude hides nothing.
+        if git(repo, "status", "--porcelain") or git(
+                repo, "ls-files", "--others", "--exclude-per-directory=.gitignore"):
             raise Doubt("the checkout is not clean")
+        if re.search(r"^(?!H )", git(repo, "ls-files", "-v").rstrip("\n"), re.M):
+            raise Doubt("the index hides files from git status (assume-unchanged or skip-worktree)")
     pristine()
     if Path(git(repo, "rev-parse", "--show-toplevel").strip()).resolve() != repo:
         raise Doubt("the repository path is not the top of a checkout")
@@ -198,6 +232,7 @@ def fill_plan(plan, repo, base, head, tier, proofs):
     if any("\n" in p for p in paths):
         raise Doubt("a changed path holds a newline")
     plan["changed_paths"] = paths
+    same_selector(repo, head)
 
     space = workspace(repo)
     members = sorted(space["dirs"])
@@ -205,23 +240,24 @@ def fill_plan(plan, repo, base, head, tier, proofs):
                "".join(f"{s}\t{p}\n" for p, s in changes))
     if docs.returncode != 0 or docs.stdout.strip() not in ("docs_only=true", "docs_only=false"):
         raise Doubt("detect-docs-only.sh gave no answer")
-    docs_only = docs.stdout.strip() == "docs_only=true"
+    # ci.yml exempts a docs-only pull request; a combined or full row has no exemption.
+    docs_only = tier == "pr" and docs.stdout.strip() == "docs_only=true"
     # The cause of each selection matters only where the selection decides.
     probe = [] if tier == "full" or docs_only else paths
     crates, warnings, wide, causes = select(repo, base, head, probe, members)
     all_args = crate_args(repo, ["Cargo.toml"])
     selector = plan["selector"]
     selector.update({
-        "range": f"{base}..{head}", "crates": crates, "warnings": warnings.splitlines(),
-        # A tree with its own newer selector may declare readers this one lacks.
-        "tree_copy": "same" if file_sha(repo / "scripts/select-test-crates.sh")
-        == selector["sha256"]["select-test-crates.sh"] else "different",
-    })
+        "range": f"{base}..{head}", "crates": crates, "warnings": warnings.splitlines()})
+    plan["reuse_sources"] = {} if tier == "full" else {
+        s: reuse_source(repo, s, head, members) for s in sorted({base, *sources})}
+    relevant = run(["bash", SCRIPTS / "ci-crate-relevance.sh", GUI], repo, "\0".join(paths) + "\0")
+    gui_runs = GUI in members and relevant.stdout.strip() != "false"
     if tier == "full":
         impact = ("wide", "the full tier tests the whole workspace in a fresh run", [])
     elif docs_only:
         impact = ("none", "docs-only change (scripts/detect-docs-only.sh): no crate tests, "
-                  "DOC-98 section 4.2", [])
+                  "and no cargo step required, DOC-98 section 4.2", [])
     elif sorted(crates) == members:
         why = f"the selector failed open: {warnings}" if warnings else (
             f"{len(wide)} changed path(s) select every crate" if wide
@@ -233,7 +269,7 @@ def fill_plan(plan, repo, base, head, tier, proofs):
         impact = ("none", "the selector maps no changed path to a crate", [])
     plan["impact"] = {"state": impact[0], "reason": impact[1], "wide_paths": impact[2],
                       "docs_only": docs_only,
-                      "selected_not_tested": crates if docs_only and tier != "full" else []}
+                      "selected_not_tested": crates if docs_only else []}
 
     text = git(repo, "show", f"{head}:{CI_YML}")
     jobs = ci_jobs(text)
@@ -249,8 +285,7 @@ def fill_plan(plan, repo, base, head, tier, proofs):
     if gui_test not in gui["commands"]:
         raise Doubt(f"ci.yml: job code-gui no longer runs `{gui_test}`")
     plan["inputs"] = {
-        "lockfile_sha256": hashlib.sha256(git(repo, "show", f"{head}:Cargo.lock").encode(
-            "utf-8", "surrogateescape")).hexdigest(),
+        "lockfile_sha256": file_sha(repo / "Cargo.lock"),
         "toolchains": {"fmt": fmt["toolchain"], "clippy": clippy["toolchain"],
                        "msrv": msrv["toolchain"], "test": tests, GUI: gui["toolchain"]},
         "stable_minimum": clippy["toolchain"], "env": ENV,
@@ -261,30 +296,33 @@ def fill_plan(plan, repo, base, head, tier, proofs):
     def add(cid, kind, command, toolchain, scope, reason, required=True, accepts=(), **extra):
         plan["checks"].append({
             "id": cid, "kind": kind, "command": command, "toolchain": toolchain, "scope": scope,
-            "reason": reason, "required": required, "env": ENV if command.startswith(("cargo", "./")) else {},
+            "reason": reason, "required": required, "env": {} if kind == "secret-scan" else ENV,
             "accepts": [dict(zip(("rule", "command", "toolchain"), a)) for a in accepts],
             "expects_tests": False, "commit": head, "tree": plan["tree"], "crate": None, **extra})
 
     every = "every tier requires it (DOC-98 section 1)"
-    add("fmt", "fmt", "cargo fmt --all --check", fmt["toolchain"], "workspace", every,
+    scan_why, owed = every, not docs_only
+    if docs_only:
+        every = "docs-only pull request: ci.yml skips this cargo step"
+    add("fmt", "fmt", "cargo fmt --all --check", fmt["toolchain"], "workspace", every, owed,
         accepts=[("fmt-at-virtual-root", "cargo fmt --check", fmt["toolchain"])]
         if space["fmt_root_is_all"] else [])
     whole_clippy = "cargo clippy --workspace --all-targets -- -D warnings"
-    add("clippy", "clippy", clippy_main, clippy["toolchain"], f"workspace without {GUI}", every,
+    add("clippy", "clippy", clippy_main, clippy["toolchain"], f"workspace without {GUI}", every, owed,
         accepts=[("wider-package-set", whole_clippy, clippy["toolchain"])])
-    add("msrv", "msrv", msrv_main, msrv["toolchain"], f"workspace without {GUI}", every,
+    add("msrv", "msrv", msrv_main, msrv["toolchain"], f"workspace without {GUI}", every, owed,
         accepts=[("wider-package-set", "cargo check --workspace", msrv["toolchain"])])
     add("secret-scan", "secret-scan",
         f"gitleaks git --no-banner --redact --log-opts={base}..{head} .", "none",
-        f"{base}..{head}", every)
-    note = "a feature pass of ci.yml; GitHub CI runs it, a row may omit it"
+        f"{base}..{head}", scan_why)
+    note = every if docs_only else "ci.yml runs it for every change that is not docs-only"
     for kind, job, main in (("clippy", clippy, clippy_main), ("msrv", msrv, msrv_main)):
         for command in job["commands"]:
             if command != main:
                 add(f"{kind}:{' '.join(command.split()[2:])}", kind, command, job["toolchain"],
-                    "one crate", note, required=False)
+                    "one crate", note, owed)
 
-    chosen = members if tier == "full" else [] if docs_only else sorted(crates)
+    chosen = members if tier == "full" else [] if docs_only else sorted({*crates, *([GUI] if gui_runs else [])})
     whole_test = "cargo test --workspace --no-fail-fast"
     if tier == "full":
         add("test:workspace", "test", f"cargo test --workspace --exclude {GUI} --no-fail-fast", tests,
@@ -294,6 +332,8 @@ def fill_plan(plan, repo, base, head, tier, proofs):
         why = impact[1] if tier == "full" else f"selected by {sample(causes[crate])}" if crate in causes \
             else "selected from the diff itself (added lines, deleted script or fail-open)"
         if crate == GUI:
+            if crate not in crates and tier != "full":
+                why = "ci.yml runs job code-gui: " + relevant.stderr.strip().split(f"{GUI} -> true ")[-1].strip("()")
             why += "; needs WebKit2GTK and a stub UI dist, see job code-gui"
             leaf = space["gui_is_leaf"]
             add(f"clippy:{GUI}", "clippy", gui_clippy, gui["toolchain"], crate, why, crate=crate,
@@ -312,14 +352,17 @@ def fill_plan(plan, repo, base, head, tier, proofs):
                 why, crate=crate, expects_tests=has == 0)
     if COMMON in chosen:
         add(f"test:{COMMON}:lanes", "test", LANES, tests, COMMON,
-            "the full tier runs the coverage lanes (DOC-98 section 4)" if tier == "full" else note,
-            required=tier == "full", crate=COMMON, expects_tests=True)
-    for crate, features in sorted(set(re.findall(
-            r"^ +(?:run: )?cargo nextest run .*?-p (\S+) .*?--features ([\w,-]+)", text, re.M))):
+            "ci.yml runs the coverage lanes when the crate is selected and in every full run",
+            crate=COMMON, expects_tests=True)
+    passes = sorted(set(re.findall(
+        r"^ +(?:run: )?cargo nextest run --profile ci (-p (\S+) .*?--features ([\w,-]+).*?)(?: \|\| rc=\$\?)?$",
+        text, re.M)))
+    if not passes:
+        raise Doubt("ci.yml: no feature pass found")
+    for args, crate, features in passes:
         if crate in chosen:
-            add(f"test:{crate}:{features}", "test",
-                f"cargo test -p {crate} --features {features} --no-fail-fast", tests, crate, note,
-                required=False, crate=crate, expects_tests=True)
+            add(f"test:{crate}:{features}", "test", f"cargo test {args}", tests, crate,
+                "ci.yml runs this feature pass when the crate is selected", crate=crate, expects_tests=True)
     for n, (red, test, command) in enumerate(proofs, 1):
         red = git(repo, "rev-parse", "--verify", f"{red}^{{commit}}").strip()
         red_tree = git(repo, "rev-parse", f"{red}^{{tree}}").strip()

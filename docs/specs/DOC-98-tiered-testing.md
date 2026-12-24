@@ -167,18 +167,22 @@ python3 scripts/test_gate.py plan --repo <checkout> --base <sha> --head <sha> --
 python3 scripts/test_gate.py verify --plan plan.json --results results.json --out verdict.json
 ```
 
-`--proof <red-commit> <test> <command>` on `plan` declares a red-then-green proof. It can be repeated.
+Two options of `plan` can be repeated:
 
-**Plan.** The checkout must be clean and at the head commit, and the base must be an ancestor of the head. The gate may come from another checkout. The crate scope comes from `scripts/select-test-crates.sh`. The toolchains, and the clippy and MSRV commands, come from `ci.yml` in the tree under test. The same inputs give the same bytes. When every crate is selected, `impact.wide_paths` names the paths that cause it.
+- `--proof <red-commit> <test> <command>` declares a red-then-green proof. The verdict shows the number of declared proofs.
+- `--reuse-from <sha>` names a commit, besides the base, whose crate results the row may reuse.
 
-Each entry in `checks` has `id`, `command`, `toolchain`, `env`, `scope`, `reason`, `required` and `accepts`. These are not required:
+**Plan.** The checkout must be clean and at the head commit, and the base must be an ancestor of the head. The gate may come from another checkout, but its selector files must equal those of the tree under test; otherwise the plan is held with exit 5 and names them. Git settings of the user and the repository do not change the plan. A file hidden from `git status` (assume-unchanged, skip-worktree) also holds the plan. The crate scope comes from `scripts/select-test-crates.sh`. The toolchains, and the clippy and MSRV commands, come from `ci.yml` in the tree under test. The same inputs give the same bytes. When every crate is selected, `impact.wide_paths` names the paths that cause it.
 
-- the extra clippy, MSRV and test feature passes of `ci.yml`;
-- the `trusty-common` lanes in the `pr` and `combined` tiers.
+Each entry in `checks` has `id`, `command`, `toolchain`, `env`, `scope`, `reason`, `required` and `accepts`. In every tier the plan requires what `ci.yml` requires of the checks it covers:
 
-Their results are shown and do not decide.
+- the extra commands of the clippy and MSRV jobs;
+- the test feature passes of each selected crate, and the coverage lanes when `trusty-common` is selected;
+- the clippy and tests of `trusty-code-gui`, when `scripts/ci-crate-relevance.sh` or the selector names it.
 
-**Results.** One JSON file per row: `schema` (`row-results/0` or `/1`, with any prefix), `host` and a list `steps`. Each step has `step`, `command`, `toolchain`, `env`, `tested_commit`, `tested_tree`, `merged_main`, `rc`, `start`, `end`, `passed`, `failed`, `ignored`, `failing`, `fresh`, `reused_from` and `log_out`. The secret scan is a step of `kind` `secret-scan`. Its `log_out` is the scan report and `sha256` is the digest of that file; `end` and `toolchain` may be null. The report must have one line `range: <base>..<head>`, with the full head sha and at least 10 digits of the base, and a line `result: PASS`. An optional `check` holds the plan id. A step with that id and another command is stale.
+One case has checks that are not required: a docs-only change in the `pr` tier. As in `ci.yml`, only the secret scan is then required, and there are no crate tests. The `combined` and `full` tiers have no such exemption. A planned check that ran red fails the verdict, required or not.
+
+**Results.** One JSON file per row: `schema` (`row-results/0` or `/1`, with any prefix), `host` and a list `steps`. Each step has `step`, `command`, `toolchain`, `env`, `tested_commit`, `tested_tree`, `merged_main`, `rc`, `start`, `end`, `passed`, `failed`, `ignored`, `failing`, `fresh`, `reused_from` and `log_out`. The secret scan is a step of `kind` `secret-scan`. Its `log_out` is the scan report and `sha256` is the digest of that file; `end` and `toolchain` may be null. The report must have one line `range: <base>..<head>`, with the full head sha and at least 10 digits of the base, and exactly one result line, `result: PASS`. A line that reports a failure, a leak or another head, base or commit refuses it. An optional `check` holds the plan id. A step with that id and another command is stale. An optional `per_crate` holds counts per crate; a failure there makes the step red. A row whose own `verdict` is not `GREEN` while none of its steps is red fails.
 
 **What counts.** A result counts only when its tested commit and tree equal those of the check. A step that ran merged with a newer `main` is stale; to accept it, plan that merge commit. Toolchain `1.94` accepts any `1.94.x`. `stable` accepts any release from the clippy toolchain on. Only these other commands are accepted:
 
@@ -193,15 +197,26 @@ Their results are shown and do not decide.
 
 A workspace test run does not stand for a per-crate test check, because it unifies features across crates.
 
-**Reuse.** The gate checks the evidence of [section 3](#3-reuse-of-a-passing-result) and does not decide the reuse. `reused_from` holds `row`, `log`, `commit`, `command`, `toolchain`, `env`, `host`, `rc`, `passed`, `failed`, `changed_paths` and `selector` (`range`, `rc`, `crates`, `stderr`). The `full` tier accepts no reused result.
+**Reuse.** The gate checks the evidence of [section 3](#3-reuse-of-a-passing-result) and does not decide the reuse. For the base and each `--reuse-from` commit, the plan records the tree, the changed paths and the selector's crates up to the head; evidence that differs is refused. `reused_from` holds `row`, `log`, `commit`, `tree`, `merged_main`, `fresh`, `reused_from`, `command`, `toolchain`, `env`, `host`, `rc`, `verdict`, `passed`, `failed`, `failing`, `changed_paths` and `selector` (`range`, `rc`, `crates`, `stderr`). The source must be a fresh green run on its own commit, without a merged `main`. `tested_commit` and `tested_tree` of the step name the source commit and tree; `commit` and `tree` name the planned head. The `full` tier accepts no reused result.
 
 **Verdict.** The verdict file has the state, scope, reason, source (fresh or reused), counts, log and times of each check, and lists the steps the plan does not know in `extra_steps`. When several apply, the first of 5, 1, 4, 3 decides.
 
 | Exit | State | Meaning |
 |---|---|---|
 | 0 | pass | every required check has a counting pass |
-| 1 | failed | a check failed, or no test ran where tests are expected |
+| 1 | failed | a planned check is red, a report contradicts its pass, or no test ran where tests are expected |
 | 2 | none | wrong command line |
-| 3 | missing | a required check has no accepted result |
+| 3 | missing | a required check has no accepted result, or its evidence is incomplete |
 | 4 | stale | the result is for another commit, tree, command, toolchain or environment, or its reuse is refused |
 | 5 | unknown | the impact is unknown, or the plan or results cannot be read |
+
+**Known limits.**
+
+- Only `#[test]` and `#[<path>::test]` attributes count as tests. A crate whose only tests use another macro, such as `#[rstest]`, is not expected to run tests, so zero tests pass there.
+- `stable` is not tied to one release. The label `stable` and any release from the clippy toolchain on are accepted.
+- Under bash 3 the selector selects every crate, so the plan is wider than under bash 4.
+- A red step that the plan does not know is shown and does not decide, also when it is a workspace test run.
+- `base` and `head` at the top of a results file are not compared with the plan. The tested commit and tree of each step are.
+- The gate trusts the counts and exit codes of a results file. It opens the scan report and no other log.
+- The plan covers the `fmt`, `clippy`, `msrv`, `code-gui`, affected-test and `trusty-common` jobs. The other `ci.yml` jobs are outside it.
+- Host needs are not checked. Some feature passes need Linux with bubblewrap, and `trusty-code-gui` needs WebKit2GTK.

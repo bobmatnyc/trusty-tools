@@ -41,10 +41,12 @@ def show_plan(plan):
 def show_verdict(verdict):
     print(f"test-gate verdict: {verdict['state']} (exit {verdict['exit']}) {verdict['reason']}")
     for check in verdict["checks"]:
-        mark = "" if check["required"] else " (optional, does not decide)"
+        mark = "" if check["required"] else " (optional: a failure decides, its absence does not)"
         seconds = check.get("seconds")
         print(f"  {check['state']:8}{check['id']}{mark}  {check.get('source') or '-'}  "
               f"{'-' if seconds is None else seconds}s  {check['why'] or ''}")
+    proofs = verdict.get("proofs_declared")
+    print(f"  proofs declared: {proofs or 'none'}")
     for step in verdict["extra_steps"]:
         print(f"  extra   {step['step']}  exit {step['exit_code']}{'  RED' if step['red'] else ''}")
 
@@ -59,6 +61,8 @@ def main(argv=None):
     plan.add_argument("--tier", required=True, choices=("pr", "combined", "full"))
     plan.add_argument("--proof", nargs=3, action="append", default=[],
                       metavar=("RED_COMMIT", "TEST", "COMMAND"), help="declare a red-then-green proof")
+    plan.add_argument("--reuse-from", action="append", default=[], metavar="COMMIT",
+                      help="full sha of another commit whose crate results may be reused")
     verify = sub.add_parser("verify", help="judge a results file against a plan")
     verify.add_argument("--plan", required=True)
     verify.add_argument("--results", required=True)
@@ -67,7 +71,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.mode == "plan":
-            value = build_plan(args.repo, args.base, args.head, args.tier, args.proof)
+            value = build_plan(args.repo, args.base, args.head, args.tier, args.proof, args.reuse_from)
             Path(args.out).write_text(dumps(value), encoding="utf-8")
             show_plan(value)
             return EXITS["unknown"] if value["impact"]["state"] == "unknown" else 0

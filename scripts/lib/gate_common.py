@@ -44,6 +44,7 @@ def parse_command(text):
         toolchain, words = words[0][1:], words[1:]
     split = words.index("--") if "--" in words else len(words)
     head, tail = words[:split], tuple(words[split + 1:])
+    # A word without a dash belongs to the option before it, in its order.
     short = {"-p": "--package", "-F": "--features"}
     options, i = [], 1
     while i < len(head):
@@ -53,11 +54,14 @@ def parse_command(text):
             if not eq:
                 i += 1
                 value = head[i] if i < len(head) else ""
-            options += [(name, v) for v in value.replace(",", " ").split()]
-        elif head[i] != "--locked":
+            options += [(name, v) for v in value.replace(",", " ").split()] or [(name, "")]
+        elif head[i].startswith("-"):
             options.append((head[i], ""))
+        else:
+            last = options.pop() if options else ("", "")
+            options.append((last[0], f"{last[1]} {head[i]}"))
         i += 1
-    return toolchain, ("cargo", head[0] if head else "", tuple(sorted(options)), tail)
+    return toolchain, ("cargo", head[0] if head else "", tuple(sorted(o for o in options if o != ("--locked", ""))), tail)
 
 
 def toolchain_ok(want, minimum, got):
