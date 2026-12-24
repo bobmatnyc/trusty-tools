@@ -409,6 +409,11 @@ relays over UDS to `trusty-review webhook-listen` — a process console spawns p
 delivery and SIGTERMs, which drains its own durable inbox through the review
 pipeline (`POST /pr/github/webhook` does not exist).
 
+A delivery is done once its review was posted, or once a run that was never going
+to post (a dry run) reached a verdict, even when `error` names files that were not
+reviewed. It is retried, at most 5 attempts in all, when the verdict is UNKNOWN
+or when a review that was meant to be posted was not.
+
 ## MCP stdio service (Claude Code integration)
 
 ```bash
@@ -497,10 +502,16 @@ Returns a `ReviewResult` JSON object with:
   omitted when empty. A review whose only gap is a limit is not a failed run: it
   sets no `error`, and `run` exits 0
 - `error` — why the run failed; `run` exits non-zero when it is set. A map-reduce
-  review sets it when a per-file call failed, a reply could not be read or one
-  hunk was over the per-file limit, and names every such file. When no file was
-  reviewed it also names the files past a limit. The coverage notice in
-  `review_body` names both kinds, up to 8,000 characters per list
+  review reports its coverage like this:
+  - Some files reviewed, others failed (a failed call, an unreadable reply or a
+    hunk over the per-file limit): `error` names every failed file and every file
+    past a limit. The coverage notice in `review_body` names the same files, up
+    to about 8,000 characters per list
+  - Some files reviewed, a limit the only gap: only the notice and
+    `over_limit_files` name the files
+  - No file reviewed: the verdict is UNKNOWN and there is no notice. `error` names
+    the files when a reply was unreadable or a file was past a limit; when every
+    call simply failed it says only that no file was assessed
 - `input_tokens` / `output_tokens` — LLM token usage of the counted calls (see
   `cost_estimate_usd`)
 - `cache_read_input_tokens` / `cache_write_input_tokens` — Bedrock prompt-cache

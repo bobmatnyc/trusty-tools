@@ -54,7 +54,8 @@ use trusty_common::webhook_relay::{DeliveryProcessor, Disposition, ProcessFailur
 
 use crate::config::{InvocationSurface, ReviewConfig};
 use crate::integrations::github::RunMode;
-use crate::models::ReviewResult;
+use crate::models::{ReviewResult, Verdict};
+use crate::pipeline::post::{FinalizeAction, decide_action};
 use crate::pipeline::pr_index::{IndexPin, resolve_pr_index};
 use crate::pipeline::{
     DiffSource, ReviewDeps, ReviewInput, ReviewOptions, classify_review_request,
@@ -307,7 +308,7 @@ pub(crate) fn hosted_review_options() -> ReviewOptions {
 ///
 /// # Errors
 ///
-/// The index resolution failure, or the review's own `result.error`.
+/// The index resolution failure, or the [`retry_reason`] of the review.
 ///
 /// Test: `drain_reviews_each_repo_against_its_own_index`,
 /// `drain_keeps_a_delivery_whose_index_cannot_be_resolved`.
@@ -354,9 +355,14 @@ where
         surface: InvocationSurface::Hosted,
     };
 
+    // #14133: the same question `finalize_review` asks, so the drain knows
+    // whether an unposted review was ever going to be posted.
+    let posts =
+        decide_action(config.dry_run, trigger, input.allow_posting, true) == FinalizeAction::Post;
+
     let result = run(config, input, deps).await;
-    if let Some(err) = result.error {
-        anyhow::bail!(err);
+    if let Some(reason) = retry_reason(&result, posts) {
+        anyhow::bail!(reason);
     }
     tracing::info!(
         pr = target.pr,
@@ -366,6 +372,33 @@ where
         "webhook drain review complete"
     );
     Ok(())
+}
+
+/// Why a finished review's delivery must be retried; `None` accepts it (#14133).
+///
+/// Why: `error` also names the files a usable review could not read. Retrying on
+/// it paid for the same dry run on every attempt, and sent the delivery of a
+/// review that had been posted to quarantine.
+/// What: with `posts` (this run was meant to post):
+///
+/// - a posted review is accepted, whatever its `error`;
+/// - an UNKNOWN verdict is retried, since no usable review was produced;
+/// - a review that was meant to post and carries an `error` is retried, which
+///   covers a failed post and a duplicate skip;
+/// - anything else is accepted.
+///
+/// Test: `retry_reason_covers_every_outcome`,
+/// `drain_accepts_a_posted_review_with_an_unread_reply`,
+/// `drain_retries_a_failed_post_behind_an_unread_reply`.
+fn retry_reason(result: &ReviewResult, posts: bool) -> Option<String> {
+    if result.posted {
+        return None;
+    }
+    if result.verdict == Verdict::Unknown {
+        let none = || "the review reached no verdict".to_string();
+        return Some(result.error.clone().unwrap_or_else(none));
+    }
+    result.error.clone().filter(|_| posts)
 }
 
 /// The drain's view of this crate's pipeline.
