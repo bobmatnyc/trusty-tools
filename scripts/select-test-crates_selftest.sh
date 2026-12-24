@@ -221,6 +221,31 @@ assert_eq "broken cargo metadata -> exit 0" "0" "${broken_exit}"
 assert_eq "broken cargo metadata: no path can be classified -> all crates" "${ALL_EIGHT}" \
   "$(cd "${FIXTURE}" && PATH="${STUB_DIR}:${PATH}" bash "${SCRIPT}" --files odd/x 2>/dev/null)"
 
+# --classify-only: what a docs-only PR pays. It holds an unclassified path,
+# prints no crate, and never needs the dependency graph.
+echo "fixture: --classify-only checks the paths and selects nothing (#14240)"
+hold_case "--classify-only: a README in a directory that is no member" "crates/nobody/README.md" \
+  --classify-only --files docs/a.md crates/nobody/README.md crates/leaf/README.md
+classify() { # <PATH prefix> <selector args>... — exit code and stdout
+  local out path="$1"
+  shift
+  out="$(cd "${FIXTURE}" && PATH="${path}${PATH}" bash "${SCRIPT}" --classify-only "$@" 2>/dev/null)"
+  echo "exit $?, stdout '${out}'"
+}
+NO_GRAPH="${WORK}/no-graph"
+mkdir -p "${NO_GRAPH}"
+printf '#!/usr/bin/env bash\ncase " $* " in *" --no-deps "*) exec "%s" "$@" ;; esac\ntouch "%s"\nexit 7\n' \
+  "$(command -v cargo)" "${WORK}/graph-read" >"${NO_GRAPH}/cargo"
+chmod +x "${NO_GRAPH}/cargo"
+assert_eq "--classify-only: known paths -> no crate, exit 0" "exit 0, stdout ''" \
+  "$(classify "${NO_GRAPH}:" --files docs/a.md crates/leaf/README.md crates/mid/changelog.d/1.md)"
+assert_eq "--classify-only: the dependency graph is not read" "no" \
+  "$([ -e "${WORK}/graph-read" ] && echo yes || echo no)"
+# No answer is no pass, and there is no crate list to fall back to.
+assert_eq "--classify-only: a broken cargo -> exit 3, no crate" "exit 3, stdout ''" \
+  "$(classify "${STUB_DIR}:" --files docs/a.md)"
+assert_eq "--classify-only: an empty range -> exit 3, no crate" "exit 3, stdout ''" "$(classify "" --range "")"
+
 echo "fixture: --cargo-args mode"
 assert_eq "isolated --cargo-args -> -p isolated" \
   "-p isolated" "$(cd "${FIXTURE}" && bash "${SCRIPT}" --files crates/isolated/src/lib.rs --cargo-args 2>/dev/null)"
@@ -324,6 +349,33 @@ hold_case "a renamed unknown directory" "new/a new/b old/a old/b" --range "${HR_
 sed 's#^    docs/\* | website/\*)$#    docs/* | website/* | old/* | new/*)#' "${SCRIPT}" >"${WORK}/with-rule.sh"
 assert_eq "a rule for the former directory releases the hold" "exit 0, stdout ''" \
   "$(out="$(cd "${FIXTURE}" && bash "${WORK}/with-rule.sh" --range "${HR_BASE}..HEAD" 2>/dev/null)"; echo "exit $?, stdout '${out}'")"
+hr git reset -q --hard "${HR_BASE}"
+# A crate removed, its changelog left behind, then the leftover removed too.
+# The leftover directory matches the member glob `crates/*`, so cargo cannot
+# read the workspace at all; the path must be named all the same.
+hr bash -c 'echo log >crates/isolated/CHANGELOG.md; git add -A; git commit -qm log'
+hr git rm -q crates/isolated/Cargo.toml crates/isolated/src/lib.rs
+hr git commit -qm "remove the crate"
+LEFT_BASE="$(cd "${FIXTURE}" && git rev-parse HEAD)"
+hr bash -c 'echo more >>crates/isolated/CHANGELOG.md; git commit -qam edit'
+hold_case "a leftover changelog of a removed crate" "crates/isolated/CHANGELOG.md" \
+  --classify-only --range "${LEFT_BASE}..HEAD"
+hold_case "a leftover changelog, full selection" "crates/isolated/CHANGELOG.md" --range "${LEFT_BASE}..HEAD"
+hold_case "a leftover changelog, tracked paths" "crates/isolated/CHANGELOG.md" --check-tracked
+assert_eq "a leftover elsewhere does not hold other paths: cargo is broken -> no answer" "exit 3, stdout ''" \
+  "$(classify "" --files crates/leaf/README.md)"
+hr bash -c 'echo "exclude = [\"crates/isolated\"]" >>Cargo.toml'
+hold_case "a leftover changelog, its directory excluded" "crates/isolated/CHANGELOG.md" \
+  --classify-only --range "${LEFT_BASE}..HEAD"
+sed 's#^    docs/\* | website/\*)$#    docs/* | website/* | crates/isolated/*)#' "${SCRIPT}" >"${WORK}/with-rule.sh"
+left_rule() { out="$(cd "${FIXTURE}" && bash "${WORK}/with-rule.sh" --classify-only --range "${LEFT_BASE}..HEAD" 2>/dev/null)"; echo "exit $?, stdout '${out}'"; }
+assert_eq "excluded, a rule for the removed crate releases its leftover" "exit 0, stdout ''" "$(left_rule)"
+hr git checkout -q -- Cargo.toml
+hr git rm -q crates/isolated/CHANGELOG.md
+hr git commit -qm "remove the leftover"
+hold_case "a deleted leftover of a removed crate" "crates/isolated/CHANGELOG.md" \
+  --classify-only --range "${LEFT_BASE}..HEAD"
+assert_eq "deleted, a rule for the removed crate releases its leftover" "exit 0, stdout ''" "$(left_rule)"
 hr git reset -q --hard "${RANGE_SHA}"
 
 # ---------------------------------------------------------------------------
@@ -1298,7 +1350,9 @@ EOF
 for c in trusty-agents-common trusty-architect trusty-assistants trusty-code trusty-common trusty-mpm trusty-review; do
   live_has "live: content/skills/tm.md -> ${c}" "${c}" content/skills/tm.md
 done
-for c in trusty-memory trusty-assistants; do
+# trusty-mpm reaches it only through an optional edge, which its feature pass
+# turns on and the default dependency graph does not show.
+for c in trusty-memory trusty-assistants trusty-crate-contracts trusty-mpm; do
   live_has "live: vendor/hnsw_rs -> ${c}" "${c}" vendor/hnsw_rs/src/lib.rs
 done
 

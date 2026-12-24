@@ -316,6 +316,8 @@ assert_eq "roll-up: plan of zero crates -> green" "0" "$(rollup success 0 none s
 assert_eq "the legs start only after a green plan" "1" \
   "$(grep -c "^    if: \${{ !cancelled() && needs\.affected-plan\.result == 'success' && needs\.affected-plan\.outputs\.count != '0' }}$" "$ci")"
 assert_eq "a held plan: CI gate is red" "1" "$(verdict affected=failure trusty-common-lanes=failure)"
+assert_eq "a held plan on a docs-only PR: CI gate is red" "1" \
+  "$(verdict affected=failure trusty-common-lanes=failure out:docs_only=true)"
 assert_eq "a red roll-up alone: CI gate is red" "1" "$(verdict_on pull_request affected=failure)"
 # The hold must be read before the selftests: their guard fails on the same
 # path, and a plan step skipped by it would answer nothing.

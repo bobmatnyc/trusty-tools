@@ -207,6 +207,14 @@ def case_plan_unclassified_path_holds(env):
         assert all(f"unclassified: {p}\n" in text for p in UNCLASSIFIED), text
 
 
+def case_plan_unclassified_path_in_a_docs_only_change(env):
+    """detect-docs-only.sh calls a README inert also where no crate is; the `pr` tier is held all the same."""
+    where = env.repo({"docs/a.md": "b\n", "crates/newthing/README.md": "r\n"})
+    held(env, "unclassified", *where)
+    _, plan, _ = env.plan(*where)
+    want(plan["impact"].get("unclassified_paths"), ["crates/newthing/README.md"])
+
+
 def case_plan_unclassified_path_in_the_full_tier(env):
     """The full tier tests everything whatever the paths are, so it is not held; it still names them."""
     where = env.repo({"crates/beta/src/lib.rs": "// x\n", **dict.fromkeys(UNCLASSIFIED, "x\n")})

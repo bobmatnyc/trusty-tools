@@ -42,7 +42,7 @@ stub() {
   shift
   {
     echo '#!/usr/bin/env bash'
-    echo "touch '${WORK}/stub-called'"
+    echo "echo \"\$*\" >'${WORK}/stub-called'"
     for c in "$@"; do echo "echo '$c'"; done
     echo "exit $rc"
   } >"${WORK}/select-test-crates.sh"
@@ -53,13 +53,17 @@ stub() {
 plan() { (cd "$REPO" && GITHUB_OUTPUT="" GITHUB_STEP_SUMMARY="${SUMMARY:-}" "${WORK}/ci-affected-test-plan.sh" "$@" 2>/dev/null); }
 field() { printf '%s\n' "$1" | awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1) }'; }
 
-# 1. docs_only=true answers nothing and never consults the selector.
+# 1. docs_only=true plans no crate, whatever the selector prints. It asks only
+# whether every path has a rule (#14240), never for a selection.
 stub 0 trusty-mpm
-out="$(plan --docs-only true -- --files x)"
+out="$(plan --docs-only true -- --range a..b)"
 if [ "$(field "$out" count)" = 0 ] && [ "$(field "$out" trusty_common)" = false ] &&
-  [ ! -e "${WORK}/stub-called" ]; then
-  pass "docs_only=true -> count=0, trusty_common=false, selector not called"
-else fail "docs_only=true: $out"; fi
+  [ "$(cat "${WORK}/stub-called" 2>/dev/null)" = "--classify-only --range a..b" ]; then
+  pass "docs_only=true -> count=0, trusty_common=false, paths classified only"
+else fail "docs_only=true: selector called with '$(cat "${WORK}/stub-called" 2>/dev/null)': $out"; fi
+stub 3
+if plan --docs-only true -- --files x >/dev/null; then fail "docs_only=true: a check without an answer passed"
+else pass "docs_only=true, no answer from the selector -> non-zero exit"; fi
 
 # 2. An empty selection is count=0 with an explicit reason.
 stub 0
@@ -193,6 +197,11 @@ if plan -- --files x >/dev/null; then fail "selector exit 2 was swallowed"; else
 out="$(cd "$REPO" && GITHUB_OUTPUT="" GITHUB_STEP_SUMMARY="${WORK}/summary.md" \
   "${WORK}/ci-affected-test-plan.sh" -- --files x 2>"${WORK}/hold.log")"
 rc=$?
+docs_out="$(plan --docs-only true -- --files x)"
+docs_rc=$?
+if [ "$docs_rc" -eq 10 ] && [ "$docs_out" = "$out" ]; then
+  pass "docs_only=true, selector hold -> the same hold"
+else fail "docs_only=true, selector hold: exit ${docs_rc}: $docs_out"; fi
 if [ "$rc" -eq 10 ] && [ "$(field "$out" trusty_common)" = held ] &&
   field "$out" reason | grep -q '^held: 2 unclassified' &&
   ! printf '%s\n' "$out" | grep -qE '^(count|crates|matrix)='; then
@@ -218,6 +227,21 @@ if [ "$(field "$out" count)" = 0 ]; then pass "live: docs path -> count=0"; else
 plan -- --files crates/trusty-mpm/src/lib.rs odd/new.x >/dev/null
 rc=$?
 if [ "$rc" -eq 10 ]; then pass "live: an unclassified path -> exit 10"; else fail "live unclassified path: exit ${rc}"; fi
+out="$(plan --docs-only true -- --files docs/a.md crates/newthing/README.md)"
+rc=$?
+if [ "$rc" -eq 10 ] && [ "$(field "$out" trusty_common)" = held ]; then
+  pass "live: a docs-only change with an unclassified README -> exit 10"
+else fail "live docs-only unclassified README: exit ${rc}: $out"; fi
+out="$(plan --docs-only true -- --files docs/a.md README.md .github/x.md crates/trusty-mpm/README.md crates/trusty-mpm/changelog.d/1.md)"
+rc=$?
+if [ "$rc" -eq 0 ] && [ "$(field "$out" count)" = 0 ] && [ "$(field "$out" trusty_common)" = false ]; then
+  pass "live: a real docs-only change -> no crate, no lanes"
+else fail "live docs-only: exit ${rc}: $out"; fi
+# trusty-mpm compiles vendor/hnsw_rs only in its feature pass.
+out="$(plan -- --files vendor/hnsw_rs/src/lib.rs)"
+if [ "$(field "$out" matrix | jq '[.include[].crates | split(" ")[] | select(. == "trusty-mpm:features")] | length')" = 1 ]; then
+  pass "live: vendor/hnsw_rs -> the trusty-mpm feature pass runs"
+else fail "live vendor/hnsw_rs: $out"; fi
 # #7777 ruling 2026-09-23 23:17Z: the job's helper scripts select the canary.
 out="$(plan -- --files scripts/ci-free-disk-space.sh)"
 if [ "$(field "$out" count)" = 1 ] && [ "$(field "$out" crates)" = "trusty-mpm" ] &&
