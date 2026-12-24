@@ -7,9 +7,11 @@ Fixed
   outlasted its deadline and finished in the background. While the chain
   runs, queries for the index answer the existing retryable
   `503 index_loading`, status answers `503 index_not_resident`, and a config
-  PATCH answers `404`. Once the index serves, the chain holds nothing, so a
-  config PATCH right after the load is accepted. A failed chain is reported
-  as `migration_error` with status `degraded`, as at boot. An index deleted
+  PATCH answers `404`. File writes and removals, not only queries, can get
+  the retryable `503 index_loading` while an index loads. Once the index
+  serves, the chain holds nothing, so a config PATCH right after the load is
+  accepted. A failed chain is reported as `migration_error` with status
+  `degraded`, as at boot. An index deleted
   while it loads stays deleted: it is not registered, not parked cold, and
   its files are not written back. `TRUSTY_DISABLE_MIGRATIONS=1` skips it, as at
   boot (Refs #13752).
