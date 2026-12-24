@@ -236,8 +236,8 @@ update it when the work lands or blocks (`Skill(skill="tm-ticketing")`).
 ## Design-First
 
 Major architectural change: design under `docs/research/<topic>/`, human
-ratification, ADRs with checks between phases, epics from the accepted
-design, then execution. No epic or phase ticket from an unratified
+ratification, ADRs (if kept) with checks between phases, epics from the
+accepted design, then execution. No epic or phase ticket from an unratified
 proposal: `Skill(skill="tm-epic")`.
 
 ## Issue Clusters

@@ -63,6 +63,11 @@ A major architectural change is design-first. The order is fixed:
 4. Epics derived from the accepted design.
 5. Execution.
 
+A project without separate decision records writes its decisions in the design
+document instead of step 3's ADRs; a project that keeps decision records still
+writes them, and every project keeps the human ratification and the check
+between phases.
+
 File an epic or a phase ticket only from a ratified design. Never file one
 from an unratified proposal, a PRD or a draft plan; the closed #14019–#14025
 (an epic and six phases filed from a PRD) are the case this rule prevents.
